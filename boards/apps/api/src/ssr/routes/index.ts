@@ -25,7 +25,7 @@ import {
   timeline,
 } from "../serve";
 import { SyncError, syncCorpus } from "../sync";
-import { assertOwnerUi } from "./owner-ui";
+import { assertOwnerUi, ownerUiOnly } from "./owner-ui";
 import {
   approveBody,
   conflictSchema,
@@ -34,9 +34,11 @@ import {
   diffSchema,
   entityParam,
   entitySchema,
+  knownShasBody,
   rollbackBody,
   servedSchema,
   syncBody,
+  SYNC_BODY_BYTES,
   syncResultSchema,
   timelineQuery,
   timelineSchema,
@@ -46,7 +48,6 @@ import {
 // tAI-Boards SSR (spec approved 31.10): the Mac sync agent writes versions,
 // agents and the owner read them, and only the owner's browser session
 // approves, rejects and rolls back (RU-6, RU-7) — see ./owner-ui.
-const SYNC_BODY_BYTES = 12 * 1024 * 1024;
 
 type SsrVariables = BaseVariables & { workspaceId: string };
 
@@ -163,6 +164,7 @@ const approveRoute = createRoute({
   tags: ["SSR"],
   summary: "Approve a draft version (owner UI only)",
   middleware: [
+    ownerUiOnly(),
     workspaceAccess.fromParam(),
     requireWorkspacePermission({ workspace: ["manage_settings"] }),
   ] as const,
@@ -183,7 +185,9 @@ const approveRoute = createRoute({
       }),
     ),
     403: errorResponse("Not the owner's browser session"),
-    409: errorResponse("Version is not an open draft"),
+    409: errorResponse(
+      "Version is not an open draft, or SSR_DRAFT_CHANGED: its bytes differ from blobSha",
+    ),
   },
 });
 
@@ -194,6 +198,7 @@ const rejectRoute = createRoute({
   tags: ["SSR"],
   summary: "Reject a draft version (owner UI only)",
   middleware: [
+    ownerUiOnly(),
     workspaceAccess.fromParam(),
     requireWorkspacePermission({ workspace: ["manage_settings"] }),
   ] as const,
@@ -210,7 +215,9 @@ const rejectRoute = createRoute({
       z.object({ entityId: z.string(), versionId: z.string() }),
     ),
     403: errorResponse("Not the owner's browser session"),
-    409: errorResponse("Version is not an open draft"),
+    409: errorResponse(
+      "Version is not an open draft, or SSR_DRAFT_CHANGED: its bytes differ from blobSha",
+    ),
   },
 });
 
@@ -302,7 +309,7 @@ const contentByNameRoute = createRoute({
   tags: ["SSR"],
   summary: "Serve a version's files by entity name and kind",
   description:
-    "The MCP tools resolve names this way: kind narrows the lookup (skill, rule, agent, genome, prompt, nerve, config, product-prompt).",
+    "The MCP tools resolve names this way: kind narrows the lookup (skill, rule, agent, genome, prompt, nerve, config, product-prompt, template).",
   middleware: [
     workspaceAccess.fromParam(),
     requireWorkspacePermission({ workspace: ["read"] }),
@@ -337,9 +344,7 @@ const knownShasRoute = createRoute({
       required: true,
       content: {
         "application/json": {
-          schema: z.object({
-            shas: z.array(z.string().regex(/^[0-9a-f]{64}$/)).max(1000),
-          }),
+          schema: knownShasBody,
         },
       },
     },
@@ -432,18 +437,18 @@ export const ssrRoutes = apiRouter<SsrVariables>()
   .openapi(approveRoute, async (c) => {
     assertOwnerUi(c.req.raw.headers);
     const { workspaceId, entityId } = c.req.valid("param");
-    const { versionId } = c.req.valid("json");
+    const seen = c.req.valid("json");
     return c.json(
-      await approveDraft(workspaceId, entityId, versionId, c.get("userId")),
+      await approveDraft(workspaceId, entityId, seen, c.get("userId")),
       200,
     );
   })
   .openapi(rejectRoute, async (c) => {
     assertOwnerUi(c.req.raw.headers);
     const { workspaceId, entityId } = c.req.valid("param");
-    const { versionId } = c.req.valid("json");
+    const seen = c.req.valid("json");
     return c.json(
-      await rejectDraft(workspaceId, entityId, versionId, c.get("userId")),
+      await rejectDraft(workspaceId, entityId, seen, c.get("userId")),
       200,
     );
   })
