@@ -10,6 +10,7 @@ import { requireWorkspacePermission } from "../../utils/require-workspace-permis
 import {
   isTokenCaller,
   maskForTokenCaller,
+  maskPageForTokenCaller,
 } from "../../utils/token-caller-text";
 import { workspaceAccess } from "../../utils/workspace-access-middleware";
 import { getLog } from "../read/get-log";
@@ -109,7 +110,7 @@ export const readRoutes = apiRouter<BaseVariables & { workspaceId: string }>()
       take,
       tokenCaller: isTokenCaller(c),
     });
-    return c.json({ ...page, items: maskForTokenCaller(c, page.items) }, 200);
+    return c.json(maskPageForTokenCaller(c, page), 200);
   })
   .openapi(getLogRoute, async (c) => {
     const { workspaceId, logId } = c.req.valid("param");
@@ -144,9 +145,13 @@ export const readRoutes = apiRouter<BaseVariables & { workspaceId: string }>()
   .openapi(listSectorsRoute, async (c) => {
     const { workspaceId } = c.req.valid("param");
     const { status } = c.req.valid("query");
-    return c.json(await listSectors(workspaceId, status), 200);
+    // TB-179: a sector's name holds its root card's title.
+    return c.json(
+      maskForTokenCaller(c, await listSectors(workspaceId, status)),
+      200,
+    );
   })
   .openapi(detectSectorsRoute, async (c) => {
     const { workspaceId } = c.req.valid("param");
-    return c.json(await detectSectors(workspaceId), 200);
+    return c.json(maskForTokenCaller(c, await detectSectors(workspaceId)), 200);
   });
