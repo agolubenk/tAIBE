@@ -471,8 +471,10 @@ class FakeGh:
     FILES = ["apps/backend/src/x.ts"]
 
     def __init__(self, open_prs, merged=(), broken=(), comments=None, closed=(), ci=None, mute=(), files=None,
-                 bodies=None, heads=None):
+                 bodies=None, heads=None, mergeable=None, default_branch=None):
         self.open_prs, self.merged, self.broken = open_prs, set(merged), set(broken)
+        self.mergeable = mergeable or {}        # номер → mergeable в gh pr view; по умолчанию MERGEABLE (S60-1)
+        self.default_branch = default_branch    # origin/HEAD копии; None — git symbolic-ref падает
         self.files, self.bodies = files or {}, bodies or {}   # номер → пути файлов, тело PR
         self.heads = heads or {}    # номер → голова в gh pr view, если она новее списка (push между запросами)
         self.mute = set(mute)       # номера, у которых падает чтение комментариев
@@ -504,6 +506,10 @@ class FakeGh:
             if n in self.mute:
                 return 1, "", "HTTP 502"
             return 0, json.dumps([{"id": i, "body": b} for i, b in enumerate(self.comments.get(n, []))]), ""
+        if cmd[:1] == ["git"] and "symbolic-ref" in cmd:
+            if self.default_branch is None:
+                return 128, "", "fatal: ref refs/remotes/origin/HEAD is not a symbolic ref"
+            return 0, f"origin/{self.default_branch}\n", ""
         if cmd[:3] == ["gh", "pr", "view"]:
             n = int(cmd[3])
             if "--repo" not in cmd or cmd[cmd.index("--repo") + 1] != self.REPO:
@@ -518,6 +524,10 @@ class FakeGh:
                  "closedAt": None if state == "OPEN" else "2026-11-04T15:55:00Z"}
             if "body" in cmd[cmd.index("--json") + 1].split(","):
                 d["body"] = self.bodies.get(n, "")
+            if "mergeable" in cmd[cmd.index("--json") + 1].split(","):
+                m = self.mergeable.get(n, "MERGEABLE")
+                d.update(mergeable=m, mergeStateStatus={"MERGEABLE": "CLEAN", "CONFLICTING": "DIRTY"}.get(m, "UNKNOWN"),
+                         changedFiles=len(d["files"]))
             if "headRefOid" in cmd[cmd.index("--json") + 1].split(","):
                 d["headRefOid"] = self.heads.get(n) or next((p["head"]["sha"] for p in self.open_prs
                                                              if p["number"] == n), None)
@@ -662,7 +672,8 @@ class GithubPollTest(unittest.TestCase):
         gh_source.poll_github(self.ctx)
         gh_source.poll_github(self.ctx)
         views = [c[c.index("--json") + 1] for c in fake.calls if c[:3] == ["gh", "pr", "view"]]
-        self.assertEqual(views, ["files,statusCheckRollup,body,headRefOid", "statusCheckRollup,headRefOid"])
+        self.assertEqual(views, ["files,statusCheckRollup,body,mergeable,mergeStateStatus,changedFiles,headRefOid",
+                                 "statusCheckRollup,mergeable,mergeStateStatus,changedFiles,headRefOid"])   # S60-1: mergeable — тем же запросом
 
     def test_new_head_after_changes_goes_to_the_lens_role(self):
         sources.run = FakeGh([_pr(479, "a" * 40)], comments={479: ["**Линза корректности (роль 4) — CHANGES на aaaaaaa**"]})
@@ -949,7 +960,7 @@ class GithubPollTest(unittest.TestCase):
         self.assertIn(("pr.quorum", "#486 собран: approve backend, boards, plan на fffffffff, CI ok"), self.kinds())
         self.assertFalse(self.ctx.state["github"]["prs"]["486"]["await_ci"])
         self.assertEqual([c[c.index("--json") + 1] for c in fake.calls if c[:3] == ["gh", "pr", "view"]],
-                         ["statusCheckRollup,body,headRefOid"], "проверки, тело (SE-50) и голова — одним view")
+                         ["statusCheckRollup,mergeable,mergeStateStatus,changedFiles,body,headRefOid"], "проверки, mergeable, тело (SE-50) и голова — одним view")
 
     def test_checks_of_a_newer_head_are_not_taken_for_the_listed_one(self):
         """SE-131 N1: push между `gh pr list` и `gh pr view` — view отдаёт проверки новой головы. Раньше они
