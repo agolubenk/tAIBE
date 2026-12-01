@@ -9,6 +9,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   getSsrDiff,
+  type SsrDiff,
   type SsrEntity,
   type SsrVersionSummary,
 } from "@/fetchers/ssr/ssr-fetchers";
@@ -92,11 +93,15 @@ describe("EntitySection", () => {
   });
 
   it("keeps approve disabled until the diff is on screen", async () => {
-    vi.mocked(getSsrDiff).mockResolvedValue({
+    // Typed, not cast: approve needs the blob sha of this very version (TB-88).
+    const draftDiff: SsrDiff = {
       from: 1,
       to: 2,
+      toVersionId: "v-2",
+      toBlobSha: "sha-2",
       files: [{ path: ".ai/templates/brief.md", diff: "+new line" }],
-    } as Awaited<ReturnType<typeof getSsrDiff>>);
+    };
+    vi.mocked(getSsrDiff).mockResolvedValue(draftDiff);
     renderSection(
       entity("template", [version(2, "draft"), version(1, "latest")]),
       1,
