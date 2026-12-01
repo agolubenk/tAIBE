@@ -8,6 +8,10 @@ import {
   z,
 } from "../../openapi";
 import { requireWorkspacePermission } from "../../utils/require-workspace-permission";
+import {
+  maskForTokenCaller,
+  maskPageForTokenCaller,
+} from "../../utils/token-caller-text";
 import { workspaceAccess } from "../../utils/workspace-access-middleware";
 import { resolveForestActor } from "../actor";
 import {
@@ -60,6 +64,9 @@ const requestApprovalRoute = createRoute({
     ),
     403: errorResponse("Missing permission or project access"),
     404: errorResponse("Task, tree or sector not found"),
+    409: errorResponse(
+      "A caller with a token sent a [REDACTED:…] marker in a new label name (create_label); a new value has no stored value for it",
+    ),
     410: errorResponse("The tree or sector was already felled"),
   },
 });
@@ -175,7 +182,13 @@ export const approvalRoutes = apiRouter<
               )),
             }
           : isGrantApprovalAction(body.action)
-            ? await grantApprovalTarget(workspaceId, userId, body.action, body)
+            ? await grantApprovalTarget(
+                c,
+                workspaceId,
+                userId,
+                body.action,
+                body,
+              )
             : await fellApprovalTarget(
                 c,
                 workspaceId,
@@ -194,7 +207,7 @@ export const approvalRoutes = apiRouter<
       reason: body.reason,
       actor: resolveForestActor(c),
     });
-    return c.json(toPublicApproval(approval), 200);
+    return c.json(maskForTokenCaller(c, toPublicApproval(approval)), 200);
   })
   .openapi(listApprovalsRoute, async (c) => {
     const { workspaceId } = c.req.valid("param");
@@ -209,7 +222,7 @@ export const approvalRoutes = apiRouter<
       ...toPublicApproval(approval),
       target: targetOf(approval),
     }));
-    return c.json({ ...page, items }, 200);
+    return c.json(maskPageForTokenCaller(c, { ...page, items }), 200);
   })
   .openapi(decideApprovalRoute, async (c) => {
     const { workspaceId, approvalId } = c.req.valid("param");
@@ -220,5 +233,5 @@ export const approvalRoutes = apiRouter<
       decision,
       actor: resolveForestActor(c),
     });
-    return c.json(toPublicApproval(approval), 200);
+    return c.json(maskForTokenCaller(c, toPublicApproval(approval)), 200);
   });
