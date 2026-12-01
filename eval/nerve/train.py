@@ -10,6 +10,8 @@
 
 Вынесен из gh_source.py: тот близок к пределу 500 строк. Команды идут через sources.run — одна точка подмены в тестах.
 """
+from urllib.parse import quote
+
 import quorum
 import sources
 from journal import DIGEST, NERVOUS
@@ -60,10 +62,24 @@ def stack(p, branches, n):
         p.pop("stack", None)
 
 
-def rebased(ctx, n, p, old):
-    """База сменилась, голова прежняя: GitHub перевёл PR на ветку по умолчанию после squash базы, и в диффе PR — её
-    коммиты. Автору — pr.rebase; кворум этой головы не уходит, approve на ней — старые."""
+def behind(repo, base, head):
+    """Сколько коммитов базы нет в голове (`gh api compare`, behind_by). Сбой gh — исключение."""
+    code, out, err = sources.run(["gh", "api", "--jq", ".behind_by",
+                                  f"repos/{repo}/compare/{quote(base, safe='/')}...{head}"])
+    if code != 0:
+        raise RuntimeError(f"gh compare {base}...{head[:9]}: {err.strip()[:200]}")
+    return int(out.strip())
+
+
+def rebased(ctx, n, p, old, repo):
+    """База сменилась, голова прежняя. Squash базы: GitHub перевёл PR на ветку по умолчанию, в диффе PR — коммиты
+    базы, — автору pr.rebase; кворум этой головы не уходит, approve на ней — старые. Новая база уже в голове (OPS-83:
+    автор влил базу и запушил, затем `gh pr edit --base`) — не rebase: кворум обычным путём. Запрос — только при смене
+    базы."""
     head, base = p["head"], p.get("base") or ""
+    if behind(repo, base, head) == 0:
+        p.pop("rebase_head", None)
+        return
     p["rebase_head"] = head
     ctx.emit(f"gh:rebase:{n}:{head}:{base}", "pr.rebase", NERVOUS, _authors(ctx, p),
              f"#{n}: база {old} → {base} при прежней голове {head[:9]} — rebase или слияние {base}; approve на "
@@ -102,7 +118,8 @@ def hold(ctx, n, p, head):
         main = default_branch(ctx)
         why = f"база {base} — не {main}" if main and base != main else None
     if why:
-        ctx.emit(f"gh:stacked:{n}:{head}:{base}", "pr.stacked", DIGEST, ["coord"],
+        # причина в ключе: родитель влит, а ветка базы осталась, — «ждёт #N» сменилось на «база X — не main»
+        ctx.emit(f"gh:stacked:{n}:{head}:{base}:{p.get('stack') or ''}", "pr.stacked", DIGEST, ["coord"],
                  f"#{n}: линзы собраны на {head[:9]}, PR в стопке: {why} — pr.quorum после мёржа базы и rebase",
                  "github", pr=n, sha=head)
         return "stack"

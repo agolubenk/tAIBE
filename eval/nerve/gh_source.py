@@ -227,9 +227,11 @@ def _recheck_ci(ctx, n, p):
         p["ci_at"] = _iso_now(ctx)   # после удачного чтения: сбой gh повторяется следующим проходом, а не через 15 мин
     p["checks"] = checks
     ci = quorum.ci_state(_quorum_checks(ctx, p))
-    if ci == "pending" or (ci == "failure" and failed) or (ci == "none" and p.get("none_head") == p["head"]):
+    if ci == "pending" or (ci == "failure" and failed) or (ci == "none" and p.get("none_head") == p["head"]
+                                                          and not p.get("await_merge")):
         # провал и до чтения: pr.ci_failed на этой голове уже ушёл (gh:cifail) — комментарии не читаются.
-        # «CI: none» уже разобран на этой голове: комментарии не перечитываются раз в 15 мин (HR #774 — 23 КБ)
+        # «CI: none» уже разобран на этой голове: комментарии не перечитываются раз в 15 мин (HR #774 — 23 КБ).
+        # Кроме кворума, задержанного по mergeable (S60-1, await_merge): иначе MERGEABLE его уже не отпустит.
         return
     _check_pr(ctx, n, p, p["head"], viewed=True)
     if ci == "none":
@@ -270,14 +272,21 @@ def poll_github(ctx):
                 continue   # следующий проход: список читается целиком каждый раз
             fresh += 1
         p = known.setdefault(str(n), {"head": "", "updated": "", "seen": [], "changes_by": []})
+        moved = False   # база сменилась: PR разбирается заново, даже если updated тот же (S60-1)
         if pr.get("branch"):
             old = p.get("base")
             p["branch"], p["base"] = pr["branch"], pr.get("base", "")   # до проверки «не менялся»: и у давних PR
             train.stack(p, branches, n)
-            if old and old != p["base"] and p["head"] == pr["head"]["sha"] and "author" in p:
-                train.rebased(ctx, n, p, old)   # база влита squash: голова прежняя, в диффе — коммиты базы
+            moved = bool(old) and old != p["base"] and "author" in p
+            if moved and p["head"] == pr["head"]["sha"]:
+                try:
+                    train.rebased(ctx, n, p, old, g["repo"])   # база влита squash: голова прежняя
+                except Exception as e:  # noqa: BLE001 — сравнение не прочиталось: следующий проход сверит базу снова
+                    p["base"] = old
+                    fails.append(f"#{n}: {e}")
+                    continue
         # «author» — признак разобранного PR: в rev 1 head и updated писались до сбоя _gh_view (SE-40).
-        if p["updated"] == pr["updated_at"] and p["head"] == pr["head"]["sha"] and "author" in p:
+        if not moved and p["updated"] == pr["updated_at"] and p["head"] == pr["head"]["sha"] and "author" in p:
             if "body_verdicts" not in p and reread < GH_NEW_PER_PASS:
                 reread += 1   # разобран до SE-50: тело читается один раз, не больше 20 PR за проход
             else:

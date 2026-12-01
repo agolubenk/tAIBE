@@ -179,6 +179,66 @@ class TrainTest(unittest.TestCase):
         self.assertEqual([e["text"][:12] for e in self.events("pr.quorum")], ["#614 собран:"])
         self.assertEqual(len(self.events("pr.rebase")), 1)
 
+    def test_base_change_after_the_base_merge_was_pushed_is_no_rebase(self):
+        """Контроль #565 B1: порядок OPS-83 — автор влил базу и запушил, проход Нерва, затем `gh pr edit --base`. База уже
+        в голове (behind_by 0): pr.rebase нет, кворум обычным путём на той же голове."""
+        head = "a9" * 20
+        gh = {"comments": {618: lenses(head)}, "default_branch": "main", "behind": {head: 0}}
+        self.poll(FakeGh([dict(_pr(618, head), branch="fix/b", base="feature/old")], **gh))
+        self.assertEqual((len(self.events("pr.stacked")), self.events("pr.quorum")), (1, []))
+        moved = [dict(_pr(618, head), branch="fix/b", base="main")]   # updated тот же: смена базы видна по списку
+        fake = self.poll(FakeGh(moved, **gh), after=60)
+        compares = [c[-1] for c in fake.calls if c[:2] == ["gh", "api"] and "/compare/" in c[-1]]
+        self.assertEqual(compares, [f"repos/{FakeGh.REPO}/compare/main...{head}"], "одно сравнение на смену базы")
+        self.assertEqual((self.events("pr.rebase"), len(self.events("pr.quorum"))), ([], 1))
+        fake = self.poll(FakeGh(moved, **gh), after=120)
+        self.assertFalse([c for c in fake.calls if "/compare/" in c[-1]], "база та же — без сравнения")
+        self.assertEqual(self.views(fake), [], "PR не менялся — без gh pr view")
+
+    def test_compare_failure_rechecks_the_base_next_pass(self):
+        head = "b9" * 20
+        prs = lambda base, upd="2026-11-04T10:00:00Z": [dict(_pr(619, head, upd), branch="fix/b", base=base)]  # noqa: E731
+        self.poll(FakeGh(prs("feature/old"), comments={619: lenses(head)}, default_branch="main"))
+        fake = FakeGh(prs("main", "2026-11-04T11:00:00Z"), comments={619: lenses(head)}, default_branch="main",
+                      behind={head: -1})
+        with self.assertRaises(RuntimeError):
+            self.poll(fake, after=60)
+        comments = [c for c in fake.calls if c[:2] == ["gh", "api"] and "/issues/" in c[-1]]
+        self.assertEqual((comments, self.views(fake)), ([], []), "PR не разбирается со старой базой")
+        self.assertEqual((self.pr(619)["base"], self.events("pr.rebase"), self.events("pr.quorum")),
+                         ("feature/old", [], []))
+        self.poll(FakeGh(prs("main", "2026-11-04T11:00:00Z"), comments={619: lenses(head)}, default_branch="main",
+                         behind={head: 0}), after=120)
+        self.assertEqual((self.events("pr.rebase"), len(self.events("pr.quorum"))), ([], 1))
+
+    def test_stack_reason_change_on_the_same_base_is_a_new_event(self):
+        """Линза backend #565 N2: родитель влит, ветка базы осталась — «ждёт #N» → «база X — не main», второе событие."""
+        head = "c8" * 20
+        parent = dict(_pr(620, "20" * 20), branch="fix/a", base="main")
+        child = dict(_pr(621, head), branch="fix/b", base="fix/a")
+        self.poll(FakeGh([parent, child], comments={621: lenses(head)}, default_branch="main"))
+        self.poll(FakeGh([dict(child, updated_at="2026-11-04T11:00:00Z")], comments={621: lenses(head)}, merged=[620],
+                         default_branch="main"), after=60)
+        self.assertEqual([("ждёт #620" in e["text"], "не main" in e["text"]) for e in self.events("pr.stacked")],
+                         [(True, False), (False, True)])
+        self.assertEqual(self.events("pr.quorum"), [])
+
+    def test_ci_none_unknown_twice_then_mergeable_gets_quorum(self):
+        """Линза backend #565 B1: PR без CI, задержанный по UNKNOWN и на перепроверке, получает кворум, когда GitHub
+        досчитал mergeable. До правки _recheck_ci выходил по none_head раньше разбора."""
+        head = "c9" * 20
+        gh = {"comments": {626: lenses(head)}, "ci": {626: ""}}
+        unk = {"mergeable": {626: "UNKNOWN"}}
+        self.poll(FakeGh([_pr(626, head)], **gh, **unk))
+        after = gh_source.NO_CHECKS_AFTER + 1
+        self.poll(FakeGh([_pr(626, head, "2026-11-04T10:40:00Z")], **gh, **unk), after=after)
+        t = after + gh_source.NO_CHECKS_EVERY + 1
+        self.poll(FakeGh([_pr(626, head, "2026-11-04T10:40:00Z")], **gh, **unk), after=t)
+        for _ in range(5):
+            t += gh_source.NO_CHECKS_EVERY + 1
+            self.poll(FakeGh([_pr(626, head, "2026-11-04T10:40:00Z")], **gh), after=t)
+        self.assertEqual(len(self.events("pr.quorum")), 1)
+
     def test_state_without_s601_fields_gets_a_fresh_view_before_the_quorum(self):
         """PR, разобранный до S60-1 (нет mergeable): кворум на прежней голове — после свежего gh pr view."""
         head = "ef" * 20

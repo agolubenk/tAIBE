@@ -471,10 +471,11 @@ class FakeGh:
     FILES = ["apps/backend/src/x.ts"]
 
     def __init__(self, open_prs, merged=(), broken=(), comments=None, closed=(), ci=None, mute=(), files=None,
-                 bodies=None, heads=None, mergeable=None, default_branch=None):
+                 bodies=None, heads=None, mergeable=None, default_branch=None, behind=None):
         self.open_prs, self.merged, self.broken = open_prs, set(merged), set(broken)
         self.mergeable = mergeable or {}        # номер → mergeable в gh pr view; по умолчанию MERGEABLE (S60-1)
         self.default_branch = default_branch    # origin/HEAD копии; None — git symbolic-ref падает
+        self.behind = behind or {}              # голова → behind_by сравнения с базой; по умолчанию 1 (squash базы), -1 — сбой
         self.files, self.bodies = files or {}, bodies or {}   # номер → пути файлов, тело PR
         self.heads = heads or {}    # номер → голова в gh pr view, если она новее списка (push между запросами)
         self.mute = set(mute)       # номера, у которых падает чтение комментариев
@@ -501,6 +502,11 @@ class FakeGh:
                         d[k] = v
                 out.append(d)
             return 0, json.dumps(out), ""
+        if cmd[:2] == ["gh", "api"] and cmd[-1].startswith(f"repos/{self.REPO}/compare/"):
+            head = cmd[-1].rsplit("...", 1)[1]
+            if self.behind.get(head, 1) < 0:
+                return 1, "", "HTTP 502"     # behind -1 — сравнение не прочиталось
+            return 0, f"{self.behind.get(head, 1)}\n", ""
         if cmd[:2] == ["gh", "api"] and cmd[-1].startswith(f"repos/{self.REPO}/issues/"):
             n = int(cmd[-1].split("/")[4])
             if n in self.mute:
