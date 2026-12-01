@@ -70,7 +70,6 @@ import {
 } from "./agent-identity/owner-agents";
 import { handleOwnerPromoted } from "./workspace-members/handle-owner-promoted";
 import { hideInaccessibleInvitationProjects } from "./project-access/hide-inaccessible-invitation-projects";
-import clearEmailVerificationOnAdminChange from "./user/controllers/clear-email-verification-on-admin-change";
 import deleteAccountData from "./user/controllers/delete-account-data";
 import prepareAdminUserRemoval from "./user/controllers/prepare-admin-user-removal";
 import { resolveAuthSecret } from "./utils/auth-secret";
@@ -85,6 +84,7 @@ import { authRateLimitOptions } from "./utils/auth-rate-limit";
 import { resolveFileSecret } from "./utils/file-secret";
 import { generateDemoName } from "./utils/generate-demo-name";
 import { passkeyOptions } from "./passkey/passkey-options";
+import { adminEmailChangeHook } from "./email-change/admin-change";
 import { emailChangePlugin } from "./email-change/plugin";
 import { passkeyHooksPlugin } from "./passkey/passkey-plugin";
 import { ADMIN_PLUGIN_OPTIONS } from "./reauth/admin-role";
@@ -849,7 +849,8 @@ export const auth = betterAuth({
               message: AGENT_FOLLOWS_OWNER,
             });
           }
-          return clearEmailVerificationOnAdminChange(user, ctx);
+          // TB-31 R-9: an administrator sets another user's email.
+          return adminEmailChangeHook(user, ctx);
         },
       },
       create: {

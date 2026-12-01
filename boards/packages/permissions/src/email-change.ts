@@ -41,6 +41,9 @@ export const EMAIL_CHANGE_ERRORS = {
   linkInvalid: "EMAIL_CHANGE_LINK_INVALID",
   // 409 on the last step: another account took the address meanwhile.
   emailTaken: "EMAIL_CHANGE_EMAIL_TAKEN",
+  // 400 on /admin/update-user (R-9): an administrator changes the own email
+  // in the profile, with the confirmations, not in the users panel.
+  ownViaProfile: "EMAIL_CHANGE_OWN_VIA_PROFILE",
 } as const;
 export type EmailChangeError =
   (typeof EMAIL_CHANGE_ERRORS)[keyof typeof EMAIL_CHANGE_ERRORS];

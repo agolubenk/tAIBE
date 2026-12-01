@@ -65,6 +65,20 @@ describe("EmailChangeNoticeEmail (TB-31 R-4)", () => {
     expect(html).not.toContain("Reset the password");
   });
 
+  it("admin-changed: says an administrator did it and every session is out", async () => {
+    const html = await render(
+      createElement(EmailChangeNoticeEmail, {
+        kind: "admin-changed",
+        newEmail: "m***@example.com",
+      }),
+    );
+    expect(html).toContain(
+      "An administrator of this Kaneo instance set the account&#x27;s email to m***@example.com",
+    );
+    expect(html).toContain("Every session was signed out");
+    expect(html).not.toContain("Reset the password");
+  });
+
   it("not-me: the reset button and why", async () => {
     const reset = "https://kaneo.example/auth/forgot-password";
     const html = await render(
@@ -81,6 +95,9 @@ describe("EmailChangeNoticeEmail (TB-31 R-4)", () => {
   it("subjects", () => {
     expect(emailChangeNoticeSubject("changed", "vi")).toBe(
       "Email của tài khoản Kaneo đã được thay đổi",
+    );
+    expect(emailChangeNoticeSubject("admin-changed", "de")).toBe(
+      "Ein Administrator hat die E-Mail-Adresse deines Kaneo-Kontos geändert",
     );
     expect(emailChangeNoticeSubject("not-me", "zh-TW")).toBe(
       "請變更你 Kaneo 帳號的密碼",

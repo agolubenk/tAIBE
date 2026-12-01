@@ -190,6 +190,18 @@ export async function deleteRequest(
     );
 }
 
+/**
+ * Password reset links of the user stop working: they went to an address
+ * that is no longer the account's (R-4 step 3, R-9).
+ */
+export async function deleteResetTokens(tx: Tx, userId: string) {
+  await tx
+    .delete(table)
+    .where(
+      and(like(table.identifier, "reset-password:%"), eq(table.value, userId)),
+    );
+}
+
 /** The address of the user's request row, live or expired, or null. */
 export async function requestEmail(
   tx: Tx,

@@ -55,25 +55,31 @@ export function sendConfirmStep(
   ).catch(logFailure(`confirm ${send.step}`));
 }
 
-/** «Email changed» to both addresses: the new one is masked in both. */
+/**
+ * «Email changed» to both addresses: the new one is masked in both. The
+ * person did it (R-4, "changed") or an administrator did (R-9,
+ * "admin-changed").
+ */
 export function sendChanged(input: {
+  kind?: "changed" | "admin-changed";
   oldEmail: string;
   newEmail: string;
   locale: string | null;
   headers: Headers | null | undefined;
 }): void {
+  const kind = input.kind ?? "changed";
   const context = getEmailRequestContext(input.headers);
   for (const to of [input.oldEmail, input.newEmail]) {
     void sendEmailChangeNoticeEmail(
       to,
-      emailChangeNoticeSubject("changed", input.locale),
+      emailChangeNoticeSubject(kind, input.locale),
       {
-        kind: "changed",
+        kind,
         newEmail: maskEmail(input.newEmail),
         locale: input.locale,
         ...context,
       },
-    ).catch(logFailure("changed"));
+    ).catch(logFailure(kind));
   }
 }
 
