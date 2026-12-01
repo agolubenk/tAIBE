@@ -9,11 +9,14 @@ import { fellInTx, publishFelling } from "../fell/fell-trees";
 import type { Tx } from "../tx";
 import type { ActionOutcome, AppliedStep } from "./action-outcome";
 import { ApprovalFailure } from "./approval-failure";
+import { assertApprovedStatus } from "./approved-status";
 import {
   type ApprovalAction,
   approvalParamsHash,
   isGrantApprovalAction,
 } from "./approval-params";
+import { applyBatchClose } from "./batch-close-apply";
+import { isBatchClose } from "./batch-close-params";
 import {
   attachLabelGrant,
   createLabelGrant,
@@ -63,6 +66,12 @@ async function applyStatus(
   const path = statusPath(task.status, target);
   if (path.kind === "already") return NOTHING;
   if (path.kind === "unreachable") throw new ApprovalFailure(path.reason);
+  await assertApprovedStatus(
+    tx,
+    task.projectId,
+    target,
+    approval.action === "close_task",
+  );
 
   const changes: { before: typeof task; after: typeof task }[] = [];
   let current = task;
@@ -183,6 +192,10 @@ export async function runApprovalAction(
   }
   switch (action) {
     case "close_task":
+      // TB-108: a list of cards, each to its project's final column.
+      return isBatchClose(action, approval.params)
+        ? applyBatchClose(tx, approval, actor)
+        : applyStatus(tx, approval, actor);
     case "reopen_task":
       return applyStatus(tx, approval, actor);
     case "set_priority":

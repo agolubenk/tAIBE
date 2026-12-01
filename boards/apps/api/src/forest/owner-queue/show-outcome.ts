@@ -1,6 +1,7 @@
 import { journalQueue } from "./queue-actor";
 import type { QueueClient } from "./queue-client";
-import { type ApprovalRow, saveItemState } from "./sync-store";
+import { isBatchClose } from "../approval/batch-close-params";
+import { type ApprovalRow, batchReportOf, saveItemState } from "./sync-store";
 
 function moscow(date: Date | null): string {
   if (!date) return "";
@@ -21,6 +22,12 @@ const FAIL_TEXT: Record<string, string> = {
   target_felled: "карточка срублена",
   card_is_closed: "карточка уже в «Брёвнах», оттуда пути нет",
   card_not_closed: "карточка уже в работе",
+  status_gone:
+    "такого статуса в проекте карточки больше нет (колонку переименовали или карточку перенесли), нужна новая заявка",
+  status_not_closing:
+    "статус из заявки больше не закрывает карточку, нужна новая заявка",
+  status_closes:
+    "статус из заявки теперь закрывает карточку, нужна новая заявка",
   params_mismatch: "параметры заявки не совпали с тем, что вы видели",
   params_missing: "в заявке не хватает параметров",
   label_gone: "метки больше нет",
@@ -84,6 +91,11 @@ export async function showOutcome(client: QueueClient, row: ApprovalRow) {
             /\s+\./,
             ".",
           );
+  // TB-108: a consumed batch says how many cards closed and which were not.
+  if (row.status === "consumed" && isBatchClose(row.action, row.params)) {
+    const report = await batchReportOf(row.id);
+    if (report) note = `${note} Итог: ${report}`.slice(0, 2000);
+  }
   if (!answeredHere && row.status !== "failed") {
     const check = await client.get("checks", itemId);
     const choice = check?.data.choice;
