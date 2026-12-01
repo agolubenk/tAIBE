@@ -8,6 +8,7 @@ import {
   REAUTH_ERRORS,
 } from "@kaneo/permissions";
 import { APIError } from "better-auth/api";
+import { moveEmailChangeInitiator } from "../email-change/session-steps";
 import { availableMethods } from "../reauth/methods";
 import {
   failureCount,
@@ -113,6 +114,12 @@ export async function replaceConfirmedSession(
   )
     return;
   await ctx.context.internalAdapter.deleteSession(previous.session.token);
+  // TB-31 R-4: the new session takes the old one's place in an email change.
+  await moveEmailChangeInitiator(
+    fresh.user.id,
+    previous.session.id,
+    fresh.session.id,
+  );
   await revokeSessionConnections(
     fresh.user.id,
     [previous.session.id],

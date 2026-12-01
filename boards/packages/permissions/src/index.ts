@@ -150,6 +150,22 @@ export {
 } from "./reauth.js";
 
 export {
+  EMAIL_CHANGE_DENY_HINT,
+  EMAIL_CHANGE_ERRORS,
+  EMAIL_CHANGE_MAX_PER_HOUR,
+  EMAIL_CHANGE_PAGE,
+  EMAIL_CHANGE_ROUTES,
+  EMAIL_CHANGE_TTL_HOURS,
+  type EmailChangeConfirmed,
+  type EmailChangeDenied,
+  type EmailChangeError,
+  type EmailChangeInspect,
+  type EmailChangeStatus,
+  type EmailChangeStep,
+  maskEmail,
+} from "./email-change.js";
+
+export {
   isAllowedUsername,
   isEmailLogin,
   RESERVED_USERNAMES,

@@ -2,17 +2,8 @@ import { and, eq, sql } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import db from "../../database";
 import { cardMetaTable } from "../../database/forest-schema";
+import { isUniqueViolation } from "../../database/unique-violation";
 import type { CardMetaPatch } from "./card-patch";
-
-const UNIQUE_VIOLATION = "23505";
-
-function isUniqueViolation(error: unknown) {
-  const cause = (error as { cause?: { code?: string } })?.cause;
-  return (
-    (error as { code?: string })?.code === UNIQUE_VIOLATION ||
-    cause?.code === UNIQUE_VIOLATION
-  );
-}
 
 // Upsert: the first write creates the row with the defaults for the rest.
 // With expectedRevision (TB-142) the write is conditional in one statement and

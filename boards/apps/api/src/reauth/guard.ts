@@ -1,4 +1,8 @@
-import { REAUTH_ERRORS, type ReauthErrorBody } from "@kaneo/permissions";
+import {
+  EMAIL_CHANGE_ROUTES,
+  REAUTH_ERRORS,
+  type ReauthErrorBody,
+} from "@kaneo/permissions";
 import { APIError, type getSessionFromCtx } from "better-auth/api";
 import { adminEmailChanges } from "../user/controllers/clear-email-verification-on-admin-change";
 import { setsLogin } from "../username/username-login";
@@ -36,7 +40,8 @@ export type SessionResolver = (
  * confirmation. `/update-user` that sets the login (R-1) is guarded: the login
  * signs in like the email does. Adding and removing a passkey (R-6) is guarded
  * here, not by the plugin's `freshSessionMiddleware`: that one reads the
- * session age, and `freshAge` is 0. The email change follows.
+ * session age, and `freshAge` is 0. Starting an email change (R-4) is
+ * guarded; «Send again» and «Cancel» are not.
  */
 const ALWAYS_GUARDED = new Set([
   "/api-key/create",
@@ -49,6 +54,7 @@ const ALWAYS_GUARDED = new Set([
   "/passkey/generate-register-options",
   "/passkey/verify-registration",
   "/passkey/delete-passkey",
+  EMAIL_CHANGE_ROUTES.start,
 ]);
 
 /** What a route needs: always a fresh session, only for an email change, or nothing. */

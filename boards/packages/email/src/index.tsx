@@ -1,5 +1,7 @@
 export { OTP_EXPIRY_SECONDS } from "./otp-expiry";
 export {
+  sendEmailChangeConfirmEmail,
+  sendEmailChangeNoticeEmail,
   sendMagicLinkEmail,
   sendNotificationEmail,
   sendOtpEmail,
@@ -15,6 +17,8 @@ export {
   passkeyAddedSubject,
   passkeyDisplayName,
 } from "./templates/passkey-added";
+export { emailChangeConfirmSubject } from "./templates/email-change-confirm";
+export { emailChangeNoticeSubject } from "./templates/email-change-notice";
 export { reauthCodeSubject } from "./templates/reauth-code";
 export type { BoardColumnIcon } from "./components/board-column";
 export type {
