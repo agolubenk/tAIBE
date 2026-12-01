@@ -32,9 +32,11 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 import lineage as L  # noqa: E402
 import lineage_reap as R  # noqa: E402
 
-# Номер — место ключа в team.roles (как role_num в spawn_session.sh); вторые сессии — после базовых ролей.
-ORDER = ("coord", "release", "backend", "frontend", "plan", "boards", "backend-2", "frontend-2")
-NUM = {"coord": 1, "plan": 2, "frontend": 3, "backend": 4, "release": 5, "boards": 6, "backend-2": 7, "frontend-2": 8}
+# Номер — место ключа в team.roles (как role_num в spawn_session.sh); вторые сессии — после базовых ролей. Роли
+# всех продуктов: у продукта может быть не каждая (backend-3 — только у HR), номер у роли один на все продукты.
+ORDER = ("coord", "release", "backend", "frontend", "plan", "boards", "backend-2", "frontend-2", "backend-3")
+NUM = {"coord": 1, "plan": 2, "frontend": 3, "backend": 4, "release": 5, "boards": 6, "backend-2": 7, "frontend-2": 8,
+       "backend-3": 9}
 LABEL = "space.hrhelper.nerve"  # до OPS-25 — один Нерв на Mac для всех продуктов
 # «Роли нет» — свой код: 1 Python отдаёт и на трейсбек (сбой импорта, исключение), и по нему открылась бы вторая
 # сессия живой роли.
@@ -94,10 +96,11 @@ def role_rows(sx, root, product=None):
 
 
 def live_roles(rows):
-    """Роль → её живая сессия; сменённые наследником (квитанция или живой потомок той же роли) не в счёт."""
+    """Роль → её живая сессия; сменённые наследником (квитанция или живой потомок той же роли) и роли сверх доли
+    владельца, закончившие смену (метка lineage.py surplus), не в счёт: их место сторож отдаёт новой доле."""
     best = {}
     for r in rows:
-        if r["ack"] or R.successor_gen(rows, r):
+        if r["ack"] or r.get("surplus") or R.successor_gen(rows, r):
             continue
         if r["role"] not in best or r["age_h"] < best[r["role"]]["age_h"]:
             best[r["role"]] = r
@@ -320,12 +323,15 @@ def gate_limits():
 
 def live_sessions(sx):
     """Живые сессии Claude Code на машине (все продукты): файл сессии, живой pid того же старта, argv0 claude.
-    Сессия на паузе (SIGSTOP) — тоже живая: память она держит."""
+    Сессия на паузе (SIGSTOP) — тоже живая: память она держит. Фоновые сессии claude-mem (папка
+    ~/.claude-mem/observer-sessions) — не сессии людей и ролей: их держит сам claude-mem, память видна в mem_warn."""
     procs = sx.procs()
     n = 0
     for f in L.sessions_dir().glob("*.json"):
         d = L.read_json(f)
         if not isinstance(d, dict) or not isinstance(d.get("pid"), int):
+            continue
+        if "/.claude-mem/" in str(d.get("cwd") or ""):
             continue
         p = procs.get(d["pid"])
         if p is not None and L.argv0(p) == "claude" and L.norm(p.start) == L.norm(d.get("procStart")):

@@ -10,11 +10,13 @@ import { requireWorkspacePermission } from "../../utils/require-workspace-permis
 import {
   isTokenCaller,
   maskForTokenCaller,
+  maskPageForTokenCaller,
 } from "../../utils/token-caller-text";
 import { workspaceAccess } from "../../utils/workspace-access-middleware";
 import { getLog } from "../read/get-log";
 import { listLogs } from "../read/list-logs";
 import { listSectors } from "../read/list-sectors";
+import { shownComment, uncutClips } from "../read/uncut-text";
 import { detectSectors } from "../sector/detect-sectors";
 import {
   detectedSectorSchema,
@@ -108,22 +110,34 @@ export const readRoutes = apiRouter<BaseVariables & { workspaceId: string }>()
       take,
       tokenCaller: isTokenCaller(c),
     });
-    return c.json({ ...page, items: maskForTokenCaller(c, page.items) }, 200);
+    return c.json(maskPageForTokenCaller(c, page), 200);
   })
   .openapi(getLogRoute, async (c) => {
     const { workspaceId, logId } = c.req.valid("param");
     const log = await getLog(workspaceId, logId);
+    const tokenCaller = isTokenCaller(c);
     // Claude #388 B2: a seed hash is of the raw body. With the masked body
     // and the rest of the text known, it would check a guess at a secret.
-    const seeds = isTokenCaller(c)
-      ? log.seeds.map(({ contentHash: _hash, ...seed }) => seed)
+    // TB-203: felling cuts a history entry at HISTORY_CONTENT_CHARS (N3), a
+    // seed's description and comments and its body, maybe inside a secret
+    // that redact then does not know.
+    const seeds = tokenCaller
+      ? log.seeds.map(({ contentHash: _hash, ...seed }) => ({
+          ...seed,
+          body: uncutClips(seed.body),
+        }))
       : log.seeds;
+    const history = (log.history as Record<string, unknown>[]).map((entry) =>
+      tokenCaller && typeof entry.content === "string"
+        ? { ...entry, content: shownComment(entry.content) }
+        : entry,
+    );
     return c.json(
       maskForTokenCaller(c, {
         ...log,
         seeds,
         fields: log.fields as Record<string, unknown>,
-        history: log.history as Record<string, unknown>[],
+        history,
       }),
       200,
     );
@@ -131,9 +145,13 @@ export const readRoutes = apiRouter<BaseVariables & { workspaceId: string }>()
   .openapi(listSectorsRoute, async (c) => {
     const { workspaceId } = c.req.valid("param");
     const { status } = c.req.valid("query");
-    return c.json(await listSectors(workspaceId, status), 200);
+    // TB-179: a sector's name holds its root card's title.
+    return c.json(
+      maskForTokenCaller(c, await listSectors(workspaceId, status)),
+      200,
+    );
   })
   .openapi(detectSectorsRoute, async (c) => {
     const { workspaceId } = c.req.valid("param");
-    return c.json(await detectSectors(workspaceId), 200);
+    return c.json(maskForTokenCaller(c, await detectSectors(workspaceId)), 200);
   });

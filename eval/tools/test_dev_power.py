@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """dev_power.py и agents_up.py --down: порядок служб (headroom первым при включении, последним при выключении);
 загружается только свой plist; метки и bundle id — по спискам, в AppleScript — аргументом; Docker с контейнерами —
-только с подтверждением; ярлыки и автозагрузка; роли, закрытые «ВЫКЛ», — команда для «ВКЛ»; выключение при живых
+только с подтверждением; ярлыки, автозагрузка и сторож команды; выключение при живых
 сессиях без терминала — отказ. launchctl, osascript, open, docker и pgrep подменены.
 
 Run: python3 -I eval/tools/test_dev_power.py
@@ -52,6 +52,8 @@ class Base(unittest.TestCase):
             self.loaded.add(Path(cmd[3]).stem)
         elif cmd[:2] == ("launchctl", "bootout"):
             self.loaded.discard(cmd[2].split("/")[-1])
+        elif cmd[:2] == ("launchctl", "kickstart"):
+            rc = getattr(self, "kick_rc", 0)
         elif cmd[0] == "osascript":
             bundle = cmd[-1]
             if "is running" in cmd[4]:
@@ -114,17 +116,6 @@ class AgentsTest(Base):
         self.assertNotIn("com.docker.docker", self.running)
 
 
-class RolesTest(Base):
-    def test_roles_saved_and_hinted_once(self):
-        out = "taibe coord-ab12\ntaibe backend-2-cd34\nops health\nhr-helper plan-ef56\n"
-        with mock.patch.object(D.T, "tmux", lambda *a: subprocess.CompletedProcess(a, 0, out, "")):
-            D.save_roles()
-        hint = D.roles_hint()
-        self.assertEqual(hint, ["bash eval/tools/spawn_session.sh --launch --product taibe --roles coord,backend-2",
-                                "bash eval/tools/spawn_session.sh --launch --product hr-helper --roles plan"])
-        self.assertEqual(D.roles_hint(), [])
-
-
 class InstallTest(Base):
     def test_install_writes_shortcuts_and_login_agent(self):
         self.assertEqual(D.install(lambda m: None), 0)
@@ -132,17 +123,21 @@ class InstallTest(Base):
         self.assertEqual(os.stat(on).st_mode & 0o777, 0o755)
         self.assertIn("agents_up.py --down", off.read_text())
         self.assertNotIn("--down", on.read_text())
+        self.assertIn("agents_up.py --attach", on.read_text())  # окно ярлыка — окно ролей
         d = plistlib.loads(D.plist(D.LABEL_UP).read_bytes())
         self.assertTrue(d["RunAtLoad"])
         self.assertNotIn("KeepAlive", d)  # один раз при входе
         self.assertTrue(d["ProgramArguments"][-1].endswith("agents_up.py"))
-        self.assertEqual(self.acts("bootstrap"), [D.LABEL_UP])
+        self.assertEqual(self.acts("bootstrap"), [D.LABEL_KEEPER, D.LABEL_UP])
+        keeper = plistlib.loads(D.plist(D.LABEL_KEEPER).read_bytes())
+        self.assertEqual((keeper["StartInterval"], keeper["ProgramArguments"][-2:]), (600, ["up", "4"]))
 
     def test_uninstall(self):
         D.install(lambda m: None)
         D.uninstall(lambda m: None)
         self.assertFalse((self.home / "Desktop" / D.DESKTOP_ON).exists())
         self.assertFalse(D.plist(D.LABEL_UP).exists())
+        self.assertFalse(D.plist(D.LABEL_KEEPER).exists())
 
     def test_dev_home_only_in_tests(self):
         with mock.patch.dict(os.environ, {"TAIBE_DEV_TEST": ""}):
@@ -164,6 +159,76 @@ class DownTest(Base):
     def test_answer_no_cancels(self):
         self.assertEqual(self.down(1, tty=True, answer="n"), 1)
         self.assertEqual(self.acts("bootout"), [])
+
+
+class Attach(Base):
+    """Ярлык «ВКЛ» (--attach): роли — в фоне, окно ярлыка — окно ролей tmux; ✗ в сводке — сначала Enter."""
+
+    def up(self, summary=0, server="1:2", tmux_env=None, tty=True):
+        self.execs, self.bg, self.asked, self.team_up = [], [], [], []
+        with mock.patch.dict(os.environ, {}), \
+                mock.patch.object(A.D, "agents_on", lambda log: None), mock.patch.object(A.D, "apps_on", lambda log: None), \
+                mock.patch.object(A.T, "ensure", lambda: 1), mock.patch.object(A, "port_open", lambda port: True), \
+                mock.patch.object(A, "summary", lambda: summary), mock.patch.object(A.T, "server_info", lambda: server), \
+                mock.patch.object(A.TP, "up", lambda log: self.team_up.append(1)), \
+                mock.patch.object(A.subprocess, "Popen", lambda cmd, **kw: self.bg.append((cmd, kw))), \
+                mock.patch.object(A.os, "execvp", lambda f, args: self.execs.append(args)), \
+                mock.patch.object(sys.stdin, "isatty", lambda: tty), \
+                mock.patch("builtins.input", getattr(self, "input_hook", None) or self.asked.append), \
+                mock.patch("builtins.print"):
+            os.environ.pop("TMUX", None)
+            if tmux_env:
+                os.environ["TMUX"] = tmux_env
+            return A.main(["--attach"])
+
+    def test_team_in_background_then_attach(self):
+        """Роли открывает задача launchd входа (dev-up): release от неё получает Контроль (SE-155, Claude-линза #457 B1)."""
+        self.up()
+        self.assertEqual(self.team_up, [])  # не ждёт открытия ролей
+        self.assertEqual([c for c in self.calls if c[:2] == ("launchctl", "kickstart")],
+                         [("launchctl", "kickstart", f"gui/{os.getuid()}/{D.LABEL_UP}")])  # без -k: работающую не рвёт
+        self.assertEqual(self.bg, [])
+        self.assertEqual(self.execs, [[A.T.tmux_bin(), "-L", A.T.socket(), "attach"]])
+        self.assertEqual(self.asked, [])
+        self.assertTrue((self.home / "conf" / f"{A.T.socket()}.attach").exists())  # роли не откроют второе окно
+
+    def test_job_not_started_team_in_detached_background(self):
+        self.kick_rc = 113  # задачи dev-up нет (не установлена): роли всё равно открываются, Контроль — s-пунктом
+        self.up()
+        (cmd, kw), = self.bg
+        self.assertEqual(cmd[-2:], [str(Path(A.__file__).resolve().parent / "team_plan.py"), "up"])
+        self.assertTrue(kw["start_new_session"])  # закрытое окно не обрывает открытие ролей
+        self.assertEqual(len(self.execs), 1)
+
+    def test_failed_summary_waits_for_enter(self):
+        self.up(summary=1)
+        self.assertEqual(len(self.asked), 1)
+        self.assertEqual(len(self.execs), 1)
+
+    def test_ctrl_c_at_enter_no_attach(self):
+        def stop(prompt):
+            raise KeyboardInterrupt
+        self.input_hook = stop
+        self.assertEqual(self.up(summary=1), 1)
+        self.assertEqual(self.execs, [])
+
+    def test_no_server_no_attach(self):
+        self.assertEqual(self.up(server=None), 1)
+        self.assertEqual(self.execs, [])
+
+    def test_inside_tmux_no_nested_attach(self):
+        self.assertEqual(self.up(tmux_env="/tmp/tmux-501/default,1,0"), 0)
+        self.assertEqual(self.execs, [])
+
+    def test_login_agent_keeps_team_in_foreground(self):
+        with mock.patch.object(A.D, "agents_on", lambda log: None), mock.patch.object(A.D, "apps_on", lambda log: None), \
+                mock.patch.object(A.T, "ensure", lambda: 1), mock.patch.object(A, "port_open", lambda port: True), \
+                mock.patch.object(A, "summary", lambda: 0), mock.patch.object(A.os, "execvp", self.fail), \
+                mock.patch.object(A.subprocess, "Popen", self.fail), mock.patch("builtins.print"):
+            ran = []
+            with mock.patch.object(A.TP, "up", lambda log: ran.append(1)):
+                self.assertEqual(A.main([]), 0)
+        self.assertEqual(ran, [1])
 
 
 if __name__ == "__main__":

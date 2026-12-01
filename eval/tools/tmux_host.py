@@ -19,8 +19,9 @@
 launchd, а не сессии, которая открыла окно (CLAUDECODE, TAIBE_LINEAGE, CLAUDE_CODE_SSE_PORT и песочница сессии в окна
 не попадают); `update-environment` пустой. Панель запускает пусковой скрипт через `<login shell> -l -i -c`, как окно
 Terminal: ANTHROPIC_BASE_URL (headroom) и PATH к claude приходят из ~/.zshrc.
-Закрывает панель только close_pane() — сторож lineage_retire; CLI для этого нет. Ввод, экран и закрытие окон tmux
-агентам запрещает merge-guard (merge_guard_tmux.py).
+Закрывает панель только close_pane() — сторож lineage_retire; CLI для этого нет. Клавиши в меню лимита — только
+limit_unstick.unstick() (SE-174), его зовёт демон Нерва. Ввод, экран и закрытие окон tmux агентам запрещает merge-guard
+(merge_guard_tmux.py).
 Тесты: TAIBE_TMUX — подставной tmux, TAIBE_TMUX_SOCKET — имя сервера, TAIBE_TMUX_SERVICE=off — без launchctl,
 TAIBE_TMUX_CONF_DIR — папка конфига.
 """
@@ -161,6 +162,8 @@ def conf_text(py, tools):
         "set -g set-titles on",
         'set -g set-titles-string "#S · #W"',
         "set -g status-interval 15",
+        "set -g status-left-length 40",
+        'set -g status-left "[#S] Ctrl+b: w окна, d выйти "',  # подсказка владельцу: экран tmux закрывает ярлык
         "set -g status-right-length 70",
         f'set -g status-right "#({run} status-line)"',
         f'setw -g window-status-format "{mark}#I:#W#[default]"',
@@ -275,6 +278,12 @@ def launcher_ok(path):
             and second == "unset CLAUDE_CODE_CHILD_SESSION CLAUDECODE")
 
 
+def claim_attach():
+    """Окно attach уже открывается (ярлык «ВКЛ»): ближайшие ATTACH_GAP с роли не откроют своё."""
+    conf_dir().mkdir(parents=True, exist_ok=True)
+    write_private(conf_dir() / f"{socket()}.attach", str(time.time()))
+
+
 def want_attach():
     """Окно attach: к серверу никто не подключён и его не просили последние ATTACH_GAP с (Terminal и zsh поднимают
     клиента дольше, чем открывается следующая роль, — иначе снова окно на роль)."""
@@ -286,7 +295,7 @@ def want_attach():
             return False
     except OSError:
         pass
-    write_private(mark, str(time.time()))
+    claim_attach()
     return True
 
 

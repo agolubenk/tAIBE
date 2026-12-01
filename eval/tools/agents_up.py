@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Сервисы сессий одной командой (OPS-82): MCP-хаб, сервер tmux ролей, окна сервисов в tmux, сводка.
 
-  python3 -I eval/tools/agents_up.py            включить разработку: снятые службы, хаб, tmux, окна сервисов, Ollama
+  python3 -I eval/tools/agents_up.py            включить разработку: службы, хаб, tmux, окна сервисов, Ollama, роли
+  python3 -I eval/tools/agents_up.py --attach   то же, роли — в фоне, а это окно Terminal — окно ролей (ярлык «ВКЛ»)
   python3 -I eval/tools/agents_up.py --status   только сводка
   python3 -I eval/tools/agents_up.py --down     выключить разработку (спросит, если живы сессии Claude; --yes — нет)
 Ярлыки «Разработка ВКЛ/ВЫКЛ» на рабочем столе и автозагрузка — dev_power.py install.
@@ -25,6 +26,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tmux_host as T  # noqa: E402
 import dev_power as D  # noqa: E402
 import team_status as TS  # noqa: E402
+import team_plan as TP  # noqa: E402
 
 OPS = "ops"
 
@@ -46,7 +48,8 @@ def ops_windows():
     return [("health", health),
             ("hub", f"tail -n 40 -F {shlex.quote(str(logs / 'hr-helper-mcp-hub' / 'hub.log'))}"),
             ("nerve", f"tail -n 40 -F {shlex.quote(str(nerve))}"),
-            ("memguard", f"tail -n 40 -F {shlex.quote(str(Path.home() / '.claude' / 'memguard' / 'memguard.err.log'))}")]
+            ("memguard", f"tail -n 40 -F {shlex.quote(str(Path.home() / '.claude' / 'memguard' / 'memguard.err.log'))}"),
+            ("team", f"tail -n 40 -F {shlex.quote(str(logs / 'taibe-team.log'))}")]  # роли открываются: что и почему
 
 
 def open_ops():
@@ -141,7 +144,7 @@ def down(yes):
           + "headroom, хаб MCP и serena, Нерв, службы досок, Docker, Ollama.")
     if n:
         print(f"Сессий Claude сейчас: {n}. Те, что вне tmux, не закроются: они держат память и до «ВКЛ» останутся "
-              "без API (headroom) и MCP. Роли после «ВКЛ» сами не вернутся — «ВКЛ» покажет команду.")
+              "без API (headroom) и MCP. Роли «ВКЛ» откроет снова по плану команды (12, доли — из очереди).")
     if (n or roles) and not ask("Выключить разработку?"):
         print("отменено")
         return 1
@@ -149,8 +152,7 @@ def down(yes):
         print("отменено")
         return 1
     before = mem()
-    D.save_roles()
-    D.agents_off(print)
+    D.agents_off(print)  # первым снимается сторож команды — он не откроет роли заново
     stopped = hub_cmd("stop", 120) and not port_open(3050)
     print(f"  {'✓' if stopped else '✗'} хаб MCP и serena " + ("остановлены" if stopped else "не остановились"))
     D.apps_off(print, ask)
@@ -164,24 +166,77 @@ def down(yes):
     return 0
 
 
+def team_bg():
+    """Команда ролей в фоне (ярлык «ВКЛ»): окно сразу становится окном tmux, роли появляются в нём по мере открытия.
+    Роли открывает задача launchd входа (dev-up: этот же файл без --attach, все роли без предела): release, открытый
+    задачей, получает Контроль (lineage seat ждёт задачу launchd, SE-155). Задача не запустилась — прежний фон: роли
+    откроются, Контроль — s-пунктом владельцу. Запуск, заставший сторожа за работой, выходит по замку team.lock."""
+    r = D.run("launchctl", "kickstart", f"{D.domain()}/{D.LABEL_UP}")  # работает — kickstart без -k ничего не делает
+    if r.returncode == 0:
+        print(f"  роли открываются в фоне — появятся окнами tmux; ход — {D.home() / 'Library' / 'Logs'}"
+              "/taibe-dev-up.log")
+        return
+    log = D.home() / "Library" / "Logs" / "taibe-team.log"
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "a", encoding="utf-8") as out:
+        subprocess.Popen([sys.executable, "-I", "-u", str(Path(__file__).resolve().parent / "team_plan.py"), "up"],
+                         stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+    print(f"  задача {D.LABEL_UP} не запустилась ({(r.stderr or '').strip() or r.returncode}): роли открываются в "
+          f"фоне, Контроль новому release — s-пунктом владельцу; ход — {log}")
+
+
+def attach(ok):
+    """Это окно Terminal становится окном ролей (`tmux -L agents attach`). Сводка с ✗ — сначала Enter: иначе tmux
+    закроет её экраном ролей. Возврат — окно ролей не открыто или из него вышли; ярлык допечатает строку о закрытии."""
+    if T.server_info() is None:
+        print("  сервер tmux не отвечает — окно ролей не открыть; роли откроются окнами Terminal")
+        return 1
+    if os.environ.get("TMUX"):
+        print("  это окно уже внутри tmux: все окна — Ctrl+b, затем w")
+        return 0
+    if not ok and sys.stdin.isatty():
+        try:
+            input("  выше ✗ — что не поднялось. Enter — открыть окно ролей: ")
+        except (EOFError, KeyboardInterrupt):
+            print("\n  окно ролей не открыто — открыть: tmux -L agents attach")
+            return 1
+    print("  окно ролей: Ctrl+b, затем w — все окна; Ctrl+b, затем d — выйти (роли работают дальше)")
+    cmd = [T.tmux_bin(), "-L", T.socket(), "attach"]
+    T.claim_attach()  # отметка свежая: ожидание Enter могло быть дольше ATTACH_GAP
+    try:
+        os.execvp(cmd[0], cmd)
+    except OSError:
+        print(f"  окно ролей не открылось — открыть вручную: {' '.join(cmd)}")
+    return 1
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="agents_up.py", description=(__doc__ or "").split("\n", 1)[0])
     ap.add_argument("--status", action="store_true", help="только сводка")
     ap.add_argument("--down", action="store_true", help="выключить разработку (dev_power.py)")
     ap.add_argument("--yes", action="store_true", help="с --down: не спрашивать про живые сессии")
+    ap.add_argument("--no-team", action="store_true", help="только службы, без команды ролей")
+    ap.add_argument("--attach", action="store_true", help="роли в фоне, затем это окно — окно ролей tmux (ярлык «ВКЛ»)")
     a = ap.parse_args(argv)
     if a.down:
         return down(a.yes)
     if not a.status:
+        if a.attach:
+            T.claim_attach()  # роль, открытая сторожем до подключения окна, не откроет второе окно Terminal
         D.agents_on(print)  # снятые «ВЫКЛ» службы — обратно (headroom первым)
         if T.ensure() == 0:
             open_ops()
         D.apps_on(print)
         if not port_open(3050):  # последним: старт хаба с serena — до минуты, остальное его не ждёт
             hub_cmd("start", 300)
-        for cmd in D.roles_hint():
-            print(f"  роли, закрытые «ВЫКЛ», — поднять: {cmd}")
-    return summary()
+        D.trim_log("taibe-dev-up.log")
+        D.trim_log("taibe-team.log")
+        if a.attach and not a.no_team:
+            team_bg()
+        elif not a.no_team:
+            TP.up(log=print)  # роли по продуктам: 12 (доли — из очереди владельца), при нехватке памяти — 10
+    rc = summary()
+    return attach(rc == 0) if a.attach and not a.status else rc
 
 
 if __name__ == "__main__":
