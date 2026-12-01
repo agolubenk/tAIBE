@@ -26,9 +26,9 @@ export const DROPS_VALUE = /[(){}[\];,<>\\]|[^\x21-\x7e]/;
 // A type name is capitalized words with no digit. Since the value ends at `,`
 // and `;` (#283 B2), the comma no longer drops `apiKey: ApiKeyUsageRow,`.
 // TB-193: such a value is a type only if `,`, `;` or `)` comes right after
-// it (`next`), as in a parameter list or a type literal (today the value
-// patterns glue `)` to the value, and the punctuation rule drops it; the set
-// keeps it so the rule does not depend on a pattern). Elsewhere it may be
+// it (`next`), as in a parameter list or a type literal (the value patterns
+// glue `)` to the value; redact() cuts one final `)` before it judges, and
+// in an annotation the `)` is `next`, SE-205). Elsewhere it may be
 // a passphrase (CLIENT_SECRET=<capitalized words> at the end of a line) and
 // is masked. TB-213: redact() gives `next` only in an annotation (a bare `:`
 // before the value, `annotation` in index.ts); after `=`, `:=`, `=>` or a
@@ -38,9 +38,19 @@ export const DROPS_VALUE = /[(){}[\];,<>\\]|[^\x21-\x7e]/;
 // is not a type context: an .env value ends there.
 const TYPE_NAME = /^(?:[A-Z][a-z]+)+$/;
 const TYPE_CONTEXT = new Set([",", ";", ")"]);
-const CAMEL_NAME = /^[a-z]+(?:[A-Z][a-z0-9]*)*$/;
+// TB-217: a hump of a camelCase name is a word: a capital, 2+ lowercase
+// letters, then digits if any (jwtSecret, accessTokenValue, apiKey2). With
+// `[A-Z][a-z0-9]*` any key of letters and digits that starts with a lowercase
+// run read as a name (aOeXGXnVAOCbb1hL97O5): of 20 000 such random keys of 20
+// characters after API_TOKEN= or CLIENT_SECRET=, 14 396 stayed open, now 1
+// (passwordAssignment has no such filter). A capital with no
+// lowercase after it, a digit inside a hump or a hump of one lowercase letter
+// is a key. The price: a name with such a hump (tokenOrNull, apiKeyV2) after
+// a credential name is masked. On `git ls-files` of tAIBE, HR_Helper-v2 and
+// hr_hf_helper the rule adds one mask, a fake key in a test.
+const CAMEL_NAME = /^[a-z]+(?:[A-Z][a-z]{2,}[0-9]*)*$/;
 // TB-195: a camelCase name with at least one capital inside (jwtSecret).
-const HUMPED_NAME = /^[a-z]+(?:[A-Z][a-z0-9]*)+$/;
+const HUMPED_NAME = /^[a-z]+(?:[A-Z][a-z]{2,}[0-9]*)+$/;
 const DOTTED_NAME = /^[A-Za-z_$]+(?:\.[A-Za-z_$]+)+$/;
 
 // A name of code: a dotted name (options.api_key) or a camelCase name with a
