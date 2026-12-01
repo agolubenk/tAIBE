@@ -145,6 +145,8 @@ describe("TB-31 R-9: an administrator sets another user's email", () => {
   it("signs the user out, kills reset links and the user's own change, emails both addresses", async () => {
     const { app } = createApp();
     const admin = await instanceAdmin(app);
+    // signUpWithSession signs up (autoSignIn) and signs in: count, not «one».
+    const adminSessions = await countSessions(admin.userId);
     const ivan = await person(app);
     const oldEmail = (await loadUser(ivan.userId))?.email ?? "";
     const wanted = `${randomUUID()}@example.org`;
@@ -198,12 +200,13 @@ describe("TB-31 R-9: an administrator sets another user's email", () => {
         newEmail: "r***@example.com",
       });
     }
-    expect(await countSessions(admin.userId)).toBe(1);
+    expect(await countSessions(admin.userId)).toBe(adminSessions);
   });
 
   it("refuses the administrator's own email: that goes through the profile", async () => {
     const { app } = createApp();
     const admin = await instanceAdmin(app);
+    const adminSessions = await countSessions(admin.userId);
     await expectError(
       await updateUser(app, admin.cookies, admin.userId, {
         email: `${randomUUID()}@example.org`,
@@ -212,13 +215,14 @@ describe("TB-31 R-9: an administrator sets another user's email", () => {
       EMAIL_CHANGE_ERRORS.ownViaProfile,
     );
     expect(mail.notice).not.toHaveBeenCalled();
-    expect(await countSessions(admin.userId)).toBe(1);
+    expect(await countSessions(admin.userId)).toBe(adminSessions);
   });
 
   it("refuses an address another account has, in any case; nothing changes", async () => {
     const { app } = createApp();
     const admin = await instanceAdmin(app);
     const ivan = await person(app);
+    const ivanSessions = await countSessions(ivan.userId);
     const maria = await person(app);
     const mariaEmail = (await loadUser(maria.userId))?.email ?? "";
     const before = await loadUser(ivan.userId);
@@ -230,7 +234,7 @@ describe("TB-31 R-9: an administrator sets another user's email", () => {
       "USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL",
     );
     expect(await loadUser(ivan.userId)).toEqual(before);
-    expect(await countSessions(ivan.userId)).toBe(1);
+    expect(await countSessions(ivan.userId)).toBe(ivanSessions);
     expect(mail.notice).not.toHaveBeenCalled();
   });
 });
