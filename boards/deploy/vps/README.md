@@ -1,8 +1,20 @@
-# t-boards on the VPS (scheme A)
+# t-boards on the VPS (scheme A + public entry)
 
-t-boards answers only inside WireGuard: `https://d4dev.admin.hrhelper.space` from a device in the tunnel. The public
-A record exists only so Let's Encrypt can issue the certificate over HTTP-01. The product's other subdomains stay
-public and need no tunnel.
+t-boards answers at `https://d4dev.admin.hrhelper.space` in two ways:
+
+- **Public, without a tunnel** (owner `taibe-d-novpn-2311` = A, 23.11). The product's edge nginx owns `0.0.0.0:443`.
+  With `BOARDS_DOMAIN` and `BOARDS_UPSTREAM` in its `.env.contabo` (HR `infra/nginx/boards-host.sh`), it proxies the
+  name to the app port that `TB_EDGE_BIND` publishes here (the gateway address of the edge's Docker network and a
+  port, e.g. `172.18.0.1:5181`; not reachable from outside). The edge adds HSTS and a second per-IP limit on sign-in
+  POSTs. The app itself guards the entry: registration and guest access are off, sign-in is by password or sign-in
+  key with a per-IP limit (TB-31 R-8), MCP needs a token. Off: drop `BOARDS_DOMAIN` on the edge and recreate its
+  nginx; the tunnel entry below keeps working.
+- **Inside WireGuard** (scheme A), from a device in the tunnel. The tunnel also carries the server ↔ Mac traffic: the
+  memory proxy (`10.77.0.2:37702`) and the backup pull. A device that should use the public entry drops the
+  `/etc/hosts` line below.
+
+The public A record first existed only so Let's Encrypt can issue the certificate over HTTP-01. The product's other
+subdomains stay public and need no tunnel.
 
 Each device joins in one of two modes, chosen per peer:
 
@@ -92,6 +104,7 @@ environment variables (N-007).
 | `notion_token` | 0400, owner 1001. Optional: the owner puts it there |
 | `notebook_llm_key` | 0400, owner 1001. Optional: the model key for the server's own API address |
 | `oq_token` | 0400, owner 1001. The owner-queue agent token of t-boards (TB-102, «Owner queue» below). The owner issues it in the ops-console; `install.sh` never makes it. Read on every call |
+| `ssr_push_github_token` | 0400, owner 1001. Optional: the GitHub token of SSR push-back (TB-116, «SSR push-back» below). The owner puts it there; `install.sh` never makes it and logs one line while it is missing. Read on every push |
 | `smtp_password` | 0400, owner 1001. Optional: the SMTP password («Sign-in limits and mail» below). `install.sh` never makes it |
 | `claude_mem_proxy_token` | 0400, owner 1001. The Mac memory proxy token (OPS-19). The Mac owns it: `mac/memory-agent.sh token` makes it, `mac/memory-token-push.sh` delivers it. `install.sh` never makes it and warns while it is missing. The app reads it on every request |
 
@@ -99,6 +112,25 @@ environment variables (N-007).
 volume is first initialised. A replaced `settings_key` leaves the saved model key unreadable: the admin enters it again.
 The app reads `settings_key` once at start, so a new one needs `docker compose -p t-boards up -d app`; anything shorter
 than 32 characters counts as no key.
+
+## Card memory route (TB-113)
+
+The proxy answers one route of its own: `GET /api/card-memory?key=<k>&key=<k>`, after the peer, token and GET checks.
+It is the one exception to R-040 (owner decision d-tb113-r040-1311): the worker's search is semantic and has no
+exact-key mode, so `mac/card-memory-db.mjs` reads `claude-mem.db` itself, read-only (WAL, `readOnly`, 0.3 s lock
+timeout). 1 to 6 keys, each a card id (24 lowercase letters and digits), a card key (`TB-108`, `Q-12`: a project key of 1 to 10 Latin capitals and digits) or a queue item id
+(`d-tb113-mem-1311`); anything else is 400. Per key: `count` (exact matches, at most 500, `capped` above), the 5 newest
+`{id, title ≤ 120, project, createdAt}`, never the text. Up to 4 `project=<root>` parameters (a repo folder name such
+as `tAIBE`: Latin letters, digits, `.`, `_`, `-`, no slash) keep the count and the 5 newest inside those claude-mem
+projects and their worktrees `<root>/<topic>`, filtered in the SQL before the 500 window (R-002, TB-58); `tAIBE-old`
+is not `tAIBE`. Without them every project is read. The app sends the workspace's roots from `CLAUDE_MEM_PROJECTS`
+(compose holds the prod map) and, for a workspace without them, asks nothing and answers `reason: "no-product-map"`.
+10 requests a second, then 429. 503 `{error}` with
+`unavailable` (no database yet), `schema_changed` (the file is not a database, or claude-mem changed its tables) or
+`busy` (locked). The database is
+`CMEM_PROXY_DB`, else `claude-mem.db` in `CLAUDE_MEM_DATA_DIR` of `~/.claude-mem/settings.json`, else
+`~/.claude-mem/claude-mem.db`. Keys and titles are never logged. The app keeps an answer a minute, does not ask again for 10 s after a
+failure (1.5 s timeout) and shows the last one as stale for up to 24 hours. `memory-agent.sh install` copies both files; a new route needs that reinstall.
 
 ## Memory proxy token
 
@@ -166,6 +198,41 @@ applies the owner's answer itself. It is off until all four are set:
 `install.sh` keeps the `OQ_*` lines of `.env` on every update. Off again: remove the three lines and `up -d app`.
 While it is off, the journal has one `queue.skip` row per start and «да» works in the t-boards UI.
 
+## SSR push-back (TB-160, TB-116)
+
+The registry pushes approved versions back into the repo of their product (spec RU-9): at night (scheduler
+`10 3 * * *`), and at once after a rollback. Each workspace has its own repo and branch in `SSR_PUSH_TARGETS`; there is
+no default repo. A workspace that is not listed is not pushed, and its versions stay served. It is off until both the
+token file and `SSR_PUSH_TARGETS` are set:
+
+1. On GitHub, make a fine-grained token: repository access — only the repos listed in `SSR_PUSH_TARGETS`; permission
+   Contents — read and write. Nothing else.
+2. Put it into `/opt/t-boards/secrets/ssr_push_github_token` (0400, owner 1001), never on the command line or the
+   screen. In bash on the VPS run the line below, paste the token (it is not echoed) and press Enter:
+   `read -rs T && printf '%s\n' "$T" | install -m 0400 -o 1001 /dev/stdin /opt/t-boards/secrets/ssr_push_github_token; unset T`.
+   `printf` is a bash builtin, so the token is not in any process's arguments.
+3. Add to `/opt/t-boards/.env`: `SSR_PUSH_TARGETS=<workspaceId>=<owner>/<repo>@<branch>,…` — for example Lavaeon →
+   `HR_Helper-v2@main`, aiBoards&eval → `tAIBE@<branch>`. A malformed entry or a workspace named twice is left out,
+   with one log line.
+4. `cd /opt/t-boards && docker compose -p t-boards up -d app`.
+5. Check, without printing the token:
+   `docker compose -p t-boards exec -T app node -e 'let t = "", e = ""; try { t = require("fs").readFileSync(process.env.SSR_PUSH_GITHUB_TOKEN_FILE, "utf8").trim(); } catch (x) { e = x.code; } console.log(t ? "token: present" : "token: missing " + e, "| targets:", process.env.SSR_PUSH_TARGETS || "(none)")'`.
+   `EACCES` means the file is not owned by 1001: run the `install` line of step 2 again.
+   That the token may write to a repo (201; 401 — a wrong token, 403 or 404 — no write access to this repo). A read
+   check is not enough: a public repo answers 200 to any token. The call makes one empty blob, which nothing refers to:
+   `docker compose -p t-boards exec -T app node -e 'const t = require("fs").readFileSync(process.env.SSR_PUSH_GITHUB_TOKEN_FILE, "utf8").trim(); fetch("https://api.github.com/repos/<owner>/<repo>/git/blobs", { method: "POST", headers: { Authorization: "Bearer " + t }, body: JSON.stringify({ content: "", encoding: "utf-8" }) }).then(r => console.log(r.status))'`.
+6. If a token was ever put into `.env` by the earlier instructions, revoke it on GitHub: a copy stays in `.env.prev`
+   until the next `install.sh`.
+
+The app reads the token file on every push, so a rotation is a new file, with no restart. Without the file the nightly
+job logs one line `SSR push-back skipped: no GitHub token: …` and a rollback answers `push.reason: "not_configured"`.
+A file that is not one token line (a second line, a space or a control character inside, over 255 characters) counts
+as no token, with the same line.
+`install.sh` keeps the `SSR_PUSH_TARGETS` line of `.env` on every update and logs one line while the token file is
+missing. The old `SSR_PUSH_GITHUB_TOKEN` variable is ignored (the token is in the file only), and so are
+`SSR_PUSH_GITHUB_REPO` and `SSR_PUSH_GITHUB_BRANCH` (one repo for every workspace), each with a log line. Off again:
+delete the token file.
+
 ## Sign-in limits and mail (TB-31)
 
 **Limiter.** Sign-in, sign-up, magic link and the fresh sign-in window (`/tb/reauth/*`) are limited per client IP on
@@ -210,20 +277,6 @@ changes `boards/packages/mcp` (a new tool or field), do this after it on the Mac
 
 `npm run mcp-hub:status` and `mcp-hub:check` warn when the source is newer than the build or the running process is
 older than the build. On 12.11 a stale build dropped `doneRef`, and no agent could request `close_task`.
-
-## SSR push-back (TB-160)
-
-The registry pushes approved versions back into the repo of their product (spec RU-9): at night, and at once after
-a rollback. Each workspace has its own repo and branch; there is no default repo. A workspace that is not listed is
-not pushed, and its versions stay served.
-
-- `SSR_PUSH_GITHUB_TOKEN` — the GitHub token. Without it push-back is off.
-- `SSR_PUSH_TARGETS=<workspaceId>=<owner>/<repo>@<branch>,…` — for example Lavaeon → `HR_Helper-v2@main`,
-  aiBoards&eval → `tAIBE@<branch>`. A malformed entry or a workspace named twice is left out, with one log line.
-- `SSR_PUSH_GITHUB_REPO` and `SSR_PUSH_GITHUB_BRANCH` (one repo for every workspace) are ignored, with a log line.
-
-`compose.yml` does not pass these variables to the app yet, and `install.sh` does not keep them in `.env`, so
-push-back is off on the server. Turning it on is an owner item: the token, the targets and the two deploy lines.
 
 ## Products
 
