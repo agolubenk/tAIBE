@@ -282,11 +282,14 @@ describe("TB-31 R-4: «This isn't my request» and «This wasn't me»", () => {
   it("the new address's deny link removes the request, nothing else", async () => {
     const { app } = createApp();
     const { ivan, token } = await startedPerson(app);
+    // person() signs up (autoSignIn) and signs in: two sessions, both stay.
+    const sessions = await countSessions(ivan.userId);
+    expect(sessions).toBeGreaterThan(0);
     const done = await post(app, R.deny, "", { token });
     expect(await done.json()).toEqual({ result: "not-my-request" });
     expect(await rowsLike("tb-email-change:")).toHaveLength(0);
     expect(await rowsLike("tb-email-reserve:")).toHaveLength(0);
-    expect(await countSessions(ivan.userId)).toBe(1);
+    expect(await countSessions(ivan.userId)).toBe(sessions);
     expect(mail.notice).not.toHaveBeenCalled();
   });
 
