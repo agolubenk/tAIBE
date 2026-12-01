@@ -40,7 +40,7 @@ type Copy = {
   cta?: string;
 };
 
-type Locale = "en" | "de" | "vi" | "ja" | "zh-tw";
+type Locale = "en" | "de" | "vi" | "ja" | "zh-tw" | "ru";
 
 const messages: Record<EmailChangeNoticeKind, Record<Locale, Copy>> = {
   changed: {
@@ -84,6 +84,14 @@ const messages: Record<EmailChangeNoticeKind, Record<Locale, Copy>> = {
       noteTitle: "不是你？",
       note: "其他工作階段已登出。如果你沒有變更電子郵件，請聯絡這個 Kaneo 執行個體的管理員。",
     },
+    ru: {
+      subject: "Email аккаунта Kaneo изменён",
+      title: "Email изменён",
+      subtitle: (newEmail) =>
+        `Теперь email аккаунта — ${newEmail}. Входите с новым адресом.`,
+      noteTitle: "Это были не вы?",
+      note: "Остальные сессии завершены. Если вы не меняли email, обратитесь к администратору этого экземпляра Kaneo.",
+    },
   },
   "admin-changed": {
     en: {
@@ -126,6 +134,14 @@ const messages: Record<EmailChangeNoticeKind, Record<Locale, Copy>> = {
         `這個 Kaneo 執行個體的管理員已將帳號的電子郵件設為 ${newEmail}。所有工作階段都已登出。請以新地址登入。`,
       noteTitle: "不是你要求的？",
       note: "請聯絡這個 Kaneo 執行個體的管理員。",
+    },
+    ru: {
+      subject: "Администратор изменил email аккаунта Kaneo",
+      title: "Администратор изменил email",
+      subtitle: (newEmail) =>
+        `Администратор этого экземпляра Kaneo сменил email аккаунта на ${newEmail}. Все сессии завершены. Входите с новым адресом.`,
+      noteTitle: "Вы об этом не просили?",
+      note: "Обратитесь к администратору этого экземпляра Kaneo.",
     },
   },
   "not-me": {
@@ -173,6 +189,15 @@ const messages: Record<EmailChangeNoticeKind, Record<Locale, Copy>> = {
       noteTitle: "請變更密碼",
       note: "提出變更的人可能知道你的密碼。請立即重設；連結會寄到這個地址。",
       cta: "重設密碼",
+    },
+    ru: {
+      subject: "Смените пароль аккаунта Kaneo",
+      title: "Смена email остановлена",
+      subtitle: () =>
+        "Запрос удалён, ключи входа и API-ключи, добавленные после него, удалены, все сессии завершены.",
+      noteTitle: "Смените пароль",
+      note: "Тот, кто запросил смену, возможно, знает пароль. Сбросьте его сейчас: ссылка придёт на этот адрес.",
+      cta: "Сбросить пароль",
     },
   },
 };

@@ -51,6 +51,7 @@ const fallback = {
   vi: "Nút không hoạt động? Dán liên kết này vào trình duyệt:",
   ja: "ボタンが機能しない場合は、このリンクをブラウザに貼り付けてください：",
   "zh-tw": "按鈕無法使用？請將此連結貼到瀏覽器：",
+  ru: "Кнопка не работает? Вставьте эту ссылку в браузер:",
 } as const;
 
 const lifetime = {
@@ -59,6 +60,7 @@ const lifetime = {
   vi: (hours: number) => `Các liên kết có hiệu lực trong ${hours} giờ.`,
   ja: (hours: number) => `リンクの有効期限は${hours}時間です。`,
   "zh-tw": (hours: number) => `連結在 ${hours} 小時內有效。`,
+  ru: (hours: number) => `Ссылки действуют ${hours} ч.`,
 } as const;
 
 const messages: Record<"new" | "old", Record<keyof typeof fallback, Copy>> = {
@@ -113,6 +115,16 @@ const messages: Record<"new" | "old", Record<keyof typeof fallback, Copy>> = {
       deny: "請開啟下方連結：要求會被移除，這個地址不會被使用。",
       denyLabel: "這不是我的要求：",
     },
+    ru: {
+      subject: "Подтвердите новый адрес для аккаунта Kaneo",
+      title: "Подтвердите новый адрес",
+      subtitle: (target) =>
+        `Кто-то указал ${target} как email аккаунта Kaneo. Если это были вы, подтвердите. Email аккаунта не изменится, пока смену не подтвердят и с текущего адреса.`,
+      cta: "Подтвердить",
+      denyTitle: "Вы этого не запрашивали?",
+      deny: "Тогда откройте ссылку ниже: запрос удалится, и этот адрес не будет использован.",
+      denyLabel: "Это не мой запрос:",
+    },
   },
   old: {
     en: {
@@ -164,6 +176,16 @@ const messages: Record<"new" | "old", Record<keyof typeof fallback, Copy>> = {
       denyTitle: "不是你？",
       deny: "請開啟下方連結：變更會停止，要求之後新增的通行金鑰與 API 金鑰會被移除，所有工作階段都會登出。之後請變更密碼。",
       denyLabel: "不是我：",
+    },
+    ru: {
+      subject: "Подтвердите смену email аккаунта Kaneo",
+      title: "Подтвердите смену email",
+      subtitle: (target) =>
+        `Новый адрес ${target} подтверждён. Подтвердите смену здесь, и вход в аккаунт пойдёт по новому адресу. Остальные сессии будут завершены.`,
+      cta: "Подтвердить смену",
+      denyTitle: "Это были не вы?",
+      deny: "Тогда откройте ссылку ниже: смена остановится, ключи входа и API-ключи, добавленные после запроса, удалятся, и все сессии будут завершены. Затем смените пароль.",
+      denyLabel: "Это был не я:",
     },
   },
 };

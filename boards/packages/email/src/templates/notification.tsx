@@ -113,6 +113,20 @@ const messages = {
       low: "低優先",
     },
   },
+  ru: {
+    preview: "Новое уведомление Kaneo",
+    subtitle: "Уведомление пришло по настройкам доставки.",
+    footer: "Уведомление Kaneo",
+    actionLabel: "Открыть в Kaneo",
+    openTask: "Открыть задачу",
+    manage: "Настроить уведомления",
+    priority: {
+      urgent: "Срочный приоритет",
+      high: "Высокий приоритет",
+      medium: "Средний приоритет",
+      low: "Низкий приоритет",
+    },
+  },
 } as const;
 
 const NotificationEmail = ({

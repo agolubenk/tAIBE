@@ -92,6 +92,20 @@ const messages = {
       "有人以你的帳號登入並要求了此驗證碼。如果不是你，請登出其他工作階段並變更密碼。",
     footer: "Kaneo 安全性通知",
   },
+  ru: {
+    preview: (m: number) =>
+      `Введите его в Kaneo, чтобы подтвердить, что это вы. Код действует ${m} мин.`,
+    title: "Подтвердите, что это вы",
+    subtitle:
+      "Введите этот код в Kaneo, чтобы продолжить защищённое действие. Код одноразовый.",
+    codeLabel: "Код подтверждения",
+    code: "— код подтверждения Kaneo.",
+    expiry: (m: number) => `Код действует ${m} мин.`,
+    ignoreTitle: "Не запрашивали код?",
+    ignore:
+      "Его запросил тот, кто вошёл в аккаунт. Если это были не вы, завершите остальные сессии и смените пароль.",
+    footer: "Письмо безопасности Kaneo",
+  },
 } as const;
 
 const subjects = {
@@ -100,6 +114,7 @@ const subjects = {
   vi: (code: string) => `${code} là mã xác nhận Kaneo của bạn`,
   ja: (code: string) => `Kaneo の確認コード: ${code}`,
   "zh-tw": (code: string) => `你的 Kaneo 確認碼：${code}`,
+  ru: (code: string) => `${code} — код подтверждения Kaneo`,
 } as const;
 
 export function reauthCodeSubject(code: string, locale?: string | null) {

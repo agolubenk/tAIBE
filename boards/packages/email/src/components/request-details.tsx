@@ -68,6 +68,14 @@ const messages: Record<EmailLocale, Messages> = {
     device: "裝置",
     browserOn: (browser, os) => `${os} 上的 ${browser}`,
   },
+  ru: {
+    title: "Сведения о запросе",
+    account: "Аккаунт",
+    instance: "Экземпляр",
+    requested: "Время запроса",
+    device: "Устройство",
+    browserOn: (browser, os) => `${browser} на ${os}`,
+  },
 };
 
 function describeDevice(copy: Messages, device?: RequestDevice) {

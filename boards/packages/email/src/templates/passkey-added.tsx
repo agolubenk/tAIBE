@@ -102,6 +102,20 @@ const messages = {
     footer: "Kaneo 安全性通知",
     unnamed: (date: string) => `${date} 的通行金鑰`,
   },
+  ru: {
+    preview: (name: string) =>
+      `С ключом входа «${name}» теперь можно войти в аккаунт Kaneo.`,
+    title: "Добавлен ключ входа",
+    subtitle: (name: string) =>
+      `К аккаунту добавлен ключ входа «${name}». С ним вход идёт без пароля.`,
+    cta: "Это был не я",
+    fallback: "Кнопка не работает? Вставьте эту ссылку в браузер:",
+    noteTitle: "Это были вы?",
+    note: (days: number) =>
+      `Тогда ничего делать не нужно. Если это были не вы, откройте ссылку: она удалит этот ключ и API-ключи, созданные после него, и завершит все сессии. Ссылка действует ${days} дн.`,
+    footer: "Письмо безопасности Kaneo",
+    unnamed: (date: string) => `Ключ входа от ${date}`,
+  },
 } as const;
 
 const subjects = {
@@ -110,6 +124,7 @@ const subjects = {
   vi: (name: string) => `Đã thêm khóa truy cập vào tài khoản Kaneo: ${name}`,
   ja: (name: string) => `Kaneo アカウントにパスキーが追加されました：${name}`,
   "zh-tw": (name: string) => `你的 Kaneo 帳號新增了通行金鑰：${name}`,
+  ru: (name: string) => `К аккаунту Kaneo добавлен ключ входа: ${name}`,
 } as const;
 
 /** The name the email shows: the key's own, or «Passkey from <date>». */

@@ -13,6 +13,8 @@ export const signInReason: Record<EmailLocale, Reason> = {
     `${instance} へのサインインがリクエストされたため、${email} に送信しました。`,
   "zh-tw": (email, instance = "Kaneo") =>
     `因為有人要求登入 ${instance}，所以寄送至 ${email}。`,
+  ru: (email, instance = "Kaneo") =>
+    `Отправлено на ${email}: кто-то запросил вход в ${instance}.`,
 };
 
 export const passwordResetReason: Record<EmailLocale, Reason> = {
@@ -26,6 +28,8 @@ export const passwordResetReason: Record<EmailLocale, Reason> = {
     `${instance} でパスワードのリセットがリクエストされたため、${email} に送信しました。`,
   "zh-tw": (email, instance = "Kaneo") =>
     `因為有人要求在 ${instance} 重設密碼，所以寄送至 ${email}。`,
+  ru: (email, instance = "Kaneo") =>
+    `Отправлено на ${email}: кто-то запросил сброс пароля в ${instance}.`,
 };
 
 export const reauthReason: Record<EmailLocale, Reason> = {
@@ -39,6 +43,8 @@ export const reauthReason: Record<EmailLocale, Reason> = {
     `${instance} にあなたとしてサインインしている人が本人確認をリクエストしたため、${email} に送信しました。`,
   "zh-tw": (email, instance = "Kaneo") =>
     `因為有人以你的身分登入 ${instance} 並要求確認身分，所以寄送至 ${email}。`,
+  ru: (email, instance = "Kaneo") =>
+    `Отправлено на ${email}: тот, кто вошёл в ${instance} под этим аккаунтом, запросил подтверждение.`,
 };
 
 // TB-31 R-6: the passkey email goes to the account's address, not to one a
@@ -54,6 +60,8 @@ export const passkeyAddedReason: Record<EmailLocale, Reason> = {
     `${instance} のあなたのアカウントにパスキーが追加されたため、${email} に送信しました。`,
   "zh-tw": (email, instance = "Kaneo") =>
     `因為你在 ${instance} 的帳號新增了通行金鑰，所以寄送至 ${email}。`,
+  ru: (email, instance = "Kaneo") =>
+    `Отправлено на ${email}: к аккаунту в ${instance} добавлен ключ входа.`,
 };
 
 // TB-31 R-4: the email change. The new address gets the email because
@@ -69,6 +77,8 @@ export const emailChangeNewReason: Record<EmailLocale, Reason> = {
     `${instance} のアカウントでこのアドレスを使うリクエストがあったため、${email} に送信しました。`,
   "zh-tw": (email, instance = "Kaneo") =>
     `因為有人要求在 ${instance} 的帳號使用此地址，所以寄送至 ${email}。`,
+  ru: (email, instance = "Kaneo") =>
+    `Отправлено на ${email}: кто-то указал этот адрес как новый email аккаунта в ${instance}.`,
 };
 
 export const emailChangeAccountReason: Record<EmailLocale, Reason> = {
@@ -82,4 +92,6 @@ export const emailChangeAccountReason: Record<EmailLocale, Reason> = {
     `${instance} のアカウントのメールアドレスが変更されるため、${email} に送信しました。`,
   "zh-tw": (email, instance = "Kaneo") =>
     `因為你在 ${instance} 的帳號電子郵件正在變更，所以寄送至 ${email}。`,
+  ru: (email, instance = "Kaneo") =>
+    `Отправлено на ${email}: email аккаунта в ${instance} меняется.`,
 };

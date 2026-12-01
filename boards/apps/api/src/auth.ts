@@ -183,6 +183,7 @@ function getLocaleKey(locale?: string | null) {
   if (normalized?.startsWith("vi")) return "vi";
   if (normalized?.startsWith("ja")) return "ja";
   if (normalized === "zh-tw") return "zh-tw";
+  if (normalized?.startsWith("ru")) return "ru";
   return "en";
 }
 
@@ -240,6 +241,14 @@ function getAuthEmailCopy(locale?: string | null) {
       magicLinkSubject: "Kaneo 登入連結",
       otpSubject: (otp: string) => `你的 Kaneo 登入驗證碼：${otp}`,
       passwordResetSubject: "重設 Kaneo 密碼",
+    };
+  }
+
+  if (localeKey === "ru") {
+    return {
+      magicLinkSubject: "Ссылка для входа в Kaneo",
+      otpSubject: (otp: string) => `${otp} — код для входа в Kaneo`,
+      passwordResetSubject: "Сброс пароля Kaneo",
     };
   }
 

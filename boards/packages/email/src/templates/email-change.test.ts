@@ -44,10 +44,35 @@ describe("EmailChangeConfirmEmail (TB-31 R-4)", () => {
     expect(html).toContain("every session is signed out");
   });
 
+  it("ru: the page language, the copy, the reason and the footer", async () => {
+    const html = await render(
+      createElement(EmailChangeConfirmEmail, {
+        step: "new",
+        target: "maya.new@example.com",
+        confirmLink: CONFIRM,
+        denyLink: DENY,
+        hours: 24,
+        locale: "ru-RU",
+        email: "maya.new@example.com",
+        device: { browser: "Firefox", os: "Linux" },
+      }),
+    );
+    expect(html).toContain('lang="ru"');
+    expect(html).toContain("Подтвердите новый адрес");
+    expect(html).toContain("Это не мой запрос:");
+    expect(html).toContain("Ссылки действуют 24 ч.");
+    expect(html).toContain("как новый email аккаунта в Kaneo");
+    expect(html).toContain("Сведения о запросе");
+    expect(html).toContain("Firefox на Linux");
+    expect(html).toContain("Справка");
+    expect(html).not.toContain("Confirm the new email");
+  });
+
   it.each([
     ["new", "de-DE", "Bestätige die neue E-Mail-Adresse deines Kaneo-Kontos"],
     ["old", "ja", "Kaneo アカウントのメールアドレス変更を確認してください"],
     ["new", "xx", "Confirm the new email for your Kaneo account"],
+    ["old", "ru-RU", "Подтвердите смену email аккаунта Kaneo"],
   ] as const)("subject %s in %s", (step, locale, subject) => {
     expect(emailChangeConfirmSubject(step, locale)).toBe(subject);
   });
@@ -101,6 +126,9 @@ describe("EmailChangeNoticeEmail (TB-31 R-4)", () => {
     );
     expect(emailChangeNoticeSubject("not-me", "zh-TW")).toBe(
       "請變更你 Kaneo 帳號的密碼",
+    );
+    expect(emailChangeNoticeSubject("admin-changed", "ru")).toBe(
+      "Администратор изменил email аккаунта Kaneo",
     );
   });
 });
