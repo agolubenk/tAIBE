@@ -1,6 +1,8 @@
+import type { AnswersDoc, FormTemplate } from "@kaneo/forms";
 import { createId } from "@paralleldrive/cuid2";
 import { relations, sql } from "drizzle-orm";
 import {
+  bigint,
   boolean,
   customType,
   foreignKey,
@@ -27,30 +29,38 @@ const bytea = customType<{ data: Buffer; driverData: Buffer }>({
   },
 });
 
-export const userTable = pgTable("user", {
-  id: text("id")
-    .$defaultFn(() => createId())
-    .primaryKey(),
-  name: text("name").notNull(),
-  email: text("email").notNull().unique(),
-  emailVerified: boolean("email_verified")
-    .$defaultFn(() => false)
-    .notNull(),
-  image: text("image"),
-  locale: text("locale"),
-  createdAt: timestamp("created_at", { mode: "date" })
-    .default(utcNow)
-    .notNull(),
-  updatedAt: timestamp("updated_at", { mode: "date" })
-    .default(utcNow)
-    .$onUpdate(() => /* @__PURE__ */ new Date())
-    .notNull(),
-  isAnonymous: boolean("is_anonymous").default(false),
-  role: text("role"),
-  banned: boolean("banned").default(false),
-  banReason: text("ban_reason"),
-  banExpires: timestamp("ban_expires", { mode: "date" }),
-});
+export const userTable = pgTable(
+  "user",
+  {
+    id: text("id")
+      .$defaultFn(() => createId())
+      .primaryKey(),
+    name: text("name").notNull(),
+    email: text("email").notNull().unique(),
+    // TB-31 R-1: the username plugin; lower case, `displayUsername` as typed.
+    username: text("username").unique(),
+    displayUsername: text("display_username"),
+    emailVerified: boolean("email_verified")
+      .$defaultFn(() => false)
+      .notNull(),
+    image: text("image"),
+    locale: text("locale"),
+    createdAt: timestamp("created_at", { mode: "date" })
+      .default(utcNow)
+      .notNull(),
+    updatedAt: timestamp("updated_at", { mode: "date" })
+      .default(utcNow)
+      .$onUpdate(() => /* @__PURE__ */ new Date())
+      .notNull(),
+    isAnonymous: boolean("is_anonymous").default(false),
+    role: text("role"),
+    banned: boolean("banned").default(false),
+    banReason: text("ban_reason"),
+    banExpires: timestamp("ban_expires", { mode: "date" }),
+  },
+  // TB-31: an email that differs only in case is the same address (s-tb119-smtp-3010: 0 such pairs).
+  () => [uniqueIndex("user_email_lower_unique").on(sql`lower(email)`)],
+);
 
 export const sessionTable = pgTable(
   "session",
@@ -152,7 +162,41 @@ export const verificationTable = pgTable(
       .$onUpdate(() => /* @__PURE__ */ new Date())
       .notNull(),
   },
-  (table) => [index("verification_identifier_idx").on(table.identifier)],
+  (table) => [
+    index("verification_identifier_idx").on(table.identifier),
+    // TB-31 R-4 (email change): one request per user, one reserve per address.
+    uniqueIndex("verification_tb_email_unique")
+      .on(table.identifier)
+      .where(sql`identifier like 'tb-email-%'`),
+  ],
+);
+
+// TB-31 R-6: the passkey plugin's table (@better-auth/passkey 1.7.15).
+export const passkeyTable = pgTable(
+  "passkey",
+  {
+    id: text("id")
+      .$defaultFn(() => createId())
+      .primaryKey(),
+    name: text("name"),
+    publicKey: text("public_key").notNull(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => userTable.id, { onDelete: "cascade" }),
+    credentialID: text("credential_id").notNull(),
+    // WebAuthn's sign counter is an unsigned 32-bit number: integer would overflow.
+    counter: bigint("counter", { mode: "number" }).notNull(),
+    deviceType: text("device_type").notNull(),
+    backedUp: boolean("backed_up").notNull(),
+    transports: text("transports"),
+    createdAt: timestamp("created_at", { mode: "date" }).default(utcNow),
+    aaguid: text("aaguid"),
+  },
+  (table) => [
+    index("passkey_user_id_idx").on(table.userId),
+    // One credential, one owner: a shared ID would sign in a random user.
+    uniqueIndex("passkey_credential_id_unique").on(table.credentialID),
+  ],
 );
 
 // Instance-wide settings an administrator changes at runtime, one JSON value
@@ -1521,6 +1565,86 @@ export const customFieldValueTable = pgTable(
       table.taskId,
       table.fieldId,
     ),
+  ],
+);
+
+// R-027 (TB-173): a form template (@kaneo/forms) is immutable: a change of
+// fields is a new row with the next version, because a choice answer is an
+// option index of one version.
+export const formTemplateTable = pgTable(
+  "form_template",
+  {
+    id: text("id")
+      .$defaultFn(() => createId())
+      .primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaceTable.id, {
+        onDelete: "cascade",
+        onUpdate: "cascade",
+      }),
+    slug: text("slug").notNull(),
+    version: integer("version").notNull(),
+    title: text("title").notNull(),
+    template: jsonb("template").$type<FormTemplate>().notNull(),
+    createdBy: text("created_by"),
+    createdAt: timestamp("created_at", { mode: "date" })
+      .default(utcNow)
+      .notNull(),
+  },
+  (table) => [
+    unique("form_template_workspace_slug_version_unique").on(
+      table.workspaceId,
+      table.slug,
+      table.version,
+    ),
+  ],
+);
+
+// One form on one card: the answers and their status. The template key is
+// NO ACTION DEFERRABLE INITIALLY DEFERRED by a hand line in the migration
+// drizzle/*_t_boards_forms.sql: a workspace delete reaches the template
+// and the form by two cascades, and an immediate check (RESTRICT or plain
+// NO ACTION) fails before the form is gone (TB-173 probe, PostgreSQL 16).
+// A direct template delete still fails, so answers are never cascaded away.
+// drizzle-kit does not keep DEFERRABLE: a future change of this key must
+// add the line again; tests/api-integration/form-delete.test.ts catches it.
+export const taskFormTable = pgTable(
+  "task_form",
+  {
+    id: text("id")
+      .$defaultFn(() => createId())
+      .primaryKey(),
+    taskId: text("task_id")
+      .notNull()
+      .references(() => taskTable.id, {
+        onDelete: "cascade",
+        onUpdate: "cascade",
+      }),
+    templateId: text("template_id")
+      .notNull()
+      .references(() => formTemplateTable.id),
+    answers: jsonb("answers").$type<AnswersDoc>(),
+    status: text("status")
+      .$type<"draft" | "submitted">()
+      .default("draft")
+      .notNull(),
+    rowVersion: integer("row_version").default(0).notNull(),
+    submittedAt: timestamp("submitted_at", { mode: "date" }),
+    submittedBy: text("submitted_by"),
+    updatedBy: text("updated_by"),
+    attachedBy: text("attached_by"),
+    createdAt: timestamp("created_at", { mode: "date" })
+      .default(utcNow)
+      .notNull(),
+    updatedAt: timestamp("updated_at", { mode: "date" })
+      .default(utcNow)
+      .$onUpdate(() => new Date())
+      .notNull(),
+  },
+  // The unique key starts with task_id, so it also serves the card's list.
+  (table) => [
+    unique("task_form_task_template_unique").on(table.taskId, table.templateId),
   ],
 );
 
