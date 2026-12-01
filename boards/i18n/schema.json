@@ -895,6 +895,15 @@
 						},
 						"continueWithEmail": {
 							"type": "string"
+						},
+						"loginOrEmail": {
+							"type": "string"
+						},
+						"loginOrEmailPlaceholder": {
+							"type": "string"
+						},
+						"invalidLogin": {
+							"type": "string"
 						}
 					},
 					"required": [
@@ -912,7 +921,10 @@
 						"passwordRequired",
 						"passwordTooShort",
 						"disposableEmail",
-						"continueWithEmail"
+						"continueWithEmail",
+						"loginOrEmail",
+						"loginOrEmailPlaceholder",
+						"invalidLogin"
 					]
 				},
 				"checkEmail": {
@@ -1123,9 +1135,27 @@
 					"properties": {
 						"failedSignIn": {
 							"type": "string"
+						},
+						"invalidCredentials": {
+							"type": "string"
+						},
+						"rateLimited": {
+							"type": "string"
+						},
+						"rateLimitedFor": {
+							"type": "string"
+						},
+						"offline": {
+							"type": "string"
 						}
 					},
-					"required": ["failedSignIn"]
+					"required": [
+						"failedSignIn",
+						"invalidCredentials",
+						"rateLimited",
+						"rateLimitedFor",
+						"offline"
+					]
 				},
 				"invitation": {
 					"type": "object",
@@ -2206,6 +2236,311 @@
 						}
 					},
 					"required": ["authorize", "expired", "signIn"]
+				},
+				"reauth": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"title": {
+							"type": "string"
+						},
+						"description": {
+							"type": "string"
+						},
+						"password": {
+							"type": "object",
+							"additionalProperties": false,
+							"properties": {
+								"label": {
+									"type": "string"
+								},
+								"submit": {
+									"type": "string"
+								}
+							},
+							"required": ["label", "submit"]
+						},
+						"code": {
+							"type": "object",
+							"additionalProperties": false,
+							"properties": {
+								"explain": {
+									"type": "string"
+								},
+								"send": {
+									"type": "string"
+								},
+								"sent": {
+									"type": "string"
+								},
+								"label": {
+									"type": "string"
+								},
+								"submit": {
+									"type": "string"
+								},
+								"resend": {
+									"type": "string"
+								}
+							},
+							"required": [
+								"explain",
+								"send",
+								"sent",
+								"label",
+								"submit",
+								"resend"
+							]
+						},
+						"usePassword": {
+							"type": "string"
+						},
+						"useCode": {
+							"type": "string"
+						},
+						"lockedOut": {
+							"type": "string"
+						},
+						"impersonated": {
+							"type": "string"
+						},
+						"noMethod": {
+							"type": "string"
+						},
+						"errors": {
+							"type": "object",
+							"additionalProperties": false,
+							"properties": {
+								"invalidPassword": {
+									"type": "string"
+								},
+								"invalidCode": {
+									"type": "string"
+								},
+								"codeExpired": {
+									"type": "string"
+								},
+								"methodUnavailable": {
+									"type": "string"
+								},
+								"emailDeliveryFailed": {
+									"type": "string"
+								},
+								"impersonated": {
+									"type": "string"
+								},
+								"offline": {
+									"type": "string"
+								},
+								"rateLimited": {
+									"type": "string"
+								},
+								"rateLimitedFor": {
+									"type": "string"
+								},
+								"signedOut": {
+									"type": "string"
+								},
+								"failed": {
+									"type": "string"
+								},
+								"stillNotFresh": {
+									"type": "string"
+								},
+								"userMismatch": {
+									"type": "string"
+								},
+								"userVerificationRequired": {
+									"type": "string"
+								},
+								"passkeyNotFound": {
+									"type": "string"
+								}
+							},
+							"required": [
+								"invalidPassword",
+								"invalidCode",
+								"codeExpired",
+								"methodUnavailable",
+								"emailDeliveryFailed",
+								"impersonated",
+								"offline",
+								"rateLimited",
+								"rateLimitedFor",
+								"signedOut",
+								"failed",
+								"stillNotFresh",
+								"userMismatch",
+								"userVerificationRequired",
+								"passkeyNotFound"
+							]
+						},
+						"usePasskey": {
+							"type": "string"
+						},
+						"passkey": {
+							"type": "object",
+							"additionalProperties": false,
+							"properties": {
+								"explain": {
+									"type": "string"
+								},
+								"submit": {
+									"type": "string"
+								}
+							},
+							"required": ["explain", "submit"]
+						}
+					},
+					"required": [
+						"title",
+						"description",
+						"password",
+						"code",
+						"usePassword",
+						"useCode",
+						"lockedOut",
+						"impersonated",
+						"noMethod",
+						"errors",
+						"usePasskey",
+						"passkey"
+					]
+				},
+				"passkey": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"signIn": {
+							"type": "string"
+						},
+						"errors": {
+							"type": "object",
+							"additionalProperties": false,
+							"properties": {
+								"userVerificationRequired": {
+									"type": "string"
+								},
+								"limitReached": {
+									"type": "string"
+								},
+								"previouslyRegistered": {
+									"type": "string"
+								},
+								"notFound": {
+									"type": "string"
+								},
+								"wrongAddress": {
+									"type": "string"
+								},
+								"offline": {
+									"type": "string"
+								},
+								"rateLimited": {
+									"type": "string"
+								},
+								"failed": {
+									"type": "string"
+								}
+							},
+							"required": [
+								"userVerificationRequired",
+								"limitReached",
+								"previouslyRegistered",
+								"notFound",
+								"wrongAddress",
+								"offline",
+								"rateLimited",
+								"failed"
+							]
+						}
+					},
+					"required": ["signIn", "errors"]
+				},
+				"passkeyAlert": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"pageTitle": {
+							"type": "string"
+						},
+						"title": {
+							"type": "string"
+						},
+						"description": {
+							"type": "string"
+						},
+						"descriptionRemoved": {
+							"type": "string"
+						},
+						"effect": {
+							"type": "string"
+						},
+						"confirm": {
+							"type": "string"
+						},
+						"confirmRemoved": {
+							"type": "string"
+						},
+						"itWasMe": {
+							"type": "string"
+						},
+						"doneTitle": {
+							"type": "string"
+						},
+						"doneDescription": {
+							"type": "string"
+						},
+						"resetPassword": {
+							"type": "string"
+						},
+						"invalidTitle": {
+							"type": "string"
+						},
+						"invalidDescription": {
+							"type": "string"
+						},
+						"toSignIn": {
+							"type": "string"
+						},
+						"retry": {
+							"type": "string"
+						},
+						"errors": {
+							"type": "object",
+							"additionalProperties": false,
+							"properties": {
+								"rateLimited": {
+									"type": "string"
+								},
+								"offline": {
+									"type": "string"
+								},
+								"failed": {
+									"type": "string"
+								}
+							},
+							"required": ["rateLimited", "offline", "failed"]
+						}
+					},
+					"required": [
+						"pageTitle",
+						"title",
+						"description",
+						"descriptionRemoved",
+						"effect",
+						"confirm",
+						"confirmRemoved",
+						"itWasMe",
+						"doneTitle",
+						"doneDescription",
+						"resetPassword",
+						"invalidTitle",
+						"invalidDescription",
+						"toSignIn",
+						"retry",
+						"errors"
+					]
 				}
 			},
 			"required": [
@@ -2223,7 +2558,10 @@
 				"passwordReset",
 				"page",
 				"device",
-				"mcp"
+				"mcp",
+				"reauth",
+				"passkey",
+				"passkeyAlert"
 			]
 		},
 		"settings": {
@@ -3363,9 +3701,33 @@
 								},
 								"empty": {
 									"type": "string"
+								},
+								"tokens": {
+									"type": "string"
+								},
+								"coverage_one": {
+									"type": "string"
+								},
+								"coverage_zero": {
+									"type": "string"
+								},
+								"coverage_two": {
+									"type": "string"
+								},
+								"coverage_few": {
+									"type": "string"
+								},
+								"coverage_many": {
+									"type": "string"
+								},
+								"coverage_other": {
+									"type": "string"
+								},
+								"noProviderData": {
+									"type": "string"
 								}
 							},
-							"required": ["title", "empty"]
+							"required": ["title", "empty", "tokens", "noProviderData"]
 						},
 						"validation": {
 							"type": "object",
@@ -3527,9 +3889,6 @@
 								},
 								"error": {
 									"type": "string"
-								},
-								"sessionTooOld": {
-									"type": "string"
 								}
 							},
 							"required": [
@@ -3541,12 +3900,88 @@
 								"confirmLabel",
 								"confirm",
 								"success",
-								"error",
-								"sessionTooOld"
+								"error"
 							]
 						},
 						"emailHint": {
 							"type": "string"
+						},
+						"login": {
+							"type": "object",
+							"additionalProperties": false,
+							"properties": {
+								"label": {
+									"type": "string"
+								},
+								"placeholder": {
+									"type": "string"
+								},
+								"save": {
+									"type": "string"
+								},
+								"saved": {
+									"type": "string"
+								},
+								"saveHint": {
+									"type": "string"
+								},
+								"emptyHint": {
+									"type": "string"
+								},
+								"problems": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"tooShort": {
+											"type": "string"
+										},
+										"tooLong": {
+											"type": "string"
+										},
+										"invalid": {
+											"type": "string"
+										},
+										"reserved": {
+											"type": "string"
+										},
+										"taken": {
+											"type": "string"
+										},
+										"rateLimited": {
+											"type": "string"
+										},
+										"rateLimitedFor": {
+											"type": "string"
+										},
+										"offline": {
+											"type": "string"
+										},
+										"failed": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"tooShort",
+										"tooLong",
+										"invalid",
+										"reserved",
+										"taken",
+										"rateLimited",
+										"rateLimitedFor",
+										"offline",
+										"failed"
+									]
+								}
+							},
+							"required": [
+								"label",
+								"placeholder",
+								"save",
+								"saved",
+								"saveHint",
+								"emptyHint",
+								"problems"
+							]
 						}
 					},
 					"required": [
@@ -3562,7 +3997,8 @@
 						"validation",
 						"avatar",
 						"deleteAccount",
-						"emailHint"
+						"emailHint",
+						"login"
 					]
 				},
 				"notificationsPage": {
@@ -10567,6 +11003,118 @@
 						"pipelineSubtitle",
 						"toggles"
 					]
+				},
+				"passkeys": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"title": {
+							"type": "string"
+						},
+						"description": {
+							"type": "string"
+						},
+						"add": {
+							"type": "string"
+						},
+						"continue": {
+							"type": "string"
+						},
+						"continueHint": {
+							"type": "string"
+						},
+						"limit": {
+							"type": "string"
+						},
+						"emptyTitle": {
+							"type": "string"
+						},
+						"emptyDescription": {
+							"type": "string"
+						},
+						"loadError": {
+							"type": "string"
+						},
+						"unnamed": {
+							"type": "string"
+						},
+						"multiDevice": {
+							"type": "string"
+						},
+						"singleDevice": {
+							"type": "string"
+						},
+						"added": {
+							"type": "string"
+						},
+						"actions": {
+							"type": "string"
+						},
+						"rename": {
+							"type": "string"
+						},
+						"renameTitle": {
+							"type": "string"
+						},
+						"nameLabel": {
+							"type": "string"
+						},
+						"save": {
+							"type": "string"
+						},
+						"renameError": {
+							"type": "string"
+						},
+						"toastRenamed": {
+							"type": "string"
+						},
+						"delete": {
+							"type": "string"
+						},
+						"deleteTitle": {
+							"type": "string"
+						},
+						"deleteDescription": {
+							"type": "string"
+						},
+						"deleteError": {
+							"type": "string"
+						},
+						"toastDeleted": {
+							"type": "string"
+						},
+						"toastAdded": {
+							"type": "string"
+						}
+					},
+					"required": [
+						"title",
+						"description",
+						"add",
+						"continue",
+						"continueHint",
+						"limit",
+						"emptyTitle",
+						"emptyDescription",
+						"loadError",
+						"unnamed",
+						"multiDevice",
+						"singleDevice",
+						"added",
+						"actions",
+						"rename",
+						"renameTitle",
+						"nameLabel",
+						"save",
+						"renameError",
+						"toastRenamed",
+						"delete",
+						"deleteTitle",
+						"deleteDescription",
+						"deleteError",
+						"toastDeleted",
+						"toastAdded"
+					]
 				}
 			},
 			"required": [
@@ -10621,7 +11169,8 @@
 				"shared",
 				"projectCustomFields",
 				"agentsPage",
-				"workspacePipeline"
+				"workspacePipeline",
+				"passkeys"
 			]
 		},
 		"navigation": {
@@ -12226,6 +12775,25 @@
 						"importedFrom",
 						"importedBy"
 					]
+				},
+				"dialog": {
+					"type": "object",
+					"additionalProperties": false,
+					"properties": {
+						"title": {
+							"type": "string"
+						},
+						"live": {
+							"type": "string"
+						},
+						"archived": {
+							"type": "string"
+						},
+						"summary": {
+							"type": "string"
+						}
+					},
+					"required": ["title", "live", "archived", "summary"]
 				}
 			},
 			"required": [
@@ -12242,7 +12810,8 @@
 				"movedFromOtherProject",
 				"created",
 				"githubUser",
-				"comment"
+				"comment",
+				"dialog"
 			]
 		},
 		"tasks": {
@@ -14862,10 +15431,16 @@
 								"unavailable": {
 									"type": "string"
 								},
+								"noProductMap": {
+									"type": "string"
+								},
 								"stale": {
 									"type": "string"
 								},
 								"empty": {
+									"type": "string"
+								},
+								"count": {
 									"type": "string"
 								},
 								"loadError": {
@@ -14875,20 +15450,25 @@
 									"type": "object",
 									"additionalProperties": false,
 									"properties": {
-										"task-id": {
+										"id": {
 											"type": "string"
 										},
-										"branch": {
+										"key": {
+											"type": "string"
+										},
+										"queue": {
 											"type": "string"
 										}
 									},
-									"required": ["task-id", "branch"]
+									"required": ["id", "key", "queue"]
 								}
 							},
 							"required": [
 								"unavailable",
+								"noProductMap",
 								"stale",
 								"empty",
+								"count",
 								"loadError",
 								"matched"
 							]
@@ -15932,6 +16512,9 @@
 								},
 								"mirror": {
 									"type": "string"
+								},
+								"queue": {
+									"type": "string"
 								}
 							},
 							"required": [
@@ -15944,7 +16527,8 @@
 								"leases",
 								"sessions",
 								"journal",
-								"mirror"
+								"mirror",
+								"queue"
 							]
 						},
 						"hints": {
@@ -15980,6 +16564,9 @@
 								},
 								"mirror": {
 									"type": "string"
+								},
+								"queue": {
+									"type": "string"
 								}
 							},
 							"required": [
@@ -15992,7 +16579,8 @@
 								"leases",
 								"sessions",
 								"journal",
-								"mirror"
+								"mirror",
+								"queue"
 							]
 						},
 						"pulse": {
@@ -16886,6 +17474,195 @@
 								"kind",
 								"toast"
 							]
+						},
+						"queue": {
+							"type": "object",
+							"additionalProperties": false,
+							"properties": {
+								"openConsole": {
+									"type": "string"
+								},
+								"collectionLabel": {
+									"type": "string"
+								},
+								"collection": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"items": {
+											"type": "string"
+										},
+										"checks": {
+											"type": "string"
+										}
+									},
+									"required": ["items", "checks"]
+								},
+								"stateLabel": {
+									"type": "string"
+								},
+								"state": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"open": {
+											"type": "string"
+										},
+										"answered": {
+											"type": "string"
+										},
+										"all": {
+											"type": "string"
+										}
+									},
+									"required": ["open", "answered", "all"]
+								},
+								"productLabel": {
+									"type": "string"
+								},
+								"allProducts": {
+									"type": "string"
+								},
+								"truncated": {
+									"type": "string"
+								},
+								"truncatedNoTotal": {
+									"type": "string"
+								},
+								"empty": {
+									"type": "string"
+								},
+								"range": {
+									"type": "string"
+								},
+								"order": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"oldest": {
+											"type": "string"
+										},
+										"newest": {
+											"type": "string"
+										}
+									},
+									"required": ["oldest", "newest"]
+								},
+								"previous": {
+									"type": "string"
+								},
+								"next": {
+									"type": "string"
+								},
+								"rowState": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"open": {
+											"type": "string"
+										},
+										"done": {
+											"type": "string"
+										}
+									},
+									"required": ["open", "done"]
+								},
+								"choice": {
+									"type": "string"
+								},
+								"answer": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"title": {
+											"type": "string"
+										},
+										"none": {
+											"type": "string"
+										},
+										"done": {
+											"type": "string"
+										},
+										"notDone": {
+											"type": "string"
+										}
+									},
+									"required": ["title", "none", "done", "notDone"]
+								},
+								"files": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"title": {
+											"type": "string"
+										},
+										"open": {
+											"type": "string"
+										}
+									},
+									"required": ["title", "open"]
+								},
+								"history": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"item": {
+											"type": "string"
+										},
+										"answer": {
+											"type": "string"
+										},
+										"empty": {
+											"type": "string"
+										},
+										"older": {
+											"type": "string"
+										}
+									},
+									"required": ["item", "answer", "empty", "older"]
+								},
+								"error": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"forbidden": {
+											"type": "string"
+										},
+										"off": {
+											"type": "string"
+										},
+										"notFound": {
+											"type": "string"
+										},
+										"unavailable": {
+											"type": "string"
+										}
+									},
+									"required": ["forbidden", "off", "notFound", "unavailable"]
+								}
+							},
+							"required": [
+								"openConsole",
+								"collectionLabel",
+								"collection",
+								"stateLabel",
+								"state",
+								"productLabel",
+								"allProducts",
+								"truncated",
+								"truncatedNoTotal",
+								"empty",
+								"range",
+								"order",
+								"previous",
+								"next",
+								"rowState",
+								"choice",
+								"answer",
+								"files",
+								"history",
+								"error"
+							]
 						}
 					},
 					"required": [
@@ -16904,7 +17681,8 @@
 						"leases",
 						"sessions",
 						"journal",
-						"mirror"
+						"mirror",
+						"queue"
 					]
 				},
 				"notebook": {
@@ -16965,6 +17743,9 @@
 								"counts": {
 									"type": "string"
 								},
+								"indexCapped": {
+									"type": "string"
+								},
 								"model": {
 									"type": "string"
 								},
@@ -16976,6 +17757,7 @@
 								"workerOnline",
 								"workerOffline",
 								"counts",
+								"indexCapped",
 								"model",
 								"noModel"
 							]
@@ -17331,6 +18113,9 @@
 								"addedByMember": {
 									"type": "string"
 								},
+								"addedByNamelessAgent": {
+									"type": "string"
+								},
 								"addedByUnknown": {
 									"type": "string"
 								}
@@ -17350,6 +18135,7 @@
 								"addedByAgent",
 								"addedByPerson",
 								"addedByMember",
+								"addedByNamelessAgent",
 								"addedByUnknown"
 							]
 						}
@@ -17407,6 +18193,53 @@
 						},
 						"loadError": {
 							"type": "string"
+						},
+						"draftChanged": {
+							"type": "string"
+						},
+						"kind": {
+							"type": "object",
+							"additionalProperties": false,
+							"properties": {
+								"skill": {
+									"type": "string"
+								},
+								"rule": {
+									"type": "string"
+								},
+								"agent": {
+									"type": "string"
+								},
+								"genome": {
+									"type": "string"
+								},
+								"prompt": {
+									"type": "string"
+								},
+								"nerve": {
+									"type": "string"
+								},
+								"config": {
+									"type": "string"
+								},
+								"product-prompt": {
+									"type": "string"
+								},
+								"template": {
+									"type": "string"
+								}
+							},
+							"required": [
+								"skill",
+								"rule",
+								"agent",
+								"genome",
+								"prompt",
+								"nerve",
+								"config",
+								"product-prompt",
+								"template"
+							]
 						},
 						"approveMatching": {
 							"type": "object",
@@ -17589,6 +18422,8 @@
 						"diffFrom",
 						"empty",
 						"loadError",
+						"draftChanged",
+						"kind",
 						"approveMatching"
 					]
 				}
