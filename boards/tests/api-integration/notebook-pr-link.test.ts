@@ -337,8 +337,8 @@ describe("API integration: notebook PR and link sources", () => {
     expect((await nb.search("пятницы"))[0]?.source.ref).toBe(PAGE_URL);
 
     for (const [url, status, code] of [
-      ["https://127.0.0.1/admin", 422, "LINK_PRIVATE_DESTINATION"],
-      ["https://localhost:5432/", 422, "LINK_PRIVATE_DESTINATION"],
+      ["https://127.0.0.1/admin", 422, "LINK_UNREACHABLE"],
+      ["https://localhost:5432/", 422, "LINK_UNREACHABLE"],
       ["http://93.184.216.34/lease", 400, "LINK_NOT_HTTPS"],
     ] as const) {
       const refused = await nb.owner("POST", "/sources/link", { url });
@@ -421,6 +421,35 @@ describe("API integration: notebook PR and link sources", () => {
       kind: null,
       name: null,
     });
+  });
+
+  it("stores a token with no agent name and no session label as a nameless agent", async () => {
+    // Such a token is named by its internal id (key:<id>; forest/actor.ts),
+    // which means nothing to a member: the id stays in the journal only.
+    const nb = await notebook();
+    mocks.page.mockImplementation(
+      async () =>
+        new Response("<title>Аренда</title><p>Аренда истекает через час.</p>", {
+          headers: { "content-type": "text/html; charset=utf-8" },
+        }),
+    );
+    const added = await nb.agentApi("POST", nb.path("/sources/link"), {
+      url: PAGE_URL,
+    });
+    expect(added.status).toBe(200);
+
+    const listed = await nb.owner("GET", "/sources");
+    const source = (
+      listed.body.sources as {
+        ref: string;
+        addedByKind: string | null;
+        addedBy: string | null;
+      }[]
+    ).find((row) => row.ref === PAGE_URL);
+    expect(
+      source && { kind: source.addedByKind, name: source.addedBy },
+    ).toEqual({ kind: "agent", name: null });
+    expect(JSON.stringify(listed.body)).not.toContain("key:");
   });
 
   it("stores a member without a name as a nameless person, never their email", async () => {
