@@ -9,16 +9,21 @@ import re
 
 SEVERITIES = ("critical", "major", "minor")
 MAX_FINDINGS = 8
+# "think" per model (pilot 02.12): devstral has no reasoning (think -> HTTP 400), gpt-oss loops in medium
+# reasoning until the answer limit, qwen3.5 answers fine without it. None = do not send the field.
 LENSES = (
-    {"id": "correctness", "model": "devstral:24b",
+    {"id": "correctness", "model": "devstral:24b", "think": None,
+     "options": {"num_ctx": 32768, "num_predict": 4000, "temperature": 0.1},
      "focus": "Correctness and failures. Each rule of the contract docstrings is implemented exactly: messages, order, "
               "edge cases (empty input, None, duplicates, boundaries). No crash on valid input. A function does not "
               "change its arguments when the contract says so."},
-    {"id": "tests", "model": "gpt-oss:20b",
+    {"id": "tests", "model": "gpt-oss:20b", "think": "low",
+     "options": {"num_ctx": 32768, "num_predict": 10000, "temperature": 0.1, "repeat_penalty": 1.1},
      "focus": "Tests and acceptance. Each ACCEPTANCE item has a test that compares the whole value. A wrong "
               "implementation makes a test fail: no test that always passes. No test uses time, network or files "
               "outside the tempfile module."},
-    {"id": "simplicity", "model": "qwen3.5:9b-q4_K_M",
+    {"id": "simplicity", "model": "qwen3.5:9b-q4_K_M", "think": False,
+     "options": {"num_ctx": 32768, "num_predict": 4000, "temperature": 0.1},
      "focus": "Simplicity and resources. Only the Python standard library. No file over 500 lines, no function over 100 "
               "lines. No repeated work in loops, no dead code, no change outside the allowed files. Docstrings and "
               "comments in English."},

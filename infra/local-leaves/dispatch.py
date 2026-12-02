@@ -45,7 +45,6 @@ CHARS_PER_TOKEN = 3          # measured on AC-0 packets (code + English): ~2.98 
 IDLE_WAIT_S = 15 * 60        # a model of another client: wait for its keep-alive, do not unload it
 IDLE_SLEEP_S = 60            # serve: no ready leaf in any tree
 DEFAULTS = {"max_answer_tokens": 12000, "timeout_min": 15}
-LENS_OPTIONS = {"num_ctx": 32768, "num_predict": 6000, "temperature": 0.1}
 AUTHOR_SYSTEM = ("You are a code worker. You get one task packet. Do only the task in the packet. Use only the files and "
                  "facts in the packet. Give the answer in the RETURN format of the packet. Do not call tools.")
 
@@ -129,7 +128,7 @@ def resolve(run: Run, leaf: dict, base: str) -> dict:
 
 
 def call(run: Run, model: str, messages: list, options: dict, timeout_s: int, title: str, out_dir: str,
-         name: str, think: bool = True) -> dict:
+         name: str, think=True) -> dict:
     """One model call: wait for a free GPU, stream, unload, keep the files and a chat in the service.
 
     The author runs with think=False: with reasoning on, Tiel-Coder wrote all the code inside the reasoning and spent
@@ -164,8 +163,10 @@ def lenses(run: Run, lid: str, text: str, diff: str, gate_log: str, out_dir: str
             verdicts[lens["id"]] = None
             continue
         for _ in range(2):
-            res = call(run, lens["model"], msgs, LENS_OPTIONS, 600, f"{run.tree['key']} {lid} lens {lens['id']}",
-                       out_dir, f"lens-{lens['id']}")
+            res = call(run, lens["model"], msgs, lens["options"], 600, f"{run.tree['key']} {lid} lens {lens['id']}",
+                       out_dir, f"lens-{lens['id']}", think=lens["think"])
+            if res["error"]:
+                print(f"{lid} lens {lens['id']}: {res['error']}", file=sys.stderr)
             try:
                 verdicts[lens["id"]] = review.parse(res["content"]) if not res["error"] else None
             except review.BadVerdict:

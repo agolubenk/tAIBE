@@ -115,18 +115,22 @@ def wait_idle(max_s: int, poll_s: int = 15, sleep=None) -> bool:
         sleep(poll_s)
 
 
-def chat_stream(model: str, messages: list, options: dict, timeout_s: int, think: bool = True) -> dict:
+def chat_stream(model: str, messages: list, options: dict, timeout_s: int, think=True) -> dict:
     """One call of the model through the Ollama proxy of the service, streamed, with keep_alive 0.
 
     Streaming sends bytes before Cloudflare's 100 s limit; keep_alive 0 unloads the model at the end of the call;
     `options` sets num_ctx and num_predict (an automation cannot). The raw Ollama endpoint has no tools and no skills
-    of the service. Return {"content", "thinking", "stats", "error"}; "error" is None on success.
+    of the service. `think`: True, False, "low" | "medium" | "high" (gpt-oss), or None to omit the field (a model
+    without reasoning answers HTTP 400 to any value). Return {"content", "thinking", "stats", "error"}; "error" is
+    None on success.
     """
     cfg = 'header = "Authorization: Bearer %s"\n' % _key()
+    body = {"model": model, "messages": messages, "stream": True, "keep_alive": 0, "options": options}
+    if think is not None:
+        body["think"] = think
     fd, tmp = tempfile.mkstemp(prefix="owui-", suffix=".json")
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        json.dump({"model": model, "messages": messages, "stream": True, "think": think, "keep_alive": 0,
-                   "options": options}, fh, ensure_ascii=False)
+        json.dump(body, fh, ensure_ascii=False)
     args = ["curl", "-sS", "-N", "-K", "-", "-X", "POST", "-w", "\n%{http_code}\n", "--max-time", str(timeout_s),
             "-H", "Content-Type: application/json", "--data-binary", "@" + tmp, BASE + "/ollama/api/chat"]
     out = {"content": "", "thinking": "", "stats": {}, "error": None}
