@@ -6,7 +6,7 @@ Spec: docs/specs/local-leaves.md. Card: OPS-99. Code, not a model, wakes and pol
     python3 -I infra/local-leaves/dispatch.py whoami
     python3 -I infra/local-leaves/dispatch.py add <branch>:<tree path>     # register a tree for serve
     python3 -I infra/local-leaves/dispatch.py serve                        # non-stop: all registered trees
-    python3 -I infra/local-leaves/dispatch.py run <branch>:<tree path> [--max-leaves N]
+    python3 -I infra/local-leaves/dispatch.py run <branch>:<tree path> [--max-leaves N]   # only when serve is off
     python3 -I infra/local-leaves/dispatch.py accept <branch>:<tree path> <leaf> [--edited]
     python3 -I infra/local-leaves/dispatch.py reject|claude-done <branch>:<tree path> <leaf>
     python3 -I infra/local-leaves/dispatch.py status | report <branch>:<tree path>
@@ -49,7 +49,6 @@ TOKEN_MARGIN = 1.1           # Cyrillic comments give more tokens per char than 
 ANSWER_ROOM = 2 / 3          # spec §Критерии листа 2: the files of a leaf fit in 2/3 of the answer limit
 IDLE_WAIT_S = 15 * 60        # a model of another client: wait for its keep-alive, do not unload it
 IDLE_SLEEP_S = 60            # serve: no ready leaf in any tree
-MAX_RESTARTS = 2             # a dispatcher that dies again on the same leaf spends the attempt
 DEFAULTS = {"max_answer_tokens": 12000, "timeout_min": 15}
 AUTHOR_SYSTEM = ("You are a code worker. You get one task packet. Do only the task in the packet. Use only the files and "
                  "facts in the packet. Give the answer in the RETURN format of the packet. Do not call tools.")
@@ -354,24 +353,6 @@ def cmd_mark(a) -> int:
     return 0
 
 
-def recover(run: Run) -> None:
-    """A crash during a call: the stream died with the dispatcher. The same attempt again (stages kept), no attempt
-    spent; a dispatcher that died MAX_RESTARTS times on the same leaf spends the attempt (it may be the leaf)."""
-    for lid, fl in list(run.st["inflight"].items()):
-        rec = run.rec(lid)
-        run.st["inflight"].pop(lid, None)
-        restarts = run.st["restarts"].get(lid, 0) + 1
-        if rec["state"] not in ("sent", "running"):
-            run.set(lid, rec)
-        elif "rec" in fl and restarts <= MAX_RESTARTS:
-            run.st["restarts"][lid] = restarts
-            run.set(lid, fl["rec"])
-        else:
-            run.st["restarts"].pop(lid, None)
-            run.st["retry"][lid] = {"reason": "the dispatcher stopped during the call", "diff": "", "log": ""}
-            run.set(lid, state.step(rec, "run_error"))
-
-
 def one_round(refs: list, max_leaves=None) -> int:
     """Send at most one attempt per tree, round-robin. Return the number of attempts sent.
 
@@ -381,7 +362,7 @@ def one_round(refs: list, max_leaves=None) -> int:
     for ref in refs:
         try:
             run = Run(ref)
-            recover(run)
+            run.recover()
             lid = state.next_ready(run.leaves, run.st["recs"])
             if lid and (max_leaves is None or sent < max_leaves):
                 process(run, lid)
@@ -393,13 +374,43 @@ def one_round(refs: list, max_leaves=None) -> int:
     return sent
 
 
-def cmd_serve(a) -> int:
+def sender_lock():
+    """The lock of the one process that sends leaves (serve or a manual run), or None if another one holds it.
+
+    Run.recover() treats every inflight record as a crash, so two senders would send the same leaf twice (PR #573, P5).
+    """
     ensure_dir(treestate.STATE_ROOT)
     lock = open(os.path.join(treestate.STATE_ROOT, "serve.lock"), "w")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
-        print("serve is already running", file=sys.stderr)
+        lock.close()
+        return None
+    return lock
+
+
+def cmd_run(a) -> int:
+    lock = sender_lock()
+    if lock is None:
+        print("serve is running and sends the leaves: use status or report", file=sys.stderr)
+        return 3
+    with lock:
+        try:
+            while one_round([a.tree], a.max_leaves):
+                if a.max_leaves is not None:
+                    break
+        except owui.Busy as e:
+            print(f"busy, try later: {e}")
+            return 4
+    run = Run(a.tree)
+    print(report.render(run.leaves, run.st["recs"]), end="")
+    return 0
+
+
+def cmd_serve(a) -> int:
+    lock = sender_lock()
+    if lock is None:
+        print("serve or a manual run is already running", file=sys.stderr)
         return 3
     status = os.path.join(treestate.STATE_ROOT, "serve.status.json")
     while True:
@@ -461,15 +472,7 @@ def main(argv=None) -> int:
         run = Run(a.tree)
         print(report.render(run.leaves, run.st["recs"]), end="")
     elif a.cmd == "run":
-        try:
-            while one_round([a.tree], a.max_leaves):
-                if a.max_leaves is not None:
-                    break
-        except owui.Busy as e:
-            print(f"busy, try later: {e}")
-            return 4
-        run = Run(a.tree)
-        print(report.render(run.leaves, run.st["recs"]), end="")
+        return cmd_run(a)
     elif a.cmd == "serve":
         return cmd_serve(a)
     else:

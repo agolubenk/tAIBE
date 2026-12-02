@@ -23,6 +23,7 @@ import tree as treemod
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE_ROOT = os.path.expanduser(os.environ.get("LOCAL_LEAVES_STATE", "~/.local/state/taibe/local-leaves"))
 REPO = os.environ.get("LOCAL_LEAVES_REPO") or os.path.realpath(os.path.join(HERE, "..", ".."))
+MAX_RESTARTS = 2             # a dispatcher that dies again on the same leaf spends the attempt
 OWNED = ("retry", "gate_ok", "inflight", "restarts")      # per leaf: only the process that works on the leaf writes
 DISPATCHER_ID = {"GIT_AUTHOR_NAME": "local-leaves", "GIT_AUTHOR_EMAIL": "dispatcher@local",
                  "GIT_COMMITTER_NAME": "local-leaves", "GIT_COMMITTER_EMAIL": "dispatcher@local"}
@@ -170,6 +171,25 @@ class Run:
                     self._write(disk)
                 self.st["folder"] = disk["folder"]
         return self.st["folder"]
+
+    def recover(self) -> None:
+        """A crash during a call: the stream died with the sender. The same attempt again (stages kept), no attempt
+        spent; a sender that died MAX_RESTARTS times on the same leaf spends the attempt (it may be the leaf).
+        Only the holder of the sender lock (dispatch.sender_lock) calls this: an inflight record of a live sender
+        looks the same as a crash."""
+        for lid, fl in list(self.st["inflight"].items()):
+            rec = self.rec(lid)
+            self.st["inflight"].pop(lid, None)
+            restarts = self.st["restarts"].get(lid, 0) + 1
+            if rec["state"] not in ("sent", "running"):
+                self.set(lid, rec)
+            elif "rec" in fl and restarts <= MAX_RESTARTS:
+                self.st["restarts"][lid] = restarts
+                self.set(lid, fl["rec"])
+            else:
+                self.st["restarts"].pop(lid, None)
+                self.st["retry"][lid] = {"reason": "the dispatcher stopped during the call", "diff": "", "log": ""}
+                self.set(lid, state.step(rec, "run_error"))
 
     def attempt_dir(self, lid: str, n: int) -> str:
         return ensure_dir(os.path.join(self.dir, lid, f"a{n}"))

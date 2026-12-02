@@ -245,7 +245,7 @@ class DispatchTest(unittest.TestCase):
         FakeService([]).install(dispatch.owui)
         for _ in range(3):
             self.running(dispatch.Run(REF).rec("L1"))
-            dispatch.recover(dispatch.Run(REF))
+            dispatch.Run(REF).recover()
         rec = self.recs()["L1"]
         self.assertEqual((rec["state"], rec["attempts"], rec["last_error"]), ("ready", 1, "run_error"))
 
@@ -383,6 +383,22 @@ class DispatchTest(unittest.TestCase):
         author = subprocess.run(["git", "-C", self.repo, "log", "-1", "--format=%an", BRANCH], capture_output=True,
                                 text=True).stdout.strip()
         self.assertEqual((rc, author), (0, "local-leaves"))
+
+    def test_a_manual_run_does_not_take_a_leaf_that_serve_is_sending(self):
+        """P5 of PR #573: while serve holds the sender lock, run refuses (rc 3) and calls no model."""
+        self.tree([{"id": "L1"}])
+        svc = FakeService([ANSWER])
+        svc.install(dispatch.owui)
+        self.running(dispatch.state.new())
+        held = dispatch.sender_lock()
+        try:
+            rc, _ = self.go(svc, "run", REF, "--max-leaves", "1")
+            self.assertEqual((rc, svc.models, self.recs()["L1"]["state"]), (3, [], "running"))
+            self.assertEqual(self.go(svc, "serve", "--once")[0], 3)
+        finally:
+            held.close()
+        self.assertEqual(self.go(svc, "run", REF, "--max-leaves", "1")[0], 0)
+        self.assertEqual(self.recs()["L1"]["state"], "gate_ok")
 
     def test_accept_refuses_a_branch_that_is_checked_out_and_keeps_gate_ok(self):
         self.tree([{"id": "L1"}])
