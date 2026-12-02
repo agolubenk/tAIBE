@@ -5,7 +5,9 @@ import contextlib
 import io
 import json
 import os
+import random
 import shutil
+import string
 import subprocess
 import sys
 import tempfile
@@ -19,6 +21,8 @@ import secrets_scan  # noqa: E402
 
 # TB-136: one corpus for both rule sets; boards/packages/redact/src/index.test.ts reads the same file.
 CORPUS = os.path.join(HERE, '..', '..', 'boards', 'packages', 'redact', 'fixtures', 'secrets-corpus.json')
+# TB-266: credential names with a prefix or a suffix; boards/packages/redact/src/names.test.ts reads the same file.
+NAMES = os.path.join(HERE, '..', '..', 'boards', 'packages', 'redact', 'fixtures', 'secret-names.json')
 
 # Fake values assembled at runtime, so this file itself holds no key-shaped literal.
 GH = 'gh' + 'p_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0'
@@ -126,6 +130,40 @@ class ChecksTest(unittest.TestCase):
         for line in quiet:
             with self.subTest(line):
                 self.assertEqual(secrets_scan.scan_line(line), [])
+
+    def test_secrets_key_shaped_like_a_camel_case_name(self):
+        # TB-217: a hump of a camelCase name is a word (CAMEL_WORD). A key that starts with a lowercase run read as a
+        # name and stayed open: a capital with no lowercase after it, humps of one lowercase letter, a digit inside.
+        keys = ('aOeXGXnVAO' + 'Cbb1hL97O5', 'qwErTyUiOp' + 'AsDfGhJkLz', 'kmVxq7tRtp' + 'qLwz9nBsyh')
+        names = ('API_TOKEN=', 'CLIENT_SECRET=', 'password: ', 'api_key: ', '{"access_token": "',
+                 'export GITHUB_TOKEN=', 'DB_PASSWORD=')
+        for key in keys:
+            for before in names:
+                with self.subTest(before + key):
+                    self.assertEqual([v for _, v in secrets_scan.scan_line(before + key)], [key])
+        quiet = ['JWT_SECRET: jwtSecretFromConfig', 'API_TOKEN=accessTokenValue', 'api_key: options.apiKey',
+                 'GITHUB_TOKEN=githubTokenValue', 'CLIENT_SECRET=jwtSecretFromConfig', 'API_KEY=apiKey2ValueFrom']
+        for line in quiet:
+            with self.subTest(line):
+                self.assertEqual(secrets_scan.scan_line(line), [])
+
+    def test_secrets_random_keys_with_a_lowercase_start(self):
+        # TB-217: the base (4839e42b6) missed 1 436 of these 2 000 keys, 1 435 by the camelCase rule. Now a key is
+        # missed only below the entropy floor or with a placeholder word in it by chance (3 and 1 of 2 000).
+        alphabet = string.ascii_letters + string.digits
+        rnd = random.Random(217)
+        missed = []
+        made = 0
+        while made < 2000:
+            key = ''.join(rnd.choice(alphabet) for _ in range(20))
+            if not key[0].islower():
+                continue
+            made += 1
+            if not secrets_scan.scan_line(f'API_TOKEN={key}'):
+                missed.append(key)
+        other = [k for k in missed if secrets_scan.entropy(k) >= 3.5 and not secrets_scan.PLACEHOLDER.search(k)]
+        self.assertEqual(len(other), 0)
+        self.assertLessEqual(len(missed), 4)
 
     def test_secrets_key_after_underscore_or_dash(self):
         # OPS-71 (Claude lens #283): `\b` does not fire after `_`, so these keys passed; redact masks them.
@@ -277,6 +315,26 @@ class ChecksTest(unittest.TestCase):
             with self.subTest(line):
                 self.assertEqual([v for _, v in secrets_scan.scan_line(line)], [upper])
 
+    def test_secrets_value_before_a_closing_paren(self):
+        # SE-205 (Control N1 on #539), as redact: the value pattern glues a closing `)` to the value, and CODE_CHARS
+        # dropped it. One final `)` is cut; in an annotation it is the character after the value (TB-200).
+        upper = ''.join(('Correct', 'Horse', 'Battery', 'Staple'))
+        words = upper.lower()
+        key = ''.join(('Qz8Lm4', 'Rt7Wx2', 'Ny5Kp9Bv3'))
+        for line, secret in ((f'CLIENT_SECRET={upper})', upper), (f'f(CLIENT_SECRET={upper})', upper),
+                             (f'h(CLIENT_SECRET=>{upper})', upper), (f'f(CLIENT_SECRET := {upper})', upper),
+                             (f'run(JWT_SECRET={words})', words), (f'$(GITHUB_TOKEN={key})', key),
+                             (f'f(api_key={key})', key), (f'f(api_key: {key})', key),
+                             (f'A_TOKEN=x(B_TOKEN={key})', key)):
+            with self.subTest(line):
+                self.assertEqual([v for _, v in secrets_scan.scan_line(line)], [secret])
+        for line in ('f(password: PasswordCredential)', 'function f(apiKey: ApiKeyUsageRow)',
+                     'f(CLIENT_SECRET: SecretManagerValue)', 'f(GITHUB_TOKEN=getGithubToken())',
+                     'f(JWT_SECRET=jwtSecretValue)', 'f(CLIENT_SECRET=process.env.SECRET)',
+                     'f(API_TOKEN=${API_TOKEN:-changemechange})'):
+            with self.subTest(line):
+                self.assertEqual(secrets_scan.scan_line(line), [])
+
     def test_secrets_validation_rules(self):
         # TB-200 item 4: Laravel rules are lowercase words joined by `|`, each with an optional `:argument`.
         for line in ("'password' => 'required|string|min:8|confirmed',", "password: 'required|string|min:8'",
@@ -320,6 +378,71 @@ class ChecksTest(unittest.TestCase):
                 long = best(unit * (64000 // len(unit)))
                 self.assertLess(long, 5.0)
                 self.assertLess(long / max(short, 0.01), 8)
+
+    def test_secrets_prefixed_names(self):
+        # TB-266: the cases of the shared fixture. On board-agents 4839e42b6 the scanner found 8 of the 164 keys.
+        with open(NAMES, encoding='utf-8') as f:
+            names = json.load(f)
+        key = ''.join(names['key'])
+        for name in names['masked']:
+            for form in names['forms']:
+                line = form.replace('{name}', name).replace('{key}', key).rstrip('\n')
+                with self.subTest(line=line.replace(key, '<key>')):
+                    self.assertEqual([value for _, value in secrets_scan.scan_line(line)], [key])
+        for line in names['quiet']:
+            with self.subTest(line=line):
+                self.assertEqual(secrets_scan.scan_line(line), [])
+
+    def test_secrets_prefixed_names_edges(self):
+        key = 'Qz8Lm4Rt7W' + 'x2Ny5Kp9Bv'
+        # A bare name is as before: ASSIGNED finds `secret`, nothing finds `token`.
+        for name, found in (('secret', 1), ('Secret', 1), ('token', 0), ('Token', 0)):
+            self.assertEqual(len(secrets_scan.scan_line('%s: %s' % (name, key))), found, name)
+        # The filter goes by the last word: a passphrase only under a name that ends in secret.
+        for name, found in (('client_secret', 1), ('clientSecret', 1), ('github_token', 0), ('githubToken', 0),
+                            ('secret_key', 0), ('secretKey', 0)):
+            self.assertEqual(len(secrets_scan.scan_line(name + '=correcthorsebatterystaple')), found, name)
+        # Known miss: capitalized words under a lowercase name. Under CLIENT_SECRET they are found.
+        words = 'CorrectHorse' + 'BatteryStaple'
+        self.assertEqual(secrets_scan.scan_line('client_secret=' + words), [])
+        self.assertEqual(len(secrets_scan.scan_line('CLIENT_SECRET=' + words)), 1)
+        # A variable is words; a random key with a credential hump is not.
+        for name in ('refresh_token', 'refreshToken', 'client_secret'):
+            for head in ('x2Key', 'q8Token'):
+                found = [value for _, value in secrets_scan.scan_line(name + ': ' + head + key)]
+                self.assertEqual(found, [head + key], name)
+        # A lowerCamel value with a credential hump is a variable, open under CLIENT_SECRET too.
+        for name in ('client_secret', 'CLIENT_SECRET'):
+            self.assertEqual(secrets_scan.scan_line(name + '=mySecret' + 'Key2024'), [], name)
+        self.assertEqual(secrets_scan.scan_line('onMustChangePassword = navigateToFirstLoginPassword,'), [])
+        # A path is not a value (a compose secret file).
+        self.assertEqual(secrets_scan.scan_line('postgres_password: /run/tb-secrets/postgres_password:ro'), [])
+        # `(?i)s` also matches `\u017f`: the word check before the rules folds it to `s`.
+        self.assertEqual([value for _, value in secrets_scan.scan_line('client_\u017fecret=' + key)], [key])
+
+    def test_secrets_prefixed_names_stay_linear(self):
+        # TB-266: units of NAMED names, 16 000 against 64 000 characters, as in test_secrets_inner_names_stay_linear.
+        # Measured: growth 1.0-4.4, at most 0.11 s on 64 000 characters (`x_secret=` * 35).
+        units = ['a_secret=a_secret=', 'aSecret=aSecret=', 'a_token:=', 'x_secret=' * 35 + ' ', 'a_secret:"',
+                 "a_secret='", 'a_secret=a.', 'a-Secret:', 'a_secret=fooB_secret: ', 'secret_key=',
+                 'a_secret=aSecretKey', 'a_token=aBcdeFghToken,',
+                 'a_' * 40 + 'secret=']
+
+        def best(line):
+            times = []
+            for _ in range(2):
+                started = time.perf_counter()
+                secrets_scan.scan_line(line)
+                times.append(time.perf_counter() - started)
+            return min(times)
+
+        for unit in units:
+            for end in ('', '!', '"'):
+                with self.subTest(unit=unit[:24], end=end):
+                    short = best(unit * (16000 // len(unit)) + end)
+                    long = best(unit * (64000 // len(unit)) + end)
+                    self.assertLess(long, 5.0)
+                    self.assertLess(long / max(short, 0.01), 8)
 
     def test_hygiene(self):
         write(self.root, '.env', 'A=1\n')
