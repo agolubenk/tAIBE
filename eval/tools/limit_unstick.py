@@ -33,14 +33,30 @@ SE-187 (дизайн — комментарий на карточке 19.11 15:1
 нему Нерв выбирает журнал продукта) и исходом; у панели без меню — почему клавиш нет (итог на подъём). D: сессия
 `idle` после отказа по лимиту (меню закрыл владелец, ввод пуст) — TEXT и Enter, без Esc. Признак «стоит из-за лимита»
 даёт код Нерва (`stuck`, транскрипт читает он); здесь — только статус, экран и клавиши.
+
+SE-219 (coord tAIBE стоял 02.12 16:31–00:37: после Esc в строке ввода был текст, «input not empty», клавиш больше нет):
+- Строка из одних констант Нерва (PREFILL, TEXT, их повтор) — свой текст прошлого подъёма: только Enter (условие 1).
+- Чужой текст — в тайник Claude Code, не в журнал и не на экран: Ctrl+S (`chat:stash`), TEXT и Enter. После отправки
+  Claude Code сам возвращает черновик в строку ввода («draft restored»): текст владельца не теряется и не уходит
+  модели. Проверено по исходнику в бинарнике 2.1.334: Ctrl+S — `chat:stash` в контексте Chat (в других контекстах —
+  поиск по истории, плагины, агенты, без отправки и одобрения); при непустом вводе `stash()` кладёт текст, режим и
+  вставки в тайник и очищает ввод; тайник один — второй Ctrl+S его перезаписал бы; отправка не-команды при тайнике —
+  `popStash`; признак тайника под строкой ввода — «draft stashed».
+- Условия: версия сессии из её файла не ниже STASH_FROM; под строкой ввода нет «draft stashed» (тайник занят — клавиш
+  нет); после Ctrl+S строка пуста и признак есть, иначе дальше клавиш нет; Enter — только на TEXT (условие 1). Каждая
+  клавиша — через `press` (режим панели перед каждой). С экрана по-прежнему ничего не вводится (S3).
+- Импорт: под `python3 -I` папки скрипта в sys.path нет — она добавляется до `import lineage` (как в tmux_host).
 """
 import hashlib
 import json
+import os
 import re
+import sys
 import time
 
-import lineage as L
-import tmux_host as T
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))  # SE-219: соседние модули и под python3 -I
+import lineage as L  # noqa: E402
+import tmux_host as T  # noqa: E402
 
 TITLE = "What do you want to do?"
 STOP_RE = re.compile(r"\d+\.\s+Stop(?: and wait for limit to reset)?")
@@ -55,6 +71,10 @@ MENU_MAX = 12        # строк в блоке меню после заголо
 INPUT_ZONE = 8       # линия, строка ввода, линия и до 5 строк статуса (живой экран — 2)
 PREFILL = "continue"
 TEXT = "лимит снят: продолжай с work_state"
+OWN_RE = re.compile(rf"(?:\s*(?:{re.escape(TEXT)}|{re.escape(PREFILL)}))+\s*")  # SE-219: свой текст прошлых подъёмов
+STASH_KEY = "C-s"    # SE-219: `chat:stash` Claude Code
+STASH_FROM = (2, 1, 334)  # версия, где тайник проверен по исходнику
+STASHED = "draft stashed"  # признак тайника под строкой ввода
 SETTLE = 1.5         # с: экран после клавиши
 NO_MATCH = "no keys: status menu, screen differs"
 NO_SCREEN = "no keys: status menu, no screen"
@@ -103,6 +123,24 @@ def draft(screen):
         return None
     m = PROMPT_RE.fullmatch(lines[rules[-1] - 1].strip("│┃ \t"))
     return (m.group("draft") or "").strip() if m else None
+
+
+def own(text):
+    """SE-219: в строке ввода только константы Нерва (PREFILL, TEXT) и их повтор — свой ввод прошлого подъёма."""
+    return bool(text) and bool(OWN_RE.fullmatch(text))
+
+
+def stashed(screen):
+    """SE-219: признак тайника Claude Code — «draft stashed» под нижней линией рамки ввода (не в переписке выше)."""
+    lines = bottom(screen)[-INPUT_ZONE:]
+    rules = [i for i, ln in enumerate(lines) if rule(ln)]
+    return bool(rules) and any(STASHED in ln for ln in lines[rules[-1] + 1:])
+
+
+def version(sess):
+    """Версия Claude Code из файла сессии, например (2, 1, 334); нет или не разобрать — ()."""
+    parts = str(sess.get("version") or "").split(".")
+    return tuple(int(p) for p in parts) if len(parts) == 3 and all(p.isdigit() for p in parts) else ()
 
 
 def role_panes():
@@ -201,6 +239,31 @@ def type_text(pane, sleep):
     return ", text" + tail, woke
 
 
+def stash_wake(pane, sess, shown, text, sleep):
+    """SE-219: чужой текст в строке ввода (shown — снимок, где он виден). Ctrl+S — черновик в тайник, TEXT и Enter по
+    условию 1; после отправки Claude Code возвращает черновик в строку ввода. (хвост исхода, был ли Enter); хвост
+    начинается с «; input not empty»."""
+    tail = "; input not empty"
+    if version(sess) < STASH_FROM:
+        return tail + f", no keys: no stash in claude {sess.get('version') or '?'}", False
+    if stashed(shown):  # второй Ctrl+S перезаписал бы прежний тайник
+        return tail + ", no keys: stash taken", False
+    got = press(pane, STASH_KEY)
+    if got != "ok":
+        return tail + ("; in-mode, no stash" if got == "in-mode" else "; stash failed"), False
+    sleep(SETTLE / 3)
+    now = screen(pane)
+    if now is None or draft(now) != "" or not stashed(now):
+        return tail + ", stash; not confirmed, no text", False
+    more, woke = type_text(pane, sleep)
+    if not woke:
+        return tail + ", stash" + more + "; draft in stash", False
+    sleep(SETTLE)
+    back = screen(pane)
+    return tail + ", stash" + more + ("; draft restored" if back is not None and draft(back) == text
+                                      else "; draft not seen"), True
+
+
 def row(kind, action, sha="", woke=False):
     return {"kind": kind, "action": action, "sha256": sha, "woke": woke}
 
@@ -220,7 +283,7 @@ def unstick_pane(sx, pane, tty, sleep, procs=None, stuck=None, wake=True):
             return None
         if why or not wake:
             return row(None, "no keys: status idle, " + (why or "no open task"))
-        return wake_idle(pane, sleep)
+        return wake_idle(pane, sleep, sessions[0])
     before = screen(pane)
     if before is None:
         return row("menu", NO_SCREEN)
@@ -240,31 +303,34 @@ def unstick_pane(sx, pane, tty, sleep, procs=None, stuck=None, wake=True):
     if not wake:
         return row("menu", "esc; no open task", sha)
     text = draft(after)
-    if text == PREFILL:
-        tail, woke = finish(pane, PREFILL)
+    if own(text):  # PREFILL от Claude Code или TEXT прошлого подъёма — только Enter
+        tail, woke = finish(pane, text)
     elif text == "":
         tail, woke = type_text(pane, sleep)
+    elif text:
+        tail, woke = stash_wake(pane, sessions[0], after, text, sleep)
     else:
-        tail, woke = ("; input not empty" if text else "; no input line"), False
+        tail, woke = "; no input line", False
     return row("menu", "esc" + tail, sha, woke)
 
 
-def wake_idle(pane, sleep):
+def wake_idle(pane, sleep, sess):
     """D (SE-187): меню закрыто, сессия ждёт ввода. На экране нет меню лимита (D3). Пустая строка ввода — TEXT и Enter;
     в строке PREFILL — его Claude Code кладёт сам после Esc в меню (так ждёт и роль, отложенная D7) — только Enter.
-    Esc нет: вне меню он ничего не закрывает, а в чужом диалоге — отказ."""
+    Esc нет: вне меню он ничего не закрывает, а в чужом диалоге — отказ. SE-219: TEXT прошлого подъёма — только Enter;
+    чужой текст — через тайник (stash_wake)."""
     shown = screen(pane)
     if shown is None:
         return row("idle", IDLE + "no keys, no screen")
     if menu_lines(shown) is not None:  # статус не меню, а меню на экране — не наш случай
         return row("idle", IDLE + "no keys, menu on screen", digest(menu_lines(shown)))
     text = draft(shown)
-    if text == PREFILL:
-        tail, woke = finish(pane, PREFILL)
-        return row("idle", IDLE + PREFILL + tail, "", woke)
-    if text != "":
-        return row("idle", IDLE + ("no keys, input not empty" if text else "no keys, no input line"))
-    tail, woke = type_text(pane, sleep)
+    if own(text):
+        tail, woke = finish(pane, text)
+        return row("idle", IDLE + (PREFILL if text == PREFILL else "own text") + tail, "", woke)
+    if text is None:
+        return row("idle", IDLE + "no keys, no input line")
+    tail, woke = stash_wake(pane, sess, shown, text, sleep) if text else type_text(pane, sleep)
     return row("idle", IDLE + tail[2:], "", woke)
 
 
