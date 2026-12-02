@@ -225,6 +225,9 @@ def poll_queue(ctx):
         _emit_to(ctx, target, key, "owner.answer", NERVOUS, [role, "coord"] if orphan else [role],
                  f"ответ владельца {c['id']}: {label}{' · есть заметка' if a.get('note') else ''}"
                  + (f" · роль {role} без сессии — возьми, coord" if orphan else ""), "queue")
+        if orphan or role == "coord":  # SE-219 п. 3: coord молчит после ответа — копия Контролю
+            import role_watch  # role_watch импортирует sources
+            role_watch.watch(target, "answer", "coord", ctx.now, key, f"ответ владельца {c['id']}: {label}")
     for iid, it in items.items():
         if it.get("kind") != "inbox" or it.get("archived"):
             continue
