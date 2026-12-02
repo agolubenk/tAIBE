@@ -1,0 +1,127 @@
+"""Adversarial review of a leaf diff by local models: 3 lenses, a different model for each lens.
+
+Spec: docs/specs/local-leaves.md (§Группа моделей). Canon: .claude/memory/chunks/process/adversarial-review.md (x >= 3
+independent participants, one lens each, a verdict line, "no data" is not "no findings"). The author model does not
+review itself. A lens sees the contract of the packet (no context files), the diff and the tail of the gate log; it
+does not write code.
+"""
+import json
+import re
+
+import packet
+
+SEVERITIES = ("critical", "major", "minor")
+MAX_FINDINGS = 8
+# "think" per model (pilot 02.12): devstral has no reasoning (think -> HTTP 400), gpt-oss loops in medium
+# reasoning until the answer limit, qwen3.5 answers fine without it. None = do not send the field.
+LENSES = (
+    {"id": "correctness", "model": "devstral:24b", "think": None,
+     "options": {"num_ctx": 32768, "num_predict": 4000, "temperature": 0.1},
+     "focus": "Correctness and failures. Each rule of the contract docstrings is implemented exactly: messages, order, "
+              "edge cases (empty input, None, duplicates, boundaries). No crash on valid input. A function does not "
+              "change its arguments when the contract says so."},
+    {"id": "tests", "model": "gpt-oss:20b", "think": "low",
+     "options": {"num_ctx": 32768, "num_predict": 10000, "temperature": 0.1, "repeat_penalty": 1.1},
+     "focus": "Tests and acceptance. Each ACCEPTANCE item has a test that compares the whole value. A wrong "
+              "implementation makes a test fail: no test that always passes. No test uses time, network or files "
+              "outside the tempfile module."},
+    {"id": "simplicity", "model": "qwen3.5:9b-q4_K_M", "think": False,
+     "options": {"num_ctx": 32768, "num_predict": 4000, "temperature": 0.1},
+     "focus": "Simplicity and resources. Only the Python standard library. No file over 500 lines, no function over 100 "
+              "lines. No repeated work in loops, no dead code, no change outside the allowed files. Docstrings and "
+              "comments in English."},
+)
+SYSTEM = ("You are a code reviewer with one lens. You get a task packet and a diff that another model wrote. You do not "
+          "write code. Find only the defects that your lens covers. Use only the packet, the diff and the gate log. "
+          "Each finding must point to lines that are in the diff; count lines and sizes from the diff, do not guess. "
+          "Do not call tools.")
+RETURN = ('Give exactly one fenced code block with the language tag `json` and no text outside it. The block has one '
+          'object: {"verdict": "approve" or "changes", "findings": [{"severity": "critical" or "major" or "minor", '
+          '"where": "<file>:<line>", "what": "<the defect and the fix, max 2 sentences>", "probe": "<Python code>"}]}. '
+          'A critical or major finding needs a "probe": short Python code that imports the changed module by its name '
+          '(its folder is on sys.path, files are read relative to the repository root) and prints exactly DEFECT as '
+          'its last line if the defect is in the code, else OK. Catch exceptions in the probe and print DEFECT or OK. '
+          'A blocking finding without a probe, or with a probe that does not print DEFECT, becomes a note. "changes" '
+          'needs at least one critical or major finding. Max 8 findings. An empty findings list with "approve" is '
+          'correct when you find no defect.')
+PROBE_MAX = 2000
+JSON_BLOCK = re.compile(r"```json[ \t]*\n(.*?)\n[ \t]*```", re.S)
+
+
+class BadVerdict(ValueError):
+    """The answer of a lens has no usable verdict: the lens counts as "no data"."""
+
+
+def contract(packet_text: str) -> str:
+    """The parts of a packet that a lens judges: IDS, GOAL, CONSTRAINTS and ACCEPTANCE.
+
+    CONTEXT (whole files) and RETURN, BUDGET, EGRESS are for the author: with them the lens input did not fit the
+    num_ctx of the lens (PR #573, resources B3). RETRY holds the findings of earlier attempts, and lenses repeated them
+    word for word even after the author fixed them (pilot L4 02.12: "approximately 126 lines" for a 37-line function).
+    """
+    end = packet_text.find("\n\nRETURN: " + packet.RETURN_TEXT)
+    head = packet_text[:end] if end >= 0 else packet_text.split("\n\nRETRY: ", 1)[0]
+    ctx, cons = head.find("\n\nCONTEXT:\n"), head.rfind("\n\nCONSTRAINTS:\n")
+    if 0 <= ctx < cons:
+        head = head[:ctx] + head[cons:]
+    return head
+
+
+def prompt(lens: dict, packet_text: str, diff: str, gate_log: str) -> list:
+    """Chat messages for one lens: its focus, the contract of the packet, the diff and the last 40 lines of the log."""
+    log = "\n".join(gate_log.splitlines()[-40:])
+    packet_text = contract(packet_text)
+    user = (f"LENS: {lens['focus']}\n\nTASK PACKET (the contract of the author):\n{packet_text}\n\n"
+            f"DIFF OF THE AUTHOR:\n```diff\n{diff}```\n\nGATE: the gate command passed. Last lines of its log:\n"
+            f"```text\n{log}\n```\n\nRETURN: {RETURN}")
+    return [{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}]
+
+
+def parse(text: str) -> dict:
+    """Return {"verdict", "findings"} from a lens answer; a broken answer -> BadVerdict."""
+    m = JSON_BLOCK.findall(text)
+    raw = m[-1] if m else text[text.find("{"):text.rfind("}") + 1]
+    try:
+        data = json.loads(raw)
+    except ValueError as e:
+        raise BadVerdict(f"no JSON verdict: {e}") from None
+    if not isinstance(data, dict) or data.get("verdict") not in ("approve", "changes"):
+        raise BadVerdict("verdict is not approve or changes")
+    findings = []
+    for f in data.get("findings") or []:
+        if isinstance(f, dict) and f.get("severity") in SEVERITIES and str(f.get("what", "")).strip():
+            item = {"severity": f["severity"], "where": str(f.get("where", ""))[:120], "what": str(f["what"])[:400]}
+            if isinstance(f.get("probe"), str) and f["probe"].strip():
+                item["probe"] = f["probe"][:PROBE_MAX]
+            findings.append(item)
+    findings = findings[:MAX_FINDINGS]
+    blocking = [f for f in findings if f["severity"] in ("critical", "major")]
+    if data["verdict"] == "changes" and not blocking:
+        raise BadVerdict("changes without a critical or major finding")
+    return {"verdict": "changes" if blocking else "approve", "findings": findings}
+
+
+def decide(verdicts: dict, quorum: int = 3) -> dict:
+    """Join the lens results. `verdicts` maps a lens id to a parse() result or None (no data).
+
+    A critical or major finding blocks only if its probe confirmed the defect (`"confirmed": True`, set by the
+    dispatcher after a run in the sandbox); others go to Claude as notes. Pilot 02.12: 2 of 23 lens findings were
+    real, and both had a reproducible check.
+
+    Return {"step": "pass" | "changes" | "no_quorum", "blocking": [...], "notes": [...]}: "changes" if any finding
+    is confirmed; "no_quorum" if fewer than `quorum` lenses gave data; else "pass".
+    """
+    got = {k: v for k, v in verdicts.items() if v}
+    found = [dict(f, lens=k) for k, v in got.items() for f in v["findings"]]
+    blocking = [f for f in found if f["severity"] != "minor" and f.get("confirmed") is True]
+    notes = [f for f in found if f not in blocking]
+    if blocking:
+        return {"step": "changes", "blocking": blocking, "notes": notes}
+    if len(got) < quorum:
+        return {"step": "no_quorum", "blocking": [], "notes": notes, "missing": sorted(set(verdicts) - set(got))}
+    return {"step": "pass", "blocking": [], "notes": notes}
+
+
+def findings_text(blocking: list) -> str:
+    """The RETRY log for the author: one line per blocking finding."""
+    return "\n".join(f"[{f['lens']} {f['severity']}] {f['where']}: {f['what']}" for f in blocking)
