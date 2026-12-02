@@ -183,7 +183,11 @@ function SearchCommandMenu({ open, setOpen }: SearchCommandMenuProps) {
   return (
     <CommandDialog open={open} onOpenChange={setOpen}>
       <CommandDialogPopup instant>
-        <Command items={groupedItems}>
+        {/* The server has already matched these rows: each word of the query
+            in any field, in any order (TB-162). The default filter of the
+            autocomplete would match the whole query as one substring again
+            and hide them, so it is off, as for the "remote" palette group. */}
+        <Command items={groupedItems} filter={null}>
           <CommandInput
             placeholder={t("navigation:search.inputPlaceholder")}
             value={query}
