@@ -16,7 +16,7 @@ import tempfile
 BASE = os.environ.get("OWUI_BASE", "https://ai.hrhrm-v2.com")
 KEY_NAME = "OWUI_ADMIN_API_KEY"
 HELPER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", "dev-ai", "mcp-secret.sh")
-CHILD_ENV = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin"}
+CHILD_ENV = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin"}
 
 
 class ServiceError(RuntimeError):

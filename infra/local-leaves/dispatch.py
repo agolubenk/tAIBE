@@ -40,7 +40,7 @@ import state  # noqa: E402
 import tree as treemod  # noqa: E402
 
 STATE_ROOT = os.path.expanduser(os.environ.get("LOCAL_LEAVES_STATE", "~/.local/state/taibe/local-leaves"))
-REPO = os.path.realpath(os.path.join(HERE, "..", ".."))
+REPO = os.environ.get("LOCAL_LEAVES_REPO") or os.path.realpath(os.path.join(HERE, "..", ".."))
 TOKEN_LIMIT = 26000          # spec §Критерии листа 1: min(40k, C/4), C = 105k measured 02.12
 CHARS_PER_TOKEN = 3          # measured on AC-0 packets (code + English): ~2.98 chars per token
 IDLE_WAIT_S = 15 * 60        # a model of another client: wait for its keep-alive, do not unload it
