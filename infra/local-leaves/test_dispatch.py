@@ -36,13 +36,17 @@ class FakeService:
         self.prompts, self.models = [], []
 
     def install(self, mod):
-        for name in ("create_folder", "chat_stream", "wait_idle", "loaded", "unload", "save_chat", "model_stops"):
+        for name in ("create_folder", "chat_stream", "wait_idle", "loaded", "unload", "save_chat", "model_stops",
+                     "active_chats"):
             setattr(mod, name, getattr(self, name))
 
     def create_folder(self, name, meta):
         return "folder-1"
 
-    def chat_stream(self, model, messages, options, timeout_s, think=True):
+    def active_chats(self):
+        return list(self.chats_now.pop(0)) if getattr(self, "chats_now", None) else []
+
+    def chat_stream(self, model, messages, options, timeout_s, think=True, stop_if=None):
         self.models.append(model)
         is_author = model == "author-model"
         if is_author:
@@ -80,7 +84,9 @@ class DispatchTest(unittest.TestCase):
         self.commit("base")
         subprocess.run(["git", "-C", self.repo, "branch", "-q", BRANCH], check=True)
         self.saved = {n: getattr(dispatch.owui, n) for n in ("create_folder", "chat_stream", "wait_idle", "loaded",
-                                                              "unload", "save_chat", "model_stops")}
+                                                              "unload", "save_chat", "model_stops", "active_chats")}
+        self.saved_slot = dispatch.owui.SLOT
+        dispatch.owui.SLOT = os.path.join(self.tmp, "slot.lock")
         self.saved_sb = (dispatch.sandbox.check_files, dispatch.sandbox.probe)
         self.saved_cfg = (dispatch.REPO, dispatch.STATE_ROOT)
         dispatch.REPO, dispatch.STATE_ROOT = self.repo, os.path.join(self.tmp, "state")
@@ -110,6 +116,7 @@ class DispatchTest(unittest.TestCase):
             setattr(dispatch.owui, n, f)
         dispatch.sandbox.check_files, dispatch.sandbox.probe = self.saved_sb
         dispatch.REPO, dispatch.STATE_ROOT = self.saved_cfg
+        dispatch.owui.SLOT = self.saved_slot
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def write(self, rel, text):
@@ -209,6 +216,14 @@ class DispatchTest(unittest.TestCase):
         rec = self.recs()["L1"]
         self.assertEqual((rec["state"], rec["attempts"]), ("gate_ok", 2))
         self.assertIn("the dispatcher stopped during the call", svc.prompts[0])
+
+    def test_a_busy_service_spends_no_attempt(self):
+        self.tree([{"id": "L1"}])
+        svc = FakeService([ANSWER])
+        svc.wait_idle = lambda max_s, poll_s=15, sleep=None: False
+        rc, out = self.go(svc, "run", REF)
+        self.assertEqual(self.recs()["L1"]["attempts"], 0)
+        self.assertEqual(self.recs()["L1"]["state"], "ready")
 
 
 if __name__ == '__main__':

@@ -49,7 +49,7 @@ AUTHOR_SYSTEM = ("You are a code worker. You get one task packet. Do only the ta
                  "facts in the packet. Give the answer in the RETURN format of the packet. Do not call tools.")
 
 
-class Busy(Exception):
+class Busy(owui.Busy):
     """The GPU of the service is used by another client: try the leaf later, no attempt is spent."""
 
 
@@ -134,13 +134,10 @@ def call(run: Run, model: str, messages: list, options: dict, timeout_s: int, ti
     The author runs with think=False: with reasoning on, Tiel-Coder wrote all the code inside the reasoning and spent
     the whole answer limit there (pilot 02.12: 15 of 15 attempts, ~40 KB of reasoning, no answer).
     """
-    if not owui.wait_idle(IDLE_WAIT_S):
-        raise Busy(f"a model is still loaded after {IDLE_WAIT_S} s: {owui.loaded()}")
-    t0 = time.time()
-    res = owui.chat_stream(model, messages, options, timeout_s, think=think)
-    res["wall_s"] = round(time.time() - t0)
-    if owui.loaded():                       # keep_alive 0 normally unloads at once; make sure before the next call
-        owui.unload(model)
+    res = owui.serial_call(model, messages, options, timeout_s, think=think, max_wait_s=IDLE_WAIT_S,
+                           log=lambda m: print(m, flush=True))
+    if res["error"] == "preempted":         # chats kept taking the GPU: try the whole leaf later, no attempt spent
+        raise Busy(f"{model}: preempted by chats {res['preempted']} times")
     with open(os.path.join(out_dir, f"{name}.md"), "w", encoding="utf-8") as fh:
         fh.write(res["content"])
     if res["thinking"]:
@@ -215,24 +212,14 @@ def process(run: Run, lid: str) -> str:
         run.st["log"].append(entry)
         run.set(lid, state.step(rec, "pause"))
         return "paused"
-    if not owui.wait_idle(IDLE_WAIT_S):
-        raise Busy(f"a model is still loaded: {owui.loaded()}")
     run.st["inflight"][lid] = {"attempt": n, "at": time.time()}
     run.set(lid, state.step(state.step(rec, "send"), "start"))
-    ctx = min(65536, max(16384, -(-(tokens + int(leaf.get("max_answer_tokens", 12000)) + 2048) // 4096) * 4096))
-    res = call(run, run.tree["model"], [{"role": "system", "content": AUTHOR_SYSTEM}, {"role": "user", "content": text}],
-               {"num_ctx": ctx, "num_predict": int(leaf.get("max_answer_tokens", 12000)), "temperature": 0.2},
-               60 * int(leaf.get("timeout_min", 15)), f"{run.tree['key']} {lid} a{n} author", d, "author", think=False)
-    entry.update(wall_s=res["wall_s"], **{k: res["stats"].get(k) for k in ("prompt_eval_count", "eval_count",
-                                                                             "done_reason")})
-    rec = run.rec(lid)
-    if res["error"]:
-        rec = state.step(rec, "run_error")
-        run.st["retry"][lid] = {"reason": f"the call failed: {res['error']}", "diff": "", "log": ""}
-        entry.update(step="run_error", why=res["error"])
-    else:
-        rec, entry = judge(run, lid, state.step(rec, "answer"), res["content"], base, d, text,
-                           entry)
+    try:
+        rec, entry = attempt(run, lid, leaf, text, tokens, base, d, n, entry)
+    except owui.Busy:                       # chats or other clients hold the service: the attempt does not count
+        run.st["inflight"].pop(lid, None)
+        run.set(lid, rec)
+        raise
     run.st["inflight"].pop(lid, None)
     run.st["log"].append(entry)
     run.set(lid, rec)
@@ -241,6 +228,21 @@ def process(run: Run, lid: str) -> str:
         emit(run, f"Leaf {run.tree['key']} {lid} ({leaf['card']}): {rec['state']} ({entry['step']}). "
                   f"Files: {run.dir}/{lid}/a{n}. Accept: dispatch.py accept {run.branch}:{run.tree_path} {lid}.")
     return rec["state"]
+
+
+def attempt(run: Run, lid: str, leaf: dict, text: str, tokens: int, base: str, d: str, n: int, entry: dict):
+    """The author call and the judgement of its answer. Return (new record, log entry)."""
+    ctx = min(65536, max(16384, -(-(tokens + int(leaf.get("max_answer_tokens", 12000)) + 2048) // 4096) * 4096))
+    res = call(run, run.tree["model"], [{"role": "system", "content": AUTHOR_SYSTEM}, {"role": "user", "content": text}],
+               {"num_ctx": ctx, "num_predict": int(leaf.get("max_answer_tokens", 12000)), "temperature": 0.2},
+               60 * int(leaf.get("timeout_min", 15)), f"{run.tree['key']} {lid} a{n} author", d, "author", think=False)
+    entry.update(wall_s=res["wall_s"], **{k: res["stats"].get(k) for k in ("prompt_eval_count", "eval_count",
+                                                                             "done_reason")})
+    rec = run.rec(lid)
+    if res["error"]:
+        run.st["retry"][lid] = {"reason": f"the call failed: {res['error']}", "diff": "", "log": ""}
+        return state.step(rec, "run_error"), {**entry, "step": "run_error", "why": res["error"]}
+    return judge(run, lid, state.step(rec, "answer"), res["content"], base, d, text, entry)
 
 
 def judge(run: Run, lid: str, rec: dict, content: str, base: str, d: str, text: str, entry: dict):
@@ -382,7 +384,7 @@ def cmd_serve(a) -> int:
             try:
                 sent = one_round(registry())
                 note = f"sent {sent}"
-            except Busy as e:
+            except owui.Busy as e:
                 note, sent = f"busy: {e}", 0
             except owui.ServiceError as e:
                 note, sent = f"service: {e}", 0
@@ -433,9 +435,13 @@ def main(argv=None) -> int:
         run = Run(a.tree)
         print(report.render(run.leaves, run.st["recs"]), end="")
     elif a.cmd == "run":
-        while one_round([a.tree], a.max_leaves):
-            if a.max_leaves is not None:
-                break
+        try:
+            while one_round([a.tree], a.max_leaves):
+                if a.max_leaves is not None:
+                    break
+        except owui.Busy as e:
+            print(f"busy, try later: {e}")
+            return 4
         run = Run(a.tree)
         print(report.render(run.leaves, run.st["recs"]), end="")
     elif a.cmd == "serve":

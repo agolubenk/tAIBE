@@ -98,24 +98,77 @@ def unload(model: str) -> None:
     request("POST", "/ollama/api/generate", {"model": model, "keep_alive": 0}, timeout=60)
 
 
-def wait_idle(max_s: int, poll_s: int = 15, sleep=None) -> bool:
-    """Wait until no model is in memory. Return False if a model is still there after max_s.
+def active_chats() -> list:
+    """Ids of the chat generations that run on the service now (`/api/tasks`). Our raw Ollama calls are not there."""
+    return list(_ok("GET", "/api/tasks").get("tasks") or [])
 
-    One model at a time on the GPU of the service: a model of another client (the owner in a chat) is not unloaded by
-    force; the dispatcher waits for its keep-alive to end.
+
+def wait_idle(max_s: int, poll_s: int = 15, sleep=None) -> bool:
+    """Wait until no model is in memory and no chat generates. Return False if still busy after max_s.
+
+    Chat first (owner 02.12): a model of a chat is not unloaded by force; we wait for its keep-alive to end, so the
+    next message of the chat does not wait for a reload.
     """
     import time
     sleep = sleep or time.sleep
     deadline = time.time() + max_s
     while True:
-        if not loaded():
+        if not loaded() and not active_chats():
             return True
         if time.time() >= deadline:
             return False
         sleep(poll_s)
 
 
-def chat_stream(model: str, messages: list, options: dict, timeout_s: int, think=True) -> dict:
+SLOT = os.path.expanduser("~/.local/state/taibe/owui-slot.lock")
+
+
+class Busy(RuntimeError):
+    """The service stays busy (chats, other models) longer than the wait limit: try later, no attempt is spent."""
+
+
+def serial_call(model: str, messages: list, options: dict, timeout_s: int, think=True, max_wait_s: int = 900,
+                preempt_tries: int = 6, log=None) -> dict:
+    """The only way our clients (dispatcher, PR review, council) call a model of the service.
+
+    1. One caller at a time on this Mac: flock on SLOT (dispatcher, review and council share it).
+    2. Wait until the service is idle: no model in memory, no chat generating (chat has priority).
+    3. Stream the call with keep_alive 0; if a chat starts meanwhile, stop our call and go to 2 (max preempt_tries).
+    4. Make sure the model is unloaded before the slot is free.
+    Return chat_stream's dict plus "wall_s" and "preempted" (count). Busy if the service never became idle.
+    """
+    import fcntl
+    import time
+    os.makedirs(os.path.dirname(SLOT), mode=0o700, exist_ok=True)
+    with open(SLOT, "w") as lock:
+        deadline = time.time() + max_wait_s
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.time() >= deadline:
+                    raise Busy(f"the slot {SLOT} is held longer than {max_wait_s} s")
+                time.sleep(5)
+        preempted, t0 = 0, time.time()
+        while True:
+            if not wait_idle(max_wait_s):
+                raise Busy(f"the service is busy longer than {max_wait_s} s: {loaded()} {active_chats()}")
+            res = chat_stream(model, messages, options, timeout_s, think=think, stop_if=lambda: bool(active_chats()))
+            if loaded():
+                unload(model)
+            if res["error"] != "preempted":
+                break
+            preempted += 1
+            if log:
+                log(f"{model}: a chat started, our call stops and waits ({preempted}/{preempt_tries})")
+            if preempted >= preempt_tries:
+                break
+        res["wall_s"], res["preempted"] = round(time.time() - t0), preempted
+        return res
+
+
+def chat_stream(model: str, messages: list, options: dict, timeout_s: int, think=True, stop_if=None) -> dict:
     """One call of the model through the Ollama proxy of the service, streamed, with keep_alive 0.
 
     Streaming sends bytes before Cloudflare's 100 s limit; keep_alive 0 unloads the model at the end of the call;
@@ -134,12 +187,27 @@ def chat_stream(model: str, messages: list, options: dict, timeout_s: int, think
     args = ["curl", "-sS", "-N", "-K", "-", "-X", "POST", "-w", "\n%{http_code}\n", "--max-time", str(timeout_s),
             "-H", "Content-Type: application/json", "--data-binary", "@" + tmp, BASE + "/ollama/api/chat"]
     out = {"content": "", "thinking": "", "stats": {}, "error": None}
+    stopped = []
     try:
         proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 text=True, env=CHILD_ENV)
         assert proc.stdin and proc.stdout and proc.stderr
         proc.stdin.write(cfg)
         proc.stdin.close()
+        if stop_if is not None:
+            import threading
+
+            def watch():
+                while proc.poll() is None:
+                    try:
+                        if stop_if():
+                            stopped.append(True)
+                            proc.kill()
+                            return
+                    except Exception:  # a failed check never stops the call
+                        pass
+                    threading.Event().wait(5)
+            threading.Thread(target=watch, daemon=True).start()
         tail = []
         for line in proc.stdout:
             line = line.strip()
@@ -166,7 +234,9 @@ def chat_stream(model: str, messages: list, options: dict, timeout_s: int, think
     finally:
         os.unlink(tmp)
     code = tail[-1] if tail and tail[-1].isdigit() else "?"
-    if out["error"] is None and (rc != 0 or code != "200" or not out["stats"]):
+    if stopped:
+        out["error"] = "preempted"
+    elif out["error"] is None and (rc != 0 or code != "200" or not out["stats"]):
         out["error"] = f"curl exit {rc}, HTTP {code}: {(err.strip() or ' '.join(tail[:-1]))[:200]}"
     return out
 

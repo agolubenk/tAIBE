@@ -1,15 +1,18 @@
 #!/usr/bin/env bash
-# Цепочка ревью PR (решение владельца 13.11): opencode → GLM → Claude. Один отчёт, коды как у glm_pr_review.py.
+# Цепочка ревью PR: наши модели ai.hrhrm-v2.com → opencode → GLM → Claude (решения владельца 13.11 и 02.12: свои
+# модели первыми, у каждой линзы своя модель, по одной в памяти, чат сайта главнее). Один отчёт, коды как у
+# glm_pr_review.py.
 #
 #   infra/ai-council/review_chain.sh <PR> <out.json> [lenses.json] [флаги glm_pr_review.py]
 #
-# 1. opencode (--backend opencode): код 0 — готово.
-# 2. Иначе GLM с --resume <out.json>: прошедшие на opencode части не повторяются.
+# 0. ai.hrhrm-v2.com (--backend owui, owui_client.py): код 0 — готово.
+# 1. Иначе opencode с --resume: прошедшие на наших моделях части не повторяются.
+# 2. Иначе GLM с --resume <out.json>: прошедшие раньше части не повторяются.
 # 3. GLM не закрыл всё — непройденные части (_meta.not_passed) берёт Claude: не больше 2 агентов-линз на PR.
 #
 # Квота и бюджет GLM живут в .claude/council/council.db хоста. Хост — TAIBE_HOST_ROOT; без неё — repo_root
 # продукта по умолчанию из instances/ (эту же базу ведёт ai-council хаба). Скрипт запускается из любой папки.
-# REVIEW_CHAIN_FORCE=glm — начать сразу с GLM (opencode сломан или его лимит известен заранее).
+# REVIEW_CHAIN_FORCE=opencode — начать с opencode (сервис недоступен); =glm — сразу с GLM.
 # OPENCODE_REVIEW_MODEL — модель opencode (умолчание в glm_pr_review.py).
 # Коды: 0 — все линзы прошли; 1 — запуск; 2 — часть не прошла; 3 — квота или бюджет GLM.
 set -uo pipefail
@@ -38,10 +41,23 @@ review() { # backend model [флаги]
   python3 "$here/glm_pr_review.py" "$pr" "$out" "$model" ${lenses[@]+"${lenses[@]}"} --backend "$backend" "$@"
 }
 
-# Отчёт прошлого прогона не продолжается: GLM берёт только то, что не прошло на opencode в этом прогоне.
+# Отчёт прошлого прогона не продолжается: следующее звено берёт только то, что не прошло в этом прогоне.
 rm -f "$out"
+if [[ -z "${REVIEW_CHAIN_FORCE:-}" ]]; then
+  review owui "lensmap" "$@"
+  rc=$?
+  if [[ $rc -eq 0 ]]; then
+    exit 0
+  fi
+  echo "review_chain: ai.hrhrm-v2.com код $rc — остаток линз уходит к opencode" >&2
+fi
+
 if [[ "${REVIEW_CHAIN_FORCE:-}" != glm ]]; then
-  review opencode "${OPENCODE_REVIEW_MODEL:-}" "$@"
+  resume=()
+  if [[ -s "$out" ]]; then
+    resume=(--resume "$out")
+  fi
+  review opencode "${OPENCODE_REVIEW_MODEL:-}" ${resume[@]+"${resume[@]}"} "$@"
   rc=$?
   if [[ $rc -eq 0 ]]; then
     exit 0
