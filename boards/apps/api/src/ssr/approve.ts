@@ -1,33 +1,40 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, ne } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import db from "../database";
 import { ssrEntityTable, ssrVersionTable } from "../database/ssr-schema";
+import { ApiError } from "../errors/api-error";
+import { keepOneLatest, supersedeLatest } from "./one-latest";
 
 // Owner decisions (spec RU-7, Q-015, D-005): approving a draft makes it the
 // served latest; rollback re-publishes an old snapshot as a new version and
 // fires the immediate push-back (N-3), so the repo never lags a day behind
 // what agents already serve.
 
+// The draft the owner decides on: its id and the aggregate blob sha of the
+// bytes the open diff showed (TB-88). The sync rewrites a draft in place under
+// the same id, so the id alone could approve or reject bytes nobody saw.
+export type SeenDraft = { versionId: string; blobSha: string };
+
 export async function approveDraft(
   workspaceId: string,
   entityId: string,
-  versionId: string,
+  seen: SeenDraft,
   owner: string,
 ) {
   const entity = await assertEntity(workspaceId, entityId);
-  const [draft] = await db
-    .select()
-    .from(ssrVersionTable)
-    .where(
-      and(
-        eq(ssrVersionTable.id, versionId),
-        eq(ssrVersionTable.entityId, entityId),
-      ),
-    );
-  if (!draft || draft.status !== "draft") {
-    throw new HTTPException(409, { message: "Version is not an open draft" });
-  }
   return db.transaction(async (tx) => {
+    // Lock order is the batch's (approve-matching.ts): the draft row, then
+    // the live version, then the entity (TB-89). Taking the live version
+    // first let a single and a batch approve of one entity deadlock (40P01).
+    // Status and bytes are checked in the UPDATE itself: Postgres re-reads
+    // the row after the lock, so a sync or decision that committed first
+    // makes this touch nothing instead of approving other bytes.
+    const [approved] = await tx
+      .update(ssrVersionTable)
+      .set({ status: "latest", approvedBy: owner, approvedAt: new Date() })
+      .where(seenDraftRow(entityId, seen))
+      .returning({ number: ssrVersionTable.number });
+    if (!approved) throw await decisionConflict(tx, entityId, seen);
     await tx
       .update(ssrVersionTable)
       .set({ status: "superseded" })
@@ -35,64 +42,39 @@ export async function approveDraft(
         and(
           eq(ssrVersionTable.entityId, entityId),
           eq(ssrVersionTable.status, "latest"),
+          ne(ssrVersionTable.id, seen.versionId),
         ),
       );
-    const approved = await tx
-      .update(ssrVersionTable)
-      .set({ status: "latest", approvedBy: owner, approvedAt: new Date() })
-      .where(
-        and(
-          eq(ssrVersionTable.id, versionId),
-          eq(ssrVersionTable.status, "draft"),
-        ),
-      )
-      .returning({ id: ssrVersionTable.id });
-    if (approved.length === 0) throw notOpenDraft();
     await tx
       .update(ssrEntityTable)
       .set({
-        latestVersionId: versionId,
+        latestVersionId: seen.versionId,
         status: "active",
         updatedAt: new Date(),
       })
       .where(eq(ssrEntityTable.id, entity.id));
-    return { entityId, versionId, number: draft.number };
+    // TB-258: a version that went live while this approve waited (a
+    // rollback) is not in the snapshot of the step above (one-latest.ts).
+    await keepOneLatest(tx, [entityId], [seen.versionId]);
+    return { entityId, versionId: seen.versionId, number: approved.number };
   });
 }
 
 export async function rejectDraft(
   workspaceId: string,
   entityId: string,
-  versionId: string,
+  seen: SeenDraft,
   owner: string,
 ) {
   await assertEntity(workspaceId, entityId);
-  const [draft] = await db
-    .select()
-    .from(ssrVersionTable)
-    .where(
-      and(
-        eq(ssrVersionTable.id, versionId),
-        eq(ssrVersionTable.entityId, entityId),
-      ),
-    );
-  if (!draft || draft.status !== "draft") {
-    throw new HTTPException(409, { message: "Version is not an open draft" });
-  }
-  // The status check sits in the UPDATE: a decision or sync that committed
-  // after the read above must not be overwritten (lost update).
-  const rejected = await db
+  // Same check in the UPDATE as for approval: no lost update, no other bytes.
+  const [rejected] = await db
     .update(ssrVersionTable)
     .set({ status: "rejected", approvedBy: owner, approvedAt: new Date() })
-    .where(
-      and(
-        eq(ssrVersionTable.id, versionId),
-        eq(ssrVersionTable.status, "draft"),
-      ),
-    )
+    .where(seenDraftRow(entityId, seen))
     .returning({ id: ssrVersionTable.id });
-  if (rejected.length === 0) throw notOpenDraft();
-  return { entityId, versionId };
+  if (!rejected) throw await decisionConflict(db, entityId, seen);
+  return { entityId, versionId: seen.versionId };
 }
 
 export async function rollbackToVersion(
@@ -117,12 +99,9 @@ export async function rollbackToVersion(
   }
   const number = (versions[0]?.number ?? 0) + 1;
   const restored = await db.transaction(async (tx) => {
-    if (latest) {
-      await tx
-        .update(ssrVersionTable)
-        .set({ status: "superseded" })
-        .where(eq(ssrVersionTable.id, latest.id));
-    }
+    // TB-258: every live version, not the one read above: an approve that
+    // committed after the read made another one live (one-latest.ts).
+    await supersedeLatest(tx, [entityId]);
     const inserted = await tx
       .insert(ssrVersionTable)
       .values({
@@ -144,6 +123,7 @@ export async function rollbackToVersion(
       .update(ssrEntityTable)
       .set({ latestVersionId: version.id, updatedAt: new Date() })
       .where(eq(ssrEntityTable.id, entity.id));
+    await keepOneLatest(tx, [entityId], [version.id]);
     return version;
   });
   return { entityId, versionId: restored.id, number, restoredFrom: toNumber };
@@ -151,6 +131,47 @@ export async function rollbackToVersion(
 
 const notOpenDraft = () =>
   new HTTPException(409, { message: "Version is not an open draft" });
+
+const seenDraftRow = (entityId: string, seen: SeenDraft) =>
+  and(
+    eq(ssrVersionTable.id, seen.versionId),
+    eq(ssrVersionTable.entityId, entityId),
+    eq(ssrVersionTable.status, "draft"),
+    eq(ssrVersionTable.blobSha, seen.blobSha),
+  );
+
+// Why the guarded UPDATE touched nothing. Read only after the miss, so the
+// happy path stays one statement. A still-open draft with other bytes means
+// the sync replaced it after the diff: the owner must look again.
+async function decisionConflict(
+  executor: Pick<typeof db, "select">,
+  entityId: string,
+  seen: SeenDraft,
+) {
+  const [current] = await executor
+    .select({
+      status: ssrVersionTable.status,
+      blobSha: ssrVersionTable.blobSha,
+    })
+    .from(ssrVersionTable)
+    .where(
+      and(
+        eq(ssrVersionTable.id, seen.versionId),
+        eq(ssrVersionTable.entityId, entityId),
+      ),
+    );
+  // The guarded UPDATE missed an open draft: its bytes moved after the diff,
+  // even if a later sync brought the same sha back (A→B→A). Either way the
+  // owner reviews the diff again.
+  if (current?.status === "draft") {
+    return new ApiError(409, {
+      code: "SSR_DRAFT_CHANGED",
+      message:
+        "The draft changed after you opened the diff; review it again before deciding",
+    });
+  }
+  return notOpenDraft();
+}
 
 async function assertEntity(workspaceId: string, entityId: string) {
   const [entity] = await db

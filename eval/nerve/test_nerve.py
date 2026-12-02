@@ -257,7 +257,7 @@ class QuorumTest(unittest.TestCase):
 
     def test_author_roles_add_second_sessions(self):
         roles = CFG["team"]["roles"]
-        self.assertEqual(quorum.author_roles("backend", roles), ["backend", "backend-2"])
+        self.assertEqual(quorum.author_roles("backend", roles), ["backend", "backend-2", "backend-3"])
         self.assertEqual(quorum.author_roles("frontend", roles), ["frontend", "frontend-2"])
         self.assertEqual(quorum.author_roles("coord", roles), ["coord"])
         self.assertEqual(quorum.author_roles("backend", ["backend"]), ["backend"])
@@ -299,7 +299,7 @@ class QuorumTest(unittest.TestCase):
         for body, want in (("Линзы: роль 6 — автор. Нужны 3 линзы ролей не автора.", "boards"),
                            ("Lenses: role 4 - author", "backend"), ("**Роль 7 – автор**", "backend-2"),
                            ("роль 4 — автора не считаем", None), ("> роль 4 — автор\nтекст", None),
-                           ("роль 9 — автор", None), ("роль 0 — автор", None),
+                           ("роль 9 — автор", "backend-3"), ("роль 10 — автор", None), ("роль 0 — автор", None),
                            ("Нужны 3 линзы ролей не автора", None), ("", None),
                            (None, None), ("строка\nроль 2 — автор\nроль 5 — автор", "plan")):
             self.assertEqual(quorum.body_author(body, roles), want, body)
@@ -471,8 +471,11 @@ class FakeGh:
     FILES = ["apps/backend/src/x.ts"]
 
     def __init__(self, open_prs, merged=(), broken=(), comments=None, closed=(), ci=None, mute=(), files=None,
-                 bodies=None, heads=None):
+                 bodies=None, heads=None, mergeable=None, default_branch=None, behind=None):
         self.open_prs, self.merged, self.broken = open_prs, set(merged), set(broken)
+        self.mergeable = mergeable or {}        # номер → mergeable в gh pr view; по умолчанию MERGEABLE (S60-1)
+        self.default_branch = default_branch    # origin/HEAD копии; None — git symbolic-ref падает
+        self.behind = behind or {}              # голова → behind_by сравнения с базой; по умолчанию 1 (squash базы), -1 — сбой
         self.files, self.bodies = files or {}, bodies or {}   # номер → пути файлов, тело PR
         self.heads = heads or {}    # номер → голова в gh pr view, если она новее списка (push между запросами)
         self.mute = set(mute)       # номера, у которых падает чтение комментариев
@@ -499,11 +502,20 @@ class FakeGh:
                         d[k] = v
                 out.append(d)
             return 0, json.dumps(out), ""
+        if cmd[:2] == ["gh", "api"] and cmd[-1].startswith(f"repos/{self.REPO}/compare/"):
+            head = cmd[-1].rsplit("...", 1)[1]
+            if self.behind.get(head, 1) < 0:
+                return 1, "", "HTTP 502"     # behind -1 — сравнение не прочиталось
+            return 0, f"{self.behind.get(head, 1)}\n", ""
         if cmd[:2] == ["gh", "api"] and cmd[-1].startswith(f"repos/{self.REPO}/issues/"):
             n = int(cmd[-1].split("/")[4])
             if n in self.mute:
                 return 1, "", "HTTP 502"
             return 0, json.dumps([{"id": i, "body": b} for i, b in enumerate(self.comments.get(n, []))]), ""
+        if cmd[:1] == ["git"] and "symbolic-ref" in cmd:
+            if self.default_branch is None:
+                return 128, "", "fatal: ref refs/remotes/origin/HEAD is not a symbolic ref"
+            return 0, f"origin/{self.default_branch}\n", ""
         if cmd[:3] == ["gh", "pr", "view"]:
             n = int(cmd[3])
             if "--repo" not in cmd or cmd[cmd.index("--repo") + 1] != self.REPO:
@@ -518,6 +530,10 @@ class FakeGh:
                  "closedAt": None if state == "OPEN" else "2026-11-04T15:55:00Z"}
             if "body" in cmd[cmd.index("--json") + 1].split(","):
                 d["body"] = self.bodies.get(n, "")
+            if "mergeable" in cmd[cmd.index("--json") + 1].split(","):
+                m = self.mergeable.get(n, "MERGEABLE")
+                d.update(mergeable=m, mergeStateStatus={"MERGEABLE": "CLEAN", "CONFLICTING": "DIRTY"}.get(m, "UNKNOWN"),
+                         changedFiles=len(d["files"]))
             if "headRefOid" in cmd[cmd.index("--json") + 1].split(","):
                 d["headRefOid"] = self.heads.get(n) or next((p["head"]["sha"] for p in self.open_prs
                                                              if p["number"] == n), None)
@@ -592,7 +608,7 @@ class GithubPollTest(unittest.TestCase):
         sources.run = FakeGh([_pr(480, "c" * 40)], comments={480: ["**Линза плана (роль 2) — CHANGES на ccccccc**"]})
         gh_source.poll_github(self.ctx)
         rec = [e for e in read_from(os.path.join(self.d, "j.jsonl"), 0)[0] if e["kind"] == "pr.changes"]
-        self.assertEqual([e["to"] for e in rec], [["backend", "backend-2"]])
+        self.assertEqual([e["to"] for e in rec], [["backend", "backend-2", "backend-3"]])
 
     def test_author_approve_is_named_once_and_does_not_make_quorum(self):
         """SE-121: тело называет автора backend; его approve не засчитан: одно pr.own Контролю на голову, потом
@@ -662,7 +678,8 @@ class GithubPollTest(unittest.TestCase):
         gh_source.poll_github(self.ctx)
         gh_source.poll_github(self.ctx)
         views = [c[c.index("--json") + 1] for c in fake.calls if c[:3] == ["gh", "pr", "view"]]
-        self.assertEqual(views, ["files,statusCheckRollup,body,headRefOid", "statusCheckRollup,headRefOid"])
+        self.assertEqual(views, ["files,statusCheckRollup,body,mergeable,mergeStateStatus,changedFiles,headRefOid",
+                                 "statusCheckRollup,mergeable,mergeStateStatus,changedFiles,headRefOid"])   # S60-1: mergeable — тем же запросом
 
     def test_new_head_after_changes_goes_to_the_lens_role(self):
         sources.run = FakeGh([_pr(479, "a" * 40)], comments={479: ["**Линза корректности (роль 4) — CHANGES на aaaaaaa**"]})
@@ -949,7 +966,7 @@ class GithubPollTest(unittest.TestCase):
         self.assertIn(("pr.quorum", "#486 собран: approve backend, boards, plan на fffffffff, CI ok"), self.kinds())
         self.assertFalse(self.ctx.state["github"]["prs"]["486"]["await_ci"])
         self.assertEqual([c[c.index("--json") + 1] for c in fake.calls if c[:3] == ["gh", "pr", "view"]],
-                         ["statusCheckRollup,body,headRefOid"], "проверки, тело (SE-50) и голова — одним view")
+                         ["statusCheckRollup,mergeable,mergeStateStatus,changedFiles,body,headRefOid"], "проверки, mergeable, тело (SE-50) и голова — одним view")
 
     def test_checks_of_a_newer_head_are_not_taken_for_the_listed_one(self):
         """SE-131 N1: push между `gh pr list` и `gh pr view` — view отдаёт проверки новой головы. Раньше они
@@ -1306,7 +1323,9 @@ class TapTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             wj(os.path.join(d, "mode.json"), {"phase": "night"})
             open(os.path.join(d, "journal.jsonl"), "w").close()
+            # run_products ведёт учёт прохода (SE-70: длительности, пульс) — с подменённым Ctx он не нужен
             with mock.patch.object(nerve, "STATE_DIR", d), mock.patch.object(nerve, "one_pass"), \
+                    mock.patch.object(nerve, "run_products"), \
                     mock.patch.object(nerve, "Ctx"), mock.patch.object(nerve, "wakes_on", return_value=False), \
                     mock.patch.object(nerve.time, "sleep", side_effect=Slept) as sleep:
                 with self.assertRaises(Slept):
@@ -1409,7 +1428,7 @@ class EmitTest(unittest.TestCase):
     def test_emit_refuses_unknown_role(self):
         with tempfile.TemporaryDirectory() as d:
             open(os.path.join(d, "journal.jsonl"), "w").close()
-            for target in ("tboards", "9", "backend-3", "backend,review", ","):
+            for target in ("tboards", "10", "backend-4", "backend,review", ","):
                 p = self.nerve(d, "emit", target, "никому")
                 self.assertEqual(p.returncode, 2, target)
                 self.assertIn("ничего не записано", p.stderr, target)
@@ -1421,7 +1440,7 @@ class EmitTest(unittest.TestCase):
             self.assertEqual(self.nerve(d, "tap", "backend,release", "--once").returncode, 2)
             self.assertEqual(self.nerve(d, "tap", "selftest", "--once").returncode, 0, "split/6-verify.sh")
             self.assertTrue(os.path.exists(os.path.join(d, "tap-selftest.json")))
-            for n in ("0", "9", "99"):
+            for n in ("0", "10", "99"):
                 self.assertEqual(self.nerve(d, "tap", n, "--once").returncode, 2, f"emit не запишет «{n}»")
                 self.assertFalse(os.path.exists(os.path.join(d, f"tap-{n}.json")), n)
 
@@ -1456,11 +1475,11 @@ class ProductsTest(unittest.TestCase):
     def tdir(self):
         return os.path.join(self.d, "products", "taibe")
 
-    def tap(self, product, env_product=None):
+    def tap(self, product, env_product=None, role="boards"):
         out, err = io.StringIO(), io.StringIO()
         env = {"TAIBE_PRODUCT": env_product} if env_product is not None else {"TAIBE_PRODUCT": ""}
         with mock.patch.dict(os.environ, env), redirect_stdout(out), redirect_stderr(err):
-            nerve.cmd_tap(CFG, Namespace(role="boards", once=True, product=product))
+            nerve.cmd_tap(CFG, Namespace(role=role, once=True, product=product))
         return out.getvalue(), err.getvalue()
 
     def test_seed_then_delivery_only_to_own_product(self):
@@ -1738,6 +1757,21 @@ class ProductsTest(unittest.TestCase):
         _, err = self.tap(None)
         self.assertIn("продукт по умолчанию hr-helper", err)
         self.assertTrue(os.path.exists(os.path.join(self.d, "tap-boards.json")))
+
+    def test_flag_beats_env_of_other_product(self):
+        """SE-189: сессия, поднятая `claude --resume` без генома, наследует TAIBE_PRODUCT чужого продукта. HR-промпт
+        пишет `--product hr-helper`, флаг побеждает env, и событие release tAIBE в тап release HR не приходит."""
+        os.makedirs(self.tdir())
+        open(os.path.join(self.tdir(), "journal.jsonl"), "w").close()
+        open(os.path.join(self.d, "journal.jsonl"), "w").close()
+        self.tap("hr-helper", env_product="taibe", role="release")   # курсоры с конца журнала HR
+        with redirect_stdout(io.StringIO()):
+            nerve.cmd_emit(CFG, Namespace(role="release", text="tAIBE #192 на мёрж", kind="review", product="taibe"))
+            nerve.cmd_emit(CFG, Namespace(role="release", text="HR #866 на мёрж", kind="review", product="hr-helper"))
+        out, _ = self.tap("hr-helper", env_product="taibe", role="release")
+        self.assertIn("HR #866", out)
+        self.assertNotIn("tAIBE #192", out)
+        self.assertFalse(os.path.exists(os.path.join(self.tdir(), "tap-release.json")), "курсор — не в журнале tAIBE")
 
     def test_emit_writes_to_product_journal(self):
         with redirect_stdout(io.StringIO()):

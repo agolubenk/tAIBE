@@ -44,7 +44,9 @@
       "apps_on": ["com.electron.ollama"],
       "apps_off": ["com.docker.docker", "com.electron.ollama"]
     },
-    "hub_health": "http://127.0.0.1:3050/health"
+    "hub_health": "http://127.0.0.1:3050/health",
+    "serena_mcp": ["http://127.0.0.1:9121/mcp"],
+    "launch_agents": ["space.hrhelper.mcp-hub"]
   },
   "budget": {
     "quota5h_default": 16.0,
@@ -52,6 +54,9 @@
     "warn_at": 0.8,
     "batch_at": 0.6,
     "tail_bytes": 262144,
+    "unstick": true,
+    "unstick_pause_s": 180,
+    "wake_task_lookback_s": 14400,
     "week_reset": {
       "weekday": 3,
       "time": "19:00"

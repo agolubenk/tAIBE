@@ -122,6 +122,17 @@ export {
 } from "./pipeline-toggles.js";
 
 export {
+  PASSKEY_ALERT_PAGE,
+  PASSKEY_ALERT_ROUTES,
+  PASSKEY_ALERT_TTL_DAYS,
+  PASSKEY_ERRORS,
+  PASSKEY_MAX_PER_USER,
+  PASSKEY_NAME_MAX,
+  type PasskeyAlertInspect,
+  type PasskeyError,
+} from "./passkey.js";
+
+export {
   isReauthMethod,
   isSessionNotFresh,
   REAUTH_CODE_LENGTH,
@@ -133,7 +144,19 @@ export {
   REAUTH_FRESH_SECONDS,
   REAUTH_METHODS,
   REAUTH_ROUTES,
+  REAUTH_SEND_CODE_LIMIT,
+  REAUTH_SEND_CODE_WINDOW_SECONDS,
   type ReauthError,
   type ReauthErrorBody,
   type ReauthMethod,
 } from "./reauth.js";
+
+export {
+  isAllowedUsername,
+  isEmailLogin,
+  RESERVED_USERNAMES,
+  USERNAME_MAX_LENGTH,
+  USERNAME_MIN_LENGTH,
+  type UsernameProblem,
+  usernameProblem,
+} from "./username.js";

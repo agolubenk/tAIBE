@@ -1,6 +1,7 @@
 import { expiryPass } from "./expiry-pass";
 import { planPass } from "./plan-pass";
 import { planStore } from "./plan-store";
+import { localDate, localTime } from "./plan-types";
 import { journalQueue } from "./queue-actor";
 import { httpQueueClient } from "./queue-client";
 import { readOwnerQueueConfig } from "./queue-config";
@@ -53,13 +54,25 @@ export async function ownerQueueTick(now: number = Date.now()) {
 // a restart runs them at once. A run that left a row unwritten repeats them.
 const HOURLY_MS = 59 * 60 * 1000;
 let hourlyAt = 0;
+// TB-112: the forecast and the due decision at the first run after 08:30
+// Moscow. In memory: a restart may run the day again, every write of it is
+// idempotent.
+const DAILY_AFTER = "08:30";
+let dailyOn = "";
 
 // Every 5 minutes (scheduler): plan rows follow the board. A failure waits for
 // the next run and shows as a failed check-in, not as an exception per run.
+// A doc the queue refused (TB-125) also fails the check-in: the run goes on,
+// but that row does not follow the board until someone looks.
 export async function ownerQueuePlanRows(now: number = Date.now()) {
   const config = await configOrSkip();
   if (!config) return {};
-  const hourly = now - hourlyAt >= HOURLY_MS;
+  const at = new Date(now);
+  const today = localDate(at);
+  const runs = {
+    hourly: now - hourlyAt >= HOURLY_MS,
+    daily: dailyOn !== today && localTime(at) >= DAILY_AFTER,
+  };
   try {
     const outcome = await planPass(
       {
@@ -68,10 +81,11 @@ export async function ownerQueuePlanRows(now: number = Date.now()) {
         store: planStore,
         now: () => new Date(),
       },
-      hourly,
+      runs,
     );
     if (outcome.hourlyDone) hourlyAt = now;
-    return {};
+    if (outcome.dailyDone) dailyOn = today;
+    return { degraded: outcome.refused > 0 };
   } catch (error) {
     console.error("owner-queue plan rows failed:", error);
     return { degraded: true };
