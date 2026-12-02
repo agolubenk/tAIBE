@@ -1,0 +1,126 @@
+"""Check a leaf diff away from the tree worktree: export base_sha, apply the diff, compare files, run the gate in docker.
+
+Spec: docs/specs/local-leaves.md (§Поток п. 6, §Безопасность и данные). The gate runs code that the model wrote and
+Claude has not read yet, so it runs only in a container: no network, read-only mount of the export, no host env,
+limits of memory, CPU and time. The tree worktree does not change here; `take()` copies an accepted leaf into it.
+"""
+import os
+import shutil
+import subprocess
+
+IMAGE = os.environ.get("LOCAL_LEAVES_GATE_IMAGE", "python:3.12-slim")
+GIT_ID = ["-c", "user.email=dispatcher@local", "-c", "user.name=local-leaves"]
+
+
+class SandboxError(RuntimeError):
+    """The sandbox itself does not work (git, tar or docker). This is not a fault of the leaf."""
+
+
+def _run(args, cwd=None, inp=None, timeout=300, text=True):
+    return subprocess.run(args, cwd=cwd, input=inp, capture_output=True, text=text, timeout=timeout)
+
+
+def docker_ok() -> bool:
+    try:
+        return _run(["docker", "info", "--format", "{{.ServerVersion}}"], timeout=30).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
+def export(repo: str, base: str, dest: str) -> None:
+    """Make `dest` a fresh git repository with the files of `base` and one commit."""
+    shutil.rmtree(dest, ignore_errors=True)
+    os.makedirs(dest)
+    arc = _run(["git", "-C", repo, "archive", base], text=False)
+    if arc.returncode != 0:
+        raise SandboxError(f"git archive {base}: {arc.stderr.decode(errors='replace')[:300]}")
+    tar = _run(["tar", "-x", "-C", dest], inp=arc.stdout, text=False)
+    if tar.returncode != 0:
+        raise SandboxError(f"tar: {tar.stderr.decode(errors='replace')[:300]}")
+    for cmd in (["git", "init", "-q", "."], ["git", "add", "-A"], ["git", *GIT_ID, "commit", "-qm", f"base {base}"]):
+        r = _run(cmd, cwd=dest)
+        if r.returncode != 0:
+            raise SandboxError(f"{' '.join(cmd)}: {r.stderr[:300]}")
+
+
+def apply(dest: str, diff_path: str):
+    """Apply the diff: strict first, then with --recount (a model often miscounts hunk lines).
+
+    Return ("strict" | "recount", "") or (None, the error text of git apply).
+    """
+    for flags in ([], ["--recount"]):
+        if _run(["git", "apply", "--check", *flags, diff_path], cwd=dest).returncode == 0:
+            r = _run(["git", "apply", *flags, diff_path], cwd=dest)
+            if r.returncode == 0:
+                return ("strict" if not flags else "recount"), ""
+    return None, _run(["git", "apply", "--check", "--recount", diff_path], cwd=dest).stderr.strip()
+
+
+def changed(dest: str) -> list:
+    """Sorted paths that differ from the base commit, untracked files included (both sides of a rename)."""
+    st = _run(["git", "status", "--porcelain", "--untracked-files=all"], cwd=dest).stdout
+    out = set()
+    for line in st.splitlines():
+        for p in line[3:].split(" -> "):
+            out.add(p.strip().strip('"'))
+    return sorted(out)
+
+
+def gate(dest: str, cmd: str, timeout_s: int = 600):
+    """Run `cmd` in the container over `dest`. Return (exit code, log). A timeout gives code 124."""
+    args = ["docker", "run", "--rm", "--network", "none", "--memory", "1g", "--cpus", "1", "--pids-limit", "256",
+            "--read-only", "--tmpfs", "/tmp", "--user", "65534:65534", "--security-opt", "no-new-privileges",
+            "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "HOME=/tmp", "-v", f"{os.path.abspath(dest)}:/w:ro", "-w", "/w",
+            IMAGE, "sh", "-c", cmd]
+    try:
+        r = _run(args, timeout=timeout_s)
+    except subprocess.TimeoutExpired as e:
+        out = (e.stdout or b"").decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+        return 124, out + f"\n[gate timeout after {timeout_s} s]"
+    return r.returncode, r.stdout + r.stderr
+
+
+def check(repo: str, base: str, diff_text: str, allowed: list, gate_cmd: str, workdir: str,
+          timeout_s: int = 600) -> dict:
+    """One attempt: export, apply, compare files, gate. Return a dict with "step":
+
+    "bad_diff" (+ "reason"), "extra_file" (+ "extra"), "gate_fail" or "gate_ok" (+ "gate_rc", "log").
+    The export stays in `workdir/export` for the review by Claude.
+    """
+    dest = os.path.join(workdir, "export")
+    diff_path = os.path.join(workdir, "leaf.diff")
+    with open(diff_path, "w", encoding="utf-8") as fh:
+        fh.write(diff_text)
+    export(repo, base, dest)
+    mode, err = apply(dest, diff_path)
+    if not mode:
+        return {"step": "bad_diff", "reason": "the diff does not apply: " + err[:600]}
+    files = changed(dest)
+    extra = [p for p in files if p not in allowed]
+    if extra:
+        return {"step": "extra_file", "apply": mode, "extra": extra}
+    rc, log = gate(dest, gate_cmd, timeout_s)
+    with open(os.path.join(workdir, "gate.log"), "w", encoding="utf-8") as fh:
+        fh.write(log)
+    return {"step": "gate_ok" if rc == 0 else "gate_fail", "apply": mode, "files": files, "gate_rc": rc, "log": log}
+
+
+def take(export_dir: str, files: list, worktree: str) -> list:
+    """Copy the leaf files from the export into the tree worktree. Return the copied paths.
+
+    Only paths from `files`; a path outside the worktree -> SandboxError. A file that the diff deleted is deleted.
+    """
+    root = os.path.realpath(worktree)
+    done = []
+    for rel in files:
+        dst = os.path.realpath(os.path.join(root, rel))
+        if not dst.startswith(root + os.sep):
+            raise SandboxError(f"path outside the worktree: {rel}")
+        src = os.path.join(export_dir, rel)
+        if os.path.exists(src):
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copyfile(src, dst)
+        elif os.path.exists(dst):
+            os.remove(dst)
+        done.append(rel)
+    return done

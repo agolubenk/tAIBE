@@ -6,7 +6,7 @@ only. The output must be byte-exact: the dispatcher counts its tokens and the te
 
 RETURN_TEXT = ("Give exactly one fenced code block with the language tag `diff`. It contains a unified diff from the "
                "repository root against base_sha. After the block, write a summary of max 3 lines. Do not write other "
-               "code blocks.")
+               "code blocks. Do not call tools: all data is in this packet.")
 EGRESS_TEXT = "This packet contains only code and the task text. It contains no secrets and no personal data."
 LEAF_KEYS = ("id", "card", "goal", "context", "files", "constraints", "gate", "acceptance", "max_answer_tokens",
              "timeout_min")
