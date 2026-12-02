@@ -350,6 +350,8 @@ def run_review(client, calls: list, *, pr: str, model: str, prompt_of, max_token
                 if isinstance(f, dict):
                     rec["findings"].append({**f, "part": label} if call.part else f)
             rec["checked"].extend(c for c in (parsed.get("checked") or []) if c not in rec["checked"])
+            if verdict == "fail" and backend == "owui":   # 02.12: «fail» локальной модели перепроверяет следующее звено
+                part.update(ok=False, kind="escalate", error="локальная модель: fail — к следующему звену цепочки")
         else:
             kind = "other" if res.ok else classify_failure(res.error)
             part.update(kind=kind, error=(res.error or no_verdict(parsed))[:300])
