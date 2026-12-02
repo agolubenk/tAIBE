@@ -185,5 +185,24 @@
       "description": "Build an interactive HTML prototype that renders in the chat as one self-contained page.",
       "content": "# HTML prototype in the chat\n\nUse this skill when the user asks for a prototype, a mockup, a screen, a page or a UI idea.\n\n1. Answer with exactly one ```html block: one complete page (<!doctype html>, <meta charset>, <meta name=viewport>). The chat shows it in the artifact panel.\n2. Put CSS and JS inline. Do not load scripts or styles from the network, except fonts.\n3. Make the layout work at 360 px and at 1280 px. Use CSS variables for colors and a dark theme under prefers-color-scheme: dark.\n4. Give every control a label, a visible focus and a keyboard path. Show loading, empty and error states if the screen has data.\n5. Use realistic Russian sample data. Never use real names, phones or e-mails of people.\n6. For a flow of several screens, put all screens in the same page and switch them with buttons or tabs.\n7. After the block, write max 5 lines in Russian: what the prototype shows and what it does not do yet."
     }
+  ],
+  "knowledge": [
+    {
+      "name": "tAIBE",
+      "description": "Карты и правила tAIBE для чата: выбирайте в чате один документ (#), а не всю базу — сервис вставляет полный текст выбранного.",
+      "files": [
+        "CLAUDE.md",
+        "docs/README.md",
+        "origin/docs/local-leaf-process:docs/specs/local-leaves.md",
+        "infra/CLAUDE.md",
+        "infra/local-leaves/README.md",
+        "infra/ai-council/CLAUDE.md",
+        ".claude/rules/00-agent-comms.md",
+        ".claude/memory/chunks/process/adversarial-review.md",
+        ".claude/memory/chunks/process/executors.md",
+        "boards/CLAUDE.md",
+        "eval/README.md"
+      ]
+    }
   ]
 }

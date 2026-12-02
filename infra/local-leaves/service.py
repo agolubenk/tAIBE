@@ -12,6 +12,7 @@ use patterns, no extra model call). Spec: docs/specs/local-leaves.md §Груп�
 """
 import json
 import os
+import subprocess
 import sys
 import time
 
@@ -94,10 +95,66 @@ def apply_step(kind: str, oid: str, action: str, body: dict) -> str:
     return f"{kind} {oid}: {action} -> HTTP {code}" + ("" if code == 200 else f" {str(data)[:200]}")
 
 
+def sync_docs(spec: dict, repo: str) -> int:
+    """Knowledge base `spec["name"]`: upload the listed repo files that are missing or changed (by sha256 in meta).
+
+    Each file passes egress.scan first (secrets, personal data); a finding skips the file. Files keep their repo path
+    as the name, so the owner picks one document in the chat (#) instead of the whole base.
+    """
+    import hashlib
+    import tempfile
+    import egress
+    kbs = owui._ok("GET", "/api/v1/knowledge/").get("items") or []
+    kb = next((k for k in kbs if k.get("name") == spec["name"]), None)
+    if kb is None:
+        kb = owui._ok("POST", "/api/v1/knowledge/create", {"name": spec["name"], "description": spec["description"]})
+        print(f"knowledge {spec['name']}: created")
+    have = {f.get("filename") or (f.get("meta") or {}).get("name"): f
+            for f in owui._ok("GET", f"/api/v1/knowledge/{kb['id']}/files?limit=200").get("items") or []}
+    bad = 0
+    for rel in spec["files"]:
+        if ":" in rel:                      # "<git ref>:<path>" — a document that lives on another branch
+            ref, rel = rel.split(":", 1)
+            r = subprocess.run(["git", "-C", repo, "show", f"{ref}:{rel}"], capture_output=True, text=True)
+            if r.returncode != 0:
+                print(f"  {ref}:{rel}: {r.stderr.strip()[:120]}, skipped")
+                continue
+            text = r.stdout
+        elif os.path.isfile(os.path.join(repo, rel)):
+            text = open(os.path.join(repo, rel), encoding="utf-8").read()
+        else:
+            print(f"  {rel}: no such file, skipped")
+            continue
+        found = egress.scan(text)
+        if found:
+            print(f"  {rel}: not sent, egress {found[:3]}")
+            bad += 1
+            continue
+        name = rel.replace("/", "__")
+        body = f"<!-- source: {rel} -->\n{text}"
+        old = have.get(name)
+        if old and old.get("hash") == hashlib.sha256(body.encode()).hexdigest():
+            continue
+        with tempfile.TemporaryDirectory() as tmp:
+            local = os.path.join(tmp, name)
+            with open(local, "w", encoding="utf-8") as fh:
+                fh.write(body)
+            f = owui.upload(local, name)
+        if old:
+            owui.request("POST", f"/api/v1/knowledge/{kb['id']}/file/remove?delete_file=true", {"file_id": old["id"]})
+        code, data = owui.request("POST", f"/api/v1/knowledge/{kb['id']}/file/add", {"file_id": f["id"]})
+        print(f"  {rel}: {'updated' if old else 'added'} -> HTTP {code}")
+        bad += code != 200
+    return 1 if bad else 0
+
+
 def main(argv) -> int:
     with open(DESIRED, encoding="utf-8") as fh:
         desired = json.load(fh)
     cmd = argv[0] if argv else "plan"
+    if cmd == "docs":
+        repo = os.path.realpath(os.path.join(HERE, "..", ".."))
+        return max(sync_docs(spec, repo) for spec in desired.get("knowledge", []))
     if cmd == "subagents":
         on = len(argv) > 1 and argv[1] == "on"
         body = {"ENABLE_SUBAGENTS": on, "SUBAGENTS_MAX_CONCURRENT": 1, "SUBAGENTS_MAX_ASYNC": 1,

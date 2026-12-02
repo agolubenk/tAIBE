@@ -62,6 +62,19 @@ def request(method: str, path: str, body=None, timeout: int = 90):
         return int(code), out[:500]
 
 
+def upload(path: str, name: str, timeout: int = 300) -> dict:
+    """Upload one file (multipart) and let the service extract its text. Return the file object (has "id")."""
+    cfg = 'header = "Authorization: Bearer %s"\n' % _key()
+    args = ["curl", "-sS", "-K", "-", "-X", "POST", "-w", "\n%{http_code}", "--max-time", str(timeout),
+            "-H", "Accept: application/json", "-F", f"file=@{path};filename={name}",
+            BASE + "/api/v1/files/?process=true&process_in_background=false"]
+    r = subprocess.run(args, input=cfg, capture_output=True, text=True, env=CHILD_ENV)
+    out, _, code = r.stdout.rpartition("\n")
+    if code != "200":
+        raise ServiceError(f"POST /api/v1/files/ {name}: HTTP {code}: {out[:200]}")
+    return json.loads(out)
+
+
 def _ok(method: str, path: str, body=None, timeout: int = 90) -> dict:
     """The JSON object of a 200 answer; any other answer -> ServiceError. A JSON list comes as {"items": list}."""
     code, data = request(method, path, body, timeout)
@@ -128,7 +141,7 @@ class Busy(RuntimeError):
 
 
 def serial_call(model: str, messages: list, options: dict, timeout_s: int, think=True, max_wait_s: int = 900,
-                preempt_tries: int = 6, log=None) -> dict:
+                preempt_tries: int = 6, log=None, extra=None) -> dict:
     """The only way our clients (dispatcher, PR review, council) call a model of the service.
 
     1. One caller at a time on this Mac: flock on SLOT (dispatcher, review and council share it).
@@ -154,7 +167,8 @@ def serial_call(model: str, messages: list, options: dict, timeout_s: int, think
         while True:
             if not wait_idle(max_wait_s):
                 raise Busy(f"the service is busy longer than {max_wait_s} s: {loaded()} {active_chats()}")
-            res = chat_stream(model, messages, options, timeout_s, think=think, stop_if=lambda: bool(active_chats()))
+            res = chat_stream(model, messages, options, timeout_s, think=think, extra=extra,
+                              stop_if=lambda: bool(active_chats()))
             if loaded():
                 unload(model)
             if res["error"] != "preempted":
@@ -168,7 +182,8 @@ def serial_call(model: str, messages: list, options: dict, timeout_s: int, think
         return res
 
 
-def chat_stream(model: str, messages: list, options: dict, timeout_s: int, think=True, stop_if=None) -> dict:
+def chat_stream(model: str, messages: list, options: dict, timeout_s: int, think=True, stop_if=None,
+                extra=None) -> dict:
     """One call of the model through the Ollama proxy of the service, streamed, with keep_alive 0.
 
     Streaming sends bytes before Cloudflare's 100 s limit; keep_alive 0 unloads the model at the end of the call;
@@ -178,7 +193,7 @@ def chat_stream(model: str, messages: list, options: dict, timeout_s: int, think
     None on success.
     """
     cfg = 'header = "Authorization: Bearer %s"\n' % _key()
-    body = {"model": model, "messages": messages, "stream": True, "keep_alive": 0, "options": options}
+    body = {"model": model, "messages": messages, "stream": True, "keep_alive": 0, "options": options, **(extra or {})}
     if think is not None:
         body["think"] = think
     fd, tmp = tempfile.mkstemp(prefix="owui-", suffix=".json")

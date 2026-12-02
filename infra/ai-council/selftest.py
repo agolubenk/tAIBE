@@ -461,10 +461,11 @@ def test_bindings(tmp: Path) -> None:
         except bnd.BindingError:
             rolled = cfg_copy.read_text(encoding="utf-8") == snapshot
         check("привязки: правка, ломающая валидацию конфига, откатывается", rolled)
+        was = cfg.roles("fast")["proposer.code"]
         res = bnd.set_role_model(cfg, "fast", "proposer.code", "glm46v:24k", {"glm46v:24k"})
         cfg2 = config_mod.load(cfg_copy, strict=True)
         check("привязки: роль в кавычках правится точечно, конфиг валиден",
-              cfg2.roles("fast")["proposer.code"] == "glm46v:24k" and res["before"] == "qwen2.5:7b",
+              cfg2.roles("fast")["proposer.code"] == "glm46v:24k" and res["before"] == was,
               res)
         check("привязки: комментарии config.toml сохранены",
               cfg_copy.read_text(encoding="utf-8").count("#") == before_comments)
@@ -935,7 +936,7 @@ def test_config_guards(tmp: Path) -> None:
     bad_notion = base + "\n[outputs.notion_writeback]\ncomments = true\n"
     check("конфиг: возврат [outputs.notion_writeback] — ошибка (R-084, OPS-26)",
           any("outputs.notion_writeback" in p for p in problems_with(bad_notion)))
-    bad_budget = base.replace("call_budget = 40", "call_budget = 500")
+    bad_budget = re.sub(r"(?m)^call_budget = \d+", "call_budget = 500", base)   # от текущего значения конфига
     check("конфиг: бюджет запросов t-boards выше лимита ключа — ошибка",
           any("call_budget" in p for p in problems_with(bad_budget)))
 
@@ -944,14 +945,12 @@ def test_config_guards(tmp: Path) -> None:
           any("max_resident_large" in p for p in problems_with(bad_mem)))
 
     # L-модель объявлена в самой фикстуре: проверяется правило, а не набор моделей на Mac.
-    bad_fast = base.replace(
-        '[models.large]\n', '[models.large]\n"heavy-test:30b" = 18.6\n', 1).replace(
-        '[models.roles.fast]\n"proposer.code" = "qwen2.5:7b"',
-        '[models.roles.fast]\n"proposer.code" = "heavy-test:30b"')
+    bad_fast = re.sub(r'(\[models\.roles\.fast\]\n"proposer\.code" = )"[^"]+"', r'\1"heavy-test:30b"', base.replace(
+        '[models.large]\n', '[models.large]\n"heavy-test:30b" = 18.6\n', 1))
     check("конфиг: тяжёлая модель в профиле fast ловится",
           any("roles.fast" in p for p in problems_with(bad_fast)))
 
-    bad_profile = base.replace('profile = "adaptive"', 'profile = "turbo"')
+    bad_profile = re.sub(r'(?m)^profile = "[^"]+"', 'profile = "turbo"', base)
     check("конфиг: неизвестный профиль ловится",
           any("profile" in p for p in problems_with(bad_profile)))
 

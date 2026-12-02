@@ -545,8 +545,8 @@ class OllamaClient:
 
 
 def build(cfg, store=None, holder: str = "council") -> OllamaClient:
-    """Собрать клиент из config.Config."""
-    return OllamaClient(
+    """Собрать клиент из config.Config. https:// — модели ai.hrhrm-v2.com (owui_transport.py, решение 02.12)."""
+    client = OllamaClient(
         base_url=cfg.get("models.ollama_url", "http://127.0.0.1:11434"),
         request_timeout=cfg.get("models.request_timeout_seconds", 300),
         keep_alive_active=cfg.get("models.keep_alive_active", "10m"),
@@ -558,6 +558,9 @@ def build(cfg, store=None, holder: str = "council") -> OllamaClient:
         memory_margin_gb=float(cfg.get("models.memory_margin_gb", 1.5)),
         large_threshold_gb=float(cfg.get("models.large_threshold_gb", 9.0)),
     )
+    if not client.base_url.startswith("https://"):
+        return client
+    return __import__("owui_transport").build(client, cfg.get("models.embed_url", "http://127.0.0.1:11434"))
 
 
 if __name__ == "__main__":
