@@ -171,65 +171,15 @@ type CardRollback = {
   actorBase: string;
 };
 
-// The card is planned again with the values under its lock: the plan the
-// owner saw may be old. The task part is one write under the row lock; the
-// card fields go through setCardMeta against the revision read (rule 6).
+// The card is planned again with its values now: the plan the owner saw may
+// be old (rule 6).
 async function rollbackCardOf(input: CardRollback): Promise<CardOutcome> {
-  const { workspaceId, taskId, caller } = input;
-  const taskEdits = input.edits.filter((edit) => edit.kind === "task");
-  const metaEdits = input.edits.filter((edit) => edit.kind === "meta");
+  const { taskId } = input;
   const written: PlannedEdit[] = [];
   try {
-    const task = await withLockedTask(taskId, async (tx, row) => {
-      const fields = await currentTaskFields(tx, taskId);
-      const plan = planCard(taskId, taskEdits, { task: fields, meta: {} });
-      const changed =
-        Object.keys(plan.restore.task).length > 0
-          ? await applyTaskRestore(
-              tx,
-              row,
-              plan.restore.task,
-              workspaceId,
-              caller,
-            )
-          : null;
-      return { plan, changed };
-    });
-    written.push(...reverted(task.after.plan.edits));
-    if (task.after.changed) {
-      await publishTaskRestore(task.before, task.after.changed, caller);
-    }
-
-    const stored = await loadCardMeta(taskId);
-    const metaFields =
-      (await currentMetaFields(db, taskId)) ?? defaultFields(taskId);
-    const metaPlan = planCard(taskId, metaEdits, {
-      task: {},
-      meta: metaFields,
-    });
-    if (Object.keys(metaPlan.restore.meta).length > 0) {
-      const patch = cardMetaPatch.safeParse(metaPlan.restore.meta);
-      if (!patch.success) {
-        throw new ForestError(
-          "history_conflict",
-          "the recorded values no longer fit the card fields",
-        );
-      }
-      await setCardMeta({
-        workspaceId,
-        taskId,
-        actor: caller,
-        headers: input.headers,
-        patch: patch.data,
-        expectedRevision: toCardMeta(taskId, stored).revision,
-      });
-    }
-    written.push(...reverted(metaPlan.edits));
-    return {
-      taskId,
-      ok: true,
-      edits: [...task.after.plan.edits, ...metaPlan.edits],
-    };
+    const taskEdits = await rollbackTaskPart(input, written);
+    const metaEdits = await rollbackMetaPart(input, written);
+    return { taskId, ok: true, edits: [...taskEdits, ...metaEdits] };
   } catch (error) {
     // A failed card counts none of its edits; the ones written before the
     // failure are still journaled, and the next call sees them as already.
@@ -241,6 +191,67 @@ async function rollbackCardOf(input: CardRollback): Promise<CardOutcome> {
   } finally {
     await journalReverted(input, written);
   }
+}
+
+// The task fields: one write under the row lock, kaneo's checks and events.
+async function rollbackTaskPart(
+  input: CardRollback,
+  written: PlannedEdit[],
+): Promise<PlannedEdit[]> {
+  const { workspaceId, taskId, caller } = input;
+  const edits = input.edits.filter((edit) => edit.kind === "task");
+  if (edits.length === 0) return [];
+  const { before, after } = await withLockedTask(taskId, async (tx, row) => {
+    const fields = await currentTaskFields(tx, taskId);
+    const plan = planCard(taskId, edits, { task: fields, meta: {} });
+    const changed =
+      Object.keys(plan.restore.task).length > 0
+        ? await applyTaskRestore(
+            tx,
+            row,
+            plan.restore.task,
+            workspaceId,
+            caller,
+          )
+        : null;
+    return { plan, changed };
+  });
+  written.push(...reverted(after.plan.edits));
+  if (after.changed) await publishTaskRestore(before, after.changed, caller);
+  return after.plan.edits;
+}
+
+// The card fields: setCardMeta against the revision read before the values,
+// so a write in between fails this card instead of being overwritten.
+async function rollbackMetaPart(
+  input: CardRollback,
+  written: PlannedEdit[],
+): Promise<PlannedEdit[]> {
+  const { workspaceId, taskId, caller } = input;
+  const edits = input.edits.filter((edit) => edit.kind === "meta");
+  if (edits.length === 0) return [];
+  const stored = await loadCardMeta(taskId);
+  const fields = (await currentMetaFields(db, taskId)) ?? defaultFields(taskId);
+  const plan = planCard(taskId, edits, { task: {}, meta: fields });
+  if (Object.keys(plan.restore.meta).length > 0) {
+    const patch = cardMetaPatch.safeParse(plan.restore.meta);
+    if (!patch.success) {
+      throw new ForestError(
+        "history_conflict",
+        "the recorded values no longer fit the card fields",
+      );
+    }
+    await setCardMeta({
+      workspaceId,
+      taskId,
+      actor: caller,
+      headers: input.headers,
+      patch: patch.data,
+      expectedRevision: toCardMeta(taskId, stored).revision,
+    });
+  }
+  written.push(...reverted(plan.edits));
+  return plan.edits;
 }
 
 const reverted = (edits: readonly PlannedEdit[]) =>

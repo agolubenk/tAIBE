@@ -3,13 +3,12 @@ import type { ForestActor } from "../actor";
 import { ForestError } from "../forest-error";
 import { writeJournal } from "../journal";
 import {
-  type ActorRef,
   countEditsElsewhere,
   loadActorEdits,
   loadCardStates,
   type Period,
-  parseActor,
 } from "./actor-edits";
+import { type ActorRef, parseActor } from "./actor-ref";
 import { planView } from "./actor-plan-view";
 import { revertCount } from "./actor-portion";
 import {

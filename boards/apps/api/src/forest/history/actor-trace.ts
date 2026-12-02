@@ -14,12 +14,8 @@ import {
   userTable,
 } from "../../database/schema";
 import { AGENT_CREATE_ACTION } from "../agent-guard/agent-authored";
-import {
-  type ActorRef,
-  actorMatches,
-  inPeriod,
-  type Period,
-} from "./actor-edits";
+import { actorMatches, inPeriod, type Period } from "./actor-edits";
+import type { ActorRef } from "./actor-ref";
 
 // R-023 S43-1 (TB-43): what else the actor left in the workspace. The plan
 // lists it; the rollback changes only the pending approvals.

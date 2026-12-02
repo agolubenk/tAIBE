@@ -18,6 +18,7 @@ import { projectTable, taskTable } from "../../database/schema";
 import { z } from "../../openapi";
 import { escapeLikePattern } from "../../search/like-pattern";
 import { ForestError } from "../forest-error";
+import type { ActorRef } from "./actor-ref";
 import type { ActorEdit, CardState } from "./plan-edits";
 import { defaultFields } from "./restore-meta";
 
@@ -25,26 +26,6 @@ import { defaultFields } from "./restore-meta";
 
 // More rows than this and the plan asks for a shorter period (413).
 export const LOAD_MAX = 2000;
-
-export type ActorKind = "agent" | "key" | "bearer";
-
-// One key or one agent: `base` is the actor id without the session label.
-export type ActorRef = { kind: ActorKind; id: string; base: string };
-
-// The actor ids forest/actor.ts writes: agent:<userId>, key:<apiKeyId>[:label],
-// bearer:<userId>[:label]. A label never changes whose credential it is, so
-// any form names the whole key (spec rule 1, acceptance 6).
-const ACTOR_ID = /^(agent|key|bearer):([^:\s]+)(:.+)?$/;
-
-export function parseActor(actor: string): ActorRef | null {
-  const match = ACTOR_ID.exec(actor);
-  if (!match) return null;
-  const [, kind, id, label] = match;
-  if (!kind || !id) return null;
-  // An agent user is one session already; its id has no label.
-  if (kind === "agent" && label) return null;
-  return { kind: kind as ActorKind, id, base: `${kind}:${id}` };
-}
 
 // The exact id or the id with a session label. The prefix is escaped: a `_`
 // or `%` in an id must not match another key.
