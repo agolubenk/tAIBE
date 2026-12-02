@@ -6,10 +6,11 @@ version: 0.1.0
 # Open WebUI tool (Workspace -> Tools) of ai.hrhrm-v2.com. Card OPS-108, owner decision d-taibe-sandbox-pool-0312 = B.
 #
 # Each user gets a container `taibe-sbx-<sha256(user id)[:12]>` on the Docker of the service host:
-#   --network none (no host, no Ollama, no internet), memory and pids limits, no new privileges, --rm.
+#   --network none (no host, no Ollama, no internet), read-only image with tmpfs home and /tmp inside the memory
+#   limit (no write to the host disk), pids limit, no capabilities, no new privileges, --rm.
 # The main process of the container starts one IPython kernel and is its watchdog: it exits after IDLE minutes without
-# a run or after LIFE minutes in total, and --rm removes the container. The tool reaps containers older than LIFE too,
-# so a stopped watchdog cannot hold a slot.
+# a run or after LIFE minutes in total, and --rm removes the container. PID 1 is `timeout -s KILL LIFE+1m`: user code
+# cannot stop it, so a stopped watchdog cannot hold a slot; the tool also reaps containers older than LIFE+5 min.
 # A run goes in by `docker exec -i <name> python3 -c RUNNER`; the code goes over stdin, never on a command line.
 # At most MAX containers run at once. A user without a container waits up to QUEUE_WAIT seconds: the chat shows
 # "Запрос в очереди, место N"; if no slot frees, the model gets "песочница занята" and tells the user.
@@ -28,6 +29,9 @@ from typing import Optional
 from pydantic import BaseModel, Field
 
 PREFIX = "taibe-sbx-"
+# Pinned: the digest the service host pulled on 02.12 (c-taibe-docker-host-0212); no pull on a user's first call.
+LIFE_GRACE = 60  # seconds after LIFE when PID 1 (`timeout -s KILL`) ends the container whatever the watchdog does
+IMAGE = "quay.io/jupyter/scipy-notebook@sha256:930631cbbdacb3e7e1dea72a28f20f694e641475534ebdf4a16964b62fcd562c"
 LABEL = "taibe.sbx"
 
 # Main process of a container: one kernel, the watchdog. argv: idle seconds, life seconds.
@@ -39,7 +43,7 @@ os.makedirs("/tmp/sbx", exist_ok=True)
 touch = "/tmp/sbx/last_run"
 open(touch, "a").close()
 km = KernelManager(kernel_name="python3")
-km.start_kernel(cwd=os.path.expanduser("~"))
+km.start_kernel(cwd=os.path.expanduser("~"), extra_arguments=["--HistoryManager.enabled=False"])  # no sqlite in home
 pid = km.provisioner.process.pid
 tmp = "/tmp/sbx/kernel.tmp"
 with open(tmp, "w") as fh:
@@ -137,9 +141,13 @@ _WAITING: list = []        # tickets of users without a container, oldest first
 class Tools:
     class Valves(BaseModel):
         docker: str = Field(default_factory=default_docker, description="Путь к docker на хосте сервиса")
-        image: str = Field(default="quay.io/jupyter/scipy-notebook:latest", description="Образ песочницы (python3 + jupyter_client)")
+        image: str = Field(default=IMAGE, description="Образ песочницы (python3 + jupyter_client), закреплён по digest")
         max_containers: int = Field(default=4, description="Контейнеров одновременно")
-        memory: str = Field(default="3g", description="Память на контейнер")
+        memory: str = Field(default="2560m", description="Память на контейнер, вместе с tmpfs (4 x 2,5 ГБ в WSL 12 ГБ)")
+        home_size: str = Field(default="1g", description="Диск пользователя: tmpfs домашней папки")
+        tmp_size: str = Field(default="256m", description="tmpfs /tmp")
+        user: str = Field(default="1000:100", description="uid:gid процесса в контейнере")
+        home: str = Field(default="/home/jovyan", description="Домашняя папка пользователя образа")
         cpus: str = Field(default="2", description="CPU на контейнер")
         idle_minutes: float = Field(default=36, description="Снять контейнер после стольких минут без запуска")
         life_minutes: float = Field(default=60, description="Предел жизни контейнера, минут")
@@ -177,16 +185,33 @@ class Tools:
                 alive.append((name, start))
         return alive
 
-    async def _start(self, name):
+    def run_args(self, name):
+        """`docker run` of a sandbox. Disk: the image is read-only, home and /tmp are tmpfs inside the memory limit.
+        Life: `timeout` is PID 1 — user code cannot stop PID 1 of its namespace, so the hard limit holds even if the
+        watchdog (same uid as the kernel) is stopped."""
         v = self.valves
-        rc, _, err = await self._docker(
-            "run", "-d", "--rm", "--init", "--name", name, "--label", f"{LABEL}=1",
-            "--label", f"taibe.sbx.start={int(time.time())}", "--network", "none",
-            "--memory", v.memory, "--memory-swap", v.memory, "--cpus", v.cpus, "--pids-limit", "256",
-            "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
-            "--entrypoint", "python3", v.image, "-c", MAIN, str(int(v.idle_minutes * 60)), str(int(v.life_minutes * 60)),
-            timeout_s=120)
-        return rc == 0 or "Conflict" in err, err
+        uid, _, gid = v.user.partition(":")
+        idle_s, life_s = int(v.idle_minutes * 60), int(v.life_minutes * 60)
+        return ["run", "-d", "--rm", "--name", name, "--label", f"{LABEL}=1",
+                "--label", f"taibe.sbx.start={int(time.time())}", "--network", "none",
+                "--user", v.user, "--workdir", v.home, "--read-only", "--tmpfs", f"/tmp:size={v.tmp_size},mode=1777",
+                "--tmpfs", f"{v.home}:size={v.home_size},uid={uid},gid={gid or uid},mode=0700",
+                "--memory", v.memory, "--memory-swap", v.memory, "--cpus", v.cpus, "--pids-limit", "256",
+                "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
+                "--entrypoint", "timeout", v.image, "-s", "KILL", str(life_s + LIFE_GRACE),
+                "python3", "-c", MAIN, str(idle_s), str(life_s)]
+
+    async def _start(self, name):
+        rc, _, err = await self._docker(*self.run_args(name), timeout_s=120)
+        if rc != 0 and "Conflict" in err:
+            # the name exists: running (another process of the site started it) -> use it;
+            # stopped and not removed yet (--rm runs after exit) -> remove it and start again
+            irc, state, _ = await self._docker("inspect", "-f", "{{.State.Running}}", name)
+            if irc == 0 and state.strip() == "true":
+                return True, ""
+            await self._docker("rm", "-f", name)
+            rc, _, err = await self._docker(*self.run_args(name), timeout_s=120)
+        return rc == 0, err
 
     async def _slot(self, name, status):
         """Own container ready -> (True, ""). No slot in QUEUE_WAIT -> (False, reason)."""

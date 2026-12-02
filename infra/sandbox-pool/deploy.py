@@ -6,7 +6,8 @@
     python3 -I infra/sandbox-pool/deploy.py --dry-run [--attach …]  # print the plan, change nothing
 
 The tool is readable by every user of the service (grant user:* read): a model preset with the tool works for each user,
-and each user still gets an own container. The admin key comes from Keychain through infra/local-leaves/owui.py.
+and each user still gets an own container. deploy.py refuses while self-registered accounts get a role other than
+`pending` (an admin approves each new user). The admin key comes from Keychain through infra/local-leaves/owui.py.
 """
 import argparse
 import os
@@ -24,6 +25,15 @@ def tool_form(content: str) -> dict:
     return {"id": TOOL_ID, "name": "Песочница", "content": content,
             "meta": {"description": "Python на сервере: свой контейнер у каждого пользователя, без сети (OPS-108)"},
             "access_grants": PUBLIC_READ}
+
+
+def signup_is_closed() -> str:
+    """The tool is readable by every user. A self-registered account must not get it without an admin: signup off, or
+    new accounts start as `pending`. Returns "" if safe, else the reason."""
+    cfg = owui._ok("GET", "/api/v1/auths/admin/config", None, 30)
+    if cfg.get("ENABLE_SIGNUP") and cfg.get("DEFAULT_USER_ROLE") != "pending":
+        return f"signup is open and new accounts get role {cfg.get('DEFAULT_USER_ROLE')!r}: set it to pending first"
+    return ""
 
 
 def install_tool(content: str, dry: bool) -> str:
@@ -57,6 +67,10 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     with open(os.path.join(HERE, "sandbox_tool.py"), encoding="utf-8") as fh:
         content = fh.read()
+    reason = signup_is_closed()
+    if reason:
+        print(f"refused: {reason}", file=sys.stderr)
+        return 2
     print(install_tool(content, a.dry_run))
     for model_id in filter(None, (m.strip() for m in a.attach.split(","))):
         print(attach(model_id, a.dry_run))

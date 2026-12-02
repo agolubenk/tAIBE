@@ -38,6 +38,7 @@ class FakeDocker:
 
     def __init__(self, others=0, up=True):
         self.containers = {f"{st.PREFIX}other{i:06d}": int(time.time()) for i in range(others)}
+        self.hidden, self.stopped = set(), set()  # running but not seen by the first ps; stopped, not removed yet
         self.calls, self.up, self.exec_out = [], up, json.dumps({"stdout": "42\n", "error": "", "cut": False,
                                                                   "interrupted": False})
 
@@ -47,15 +48,21 @@ class FakeDocker:
             return 1, "", "error during connect"
         cmd = args[0]
         if cmd == "ps":
-            return 0, "".join(f"{n} {s}\n" for n, s in self.containers.items()), ""
+            return 0, "".join(f"{n} {s}\n" for n, s in self.containers.items() if n not in self.hidden), ""
         if cmd == "run":
             name = args[args.index("--name") + 1]
-            if name in self.containers:
+            if name in self.containers or name in self.stopped:
                 return 125, "", "Conflict. The container name is already in use"
             self.containers[name] = int(time.time())
             return 0, "abc\n", ""
+        if cmd == "inspect":
+            name = args[-1]
+            if name in self.containers:
+                return 0, "true\n", ""
+            return (0, "false\n", "") if name in self.stopped else (1, "", "No such object")
         if cmd == "rm":
             self.containers.pop(args[-1], None)
+            self.stopped.discard(args[-1])
             return 0, "", ""
         if cmd == "exec":
             return (0, self.exec_out + "\n", "") if args[2] in self.containers else (1, "", "No such container")
@@ -92,11 +99,17 @@ class ToolTest(unittest.TestCase):
         out = call(tool(fake), code="secret_code = 1")
         self.assertEqual(out, "42\n")
         run = fake.runs()[0]
-        for flag, value in (("--network", "none"), ("--memory", "3g"), ("--memory-swap", "3g"),
+        for flag, value in (("--network", "none"), ("--memory", "2560m"), ("--memory-swap", "2560m"),
                             ("--pids-limit", "256"), ("--security-opt", "no-new-privileges"), ("--cap-drop", "ALL"),
-                            ("--entrypoint", "python3")):
+                            ("--user", "1000:100"), ("--workdir", "/home/jovyan"), ("--entrypoint", "timeout")):
             self.assertEqual(run[run.index(flag) + 1], value, flag)
         self.assertIn("--rm", run)
+        self.assertIn("--read-only", run)
+        tmpfs = [run[i + 1] for i, a in enumerate(run) if a == "--tmpfs"]
+        self.assertEqual(tmpfs, ["/tmp:size=256m,mode=1777", "/home/jovyan:size=1g,uid=1000,gid=100,mode=0700"])
+        self.assertTrue(run[run.index("--entrypoint") + 2].startswith("quay.io/jupyter/scipy-notebook@sha256:"))
+        image_at = run.index("--entrypoint") + 2
+        self.assertEqual(run[image_at + 1:image_at + 5], ("-s", "KILL", str(60 * 60 + st.LIFE_GRACE), "python3"))
         self.assertEqual(run[-2:], (str(36 * 60), str(60 * 60)))
         execs = [(a, s) for a, s in fake.calls if a[0] == "exec"]
         self.assertEqual(execs[0][1], "secret_code = 1")
@@ -108,6 +121,19 @@ class ToolTest(unittest.TestCase):
         call(t)
         call(t)
         self.assertEqual(len(fake.runs()), 1)
+
+    def test_a_name_conflict_uses_a_running_container_and_replaces_a_stopped_one(self):
+        name = st.container_name("u-1")
+        fake = FakeDocker()
+        fake.containers[name] = int(time.time())
+        fake.hidden.add(name)  # another site process started it after our ps
+        self.assertEqual(call(tool(fake)), "42\n")
+        self.assertNotIn(("rm", "-f", name), [a for a, _ in fake.calls])
+        fake = FakeDocker()
+        fake.stopped.add(name)
+        self.assertEqual(call(tool(fake)), "42\n")
+        self.assertIn(("rm", "-f", name), [a for a, _ in fake.calls])
+        self.assertEqual(len(fake.runs()), 2)
 
     def test_a_full_pool_queues_the_user_and_tells_the_model_and_the_chat(self):
         fake, events = FakeDocker(others=4), []
@@ -183,7 +209,8 @@ class DockerTest(unittest.TestCase):
             subprocess.run(["docker", "rm", "-f", st.container_name(u)], capture_output=True)
 
     def tool(self, **valves):
-        base = {"docker": "docker", "image": IMAGE, "memory": "512m", "cpus": "1"}
+        base = {"docker": "docker", "image": IMAGE, "memory": "512m", "cpus": "1", "home_size": "64m",
+                "tmp_size": "32m"}
         t = st.Tools()
         for k, v in {**base, **valves}.items():
             setattr(t.valves, k, v)
@@ -201,6 +228,34 @@ class DockerTest(unittest.TestCase):
         net = self.run_code(t, "import socket\ntry:\n    socket.create_connection(('1.1.1.1', 443), 3)\n"
                                "    print('open')\nexcept OSError as e:\n    print('closed', type(e).__name__)", a)
         self.assertTrue(net.startswith("closed"), net)
+
+    def test_the_disk_is_capped_and_the_image_is_read_only(self):
+        t, a = self.tool(), self.users[0]
+        code = ("import errno, os\ndef w(path, mb):\n    try:\n        with open(path, 'wb') as f:\n"
+                "            for _ in range(mb):\n                f.write(b'0' * 2**20)\n        return 'ok'\n"
+                "    except OSError as e:\n        return errno.errorcode[e.errno]\n"
+                "print(w(os.path.expanduser('~/big'), 100), w('/tmp/big', 100), w('/big', 1),"
+                " bool(os.statvfs('/').f_flag & os.ST_RDONLY))")
+        self.assertEqual(self.run_code(t, code, a).split(), ["ENOSPC", "ENOSPC", "EROFS", "True"])
+        self.assertEqual(self.run_code(t, "print(1 + 1)", a).strip(), "2")  # the full disk did not break the kernel
+
+    def test_pid_1_ends_the_container_when_the_watchdog_is_stopped(self):
+        grace, st.LIFE_GRACE = st.LIFE_GRACE, 5
+        self.addCleanup(setattr, st, "LIFE_GRACE", grace)
+        t, a = self.tool(life_minutes=0.25), self.users[0]
+        start = time.monotonic()
+        out = self.run_code(t, "import os, signal\nos.kill(1, signal.SIGSTOP)\nos.kill(os.getppid(), signal.SIGSTOP)\n"
+                               "print(open(f'/proc/{os.getppid()}/status').read().split('State:')[1].split()[0])", a)
+        self.assertEqual(out.strip(), "T", "the watchdog is not stopped")
+        name, ps = st.container_name(a), "?"
+        while time.monotonic() - start < 60:
+            time.sleep(1)
+            ps = subprocess.run(["docker", "ps", "-a", "-q", "--filter", f"name={name}"], capture_output=True,
+                                text=True).stdout.strip()
+            if not ps:
+                break
+        self.assertEqual(ps, "", "the container outlived LIFE + grace with a stopped watchdog")
+        self.assertGreaterEqual(time.monotonic() - start, 15)
 
     def test_a_long_run_is_interrupted_and_the_kernel_survives(self):
         t, a = self.tool(run_timeout=3), self.users[0]
