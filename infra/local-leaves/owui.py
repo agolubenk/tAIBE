@@ -88,6 +88,21 @@ def whoami() -> dict:
             "models": sorted(str(m.get("id")) for m in models.get("data", []))}
 
 
+def model_stops(model: str) -> list:
+    """The stop sequences of an Ollama model of the service (`parameters` of /ollama/api/show).
+
+    A packet that contains one of them makes the model stop at the moment it repeats that text (pilot OPS-99 L1:
+    Tiel-Coder stops at its reasoning tag), so the dispatcher does not send such a packet.
+    """
+    params = _ok("POST", "/ollama/api/show", {"model": model}).get("parameters") or ""
+    stops = []
+    for line in params.splitlines():
+        key, _, value = line.strip().partition(" ")
+        if key == "stop":
+            stops.append(value.strip().strip('"'))
+    return [s for s in stops if s]
+
+
 def create_folder(name: str, meta: dict) -> str:
     return _ok("POST", "/api/v1/folders/", {"name": name, "meta": meta})["id"]
 

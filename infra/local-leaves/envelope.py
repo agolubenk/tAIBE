@@ -11,16 +11,17 @@ class BadDiff(ValueError):
 def extract_diff(answer: str) -> str:
     """Return the body of the only fenced block with the info string `diff`.
 
-    1. Remove every `<think>...</think>` span (non-greedy, across lines) before the search.
-    2. An opening fence is a line that is a run of 3 or more backticks and then "diff" (trailing spaces allowed),
+    The dispatcher removes the reasoning spans of the model before this call (dispatch.py, not this module).
+
+    1. An opening fence is a line that is a run of 3 or more backticks and then "diff" (trailing spaces allowed),
        for example "```diff" or "````diff".
-    3. The body is the lines after the opening fence up to the next line that is exactly the same run of backticks
+    2. The body is the lines after the opening fence up to the next line that is exactly the same run of backticks
        (trailing spaces allowed). The closing fence is not part of the body.
-    4. No opening fence -> BadDiff("no diff block").
-    5. Two or more blocks -> BadDiff("<n> diff blocks"), for example BadDiff("2 diff blocks").
-    6. An opening fence without a closing fence -> BadDiff("unclosed diff block").
-    7. A body without a non-space character -> BadDiff("empty diff block").
-    8. The result ends with exactly one "\\n".
+    3. No opening fence -> BadDiff("no diff block").
+    4. Two or more blocks -> BadDiff("<n> diff blocks"), for example BadDiff("2 diff blocks").
+    5. An opening fence without a closing fence -> BadDiff("unclosed diff block").
+    6. A body without a non-space character -> BadDiff("empty diff block").
+    7. The result ends with exactly one "\\n".
     """
     raise NotImplementedError
 

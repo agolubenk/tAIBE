@@ -17,6 +17,7 @@ attempt (packet.txt, answer.md, leaf.diff, gate.log, export/). One leaf at a tim
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -37,6 +38,7 @@ TOKEN_LIMIT = 26000          # spec §Критерии листа 1: min(40k, C/
 CHARS_PER_TOKEN = 3          # measured on AC-0 packets (code + English): ~2.98 chars per token
 POLL_S = 20
 DEFAULTS = {"max_answer_tokens": 12000, "timeout_min": 15}
+REASONING = re.compile(r"<think>.*?</think>", re.S)   # the service usually moves reasoning out of the content
 
 
 def git(repo, *args) -> str:
@@ -80,6 +82,11 @@ class Run:
     def base(self) -> str:
         return git(self.repo, "rev-parse", f"refs/heads/{self.tree['branch']}").strip()
 
+    def stops(self) -> list:
+        if not hasattr(self, "_stops"):
+            self._stops = owui.model_stops(self.tree["model"])
+        return self._stops
+
     def folder(self) -> str:
         if not self.st["folder"]:
             self.st["folder"] = owui.create_folder(f"{self.tree['key']} листья", {"source": "taibe-local-leaves",
@@ -122,8 +129,11 @@ def send(run: Run, lid: str) -> bool:
         fh.write(text)
     found = egress.scan(text)
     tokens = len(text) // CHARS_PER_TOKEN
-    if found or tokens > TOKEN_LIMIT:
-        why = f"egress: {', '.join(found[:5])}" if found else f"budget: ~{tokens} tokens > {TOKEN_LIMIT}"
+    stops = [s for s in run.stops() if s in text]
+    if found or stops or tokens > TOKEN_LIMIT:
+        why = (f"egress: {', '.join(found[:5])}" if found else
+               f"stop sequence of the model in the packet: {stops}" if stops else
+               f"budget: ~{tokens} tokens > {TOKEN_LIMIT}")
         run.st["log"].append({"leaf": lid, "attempt": n, "step": "not_sent", "why": why})
         run.set(lid, state.step(rec, "pause"))
         print(f"{lid}: not sent ({why}); the leaf is paused for Claude", flush=True)
@@ -188,7 +198,7 @@ def judge(run: Run, lid: str, rec: dict, chat_id: str, fl: dict, entry: dict):
                  model_s=round((usage.get("total_duration") or 0) / 1e9))
     rec = state.step(rec, "answer")
     try:
-        diff = envelope.extract_diff(content)
+        diff = envelope.extract_diff(REASONING.sub("", content))
         extra = envelope.outside(envelope.diff_paths(diff), leaf["files"])
     except envelope.BadDiff as e:
         run.st["retry"][lid] = {"reason": str(e), "diff": "", "log": ""}

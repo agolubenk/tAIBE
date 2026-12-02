@@ -43,7 +43,7 @@
       "gate": "python3 -I infra/local-leaves/test_envelope.py",
       "acceptance": [
         "extract_diff returns the body of the only diff block, and the result ends with exactly one newline; a block opened with ````diff closes only at a line of 4 backticks.",
-        "extract_diff ignores a diff block inside <think>...</think>, and a ```python block does not count as a diff block.",
+        "A ```python block next to the diff block does not count as a diff block.",
         "extract_diff raises BadDiff with the exact messages \"no diff block\", \"2 diff blocks\", \"unclosed diff block\" and \"empty diff block\".",
         "diff_paths gives one path for a new file (--- /dev/null), a changed file and a deleted file (+++ /dev/null); two files come sorted; the text after a tab is cut.",
         "diff_paths does not take a hunk line \"--- text\" as a header when the next line does not start with \"+++ \".",
