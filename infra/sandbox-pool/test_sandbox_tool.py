@@ -136,6 +136,16 @@ class ToolTest(unittest.TestCase):
         fake.fail_exec = True
         self.assertIn("Песочница снята", call(tool(fake)))
         self.assertNotIn(st.container_name("u-1"), fake.containers)
+        fake = FakeDocker()
+        fake.exec_out = json.dumps({"stdout": "", "error": "", "cut": False, "interrupted": False, "killed": True,
+                                    "reason": "ready"})
+        self.assertIn("ядро не ответило за 20 с", call(tool(fake)))
+
+    def test_a_busy_sandbox_keeps_the_container(self):
+        fake = FakeDocker()
+        fake.exec_out = json.dumps({"stdout": "", "error": "", "cut": False, "interrupted": False, "busy": True})
+        self.assertIn("занята другим запуском", call(tool(fake)))
+        self.assertIn(st.container_name("u-1"), fake.containers)
 
     def test_a_name_conflict_uses_a_running_container_and_replaces_a_stopped_one(self):
         name = st.container_name("u-1")
@@ -283,6 +293,21 @@ class DockerTest(unittest.TestCase):
                             capture_output=True, text=True).stdout.strip()
         self.assertEqual(ps, "", "the broken container still holds a slot")
         self.assertEqual(self.run_code(t, "print('second')", a).strip(), "second")
+
+    def test_two_runs_of_one_user_take_turns_and_keep_the_state(self):
+        t, a = self.tool(run_timeout=60), self.users[0]
+        self.assertEqual(self.run_code(t, "x = 41", a), "(вывода нет)")
+
+        async def both():
+            first = asyncio.create_task(t.run_python("import time\ntime.sleep(25)\nprint('A done', x)",
+                                                     __user__={"id": a}))
+            await asyncio.sleep(3)
+            second = await t.run_python("print('B', x)", __user__={"id": a})
+            return await first, second
+        first, second = asyncio.run(both())
+        self.assertEqual(first.strip(), "A done 41")
+        self.assertEqual(second.strip(), "B 41")
+        self.assertEqual(self.run_code(t, "print(globals().get('x'))", a).strip(), "41")
 
     def test_a_long_run_is_interrupted_and_the_kernel_survives(self):
         t, a = self.tool(run_timeout=3), self.users[0]

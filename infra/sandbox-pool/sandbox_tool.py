@@ -60,7 +60,7 @@ km.shutdown_kernel(now=True)
 
 # One run inside the container: code on stdin, a JSON result on stdout. argv: timeout seconds, output limit chars.
 RUNNER = r'''
-import json, os, signal, sys, time
+import fcntl, json, os, signal, sys, time
 from jupyter_client import BlockingKernelClient
 timeout_s, limit = int(sys.argv[1]), int(sys.argv[2])
 code = sys.stdin.read()
@@ -81,14 +81,27 @@ def kill_kernel():
         pass
 
 
+# one run at a time per sandbox: a second chat or a parallel call of the same user waits for the first run
+lock = open("/tmp/sbx/run.lock", "w")
+lock_until = time.time() + timeout_s + 10
+while True:
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        break
+    except OSError:
+        if time.time() > lock_until:
+            print(json.dumps({"stdout": "", "error": "", "cut": False, "interrupted": False, "busy": True}))
+            sys.exit(0)
+        time.sleep(0.2)
 kc = BlockingKernelClient(connection_file=info["conn"])
 kc.load_connection_file()
 kc.start_channels()
 try:
-    kc.wait_for_ready(timeout=20)
+    kc.wait_for_ready(timeout=20)  # no other run holds the kernel now: no answer means a dead kernel
 except Exception:
     kill_kernel()
-    print(json.dumps({"stdout": "", "error": "", "cut": False, "interrupted": True, "killed": True}))
+    print(json.dumps({"stdout": "", "error": "", "cut": False, "interrupted": False, "killed": True,
+                      "reason": "ready"}))
     sys.exit(0)
 msg_id = kc.execute(code, store_history=True)
 out, size, error, cut = [], 0, "", False
@@ -290,7 +303,8 @@ class Tools:
         await status("Песочница: выполняю код", False)
         v = self.valves
         rc, out, err = await self._docker("exec", "-i", name, "python3", "-c", RUNNER, str(v.run_timeout),
-                                          str(v.output_limit), stdin_text=code, timeout_s=v.run_timeout + 40)
+                                          str(v.output_limit), stdin_text=code,
+                                          timeout_s=2 * v.run_timeout + 60)  # lock wait + ready + run + SIGINT
         if rc != 0 or '"killed": true' in (out.strip().splitlines() or [""])[-1]:
             # the kernel is dead or busy for good: free the slot now, the next call starts a clean sandbox
             await self._docker("rm", "-f", name)
@@ -312,7 +326,13 @@ def format_result(rc, out, err, run_timeout):
         parts.append("[вывод обрезан]")
     if res.get("error"):
         parts.append("Ошибка: " + res["error"])
-    if res.get("killed"):
+    if res.get("busy"):
+        return ("Песочница занята другим запуском этого же пользователя (второй чат или параллельный вызов), он ещё идёт. "
+                "Повтори вызов, когда он закончится.")
+    if res.get("killed") and res.get("reason") == "ready":
+        parts.append("[ядро не ответило за 20 с — песочница перезапущена, переменные и файлы потеряны; "
+                     "следующий вызов начнёт с чистой песочницы]")
+    elif res.get("killed"):
         parts.append(f"[прервано: дольше {run_timeout} с, код не остановился по прерыванию — песочница перезапущена, "
                      "переменные и файлы потеряны; следующий вызов начнёт с чистой песочницы]")
     elif res.get("interrupted"):
