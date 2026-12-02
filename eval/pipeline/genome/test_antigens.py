@@ -180,6 +180,15 @@ CASES = {
                   bash('gh pr view 12'), bash('echo "gh pr list"'), bash('grep -rn "gh pr list" eval'),
                   bash('gh pr list --assignee @me'), bash('gh issue list -a @me --state open')],
     },
+    # evolve 17.11 (#451): the auto-mode classifier denies a role session's removal of do-not-merge (16.11).
+    'dnm-label-remove': {
+        'fire': [bash('gh pr edit 390 --remove-label do-not-merge'),
+                 bash('gh pr edit 412 --remove-label do-not-merge && gh pr merge 412 --squash --match-head-commit a1'),
+                 bash('gh --repo org/app pr edit 7 --remove-label "needs-lens,do-not-merge"')],
+        'quiet': [bash('gh pr edit 390 --add-label do-not-merge'), bash('gh pr edit 390 --remove-label needs-lens'),
+                  bash("gh pr view 390 --json labels --jq '.labels[].name' | grep do-not-merge"),
+                  bash("grep -rn 'remove-label do-not-merge' docs")],
+    },
 }
 
 
