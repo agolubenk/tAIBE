@@ -21,7 +21,6 @@ import argparse
 import fcntl
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -49,7 +48,6 @@ DEFAULTS = {"max_answer_tokens": 12000, "timeout_min": 15}
 LENS_OPTIONS = {"num_ctx": 32768, "num_predict": 6000, "temperature": 0.1}
 AUTHOR_SYSTEM = ("You are a code worker. You get one task packet. Do only the task in the packet. Use only the files and "
                  "facts in the packet. Give the answer in the RETURN format of the packet. Do not call tools.")
-REASONING = re.compile(r"<think>.*?</think>", re.S)   # the reasoning normally comes apart, in "thinking"
 
 
 class Busy(Exception):
@@ -131,12 +129,16 @@ def resolve(run: Run, leaf: dict, base: str) -> dict:
 
 
 def call(run: Run, model: str, messages: list, options: dict, timeout_s: int, title: str, out_dir: str,
-         name: str) -> dict:
-    """One model call: wait for a free GPU, stream, unload, keep the files and a chat in the service."""
+         name: str, think: bool = True) -> dict:
+    """One model call: wait for a free GPU, stream, unload, keep the files and a chat in the service.
+
+    The author runs with think=False: with reasoning on, Tiel-Coder wrote all the code inside the reasoning and spent
+    the whole answer limit there (pilot 02.12: 15 of 15 attempts, ~40 KB of reasoning, no answer).
+    """
     if not owui.wait_idle(IDLE_WAIT_S):
         raise Busy(f"a model is still loaded after {IDLE_WAIT_S} s: {owui.loaded()}")
     t0 = time.time()
-    res = owui.chat_stream(model, messages, options, timeout_s)
+    res = owui.chat_stream(model, messages, options, timeout_s, think=think)
     res["wall_s"] = round(time.time() - t0)
     if owui.loaded():                       # keep_alive 0 normally unloads at once; make sure before the next call
         owui.unload(model)
@@ -204,7 +206,7 @@ def process(run: Run, lid: str) -> str:
     ctx = min(65536, max(16384, -(-(tokens + int(leaf.get("max_answer_tokens", 12000)) + 2048) // 4096) * 4096))
     res = call(run, run.tree["model"], [{"role": "system", "content": AUTHOR_SYSTEM}, {"role": "user", "content": text}],
                {"num_ctx": ctx, "num_predict": int(leaf.get("max_answer_tokens", 12000)), "temperature": 0.2},
-               60 * int(leaf.get("timeout_min", 15)), f"{run.tree['key']} {lid} a{n} author", d, "author")
+               60 * int(leaf.get("timeout_min", 15)), f"{run.tree['key']} {lid} a{n} author", d, "author", think=False)
     entry.update(wall_s=res["wall_s"], **{k: res["stats"].get(k) for k in ("prompt_eval_count", "eval_count",
                                                                              "done_reason")})
     rec = run.rec(lid)
@@ -213,7 +215,7 @@ def process(run: Run, lid: str) -> str:
         run.st["retry"][lid] = {"reason": f"the call failed: {res['error']}", "diff": "", "log": ""}
         entry.update(step="run_error", why=res["error"])
     else:
-        rec, entry = judge(run, lid, state.step(rec, "answer"), REASONING.sub("", res["content"]), base, d, text,
+        rec, entry = judge(run, lid, state.step(rec, "answer"), res["content"], base, d, text,
                            entry)
     run.st["inflight"].pop(lid, None)
     run.st["log"].append(entry)
@@ -226,23 +228,21 @@ def process(run: Run, lid: str) -> str:
 
 
 def judge(run: Run, lid: str, rec: dict, content: str, base: str, d: str, text: str, entry: dict):
-    """Diff -> files -> gate in docker -> lenses. Return (new record, log entry)."""
+    """Files -> allowed list -> gate in docker -> lenses. Return (new record, log entry)."""
     leaf = run.by_id[lid]
     try:
-        diff = envelope.extract_diff(content)
-        extra = envelope.outside(envelope.diff_paths(diff), leaf["files"])
-    except envelope.BadDiff as e:
+        files = envelope.extract_files(content)
+        extra = envelope.outside(list(files), leaf["files"])
+    except envelope.BadAnswer as e:
         run.st["retry"][lid] = {"reason": str(e), "diff": "", "log": ""}
         return state.step(rec, "bad_diff"), {**entry, "step": "bad_diff", "why": str(e)}
     if extra:
         return state.step(rec, "extra_file"), {**entry, "step": "extra_file", "extra": extra}
-    res = sandbox.check(REPO, base, diff, leaf["files"], leaf["gate"], d)
-    entry.update(step=res["step"], apply=res.get("apply"), gate_rc=res.get("gate_rc"))
-    if res["step"] == "bad_diff":
-        run.st["retry"][lid] = {"reason": res["reason"], "diff": diff, "log": ""}
-        return state.step(rec, "bad_diff"), entry
+    res = sandbox.check_files(REPO, base, files, leaf["files"], leaf["gate"], d)
+    entry.update(step=res["step"], gate_rc=res.get("gate_rc"))
     if res["step"] == "extra_file":
         return state.step(rec, "extra_file"), {**entry, "extra": res.get("extra")}
+    diff = res["diff"]
     if res["step"] == "gate_fail":
         run.st["retry"][lid] = {"reason": "the gate failed", "diff": diff, "log": res["log"]}
         return state.step(rec, "gate_fail"), entry

@@ -4,9 +4,10 @@ Spec: docs/specs/local-leaves.md (§Пакет листа). The packet language 
 only. The output must be byte-exact: the dispatcher counts its tokens and the tests compare whole strings.
 """
 
-RETURN_TEXT = ("Give exactly one fenced code block with the language tag `diff`. It contains a unified diff from the "
-               "repository root against base_sha. After the block, write a summary of max 3 lines. Do not write other "
-               "code blocks. Do not call tools: all data is in this packet.")
+RETURN_TEXT = ("For each file in the list of files that you change or create, give its full new text in this form: a "
+               "line `=== FILE: <path> ===`, then the full text of the file, then a line `=== END FILE ===`. Do not "
+               "use code fences inside these blocks. Do not give a diff. After the last block, write a summary of max "
+               "3 lines. Do not call tools: all data is in this packet.")
 EGRESS_TEXT = "This packet contains only code and the task text. It contains no secrets and no personal data."
 LEAF_KEYS = ("id", "card", "goal", "context", "files", "constraints", "gate", "acceptance", "max_answer_tokens",
              "timeout_min")
@@ -45,9 +46,9 @@ def build(leaf: dict, base_sha: str, attempt: int, retry: dict | None = None) ->
         RETURN: <RETURN_TEXT>
         BUDGET: The answer has max <max_answer_tokens> tokens. The call has a time limit of <timeout_min> minutes.
         EGRESS: <EGRESS_TEXT>
-        RETRY: Attempt <attempt - 1> failed: <reason>. Give a full new diff against base_sha. Fix the cause and keep
-        the parts that worked.\\n1. Your diff from attempt <attempt - 1>:\\n<fence(diff, "text")>\\n2. The last lines of
-        the log:\\n<fence(log_tail(log), "text")>                                        (only if retry is not None)
+        RETRY: Attempt <attempt - 1> failed: <reason>. Give the full new text of each file again. Fix the cause and
+        keep the parts that worked.\\n1. Your change in attempt <attempt - 1>, as a diff against base_sha:\\n
+        <fence(diff, "diff")>\\n2. The last lines of the log:\\n<fence(log_tail(log), "text")>   (only if retry is not None)
 
     A fence already ends with "```", so an item ends without "\\n". An empty `constraints` or `acceptance` list gives
     no numbered items after line 1 of that section (ACCEPTANCE then is one line).

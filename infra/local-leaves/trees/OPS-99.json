@@ -42,12 +42,12 @@
       "constraints": [],
       "gate": "python3 -I infra/local-leaves/test_envelope.py",
       "acceptance": [
-        "extract_diff returns the body of the only diff block, and the result ends with exactly one newline; a block opened with ````diff closes only at a line of 4 backticks.",
-        "A ```python block next to the diff block does not count as a diff block.",
-        "extract_diff raises BadDiff with the exact messages \"no diff block\", \"2 diff blocks\", \"unclosed diff block\" and \"empty diff block\".",
-        "diff_paths gives one path for a new file (--- /dev/null), a changed file and a deleted file (+++ /dev/null); two files come sorted; the text after a tab is cut.",
-        "diff_paths does not take a hunk line \"--- text\" as a header when the next line does not start with \"+++ \".",
-        "diff_paths raises BadDiff \"no file header\", \"unsafe path: /etc/x\" and \"unsafe path: ../x\" (from \"+++ b/../x\").",
+        "extract_files returns {path: text} for two file blocks, in the order of the answer, and each text ends with exactly one newline.",
+        "An end line \"=== END FILE: a.py ===\" closes the block of a.py like \"=== END FILE ===\"; \"=== END FILE: b.py ===\" does not close the block of a.py.",
+        "extract_files removes a ```python first line and a ``` last line of a body, and keeps a line with ``` in the middle of a body.",
+        "Text before the first block and after the last block (a summary) is not part of any file.",
+        "extract_files raises BadAnswer with the exact messages \"no file block\", \"unclosed file block: a.py\", \"duplicate file: a.py\", \"empty path\", \"unsafe path: /etc/x\" and \"unsafe path: ../x\".",
+        "An empty body gives the text \"\\n\".",
         "outside returns the sorted paths that are not allowed, and an empty list when all paths are allowed."
       ]
     },
@@ -80,7 +80,7 @@
         "fence keeps the text unchanged, adds a newline only when the text does not end with one, and uses a fence of 5 backticks for a text with the line \"````\".",
         "log_tail returns the last n lines, all lines when there are fewer, and raises ValueError for n = 0.",
         "build returns the exact expected string for a leaf with two context items, one constraint and one acceptance item, without retry.",
-        "build at attempt 2 with retry puts the RETRY section last, with the fenced diff and the fenced log tail.",
+        "build at attempt 2 with retry puts the RETRY section last, with the diff in a ```diff fence and the log tail in a ```text fence.",
         "build raises ValueError \"missing key: <key>\" for the first missing key in LEAF_KEYS order, ValueError for attempt 0, and ValueError for retry at attempt 1.",
         "build with empty constraints gives only item 1 in CONSTRAINTS; with empty acceptance, ACCEPTANCE is one line."
       ]

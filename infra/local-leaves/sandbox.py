@@ -80,6 +80,39 @@ def gate(dest: str, cmd: str, timeout_s: int = 600):
     return r.returncode, r.stdout + r.stderr
 
 
+def check_files(repo: str, base: str, files: dict, allowed: list, gate_cmd: str, workdir: str,
+                timeout_s: int = 600) -> dict:
+    """One attempt with whole files from the model: export, write, compare files, diff, gate.
+
+    Return {"step": "extra_file" (+ "extra") | "gate_fail" | "gate_ok", "diff", "files", "gate_rc", "log"}. The
+    diff is `git diff` of the export against base (new files included): the lenses review it and a retry shows it.
+    """
+    extra = sorted(p for p in files if p not in allowed)
+    if extra:
+        return {"step": "extra_file", "extra": extra}
+    dest = os.path.join(workdir, "export")
+    export(repo, base, dest)
+    root = os.path.realpath(dest)
+    for rel, text in files.items():
+        path = os.path.realpath(os.path.join(root, rel))
+        if not path.startswith(root + os.sep):
+            return {"step": "extra_file", "extra": [rel]}
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(text)
+    changed_now = changed(dest)
+    _run(["git", "add", "-A"], cwd=dest)
+    diff = _run(["git", "diff", "--cached", "HEAD"], cwd=dest).stdout
+    _run(["git", "reset", "-q"], cwd=dest)
+    with open(os.path.join(workdir, "leaf.diff"), "w", encoding="utf-8") as fh:
+        fh.write(diff)
+    rc, log = gate(dest, gate_cmd, timeout_s)
+    with open(os.path.join(workdir, "gate.log"), "w", encoding="utf-8") as fh:
+        fh.write(log)
+    return {"step": "gate_ok" if rc == 0 else "gate_fail", "diff": diff, "files": changed_now, "gate_rc": rc,
+            "log": log}
+
+
 def check(repo: str, base: str, diff_text: str, allowed: list, gate_cmd: str, workdir: str,
           timeout_s: int = 600) -> dict:
     """One attempt: export, apply, compare files, gate. Return a dict with "step":

@@ -34,6 +34,7 @@ class SandboxTest(unittest.TestCase):
         self.base = subprocess.run(["git", "-C", self.repo, "rev-parse", "HEAD"], capture_output=True, text=True,
                                    check=True).stdout.strip()
         self.dest = os.path.join(self.tmp, "export")
+        self.real_gate = sandbox.gate
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -74,6 +75,26 @@ class SandboxTest(unittest.TestCase):
         os.makedirs(work)
         res = sandbox.check(self.repo, self.base, NEW_FILE + CHANGE, ["pkg/new.py"], "false", work)
         self.assertEqual(res, {"step": "extra_file", "apply": "strict", "extra": ["pkg/a.py"]})
+
+    def test_check_files_extra_and_escape_before_any_write(self):
+        work = os.path.join(self.tmp, "work")
+        os.makedirs(work)
+        self.assertEqual(sandbox.check_files(self.repo, self.base, {"pkg/z.py": "Z\n"}, ["pkg/x.py"], "false", work),
+                         {"step": "extra_file", "extra": ["pkg/z.py"]})
+        self.assertFalse(os.path.exists(os.path.join(work, "export")))
+
+    def test_check_files_makes_the_diff_of_new_and_changed_files(self):
+        work = os.path.join(self.tmp, "work")
+        os.makedirs(work)
+        sandbox.gate = lambda dest, cmd, timeout_s=600: (0, "ok\n")
+        try:
+            res = sandbox.check_files(self.repo, self.base, {"pkg/a.py": "A = 1\nB = 3\n", "pkg/new.py": "X = 1\n"},
+                                      ["pkg/a.py", "pkg/new.py"], "true", work)
+        finally:
+            sandbox.gate = self.real_gate
+        self.assertEqual((res["step"], res["files"]), ("gate_ok", ["pkg/a.py", "pkg/new.py"]))
+        self.assertIn("-B = 2\n+B = 3\n", res["diff"])
+        self.assertIn("+++ b/pkg/new.py\n@@ -0,0 +1 @@\n+X = 1\n", res["diff"])
 
     def test_take_copies_only_listed_files_and_refuses_escape(self):
         sandbox.export(self.repo, self.base, self.dest)
