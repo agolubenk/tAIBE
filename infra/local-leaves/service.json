@@ -25,7 +25,7 @@
         "web_search": false,
         "image_generation": false,
         "video_generation": false,
-        "code_interpreter": false,
+        "code_interpreter": true,
         "terminal": false,
         "memory": false,
         "builtin_tools": false
@@ -84,7 +84,7 @@
         "web_search": false,
         "image_generation": false,
         "video_generation": false,
-        "code_interpreter": false,
+        "code_interpreter": true,
         "terminal": false,
         "memory": false,
         "builtin_tools": false
