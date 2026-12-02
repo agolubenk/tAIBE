@@ -19,7 +19,9 @@ export type ForestErrorCode =
   | "mirror_read_only"
   | "history_conflict"
   | "card_incomplete"
-  | "not_ready";
+  | "not_ready"
+  | "actor_active"
+  | "plan_changed";
 
 const STATUS: Record<ForestErrorCode, 400 | 403 | 409 | 410 | 413> = {
   not_ready: 409,
@@ -41,6 +43,9 @@ const STATUS: Record<ForestErrorCode, 400 | 403 | 409 | 410 | 413> = {
   mirror_read_only: 403,
   history_conflict: 409,
   card_incomplete: 400,
+  // R-023 S43-1: the key still writes; the plan grew since the owner read it.
+  actor_active: 409,
+  plan_changed: 409,
 };
 
 // Expected forest refusals carry a machine code so agents can branch on it.

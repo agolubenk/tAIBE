@@ -24,7 +24,7 @@ import {
   taskFields,
 } from "./history-fields";
 
-type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
+export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 async function projectColumn(
   tx: Tx,
@@ -49,9 +49,92 @@ async function projectColumn(
 const toDate = (value: string | null | undefined) =>
   value === undefined ? undefined : value === null ? null : new Date(value);
 
-// Undoes one task edit under the row lock, with kaneo's own checks and
-// effects: the status must still exist, the assignee must still be
-// assignable, activity and live updates fire as for any edit.
+type TaskRow = typeof taskTable.$inferSelect;
+
+// Writes recorded values back to a locked task with kaneo's own checks: the
+// status must still exist, the assignee must still be assignable, activity
+// fires as for any edit. One rollback and the rollback of an actor (R-023
+// S43-1) share it; the caller holds the row lock and decided `values`.
+export async function applyTaskRestore(
+  tx: Tx,
+  task: TaskRow,
+  values: Record<string, unknown>,
+  workspaceId: string,
+  actor: ForestActor,
+): Promise<TaskRow> {
+  const parsed = taskFields.safeParse(values);
+  if (!parsed.success) {
+    throw new ForestError(
+      "history_conflict",
+      "the recorded values no longer fit the task",
+    );
+  }
+  const restore = parsed.data;
+
+  // The column follows the status, as in kaneo's update; a column restored
+  // alone counts only while it is still in the project.
+  if (restore.status !== undefined) {
+    await assertValidTaskStatus(restore.status, task.projectId, tx);
+  }
+  const column =
+    restore.status !== undefined || restore.columnId
+      ? await projectColumn(tx, task.projectId, restore)
+      : undefined;
+  const columnId =
+    restore.status !== undefined || restore.columnId
+      ? (column?.id ?? null)
+      : restore.columnId;
+  if (restore.assigneeId) {
+    await assertAssignableUser(
+      restore.assigneeId,
+      workspaceId,
+      task.projectId,
+      tx,
+    );
+  }
+
+  await setHistoryActor(tx, actor.id);
+  const [updated] = await tx
+    .update(taskTable)
+    .set({
+      title: restore.title,
+      description: restore.description,
+      status: restore.status,
+      columnId,
+      priority: restore.priority,
+      userId: restore.assigneeId,
+      startDate: toDate(restore.startDate),
+      dueDate: toDate(restore.dueDate),
+    })
+    .where(eq(taskTable.id, task.id))
+    .returning();
+  if (!updated) throw new HTTPException(404, { message: "Task not found" });
+  await recordTaskMutation(
+    tx,
+    task,
+    { title: restore.title, dueDate: toDate(restore.dueDate) },
+    actor.userId,
+  );
+  return updated;
+}
+
+// The live updates of a restored task, after the transaction commits.
+export async function publishTaskRestore(
+  before: TaskRow,
+  after: TaskRow,
+  actor: ForestActor,
+) {
+  await publishTaskMutation(before, after, actor.userId);
+  await publishEvent("task.updated", {
+    taskId: after.id,
+    projectId: after.projectId,
+    title: after.title,
+    status: after.status,
+    userId: actor.userId,
+  });
+}
+
+// Undoes one task edit under the row lock.
 export async function restoreTask(input: {
   taskId: string;
   workspaceId: string;
@@ -70,69 +153,14 @@ export async function restoreTask(input: {
     );
     if (!decision.ok)
       throw new ForestError("history_conflict", decision.reason);
-    const parsed = taskFields.safeParse(decision.restore);
-    if (!parsed.success) {
-      throw new ForestError(
-        "history_conflict",
-        "the recorded values no longer fit the task",
-      );
-    }
-    const restore = parsed.data;
-
-    // The column follows the status, as in kaneo's update; a column restored
-    // alone counts only while it is still in the project.
-    if (restore.status !== undefined) {
-      await assertValidTaskStatus(restore.status, task.projectId, tx);
-    }
-    const column =
-      restore.status !== undefined || restore.columnId
-        ? await projectColumn(tx, task.projectId, restore)
-        : undefined;
-    const columnId =
-      restore.status !== undefined || restore.columnId
-        ? (column?.id ?? null)
-        : restore.columnId;
-    if (restore.assigneeId) {
-      await assertAssignableUser(
-        restore.assigneeId,
-        input.workspaceId,
-        task.projectId,
-        tx,
-      );
-    }
-
-    await setHistoryActor(tx, actor.id);
-    const [updated] = await tx
-      .update(taskTable)
-      .set({
-        title: restore.title,
-        description: restore.description,
-        status: restore.status,
-        columnId,
-        priority: restore.priority,
-        userId: restore.assigneeId,
-        startDate: toDate(restore.startDate),
-        dueDate: toDate(restore.dueDate),
-      })
-      .where(eq(taskTable.id, taskId))
-      .returning();
-    if (!updated) throw new HTTPException(404, { message: "Task not found" });
-    await recordTaskMutation(
+    return applyTaskRestore(
       tx,
       task,
-      { title: restore.title, dueDate: toDate(restore.dueDate) },
-      actor.userId,
+      decision.restore,
+      input.workspaceId,
+      actor,
     );
-    return updated;
   });
-
-  await publishTaskMutation(before, after, actor.userId);
-  await publishEvent("task.updated", {
-    taskId: after.id,
-    projectId: after.projectId,
-    title: after.title,
-    status: after.status,
-    userId: actor.userId,
-  });
+  await publishTaskRestore(before, after, actor);
   return after;
 }

@@ -1,4 +1,5 @@
 import { pagingNumber, responseTimestamp, z } from "../../openapi";
+import { LOAD_MAX } from "../history/actor-edits";
 import { HISTORY_PAGE_MAX } from "../history/card-history";
 import { cardMetaSchema, cardParam } from "./card-schema";
 
@@ -43,3 +44,105 @@ export const rollbackSchema = z
     meta: cardMetaSchema.nullable(),
   })
   .openapi("ForestCardRollback");
+
+// R-023 S43-1 (TB-43): the rollback of one actor in one period.
+const actorPeriod = {
+  actor: z.string().min(1).max(300).openapi({
+    description:
+      "agent:<userId>, key:<apiKeyId> or bearer:<userId>; a :<label> suffix names the same key.",
+  }),
+  since: z.iso.datetime({ offset: true }),
+  until: z.iso.datetime({ offset: true }).nullable().optional().openapi({
+    description: "Omitted or null: up to now.",
+  }),
+};
+
+export const actorPlanBody = z
+  .object(actorPeriod)
+  .openapi("ForestActorRollbackPlanRequest");
+
+export const actorRollbackBody = z
+  .object({
+    ...actorPeriod,
+    expectEdits: z.number().int().min(0).max(LOAD_MAX).openapi({
+      description:
+        "counts.revert of the plan the owner confirmed; more edits to revert now → 409 plan_changed.",
+    }),
+  })
+  .openapi("ForestActorRollbackRequest");
+
+const verdict = z.enum(["revert", "already", "conflict", "fixed"]);
+const capped = <T extends z.ZodType>(item: T) =>
+  z.object({ items: z.array(item), total: z.number() });
+
+export const actorPlanSchema = z
+  .object({
+    actor: z.string(),
+    actorName: z.string(),
+    status: z.enum(["active", "off", "unchecked"]).openapi({
+      description:
+        "active: the agent or key can still write, the rollback is refused. unchecked: a bearer session.",
+    }),
+    warnings: z.array(z.string()),
+    edits: z.array(
+      z.object({
+        taskId: z.string(),
+        historyId: z.string(),
+        kind: z.enum(["task", "meta"]),
+        fields: z.array(z.string()),
+        verdict,
+        reason: z.string().nullable(),
+        createdAt: z.string().openapi({ format: "date-time" }),
+      }),
+    ),
+    counts: z.object({
+      revert: z.number(),
+      already: z.number(),
+      conflict: z.number(),
+      fixed: z.number(),
+    }),
+    cards: z.number(),
+    truncated: z.boolean(),
+    created: capped(z.string()).openapi({
+      description: "Cards the actor created: listed, not deleted.",
+    }),
+    comments: capped(
+      z.object({
+        id: z.string(),
+        taskId: z.string(),
+        createdAt: responseTimestamp,
+      }),
+    ),
+    pendingApprovals: z.number(),
+    editsElsewhere: z.number().openapi({
+      description: "The actor's edits in other workspaces; they stay.",
+    }),
+  })
+  .openapi("ForestActorRollbackPlan");
+
+export const actorRollbackSchema = z
+  .object({
+    counts: z.object({
+      reverted: z.number(),
+      already: z.number(),
+      conflict: z.number(),
+      fixed: z.number(),
+      failed: z.number(),
+    }),
+    remaining: z.number().openapi({
+      description: "Edits still to revert: call again with a fresh plan.",
+    }),
+    approvalsRejected: z.number(),
+    cards: z.array(
+      z.object({
+        taskId: z.string(),
+        ok: z.boolean(),
+        error: z.string().nullable(),
+        reverted: z.number(),
+        conflicts: z.array(
+          z.object({ historyId: z.string(), reason: z.string() }),
+        ),
+      }),
+    ),
+  })
+  .openapi("ForestActorRollback");

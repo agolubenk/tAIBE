@@ -10,11 +10,18 @@ import { maskForTokenCaller } from "../../utils/token-caller-text";
 import { workspaceAccess } from "../../utils/workspace-access-middleware";
 import { resolveForestActor } from "../actor";
 import { readAgentHeaders } from "../agent-guard/agent-headers";
+import { planActorRollback } from "../history/actor-plan";
+import { rollbackActor } from "../history/actor-rollback";
 import { listCardHistory } from "../history/card-history";
 import { rollbackCard } from "../history/rollback-card";
 import { assertTaskInWorkspace } from "../task-scope";
 import { cardParam } from "./card-schema";
+import { workspaceParam } from "./schema";
 import {
+  actorPlanBody,
+  actorPlanSchema,
+  actorRollbackBody,
+  actorRollbackSchema,
   historyEntryParam,
   historyQuery,
   historySchema,
@@ -67,6 +74,68 @@ const rollbackRoute = createRoute({
   },
 });
 
+const actorPlanRoute = createRoute({
+  method: "post",
+  operationId: "planForestActorRollback",
+  path: "/{workspaceId}/actors/rollback-plan",
+  tags: ["Forest"],
+  summary: "Plan the rollback of one agent or key",
+  description:
+    "R-023: what a rollback of the actor's edits in the period would do, card by card. Writes nothing. The owner's session only.",
+  middleware: [
+    workspaceAccess.fromParam(),
+    requireWorkspacePermission({ task: ["read"] }),
+  ] as const,
+  request: {
+    params: workspaceParam,
+    body: {
+      required: true,
+      content: { "application/json": { schema: actorPlanBody } },
+    },
+  },
+  responses: {
+    200: jsonResponse("The plan", actorPlanSchema),
+    400: errorResponse("Not an actor id, or until before since"),
+    403: errorResponse("Not the owner's session"),
+    413: errorResponse("Too many edits in the period"),
+  },
+});
+
+const actorRollbackRoute = createRoute({
+  method: "post",
+  operationId: "rollbackForestActor",
+  path: "/{workspaceId}/actors/rollback",
+  tags: ["Forest"],
+  summary: "Roll back the edits of one agent or key",
+  description:
+    "R-023: puts back what the actor changed in the period, one portion of whole cards per call; `remaining` says how many edits are left. A card changed by someone else since keeps that change. Disable the agent or key first. The owner's session only.",
+  middleware: [
+    workspaceAccess.fromParam(),
+    requireWorkspacePermission({ task: ["update"] }),
+  ] as const,
+  request: {
+    params: workspaceParam,
+    body: {
+      required: true,
+      content: { "application/json": { schema: actorRollbackBody } },
+    },
+  },
+  responses: {
+    200: jsonResponse("What the call rolled back", actorRollbackSchema),
+    400: errorResponse("Not an actor id, or until before since"),
+    403: errorResponse("Not the owner's session"),
+    409: errorResponse(
+      "actor_active: the actor can still write; plan_changed: more edits than the confirmed plan",
+    ),
+    413: errorResponse("Too many edits in the period"),
+  },
+});
+
+const period = (body: { since: string; until?: string | null }) => ({
+  since: new Date(body.since),
+  until: body.until ? new Date(body.until) : null,
+});
+
 export const historyRoutes = apiRouter<
   BaseVariables & { workspaceId: string }
 >()
@@ -85,6 +154,30 @@ export const historyRoutes = apiRouter<
       taskId,
       historyId,
       actor: resolveForestActor(c),
+      headers: readAgentHeaders(c),
+    });
+    return c.json(maskForTokenCaller(c, result), 200);
+  })
+  .openapi(actorPlanRoute, async (c) => {
+    const { workspaceId } = c.req.valid("param");
+    const body = c.req.valid("json");
+    const plan = await planActorRollback({
+      workspaceId,
+      actor: body.actor,
+      period: period(body),
+      caller: resolveForestActor(c),
+    });
+    return c.json(maskForTokenCaller(c, plan), 200);
+  })
+  .openapi(actorRollbackRoute, async (c) => {
+    const { workspaceId } = c.req.valid("param");
+    const body = c.req.valid("json");
+    const result = await rollbackActor({
+      workspaceId,
+      actor: body.actor,
+      period: period(body),
+      expectEdits: body.expectEdits,
+      caller: resolveForestActor(c),
       headers: readAgentHeaders(c),
     });
     return c.json(maskForTokenCaller(c, result), 200);
