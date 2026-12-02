@@ -1,0 +1,189 @@
+{
+  "key": "OPS-99",
+  "branch": "feature/OPS-99-tree",
+  "model": "hf.co/peculiar-ragdoll/Tiel-Coder-35B-A3B-GGUF:UD-IQ3_S",
+  "defaults": {
+    "max_answer_tokens": 12000,
+    "timeout_min": 15
+  },
+  "common": {
+    "constraints": [
+      "Use only the Python standard library. Python 3.10 or later.",
+      "Keep the signatures, the constants and the docstrings of the contract file. Replace only each `raise NotImplementedError` with code. You can add private helper functions with a leading underscore.",
+      "A file has max 500 lines. A function has max 100 lines.",
+      "Write docstrings and comments in English.",
+      "The test file imports the module with `sys.path.insert(0, HERE)`, as in the test skeleton. It ends with `if __name__ == '__main__': unittest.main()`.",
+      "Each test checks one fact of the contract. Compare whole values (strings, lists, dicts), not only a part."
+    ],
+    "skeleton": "#!/usr/bin/env python3\n\"\"\"<module>.py: <what the tests check>. Run: python3 -I infra/local-leaves/test_<module>.py\"\"\"\nimport os\nimport sys\nimport unittest\n\nHERE = os.path.dirname(os.path.abspath(__file__))\nsys.path.insert(0, HERE)\nimport <module> as m  # noqa: E402\n\n\nclass <Module>Test(unittest.TestCase):\n    def test_<fact>(self):\n        self.assertEqual(m.<function>(<input>), <expected>)\n\n\nif __name__ == '__main__':\n    unittest.main()\n"
+  },
+  "leaves": [
+    {
+      "id": "L1",
+      "card": "OPS-100",
+      "after": [],
+      "goal": "Implement the module `infra/local-leaves/envelope.py` by its contract and write its unit tests in `infra/local-leaves/test_envelope.py`.",
+      "context": [
+        {
+          "title": "The contract file `infra/local-leaves/envelope.py` at base_sha",
+          "path": "infra/local-leaves/envelope.py",
+          "lang": "python"
+        },
+        {
+          "title": "The test skeleton (replace the <...> parts)",
+          "skeleton": true,
+          "lang": "python"
+        }
+      ],
+      "files": [
+        "infra/local-leaves/envelope.py",
+        "infra/local-leaves/test_envelope.py"
+      ],
+      "constraints": [],
+      "gate": "python3 -I infra/local-leaves/test_envelope.py",
+      "acceptance": [
+        "extract_diff returns the body of the only diff block, and the result ends with exactly one newline; a block opened with ````diff closes only at a line of 4 backticks.",
+        "extract_diff ignores a diff block inside <think>...</think>, and a ```python block does not count as a diff block.",
+        "extract_diff raises BadDiff with the exact messages \"no diff block\", \"2 diff blocks\", \"unclosed diff block\" and \"empty diff block\".",
+        "diff_paths gives one path for a new file (--- /dev/null), a changed file and a deleted file (+++ /dev/null); two files come sorted; the text after a tab is cut.",
+        "diff_paths does not take a hunk line \"--- text\" as a header when the next line does not start with \"+++ \".",
+        "diff_paths raises BadDiff \"no file header\", \"unsafe path: /etc/x\" and \"unsafe path: ../x\" (from \"+++ b/../x\").",
+        "outside returns the sorted paths that are not allowed, and an empty list when all paths are allowed."
+      ]
+    },
+    {
+      "id": "L2",
+      "card": "OPS-101",
+      "after": [],
+      "goal": "Implement the module `infra/local-leaves/packet.py` by its contract and write its unit tests in `infra/local-leaves/test_packet.py`.",
+      "context": [
+        {
+          "title": "The contract file `infra/local-leaves/packet.py` at base_sha",
+          "path": "infra/local-leaves/packet.py",
+          "lang": "python"
+        },
+        {
+          "title": "The test skeleton (replace the <...> parts)",
+          "skeleton": true,
+          "lang": "python"
+        }
+      ],
+      "files": [
+        "infra/local-leaves/packet.py",
+        "infra/local-leaves/test_packet.py"
+      ],
+      "constraints": [
+        "In the tests, write the expected packet of the main test as one full string literal, not built with the module functions."
+      ],
+      "gate": "python3 -I infra/local-leaves/test_packet.py",
+      "acceptance": [
+        "fence keeps the text unchanged, adds a newline only when the text does not end with one, and uses a fence of 5 backticks for a text with the line \"````\".",
+        "log_tail returns the last n lines, all lines when there are fewer, and raises ValueError for n = 0.",
+        "build returns the exact expected string for a leaf with two context items, one constraint and one acceptance item, without retry.",
+        "build at attempt 2 with retry puts the RETRY section last, with the fenced diff and the fenced log tail.",
+        "build raises ValueError \"missing key: <key>\" for the first missing key in LEAF_KEYS order, ValueError for attempt 0, and ValueError for retry at attempt 1.",
+        "build with empty constraints gives only item 1 in CONSTRAINTS; with empty acceptance, ACCEPTANCE is one line."
+      ]
+    },
+    {
+      "id": "L3",
+      "card": "OPS-102",
+      "after": [],
+      "goal": "Implement the module `infra/local-leaves/state.py` by its contract and write its unit tests in `infra/local-leaves/test_state.py`.",
+      "context": [
+        {
+          "title": "The contract file `infra/local-leaves/state.py` at base_sha",
+          "path": "infra/local-leaves/state.py",
+          "lang": "python"
+        },
+        {
+          "title": "The test skeleton (replace the <...> parts)",
+          "skeleton": true,
+          "lang": "python"
+        }
+      ],
+      "files": [
+        "infra/local-leaves/state.py",
+        "infra/local-leaves/test_state.py"
+      ],
+      "constraints": [],
+      "gate": "python3 -I infra/local-leaves/test_state.py",
+      "acceptance": [
+        "new() returns the exact dict of the contract.",
+        "The path ready -send-> sent -start-> running -answer-> returned -gate_ok-> gate_ok -accept-> accepted gives attempts 1 and 5 history pairs; answer also works from sent.",
+        "gate_fail at attempts 1 gives ready with last_error \"gate_fail\"; the third failed attempt gives back_to_claude.",
+        "extra_file gives back_to_claude at once, also at attempts 1; accept with edited=True stores edited True.",
+        "A pair that is not in the table raises InvalidTransition with the message \"ready --accept-->\".",
+        "step, pause_dependents and resume_dependents do not change their arguments (compare with copy.deepcopy made before the call).",
+        "next_ready returns the first ready leaf whose after leaves are all accepted, skips a leaf with a dependency that is not accepted, counts a leaf without a record as ready, and returns None when no leaf can be sent.",
+        "dependents is transitive and in list order; pause_dependents pauses only ready dependents; resume_dependents changes only paused dependents back to ready."
+      ]
+    },
+    {
+      "id": "L4",
+      "card": "OPS-103",
+      "after": [],
+      "goal": "Implement the module `infra/local-leaves/tree.py` by its contract and write its unit tests in `infra/local-leaves/test_tree.py`.",
+      "context": [
+        {
+          "title": "The contract file `infra/local-leaves/tree.py` at base_sha",
+          "path": "infra/local-leaves/tree.py",
+          "lang": "python"
+        },
+        {
+          "title": "The test skeleton (replace the <...> parts)",
+          "skeleton": true,
+          "lang": "python"
+        }
+      ],
+      "files": [
+        "infra/local-leaves/tree.py",
+        "infra/local-leaves/test_tree.py"
+      ],
+      "constraints": [
+        "The tests make temporary files only with the tempfile module and remove them."
+      ],
+      "gate": "python3 -I infra/local-leaves/test_tree.py",
+      "acceptance": [
+        "validate returns [] for a valid tree with three leaves and one after link.",
+        "validate returns the exact message of each check: missing top key, no leaves, missing leaf key, bad id, duplicate id, empty gate, no files, unsafe path, bad context item, unknown after, after itself, out of range, cycle.",
+        "order puts each leaf after its after leaves and keeps the file order among free leaves.",
+        "validate accepts a context item {\"title\": \"t\", \"skeleton\": true} when common.skeleton is a non-empty string, and reports \"bad context item 0\" when common has no skeleton.",
+        "leaf merges defaults (the leaf value wins), sets after to [] when absent, puts common constraints before the leaf constraints, does not change the tree, and raises KeyError for an unknown id.",
+        "load reads a temporary UTF-8 file; bad JSON raises TreeError whose message starts with \"bad json:\"; an invalid tree raises TreeError with the errors joined by \"; \"."
+      ]
+    },
+    {
+      "id": "L5",
+      "card": "OPS-104",
+      "after": [],
+      "goal": "Implement the module `infra/local-leaves/report.py` by its contract and write its unit tests in `infra/local-leaves/test_report.py`.",
+      "context": [
+        {
+          "title": "The contract file `infra/local-leaves/report.py` at base_sha",
+          "path": "infra/local-leaves/report.py",
+          "lang": "python"
+        },
+        {
+          "title": "The test skeleton (replace the <...> parts)",
+          "skeleton": true,
+          "lang": "python"
+        }
+      ],
+      "files": [
+        "infra/local-leaves/report.py",
+        "infra/local-leaves/test_report.py"
+      ],
+      "constraints": [
+        "Do not import state.py. Write the records in the tests as plain dicts."
+      ],
+      "gate": "python3 -I infra/local-leaves/test_report.py",
+      "acceptance": [
+        "outcome gives \"accepted@1\", \"accepted@2+edit\", \"back_to_claude:gate_fail\" and \"open:sent\".",
+        "summary gives the exact dict for five leaves: accepted at the first try, accepted with edit, back_to_claude, sent, and one leaf without a record.",
+        "ac4_leaves_ok is True at a clean share of exactly 0.5 and False below it; an empty leaves list gives total 0, clean_share 0.0 and ac4_leaves_ok False.",
+        "render returns the exact string for two leaves, one without a card (\"-\"), with the percent rounded to an int."
+      ]
+    }
+  ]
+}
