@@ -44,11 +44,11 @@
     "title": "Nodemailer: A nested comment ends early in addressparser, releasing the rest of the comment as a recipient",
     "since": "2026-11-01"
    },
-   "GHSA-fc5q-39xc-vjpf": {
-    "module": "picomatch",
-    "severity": "high",
-    "title": "picomatch vulnerable to ReDoS through single-branch repeated extglobs",
-    "since": "2026-11-17"
+   "GHSA-c859-jr93-m5j4": {
+    "module": "minimatch",
+    "severity": "moderate",
+    "title": "minimatch: minimatch.escape() output matches more or less than the literal input",
+    "since": "2026-12-02"
    },
    "GHSA-g3hv-75wg-m249": {
     "module": "minimatch",
@@ -85,6 +85,12 @@
     "severity": "moderate",
     "title": "Vitest: Code injection via unauthenticated manual mock registration",
     "since": "2026-11-01"
+   },
+   "GHSA-qxr8-q827-836c": {
+    "module": "glob",
+    "severity": "moderate",
+    "title": "Glob : `ignore` patterns lack the braceExpandMax limit applied to `pattern`",
+    "since": "2026-12-02"
    },
    "GHSA-rpw4-54j3-4h4q": {
     "module": "ip-address",
@@ -123,13 +129,6 @@
     "since": "2026-11-01"
    }
   },
-  "infra/ops-console": {
-   "GHSA-mrhx-c7xc-m3w5": {
-    "module": "zod",
-    "severity": "high",
-    "title": "Zod can exhaust memory while validating oversized constrained collections",
-    "since": "2026-11-01"
-   }
-  }
+  "infra/ops-console": {}
  }
 }

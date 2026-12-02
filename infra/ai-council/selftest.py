@@ -461,10 +461,11 @@ def test_bindings(tmp: Path) -> None:
         except bnd.BindingError:
             rolled = cfg_copy.read_text(encoding="utf-8") == snapshot
         check("привязки: правка, ломающая валидацию конфига, откатывается", rolled)
+        was = cfg.roles("fast")["proposer.code"]
         res = bnd.set_role_model(cfg, "fast", "proposer.code", "glm46v:24k", {"glm46v:24k"})
         cfg2 = config_mod.load(cfg_copy, strict=True)
         check("привязки: роль в кавычках правится точечно, конфиг валиден",
-              cfg2.roles("fast")["proposer.code"] == "glm46v:24k" and res["before"] == "qwen2.5:7b",
+              cfg2.roles("fast")["proposer.code"] == "glm46v:24k" and res["before"] == was,
               res)
         check("привязки: комментарии config.toml сохранены",
               cfg_copy.read_text(encoding="utf-8").count("#") == before_comments)
@@ -935,7 +936,7 @@ def test_config_guards(tmp: Path) -> None:
     bad_notion = base + "\n[outputs.notion_writeback]\ncomments = true\n"
     check("конфиг: возврат [outputs.notion_writeback] — ошибка (R-084, OPS-26)",
           any("outputs.notion_writeback" in p for p in problems_with(bad_notion)))
-    bad_budget = base.replace("call_budget = 40", "call_budget = 500")
+    bad_budget = re.sub(r"(?m)^call_budget = \d+", "call_budget = 500", base)   # от текущего значения конфига
     check("конфиг: бюджет запросов t-boards выше лимита ключа — ошибка",
           any("call_budget" in p for p in problems_with(bad_budget)))
 
@@ -944,14 +945,12 @@ def test_config_guards(tmp: Path) -> None:
           any("max_resident_large" in p for p in problems_with(bad_mem)))
 
     # L-модель объявлена в самой фикстуре: проверяется правило, а не набор моделей на Mac.
-    bad_fast = base.replace(
-        '[models.large]\n', '[models.large]\n"heavy-test:30b" = 18.6\n', 1).replace(
-        '[models.roles.fast]\n"proposer.code" = "qwen2.5:7b"',
-        '[models.roles.fast]\n"proposer.code" = "heavy-test:30b"')
+    bad_fast = re.sub(r'(\[models\.roles\.fast\]\n"proposer\.code" = )"[^"]+"', r'\1"heavy-test:30b"', base.replace(
+        '[models.large]\n', '[models.large]\n"heavy-test:30b" = 18.6\n', 1))
     check("конфиг: тяжёлая модель в профиле fast ловится",
           any("roles.fast" in p for p in problems_with(bad_fast)))
 
-    bad_profile = base.replace('profile = "adaptive"', 'profile = "turbo"')
+    bad_profile = re.sub(r'(?m)^profile = "[^"]+"', 'profile = "turbo"', base)
     check("конфиг: неизвестный профиль ловится",
           any("profile" in p for p in problems_with(bad_profile)))
 
@@ -1716,6 +1715,20 @@ def test_learning(tmp: Path) -> None:
                                and r["reliability"] == 0.5 for r in priors)
           and any(not r.get("prior") and r["observations"] > 0 for r in ld["reliability"]),
           f"приоров {len(priors)} из {len(ld['reliability'])}")
+    # AUTO-125: число в таблице — то же, что у совета и доски ролей (откат роль → модель → приор), с основанием.
+    # Без этого пара без наблюдений по роли показывала 0.50, а совет брал репутацию модели.
+    on_board = {(c["model"], role): (c["score"], c["basis"])
+                for role, cands in ld["role_board"]["roles"].items() for c in cands}
+    differs = [(r["model"], r["role"], r.get("score"), r.get("basis")) for r in ld["reliability"]
+               if (r["model"], r["role"]) in on_board
+               and (r.get("score"), r.get("basis")) != on_board[(r["model"], r["role"])]]
+    check("обучение: оценка в таблице надёжности равна оценке доски ролей, с основанием (AUTO-125)",
+          not differs and all("score" in r and r.get("basis") for r in ld["reliability"]), f"{differs[:3]}")
+    inherited = [r for r in priors if r["model"] == "model-b"]
+    check("обучение: пара без наблюдений по роли берёт репутацию модели, а не приор 0.50 (AUTO-125)",
+          bool(inherited) and all(r["basis"] == "model" and r["score"] > 0.5 for r in inherited)
+          and any(r["basis"] == "prior" and r["score"] == 0.5 for r in priors),
+          f"{[(r['role'], r['score'], r['basis']) for r in inherited[:3]]}")
 
 
 def test_rubric_dedup(tmp: Path) -> None:
@@ -2312,12 +2325,12 @@ def test_prisma_parser() -> None:
     """
     import graph_build
 
-    if not graph_build.PRISMA_SCHEMA.is_file():
-        # Хост без Prisma (дом слоя tAIBE: доски на Drizzle) — парсеру проверять нечего. В хосте с
-        # монорепо apps/ отсутствие схемы — сбой: её переместили, и граф молча потерял модели.
-        host_has_apps = (graph_build.REPO_ROOT / "apps").is_dir()
-        check("prisma-парсер: schema.prisma найден" if host_has_apps else "prisma-парсер: хост без Prisma — пропуск",
-              not host_has_apps, str(graph_build.PRISMA_SCHEMA))
+    if graph_build.PRISMA_SCHEMA is None or not graph_build.PRISMA_SCHEMA.is_file():
+        # У продукта нет поля council.prisma_schema (дом слоя tAIBE: доски на Drizzle) — парсеру проверять нечего. Поле
+        # есть, а файла нет — сбой: схему переместили, и граф молча потерял модели (Ф2 OPS-23).
+        declared = graph_build.PRISMA_SCHEMA is not None
+        check("prisma-парсер: schema.prisma найден" if declared else "prisma-парсер: у продукта нет схемы Prisma — пропуск",
+              not declared, str(graph_build.PRISMA_SCHEMA))
         return
 
     result = graph_build._parse_prisma_models()

@@ -10,6 +10,7 @@ import {
 } from "../database/ssr-schema";
 import { isCorpusPath } from "./corpus";
 import { type PushTarget, readPushTargets } from "./push-target";
+import { resolvePushToken } from "./push-token";
 
 // Push-back (spec RU-9, D-010, D-012): commits served-latest files into the
 // workspace's own repo and branch (push-target.ts, TB-160) with [skip ci].
@@ -20,6 +21,45 @@ import { type PushTarget, readPushTargets } from "./push-target";
 const API = "https://api.github.com";
 
 type ChangesetFile = { path: string; sha256: string; content: string };
+// content is null when no blob holds the sha that the served version names.
+type ChangesetEntry = { path: string; sha256: string; content: string | null };
+
+const sha256Hex = (text: string) =>
+  createHash("sha256").update(text, "utf8").digest("hex");
+
+// TB-94. The sha names the bytes that go into the product repo: a blob that is
+// missing or does not hash to its sha (bytes stored before the TB-92 sync
+// check, a damaged row) must not be committed under the version's name.
+export function blobIntegrityFailures(changeset: ChangesetEntry[]): string[] {
+  return changeset
+    .filter(
+      (file) =>
+        file.content === null || sha256Hex(file.content) !== file.sha256,
+    )
+    .map((file) => file.path);
+}
+
+// TB-147. A blob row whose bytes do not hash to its sha is deleted, so the sha
+// reads as missing: known-shas stops naming it and the next Mac sync (run by
+// hand, ssr-sync.mjs) uploads the bytes again (sync.ts never replaces a stored row). The DELETE checks the
+// hash once more, so a row that holds the right bytes by then stays.
+export async function dropDamagedBlobs(shas: string[]): Promise<number> {
+  if (shas.length === 0) return 0;
+  const dropped = await db
+    .delete(ssrBlobTable)
+    .where(
+      and(
+        inArray(ssrBlobTable.sha256, shas),
+        sql`encode(sha256(convert_to(${ssrBlobTable.content}, 'UTF8')), 'hex') <> ${ssrBlobTable.sha256}`,
+      ),
+    )
+    .returning({ sha256: ssrBlobTable.sha256 });
+  return dropped.length;
+}
+
+// What makes the next push pass, in the push result and the server log.
+const BLOB_REPAIR =
+  "run the Mac sync by hand (node boards/deploy/vps/mac/ssr-sync.mjs) to upload the bytes again; a file that left the checkout needs its version rolled back";
 
 export type PushResult = {
   pushed: boolean;
@@ -29,17 +69,15 @@ export type PushResult = {
   reason?: string;
 };
 
-export function pushBackConfigured(): boolean {
-  return Boolean(process.env.SSR_PUSH_GITHUB_TOKEN);
-}
+// One push talks to one repo with one token: the token file is read once per
+// push (TB-116), not once per GitHub call.
+type PushCall = PushTarget & { token: string };
 
-function github(path: string, init: RequestInit = {}) {
-  const token = process.env.SSR_PUSH_GITHUB_TOKEN;
-  if (!token) throw new Error("SSR_PUSH_GITHUB_TOKEN is not configured");
+function github(call: PushCall, path: string, init: RequestInit = {}) {
   return fetch(`${API}${path}`, {
     ...init,
     headers: {
-      Authorization: `Bearer ${token}`,
+      Authorization: `Bearer ${call.token}`,
       Accept: "application/vnd.github+json",
       "X-GitHub-Api-Version": "2022-11-28",
       "Content-Type": "application/json",
@@ -51,12 +89,13 @@ function github(path: string, init: RequestInit = {}) {
 type RepoFile = { sha: string | null; content: string | null };
 
 async function readRepoFiles(
-  target: PushTarget,
+  target: PushCall,
   paths: string[],
 ): Promise<Map<string, RepoFile>> {
   const result = new Map<string, RepoFile>();
   for (const path of paths) {
     const response = await github(
+      target,
       `/repos/${target.repo}/contents/${encodeURIComponent(path)}?ref=${encodeURIComponent(target.branch)}`,
     );
     if (response.status === 404) {
@@ -83,7 +122,7 @@ async function readRepoFiles(
 // The files that differ between the repo and the served latest versions.
 export async function collectChangeset(
   workspaceId: string,
-): Promise<ChangesetFile[]> {
+): Promise<ChangesetEntry[]> {
   const entities = await db
     .select()
     .from(ssrEntityTable)
@@ -124,12 +163,13 @@ export async function collectChangeset(
     .where(inArray(ssrBlobTable.sha256, [...wanted.values()]));
   const blobBySha = new Map(blobs.map((blob) => [blob.sha256, blob]));
 
-  const changeset: ChangesetFile[] = [];
-  for (const [path, sha] of wanted) {
-    const blob = blobBySha.get(sha);
-    if (blob) changeset.push({ path, sha256: sha, content: blob.content });
-  }
-  return changeset;
+  // A missing blob stays in the changeset: the push refuses it loudly instead
+  // of skipping the file every night without a word.
+  return [...wanted].map(([path, sha]) => ({
+    path,
+    sha256: sha,
+    content: blobBySha.get(sha)?.content ?? null,
+  }));
 }
 
 // targets — SSR_PUSH_TARGETS, read once per nightly run by the caller.
@@ -139,7 +179,9 @@ export async function pushChangeset(
   filterPaths?: string[],
   targets: ReadonlyMap<string, PushTarget> = readPushTargets(),
 ): Promise<PushResult> {
-  if (!pushBackConfigured()) {
+  // TB-116: no token file means push-back is off, not an error.
+  const { token } = resolvePushToken();
+  if (!token) {
     return {
       pushed: false,
       commitSha: null,
@@ -170,8 +212,8 @@ export async function pushChangeset(
   }
 
   // No target, no GitHub call: the versions stay served, nothing is lost.
-  const target = targets.get(workspaceId);
-  if (!target) {
+  const repoTarget = targets.get(workspaceId);
+  if (!repoTarget) {
     return {
       pushed: false,
       commitSha: null,
@@ -180,10 +222,38 @@ export async function pushChangeset(
       reason: "no_target",
     };
   }
+  const target: PushCall = { ...repoTarget, token };
+
+  // Integrity guard (TB-94): one bad blob aborts the whole push before any
+  // GitHub call, like the allowlist guard; the paths go to the server log.
+  // Damaged rows are dropped here so that a sync can store them again (TB-147).
+  const broken = blobIntegrityFailures(changeset);
+  if (broken.length > 0) {
+    const brokenPaths = new Set(broken);
+    const damaged = new Set(
+      changeset
+        .filter((file) => brokenPaths.has(file.path) && file.content !== null)
+        .map((file) => file.sha256),
+    );
+    const dropped = await dropDamagedBlobs([...damaged]);
+    console.error(
+      `SSR push-back workspace ${workspaceId}: blob integrity failed, push aborted: ${broken.slice(0, 5).join(", ")}; ${dropped} damaged blob(s) dropped, ${BLOB_REPAIR}`,
+    );
+    return {
+      pushed: false,
+      commitSha: null,
+      files: [],
+      conflicts: [],
+      reason: `blob_integrity: ${broken.length} file(s), first ${broken[0]}; ${dropped} damaged blob(s) dropped, ${BLOB_REPAIR}`,
+    };
+  }
+  const files = changeset.filter(
+    (file): file is ChangesetFile => file.content !== null,
+  );
 
   const repoFiles = await readRepoFiles(
     target,
-    changeset.map((file) => file.path),
+    files.map((file) => file.path),
   );
   const states = await db
     .select()
@@ -193,7 +263,7 @@ export async function pushChangeset(
         eq(ssrPushStateTable.workspaceId, workspaceId),
         inArray(
           ssrPushStateTable.path,
-          changeset.map((file) => file.path),
+          files.map((file) => file.path),
         ),
       ),
     );
@@ -202,13 +272,11 @@ export async function pushChangeset(
   // Conditional push (D-012): repo sha must equal the sync's baseline.
   const conflicts: PushResult["conflicts"] = [];
   const toPush: ChangesetFile[] = [];
-  for (const file of changeset) {
+  for (const file of files) {
     const repo = repoFiles.get(file.path);
     // git's blob sha is not our content sha; compare content hashes.
     const baseline = baselineByPath.get(file.path)?.lastSyncedSha ?? null;
-    const repoContentSha = repo?.content
-      ? createHash("sha256").update(repo.content, "utf8").digest("hex")
-      : null;
+    const repoContentSha = repo?.content ? sha256Hex(repo.content) : null;
     if (
       repoContentSha !== null &&
       baseline !== null &&
@@ -269,17 +337,23 @@ export async function pushChangeset(
 }
 
 async function commitFiles(
-  target: PushTarget,
+  target: PushCall,
   message: string,
   files: ChangesetFile[],
 ): Promise<string> {
   const repo = `/repos/${target.repo}`;
-  const refResponse = await github(`${repo}/git/ref/heads/${target.branch}`);
+  const refResponse = await github(
+    target,
+    `${repo}/git/ref/heads/${target.branch}`,
+  );
   if (!refResponse.ok) {
     throw new Error(`GitHub ref: HTTP ${refResponse.status}`);
   }
   const ref = (await refResponse.json()) as { object: { sha: string } };
-  const commitResponse = await github(`${repo}/git/commits/${ref.object.sha}`);
+  const commitResponse = await github(
+    target,
+    `${repo}/git/commits/${ref.object.sha}`,
+  );
   if (!commitResponse.ok) {
     throw new Error(`GitHub commit: HTTP ${commitResponse.status}`);
   }
@@ -287,7 +361,7 @@ async function commitFiles(
 
   const treeItems = await Promise.all(
     files.map(async (file) => {
-      const blobResponse = await github(`${repo}/git/blobs`, {
+      const blobResponse = await github(target, `${repo}/git/blobs`, {
         method: "POST",
         body: JSON.stringify({
           content: Buffer.from(file.content, "utf8").toString("base64"),
@@ -309,7 +383,7 @@ async function commitFiles(
     }),
   );
 
-  const treeResponse = await github(`${repo}/git/trees`, {
+  const treeResponse = await github(target, `${repo}/git/trees`, {
     method: "POST",
     body: JSON.stringify({ base_tree: commit.tree.sha, tree: treeItems }),
   });
@@ -318,7 +392,7 @@ async function commitFiles(
   }
   const tree = (await treeResponse.json()) as { sha: string };
 
-  const newCommitResponse = await github(`${repo}/git/commits`, {
+  const newCommitResponse = await github(target, `${repo}/git/commits`, {
     method: "POST",
     body: JSON.stringify({
       message: `${message} [skip ci]`,
@@ -332,6 +406,7 @@ async function commitFiles(
   const newCommit = (await newCommitResponse.json()) as { sha: string };
 
   const updateResponse = await github(
+    target,
     `${repo}/git/refs/heads/${target.branch}`,
     {
       method: "PATCH",

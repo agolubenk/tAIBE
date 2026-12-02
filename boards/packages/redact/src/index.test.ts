@@ -9,6 +9,8 @@ type CorpusCase = {
   id: string;
   kind: string;
   before: string;
+  // `before` as redact gives it, when a part of it is masked too (TB-201).
+  beforeRedacted?: string;
   value: string[];
   after: string;
   redact: string;
@@ -245,11 +247,22 @@ describe("@kaneo/redact", () => {
       "redacts %s and nothing else",
       (_id, c) => {
         const value = c.value.join("");
-        const result = expectSingleHit(
-          `${c.before}${value}${c.after}`,
-          c.redact,
-          value,
-        );
+        const input = `${c.before}${value}${c.after}`;
+        const result =
+          c.beforeRedacted === undefined
+            ? expectSingleHit(input, c.redact, value)
+            : redact(input);
+        if (c.beforeRedacted !== undefined) {
+          const start = c.before.length;
+          expect(result.hits.at(-1)).toEqual({
+            kind: c.redact,
+            start,
+            end: start + value.length,
+          });
+          expect(result.text).toBe(
+            `${c.beforeRedacted}[REDACTED:${c.redact}]${c.after}`,
+          );
+        }
         expect(redact(result.text).hits).toHaveLength(0);
       },
     );
@@ -332,6 +345,90 @@ describe("@kaneo/redact", () => {
     });
   });
 
+  // TB-213: `,`, `;` or `)` after the words is a type context only in an
+  // annotation (a bare `:`), as in the CI scanner (TB-200). After `=`, `:=`,
+  // `=>` or a quote the words before `;` or `,` were left open.
+  describe("capitalized words before `;` or `,` outside an annotation (TB-213)", () => {
+    const phrase = join("Correct", "Horse", "Battery", "Staple");
+
+    it.each([
+      ["a shell line", `CLIENT_SECRET=${phrase}; ./run`],
+      ["an env pair before the next one", `CLIENT_SECRET=${phrase}, next`],
+      ["a TOKEN name", `GITHUB_TOKEN=${phrase};`],
+      ["a key with spaces around `=`", `api_key = ${phrase};`],
+      ["a Go assignment", `CLIENT_SECRET := ${phrase};`],
+      ["a Ruby hash", `{ CLIENT_SECRET => ${phrase}, n => 1 }`],
+      ["a quoted key", `{"access_token": ${phrase}, "n": 1}`],
+      ["a quoted value", `{ api_key: "${phrase}", n: 1 }`],
+    ])("masks %s", (_name, input) => {
+      const result = redact(input);
+      expect(result.hits).toHaveLength(1);
+      expect(result.text).not.toContain(phrase);
+      expect(redact(result.text).hits).toHaveLength(0);
+    });
+
+    it.each([
+      ["a SECRET name", "{ JWT_SECRET: SecretString, ttl: 60 }"],
+      ["an API_KEY name", "type T = { API_KEY: ApiKeyRow; };"],
+      ["spaces around the colon", "{ CLIENT_SECRET : SecretValue; }"],
+      ["a tab after the colon", "{ access_token:\tAccessTokenPayload; }"],
+    ])("leaves an annotation with %s untouched", (_name, input) => {
+      expect(redact(input).hits).toHaveLength(0);
+    });
+
+    it("keeps a password annotation masked, as before (no filter)", () => {
+      expect(redact("password: PasswordCredential;").text).toBe(
+        "password: [REDACTED:password_assignment]",
+      );
+    });
+
+    it("judges a value after more than 64 spaces as after `=`", () => {
+      const input = `GITHUB_TOKEN:${" ".repeat(70)}${phrase};`;
+      expect(redact(input).text).not.toContain(phrase);
+    });
+  });
+
+  // SE-205 (Control N1 on #539): a final `)` glued to the value dropped it
+  // before it was judged. One `)` is cut off; in an annotation it is the
+  // type context after the value (TB-193).
+  describe("a value before a closing `)` (SE-205)", () => {
+    const phrase = join("Correct", "Horse", "Battery", "Staple");
+    const words = join("correct", "horse", "battery", "staple");
+    const key = join("Qz8Lm4", "Rt7Wx2", "Ny5Kp9Bv");
+
+    it.each([
+      ["capitalized words at the end", `CLIENT_SECRET=${phrase})`, phrase],
+      ["a named argument", `f(CLIENT_SECRET=${phrase})`, phrase],
+      ["a Ruby arrow", `h(CLIENT_SECRET=>${phrase})`, phrase],
+      ["a Go assignment", `f(CLIENT_SECRET := ${phrase})`, phrase],
+      ["lowercase words", `run(JWT_SECRET=${words})`, words],
+      ["a key of a TOKEN name", `$(GITHUB_TOKEN=${key})`, key],
+      ["a lowercase key name", `f(api_key=${key})`, key],
+      ["an inner name after `(` in a value", `A_TOKEN=x(B_TOKEN=${key})`, key],
+      ["a key after a bare colon", `f(api_key: ${key})`, key],
+      ["an inner value of an annotation", `k: x_api_key==${key})`, key],
+    ])("masks %s and keeps the `)`", (_name, input, secret) => {
+      const result = redact(input);
+      expect(result.hits).toHaveLength(1);
+      expect(result.text).not.toContain(secret);
+      expect(result.text).toContain("])");
+      expect(redact(result.text).hits).toHaveLength(0);
+    });
+
+    it.each([
+      ["an annotation", "function f(apiKey: ApiKeyUsageRow)"],
+      ["an annotation of a SECRET name", "f(CLIENT_SECRET: SecretValue)"],
+      ["a call", "f(GITHUB_TOKEN=getToken())"],
+      ["a camelCase variable", "f(GITHUB_TOKEN=githubToken)"],
+      ["a dotted name", "f(CLIENT_SECRET=process.env.X)"],
+      ["a camelCase secret", "f(JWT_SECRET=jwtSecret)"],
+      ["undefined", "f(JWT_SECRET=undefined)"],
+      ["a short value", "f(api_key=abc)"],
+    ])("leaves %s untouched", (_name, input) => {
+      expect(redact(input).hits).toHaveLength(0);
+    });
+  });
+
   // TB-195: lowercase words joined together, shorter than 32 characters, were
   // read as a camelCase name after a SECRET or PASSWORD name too.
   describe("a passphrase of lowercase words (TB-195)", () => {
@@ -366,6 +463,65 @@ describe("@kaneo/redact", () => {
       for (const value of ["jwtSecret", "undefined", "short", "a.b.c.d.e"]) {
         expect(looksLikePassphrase(value)).toBe(false);
       }
+    });
+  });
+
+  // TB-217: a hump of a camelCase name is a word (value-shape.ts). A random
+  // key that starts with a lowercase run read as a name and stayed open.
+  describe("a key shaped like a camelCase name (TB-217)", () => {
+    const keys = [
+      [
+        "a capital with no lowercase after it",
+        join("aOeXGXnVAO", "Cbb1hL97O5"),
+      ],
+      ["humps of one lowercase letter", join("qwErTyUiOp", "AsDfGhJkLz")],
+      ["a digit inside a hump", join("kmVxq7tRtp", "qLwz9nBsyh")],
+    ];
+    const names = [
+      "API_TOKEN=",
+      "CLIENT_SECRET=",
+      "api_key: ",
+      '{"access_token": "',
+      "export GITHUB_TOKEN=",
+    ];
+
+    it.each(
+      keys.flatMap(([shape, key]) =>
+        names.map((before) => [shape, before, key] as const),
+      ),
+    )("masks a key with %s after %j", (_shape, before, key) => {
+      expect(redact(`${before}${key}`).text).toBe(
+        `${before}[REDACTED:password_assignment]`,
+      );
+    });
+
+    it.each([
+      "JWT_SECRET: jwtSecret",
+      "API_TOKEN=accessTokenValue",
+      "api_key: options.apiKey",
+      "GITHUB_TOKEN=githubToken",
+      "GITHUB_TOKEN=>githubToken",
+      "CLIENT_SECRET=jwtSecretFromConfig",
+      "API_KEY=apiKey2Value",
+    ])("leaves the code name in %j untouched", (input) => {
+      expect(redact(input).hits).toHaveLength(0);
+    });
+
+    // Measured: the base (4839e42b6) left 1 447 of these 2 000 keys open.
+    it("masks 2 000 random keys of 20 characters with a lowercase start", () => {
+      const alphabet =
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+      let state = 217;
+      const next = () => (state = (state * 48_271) % 2_147_483_647);
+      let open = 0;
+      for (let made = 0; made < 2_000;) {
+        let key = "";
+        for (let i = 0; i < 20; i += 1) key += alphabet[next() % 62];
+        if (!/^[a-z]/.test(key)) continue;
+        made += 1;
+        if (redact(`API_TOKEN=${key}`).text.includes(key)) open += 1;
+      }
+      expect(open).toBe(0);
     });
   });
 
@@ -587,9 +743,9 @@ describe("@kaneo/redact", () => {
       expect(redact(input).text).not.toContain(value);
     });
 
-    // Coord 15.11: the base took the `=` of a glued `:=` into the value and
-    // masked any value long enough. A value right after `:=` or `=>` keeps
-    // that mask.
+    // Coord 15.11: the base took the `=` of a glued `:=` or `=>` into the
+    // value and masked any value long enough. A value right after them keeps
+    // that mask (coord B1 #401: a Ruby hash, a PHP array).
     const phrase = join("correct", "horse", "battery", "staple");
     const camel = join("Correct", "Horse", "Battery", "Staple");
     it.each([
@@ -598,8 +754,36 @@ describe("@kaneo/redact", () => {
       [`x-api-key:=${phrase}`, phrase],
       [`A_SECRET:=${camel};`, camel],
       [`T_ACCESS_TOKEN=>${phrase}`, phrase],
+      [`api_key=>${phrase}`, phrase],
+      [` k1_api_key=>${phrase}"`, phrase],
+      [`A_SECRET=>${camel};`, camel],
     ])("masks a word value after a glued operator: %s", (input, secret) => {
       expect(redact(input).text).not.toContain(secret);
+    });
+
+    // TB-201 (Claude lens #392, 1; coord B1 #401): after a glued `=>` the
+    // re-check masked code. A name of code is not judged again: a camelCase
+    // identifier or a dotted name. Code stays readable as it is with ` => `
+    // and `=`.
+    it.each([
+      ":api_key=>options.api_key,",
+      "GITHUB_TOKEN=>githubToken,",
+      "CLIENT_SECRET=>clientSecret,",
+      "'auth_token'=>user.auth_token,",
+      "api_key=>this.apiKey",
+    ])("leaves code after a glued `=>` readable: %s", (input) => {
+      const result = redact(input);
+      expect(result.hits).toEqual([]);
+      expect(redact(input.replace("=>", "=")).hits).toEqual([]);
+    });
+
+    // Role 4 #401 N1: a value that only starts with a separator and a mask
+    // is still a value; the mask does not reach its end.
+    it.each([
+      `password:=[REDACTED:password_assignment]${value}`,
+      `password=>[REDACTED:password_assignment]${value}`,
+    ])("masks a value glued after a mask: %s", (input) => {
+      expect(redact(input).text).not.toContain(value);
     });
 
     // TB-202 superset test against 221e381b4: a name with a glued `:=`
@@ -632,6 +816,24 @@ describe("@kaneo/redact", () => {
         expectLinear((n) => `${name}${"=".repeat(n)} x`);
       },
     );
+
+    // TB-201 (Claude lens #392, 3): a second pass took the rest of a
+    // separator before a mask as a value (`password :[R] [R]`,
+    // `password=[R]`).
+    it.each([
+      "password := <v>",
+      "password:=<v>",
+      "password=><v>",
+      "C_PASSWORD => <v>",
+      'C_PASSWORD => "<v>"',
+      "q;passwd => <v>",
+      "A_TOKEN:=<v>;x",
+      "api_key => '<v>'",
+    ])("changes nothing on a second pass over %j", (input) => {
+      const once = redact(input.replace("<v>", value)).text;
+      expect(once).not.toContain(value);
+      expect(redact(once).text).toBe(once);
+    });
   });
 
   // Claude lens #283 B2, B3 and note 1: a value glued to `,` or `;`, the
@@ -670,6 +872,42 @@ describe("@kaneo/redact", () => {
     ])("redacts a bearer token under a JSON key in %s", (_name, input) => {
       const token = `${value}Qz8Lm4Rt7Wx2`;
       expectSingleHit(input, "bearer", token);
+    });
+
+    // TB-201 (Claude lens #378): a token glued to a second header with its
+    // `Bearer` takes that header into its value, and the token after it
+    // stayed open. With a space or a quote before `Bearer` the second search
+    // found it already.
+    it.each([
+      ["glued", "Authorization: Bearer abcAuthorization:Bearer <v>"],
+      [
+        "glued, a newline",
+        "Authorization: Bearer abcAuthorization:Bearer\n<v>",
+      ],
+      ["after a comma", "Authorization: Bearer x,Authorization:Bearer <v>"],
+      ["any case", "authorization: bearer abcAUTHORIZATION:BEARER <v>"],
+      ["the header alone", "Authorization: Bearer Authorization:Bearer <v>"],
+      [
+        "nested",
+        "Authorization: Bearer aAuthorization:BearerbAuthorization:Bearer <v>",
+      ],
+      ["a space", "Authorization: Bearer abcAuthorization: Bearer <v>"],
+      ["a quote", 'Authorization: Bearer abcAuthorization:"Bearer <v>'],
+    ])("masks the token after a header inside a token: %s", (_name, input) => {
+      const text = input.replace("<v>", value);
+      const result = redact(text);
+      expect(result.text).not.toContain(value);
+      expect(result.text.endsWith("[REDACTED:bearer]")).toBe(true);
+    });
+
+    it.each([
+      "Authorization: Bearer ",
+      "aAuthorization:Bearer",
+      "Authorization:Bearer x,",
+      "authorization: bearer authorization",
+    ])("redacts 256 000 characters of %j in linear time", (unit) => {
+      // TB-253: growth, not 250 ms of wall time (fixtures/linear-time.ts).
+      expectLinear((n) => `Authorization: Bearer ${repeated(unit)(n)} x`);
     });
 
     it("leaves the next header alone after an empty x-api-key", () => {
