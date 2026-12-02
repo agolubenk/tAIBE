@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """sandbox.py on a temporary git repository: export, strict and recount apply, changed files, take.
 
-The docker gate test runs only with LOCAL_LEAVES_DOCKER_TEST=1 (it needs docker and the image python:3.12-slim).
+The docker gate test runs only with LOCAL_LEAVES_DOCKER_TEST=1 (it needs docker; the gate image is built once by ensure_image).
 Run: python3 -I infra/local-leaves/test_sandbox.py
 """
 import os
@@ -110,6 +110,7 @@ class SandboxTest(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get("LOCAL_LEAVES_DOCKER_TEST") == "1", "docker probe test is opt-in")
     def test_probe_confirms_only_a_defect_line(self):
+        sandbox.ensure_image()
         sandbox.export(self.repo, self.base, self.dest)
         self.assertEqual(sandbox.probe(self.dest, "import a\nprint('DEFECT' if a.B == 2 else 'OK')", "pkg", "p1")[0],
                          True)
@@ -119,6 +120,7 @@ class SandboxTest(unittest.TestCase):
 
     @unittest.skipUnless(os.environ.get("LOCAL_LEAVES_DOCKER_TEST") == "1", "docker gate test is opt-in")
     def test_gate_runs_without_network_and_read_only(self):
+        sandbox.ensure_image()
         sandbox.export(self.repo, self.base, self.dest)
         rc, log = sandbox.gate(self.dest, "python3 -c 'import pkg.a as a; print(a.B)'", 120)
         self.assertEqual((rc, log.strip()), (0, "2"))
@@ -127,6 +129,28 @@ class SandboxTest(unittest.TestCase):
         rc, _ = sandbox.gate(self.dest, "python3 -c \"import urllib.request as u; u.urlopen('http://1.1.1.1', "
                                         "timeout=5)\"", 120)
         self.assertNotEqual(rc, 0)
+
+    @unittest.skipUnless(os.environ.get("LOCAL_LEAVES_DOCKER_TEST") == "1", "docker gate test is opt-in")
+    def test_gate_timeout_leaves_no_container_and_the_image_has_git(self):
+        sandbox.ensure_image()
+        sandbox.export(self.repo, self.base, self.dest)
+        rc, log = sandbox.gate(self.dest, "trap '' TERM; sleep 60", 2)
+        self.assertIn(rc, (124, 137))
+        self.assertIn("[", log.splitlines()[-1])
+        left = subprocess.run(["docker", "ps", "-q", "--filter", f"ancestor={sandbox.IMAGE}"], capture_output=True,
+                              text=True).stdout.strip()
+        self.assertEqual(left, "")
+        self.assertEqual(sandbox.gate(self.dest, "git --version", 60)[0], 0)
+
+    @unittest.skipUnless(os.environ.get("LOCAL_LEAVES_DOCKER_TEST") == "1", "docker gate test is opt-in")
+    def test_a_docker_failure_is_a_sandbox_error_not_a_red_gate(self):
+        saved = sandbox.IMAGE
+        sandbox.IMAGE = "--no-such-flag-for-docker"
+        try:
+            with self.assertRaises(sandbox.SandboxError):
+                sandbox.gate(self.dest, "true", 30)
+        finally:
+            sandbox.IMAGE = saved
 
 
 if __name__ == '__main__':

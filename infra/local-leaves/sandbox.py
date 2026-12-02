@@ -2,14 +2,22 @@
 
 Spec: docs/specs/local-leaves.md (§Поток п. 6, §Безопасность и данные). The gate runs code that the model wrote and
 Claude has not read yet, so it runs only in a container: no network, read-only mount of the export, no host env,
-limits of memory, CPU and time. The tree worktree does not change here; `take()` copies an accepted leaf into it.
+limits of memory, CPU and time. Time: `timeout -k 5` inside the container, and `docker rm -f <name>` if the docker
+client itself waits too long (a killed client does not stop its container). The image is python:3.12-slim with git
+(tests of eval/nerve call git); `ensure_image()` builds it once. The exit code 125 of `docker run` is a failure of
+docker, not of the leaf: SandboxError. The tree worktree does not change here; `take()` copies a leaf into it.
 """
 import os
 import shutil
 import subprocess
+import uuid
 
-IMAGE = os.environ.get("LOCAL_LEAVES_GATE_IMAGE", "python:3.12-slim")
+DEFAULT_IMAGE = "taibe-leaf-gate:py3.12"
+IMAGE = os.environ.get("LOCAL_LEAVES_GATE_IMAGE", DEFAULT_IMAGE)
+DOCKERFILE = ("FROM python:3.12-slim\nRUN apt-get update && apt-get install -y --no-install-recommends git "
+              "&& rm -rf /var/lib/apt/lists/*\n")
 GIT_ID = ["-c", "user.email=dispatcher@local", "-c", "user.name=local-leaves"]
+KILL_GRACE_S = 5
 
 
 class SandboxError(RuntimeError):
@@ -25,6 +33,41 @@ def docker_ok() -> bool:
         return _run(["docker", "info", "--format", "{{.ServerVersion}}"], timeout=30).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
+
+
+def ensure_image() -> None:
+    """Build the default gate image if docker does not have it (one time, needs network). Other images: no-op."""
+    if IMAGE != DEFAULT_IMAGE or _run(["docker", "image", "inspect", IMAGE], timeout=60).returncode == 0:
+        return
+    r = _run(["docker", "build", "-q", "-t", IMAGE, "-"], inp=DOCKERFILE, timeout=900)
+    if r.returncode != 0:
+        raise SandboxError(f"docker build {IMAGE}: {r.stderr[-300:]}")
+
+
+def contained(args: list, cmd: list, timeout_s: int):
+    """Run `cmd` in a new named container (`args` = docker run options + image) with a time limit.
+
+    Return (exit code, stdout, stderr). Timeout: code 124 and a note in stderr; the container is removed. Code 125 of
+    docker -> SandboxError.
+    """
+    name = f"ll-{uuid.uuid4().hex[:12]}"
+    full = ["docker", "run", "--rm", "--name", name, *args, "timeout", "-k", str(KILL_GRACE_S), str(timeout_s), *cmd]
+    try:
+        r = _run(full, timeout=timeout_s + KILL_GRACE_S + 30)
+    except subprocess.TimeoutExpired as e:
+        try:
+            _run(["docker", "rm", "-f", name], timeout=60)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        out = e.stdout.decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
+        return 124, out, f"\n[timeout after {timeout_s} s]"
+    if r.returncode == 125:
+        raise SandboxError(f"docker run: {r.stderr.strip()[-300:]}")
+    if r.returncode == 124:
+        return 124, r.stdout, r.stderr + f"\n[timeout after {timeout_s} s]"
+    if r.returncode == 137:
+        return 137, r.stdout, r.stderr + f"\n[killed: timeout after {timeout_s} s or the memory limit]"
+    return r.returncode, r.stdout, r.stderr
 
 
 def export(repo: str, base: str, dest: str) -> None:
@@ -68,16 +111,12 @@ def changed(dest: str) -> list:
 
 def gate(dest: str, cmd: str, timeout_s: int = 600):
     """Run `cmd` in the container over `dest`. Return (exit code, log). A timeout gives code 124."""
-    args = ["docker", "run", "--rm", "--network", "none", "--memory", "1g", "--cpus", "1", "--pids-limit", "256",
+    args = ["--network", "none", "--memory", "1g", "--cpus", "1", "--pids-limit", "256",
             "--read-only", "--tmpfs", "/tmp", "--user", "65534:65534", "--security-opt", "no-new-privileges",
             "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "HOME=/tmp", "-v", f"{os.path.abspath(dest)}:/w:ro", "-w", "/w",
-            IMAGE, "sh", "-c", cmd]
-    try:
-        r = _run(args, timeout=timeout_s)
-    except subprocess.TimeoutExpired as e:
-        out = (e.stdout or b"").decode(errors="replace") if isinstance(e.stdout, bytes) else (e.stdout or "")
-        return 124, out + f"\n[gate timeout after {timeout_s} s]"
-    return r.returncode, r.stdout + r.stderr
+            IMAGE]
+    rc, out, err = contained(args, ["sh", "-c", cmd], timeout_s)
+    return rc, out + err
 
 
 def check_files(repo: str, base: str, files: dict, allowed: list, gate_cmd: str, workdir: str,
@@ -149,16 +188,15 @@ def probe(dest: str, code: str, module_dir: str, name: str, timeout_s: int = 120
     header = f"import sys\nsys.path.insert(0, {('/w/' + module_dir).rstrip('/')!r})\n"
     with open(os.path.join(pdir, f"{name}.py"), "w", encoding="utf-8") as fh:
         fh.write(header + code + "\n")
-    args = ["docker", "run", "--rm", "--network", "none", "--memory", "512m", "--cpus", "1", "--pids-limit", "64",
+    args = ["--network", "none", "--memory", "512m", "--cpus", "1", "--pids-limit", "64",
             "--read-only", "--tmpfs", "/tmp", "--user", "65534:65534", "--security-opt", "no-new-privileges",
             "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "HOME=/tmp", "-v", f"{os.path.abspath(dest)}:/w:ro", "-w", "/w",
-            IMAGE, "python3", "-I", f".probes/{name}.py"]
-    try:
-        r = _run(args, timeout=timeout_s)
-    except subprocess.TimeoutExpired:
-        return False, "[probe timeout]"
-    lines = [ln.strip() for ln in r.stdout.splitlines() if ln.strip()]
-    tail = "\n".join((r.stdout + r.stderr).splitlines()[-5:])
+            IMAGE]
+    rc, out, err = contained(args, ["python3", "-I", f".probes/{name}.py"], timeout_s)
+    tail = "\n".join((out + err).splitlines()[-5:])
+    if rc in (124, 137):
+        return False, "[probe not run: killed] " + tail
+    lines = [ln.strip() for ln in out.splitlines() if ln.strip()]
     return bool(lines) and lines[-1] == "DEFECT", tail
 
 

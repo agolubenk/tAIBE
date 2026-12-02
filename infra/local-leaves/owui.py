@@ -3,7 +3,7 @@
 Spec: docs/specs/local-leaves.md (§Модель, §Безопасность и данные). Python standard library + curl.
 
 The key: Keychain service `hr-helper-mcp`, account `OWUI_ADMIN_API_KEY`, read through
-`infra/scripts/dev-ai/mcp-secret.sh` on each call. It goes to curl only through stdin (`-K -`): not in argv, not in the
+`infra/scripts/dev-ai/mcp-secret.sh` once per process and kept only in memory. It goes to curl only through stdin (`-K -`): not in argv, not in the
 environment of a child process, not in a log. Output shows only `key_hash()`. Python urllib gets 403 from
 Cloudflare on this host, so the client uses curl.
 """
@@ -23,12 +23,18 @@ class ServiceError(RuntimeError):
     """The service answered with an error or did not answer. The message has the method, the path and the code."""
 
 
+_KEY = []                    # the key, read once per process; only in memory, never on disk
+
+
 def _key() -> str:
+    if _KEY:
+        return _KEY[0]
     r = subprocess.run(["bash", HELPER, KEY_NAME], capture_output=True, text=True,
                        env={**CHILD_ENV, "HOME": os.environ.get("HOME", "")})
     key = r.stdout.strip()
     if r.returncode != 0 or not key:
         raise ServiceError(f"no key {KEY_NAME} in env or Keychain (service hr-helper-mcp)")
+    _KEY.append(key)
     return key
 
 
@@ -134,52 +140,101 @@ def wait_idle(max_s: int, poll_s: int = 15, sleep=None) -> bool:
 
 
 SLOT = os.path.expanduser("~/.local/state/taibe/owui-slot.lock")
+WAIT_FRESH_S = 30            # a mark of a waiting PR review or council call stays fresh this long
 
 
 class Busy(RuntimeError):
     """The service stays busy (chats, other models) longer than the wait limit: try later, no attempt is spent."""
 
 
+def _touch(path: str) -> None:
+    with open(path, "a"):
+        os.utime(path)
+
+
+def _waiters() -> list:
+    """Fresh marks `<SLOT>.wait.<pid>` of callers with priority over the dispatcher; stale marks are removed."""
+    import time
+    d, prefix, out = os.path.dirname(SLOT), os.path.basename(SLOT) + ".wait.", []
+    for name in os.listdir(d):
+        if name.startswith(prefix):
+            path = os.path.join(d, name)
+            try:
+                if time.time() - os.path.getmtime(path) < WAIT_FRESH_S:
+                    out.append(path)
+                else:
+                    os.remove(path)
+            except OSError:
+                pass
+    return out
+
+
+def slot_holder() -> str:
+    """Who holds the slot now ("<pid> <client> <model>"), or "" if nobody (for serve.status.json)."""
+    try:
+        with open(SLOT, encoding="utf-8") as fh:
+            return fh.read().strip()
+    except OSError:
+        return ""
+
+
 def serial_call(model: str, messages: list, options: dict, timeout_s: int, think=True, max_wait_s: int = 900,
-                preempt_tries: int = 6, log=None, extra=None) -> dict:
+                preempt_tries: int = 6, log=None, extra=None, client: str = "review") -> dict:
     """The only way our clients (dispatcher, PR review, council) call a model of the service.
 
-    1. One caller at a time on this Mac: flock on SLOT (dispatcher, review and council share it).
+    1. One caller at a time on this Mac: flock on SLOT (dispatcher, review and council share it). The dispatcher
+       (client "dispatcher") does not take the slot while a mark of another client is fresh: a PR review waits for
+       one dispatcher call at most, not for a whole tree. The holder writes "<pid> <client> <model>" into SLOT.
     2. Wait until the service is idle: no model in memory, no chat generating (chat has priority).
     3. Stream the call with keep_alive 0; if a chat starts meanwhile, stop our call and go to 2 (max preempt_tries).
-    4. Make sure the model is unloaded before the slot is free.
+    4. Unload the model before the slot is free, unless a chat runs now (then the model is the chat's: keep it).
     Return chat_stream's dict plus "wall_s" and "preempted" (count). Busy if the service never became idle.
     """
     import fcntl
     import time
     os.makedirs(os.path.dirname(SLOT), mode=0o700, exist_ok=True)
-    with open(SLOT, "w") as lock:
+    mark = "" if client == "dispatcher" else f"{SLOT}.wait.{os.getpid()}"
+    with open(SLOT, "a+", encoding="utf-8") as lock:
         deadline = time.time() + max_wait_s
         while True:
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except OSError:
-                if time.time() >= deadline:
-                    raise Busy(f"the slot {SLOT} is held longer than {max_wait_s} s")
-                time.sleep(5)
-        preempted, t0 = 0, time.time()
-        while True:
-            if not wait_idle(max_wait_s):
-                raise Busy(f"the service is busy longer than {max_wait_s} s: {loaded()} {active_chats()}")
-            res = chat_stream(model, messages, options, timeout_s, think=think, extra=extra,
-                              stop_if=lambda: bool(active_chats()))
-            if loaded():
-                unload(model)
-            if res["error"] != "preempted":
-                break
-            preempted += 1
-            if log:
-                log(f"{model}: a chat started, our call stops and waits ({preempted}/{preempt_tries})")
-            if preempted >= preempt_tries:
-                break
-        res["wall_s"], res["preempted"] = round(time.time() - t0), preempted
-        return res
+            if mark:
+                _touch(mark)
+            if mark or not _waiters():
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except OSError:
+                    pass
+            if time.time() >= deadline:
+                raise Busy(f"the slot {SLOT} is held longer than {max_wait_s} s ({slot_holder()})")
+            time.sleep(5)
+        lock.seek(0)
+        lock.truncate()
+        lock.write(f"{os.getpid()} {client} {model}")
+        lock.flush()
+        try:
+            preempted, t0 = 0, time.time()
+            while True:
+                if not wait_idle(max_wait_s):
+                    raise Busy(f"the service is busy longer than {max_wait_s} s: {loaded()} {active_chats()}")
+                res = chat_stream(model, messages, options, timeout_s, think=think, extra=extra,
+                                  stop_if=lambda: bool(active_chats()))
+                if loaded() and not active_chats():
+                    unload(model)
+                if res["error"] != "preempted":
+                    break
+                preempted += 1
+                if log:
+                    log(f"{model}: a chat started, our call stops and waits ({preempted}/{preempt_tries})")
+                if preempted >= preempt_tries:
+                    break
+            res["wall_s"], res["preempted"] = round(time.time() - t0), preempted
+            return res
+        finally:
+            if mark:
+                _touch(mark)                # the next call of this client keeps its priority for WAIT_FRESH_S
+            lock.seek(0)
+            lock.truncate()
 
 
 def chat_stream(model: str, messages: list, options: dict, timeout_s: int, think=True, stop_if=None,
@@ -221,7 +276,7 @@ def chat_stream(model: str, messages: list, options: dict, timeout_s: int, think
                             return
                     except Exception:  # a failed check never stops the call
                         pass
-                    threading.Event().wait(5)
+                    threading.Event().wait(15)        # chat priority within 15 s, as in wait_idle
             threading.Thread(target=watch, daemon=True).start()
         tail = []
         for line in proc.stdout:

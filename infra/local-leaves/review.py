@@ -2,10 +2,13 @@
 
 Spec: docs/specs/local-leaves.md (§Группа моделей). Canon: .claude/memory/chunks/process/adversarial-review.md (x >= 3
 independent participants, one lens each, a verdict line, "no data" is not "no findings"). The author model does not
-review itself. A lens sees the task packet, the diff and the tail of the gate log; it does not write code.
+review itself. A lens sees the contract of the packet (no context files), the diff and the tail of the gate log; it
+does not write code.
 """
 import json
 import re
+
+import packet
 
 SEVERITIES = ("critical", "major", "minor")
 MAX_FINDINGS = 8
@@ -49,15 +52,25 @@ class BadVerdict(ValueError):
     """The answer of a lens has no usable verdict: the lens counts as "no data"."""
 
 
-def prompt(lens: dict, packet_text: str, diff: str, gate_log: str) -> list:
-    """Chat messages for one lens.
+def contract(packet_text: str) -> str:
+    """The parts of a packet that a lens judges: IDS, GOAL, CONSTRAINTS and ACCEPTANCE.
 
-    The RETRY section of the packet is cut off: it holds the findings of earlier attempts, and lenses repeated them
-    word for word even after the author fixed them (pilot L4 02.12: "approximately 126 lines" for a 37-line
-    function). A lens judges only the contract and the diff.
+    CONTEXT (whole files) and RETURN, BUDGET, EGRESS are for the author: with them the lens input did not fit the
+    num_ctx of the lens (PR #573, resources B3). RETRY holds the findings of earlier attempts, and lenses repeated them
+    word for word even after the author fixed them (pilot L4 02.12: "approximately 126 lines" for a 37-line function).
     """
+    end = packet_text.find("\n\nRETURN: " + packet.RETURN_TEXT)
+    head = packet_text[:end] if end >= 0 else packet_text.split("\n\nRETRY: ", 1)[0]
+    ctx, cons = head.find("\n\nCONTEXT:\n"), head.rfind("\n\nCONSTRAINTS:\n")
+    if 0 <= ctx < cons:
+        head = head[:ctx] + head[cons:]
+    return head
+
+
+def prompt(lens: dict, packet_text: str, diff: str, gate_log: str) -> list:
+    """Chat messages for one lens: its focus, the contract of the packet, the diff and the last 40 lines of the log."""
     log = "\n".join(gate_log.splitlines()[-40:])
-    packet_text = packet_text.split("\n\nRETRY: ", 1)[0]
+    packet_text = contract(packet_text)
     user = (f"LENS: {lens['focus']}\n\nTASK PACKET (the contract of the author):\n{packet_text}\n\n"
             f"DIFF OF THE AUTHOR:\n```diff\n{diff}```\n\nGATE: the gate command passed. Last lines of its log:\n"
             f"```text\n{log}\n```\n\nRETURN: {RETURN}")

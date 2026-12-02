@@ -6,6 +6,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import packet  # noqa: E402
 import review  # noqa: E402
 
 APPROVE = 'Looks fine.\n```json\n{"verdict": "approve", "findings": []}\n```\n'
@@ -33,6 +34,16 @@ class ReviewTest(unittest.TestCase):
         user = review.prompt(review.LENSES[0], packet, "+a\n", "")[1]["content"]
         self.assertIn("EGRESS: y", user)
         self.assertNotIn("old finding", user)
+
+    def test_contract_keeps_the_task_and_drops_context_and_author_sections(self):
+        leaf = {"id": "L1", "card": "T-2", "goal": "Add X.", "files": ["pkg/x.py"], "constraints": ["Keep A."],
+                "gate": "true", "acceptance": ["X is 1."], "max_answer_tokens": 100, "timeout_min": 1,
+                "context": [{"title": "a.py", "lang": "python", "text": "SECRET_OF_CONTEXT = 1\n\nCONSTRAINTS:\nno"}]}
+        text = packet.build(leaf, "abc", 2, {"reason": "gate", "diff": "+old", "log": "old log"})
+        got = review.contract(text)
+        self.assertEqual(got, "IDS: card=T-2 leaf=L1 base_sha=abc attempt=2\n\nGOAL: Add X.\n\nCONSTRAINTS:\n1. Change "
+                              "only these files: `pkg/x.py`. Do not change other files.\n2. Keep A.\n\nACCEPTANCE: The "
+                              "command `true` runs from the repository root and exits with code 0.\n1. X is 1.")
 
     def test_parse_approve_and_changes(self):
         self.assertEqual(review.parse(APPROVE), {"verdict": "approve", "findings": []})
