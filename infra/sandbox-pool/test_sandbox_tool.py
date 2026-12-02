@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""Tests of sandbox_tool.py (OPS-108). Unit tests use a fake docker; SANDBOX_POOL_DOCKER_TEST=1 adds real-docker tests
+on a small image (python:3.12-slim + ipykernel). Run: python3 -I infra/sandbox-pool/test_sandbox_tool.py"""
+import asyncio
+import json
+import os
+import subprocess
+import sys
+import time
+import types
+import unittest
+import uuid
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+try:
+    import pydantic  # noqa: F401  (Open WebUI has it; CI may not)
+except ImportError:
+    shim = types.ModuleType("pydantic")
+
+    class BaseModel:
+        def __init__(self):
+            for k, v in type(self).__dict__.items():
+                if isinstance(v, tuple) and len(v) == 2 and v[0] == "field":
+                    setattr(self, k, v[1]())
+
+    def Field(default=None, default_factory=None, description=""):
+        return ("field", default_factory or (lambda: default))
+
+    setattr(shim, "BaseModel", BaseModel)
+    setattr(shim, "Field", Field)
+    sys.modules["pydantic"] = shim
+import sandbox_tool as st  # noqa: E402
+
+
+class FakeDocker:
+    """ps/run/rm/exec of a docker CLI, in memory. `others` are containers of other users."""
+
+    def __init__(self, others=0, up=True):
+        self.containers = {f"{st.PREFIX}other{i:06d}": int(time.time()) for i in range(others)}
+        self.calls, self.up, self.exec_out = [], up, json.dumps({"stdout": "42\n", "error": "", "cut": False,
+                                                                  "interrupted": False})
+
+    async def __call__(self, *args, stdin_text=None, timeout_s=30):
+        self.calls.append((args, stdin_text))
+        if not self.up:
+            return 1, "", "error during connect"
+        cmd = args[0]
+        if cmd == "ps":
+            return 0, "".join(f"{n} {s}\n" for n, s in self.containers.items()), ""
+        if cmd == "run":
+            name = args[args.index("--name") + 1]
+            if name in self.containers:
+                return 125, "", "Conflict. The container name is already in use"
+            self.containers[name] = int(time.time())
+            return 0, "abc\n", ""
+        if cmd == "rm":
+            self.containers.pop(args[-1], None)
+            return 0, "", ""
+        if cmd == "exec":
+            return (0, self.exec_out + "\n", "") if args[2] in self.containers else (1, "", "No such container")
+        return 1, "", "unknown"
+
+    def runs(self):
+        return [a for a, _ in self.calls if a[0] == "run"]
+
+
+def tool(fake, **valves):
+    t = st.Tools()
+    t._docker = fake
+    for k, v in valves.items():
+        setattr(t.valves, k, v)
+    return t
+
+
+def call(t, code="print(42)", user="u-1", events=None):
+    async def emit(ev):
+        if events is not None:
+            events.append(ev["data"]["description"])
+    return asyncio.run(t.run_python(code, __user__={"id": user}, __event_emitter__=emit))
+
+
+class ToolTest(unittest.TestCase):
+    def test_name_is_stable_per_user_and_hides_the_id(self):
+        a, b = st.container_name("user-a"), st.container_name("user-b")
+        self.assertEqual(a, st.container_name("user-a"))
+        self.assertNotEqual(a, b)
+        self.assertTrue(a.startswith(st.PREFIX) and "user" not in a and len(a) == len(st.PREFIX) + 12)
+
+    def test_first_call_starts_an_isolated_container_and_sends_the_code_on_stdin(self):
+        fake = FakeDocker()
+        out = call(tool(fake), code="secret_code = 1")
+        self.assertEqual(out, "42\n")
+        run = fake.runs()[0]
+        for flag, value in (("--network", "none"), ("--memory", "3g"), ("--memory-swap", "3g"),
+                            ("--pids-limit", "256"), ("--security-opt", "no-new-privileges"), ("--cap-drop", "ALL"),
+                            ("--entrypoint", "python3")):
+            self.assertEqual(run[run.index(flag) + 1], value, flag)
+        self.assertIn("--rm", run)
+        self.assertEqual(run[-2:], (str(36 * 60), str(60 * 60)))
+        execs = [(a, s) for a, s in fake.calls if a[0] == "exec"]
+        self.assertEqual(execs[0][1], "secret_code = 1")
+        self.assertTrue(all("secret_code" not in " ".join(a) for a, _ in fake.calls))
+
+    def test_an_own_container_is_reused(self):
+        fake = FakeDocker()
+        t = tool(fake)
+        call(t)
+        call(t)
+        self.assertEqual(len(fake.runs()), 1)
+
+    def test_a_full_pool_queues_the_user_and_tells_the_model_and_the_chat(self):
+        fake, events = FakeDocker(others=4), []
+        t = tool(fake, queue_wait=4)
+        start = time.monotonic()
+        out = call(t, events=events)
+        self.assertGreaterEqual(time.monotonic() - start, 4)
+        self.assertEqual(fake.runs(), [])
+        self.assertIn("песочница занята", out)
+        self.assertIn("в очереди", out)
+        self.assertTrue(any(e.startswith("Запрос в очереди, место 1") for e in events), events)
+
+    def test_a_slot_freed_during_the_wait_is_taken(self):
+        fake = FakeDocker(others=4)
+        t = tool(fake, queue_wait=20)
+
+        async def scenario():
+            task = asyncio.create_task(t.run_python("print(1)", __user__={"id": "u-9"}))
+            await asyncio.sleep(1)
+            fake.containers.popitem()
+            return await task
+        self.assertEqual(asyncio.run(scenario()), "42\n")
+        self.assertEqual(len(fake.runs()), 1)
+
+    def test_a_container_past_its_life_is_reaped_and_its_slot_reused(self):
+        fake = FakeDocker(others=4)
+        old = next(iter(fake.containers))
+        fake.containers[old] = int(time.time()) - 60 * 60 - 301
+        out = call(tool(fake, queue_wait=2))
+        self.assertEqual(out, "42\n")
+        self.assertIn((("rm", "-f", old), None), fake.calls)
+
+    def test_two_users_cannot_both_take_the_last_slot(self):
+        fake = FakeDocker(others=3)
+        t = tool(fake, queue_wait=2)
+
+        async def both():
+            return await asyncio.gather(t.run_python("1", __user__={"id": "a"}),
+                                        t.run_python("1", __user__={"id": "b"}))
+        outs = asyncio.run(both())
+        self.assertEqual(len(fake.runs()), 1)
+        self.assertEqual(sorted("занята" in o for o in outs), [False, True])
+
+    def test_docker_down_and_no_user_give_a_clear_answer(self):
+        self.assertIn("не отвечает", call(tool(FakeDocker(up=False))))
+        self.assertIn("нет пользователя", asyncio.run(st.Tools().run_python("1", __user__={})))
+
+    def test_format_result_marks_cut_error_interrupt_and_a_failed_exec(self):
+        res = json.dumps({"stdout": "x", "error": "NameError: y", "cut": True, "interrupted": True})
+        text = st.format_result(0, res, "", 120)
+        for part in ("x", "[вывод обрезан]", "Ошибка: NameError: y", "[прервано: дольше 120 с]"):
+            self.assertIn(part, text)
+        self.assertIn("No such container", st.format_result(1, "", "No such container", 120))
+
+
+IMAGE = "taibe-sbx-test:py3.12"
+
+
+@unittest.skipUnless(os.environ.get("SANDBOX_POOL_DOCKER_TEST") == "1", "SANDBOX_POOL_DOCKER_TEST=1 runs docker")
+class DockerTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        dockerfile = ("FROM python:3.12-slim\nRUN pip install --no-cache-dir ipykernel jupyter_client"
+                      " && python -m ipykernel install\nRUN useradd -m -u 1000 jovyan\nUSER jovyan\n")
+        subprocess.run(["docker", "build", "-q", "-t", IMAGE, "-"], input=dockerfile, text=True, check=True,
+                       capture_output=True)
+
+    def setUp(self):
+        self.users = [f"test-{uuid.uuid4().hex}" for _ in range(2)]
+
+    def tearDown(self):
+        for u in self.users:
+            subprocess.run(["docker", "rm", "-f", st.container_name(u)], capture_output=True)
+
+    def tool(self, **valves):
+        base = {"docker": "docker", "image": IMAGE, "memory": "512m", "cpus": "1"}
+        t = st.Tools()
+        for k, v in {**base, **valves}.items():
+            setattr(t.valves, k, v)
+        return t
+
+    def run_code(self, t, code, user):
+        return asyncio.run(t.run_python(code, __user__={"id": user}))
+
+    def test_state_lives_per_user_and_the_sandbox_has_no_network(self):
+        t, (a, b) = self.tool(), self.users
+        self.assertEqual(self.run_code(t, "x = 7\nn = open('f.txt', 'w').write('mine')", a), "(вывода нет)")
+        self.assertEqual(self.run_code(t, "print(x, open('f.txt').read())", a).strip(), "7 mine")
+        other = self.run_code(t, "import os\nprint(os.path.exists('f.txt'), 'x' in globals())", b)
+        self.assertEqual(other.strip(), "False False")
+        net = self.run_code(t, "import socket\ntry:\n    socket.create_connection(('1.1.1.1', 443), 3)\n"
+                               "    print('open')\nexcept OSError as e:\n    print('closed', type(e).__name__)", a)
+        self.assertTrue(net.startswith("closed"), net)
+
+    def test_a_long_run_is_interrupted_and_the_kernel_survives(self):
+        t, a = self.tool(run_timeout=3), self.users[0]
+        out = self.run_code(t, "y = 1\nwhile True:\n    pass", a)
+        self.assertIn("прервано", out)
+        self.assertEqual(self.run_code(t, "print(y)", a).strip(), "1")
+
+    def test_an_idle_container_removes_itself(self):
+        t, a = self.tool(idle_minutes=0.1), self.users[0]
+        self.assertEqual(self.run_code(t, "print(1)", a).strip(), "1")
+        name, ps = st.container_name(a), "?"
+        for _ in range(30):
+            time.sleep(1)
+            ps = subprocess.run(["docker", "ps", "-a", "-q", "--filter", f"name={name}"], capture_output=True,
+                                text=True).stdout.strip()
+            if not ps:
+                break
+        self.assertEqual(ps, "", "the container is still there after 30 s idle")
+
+
+if __name__ == "__main__":
+    unittest.main()
