@@ -138,6 +138,30 @@ def check(repo: str, base: str, diff_text: str, allowed: list, gate_cmd: str, wo
     return {"step": "gate_ok" if rc == 0 else "gate_fail", "apply": mode, "files": files, "gate_rc": rc, "log": log}
 
 
+def probe(dest: str, code: str, module_dir: str, name: str, timeout_s: int = 120):
+    """Run a lens probe in the container over the export. Return (confirmed, output tail).
+
+    The probe file goes to `<dest>/.probes/<name>.py` (host side, before the read-only mount). Confirmed means the
+    last line of stdout is exactly DEFECT; a crash of the probe itself is not a confirmation.
+    """
+    pdir = os.path.join(dest, ".probes")
+    os.makedirs(pdir, exist_ok=True)
+    header = f"import sys\nsys.path.insert(0, {('/w/' + module_dir).rstrip('/')!r})\n"
+    with open(os.path.join(pdir, f"{name}.py"), "w", encoding="utf-8") as fh:
+        fh.write(header + code + "\n")
+    args = ["docker", "run", "--rm", "--network", "none", "--memory", "512m", "--cpus", "1", "--pids-limit", "64",
+            "--read-only", "--tmpfs", "/tmp", "--user", "65534:65534", "--security-opt", "no-new-privileges",
+            "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "HOME=/tmp", "-v", f"{os.path.abspath(dest)}:/w:ro", "-w", "/w",
+            IMAGE, "python3", "-I", f".probes/{name}.py"]
+    try:
+        r = _run(args, timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        return False, "[probe timeout]"
+    lines = [ln.strip() for ln in r.stdout.splitlines() if ln.strip()]
+    tail = "\n".join((r.stdout + r.stderr).splitlines()[-5:])
+    return bool(lines) and lines[-1] == "DEFECT", tail
+
+
 def take(export_dir: str, files: list, worktree: str) -> list:
     """Copy the leaf files from the export into the tree worktree. Return the copied paths.
 

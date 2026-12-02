@@ -53,8 +53,8 @@ class Busy(Exception):
     """The GPU of the service is used by another client: try the leaf later, no attempt is spent."""
 
 
-def git(*args, repo=REPO, env=None) -> str:
-    r = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, env=env)
+def git(*args, repo=None, env=None) -> str:
+    r = subprocess.run(["git", "-C", repo or REPO, *args], capture_output=True, text=True, env=env)
     if r.returncode != 0:
         raise RuntimeError(f"git {' '.join(args[:3])}: {r.stderr.strip()[:300]}")
     return r.stdout
@@ -154,6 +154,20 @@ def call(run: Run, model: str, messages: list, options: dict, timeout_s: int, ti
     return res
 
 
+def confirm(verdicts: dict, export: str, module_dir: str) -> None:
+    """Run the probe of each critical or major finding in the sandbox; set "confirmed" and "probe_out" in place."""
+    n = 0
+    for lens_id, v in verdicts.items():
+        for f in (v or {}).get("findings", []):
+            if f["severity"] == "minor":
+                continue
+            if not f.get("probe"):
+                f["confirmed"] = False
+                continue
+            n += 1
+            f["confirmed"], f["probe_out"] = sandbox.probe(export, f["probe"], module_dir, f"{lens_id}-{n}")
+
+
 def lenses(run: Run, lid: str, text: str, diff: str, gate_log: str, out_dir: str) -> dict:
     """Run the 3 lens models one by one; one more try for a lens without a usable verdict."""
     verdicts = {}
@@ -173,6 +187,7 @@ def lenses(run: Run, lid: str, text: str, diff: str, gate_log: str, out_dir: str
                 verdicts[lens["id"]] = None
             if verdicts[lens["id"]]:
                 break
+    confirm(verdicts, os.path.join(out_dir, "export"), os.path.dirname(run.by_id[lid]["files"][0]))
     decision = review.decide(verdicts)
     with open(os.path.join(out_dir, "review.json"), "w", encoding="utf-8") as fh:
         json.dump({"verdicts": verdicts, "decision": decision}, fh, ensure_ascii=False, indent=1)

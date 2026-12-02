@@ -50,16 +50,27 @@ class ReviewTest(unittest.TestCase):
         text = MAJOR.replace('"changes"', '"approve"')
         self.assertEqual(review.parse(text)["verdict"], "changes")
 
-    def test_decide(self):
+    def test_decide_blocks_only_confirmed(self):
         ok = review.parse(APPROVE)
         self.assertEqual(review.decide({"a": ok, "b": ok, "c": ok})["step"], "pass")
-        d = review.decide({"a": ok, "b": review.parse(MAJOR), "c": ok})
+        unconfirmed = review.parse(MAJOR)
+        d = review.decide({"a": ok, "b": unconfirmed, "c": ok})
+        self.assertEqual((d["step"], len(d["notes"])), ("pass", 2))
+        confirmed = review.parse(MAJOR)
+        confirmed["findings"][0]["confirmed"] = True
+        d = review.decide({"a": ok, "b": confirmed, "c": ok})
         self.assertEqual((d["step"], d["blocking"][0]["lens"], d["notes"][0]["severity"]), ("changes", "b", "minor"))
         d = review.decide({"a": ok, "b": None, "c": ok})
         self.assertEqual((d["step"], d["missing"]), ("no_quorum", ["b"]))
 
+    def test_parse_keeps_the_probe(self):
+        text = MAJOR.replace('"what": "Empty input crashes."', '"what": "Empty input crashes.", "probe": "print(1)"')
+        self.assertEqual(review.parse(text)["findings"][0]["probe"], "print(1)")
+
     def test_findings_text(self):
-        d = review.decide({"b": review.parse(MAJOR)}, quorum=1)
+        v = review.parse(MAJOR)
+        v["findings"][0]["confirmed"] = True
+        d = review.decide({"b": v}, quorum=1)
         self.assertEqual(review.findings_text(d["blocking"]), "[b major] a.py:3: Empty input crashes.")
 
 

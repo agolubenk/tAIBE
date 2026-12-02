@@ -108,6 +108,15 @@ class SandboxTest(unittest.TestCase):
         with self.assertRaises(sandbox.SandboxError):
             sandbox.take(self.dest, ["../outside.py"], wt)
 
+    @unittest.skipUnless(os.environ.get("LOCAL_LEAVES_DOCKER_TEST") == "1", "docker probe test is opt-in")
+    def test_probe_confirms_only_a_defect_line(self):
+        sandbox.export(self.repo, self.base, self.dest)
+        self.assertEqual(sandbox.probe(self.dest, "import a\nprint('DEFECT' if a.B == 2 else 'OK')", "pkg", "p1")[0],
+                         True)
+        self.assertEqual(sandbox.probe(self.dest, "import a\nprint('DEFECT' if a.B == 3 else 'OK')", "pkg", "p2")[0],
+                         False)
+        self.assertEqual(sandbox.probe(self.dest, "import nothing_here\nprint('DEFECT')", "pkg", "p3")[0], False)
+
     @unittest.skipUnless(os.environ.get("LOCAL_LEAVES_DOCKER_TEST") == "1", "docker gate test is opt-in")
     def test_gate_runs_without_network_and_read_only(self):
         sandbox.export(self.repo, self.base, self.dest)

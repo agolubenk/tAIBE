@@ -34,9 +34,14 @@ SYSTEM = ("You are a code reviewer with one lens. You get a task packet and a di
           "Do not call tools.")
 RETURN = ('Give exactly one fenced code block with the language tag `json` and no text outside it. The block has one '
           'object: {"verdict": "approve" or "changes", "findings": [{"severity": "critical" or "major" or "minor", '
-          '"where": "<file>:<line>", "what": "<the defect and the fix, max 2 sentences>"}]}. "changes" needs at least '
-          'one critical or major finding. Max 8 findings. An empty findings list with "approve" is correct when you '
-          'find no defect.')
+          '"where": "<file>:<line>", "what": "<the defect and the fix, max 2 sentences>", "probe": "<Python code>"}]}. '
+          'A critical or major finding needs a "probe": short Python code that imports the changed module by its name '
+          '(its folder is on sys.path, files are read relative to the repository root) and prints exactly DEFECT as '
+          'its last line if the defect is in the code, else OK. Catch exceptions in the probe and print DEFECT or OK. '
+          'A blocking finding without a probe, or with a probe that does not print DEFECT, becomes a note. "changes" '
+          'needs at least one critical or major finding. Max 8 findings. An empty findings list with "approve" is '
+          'correct when you find no defect.')
+PROBE_MAX = 2000
 JSON_BLOCK = re.compile(r"```json[ \t]*\n(.*?)\n[ \t]*```", re.S)
 
 
@@ -72,8 +77,10 @@ def parse(text: str) -> dict:
     findings = []
     for f in data.get("findings") or []:
         if isinstance(f, dict) and f.get("severity") in SEVERITIES and str(f.get("what", "")).strip():
-            findings.append({"severity": f["severity"], "where": str(f.get("where", ""))[:120],
-                             "what": str(f["what"])[:400]})
+            item = {"severity": f["severity"], "where": str(f.get("where", ""))[:120], "what": str(f["what"])[:400]}
+            if isinstance(f.get("probe"), str) and f["probe"].strip():
+                item["probe"] = f["probe"][:PROBE_MAX]
+            findings.append(item)
     findings = findings[:MAX_FINDINGS]
     blocking = [f for f in findings if f["severity"] in ("critical", "major")]
     if data["verdict"] == "changes" and not blocking:
@@ -84,13 +91,17 @@ def parse(text: str) -> dict:
 def decide(verdicts: dict, quorum: int = 3) -> dict:
     """Join the lens results. `verdicts` maps a lens id to a parse() result or None (no data).
 
-    Return {"step": "pass" | "changes" | "no_quorum", "blocking": [...], "notes": [...]}: "changes" if any lens has a
-    critical or major finding; "no_quorum" if fewer than `quorum` lenses gave data; else "pass" (minor findings go to
-    Claude as notes).
+    A critical or major finding blocks only if its probe confirmed the defect (`"confirmed": True`, set by the
+    dispatcher after a run in the sandbox); others go to Claude as notes. Pilot 02.12: 2 of 23 lens findings were
+    real, and both had a reproducible check.
+
+    Return {"step": "pass" | "changes" | "no_quorum", "blocking": [...], "notes": [...]}: "changes" if any finding
+    is confirmed; "no_quorum" if fewer than `quorum` lenses gave data; else "pass".
     """
     got = {k: v for k, v in verdicts.items() if v}
-    blocking = [dict(f, lens=k) for k, v in got.items() for f in v["findings"] if f["severity"] != "minor"]
-    notes = [dict(f, lens=k) for k, v in got.items() for f in v["findings"] if f["severity"] == "minor"]
+    found = [dict(f, lens=k) for k, v in got.items() for f in v["findings"]]
+    blocking = [f for f in found if f["severity"] != "minor" and f.get("confirmed") is True]
+    notes = [f for f in found if f not in blocking]
     if blocking:
         return {"step": "changes", "blocking": blocking, "notes": notes}
     if len(got) < quorum:
