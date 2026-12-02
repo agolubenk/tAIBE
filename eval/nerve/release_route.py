@@ -108,7 +108,7 @@ def route(ctx, n, p):
     if old.get("head") == head and old.get("key") == mm["key"]:
         return
     if mm["mode"] == "owner_item":
-        via, why = "m", "режим owner_item" + (f" ({mm['note']})" if mm["note"] else "")
+        via, why = "m", "режим owner_item"   # причина блока — в шапке документа (release.mode_text)
     else:
         via, why = check_files(ctx.cfg["github"]["repo"], n, head, mm["owner_paths"])
     p["route"] = {"head": head, "key": mm["key"], "via": via, "why": why}
