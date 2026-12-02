@@ -13,6 +13,18 @@ LEAF_KEYS = ("id", "card", "goal", "context", "files", "constraints", "gate", "a
              "timeout_min")
 
 
+def _fence(text: str) -> str:
+    """Return the number of backticks needed to fence `text` without ambiguity."""
+    needed = 3
+    for line in text.splitlines():
+        stripped = line.lstrip(" ")
+        if stripped.startswith("`"):
+            run = len(stripped) - len(stripped.lstrip("`"))
+            if run >= needed:
+                needed = run + 1
+    return "`" * needed
+
+
 def fence(text: str, lang: str = "") -> str:
     """Return a fenced block that keeps `text` unchanged: fence + lang + "\\n" + body + fence.
 
@@ -20,12 +32,21 @@ def fence(text: str, lang: str = "") -> str:
     the longest run of backticks at the start of a line of `text` (after 0 to 3 spaces). Example: a text with the
     line "````" gets a fence of 5 backticks.
     """
-    raise NotImplementedError
+    body = text if text.endswith("\n") else text + "\n"
+    return f"{_fence(text)}{lang}\n{body}{_fence(text)}"
 
 
 def log_tail(text: str, n: int = 200) -> str:
     """Return the last `n` lines of `text` joined with "\\n" (all lines if there are fewer). n < 1 -> ValueError."""
-    raise NotImplementedError
+    if n < 1:
+        raise ValueError("n must be >= 1")
+    lines = text.split("\n")
+    return "\n".join(lines[-n:])
+
+
+def _require(leaf: dict, key: str) -> None:
+    if key not in leaf:
+        raise ValueError(f"missing key: {key}")
 
 
 def build(leaf: dict, base_sha: str, attempt: int, retry: dict | None = None) -> str:
@@ -53,4 +74,45 @@ def build(leaf: dict, base_sha: str, attempt: int, retry: dict | None = None) ->
     A fence already ends with "```", so an item ends without "\\n". An empty `constraints` or `acceptance` list gives
     no numbered items after line 1 of that section (ACCEPTANCE then is one line).
     """
-    raise NotImplementedError
+    for key in LEAF_KEYS:
+        _require(leaf, key)
+    if attempt < 1:
+        raise ValueError("attempt must be >= 1")
+    if retry is not None and attempt == 1:
+        raise ValueError("retry is not allowed at attempt 1")
+
+    sections = [
+        f"IDS: card={leaf['card']} leaf={leaf['id']} base_sha={base_sha} attempt={attempt}",
+        f"GOAL: {leaf['goal']}",
+    ]
+
+    context_lines = []
+    for i, item in enumerate(leaf["context"], 1):
+        context_lines.append(f"{i}. {item['title']}:\n{fence(item['text'], item['lang'])}")
+    sections.append("CONTEXT:\n" + "\n".join(context_lines))
+
+    files = leaf["files"]
+    constraint_line = (f"1. Change only these files: {', '.join('`' + f + '`' for f in files)}. "
+                       "Do not change other files.")
+    constraint_items = [constraint_line] + [f"{i}. {c}" for i, c in enumerate(leaf["constraints"], 2)]
+    sections.append("CONSTRAINTS:\n" + "\n".join(constraint_items))
+
+    acceptance_line = (f"The command `{leaf['gate']}` runs from the repository root and exits with code 0.")
+    acceptance_items = [acceptance_line] + [f"{i}. {a}" for i, a in enumerate(leaf["acceptance"], 1)]
+    sections.append("ACCEPTANCE: " + "\n".join(acceptance_items))
+
+    sections.append(f"RETURN: {RETURN_TEXT}")
+    sections.append(f"BUDGET: The answer has max {leaf['max_answer_tokens']} tokens. The call has a time limit of "
+                    f"{leaf['timeout_min']} minutes.")
+    sections.append(f"EGRESS: {EGRESS_TEXT}")
+
+    if retry is not None:
+        retry_lines = [
+            f"Attempt {attempt - 1} failed: {retry['reason']}. Give the full new text of each file again. Fix the "
+            "cause and keep the parts that worked.",
+            f"1. Your change in attempt {attempt - 1}, as a diff against base_sha:\n{fence(retry['diff'], 'diff')}",
+            f"2. The last lines of the log:\n{fence(log_tail(retry['log']), 'text')}",
+        ]
+        sections.append("RETRY: " + "\n".join(retry_lines))
+
+    return "\n\n".join(sections) + "\n"
