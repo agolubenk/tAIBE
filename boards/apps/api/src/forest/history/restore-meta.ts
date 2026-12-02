@@ -4,17 +4,16 @@ import { toCardMeta } from "../card/card-meta";
 import { cardMetaPatch } from "../card/card-patch";
 import { setCardMeta } from "../card/set-card-meta";
 import { ForestError } from "../forest-error";
-import { decideRollback, type HistoryChanges } from "./decide-rollback";
+import {
+  decideRollback,
+  type HistoryChanges,
+  META_FIXED,
+} from "./decide-rollback";
 import { currentMetaFields } from "./history-fields";
 import db from "../../database";
 
-const FIXED = {
-  notionPageId: "mirror fields come from Notion; the next import sets them",
-  notionStatus: "mirror fields come from Notion; the next import sets them",
-};
-
 // A card without a row has the defaults, as the history trigger assumes.
-function defaultFields(taskId: string): Record<string, unknown> {
+export function defaultFields(taskId: string): Record<string, unknown> {
   const {
     taskId: _,
     updatedBy,
@@ -39,7 +38,7 @@ export async function restoreMeta(input: {
   const { taskId } = input;
   const current =
     (await currentMetaFields(db, taskId)) ?? defaultFields(taskId);
-  const decision = decideRollback(input.changes, current, FIXED);
+  const decision = decideRollback(input.changes, current, META_FIXED);
   if (!decision.ok) throw new ForestError("history_conflict", decision.reason);
   const patch = cardMetaPatch.safeParse(decision.restore);
   if (!patch.success) {

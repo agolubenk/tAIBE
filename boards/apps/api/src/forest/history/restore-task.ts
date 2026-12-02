@@ -15,6 +15,7 @@ import { ForestError } from "../forest-error";
 import {
   decideRollback,
   type HistoryChanges,
+  TASK_FIXED,
   withAutofill,
 } from "./decide-rollback";
 import {
@@ -22,10 +23,6 @@ import {
   setHistoryActor,
   taskFields,
 } from "./history-fields";
-
-const FIXED = {
-  projectId: "the card moved to another project; move it back first",
-};
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -69,7 +66,7 @@ export async function restoreTask(input: {
     const decision = decideRollback(
       withAutofill(input.changes, input.autofill, current),
       current,
-      FIXED,
+      TASK_FIXED,
     );
     if (!decision.ok)
       throw new ForestError("history_conflict", decision.reason);
