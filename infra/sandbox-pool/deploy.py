@@ -6,8 +6,8 @@
     python3 -I infra/sandbox-pool/deploy.py --dry-run [--attach …]  # print the plan, change nothing
 
 The tool is readable by every user of the service (grant user:* read): a model preset with the tool works for each user,
-and each user still gets an own container. deploy.py refuses while self-registered accounts get a role other than
-`pending` (an admin approves each new user). The admin key comes from Keychain through infra/local-leaves/owui.py.
+and each user still gets an own container. deploy.py refuses while new accounts get a role other than `pending`
+(an admin approves each new user). The admin key comes from Keychain through infra/local-leaves/owui.py.
 """
 import argparse
 import os
@@ -28,11 +28,11 @@ def tool_form(content: str) -> dict:
 
 
 def signup_is_closed() -> str:
-    """The tool is readable by every user. A self-registered account must not get it without an admin: signup off, or
-    new accounts start as `pending`. Returns "" if safe, else the reason."""
+    """The tool is readable by every user. A new account (form signup or OAuth, which ignores ENABLE_SIGNUP) must not
+    get it without an admin: new accounts start as `pending`. Returns "" if safe, else the reason."""
     cfg = owui._ok("GET", "/api/v1/auths/admin/config", None, 30)
-    if cfg.get("ENABLE_SIGNUP") and cfg.get("DEFAULT_USER_ROLE") != "pending":
-        return f"signup is open and new accounts get role {cfg.get('DEFAULT_USER_ROLE')!r}: set it to pending first"
+    if cfg.get("DEFAULT_USER_ROLE") != "pending":
+        return f"new accounts get role {cfg.get('DEFAULT_USER_ROLE')!r}: set DEFAULT_USER_ROLE to pending first"
     return ""
 
 

@@ -39,6 +39,7 @@ class FakeDocker:
     def __init__(self, others=0, up=True):
         self.containers = {f"{st.PREFIX}other{i:06d}": int(time.time()) for i in range(others)}
         self.hidden, self.stopped = set(), set()  # running but not seen by the first ps; stopped, not removed yet
+        self.fail_exec = False
         self.calls, self.up, self.exec_out = [], up, json.dumps({"stdout": "42\n", "error": "", "cut": False,
                                                                   "interrupted": False})
 
@@ -65,7 +66,9 @@ class FakeDocker:
             self.stopped.discard(args[-1])
             return 0, "", ""
         if cmd == "exec":
-            return (0, self.exec_out + "\n", "") if args[2] in self.containers else (1, "", "No such container")
+            if self.fail_exec or args[2] not in self.containers:
+                return 1, "", "No such container"
+            return 0, self.exec_out + "\n", ""
         return 1, "", "unknown"
 
     def runs(self):
@@ -105,6 +108,7 @@ class ToolTest(unittest.TestCase):
             self.assertEqual(run[run.index(flag) + 1], value, flag)
         self.assertIn("--rm", run)
         self.assertIn("--read-only", run)
+        self.assertEqual(run[run.index("--log-driver") + 1], "none")
         tmpfs = [run[i + 1] for i, a in enumerate(run) if a == "--tmpfs"]
         self.assertEqual(tmpfs, ["/tmp:size=256m,mode=1777", "/home/jovyan:size=1g,uid=1000,gid=100,mode=0700"])
         self.assertTrue(run[run.index("--entrypoint") + 2].startswith("quay.io/jupyter/scipy-notebook@sha256:"))
@@ -121,6 +125,17 @@ class ToolTest(unittest.TestCase):
         call(t)
         call(t)
         self.assertEqual(len(fake.runs()), 1)
+
+    def test_a_killed_kernel_or_a_failed_run_frees_the_slot(self):
+        fake = FakeDocker()
+        fake.exec_out = json.dumps({"stdout": "", "error": "", "cut": False, "interrupted": True, "killed": True})
+        out = call(tool(fake))
+        self.assertIn("песочница перезапущена", out)
+        self.assertNotIn(st.container_name("u-1"), fake.containers)
+        fake = FakeDocker()
+        fake.fail_exec = True
+        self.assertIn("Песочница снята", call(tool(fake)))
+        self.assertNotIn(st.container_name("u-1"), fake.containers)
 
     def test_a_name_conflict_uses_a_running_container_and_replaces_a_stopped_one(self):
         name = st.container_name("u-1")
@@ -256,6 +271,18 @@ class DockerTest(unittest.TestCase):
                 break
         self.assertEqual(ps, "", "the container outlived LIFE + grace with a stopped watchdog")
         self.assertGreaterEqual(time.monotonic() - start, 15)
+
+    def test_code_that_catches_the_interrupt_gets_a_new_sandbox(self):
+        t, a = self.tool(run_timeout=3), self.users[0]
+        start = time.monotonic()
+        out = self.run_code(t, "import time\nwhile True:\n    try:\n        time.sleep(1)\n"
+                               "    except KeyboardInterrupt:\n        pass", a)
+        self.assertIn("песочница перезапущена", out)
+        self.assertLess(time.monotonic() - start, 20)
+        ps = subprocess.run(["docker", "ps", "-a", "-q", "--filter", f"name={st.container_name(a)}"],
+                            capture_output=True, text=True).stdout.strip()
+        self.assertEqual(ps, "", "the broken container still holds a slot")
+        self.assertEqual(self.run_code(t, "print('second')", a).strip(), "second")
 
     def test_a_long_run_is_interrupted_and_the_kernel_survives(self):
         t, a = self.tool(run_timeout=3), self.users[0]

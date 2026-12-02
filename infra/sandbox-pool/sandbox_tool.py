@@ -71,42 +71,63 @@ for _ in range(100):
     time.sleep(0.2)
 info = json.load(open("/tmp/sbx/kernel.json"))
 os.utime(touch)
+
+
+def kill_kernel():
+    # the kernel ignores SIGINT (code catches KeyboardInterrupt) or does not answer: the tool removes the container
+    try:
+        os.kill(info["pid"], signal.SIGKILL)
+    except OSError:
+        pass
+
+
 kc = BlockingKernelClient(connection_file=info["conn"])
 kc.load_connection_file()
 kc.start_channels()
-kc.wait_for_ready(timeout=20)
+try:
+    kc.wait_for_ready(timeout=20)
+except Exception:
+    kill_kernel()
+    print(json.dumps({"stdout": "", "error": "", "cut": False, "interrupted": True, "killed": True}))
+    sys.exit(0)
 msg_id = kc.execute(code, store_history=True)
-out, error, cut = [], "", False
+out, size, error, cut = [], 0, "", False
 deadline = time.time() + timeout_s
-interrupted = False
+interrupted = killed = False
 while True:
     left = deadline - time.time()
-    if left <= 0 and not interrupted:
+    if left <= 0:
+        if interrupted:  # no idle 5 s after SIGINT
+            kill_kernel()
+            killed = True
+            break
         os.kill(info["pid"], signal.SIGINT)
         interrupted, deadline = True, time.time() + 5
         continue
     try:
-        msg = kc.get_iopub_msg(timeout=max(left, 0.1))
+        msg = kc.get_iopub_msg(timeout=left)
     except Exception:
-        if interrupted:
-            break
         continue
     if msg.get("parent_header", {}).get("msg_id") != msg_id:
         continue
     kind, content = msg["msg_type"], msg["content"]
+    piece = ""
     if kind == "stream":
-        out.append(content.get("text", ""))
+        piece = content.get("text", "")
     elif kind in ("execute_result", "display_data"):
-        out.append(content.get("data", {}).get("text/plain", "") + "\n")
+        piece = content.get("data", {}).get("text/plain", "") + "\n"
     elif kind == "error":
         error = content.get("ename", "") + ": " + content.get("evalue", "")
     elif kind == "status" and content.get("execution_state") == "idle":
         break
+    if piece and size <= limit:  # keep at most limit + one piece in memory
+        out.append(piece)
+        size += len(piece)
 text = "".join(out)
 if len(text) > limit:
     text, cut = text[:limit], True
 os.utime(touch)
-print(json.dumps({"stdout": text, "error": error, "cut": cut, "interrupted": interrupted}))
+print(json.dumps({"stdout": text, "error": error, "cut": cut, "interrupted": interrupted, "killed": killed}))
 '''
 
 
@@ -193,7 +214,7 @@ class Tools:
         uid, _, gid = v.user.partition(":")
         idle_s, life_s = int(v.idle_minutes * 60), int(v.life_minutes * 60)
         return ["run", "-d", "--rm", "--name", name, "--label", f"{LABEL}=1",
-                "--label", f"taibe.sbx.start={int(time.time())}", "--network", "none",
+                "--label", f"taibe.sbx.start={int(time.time())}", "--network", "none", "--log-driver", "none",
                 "--user", v.user, "--workdir", v.home, "--read-only", "--tmpfs", f"/tmp:size={v.tmp_size},mode=1777",
                 "--tmpfs", f"{v.home}:size={v.home_size},uid={uid},gid={gid or uid},mode=0700",
                 "--memory", v.memory, "--memory-swap", v.memory, "--cpus", v.cpus, "--pids-limit", "256",
@@ -270,6 +291,9 @@ class Tools:
         v = self.valves
         rc, out, err = await self._docker("exec", "-i", name, "python3", "-c", RUNNER, str(v.run_timeout),
                                           str(v.output_limit), stdin_text=code, timeout_s=v.run_timeout + 40)
+        if rc != 0 or '"killed": true' in (out.strip().splitlines() or [""])[-1]:
+            # the kernel is dead or busy for good: free the slot now, the next call starts a clean sandbox
+            await self._docker("rm", "-f", name)
         await status("Песочница: готово", True)
         return format_result(rc, out, err, v.run_timeout)
 
@@ -278,7 +302,7 @@ def format_result(rc, out, err, run_timeout):
     """Text for the model from one `docker exec` of RUNNER."""
     if rc != 0:
         return ("Песочница: запуск не прошёл (код " + str(rc) + "): " + err.strip()[-600:] +
-                ". Если контейнер снят по сроку, следующий вызов поднимет новый — переменные придётся создать заново.")
+                ". Песочница снята, следующий вызов поднимет новую — переменные и файлы придётся создать заново.")
     try:
         res = json.loads(out.strip().splitlines()[-1])
     except (ValueError, IndexError):
@@ -288,6 +312,9 @@ def format_result(rc, out, err, run_timeout):
         parts.append("[вывод обрезан]")
     if res.get("error"):
         parts.append("Ошибка: " + res["error"])
-    if res.get("interrupted"):
+    if res.get("killed"):
+        parts.append(f"[прервано: дольше {run_timeout} с, код не остановился по прерыванию — песочница перезапущена, "
+                     "переменные и файлы потеряны; следующий вызов начнёт с чистой песочницы]")
+    elif res.get("interrupted"):
         parts.append(f"[прервано: дольше {run_timeout} с]")
     return "\n".join(parts)
