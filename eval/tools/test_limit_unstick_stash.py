@@ -6,6 +6,8 @@ The tmux fake, the fixtures and the base class are in test_limit_unstick.py.
 
 Run: python3 -I eval/tools/test_limit_unstick_stash.py
 """
+import json
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -26,7 +28,16 @@ STASHED, STASHED_TYPED, DRAFT_STASHED = marked(EMPTY), marked(TYPED), marked(DRA
 NEW = "2.1.334"
 
 
-class MenuStashTest(Base):
+class StashBase(Base):
+    """Base with its own keybindings.json path (absent until a test writes it): the user's file never counts."""
+
+    def setUp(self):
+        super().setUp()
+        self.bindings = Path(self.tmp.name) / "keybindings.json"
+        os.environ["CLAUDE_KEYBINDINGS"] = str(self.bindings)  # restored by the env patch of Base
+
+
+class MenuStashTest(StashBase):
     """The menu path: Esc first, then the input line decides."""
 
     def test_other_text_goes_to_the_stash_and_comes_back(self):
@@ -60,6 +71,29 @@ class MenuStashTest(Base):
                 self.assertEqual([(d["action"], d["woke"]) for d in done], [("esc; input not empty, " + tail, woke)])
                 self.assertEqual(self.keys(), [["Escape"]] + sent)
 
+    def test_a_rebound_ctrl_s_gets_no_keys(self):  # backend N1 on #575: Ctrl+S may do another action there
+        rebound = {"bindings": [{"context": "Chat", "bindings": {"ctrl+s": "chat:submit"}}]}
+        for content, tail, sent in ((json.dumps(rebound), "no keys: ctrl+s rebound", []),
+                                    ('{"x": "Control + S"}', "no keys: ctrl+s rebound", []),
+                                    ('{"x": "ctrl-s"}', "no keys: ctrl+s rebound", []),
+                                    (None, "no keys: keybindings unreadable", []),
+                                    ('{"Chat": {"ctrl+shift+s": "x", "alt+s": "y", "ctrl+sk": "z"}}',
+                                     "stash, text, enter; draft restored", [[U.STASH_KEY], ["-l", U.TEXT], ["Enter"]])):
+            with self.subTest(tail, content=content):
+                self.log.unlink(missing_ok=True)
+                if self.bindings.is_dir():
+                    self.bindings.rmdir()
+                self.bindings.unlink(missing_ok=True)
+                if content is None:
+                    self.bindings.mkdir()  # a directory: read fails with an OSError other than FileNotFoundError
+                else:
+                    self.bindings.write_text(content, encoding="utf-8")
+                self.session(self.PID, "waiting", "dialog open", version=NEW)
+                self.spec({self.PANE: [MENU, DRAFT, STASHED, STASHED_TYPED, DRAFT]})
+                done = self.run_unstick()
+                self.assertEqual(done[0]["action"], "esc; input not empty, " + tail)
+                self.assertEqual(self.keys(), [["Escape"]] + sent)
+
     def test_a_pane_in_mode_gets_no_ctrl_s(self):  # press checks the mode before Ctrl+S too
         self.session(self.PID, "waiting", "dialog open", version=NEW)
         self.spec({self.PANE: [MENU, DRAFT]}, in_mode={self.PANE: ["0", "1"]})
@@ -79,7 +113,7 @@ class MenuStashTest(Base):
                 self.assertEqual(self.keys(), sent)
 
 
-class IdleStashTest(Base):
+class IdleStashTest(StashBase):
     """The idle path (SE-187 D): no Esc, the input line decides."""
 
     def setUp(self):

@@ -42,9 +42,10 @@ SE-219 (coord tAIBE стоял 02.12 16:31–00:37: после Esc в строк
   поиск по истории, плагины, агенты, без отправки и одобрения); при непустом вводе `stash()` кладёт текст, режим и
   вставки в тайник и очищает ввод; тайник один — второй Ctrl+S его перезаписал бы; отправка не-команды при тайнике —
   `popStash`; признак тайника под строкой ввода — «draft stashed».
-- Условия: версия сессии из её файла не ниже STASH_FROM; под строкой ввода нет «draft stashed» (тайник занят — клавиш
-  нет); после Ctrl+S строка пуста и признак есть, иначе дальше клавиш нет; Enter — только на TEXT (условие 1). Каждая
-  клавиша — через `press` (режим панели перед каждой). С экрана по-прежнему ничего не вводится (S3).
+- Условия: версия сессии из её файла не ниже STASH_FROM; ctrl+s не назначен заново в `~/.claude/keybindings.json`
+  (линза backend N1 на #575: иначе Ctrl+S сделал бы другое действие); под строкой ввода нет «draft stashed» (тайник
+  занят — клавиш нет); после Ctrl+S строка пуста и признак есть, иначе дальше клавиш нет; Enter — только на TEXT
+  (условие 1). Каждая клавиша — через `press` (режим панели перед каждой). С экрана по-прежнему ничего не вводится (S3).
 - Импорт: под `python3 -I` папки скрипта в sys.path нет — она добавляется до `import lineage` (как в tmux_host).
 """
 import hashlib
@@ -75,6 +76,7 @@ OWN_RE = re.compile(rf"(?:\s*(?:{re.escape(TEXT)}|{re.escape(PREFILL)}))+\s*")  
 STASH_KEY = "C-s"    # SE-219: `chat:stash` Claude Code
 STASH_FROM = (2, 1, 334)  # версия, где тайник проверен по исходнику
 STASHED = "draft stashed"  # признак тайника под строкой ввода
+CTRL_S_RE = re.compile(r"(?<![a-z0-9])(?:ctrl|control)\s*[+-]\s*s(?![a-z0-9])", re.I)  # ctrl+s в keybindings.json
 SETTLE = 1.5         # с: экран после клавиши
 NO_MATCH = "no keys: status menu, screen differs"
 NO_SCREEN = "no keys: status menu, no screen"
@@ -239,6 +241,20 @@ def type_text(pane, sleep):
     return ", text" + tail, woke
 
 
+def ctrl_s_rebound():
+    """SE-219 (backend N1 на #575): '' — в keybindings.json Claude Code нет ctrl+s (файла нет — тоже), иначе причина.
+    Файл — CLAUDE_KEYBINDINGS (тесты) или ~/.claude/keybindings.json; любое упоминание ctrl+s — отказ."""
+    path = os.environ.get("CLAUDE_KEYBINDINGS") or os.path.join(os.path.expanduser("~"), ".claude", "keybindings.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except FileNotFoundError:
+        return ""
+    except (OSError, UnicodeError):
+        return "keybindings unreadable"
+    return "ctrl+s rebound" if CTRL_S_RE.search(text) else ""
+
+
 def stash_wake(pane, sess, shown, text, sleep):
     """SE-219: чужой текст в строке ввода (shown — снимок, где он виден). Ctrl+S — черновик в тайник, TEXT и Enter по
     условию 1; после отправки Claude Code возвращает черновик в строку ввода. (хвост исхода, был ли Enter); хвост
@@ -246,6 +262,9 @@ def stash_wake(pane, sess, shown, text, sleep):
     tail = "; input not empty"
     if version(sess) < STASH_FROM:
         return tail + f", no keys: no stash in claude {sess.get('version') or '?'}", False
+    why = ctrl_s_rebound()
+    if why:
+        return tail + ", no keys: " + why, False
     if stashed(shown):  # второй Ctrl+S перезаписал бы прежний тайник
         return tail + ", no keys: stash taken", False
     got = press(pane, STASH_KEY)
