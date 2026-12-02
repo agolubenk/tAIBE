@@ -3,7 +3,12 @@
 Owner 02.12: our processes run on our models first; every lens is a different model (adversarial), the models run one
 at a time with the previous one unloaded, and a chat of the site has priority over our calls. The transport, the
 shared slot and the chat priority are `infra/local-leaves/owui.serial_call` (curl: Python of this Mac has no CA store
-for the service; the key is read from Keychain on each call, never in argv or logs).
+for the service; the key is read from Keychain once per process, never in argv or logs).
+
+Live review of PR #573 (02.12): devstral at num_ctx 32768 took 751 s per lens, mostly on CPU (GPU ~14 GB < weights);
+Tiel-Coder on the resources lens accepted 10 of 10 parts with 0 findings. So devstral runs at num_ctx 16384 and the
+resources lens is glm4. An input that fills the window (prompt_eval_count >= num_ctx - num_predict) is a failed
+result: the chain sends the part to the next link instead of trusting a verdict on a cut input.
 
 Interface as `opencode_client.OpencodeClient.chat`: `chat(scope, purpose, model, messages, temperature, max_tokens)
 -> Result`. `model` "lensmap" picks the model by the lens in `purpose` ("pr_review.<lens>").
@@ -20,7 +25,7 @@ ATTEMPT_TIMEOUT = 600
 TIEL = "hf.co/peculiar-ragdoll/Tiel-Coder-35B-A3B-GGUF:UD-IQ3_S"
 # model -> (think, extra options). devstral and glm4 have no reasoning (think -> HTTP 400): field not sent.
 MODELS = {
-    "devstral:24b": (None, {}),
+    "devstral:24b": (None, {"num_ctx": 16384}),
     "gpt-oss:20b": ("low", {"repeat_penalty": 1.1}),
     "qwen3.5:9b-q4_K_M": (False, {}),
     "glm4:latest": (None, {}),
@@ -30,7 +35,7 @@ MODELS = {
 LENS_MODELS = {
     "корректность и отказы": "devstral:24b",
     "безопасность и контракт": "gpt-oss:20b",
-    "ресурсы": TIEL,
+    "ресурсы": "glm4:latest",
     "продукт и простота": "qwen3.5:9b-q4_K_M",
 }
 ROTATION = ("devstral:24b", "gpt-oss:20b", TIEL, "qwen3.5:9b-q4_K_M", "glm4:latest")
@@ -64,6 +69,9 @@ class OwuiClient:
             return Result(False, error=f"ai.hrhrm-v2.com: {e}")
         if res["error"]:
             return Result(False, error=f"{name}: {res['error']}")
+        seen = res["stats"].get("prompt_eval_count") or 0
+        if seen >= options["num_ctx"] - options["num_predict"]:
+            return Result(False, error=f"{name}: вход срезан ({seen} ток. при num_ctx {options['num_ctx']})")
         if not res["content"].strip():
             why = res["stats"].get("done_reason") or "empty"
             return Result(False, error=f"{name}: пустой ответ ({why}, рассуждение {len(res['thinking'])} симв.)")

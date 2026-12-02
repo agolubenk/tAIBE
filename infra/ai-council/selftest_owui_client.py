@@ -51,6 +51,14 @@ class OwuiClientTest(unittest.TestCase):
         self.fake({"content": "", "thinking": "", "stats": {}, "error": "preempted"})
         self.assertIn("preempted", oc.OwuiClient().chat("s", "pr_review.ресурсы", "lensmap", []).error)
 
+    def test_a_cut_input_is_a_failed_result_and_devstral_gets_a_small_window(self):
+        self.fake({"content": '{"verdict": "accept"}', "thinking": "", "stats": {"prompt_eval_count": 12385},
+                   "error": None})
+        res = oc.OwuiClient().chat("s", "pr_review.корректность и отказы", "lensmap", [], max_tokens=4000)
+        self.assertEqual((res.ok, self.calls[0][2]["num_ctx"]), (False, 16384))
+        self.assertIn("срезан", res.error)
+        self.assertEqual(oc.model_for("pr_review.ресурсы", "lensmap"), "glm4:latest")
+
 
 if __name__ == '__main__':
     unittest.main()
