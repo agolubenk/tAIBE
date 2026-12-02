@@ -1,25 +1,30 @@
 #!/usr/bin/env python3
-"""Leaf dispatcher: send the leaves of a tree to the local models of ai.hrhrm-v2.com, check the diffs, hand them to Claude.
+"""Leaf dispatcher: the group of local models of ai.hrhrm-v2.com writes the code of leaves, Claude accepts it.
 
 Spec: docs/specs/local-leaves.md. Card: OPS-99. Code, not a model, wakes and polls (Dev4dev principle 7).
 
     python3 -I infra/local-leaves/dispatch.py whoami
-    python3 -I infra/local-leaves/dispatch.py run <tree.json> [--max-leaves N] [--notify ROLE] [--product SLUG]
-    python3 -I infra/local-leaves/dispatch.py reconcile <tree.json>
-    python3 -I infra/local-leaves/dispatch.py take <tree.json> <leaf> <worktree>
-    python3 -I infra/local-leaves/dispatch.py accept <tree.json> <leaf> [--edited]
-    python3 -I infra/local-leaves/dispatch.py reject|claude-done <tree.json> <leaf>
-    python3 -I infra/local-leaves/dispatch.py report <tree.json>
+    python3 -I infra/local-leaves/dispatch.py add <branch>:<tree path>     # register a tree for serve
+    python3 -I infra/local-leaves/dispatch.py serve                        # non-stop: all registered trees
+    python3 -I infra/local-leaves/dispatch.py run <branch>:<tree path> [--max-leaves N]
+    python3 -I infra/local-leaves/dispatch.py accept <branch>:<tree path> <leaf> [--edited]
+    python3 -I infra/local-leaves/dispatch.py reject|claude-done <branch>:<tree path> <leaf>
+    python3 -I infra/local-leaves/dispatch.py status | report <branch>:<tree path>
 
-Runtime state (never committed): ~/.local/state/taibe/local-leaves/<tree key>/ — state.json and one folder per
-attempt (packet.txt, answer.md, leaf.diff, gate.log, export/). One leaf at a time: the service has one GPU.
+One leaf: the author model writes a diff -> the gate runs in docker without network -> 3 lens models review it (a
+different model for each lens) -> blocking findings go back to the author (max 3 attempts) -> Claude accepts. One
+model at a time on the GPU of the service: each call waits until no model is loaded and unloads its model at the end
+(keep_alive 0). A tree is read from its branch (`git show`); a leaf is accepted with a commit on the branch, so a
+tree needs no worktree. State (never committed): ~/.local/state/taibe/local-leaves/.
 """
 import argparse
+import fcntl
 import json
 import os
 import re
 import subprocess
 import sys
+import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -29,40 +34,55 @@ import envelope  # noqa: E402
 import owui  # noqa: E402
 import packet  # noqa: E402
 import report  # noqa: E402
+import review  # noqa: E402
 import sandbox  # noqa: E402
 import state  # noqa: E402
 import tree as treemod  # noqa: E402
 
 STATE_ROOT = os.path.expanduser(os.environ.get("LOCAL_LEAVES_STATE", "~/.local/state/taibe/local-leaves"))
+REPO = os.path.realpath(os.path.join(HERE, "..", ".."))
 TOKEN_LIMIT = 26000          # spec §Критерии листа 1: min(40k, C/4), C = 105k measured 02.12
 CHARS_PER_TOKEN = 3          # measured on AC-0 packets (code + English): ~2.98 chars per token
-POLL_S = 20
+IDLE_WAIT_S = 15 * 60        # a model of another client: wait for its keep-alive, do not unload it
+IDLE_SLEEP_S = 60            # serve: no ready leaf in any tree
 DEFAULTS = {"max_answer_tokens": 12000, "timeout_min": 15}
-REASONING = re.compile(r"<think>.*?</think>", re.S)   # the service usually moves reasoning out of the content
+LENS_OPTIONS = {"num_ctx": 32768, "num_predict": 6000, "temperature": 0.1}
+AUTHOR_SYSTEM = ("You are a code worker. You get one task packet. Do only the task in the packet. Use only the files and "
+                 "facts in the packet. Give the answer in the RETURN format of the packet. Do not call tools.")
+REASONING = re.compile(r"<think>.*?</think>", re.S)   # the reasoning normally comes apart, in "thinking"
 
 
-def git(repo, *args) -> str:
-    r = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True)
+class Busy(Exception):
+    """The GPU of the service is used by another client: try the leaf later, no attempt is spent."""
+
+
+def git(*args, repo=REPO, env=None) -> str:
+    r = subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, env=env)
     if r.returncode != 0:
-        raise SystemExit(f"git {' '.join(args)}: {r.stderr.strip()[:300]}")
+        raise RuntimeError(f"git {' '.join(args[:3])}: {r.stderr.strip()[:300]}")
     return r.stdout
 
 
-class Run:
-    """State of one tree: the records of the leaves, automations, folder and the attempt log."""
+def ensure_dir(path: str) -> str:
+    os.makedirs(path, mode=0o700, exist_ok=True)
+    return path
 
-    def __init__(self, tree_path: str):
-        self.tree = treemod.load(tree_path)
-        self.repo = git(os.path.dirname(os.path.abspath(tree_path)), "rev-parse", "--show-toplevel").strip()
+
+class Run:
+    """One tree: `<branch>:<path>` of the tree file, the leaf records and the attempt log."""
+
+    def __init__(self, ref: str):
+        self.branch, _, self.tree_path = ref.partition(":")
+        self.tree = treemod.parse(git("show", f"refs/heads/{self.branch}:{self.tree_path}"))
         self.leaves = [treemod.leaf(self.tree, i) for i in treemod.order(self.tree)]
         self.by_id = {lf["id"]: lf for lf in self.leaves}
-        self.dir = os.path.join(STATE_ROOT, self.tree["key"])
-        os.makedirs(self.dir, mode=0o700, exist_ok=True)
+        self.dir = ensure_dir(os.path.join(STATE_ROOT, self.tree["key"]))
         self.path = os.path.join(self.dir, "state.json")
-        self.st = {"recs": {}, "automations": {}, "inflight": {}, "retry": {}, "log": [], "folder": None}
+        self.st = {"recs": {}, "retry": {}, "log": [], "folder": None, "gate_ok": {}, "inflight": {}}
         if os.path.exists(self.path):
             with open(self.path, encoding="utf-8") as fh:
                 self.st.update(json.load(fh))
+        self._stops = {}
 
     def save(self) -> None:
         tmp = self.path + ".tmp"
@@ -79,13 +99,13 @@ class Run:
             self.st["recs"] = state.pause_dependents(self.leaves, self.st["recs"], lid)
         self.save()
 
-    def base(self) -> str:
-        return git(self.repo, "rev-parse", f"refs/heads/{self.tree['branch']}").strip()
+    def head(self) -> str:
+        return git("rev-parse", f"refs/heads/{self.branch}").strip()
 
-    def stops(self) -> list:
-        if not hasattr(self, "_stops"):
-            self._stops = owui.model_stops(self.tree["model"])
-        return self._stops
+    def stops(self, model: str) -> list:
+        if model not in self._stops:
+            self._stops[model] = owui.model_stops(model)
+        return self._stops[model]
 
     def folder(self) -> str:
         if not self.st["folder"]:
@@ -101,7 +121,7 @@ def resolve(run: Run, leaf: dict, base: str) -> dict:
     ctx = []
     for item in leaf["context"]:
         if "path" in item:
-            text = git(run.repo, "show", f"{base}:{item['path']}")
+            text = git("show", f"{base}:{item['path']}")
         elif item.get("skeleton"):
             text = common["skeleton"]
         else:
@@ -110,171 +130,183 @@ def resolve(run: Run, leaf: dict, base: str) -> dict:
     return {**DEFAULTS, **leaf, "context": ctx}
 
 
-def attempt_dir(run: Run, lid: str, n: int) -> str:
-    d = os.path.join(run.dir, lid, f"a{n}")
-    os.makedirs(d, mode=0o700, exist_ok=True)
-    return d
+def call(run: Run, model: str, messages: list, options: dict, timeout_s: int, title: str, out_dir: str,
+         name: str) -> dict:
+    """One model call: wait for a free GPU, stream, unload, keep the files and a chat in the service."""
+    if not owui.wait_idle(IDLE_WAIT_S):
+        raise Busy(f"a model is still loaded after {IDLE_WAIT_S} s: {owui.loaded()}")
+    t0 = time.time()
+    res = owui.chat_stream(model, messages, options, timeout_s)
+    res["wall_s"] = round(time.time() - t0)
+    if owui.loaded():                       # keep_alive 0 normally unloads at once; make sure before the next call
+        owui.unload(model)
+    with open(os.path.join(out_dir, f"{name}.md"), "w", encoding="utf-8") as fh:
+        fh.write(res["content"])
+    if res["thinking"]:
+        with open(os.path.join(out_dir, f"{name}.thinking.md"), "w", encoding="utf-8") as fh:
+            fh.write(res["thinking"])
+    try:
+        owui.save_chat(run.folder(), title, model, messages[-1]["content"], res["content"] or f"[{res['error']}]",
+                       res["stats"])
+    except owui.ServiceError as e:          # visibility only: the leaf goes on
+        print(f"chat not saved: {e}", file=sys.stderr)
+    return res
 
 
-def send(run: Run, lid: str) -> bool:
-    """Build, filter and send one attempt. Return False if the leaf is paused instead (egress or budget)."""
+def lenses(run: Run, lid: str, text: str, diff: str, gate_log: str, out_dir: str) -> dict:
+    """Run the 3 lens models one by one; one more try for a lens without a usable verdict."""
+    verdicts = {}
+    for lens in review.LENSES:
+        msgs = review.prompt(lens, text, diff, gate_log)
+        if any(s in m["content"] for s in run.stops(lens["model"]) for m in msgs):
+            verdicts[lens["id"]] = None
+            continue
+        for _ in range(2):
+            res = call(run, lens["model"], msgs, LENS_OPTIONS, 600, f"{run.tree['key']} {lid} lens {lens['id']}",
+                       out_dir, f"lens-{lens['id']}")
+            try:
+                verdicts[lens["id"]] = review.parse(res["content"]) if not res["error"] else None
+            except review.BadVerdict:
+                verdicts[lens["id"]] = None
+            if verdicts[lens["id"]]:
+                break
+    decision = review.decide(verdicts)
+    with open(os.path.join(out_dir, "review.json"), "w", encoding="utf-8") as fh:
+        json.dump({"verdicts": verdicts, "decision": decision}, fh, ensure_ascii=False, indent=1)
+    return decision
+
+
+def process(run: Run, lid: str) -> str:
+    """One attempt of one leaf, from the packet to the decision. Return the new state of the leaf."""
     leaf, rec = run.by_id[lid], run.rec(lid)
-    n, base = rec["attempts"] + 1, run.base()
+    n, base = rec["attempts"] + 1, run.head()
     retry = run.st["retry"].get(lid) if n > 1 else None
     if n > 1 and not retry:
         retry = {"reason": rec.get("last_error") or "unknown", "diff": "", "log": ""}
     text = packet.build(resolve(run, leaf, base), base, n, retry)
-    d = attempt_dir(run, lid, n)
+    d = ensure_dir(os.path.join(run.dir, lid, f"a{n}"))
     with open(os.path.join(d, "packet.txt"), "w", encoding="utf-8") as fh:
         fh.write(text)
-    found = egress.scan(text)
     tokens = len(text) // CHARS_PER_TOKEN
-    stops = [s for s in run.stops() if s in text]
+    found, stops = egress.scan(text), [s for s in run.stops(run.tree["model"]) if s in text]
+    entry = {"leaf": lid, "attempt": n, "tokens_est": tokens, "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
     if found or stops or tokens > TOKEN_LIMIT:
-        why = (f"egress: {', '.join(found[:5])}" if found else
-               f"stop sequence of the model in the packet: {stops}" if stops else
-               f"budget: ~{tokens} tokens > {TOKEN_LIMIT}")
-        run.st["log"].append({"leaf": lid, "attempt": n, "step": "not_sent", "why": why})
+        entry.update(step="not_sent", why=(f"egress: {', '.join(found[:5])}" if found else
+                                           f"stop sequence of the model: {stops}" if stops else
+                                           f"budget: ~{tokens} tokens > {TOKEN_LIMIT}"))
+        run.st["log"].append(entry)
         run.set(lid, state.step(rec, "pause"))
-        print(f"{lid}: not sent ({why}); the leaf is paused for Claude", flush=True)
-        return False
-    name = f"{run.tree['key']} {lid} {leaf['files'][0].rsplit('/', 1)[-1]}"
-    aid = owui.upsert_automation(run.st["automations"].get(lid), name, run.folder(), run.tree["model"], text,
-                                 {"card": leaf["card"], "leaf": lid, "base_sha": base, "attempt": n})
-    run.st["automations"][lid] = aid
-    n0 = len(owui.runs(aid))
-    run.set(lid, state.step(rec, "send"))
-    owui.run(aid)
-    run.st["inflight"][lid] = {"n0": n0, "sent_at": time.time(), "base": base, "attempt": n, "tokens": tokens}
-    run.set(lid, state.step(run.rec(lid), "start"))
-    print(f"{lid}: attempt {n} sent (~{tokens} tokens, base {base[:9]})", flush=True)
-    return True
-
-
-def finish(run: Run, lid: str, wait: bool, notify=None, product=None) -> str:
-    """Take the answer of the sent attempt: poll (wait=True) or look once. Return the new state of the leaf."""
-    leaf, fl = run.by_id[lid], run.st["inflight"][lid]
-    aid = run.st["automations"][lid]
-    deadline = fl["sent_at"] + 60 * int(leaf.get("timeout_min", DEFAULTS["timeout_min"])) + 60
-    rec_run = None
-    while True:
-        rs = owui.runs(aid)
-        if len(rs) > fl["n0"]:
-            rec_run = rs[-1]
-            break
-        if not wait or time.time() > deadline:
-            break
-        time.sleep(POLL_S)
-    if rec_run is None and time.time() <= deadline:
-        return run.rec(lid)["state"]                   # still running (reconcile without wait)
-    entry = {"leaf": lid, "attempt": fl["attempt"], "wall_s": round(time.time() - fl["sent_at"]),
-             "tokens_est": fl["tokens"]}
+        return "paused"
+    if not owui.wait_idle(IDLE_WAIT_S):
+        raise Busy(f"a model is still loaded: {owui.loaded()}")
+    run.st["inflight"][lid] = {"attempt": n, "at": time.time()}
+    run.set(lid, state.step(state.step(rec, "send"), "start"))
+    ctx = min(65536, max(16384, -(-(tokens + int(leaf.get("max_answer_tokens", 12000)) + 2048) // 4096) * 4096))
+    res = call(run, run.tree["model"], [{"role": "system", "content": AUTHOR_SYSTEM}, {"role": "user", "content": text}],
+               {"num_ctx": ctx, "num_predict": int(leaf.get("max_answer_tokens", 12000)), "temperature": 0.2},
+               60 * int(leaf.get("timeout_min", 15)), f"{run.tree['key']} {lid} a{n} author", d, "author")
+    entry.update(wall_s=res["wall_s"], **{k: res["stats"].get(k) for k in ("prompt_eval_count", "eval_count",
+                                                                             "done_reason")})
     rec = run.rec(lid)
-    if rec_run is None or rec_run.get("status") != "success":
-        why = f"run error: {(rec_run or {}).get('error') or 'no answer in time'}"
+    if res["error"]:
         rec = state.step(rec, "run_error")
-        run.st["retry"][lid] = {"reason": why, "diff": "", "log": ""}
-        entry.update(step="run_error", why=why)
+        run.st["retry"][lid] = {"reason": f"the call failed: {res['error']}", "diff": "", "log": ""}
+        entry.update(step="run_error", why=res["error"])
     else:
-        rec, entry = judge(run, lid, rec, rec_run["chat_id"], fl, entry)
+        rec, entry = judge(run, lid, state.step(rec, "answer"), REASONING.sub("", res["content"]), base, d, text,
+                           entry)
     run.st["inflight"].pop(lid, None)
     run.st["log"].append(entry)
     run.set(lid, rec)
-    print(f"{lid}: {json.dumps(entry, ensure_ascii=False)}", flush=True)
-    if rec["state"] in ("gate_ok", "back_to_claude") and notify:
-        emit(run, notify, product, f"Leaf {run.tree['key']} {lid} ({leaf['card']}): {rec['state']}. "
-                                   f"Review: dispatch.py take {run.tree['key']} {lid}; state {run.dir}.")
+    print(json.dumps(entry, ensure_ascii=False), flush=True)
+    if rec["state"] in ("gate_ok", "back_to_claude") and run.tree.get("notify"):
+        emit(run, f"Leaf {run.tree['key']} {lid} ({leaf['card']}): {rec['state']} ({entry['step']}). "
+                  f"Files: {run.dir}/{lid}/a{n}. Accept: dispatch.py accept {run.branch}:{run.tree_path} {lid}.")
     return rec["state"]
 
 
-def judge(run: Run, lid: str, rec: dict, chat_id: str, fl: dict, entry: dict):
-    """Parse and check one answer. Return (new record, log entry)."""
+def judge(run: Run, lid: str, rec: dict, content: str, base: str, d: str, text: str, entry: dict):
+    """Diff -> files -> gate in docker -> lenses. Return (new record, log entry)."""
     leaf = run.by_id[lid]
-    d = attempt_dir(run, lid, fl["attempt"])
-    content, usage = owui.chat_answer(chat_id)
-    with open(os.path.join(d, "answer.md"), "w", encoding="utf-8") as fh:
-        fh.write(content)
-    entry.update(chat=chat_id, prompt_tok=usage.get("prompt_eval_count"), eval_tok=usage.get("eval_count"),
-                 model_s=round((usage.get("total_duration") or 0) / 1e9))
-    rec = state.step(rec, "answer")
     try:
-        diff = envelope.extract_diff(REASONING.sub("", content))
+        diff = envelope.extract_diff(content)
         extra = envelope.outside(envelope.diff_paths(diff), leaf["files"])
     except envelope.BadDiff as e:
         run.st["retry"][lid] = {"reason": str(e), "diff": "", "log": ""}
         return state.step(rec, "bad_diff"), {**entry, "step": "bad_diff", "why": str(e)}
     if extra:
         return state.step(rec, "extra_file"), {**entry, "step": "extra_file", "extra": extra}
-    res = sandbox.check(run.repo, fl["base"], diff, leaf["files"], leaf["gate"], d)
-    entry.update(step=res["step"], apply=res.get("apply"), extra=res.get("extra"), gate_rc=res.get("gate_rc"))
+    res = sandbox.check(REPO, base, diff, leaf["files"], leaf["gate"], d)
+    entry.update(step=res["step"], apply=res.get("apply"), gate_rc=res.get("gate_rc"))
     if res["step"] == "bad_diff":
         run.st["retry"][lid] = {"reason": res["reason"], "diff": diff, "log": ""}
-    elif res["step"] == "gate_fail":
+        return state.step(rec, "bad_diff"), entry
+    if res["step"] == "extra_file":
+        return state.step(rec, "extra_file"), {**entry, "extra": res.get("extra")}
+    if res["step"] == "gate_fail":
         run.st["retry"][lid] = {"reason": "the gate failed", "diff": diff, "log": res["log"]}
-    else:
-        run.st["retry"].pop(lid, None)
-    if res["step"] == "gate_ok":
-        run.st.setdefault("accepted_from", {})[lid] = {"export": os.path.join(d, "export"), "base": fl["base"]}
-    return state.step(rec, res["step"]), entry
+        return state.step(rec, "gate_fail"), entry
+    dec = lenses(run, lid, text, diff, res["log"], d)
+    entry.update(review=dec["step"], blocking=len(dec["blocking"]), notes=len(dec["notes"]))
+    if dec["step"] == "changes":
+        run.st["retry"][lid] = {"reason": "the review found defects", "diff": diff,
+                                "log": review.findings_text(dec["blocking"])}
+        return state.step(rec, "gate_fail"), {**entry, "step": "review_changes"}
+    run.st["retry"].pop(lid, None)
+    run.st["gate_ok"][lid] = {"dir": d, "base": base, "review": dec["step"]}
+    return state.step(rec, "gate_ok"), entry
 
 
-def emit(run: Run, role: str, product, text: str) -> None:
-    args = ["python3", "-I", os.path.join(run.repo, "eval", "nerve", "nerve.py"), "emit", role, text,
-            "--kind", "leaf.returned"] + (["--product", product] if product else [])
+def emit(run: Run, text: str) -> None:
+    args = ["python3", "-I", os.path.join(REPO, "eval", "nerve", "nerve.py"), "emit", run.tree["notify"], text,
+            "--kind", "leaf.returned"] + (["--product", run.tree["product"]] if run.tree.get("product") else [])
     r = subprocess.run(args, capture_output=True, text=True)
     if r.returncode != 0:
         print(f"nerve emit failed: {r.stderr.strip()[:200]}", file=sys.stderr)
 
 
-def cmd_run(a) -> int:
-    if not sandbox.docker_ok():
-        print("docker does not answer: the gate cannot run, nothing is sent", file=sys.stderr)
-        return 2
-    run, sent = Run(a.tree), 0
-    for lid, fl in list(run.st["inflight"].items()):       # a crash left a leaf in flight: finish it first
-        print(f"{lid}: in flight since {time.ctime(fl['sent_at'])}, waiting for its answer", flush=True)
-        finish(run, lid, True, a.notify, a.product)
-    while a.max_leaves is None or sent < a.max_leaves:
-        lid = state.next_ready(run.leaves, run.st["recs"])
-        if lid is None:
-            break
-        if send(run, lid):
-            finish(run, lid, True, a.notify, a.product)
-            if run.rec(lid)["state"] != "ready":
-                sent += 1
-    print(report.render(run.leaves, run.st["recs"]), end="")
-    return 0
-
-
-def cmd_reconcile(a) -> int:
-    run = Run(a.tree)
-    for lid in list(run.st["inflight"]):
-        print(f"{lid}: {finish(run, lid, False)}")
-    return 0
-
-
-def cmd_take(a) -> int:
-    run = Run(a.tree)
-    src = run.st.get("accepted_from", {}).get(a.leaf)
-    if run.rec(a.leaf)["state"] != "gate_ok" or not src:
-        print(f"{a.leaf}: state {run.rec(a.leaf)['state']}, nothing to take", file=sys.stderr)
-        return 2
-    head = git(a.worktree, "rev-parse", "HEAD").strip()
-    if head != src["base"]:
-        print(f"note: the worktree head {head[:9]} is not the leaf base {src['base'][:9]}", file=sys.stderr)
-    for p in sandbox.take(src["export"], run.by_id[a.leaf]["files"], a.worktree):
-        print(p)
-    return 0
+def commit_leaf(run: Run, lid: str, edited: bool) -> str:
+    """Commit the checked files of a gate_ok leaf on the tree branch without a worktree (temporary index)."""
+    info = run.st["gate_ok"][lid]
+    leaf, export = run.by_id[lid], os.path.join(info["dir"], "export")
+    subprocess.run(["git", "-C", export, "add", "-A", "--", *leaf["files"]], check=True)   # Claude may edit export
+    patch = subprocess.run(["git", "-C", export, "diff", "--cached", "--binary", "HEAD", "--", *leaf["files"]],
+                           capture_output=True, text=True, check=True).stdout
+    head = run.head()
+    with tempfile.TemporaryDirectory() as tmp:
+        env = {**os.environ, "GIT_INDEX_FILE": os.path.join(tmp, "index")}
+        git("read-tree", head, env=env)
+        pfile = os.path.join(tmp, "leaf.patch")
+        with open(pfile, "w", encoding="utf-8") as fh:
+            fh.write(patch)
+        git("apply", "--cached", pfile, env=env)
+        new_tree = git("write-tree", env=env).strip()
+    model = run.tree["model"].rsplit("/", 1)[-1]
+    msg = (f"feat(local-leaves): {run.tree['key']} {lid} ({leaf['card']}) — лист локальной модели"
+           f"{', правка Claude' if edited else ''}\n\n{leaf['goal']}\n\nCo-Authored-By: {model} <local@ai.hrhrm-v2.com>\n")
+    commit = git("commit-tree", new_tree, "-p", head, "-m", msg).strip()
+    git("update-ref", f"refs/heads/{run.branch}", commit, head)
+    return commit
 
 
 def cmd_mark(a) -> int:
     run = Run(a.tree)
     rec = run.rec(a.leaf)
     if a.cmd == "accept":
+        if rec["state"] != "gate_ok":
+            print(f"{a.leaf}: state {rec['state']}, accept needs gate_ok", file=sys.stderr)
+            return 2
+        checked_out = f"branch refs/heads/{run.branch}" in git("worktree", "list", "--porcelain")
+        sha = "" if checked_out else commit_leaf(run, a.leaf, a.edited)
         rec = state.step(rec, "accept", edited=a.edited)
+        if checked_out:
+            print(f"{run.branch} is checked out in a worktree: commit the files of {run.st['gate_ok'][a.leaf]['dir']}"
+                  f"/export there yourself", file=sys.stderr)
+        elif sha:
+            print(f"committed {sha[:9]} on {run.branch}")
     elif a.cmd == "reject":
         rec = state.step(rec, "reject")
-    else:                                                  # claude-done: Claude did a back_to_claude leaf himself
+    else:                                                  # Claude did a back_to_claude or paused leaf himself
         if rec["state"] not in ("back_to_claude", "paused"):
             print(f"{a.leaf}: state {rec['state']}, claude-done is only for back_to_claude or paused", file=sys.stderr)
             return 2
@@ -287,20 +319,76 @@ def cmd_mark(a) -> int:
     return 0
 
 
+def registry() -> list:
+    path = os.path.join(STATE_ROOT, "registry.json")
+    if not os.path.exists(path):
+        return []
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def one_round(refs: list, max_leaves=None) -> int:
+    """Send at most one attempt per tree, round-robin. Return the number of attempts sent."""
+    sent = 0
+    for ref in refs:
+        try:
+            run = Run(ref)
+        except (RuntimeError, treemod.TreeError) as e:
+            print(f"{ref}: {e}", file=sys.stderr)
+            continue
+        for lid, fl in list(run.st["inflight"].items()):     # a crash during a call: the stream died with it
+            rec = run.rec(lid)
+            if rec["state"] in ("sent", "running"):
+                run.st["retry"][lid] = {"reason": "the dispatcher stopped during the call", "diff": "", "log": ""}
+                run.set(lid, state.step(rec, "run_error"))
+            run.st["inflight"].pop(lid, None)
+            run.save()
+        lid = state.next_ready(run.leaves, run.st["recs"])
+        if lid and (max_leaves is None or sent < max_leaves):
+            process(run, lid)
+            sent += 1
+    return sent
+
+
+def cmd_serve(a) -> int:
+    ensure_dir(STATE_ROOT)
+    lock = open(os.path.join(STATE_ROOT, "serve.lock"), "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        print("serve is already running", file=sys.stderr)
+        return 3
+    status = os.path.join(STATE_ROOT, "serve.status.json")
+    while True:
+        if not sandbox.docker_ok():
+            note, sent = "docker does not answer", 0
+        else:
+            try:
+                sent = one_round(registry())
+                note = f"sent {sent}"
+            except Busy as e:
+                note, sent = f"busy: {e}", 0
+            except owui.ServiceError as e:
+                note, sent = f"service: {e}", 0
+        with open(status, "w", encoding="utf-8") as fh:
+            json.dump({"at": time.strftime("%Y-%m-%dT%H:%M:%S"), "pid": os.getpid(), "note": note}, fh)
+        if a.once:
+            return 0
+        if not sent:
+            time.sleep(IDLE_SLEEP_S)
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("whoami")
+    sub.add_parser("status")
+    sub.add_parser("serve").add_argument("--once", action="store_true")
+    sub.add_parser("add").add_argument("tree")
+    sub.add_parser("report").add_argument("tree")
     r = sub.add_parser("run")
     r.add_argument("tree")
     r.add_argument("--max-leaves", type=int)
-    r.add_argument("--notify")
-    r.add_argument("--product", default=os.environ.get("TAIBE_PRODUCT"))
-    sub.add_parser("reconcile").add_argument("tree")
-    sub.add_parser("report").add_argument("tree")
-    t = sub.add_parser("take")
-    for x in ("tree", "leaf", "worktree"):
-        t.add_argument(x)
     for name in ("accept", "reject", "claude-done"):
         m = sub.add_parser(name)
         m.add_argument("tree")
@@ -310,12 +398,35 @@ def main(argv=None) -> int:
     a = p.parse_args(argv)
     if a.cmd == "whoami":
         print(json.dumps(owui.whoami(), ensure_ascii=False, indent=1))
-        return 0
-    if a.cmd == "report":
+    elif a.cmd == "status":
+        for ref in registry():
+            run = Run(ref)
+            print(f"{ref}\n{report.render(run.leaves, run.st['recs'])}")
+        path = os.path.join(STATE_ROOT, "serve.status.json")
+        print(open(path, encoding="utf-8").read() if os.path.exists(path) else "serve: no status yet")
+    elif a.cmd == "add":
+        Run(a.tree)                                          # the tree must load and pass validate()
+        refs = registry()
+        if a.tree not in refs:
+            refs.append(a.tree)
+            ensure_dir(STATE_ROOT)
+            with open(os.path.join(STATE_ROOT, "registry.json"), "w", encoding="utf-8") as fh:
+                json.dump(refs, fh, indent=1)
+        print(f"registered: {a.tree}")
+    elif a.cmd == "report":
         run = Run(a.tree)
         print(report.render(run.leaves, run.st["recs"]), end="")
-        return 0
-    return {"run": cmd_run, "reconcile": cmd_reconcile, "take": cmd_take}.get(a.cmd, cmd_mark)(a)
+    elif a.cmd == "run":
+        while one_round([a.tree], a.max_leaves):
+            if a.max_leaves is not None:
+                break
+        run = Run(a.tree)
+        print(report.render(run.leaves, run.st["recs"]), end="")
+    elif a.cmd == "serve":
+        return cmd_serve(a)
+    else:
+        return cmd_mark(a)
+    return 0
 
 
 if __name__ == "__main__":

@@ -150,7 +150,7 @@
         "order puts each leaf after its after leaves and keeps the file order among free leaves.",
         "validate accepts a context item {\"title\": \"t\", \"skeleton\": true} when common.skeleton is a non-empty string, and reports \"bad context item 0\" when common has no skeleton.",
         "leaf merges defaults (the leaf value wins), sets after to [] when absent, puts common constraints before the leaf constraints, does not change the tree, and raises KeyError for an unknown id.",
-        "load reads a temporary UTF-8 file; bad JSON raises TreeError whose message starts with \"bad json:\"; an invalid tree raises TreeError with the errors joined by \"; \"."
+        "parse returns the tree for valid JSON text; bad JSON raises TreeError whose message starts with \"bad json:\"; an invalid tree raises TreeError with the errors joined by \"; \"; load reads a temporary UTF-8 file and returns the same tree as parse."
       ]
     },
     {
@@ -185,5 +185,7 @@
         "render returns the exact string for two leaves, one without a card (\"-\"), with the percent rounded to an int."
       ]
     }
-  ]
+  ],
+  "notify": "coord",
+  "product": "taibe"
 }

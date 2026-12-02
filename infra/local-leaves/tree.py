@@ -67,9 +67,14 @@ def leaf(tree: dict, leaf_id: str) -> dict:
     raise NotImplementedError
 
 
-def load(path: str) -> dict:
-    """Read the JSON file (UTF-8) and return the tree.
+def parse(text: str) -> dict:
+    """Return the tree from JSON text (the dispatcher reads it with `git show <branch>:<path>`).
 
     Bad JSON -> TreeError("bad json: <message of json error>"). Errors of validate() -> TreeError("; ".join(errors)).
     """
+    raise NotImplementedError
+
+
+def load(path: str) -> dict:
+    """Read the file (UTF-8) and return parse(text)."""
     raise NotImplementedError

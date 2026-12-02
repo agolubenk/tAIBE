@@ -88,6 +88,85 @@ def whoami() -> dict:
             "models": sorted(str(m.get("id")) for m in models.get("data", []))}
 
 
+def loaded() -> list:
+    """Names of the models that Ollama of the service holds in memory now (`/ollama/api/ps`)."""
+    return [m.get("name") or m.get("model") for m in _ok("GET", "/ollama/api/ps").get("models") or []]
+
+
+def unload(model: str) -> None:
+    """Ask Ollama to drop the model from memory now (keep_alive 0, empty prompt: no inference)."""
+    request("POST", "/ollama/api/generate", {"model": model, "keep_alive": 0}, timeout=60)
+
+
+def wait_idle(max_s: int, poll_s: int = 15, sleep=None) -> bool:
+    """Wait until no model is in memory. Return False if a model is still there after max_s.
+
+    One model at a time on the GPU of the service: a model of another client (the owner in a chat) is not unloaded by
+    force; the dispatcher waits for its keep-alive to end.
+    """
+    import time
+    sleep = sleep or time.sleep
+    deadline = time.time() + max_s
+    while True:
+        if not loaded():
+            return True
+        if time.time() >= deadline:
+            return False
+        sleep(poll_s)
+
+
+def chat_stream(model: str, messages: list, options: dict, timeout_s: int, think: bool = True) -> dict:
+    """One call of the model through the Ollama proxy of the service, streamed, with keep_alive 0.
+
+    Streaming sends bytes before Cloudflare's 100 s limit; keep_alive 0 unloads the model at the end of the call;
+    `options` sets num_ctx and num_predict (an automation cannot). The raw Ollama endpoint has no tools and no skills
+    of the service. Return {"content", "thinking", "stats", "error"}; "error" is None on success.
+    """
+    cfg = 'header = "Authorization: Bearer %s"\n' % _key()
+    fd, tmp = tempfile.mkstemp(prefix="owui-", suffix=".json")
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        json.dump({"model": model, "messages": messages, "stream": True, "think": think, "keep_alive": 0,
+                   "options": options}, fh, ensure_ascii=False)
+    args = ["curl", "-sS", "-N", "-K", "-", "-X", "POST", "-w", "\n%{http_code}\n", "--max-time", str(timeout_s),
+            "-H", "Content-Type: application/json", "--data-binary", "@" + tmp, BASE + "/ollama/api/chat"]
+    out = {"content": "", "thinking": "", "stats": {}, "error": None}
+    try:
+        proc = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, env=CHILD_ENV)
+        assert proc.stdin and proc.stdout and proc.stderr
+        proc.stdin.write(cfg)
+        proc.stdin.close()
+        tail = []
+        for line in proc.stdout:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                part = json.loads(line)
+            except ValueError:
+                tail.append(line)
+                continue
+            if not isinstance(part, dict):
+                tail.append(line)
+                continue
+            if part.get("error"):
+                out["error"] = str(part["error"])[:300]
+            msg = part.get("message") or {}
+            out["content"] += msg.get("content") or ""
+            out["thinking"] += msg.get("thinking") or ""
+            if part.get("done"):
+                out["stats"] = {k: part.get(k) for k in ("done_reason", "prompt_eval_count", "eval_count",
+                                                         "total_duration", "load_duration", "prompt_eval_duration")}
+        rc = proc.wait()
+        err = proc.stderr.read()
+    finally:
+        os.unlink(tmp)
+    code = tail[-1] if tail and tail[-1].isdigit() else "?"
+    if out["error"] is None and (rc != 0 or code != "200" or not out["stats"]):
+        out["error"] = f"curl exit {rc}, HTTP {code}: {(err.strip() or ' '.join(tail[:-1]))[:200]}"
+    return out
+
+
 def model_stops(model: str) -> list:
     """The stop sequences of an Ollama model of the service (`parameters` of /ollama/api/show).
 
@@ -112,34 +191,20 @@ def create_note(folder_id: str, title: str, markdown: str) -> str:
                {"title": title, "folder_id": folder_id, "data": {"content": {"md": markdown}}})["id"]
 
 
-def upsert_automation(automation_id, name: str, folder_id: str, model: str, prompt: str, meta: dict) -> str:
-    """Create the one-shot automation of a leaf, or replace its prompt. Return its id.
+def save_chat(folder_id: str, title: str, model: str, prompt: str, answer: str, stats: dict) -> str:
+    """Store one model call as a chat in the folder of the tree: the owner sees the work of the group in the service.
 
-    `model` is the id of a base Ollama model: a model preset of the service gives the run error «Model not found».
+    The automations of the service are not used for leaves (02.12): they cannot set num_ctx or num_predict, add a hidden
+    skills tool (~16.7k tokens a call), and a timeout of the dispatcher does not stop their run.
     """
-    body = {"name": name, "folder_id": folder_id, "is_active": False, "meta": meta,
-            "data": {"prompt": prompt, "model_id": model, "rrule": "", "target": {"type": "chat", "new_chat": True}}}
-    if automation_id:
-        return _ok("POST", f"/api/v1/automations/{automation_id}/update", body)["id"]
-    return _ok("POST", "/api/v1/automations/create", body)["id"]
-
-
-def run(automation_id: str) -> int:
-    """Start one run; return `last_run_at` after the start. The run record appears only at the end of the call."""
-    return int(_ok("POST", f"/api/v1/automations/{automation_id}/run", {}).get("last_run_at") or 0)
-
-
-def runs(automation_id: str) -> list:
-    """All run records of the automation, oldest first."""
-    items = _ok("GET", f"/api/v1/automations/{automation_id}/runs").get("items") or []
-    return sorted(items, key=lambda r: r.get("created_at", 0))
-
-
-def chat_answer(chat_id: str):
-    """Return (content, usage) of the last assistant message of the chat; ("", {}) if there is none."""
-    data = _ok("GET", f"/api/v1/chats/{chat_id}")
-    msgs = ((data.get("chat") or {}).get("history") or {}).get("messages") or {}
-    answers = sorted((m for m in msgs.values() if m.get("role") == "assistant"), key=lambda m: m.get("timestamp", 0))
-    if not answers:
-        return "", {}
-    return answers[-1].get("content") or "", answers[-1].get("usage") or {}
+    import time
+    import uuid
+    ts = int(time.time())
+    q, a = str(uuid.uuid4()), str(uuid.uuid4())
+    user = {"id": q, "parentId": None, "childrenIds": [a], "role": "user", "content": prompt, "timestamp": ts,
+            "models": [model]}
+    bot = {"id": a, "parentId": q, "childrenIds": [], "role": "assistant", "content": answer, "model": model,
+           "done": True, "timestamp": ts, "usage": stats}
+    chat = {"title": title, "models": [model], "history": {"currentId": a, "messages": {q: user, a: bot}},
+            "messages": [user, bot], "timestamp": ts * 1000}
+    return _ok("POST", "/api/v1/chats/new", {"chat": chat, "folder_id": folder_id})["id"]
