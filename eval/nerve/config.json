@@ -20,7 +20,8 @@
       "release",
       "boards",
       "backend-2",
-      "frontend-2"
+      "frontend-2",
+      "backend-3"
     ],
     "active_hours": 8
   },
@@ -214,6 +215,10 @@
         "frontend-2"
       ],
       [
+        "backend[- –]?3(?!\\d)|Бэкенд[- –]?3(?!\\d)|роль 9(?!\\d)",
+        "backend-3"
+      ],
+      [
         "Бэкенд|backend|Данные",
         "backend"
       ],
@@ -262,7 +267,13 @@
         "com.electron.ollama"
       ]
     },
-    "hub_health": "http://127.0.0.1:3050/health"
+    "hub_health": "http://127.0.0.1:3050/health",
+    "serena_mcp": [
+      "http://127.0.0.1:9121/mcp"
+    ],
+    "launch_agents": [
+      "space.hrhelper.mcp-hub"
+    ]
   },
   "budget": {
     "quota5h_default": 16.0,
@@ -270,6 +281,9 @@
     "warn_at": 0.8,
     "batch_at": 0.6,
     "tail_bytes": 262144,
+    "unstick": true,
+    "unstick_pause_s": 180,
+    "wake_task_lookback_s": 14400,
     "week_reset": {
       "weekday": 3,
       "time": "19:00"

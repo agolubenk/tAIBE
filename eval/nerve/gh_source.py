@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 
 import quorum
 import sources
+import train
 import wt_sweep
 from journal import DIGEST, NERVOUS
 
@@ -22,6 +23,7 @@ GH_NEW_PER_PASS = 20   # новых для Нерва PR за проход: до
 NO_CHECKS_AFTER = 1800  # с после головы без единой проверки — событие координатору (SE-126)
 NO_CHECKS_EVERY = 900   # с: дальше такой PR перечитывается раз в 15 мин, а не каждый проход
 FAILED_CI_EVERY = 300   # с: CI упал при собранных линзах — проверки раз в 5 мин: повтор job зеленеет на той же голове
+STALE_PASSES = 5        # проходов подряд с чужой головой в gh pr view — одно событие координатору (SE-134)
 ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
 # SE-153: state.github.closed {номер: время} — снятые с учёта PR для digest.fresh. Сутки: дайджест копит события
 # всю ночь (выдаёт только в дневной фазе), за 2 ч ночной pr.changes закрытого PR ушёл бы утром.
@@ -52,12 +54,24 @@ def _gh_comments(repo, n):
     return json.loads(out)
 
 
-def _gh_pr(repo, n, fields):
+class StaleHead(Exception):
+    """gh pr view отдал не ту голову, что список прохода: push между запросами. Проверки новой головы не пишутся к
+    старой — PR разберёт следующий проход по новому списку (SE-131 N1)."""
+
+    def __init__(self, n, got, listed):
+        super().__init__(f"#{n}: в gh голова {str(got)[:9]}, в списке {listed[:9]}")
+        self.got, self.listed = str(got), listed
+
+
+def _gh_pr(repo, n, fields, head=None):
     # --repo обязателен: без него gh берёт репозиторий из рабочей папки демона (tAIBE), а не из конфига (SE-40).
-    code, out, err = sources.run(["gh", "pr", "view", str(n), "--repo", repo, "--json", fields])
+    code, out, err = sources.run(["gh", "pr", "view", str(n), "--repo", repo, "--json",
+                                  fields + (",headRefOid" if head else "")])
     if code != 0:
         raise RuntimeError(f"gh pr view {repo}#{n}: {err.strip()[:200]}")
     d = json.loads(out)
+    if head and d.get("headRefOid") != head:
+        raise StaleHead(n, d.get("headRefOid"), head)
     checks = [c.get("conclusion") or c.get("status") or c.get("state") for c in d.get("statusCheckRollup") or []]
     return d, [f["path"] for f in d.get("files") or []], checks
 
@@ -67,16 +81,17 @@ def _gh_view(repo, n):
     return files, checks, d.get("state"), d.get("mergedAt"), d.get("closedAt")
 
 
-def _gh_checks(repo, n):
-    """Только статусы проверок головы — перечитать CI без списка файлов и тела PR (SE-123)."""
-    return _gh_pr(repo, n, "statusCheckRollup")[2]
+def _gh_checks(repo, n, head):
+    """Статусы проверок и поля S60-1 (mergeable) головы — без списка файлов и тела PR (SE-123). → (ответ, проверки)."""
+    d, _, checks = _gh_pr(repo, n, train.VIEW, head)
+    return d, checks
 
 
-def _gh_author_view(repo, n):
+def _gh_author_view(repo, n, head):
     """Файлы, проверки и тело PR — для автора (SE-121) и вердиктов тела (SE-50). Без файлов тело читается в _check_pr
     при изменении PR на той же голове, но не на перепроверке CI: PR без изменений тела не менял."""
-    d, files, checks = _gh_pr(repo, n, "files,statusCheckRollup,body")
-    return files, checks, d.get("body") or ""
+    d, files, checks = _gh_pr(repo, n, "files,statusCheckRollup,body," + train.FIELDS, head)
+    return files, checks, d
 
 
 # rev 2 (SE-40): состояние rev 1 могло застрять — PR без author/checks и влитые PR в prs. При первом проходе
@@ -89,7 +104,9 @@ GH_STATE_REV = 3
 def _gh_closed(ctx, repo, known, open_now, fails, gone):
     """PR, которых нет в списке открытых: «влит» или «закрыт» — по самому PR. Открытый PR (список неполон — потолок
     GH_LIMIT или неполный ответ gh с кодом 0) остаётся в prs без события. Ключ — с временем мёржа или закрытия: ложное «закрыт» rev 2 не прячет
-    настоящее, а закрытие после переоткрытия — новое событие. Снятый PR — в gone {номер: время} (SE-153)."""
+    настоящее, а закрытие после переоткрытия — новое событие. Снятый PR — в gone {номер: время} (SE-153).
+    → номера влитых PR (S60-1: после мёржа PR с кворумом перечитываются)."""
+    merged_now = []
     for n in [k for k in known if k not in open_now]:
         try:
             _, _, state, merged, closed = _gh_view(repo, int(n))
@@ -103,8 +120,11 @@ def _gh_closed(ctx, repo, known, open_now, fails, gone):
                  "github")
         if merged and known[n].get("branch"):
             _gc_worktree(ctx, n, known[n]["branch"], known[n].get("head", ""), known[n].get("base", ""))
+        if merged:
+            merged_now.append(n)
         del known[n]
         gone[n] = ctx.now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    return merged_now
 
 
 def _prune_gone(gone, now):
@@ -172,6 +192,18 @@ def _quorum_checks(ctx, p):
     return ["NONE"] if _no_checks(ctx, p) else (p.get("checks") or [])
 
 
+def _stale(ctx, n, p, e):
+    """SE-134: gh pr view STALE_PASSES проходов подряд отдаёт не ту голову, что список, — PR не разбирается, и без
+    события этого не видит никто. Одно событие координатору на голову списка; удачный разбор обнуляет счёт."""
+    head, count = p.get("stale") or ("", 0)
+    count = count + 1 if head == e.listed else 1
+    p["stale"] = [e.listed, count]
+    if count >= STALE_PASSES:
+        ctx.emit(f"gh:stale:{n}:{e.listed}", "pr.stale", DIGEST, ["coord"],
+                 f"#{n}: {STALE_PASSES} проходов подряд gh pr view отдаёт голову {e.got[:9]}, а список — "
+                 f"{e.listed[:9]}; PR не разбирается", "github")
+
+
 def _recheck_ci(ctx, n, p):
     """PR ждёт только CI: сначала статус проверок, комментарии — когда CI доехал. Пока CI идёт, комментарии не
     читаются: у большого PR это десятки КБ за проход (#292 — 54 КБ). Новый вердикт меняет updated PR — его разбирает
@@ -186,18 +218,38 @@ def _recheck_ci(ctx, n, p):
         last = sources._ts(p.get("ci_at"))
         if last and (ctx.now - last).total_seconds() < (NO_CHECKS_EVERY if slow else FAILED_CI_EVERY):
             return
-    checks = _gh_checks(ctx.cfg["github"]["repo"], n)
+    d, checks = _gh_checks(ctx.cfg["github"]["repo"], n, p["head"])
+    train.note(ctx, p, d, p["head"])   # mergeable — тем же запросом (S60-1)
+    p.pop("stale", None)
+    if p.get("await_merge") and p.get("quorum_head") == p["head"]:
+        train.watch(ctx, n, p)   # кворум «CI: none» ушёл (await_ci остаётся), затем чужой мёрж
     if slow or failed:
         p["ci_at"] = _iso_now(ctx)   # после удачного чтения: сбой gh повторяется следующим проходом, а не через 15 мин
     p["checks"] = checks
     ci = quorum.ci_state(_quorum_checks(ctx, p))
-    if ci == "pending" or (ci == "failure" and failed) or (ci == "none" and p.get("none_head") == p["head"]):
+    if ci == "pending" or (ci == "failure" and failed) or (ci == "none" and p.get("none_head") == p["head"]
+                                                          and not p.get("await_merge")):
         # провал и до чтения: pr.ci_failed на этой голове уже ушёл (gh:cifail) — комментарии не читаются.
-        # «CI: none» уже разобран на этой голове: комментарии не перечитываются раз в 15 мин (HR #774 — 23 КБ)
+        # «CI: none» уже разобран на этой голове: комментарии не перечитываются раз в 15 мин (HR #774 — 23 КБ).
+        # Кроме кворума, задержанного по mergeable (S60-1, await_merge): иначе MERGEABLE его уже не отпустит.
         return
     _check_pr(ctx, n, p, p["head"], viewed=True)
     if ci == "none":
         p["none_head"] = p["head"]   # после разбора: упавшее чтение комментариев не теряет кворум «CI: none»
+
+
+def _recheck_merge(ctx, n, p):
+    """S60-1: CI доехал, а PR ждёт mergeable (UNKNOWN) или перепроверки после чужого мёржа — один gh pr view за проход.
+    Комментарии читаются, только когда GitHub досчитал и кворум этой головы ещё не уходил."""
+    d, p["checks"] = _gh_checks(ctx.cfg["github"]["repo"], n, p["head"])
+    train.note(ctx, p, d, p["head"])
+    p.pop("stale", None)
+    if p.get("quorum_head") == p["head"]:
+        train.watch(ctx, n, p)
+    elif p["mergeable"] == "UNKNOWN":
+        train.unknown(ctx, n, p, p["head"])
+    else:
+        _check_pr(ctx, n, p, p["head"], viewed=True)
 
 
 def poll_github(ctx):
@@ -208,30 +260,45 @@ def poll_github(ctx):
         st["backfill"] = _backfill_since(st["prs"])
     st.pop("etag", None)   # etag REST-страницы (rev 1–3); у gh pr list его нет — SE-119
     prs = _gh_list(g["repo"])
+    branches = {pr["branch"]: pr["number"] for pr in prs if pr.get("branch")}   # стопка PR (S60-1)
     known = st["prs"]
     fails = []
-    open_now, fresh, deferred, reread = set(), 0, 0, 0
+    open_now, fresh, reread, stale = set(), 0, 0, False
     for pr in prs:
         n = pr["number"]
         open_now.add(str(n))
         if str(n) not in known:
             if fresh >= GH_NEW_PER_PASS:
-                deferred += 1   # следующий проход: список читается целиком каждый раз
-                continue
+                continue   # следующий проход: список читается целиком каждый раз
             fresh += 1
         p = known.setdefault(str(n), {"head": "", "updated": "", "seen": [], "changes_by": []})
+        moved = False   # база сменилась: PR разбирается заново, даже если updated тот же (S60-1)
         if pr.get("branch"):
+            old = p.get("base")
             p["branch"], p["base"] = pr["branch"], pr.get("base", "")   # до проверки «не менялся»: и у давних PR
+            train.stack(p, branches, n)
+            moved = bool(old) and old != p["base"] and "author" in p
+            if moved and p["head"] == pr["head"]["sha"]:
+                try:
+                    train.rebased(ctx, n, p, old, g["repo"])   # база влита squash: голова прежняя
+                except Exception as e:  # noqa: BLE001 — сравнение не прочиталось: следующий проход сверит базу снова
+                    p["base"] = old
+                    fails.append(f"#{n}: {e}")
+                    continue
         # «author» — признак разобранного PR: в rev 1 head и updated писались до сбоя _gh_view (SE-40).
-        if p["updated"] == pr["updated_at"] and p["head"] == pr["head"]["sha"] and "author" in p:
+        if not moved and p["updated"] == pr["updated_at"] and p["head"] == pr["head"]["sha"] and "author" in p:
             if "body_verdicts" not in p and reread < GH_NEW_PER_PASS:
                 reread += 1   # разобран до SE-50: тело читается один раз, не больше 20 PR за проход
             else:
-                if p.get("await_ci"):
+                if p.get("await_ci") or p.get("await_merge"):
                     # CI доезжает, не меняя PR: кворум, ждущий только CI, перепроверяется каждый проход. Раньше — только
                     # на ответе 304, а его почти не было (etag менял каждый push). Сбой — повтор: await_ci не снят.
+                    # await_merge — то же для mergeable (S60-1): UNKNOWN и перепроверка после чужого мёржа.
                     try:
-                        _recheck_ci(ctx, n, p)
+                        (_recheck_ci if p.get("await_ci") else _recheck_merge)(ctx, n, p)
+                    except StaleHead as e:
+                        stale = True
+                        _stale(ctx, n, p, e)   # новую голову разберёт следующий проход
                     except Exception as e:  # noqa: BLE001 — один PR не обрывает проход
                         fails.append(f"#{n}: {e}")
                 continue
@@ -245,19 +312,29 @@ def poll_github(ctx):
                      "github")
         try:
             _check_pr(ctx, n, p, pr["head"]["sha"])
+        except StaleHead as e:
+            stale = True
+            _stale(ctx, n, p, e)
+            continue   # updated не пишется: следующий проход разберёт PR по новой голове
         except Exception as e:  # noqa: BLE001 — один PR не обрывает проход
             fails.append(f"#{n}: {e}")
             continue
+        p.pop("stale", None)
         p["updated"] = pr["updated_at"]  # только после разбора: упавший PR не считается увиденным
     gone = st.setdefault("closed", {})
     for n in open_now:
         gone.pop(n, None)   # переоткрыт: его pr.changes снова сверяются по prs (или выдаются, если PR ещё не разобран)
-    _gh_closed(ctx, g["repo"], known, open_now, fails, gone)
+    if _gh_closed(ctx, g["repo"], known, open_now, fails, gone):
+        train.after_merge(known)
     _prune_gone(gone, ctx.now)
     # Догон окончен, только если список полон: открытый известный PR вне списка (пустой или частичный ответ gh с
     # кодом 0) оставил бы следующие проходы без границы — каждый давний PR пошёл бы «открыт» (SE-123). Пустой список
-    # догон не кончает и при пустом known: без открытых PR граница никому не мешает (Контроль #393).
-    if not fails and not deferred and open_now and open_now >= set(known):
+    # догон не кончает и при пустом known: без открытых PR граница никому не мешает (Контроль #393). И только на
+    # проходе без новых для Нерва PR (отложенные потолком — тоже новые): частичный список на свежем состоянии
+    # содержит все известные, а давний PR из недочитанной части пошёл бы «открыт» — список подтверждает второе
+    # чтение (SE-131). И не на проходе со StaleHead: такой PR не разобран, и после конца догона пошёл бы «открыт»
+    # (Claude #397, п. 2).
+    if not fails and not fresh and not stale and open_now and open_now >= set(known):
         st.pop("backfill", None)   # дальше каждый новый PR — «открыт»
     wt_sweep.poll(ctx, {pr["branch"] for pr in prs if pr.get("branch")})   # раз в час, OPS-81; сбой — внутри
     _raise_fails(fails)
@@ -269,30 +346,38 @@ def _raise_fails(fails):
 
 
 def _check_pr(ctx, n, p, head, viewed=False):
-    """Разбор PR: комментарии, вердикты, кворум. viewed — проверки только что прочитаны (_recheck_ci)."""
+    """Разбор PR: комментарии, вердикты, кворум. viewed — проверки и mergeable только что прочитаны (_recheck_ci)."""
     g = ctx.cfg["github"]
     head_changed = p["head"] != head
     comments = _gh_comments(g["repo"], n)
-    roles, body = ctx.cfg["team"]["roles"], None
+    roles, body, fresh = ctx.cfg["team"]["roles"], None, viewed   # fresh — поля S60-1 прочитаны в этом разборе
     # Пустой список перечитывается: CI регистрируется позже push, и старый [] через 30 мин дал бы ложный «CI: none»
     # «author_line» нет у PR, разобранных до SE-121: одно чтение тела, когда PR изменится
     if head_changed or "author_line" not in p or not (p.get("checks") or viewed):
-        files, checks, body = _gh_author_view(g["repo"], n)
+        files, checks, d = _gh_author_view(g["repo"], n, head)
+        body = d.get("body") or ""
         p["author"] = quorum.pr_author(body, files, g["path_roles"], roles)   # адресат changes
         p["checks"] = checks
+        train.note(ctx, p, d, head)
+        fresh = True
     elif not viewed:
         # PR изменился на той же голове: тело — вердикты в нём (SE-50) и строка автора. Комментарии меняют PR каждый
         # проход, и _recheck_ci его не видит: CI pending или failure перечитывается тем же запросом (SE-123, SE-86).
         ci = quorum.ci_state(p["checks"]) in ("pending", "failure")
-        d, _, checks = _gh_pr(g["repo"], n, "statusCheckRollup,body" if ci else "body")
+        d, _, checks = _gh_pr(g["repo"], n, train.VIEW + ",body" if ci else "body", head)
         body, p["checks"] = d.get("body") or "", checks if ci else p["checks"]
+        if ci:
+            train.note(ctx, p, d, head)   # поля S60-1 — в запрос, который и так читает проверки
+            fresh = True
     if body is not None:
         p["author_line"] = quorum.body_author(body, roles)   # автор для кворума — только строка
         p["author"] = p["author_line"] or p["author"]   # строка, дописанная без push, — и адресат changes
-        p["body_verdicts"] = quorum.body_verdicts(body, g["lens_roles"], roles)
+        p["body_verdicts"] = quorum.body_verdicts(body, g["lens_roles"], roles) if g.get("body_verdicts", True) else []
     if head_changed:
         p["head_at"] = _iso_now(ctx)   # отсчёт «нет проверок» (SE-126) — только от новой головы
         p.pop("ci_at", None)   # интервал перечитывания упавшего CI — от старой головы: новая читается сразу
+        for k in ("rebase_head", "await_merge"):
+            p.pop(k, None)     # S60-1: rebase и ожидание mergeable — про старую голову
     p["head"] = head  # после запросов: при сбое голова не считается увиденной
     said = []
     for c in comments:
@@ -305,9 +390,20 @@ def _check_pr(ctx, n, p, head, viewed=False):
             ctx.emit(f"gh:verdict:{c['id']}", "pr.changes", DIGEST, to,
                      f"#{n}: changes от «{v['lens']}» на {v['sha'][:9]}", "github", pr=n, sha=v["sha"], lens=v["lens"])
     # Строки тела (SE-50) — без pr.changes: тело пишет автор PR. Комментарий линзы на голову главнее её строки тела.
-    verdicts = quorum.with_body(p.get("body_verdicts") or [], said, head)
+    # github.body_verdicts: false — тело не голосует (tAIBE, COMMON п. 4): строки, разобранные до выключения, — тоже.
+    verdicts = quorum.with_body((p.get("body_verdicts") or []) if g.get("body_verdicts", True) else [], said, head)
     author = p["author_line"]
     ok, approved, changes, ci = quorum.quorum(verdicts, head, _quorum_checks(ctx, p), g["min_lenses"], author)
+    if ok and not fresh and (p.get("quorum_head") != head or p.get("await_merge")):
+        # S60-1: свежий gh pr view перед pr.quorum — новый approve при прежней голове: проверки и mergeable могли
+        # устареть (чужой мёрж). Кворум, конфликт и CI решаются по нему.
+        d, _, p["checks"] = _gh_pr(g["repo"], n, train.VIEW, head)
+        train.note(ctx, p, d, head)
+        ok, approved, changes, ci = quorum.quorum(verdicts, head, _quorum_checks(ctx, p), g["min_lenses"], author)
+    if ok:
+        ok = not train.hold(ctx, n, p, head)   # rebase, стопка, конфликт, UNKNOWN — pr.quorum нет (S60-1)
+    else:
+        p.pop("await_merge", None)
     own = quorum.author_approved(quorum.last_on_head(verdicts, head), author)
     p["changes_by"] = changes
     # CI нет (none) — ожидание не снимается: если проверки всё же запустят, кворум по ним — обычным правилом (SE-126).
@@ -319,6 +415,8 @@ def _check_pr(ctx, n, p, head, viewed=False):
         ctx.emit(f"gh:own:{n}:{head}", "pr.own", DIGEST, g["quorum_to"],
                  f"#{n}: approve автора {author} на {head[:9]} не засчитан — линз {len(approved)}/{g['min_lenses']}",
                  "github")
+    if ok:
+        p["quorum_head"] = head   # после чужого мёржа такой PR перечитывается (train.after_merge)
     if ok and ci == "none":
         ctx.emit(f"gh:quorum:{n}:{head}:none", "pr.quorum", NERVOUS, g["quorum_to"],
                  f"#{n} собран: approve {', '.join(approved)} на {head[:9]}, CI: none (проверок нет "

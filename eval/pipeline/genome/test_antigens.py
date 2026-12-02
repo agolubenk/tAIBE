@@ -167,6 +167,28 @@ CASES = {
                   ('ScheduleWakeup', {'delaySeconds': 3300, 'reason': 'x', 'prompt': 'x'}),
                   ('ScheduleWakeup', {'stop': True}), bash('sleep 3600; echo "timeout_ms": 3600000')],
     },
+    # SE-49: 14.11 — 143 open PRs, 110 full-list calls in 3 days (45 sessions) saw 30.
+    'gh-list-limit': {
+        'fire': [bash('gh pr list --state open --json number,title'), bash('gh pr list -R o/r --json number'),
+                 bash('gh issue list'), bash('gh run list --json status'),
+                 bash('x=$(gh pr list --state all --json number)'), bash('gh pr list --state open | wc -l'),
+                 bash("gh pr list --json number --jq '.[] | .number'"), bash('gh --repo o/r pr list'),
+                 bash('gh pr list --base dev --json number')],
+        'quiet': [bash('gh pr list --limit 500 --state open'), bash('gh pr list -L 50'), bash('gh pr list -L50'),
+                  bash('gh pr list --limit=500'), bash('gh pr list --head fix/a --state all --json number'),
+                  bash('gh pr list --search "SE-92 in:title" --state all'), bash('gh run list -w eval-ci.yml'),
+                  bash('gh pr view 12'), bash('echo "gh pr list"'), bash('grep -rn "gh pr list" eval'),
+                  bash('gh pr list --assignee @me'), bash('gh issue list -a @me --state open')],
+    },
+    # evolve 17.11 (#451): the auto-mode classifier denies a role session's removal of do-not-merge (16.11).
+    'dnm-label-remove': {
+        'fire': [bash('gh pr edit 390 --remove-label do-not-merge'),
+                 bash('gh pr edit 412 --remove-label do-not-merge && gh pr merge 412 --squash --match-head-commit a1'),
+                 bash('gh --repo org/app pr edit 7 --remove-label "needs-lens,do-not-merge"')],
+        'quiet': [bash('gh pr edit 390 --add-label do-not-merge'), bash('gh pr edit 390 --remove-label needs-lens'),
+                  bash("gh pr view 390 --json labels --jq '.labels[].name' | grep do-not-merge"),
+                  bash("grep -rn 'remove-label do-not-merge' docs")],
+    },
 }
 
 

@@ -72,6 +72,22 @@ ensure_certificate() {
 
 random_hex() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
 
+# notification_secret_key seals the ntfy / Gotify tokens and webhook secrets a
+# user saves (TB-19). A file that is there is never replaced: a new key leaves
+# the saved ones unreadable. A key still in .env goes into the file as it is,
+# so whatever it sealed opens; this script drops it from .env right after.
+ensure_notification_key() {
+  local file="$ROOT/secrets/notification_secret_key" key=""
+  [ -s "$file" ] && return 0
+  [ -f "$ROOT/.env" ] && key="$(sed -n 's/^NOTIFICATION_SECRET_ENCRYPTION_KEY=//p' "$ROOT/.env" | tail -1)"
+  case "$key" in \"*\" | \'*\') key="${key:1:${#key}-2}" ;; esac # as compose reads .env
+  (
+    umask 077
+    if [ -n "$key" ]; then printf '%s' "$key"; else random_hex; fi >"$file"
+  )
+  if [ -n "$key" ]; then log "секрет notification_secret_key перенесён из .env"; else log "создан секрет notification_secret_key"; fi
+}
+
 ensure_secrets() {
   install -d -m 0711 "$ROOT/secrets"
   local name file
@@ -94,7 +110,8 @@ ensure_secrets() {
     chown 1001:1001 "$ROOT/secrets/$name"
     chmod 0400 "$ROOT/secrets/$name"
   done
-  for optional in notion_token notebook_llm_key claude_mem_proxy_token; do
+  ensure_notification_key
+  for optional in notion_token notebook_llm_key claude_mem_proxy_token notification_secret_key ssr_push_github_token smtp_password; do
     if [ -f "$ROOT/secrets/$optional" ]; then
       chown 1001:1001 "$ROOT/secrets/$optional"
       chmod 0400 "$ROOT/secrets/$optional"
@@ -103,6 +120,9 @@ ensure_secrets() {
   # The Mac owns the memory proxy token (OPS-19): it is delivered, never made here.
   [ -s "$ROOT/secrets/claude_mem_proxy_token" ] ||
     log "ВНИМАНИЕ: нет secrets/claude_mem_proxy_token — app читает память без токена, это работает, только пока прокси Mac в режиме раскатки; доставка — mac/memory-token-push.sh"
+  # The owner delivers the SSR push-back token (TB-116); without it push-back stays off.
+  [ -s "$ROOT/secrets/ssr_push_github_token" ] ||
+    log "push-back SSR выключен: нет secrets/ssr_push_github_token (TB-116, README «SSR push-back»)"
 }
 
 write_files() {
@@ -115,22 +135,23 @@ write_files() {
   install -m 0700 "$here/wg-issue.sh" "$ROOT/wg-issue.sh"
   install -m 0700 "$here/wg-psk.sh" "$ROOT/wg-psk.sh"
   install -m 0700 "$here/mirror-setup.sh" "$ROOT/mirror-setup.sh"
+  install -m 0700 "$here/mem-stats.sh" "$ROOT/mem-stats.sh"
   bash "$here/render-tls.sh" "$here/tls.conf.template" "$ROOT/tls.conf" \
     "$WG_ADDR:$TLS_PORT" "$DOMAIN" 127.0.0.1:5180 || die "tls.conf не отрендерился"
 
-  # Keep the mirror, notebook, claude-mem and owner-queue settings the owner
-  # already filled in.
+  # Keep the mirror, notebook, claude-mem, owner-queue, mail, sign-in limit,
+  # edge entry and SSR push-back target settings the owner already filled in.
   [ -f "$ROOT/.env" ] && cp -a "$ROOT/.env" "$ROOT/.env.prev"
   local kept=""
   if [ -f "$ROOT/.env.prev" ]; then
-    kept="$(grep -E '^(NOTION_MIRROR|NOTEBOOK_LLM|CLAUDE_MEM|OQ|WG_MAC_SSH)_' "$ROOT/.env.prev" || true)"
+    kept="$(grep -E '^((NOTION_MIRROR|NOTEBOOK_LLM|CLAUDE_MEM|OQ|WG_MAC_SSH|SMTP)_|(DISABLE_AUTH_RATE_LIMIT|TB_EDGE_BIND|SSR_PUSH_TARGETS)=)' "$ROOT/.env.prev" || true)"
   fi
   {
     echo "TB_IMAGE=t-boards:$TB_TAG"
     echo "TB_DOMAIN=$DOMAIN"
     echo "TB_LE_VOLUME=$LE_VOLUME"
     if [ -n "$kept" ]; then printf '%s\n' "$kept"; fi
-    for var in NOTION_MIRROR_WORKSPACE_ID NOTION_MIRROR_DATABASES; do
+    for var in NOTION_MIRROR_WORKSPACE_ID NOTION_MIRROR_DATABASES SSR_PUSH_TARGETS; do
       grep -q "^$var=" <<<"$kept" || echo "$var="
     done
     # The Mac's read-only claude-mem proxy listens on its tunnel address.
@@ -249,7 +270,7 @@ main() {
   seed_admin
   seed_products
   smoke
-  log "готово: https://$DOMAIN (через WireGuard), вход admin / admin"
+  log "готово: https://$DOMAIN (через WireGuard; без него — если задан TB_EDGE_BIND и edge-nginx продукта), вход admin / admin"
   log "откат: cd $ROOT && cp .env.prev .env && docker compose -p t-boards up -d"
 }
 

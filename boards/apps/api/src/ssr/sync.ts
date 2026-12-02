@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { desc, eq, inArray } from "drizzle-orm";
+import { desc, eq, inArray, sql } from "drizzle-orm";
 import db from "../database";
 import {
   ssrBlobTable,
@@ -8,12 +8,18 @@ import {
   ssrVersionTable,
 } from "../database/ssr-schema";
 import { entityOfPath, isCorpusPath } from "./corpus";
+import { lockWorkspaceDrafts } from "./draft-matches";
 import { knownShas } from "./known-shas";
+import { keepOneLatest, supersedeLatest } from "./one-latest";
 import { replaceOpenDraft } from "./replace-open-draft";
 import { scanSecrets } from "./secret-scan";
 
 const sha256 = (text: string) =>
   createHash("sha256").update(text, "utf8").digest("hex");
+
+// Rows per push-baseline insert: 3 parameters a row, far under PostgreSQL's
+// 65535 per statement.
+const PUSH_STATE_CHUNK = 1000;
 
 export type SyncFile = { path: string; sha256: string; content?: string };
 
@@ -140,6 +146,8 @@ export async function syncCorpus(
   };
 
   await db.transaction(async (tx) => {
+    // Entities that got a new live version in this sync (TB-258).
+    const bumpedEntities: string[] = [];
     const newBlobs = [
       ...input.files
         .filter(
@@ -209,6 +217,9 @@ export async function syncCorpus(
     const byPath = new Map(
       existingEntities.map((entity) => [entity.path, entity]),
     );
+
+    // TB-149: drafts first, in id order, as the batch and single approve.
+    await lockWorkspaceDrafts(tx, workspaceId);
 
     for (const [path, group] of groups) {
       const snapshot = group.files
@@ -324,10 +335,8 @@ export async function syncCorpus(
             status: "draft",
           });
         } else {
-          await tx
-            .update(ssrVersionTable)
-            .set({ status: "superseded" })
-            .where(eq(ssrVersionTable.id, latest.id));
+          // TB-258: every live version of the entity (one-latest.ts).
+          await supersedeLatest(tx, [existing.id]);
           const number = latest.number + 1;
           const [version] = await tx
             .insert(ssrVersionTable)
@@ -358,8 +367,19 @@ export async function syncCorpus(
             versionId: version.id,
             number,
           });
+          bumpedEntities.push(existing.id);
         }
       }
+    }
+
+    // TB-258: the bumped entity rows are locked now; a version that went
+    // live meanwhile (one-latest.ts) is superseded, one statement for all.
+    if (bumpedEntities.length > 0) {
+      await keepOneLatest(
+        tx,
+        bumpedEntities,
+        result.bumped.map((bump) => bump.versionId),
+      );
     }
 
     // Entities whose files vanished from the manifest are archived (RU-13).
@@ -373,18 +393,27 @@ export async function syncCorpus(
       }
     }
 
-    // Per-file push baseline: what the repo looked like at this sync.
-    for (const file of input.files) {
+    // Per-file push baseline: what the repo looked like at this sync. One
+    // statement per PUSH_STATE_CHUNK files, not one per file: a manifest of
+    // 5000 files (TB-129) held the transaction for 5000 round trips. A path
+    // named twice keeps its last sha, as the per-file upsert did.
+    const baseline = [
+      ...new Map(input.files.map((file) => [file.path, file.sha256])),
+    ];
+    for (let at = 0; at < baseline.length; at += PUSH_STATE_CHUNK) {
       await tx
         .insert(ssrPushStateTable)
-        .values({
-          workspaceId,
-          path: file.path,
-          lastSyncedSha: file.sha256,
-        })
+        .values(
+          baseline
+            .slice(at, at + PUSH_STATE_CHUNK)
+            .map(([path, sha]) => ({ workspaceId, path, lastSyncedSha: sha })),
+        )
         .onConflictDoUpdate({
           target: [ssrPushStateTable.workspaceId, ssrPushStateTable.path],
-          set: { lastSyncedSha: file.sha256, updatedAt: new Date() },
+          set: {
+            lastSyncedSha: sql`excluded.${sql.identifier(ssrPushStateTable.lastSyncedSha.name)}`,
+            updatedAt: new Date(),
+          },
         });
     }
   });

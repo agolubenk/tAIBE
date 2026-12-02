@@ -4,8 +4,9 @@
     python3 infra/ai-council/glm_pr_review.py <PR> <out.json> [модель] [линзы.json] [max_tokens] [флаги]
     python3 infra/ai-council/glm_pr_review.py 161 /tmp/r.json --dry-run      # план вызовов без сети
 
-Запускать из основного checkout: отметка квоты подписки и счётчики бюджета живут в его
-`.claude/council/council.db`. В worktree базы нет — скрипт откажется, а не потратит квоту вслепую.
+Отметка квоты подписки и счётчики бюджета живут в `.claude/council/council.db` хоста (`TAIBE_HOST_ROOT`).
+`review_chain.sh` задаёт хост сам — repo_root продукта по умолчанию из `instances/`. Без базы скрипт откажется,
+а не потратит квоту вслепую.
 
 Зачем такой (14–15.10.2026, docs/specs/ai-council.md §17.7): линза «корректность» на диффах от ~500 строк
 падала 502 proxy_error — Z.AI рвёт генерацию через ~300 с, а `_post` повторял её четырежды: до 20 мин на
@@ -349,6 +350,8 @@ def run_review(client, calls: list, *, pr: str, model: str, prompt_of, max_token
                 if isinstance(f, dict):
                     rec["findings"].append({**f, "part": label} if call.part else f)
             rec["checked"].extend(c for c in (parsed.get("checked") or []) if c not in rec["checked"])
+            if verdict == "fail" and backend == "owui":   # 02.12: «fail» локальной модели перепроверяет следующее звено
+                part.update(ok=False, kind="escalate", error="локальная модель: fail — к следующему звену цепочки")
         else:
             kind = "other" if res.ok else classify_failure(res.error)
             part.update(kind=kind, error=(res.error or no_verdict(parsed))[:300])
@@ -404,15 +407,15 @@ def _parse_args(argv):
     ap.add_argument("--body-file", default="")
     ap.add_argument("--repo", default="", help="репозиторий PR owner/name; иначе GH_REPO или папка вызывающего")
     ap.add_argument("--dry-run", action="store_true", help="только план вызовов, без сети и базы")
-    ap.add_argument("--backend", choices=("glm", "opencode"), default="glm",
-                    help="кто рецензирует; цепочка opencode → glm → Claude — review_chain.sh")
+    ap.add_argument("--backend", choices=("glm", "opencode", "owui"), default="glm",
+                    help="кто рецензирует; цепочка owui → opencode → glm → Claude — review_chain.sh")
     ap.add_argument("--resume", default="", help="отчёт прошлого рецензента: прошедшие части не повторяются")
     args = ap.parse_args(argv)
-    args.model = args.model or ("glm-5" if args.backend == "glm"
-                                else os.environ.get("OPENCODE_REVIEW_MODEL", "opencode-go/glm-5.3"))
-    if args.attempt_timeout <= 0:  # 330 — под обрыв Z.AI; opencode отвечает дольше (OPS-53)
+    args.model = args.model or {"glm": "glm-5", "owui": "lensmap"}.get(  # owui: у линзы своя модель (owui_client)
+        args.backend, os.environ.get("OPENCODE_REVIEW_MODEL", "opencode-go/glm-5.3"))
+    if args.attempt_timeout <= 0:  # 330 — под обрыв Z.AI; opencode отвечает дольше (OPS-53); owui — 600
         from opencode_client import ATTEMPT_TIMEOUT
-        args.attempt_timeout = GLM_ATTEMPT_TIMEOUT if args.backend == "glm" else ATTEMPT_TIMEOUT
+        args.attempt_timeout = {"glm": GLM_ATTEMPT_TIMEOUT, "owui": 600}.get(args.backend, ATTEMPT_TIMEOUT)
     return args
 
 
@@ -420,6 +423,7 @@ def main(argv=None) -> int:
     args = _parse_args(argv)
     try:
         lenses = json.loads(Path(args.lenses).read_text()) if args.lenses else DEFAULT_LENSES
+        lenses = {k: {**v, "split": True} for k, v in normalize_lenses(lenses).items()} if args.backend == "owui" else lenses
         repo = pr_repo.resolve_repo(args.repo, probe=not args.diff_file)
         diff, body = pr_repo.pr_inputs(args.pr, repo, diff_file=args.diff_file, body_file=args.body_file)
         calls, skipped, whole = plan_calls(lenses, diff, max(args.chunk_chars, 2000))
@@ -467,13 +471,16 @@ def main(argv=None) -> int:
     if args.backend == "opencode":
         from opencode_client import OpencodeClient
         report, code = review(OpencodeClient(timeout=args.attempt_timeout))
+    elif args.backend == "owui":  # модели ai.hrhrm-v2.com, по одной, чат сайта главнее (owui_client.py)
+        report, code = review(__import__("owui_client").OwuiClient(timeout=args.attempt_timeout, log=print))
     else:
         import cloud
         import config as cfg_mod
         import glm_mode
         from store import DB_PATH, Store
         if not DB_PATH.exists():
-            print(f"нет {DB_PATH} — квота и бюджет не видны; запускайте из основного checkout", file=sys.stderr)
+            print(f"нет {DB_PATH} — квота и бюджет не видны; запускайте через review_chain.sh "
+                  "или с TAIBE_HOST_ROOT=<repo_root из instances/>", file=sys.stderr)
             return EXIT_START
         cfg = cfg_mod.load(HERE / "config.toml", strict=False)
         with Store() as store:
@@ -490,7 +497,7 @@ def main(argv=None) -> int:
     print(f"\nитог: {sum(1 for k, v in report.items() if k != '_meta' and v['ok'])}/{len(per_lens)} линз прошли"
           + (f"; остановлено — {meta['stopped']}" if meta["stopped"] else ""))
     if meta["not_passed"]:
-        nxt = "GLM (review_chain.sh)" if args.backend == "opencode" else "Claude, не больше 2 линз-агентов"
+        nxt = {"owui": "opencode", "opencode": "GLM"}.get(args.backend, "Claude, не больше 2 линз-агентов")
         print(f"не пройдены на {args.backend} (подхватить: {nxt}): " + "; ".join(meta["not_passed"]))
     return code
 

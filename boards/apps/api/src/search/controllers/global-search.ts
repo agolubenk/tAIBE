@@ -1,4 +1,4 @@
-import { and, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import db from "../../database";
 import {
   activityTable,
@@ -11,9 +11,11 @@ import {
 import { canAccessProject } from "../../project-access/can-access-project";
 import { projectAccessCondition } from "../../project-access/project-access-condition";
 import { isMarkerQuery } from "../../utils/visible-match";
-import { TASK_SHORT_ID_PATTERN } from "../task-short-id";
+import type { SearchResult } from "../search-result";
 import { getActivitySearchContent } from "./activity-content";
-import { findTaskByShortId } from "./short-id-task";
+import { searchableActivityText } from "./activity-search-text";
+import { exactTaskMatches } from "./exact-task-match";
+import { queryWords, wordConditions } from "../query-words";
 import { searchWindow } from "./visible-rows";
 
 type SearchParams = {
@@ -32,26 +34,6 @@ type SearchParams = {
   limit?: number;
   /** A caller with a token reads masked text: matches count only in it (TB-191). */
   tokenCaller?: boolean;
-};
-
-type SearchResult = {
-  id: string;
-  type: "task" | "project" | "workspace" | "comment" | "activity";
-  title: string;
-  description?: string;
-  content?: string;
-  projectId?: string;
-  projectName?: string;
-  workspaceId?: string;
-  workspaceName?: string;
-  userId?: string;
-  userName?: string;
-  createdAt: Date;
-  relevanceScore: number;
-  taskNumber?: number;
-  projectSlug?: string;
-  priority?: string;
-  status?: string;
 };
 
 async function globalSearch(params: SearchParams): Promise<{
@@ -73,9 +55,12 @@ async function globalSearch(params: SearchParams): Promise<{
   if (tokenCaller && isMarkerQuery(query)) {
     return { results: [], totalCount: 0, searchQuery: query };
   }
+  // TB-162: each word of the query in any field, in any order.
+  const words = queryWords(query);
+  const match = wordConditions(words);
   // TB-191: a caller with a token gets the newest candidates, scored again
   // on the text it reads; the owner keeps the SQL ranking.
-  const { rows, order, budget, pick } = searchWindow(tokenCaller, query, limit);
+  const { rows, order, budget, pick } = searchWindow(tokenCaller, words, limit);
 
   let resolvedUserId = userId;
   if (!resolvedUserId && userEmail) {
@@ -111,7 +96,6 @@ async function globalSearch(params: SearchParams): Promise<{
   }
 
   const results: SearchResult[] = [];
-  const searchPattern = `%${query.toLowerCase()}%`;
 
   const workspaceFilter = and(
     workspaceId
@@ -120,69 +104,33 @@ async function globalSearch(params: SearchParams): Promise<{
     projectAccessCondition(resolvedUserId, projectTable.id),
   );
 
-  // Check if query matches short-id pattern (e.g. "DEP-23"). `generateProjectSlug`
-  // normalizes to NFKC before it stores a key, so the query is normalized too,
-  // or a decomposed "ПА-23" would never reach the stored composed form.
-  const shortIdMatch = query.normalize("NFKC").match(TASK_SHORT_ID_PATTERN);
-
-  const shortIdNumber = Number(shortIdMatch?.[2]);
-
   if (type === "all" || type === "tasks") {
     const seenTaskIds = new Set<string>();
 
-    // If query matches short-id pattern, look up by project slug + task number first
-    if (
-      shortIdMatch?.[1] &&
-      Number.isSafeInteger(shortIdNumber) &&
-      shortIdNumber > 0 &&
-      shortIdNumber <= 2_147_483_647
-    ) {
-      const slug = shortIdMatch[1];
-      const taskNumber = shortIdNumber;
-
-      const shortIdTasks = await findTaskByShortId(
-        slug,
-        taskNumber,
-        workspaceFilter,
-        projectId,
-      );
-
-      for (const task of shortIdTasks) {
-        seenTaskIds.add(task.id);
-        results.push({
-          id: task.id,
-          type: "task",
-          title: task.title,
-          description: task.description || undefined,
-          projectId: task.projectId,
-          projectName: task.projectName || undefined,
-          projectSlug: task.projectSlug || undefined,
-          workspaceId: task.workspaceId || undefined,
-          workspaceName: task.workspaceName || undefined,
-          userId: task.userId || undefined,
-          userName: task.userName || undefined,
-          createdAt: task.createdAt,
-          relevanceScore: 10, // Highest relevance for exact short-id match
-          taskNumber: task.taskNumber || undefined,
-          priority: task.priority || undefined,
-          status: task.status,
-        });
-      }
+    // The card the query names exactly (Notion id or link, key "DEP-23") first.
+    for (const task of await exactTaskMatches({
+      query,
+      workspaceFilter,
+      projectId,
+    })) {
+      seenTaskIds.add(task.id);
+      results.push(task);
     }
 
     // Also run text search for tasks
     const taskRelevanceScore = sql<number>`
       CASE
-        WHEN LOWER(${taskTable.title}) LIKE ${searchPattern} THEN 3
-        WHEN LOWER(${taskTable.description}) LIKE ${searchPattern} THEN 2
+        WHEN ${match.allIn(taskTable.title)} THEN 3
+        WHEN ${match.allIn(taskTable.description)} THEN 2
         ELSE 1
       END
     `;
 
-    const tasksFit = budget(taskTable.createdAt, [
-      taskTable.title,
-      taskTable.description,
-    ]);
+    const tasksFit = budget(
+      taskTable.createdAt,
+      [taskTable.title],
+      [taskTable.description],
+    );
     const taskQuery = db
       .select({
         id: taskTable.id,
@@ -210,10 +158,7 @@ async function globalSearch(params: SearchParams): Promise<{
         and(
           workspaceFilter,
           projectId ? eq(taskTable.projectId, projectId) : undefined,
-          or(
-            ilike(taskTable.title, searchPattern),
-            ilike(taskTable.description, searchPattern),
-          ),
+          match.inAnyField([taskTable.title, taskTable.description]),
         ),
       )
       .orderBy(...order(taskRelevanceScore, taskTable.createdAt))
@@ -250,16 +195,17 @@ async function globalSearch(params: SearchParams): Promise<{
   if (type === "all" || type === "projects") {
     const projectRelevanceScore = sql<number>`
       CASE
-        WHEN LOWER(${projectTable.name}) LIKE ${searchPattern} THEN 3
-        WHEN LOWER(${projectTable.description}) LIKE ${searchPattern} THEN 2
+        WHEN ${match.allIn(projectTable.name)} THEN 3
+        WHEN ${match.allIn(projectTable.description)} THEN 2
         ELSE 1
       END
     `;
 
-    const projectsFit = budget(projectTable.createdAt, [
-      projectTable.name,
-      projectTable.description,
-    ]);
+    const projectsFit = budget(
+      projectTable.createdAt,
+      [projectTable.name],
+      [projectTable.description],
+    );
     const projectQuery = db
       .select({
         id: projectTable.id,
@@ -277,10 +223,7 @@ async function globalSearch(params: SearchParams): Promise<{
       .where(
         and(
           workspaceFilter,
-          or(
-            ilike(projectTable.name, searchPattern),
-            ilike(projectTable.description, searchPattern),
-          ),
+          match.inAnyField([projectTable.name, projectTable.description]),
         ),
       )
       .orderBy(...order(projectRelevanceScore, projectTable.createdAt))
@@ -310,16 +253,17 @@ async function globalSearch(params: SearchParams): Promise<{
   if (type === "all" || type === "workspaces") {
     const workspaceRelevanceScore = sql<number>`
       CASE
-        WHEN LOWER(${workspaceTable.name}) LIKE ${searchPattern} THEN 3
-        WHEN LOWER(${workspaceTable.description}) LIKE ${searchPattern} THEN 2
+        WHEN ${match.allIn(workspaceTable.name)} THEN 3
+        WHEN ${match.allIn(workspaceTable.description)} THEN 2
         ELSE 1
       END
     `;
 
-    const workspacesFit = budget(workspaceTable.createdAt, [
-      workspaceTable.name,
-      workspaceTable.description,
-    ]);
+    const workspacesFit = budget(
+      workspaceTable.createdAt,
+      [workspaceTable.name],
+      [workspaceTable.description],
+    );
     const workspaceQuery = db
       .select({
         id: workspaceTable.id,
@@ -329,18 +273,12 @@ async function globalSearch(params: SearchParams): Promise<{
         relevanceScore: workspaceRelevanceScore.as("relevanceScore"),
         fits: workspacesFit.fits,
       })
+      // TB-197: no join with the members; it gave one row per member.
       .from(workspaceTable)
-      .leftJoin(
-        workspaceUserTable,
-        eq(workspaceTable.id, workspaceUserTable.workspaceId),
-      )
       .where(
         and(
           inArray(workspaceTable.id, accessibleWorkspaceIds),
-          or(
-            ilike(workspaceTable.name, searchPattern),
-            ilike(workspaceTable.description, searchPattern),
-          ),
+          match.inAnyField([workspaceTable.name, workspaceTable.description]),
         ),
       )
       .orderBy(...order(workspaceRelevanceScore, workspaceTable.createdAt))
@@ -366,11 +304,10 @@ async function globalSearch(params: SearchParams): Promise<{
   }
 
   if (type === "all" || type === "comments" || type === "activities") {
-    const searchableActivityText = sql<string>`COALESCE(${activityTable.content}, CAST(${activityTable.eventData} AS text), '')`;
     const activityRelevanceScore = sql<number>`
       CASE
-        WHEN LOWER(${searchableActivityText}) LIKE ${searchPattern} THEN 2
-        WHEN LOWER(${taskTable.title}) LIKE ${searchPattern} THEN 1
+        WHEN ${match.allIn(searchableActivityText)} THEN 2
+        WHEN ${match.allIn(taskTable.title)} THEN 1
         ELSE 1
       END
     `;
@@ -378,11 +315,11 @@ async function globalSearch(params: SearchParams): Promise<{
     // The event is shown only when the activity has no text of its own
     // (getActivitySearchContent), so it is read, and counted, only then.
     const shownEventData = sql`CASE WHEN COALESCE(${activityTable.content}, '') = '' THEN ${activityTable.eventData} END`;
-    const activitiesFit = budget(activityTable.createdAt, [
-      activityTable.content,
-      sql`CAST(${shownEventData} AS text)`,
-      taskTable.title,
-    ]);
+    const activitiesFit = budget(
+      activityTable.createdAt,
+      [taskTable.title],
+      [activityTable.content, sql`CAST(${shownEventData} AS text)`],
+    );
     const activityQuery = db
       .select({
         id: activityTable.id,
@@ -412,10 +349,7 @@ async function globalSearch(params: SearchParams): Promise<{
         and(
           workspaceFilter,
           projectId ? eq(taskTable.projectId, projectId) : undefined,
-          or(
-            ilike(searchableActivityText, searchPattern),
-            ilike(taskTable.title, searchPattern),
-          ),
+          match.inAnyField([searchableActivityText, taskTable.title]),
           type === "comments" ? eq(activityTable.type, "comment") : undefined,
         ),
       )

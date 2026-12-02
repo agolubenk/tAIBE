@@ -11,7 +11,6 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import * as Sentry from "@sentry/node";
 import type { Session, User } from "better-auth/types";
 import { eq, sql } from "drizzle-orm";
-import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Hono } from "hono";
 import { compress } from "hono/compress";
 import { cors } from "hono/cors";
@@ -38,6 +37,7 @@ import {
   validationHook,
   validationHookWithMessage,
 } from "./errors/validation-error";
+import { migrateWithDriftCheck } from "./database/migrate-with-drift-check";
 import { prepareDatabaseStartup } from "./database/prepare-database-startup";
 import { waitForDatabase } from "./database/wait-for-database";
 import discordIntegration from "./discord-integration";
@@ -83,6 +83,7 @@ import { descriptionPageQuery, listTasksQuery } from "./task/schema";
 import taskRelation from "./task-relation";
 // t-boards
 import agentIdentity from "./agent-identity";
+import agentJournal from "./agent-journal";
 import forest from "./forest";
 import notebook from "./notebook";
 import ssr from "./ssr";
@@ -103,13 +104,16 @@ import { assertApiKeyAuthRoute } from "./utils/api-key-auth-routes";
 import { apiKeyRejection } from "./utils/api-key-rejection";
 import type { ApiKeyWorkspaceScope } from "./utils/api-key-workspace-scope";
 import { applyApiKeyHeaders } from "./utils/apply-api-key-headers";
+import { isLoopbackOrigin } from "./utils/loopback-origin";
 import { authenticateApiRequest } from "./utils/authenticate-api-request";
 import {
   authorizeAssetAccess,
   isPublicAsset,
 } from "./utils/authorize-asset-access";
 import { getInvitationDetails } from "./utils/check-registration-allowed";
+import { authRateLimitWarning } from "./utils/auth-rate-limit";
 import { clientIpMiddleware } from "./utils/client-ip";
+import { exposeRetryAfter } from "./utils/expose-retry-after";
 import { migrateApiKeyReferenceId } from "./utils/migrate-apikey-reference-id";
 import { migrateNotificationPreferencesSchema } from "./utils/migrate-notification-preferences-schema";
 import { migrateSessionColumn } from "./utils/migrate-session-column";
@@ -258,6 +262,10 @@ export function createApp() {
     console.warn(
       "[cors] Neither CORS_ORIGINS nor KANEO_CLIENT_URL is set, so cross-origin requests are refused. Same-origin deployments (the bundled image) are unaffected; set KANEO_CLIENT_URL if the web app is served from another origin.",
     );
+  } else if (!corsOrigins) {
+    console.warn(
+      "[cors] Neither CORS_ORIGINS nor KANEO_CLIENT_URL is set, and NODE_ENV is not production: only loopback origins (localhost, 127.0.0.1, [::1]) may make cross-origin requests.",
+    );
   }
 
   app.use(
@@ -272,9 +280,12 @@ export function createApp() {
       ],
       origin: (origin) => {
         // Reflecting an arbitrary origin alongside credentials lets any site
-        // read authenticated responses, so it stays a development convenience.
+        // read authenticated responses. Unconfigured development answers
+        // pages served from this machine only (TB-87).
         if (!corsOrigins) {
-          return reflectUnconfiguredOrigins ? origin || "*" : null;
+          return reflectUnconfiguredOrigins && isLoopbackOrigin(origin)
+            ? origin
+            : null;
         }
 
         if (!origin) {
@@ -293,6 +304,8 @@ export function createApp() {
 
   const api = new OpenAPIHono<ApiVariables>({ defaultHook: validationHook });
 
+  // Outer: runs after applyApiKeyHeaders (TB-31 R-8).
+  api.use("*", exposeRetryAfter);
   api.use("*", applyApiKeyHeaders);
 
   const apiKeyRateLimited = api.openAPIRegistry.registerComponent(
@@ -931,6 +944,8 @@ export function createApp() {
   const taskRelationApi = api.route("/task-relation", taskRelation);
   const forestApi = api.route("/forest", forest);
   const agentIdentityApi = api.route("/agent-identity", agentIdentity);
+  // TB-135: not a workspace route, so a one-workspace key is refused (R-002).
+  const agentJournalApi = api.route("/agent-journal", agentJournal);
   const notebookApi = api.route("/notebook", notebook);
   const ssrApi = api.route("/ssr", ssr);
   const externalLinkApi = api.route("/external-link", externalLink);
@@ -963,12 +978,13 @@ export function createApp() {
       assertWebSocketOrigin(c.req.raw.headers);
 
       const userId = c.get("userId");
+      const sessionId = c.get("session")?.id;
       let conn: ReturnType<typeof addUserConnection> | null = null;
 
       return {
         onOpen(_evt, ws) {
           if (userId) {
-            conn = addUserConnection(userId, ws);
+            conn = addUserConnection(userId, ws, sessionId);
             void syncWorkspaceAccess(userId, ws);
           }
         },
@@ -1011,6 +1027,7 @@ export function createApp() {
 
       const windowId = c.req.query("windowId");
       const initiatorId = windowId ? `${userId}:${windowId}` : userId;
+      const sessionId = c.get("session")?.id;
       let conn: ReturnType<typeof addConnection> | null = null;
 
       return {
@@ -1022,6 +1039,7 @@ export function createApp() {
               userId,
               initiatorId,
               workspaceId,
+              sessionId,
             );
           }
         },
@@ -1068,6 +1086,7 @@ export function createApp() {
     taskRelationApi,
     forestApi,
     agentIdentityApi,
+    agentJournalApi,
     notebookApi,
     ssrApi,
     telegramIntegrationApi,
@@ -1101,9 +1120,8 @@ export async function runStartupTasks() {
       await migrateSessionColumn();
 
       console.log("🔄 Migrating database...");
-      await migrate(getDatabase(), {
-        migrationsFolder: `${currentDir}/../drizzle`,
-      });
+      // migrate(), then TB-64: an applied migration whose file changed afterwards.
+      await migrateWithDriftCheck(getDatabase(), `${currentDir}/../drizzle`);
       console.log("✅ Database migrated successfully!");
       // Renames rows of "column", so it runs after the migrations that create
       // the table: before them a fresh database has no "column" and startup fails.
@@ -1136,6 +1154,9 @@ export async function startServer(
     console.error("❌ Database migration failed!", error);
     process.exit(1);
   }
+
+  const rateLimitWarning = authRateLimitWarning();
+  if (rateLimitWarning) console.warn(rateLimitWarning);
 
   let shuttingDown = false;
 
@@ -1238,6 +1259,7 @@ const {
   taskRelationApi,
   forestApi,
   agentIdentityApi,
+  agentJournalApi,
   notebookApi,
   ssrApi,
   telegramIntegrationApi,
@@ -1290,6 +1312,7 @@ export type AppType =
   | typeof taskRelationApi
   | typeof forestApi
   | typeof agentIdentityApi
+  | typeof agentJournalApi
   | typeof notebookApi
   | typeof ssrApi
   | typeof externalLinkApi

@@ -15,6 +15,14 @@ Python-сервис вне npm workspaces: `supervisor.py` (оркестраци
   Неверный env (относительный путь, нет каталога, нет `.claude/council/council.db`) — ошибка на импорте. Рабочая база
   не создаётся молча: `AI_COUNCIL_INIT_DB=1 python3 infra/ai-council/store.py`. Схему одной базы, которую читают две
   копии кода, меняем только добавлением (`ADDED_COLUMNS`). Проверка — `selftest_host_root.py [--live <хост>]`.
+- **Знание о коде продукта — поля `council`, не код (Ф2 OPS-23).** Стек в промпте ревью, «модуль → корни кода»
+  (ключи — словарь модулей карточки), корни поиска по умолчанию, схема Prisma — `product.py`. Поля лежат в
+  `instances/<slug>.json` (tAIBE) или, у закрытого продукта, в файле его репозитория: в instances только
+  `"council": {"file": "<путь>"}` — карта кода HR в публичный репозиторий не попадает (решение владельца
+  `d-taibe-ops23-m1-publish-1411` = B). Продукт: `COUNCIL_PRODUCT`, иначе `repo_root` = хост (или хост внутри него —
+  worktree), иначе имя папки (CI). Нет продукта, поля или файла — шаг пропускается; ошибка в файлах не останавливает
+  консилиум (строка в stderr). Сверка — `supervisor.py doctor [--product <slug>]` (источник полей, пути только от
+  корня продукта) и `selftest_product.py`.
 - **Локальные модели (Ollama) — строго последовательно:** никаких параллельных или пакетных local-инференсов —
   железо разработчика этого не выдерживает (memory-guard откладывает прогон, а не грузит модель в своп). Между
   процессами — файловый лок `ollama.local_inference_slot` на каждый вызов, один на машину для всех хостов
@@ -25,7 +33,7 @@ Python-сервис вне npm workspaces: `supervisor.py` (оркестраци
   `supervisor.py status`: держатель пишет «pid кто» в файл замка (flock на macOS не виден в lsof), состояние `T` —
   процесс остановлен Ctrl+Z или SIGSTOP (OPS-31). Одна L-модель на Mac — машинный лок `large-model.lock` рядом
   (внешний, на блок `large_model`; лок инференса — внутренний, на вызов), лок в `council.db` — под ним (OPS-29); его
-  держатель — строка «лок L-модели» в status. Облачные полосы воркера (`council-cloud-N`,
+  держатель — строка «лок L-модели» в status. Шлюз моделей и прогрев берут его для L-модели в том же порядке (OPS-59). Облачные полосы воркера (`council-cloud-N`,
   режим GLM 5.x, ~350 МБ на полосу) выключены: узкое место — 5-часовая квота Coding Plan, а не последовательность.
 - **Квота подписки (Z.AI 1308/1310) — ждать сброса:** отметка `cloud_quota:<провайдер>` в `council_state` (общая для
   процессов, не дальше 6 ч — затем перепроверка одним вызовом), прогон возвращается на место до сброса
@@ -71,7 +79,8 @@ Python-сервис вне npm workspaces: `supervisor.py` (оркестраци
 
 `npm run ai-council:doctor` · `:status` · `:selftest` · `:cards` (t-boards: `-- --q OPS-26`) · `:run -- --card OPS-26` · `:plan` / `:plan-apply` ·
 `:review` · `:gateway` + `:ui` · `:learning-stats` · `:cloud-ping`. Ревью PR — цепочка opencode → GLM → Claude
-`infra/ai-council/review_chain.sh <PR> <out.json>` из основного checkout; одно звено — `glm_pr_review.py <PR> <out.json>
+`infra/ai-council/review_chain.sh <PR> <out.json>` из любой папки (хост с базой консилиума — `TAIBE_HOST_ROOT`, без неё
+repo_root продукта по умолчанию из `instances/`); одно звено — `glm_pr_review.py <PR> <out.json>
 [--backend opencode] [--resume <прошлый out.json>]` (`--dry-run` — план вызовов; спека §17.7). Репозиторий PR —
 `--repo owner/name`, `GH_REPO` или папка вызывающего (`pr_repo.py`); `run_id` в расходе — `<продукт>:pr-<N>`.
 

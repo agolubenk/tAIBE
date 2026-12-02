@@ -3,7 +3,8 @@
 # emulation). Runs the real compose.yml as project tb-selftest on an empty
 # database, so migrations run from scratch, unlike the dev database.
 # Checks: health, migrations = journal, admin and products seed, TLS proxy with a
-# self-signed certificate, a backup dump and its restore. Cleans up after itself.
+# self-signed certificate, a backup dump and its restore, the memory sampler.
+# Cleans up after itself.
 # Usage: deploy/vps/selftest.sh <image-tag> <scratch-dir>
 set -euo pipefail
 
@@ -71,6 +72,11 @@ done
 }
 log "app healthy"
 
+# TB-124: the memory sampler reads this project's containers and their limits.
+mem="$(TB_COMPOSE_PROJECT="$project" TB_MEM_STATS_DIR="$root/mem-stats" bash "$vps/mem-stats.sh" sample 0 2>/dev/null)"
+grep -qE $'\tapp\t[0-9]+\.[0-9]\t1024$' "$mem" || fail "mem-stats: no app row with the 1g limit in $mem"
+log "mem-stats: $(cut -f2 "$mem" | sort | tr '\n' ' ')"
+
 journal="$(node -e "process.stdout.write(String(require(process.argv[1]).entries.length))" \
   "$app/apps/api/drizzle/meta/_journal.json")"
 applied="$("${compose[@]}" exec -T postgres psql -U t_boards -d t_boards -Atc \
@@ -122,7 +128,10 @@ health="$(curl -sk --resolve "$domain:18443:127.0.0.1" "https://$domain:18443/ap
 [ -n "$health" ] || fail "no answer through tls"
 hsts="$(curl -skI --resolve "$domain:18443:127.0.0.1" "https://$domain:18443/" | grep -ci '^strict-transport-security' || true)"
 [ "$hsts" -ge 1 ] || fail "no HSTS header"
-log "tls proxy: $health, HSTS present"
+# OPS-65: env.sh renders the CSP at start; the tls proxy passes it through.
+csp="$(curl -skI --resolve "$domain:18443:127.0.0.1" "https://$domain:18443/" | grep -ci "^content-security-policy-report-only: default-src 'self'" || true)"
+[ "$csp" -ge 1 ] || fail "no Content-Security-Policy-Report-Only header"
+log "tls proxy: $health, HSTS and CSP (report-only) present"
 
 "${compose[@]}" up -d backup 2>&1 | tail -1 || true
 for _ in $(seq 1 30); do
