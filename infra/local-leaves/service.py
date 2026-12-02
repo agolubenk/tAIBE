@@ -25,7 +25,8 @@ SNAPS = os.path.expanduser("~/.local/state/taibe/local-leaves/service-snapshots"
 
 def preset_body(p: dict) -> dict:
     return {"id": p["id"], "base_model_id": p["base"], "name": p["name"], "is_active": True,
-            "meta": {"description": p["description"], "subagents": {"model_ids": p.get("subagents", [])}},
+            "meta": {"description": p["description"], "subagents": {"model_ids": p.get("subagents", [])},
+                     "capabilities": p.get("capabilities"), "builtinTools": {}, "defaultFeatureIds": []},
             "params": p["params"]}
 
 
@@ -37,7 +38,8 @@ def preset_differs(have: dict, want: dict) -> bool:
     return (have.get("base_model_id") != want["base_model_id"] or have.get("name") != want["name"]
             or (have.get("params") or {}) != want["params"]
             or ((have.get("meta") or {}).get("description")) != want["meta"]["description"]
-            or ((have.get("meta") or {}).get("subagents") or {}).get("model_ids", []) != want["meta"]["subagents"]["model_ids"])
+            or ((have.get("meta") or {}).get("subagents") or {}).get("model_ids", []) != want["meta"]["subagents"]["model_ids"]
+            or (have.get("meta") or {}).get("capabilities") != want["meta"]["capabilities"])
 
 
 def router_body(r: dict) -> dict:
