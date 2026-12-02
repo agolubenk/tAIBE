@@ -34,6 +34,7 @@ sys.path.insert(0, HERE)
 import actions  # noqa: E402
 import budget  # noqa: E402
 import gh_source  # noqa: E402
+import mem_health  # noqa: E402
 import digest  # noqa: E402
 import sources  # noqa: E402
 from journal import ALL, DIGEST, NERVOUS, Journal, addressed, now_iso, read_from  # noqa: E402
@@ -146,7 +147,7 @@ def peer_emit(peer, write):
 
 
 POLLS = [("github", gh_source.poll_github), ("queue", sources.poll_queue), ("system", sources.poll_system),
-         ("budget", actions.poll_budget)]
+         ("budget", actions.poll_budget), ("mem", mem_health.poll_mem_health)]
 
 
 def one_pass(ctx, polls=None, finish=True):
@@ -489,6 +490,8 @@ def main():
     for q in (t, e, s):
         q.add_argument("--product", help="slug продукта из instances/ (OPS-25)")
     a = p.parse_args()
+    global STATE_DIR   # SE-171: emit, tap и status из worktree — состояние основного checkout
+    STATE_DIR = state_io.shared_state_dir(HERE, STATE_DIR, a.cmd)
     return {"run": cmd_run, "once": cmd_once, "tap": cmd_tap, "emit": cmd_emit, "status": cmd_status}[a.cmd](cfg, a)
 
 

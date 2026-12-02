@@ -7,6 +7,7 @@ import {
 
 export { looksLikePassphrase, looksLikeSecret } from "./value-shape.js";
 
+import { NAME_PATTERNS } from "./names.js";
 import { pem } from "./pem.js";
 
 export type SecretKind =
@@ -83,6 +84,29 @@ function afterDropping(value: string, dropping: number): number {
 // value that goes on after the mask is a value (role 4 #401 N1).
 const SEPARATOR_BEFORE_MASK = /^[=>:]+[ \t]*["'`]?\[REDACTED:[a-z_]+\]/;
 
+// TB-213: the character after a value is a type context (value-shape.ts,
+// TB-193) only in an annotation: a bare `:` between the name and the value,
+// with spaces or tabs around it (apiKey: ApiKeyRow,). After `=`, `:=`, `=>`
+// or a quote the same capitalized words are a passphrase
+// (CLIENT_SECRET=<words>;), as in the CI scanner (TB-200, c900c20b8). The
+// patterns put only a quote, spaces and tabs between a name and its
+// separator. The scan back reads at most 65 characters (linear time): with
+// more spaces around the `:` the value is judged as after `=`.
+function annotation(text: string, start: number): boolean {
+  const stop = Math.max(-1, start - 66);
+  let i = start - 1;
+  const blank = () => {
+    while (i > stop && (text.charAt(i) === " " || text.charAt(i) === "\t")) {
+      i -= 1;
+    }
+  };
+  blank();
+  if (i <= stop || text.charAt(i) !== ":") return false;
+  i -= 1;
+  blank();
+  return i > stop && NAME_CHAR.test(text.charAt(i));
+}
+
 // TB-199: before the new separators the base took the `=` of a glued `:=`
 // into the value (A_TOKEN:=<v>), and a filter accepts any value with `=` in
 // it that is long enough. A value right after `:=` or `=>` is also judged as
@@ -98,11 +122,38 @@ function accepts(
 ): boolean {
   const mask = SEPARATOR_BEFORE_MASK.exec(text.slice(start, start + 64));
   if (mask && mask[0].length >= value.length) return false;
-  const next = text.charAt(start + value.length);
+  const next = annotation(text, start) ? text.charAt(start + value.length) : "";
   if (accept(value, next)) return true;
   const operator = text.slice(Math.max(0, start - 2), start);
   if (operator === "=>" && codeName(value)) return false;
   return (operator === ":=" || operator === "=>") && accept(`=${value}`, next);
+}
+
+// SE-205 (Control N1 on #539): the patterns glue a closing `)` to the value,
+// and DROPS_VALUE drops it before the value is judged
+// (f(CLIENT_SECRET=<words>), CLIENT_SECRET=<key>)). One final `)` is cut,
+// and the rest is the value that is judged; the hit ends before the `)`. In
+// an annotation the `)` is then the character after the value, a type
+// context (f(apiKey: ApiKeyRow), TB-193). The `)` is cut in every context:
+// with an annotation value judged whole, its inner value
+// (k: x_api_key==<v>), judged with the cut, was masked only on a second
+// pass (TB-201 test).
+function judged(value: string): string {
+  return value.length > 1 && value.endsWith(")") ? value.slice(0, -1) : value;
+}
+
+// The length of the accepted value, or -1. A value that the base accepted
+// keeps its whole mask, `)` included (passwordAssignment has no filter).
+function acceptedLength(
+  accept: (value: string, next: string) => boolean,
+  text: string,
+  start: number,
+  value: string,
+): number {
+  if (accepts(accept, text, start, value)) return value.length;
+  const rest = judged(value);
+  if (rest === value) return -1;
+  return accepts(accept, text, start, rest) ? rest.length : -1;
 }
 
 // Replaces only group 1 of each match, keeping the surrounding context
@@ -141,8 +192,9 @@ function collectGroup(
       const value = match[group];
       const start = match.indices?.[group]?.[0];
       if (value === undefined || start === undefined) continue;
-      if (!accepts(accept, text, start, value)) continue;
-      hits.push({ kind, start, end: start + value.length });
+      const length = acceptedLength(accept, text, start, value);
+      if (length < 0) continue;
+      hits.push({ kind, start, end: start + length });
     }
     return hits.concat(innerHits(text, search, kind, group, accept, resumeIn));
   };
@@ -168,9 +220,13 @@ function innerHits(
     const value = match[group];
     const start = match.indices?.[group]?.[0];
     if (value === undefined || start === undefined) continue;
-    const accepted = accepts(accept, text, start, value);
-    if (accepted) hits.push({ kind, start, end: start + value.length });
-    const dropping = accepted ? -1 : lastDropping(value);
+    const length = acceptedLength(accept, text, start, value);
+    const accepted = length >= 0;
+    if (accepted) hits.push({ kind, start, end: start + length });
+    // SE-205: the search goes on after the last DROPS_VALUE character of the
+    // judged value. With the final `)` the base went on after the value, and
+    // an inner name lost its value (A_TOKEN=x(B_TOKEN=<v>)).
+    const dropping = accepted ? -1 : lastDropping(judged(value));
     if (dropping >= 0) limit = Math.max(limit, pattern.lastIndex);
     const resume =
       dropping >= 0 ? afterDropping(value, dropping) : resumeIn(value);
@@ -318,6 +374,10 @@ const passphraseAssignment = collectGroup(
   1,
   looksLikePassphrase,
 );
+// TB-266: client_secret, SECRET_KEY, githubToken (names.ts).
+const nameAssignments = NAME_PATTERNS.map(({ pattern, accept }) =>
+  collectGroup(pattern, "password_assignment", 1, accept),
+);
 
 // Long runs of the base64 alphabet that mix upper/lower/digit and carry
 // high Shannon entropy are almost always encoded key material. Hex digests
@@ -396,6 +456,7 @@ const detectors: Detector[] = [
   credentialAssignment,
   secretAssignment,
   passphraseAssignment,
+  ...nameAssignments,
   base64Blob,
 ];
 
