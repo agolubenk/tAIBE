@@ -30,6 +30,7 @@ LENSES = (
 )
 SYSTEM = ("You are a code reviewer with one lens. You get a task packet and a diff that another model wrote. You do not "
           "write code. Find only the defects that your lens covers. Use only the packet, the diff and the gate log. "
+          "Each finding must point to lines that are in the diff; count lines and sizes from the diff, do not guess. "
           "Do not call tools.")
 RETURN = ('Give exactly one fenced code block with the language tag `json` and no text outside it. The block has one '
           'object: {"verdict": "approve" or "changes", "findings": [{"severity": "critical" or "major" or "minor", '
@@ -44,8 +45,14 @@ class BadVerdict(ValueError):
 
 
 def prompt(lens: dict, packet_text: str, diff: str, gate_log: str) -> list:
-    """Chat messages for one lens."""
+    """Chat messages for one lens.
+
+    The RETRY section of the packet is cut off: it holds the findings of earlier attempts, and lenses repeated them
+    word for word even after the author fixed them (pilot L4 02.12: "approximately 126 lines" for a 37-line
+    function). A lens judges only the contract and the diff.
+    """
     log = "\n".join(gate_log.splitlines()[-40:])
+    packet_text = packet_text.split("\n\nRETRY: ", 1)[0]
     user = (f"LENS: {lens['focus']}\n\nTASK PACKET (the contract of the author):\n{packet_text}\n\n"
             f"DIFF OF THE AUTHOR:\n```diff\n{diff}```\n\nGATE: the gate command passed. Last lines of its log:\n"
             f"```text\n{log}\n```\n\nRETURN: {RETURN}")

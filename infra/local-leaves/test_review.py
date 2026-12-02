@@ -28,6 +28,12 @@ class ReviewTest(unittest.TestCase):
         self.assertIn("l99", user)
         self.assertNotIn("l59\n", user)
 
+    def test_prompt_cuts_the_retry_section(self):
+        packet = "GOAL: x\n\nEGRESS: y\n\nRETRY: Attempt 1 failed: [lens major] old finding"
+        user = review.prompt(review.LENSES[0], packet, "+a\n", "")[1]["content"]
+        self.assertIn("EGRESS: y", user)
+        self.assertNotIn("old finding", user)
+
     def test_parse_approve_and_changes(self):
         self.assertEqual(review.parse(APPROVE), {"verdict": "approve", "findings": []})
         v = review.parse(MAJOR)
