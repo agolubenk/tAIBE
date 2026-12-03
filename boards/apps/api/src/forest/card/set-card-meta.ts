@@ -5,6 +5,7 @@ import type { AgentHeaders } from "../agent-guard/agent-headers";
 import { assertAgentLease } from "../agent-guard/assert-agent-lease";
 import { ForestError } from "../forest-error";
 import { writeJournal } from "../journal";
+import { publishCategoryChange } from "../permanence/publish-category-change";
 import {
   assertCategoryFits,
   type PermanenceValues,
@@ -114,6 +115,7 @@ export async function setCardMeta(input: {
     throw error;
   }
   await journal("allowed", fields.join(","));
+  if (permanence) await publishCategoryChange(taskId, actor.id);
   return toCardMeta(taskId, row);
 }
 
