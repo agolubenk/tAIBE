@@ -39,9 +39,12 @@ RETURN = ('Give exactly one fenced code block with the language tag `json` and n
           'object: {"verdict": "approve" or "changes", "findings": [{"severity": "critical" or "major" or "minor", '
           '"where": "<file>:<line>", "what": "<the defect and the fix, max 2 sentences>", "probe": "<Python code>"}]}. '
           'A critical or major finding needs a "probe": short Python code that imports the changed module by its name '
-          '(its folder is on sys.path, files are read relative to the repository root) and prints exactly DEFECT as '
-          'its last line if the defect is in the code, else OK. Catch exceptions in the probe and print DEFECT or OK. '
-          'A blocking finding without a probe, or with a probe that does not print DEFECT, becomes a note. "changes" '
+          '(its folder and the repository root are on sys.path, files are read relative to the repository root) and '
+          'prints exactly DEFECT as its last line if the defect is in the code, else OK. A crash of the probe is not a '
+          'defect: do not print DEFECT in a bare `except`, in `except Exception` or in `except ImportError`; such a '
+          'probe does not run. If the defect is an exception, catch only its type (`except KeyError:`) and print '
+          'DEFECT. A blocking finding without a probe, or with a probe that does not print DEFECT, becomes a note. '
+          '"changes" '
           'needs at least one critical or major finding. Max 8 findings. An empty findings list with "approve" is '
           'correct when you find no defect.')
 PROBE_MAX = 2000
