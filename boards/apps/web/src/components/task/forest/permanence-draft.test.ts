@@ -68,6 +68,35 @@ describe("permanenceToPatch", () => {
     });
   });
 
+  // Lens boards N1 on #599: the API keeps dueAt as it came; the input has
+  // minutes only. An untouched date must not rewrite the focus params.
+  it.each([
+    "2027-01-15T10:30:00Z",
+    "2027-01-15T10:30:45Z",
+    "2027-01-15T10:30:00.000Z",
+  ])("sends nothing for an untouched stored due date %s", (dueAt) => {
+    const meta = stored("focus", { state: "focus", dueAt });
+    expect(permanenceToPatch(meta, toPermanenceDraft(meta))).toEqual({
+      patch: {},
+      invalid: [],
+    });
+  });
+
+  it("sends a changed due date as ISO", () => {
+    const meta = stored("focus", {
+      state: "focus",
+      dueAt: "2027-01-15T10:30:45Z",
+    });
+    const { patch } = permanenceToPatch(
+      meta,
+      draftOf(meta, { dueAt: "2027-01-16T09:00" }),
+    );
+    expect(patch.permanenceParams).toEqual({
+      state: "focus",
+      dueAt: new Date("2027-01-16T09:00").toISOString(),
+    });
+  });
+
   it("keeps a card without a category as it is", () => {
     expect(permanenceToPatch(base, toPermanenceDraft(base))).toEqual({
       patch: {},

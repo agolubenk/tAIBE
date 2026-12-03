@@ -131,6 +131,7 @@ function builder(draft: PermanenceDraft) {
 function buildParams(
   category: PermanenceCategory,
   draft: PermanenceDraft,
+  storedDueAt: string | undefined,
 ): Built {
   const { invalid, required, optional, integer } = builder(draft);
   let params: Params;
@@ -163,8 +164,15 @@ function buildParams(
       else invalid.push("triggerDays");
     }
     const dueLocal = optional("dueAt");
-    const due = dueLocal ? new Date(dueLocal) : undefined;
-    if (due && Number.isNaN(due.getTime())) invalid.push("dueAt");
+    const parsed = dueLocal ? new Date(dueLocal) : undefined;
+    if (parsed && Number.isNaN(parsed.getTime())) invalid.push("dueAt");
+    const due = parsed && !Number.isNaN(parsed.getTime()) ? parsed : undefined;
+    // The input has minutes only, and the API keeps the string as it came
+    // (seconds, no milliseconds): an untouched date keeps the stored string.
+    const dueAt =
+      storedDueAt && dueLocal === isoToLocalInput(storedDueAt)
+        ? storedDueAt
+        : due?.toISOString();
     const episodeDays = integer("episodeDays", 1, 90, false);
     params = {
       state: draft.focusState,
@@ -172,9 +180,7 @@ function buildParams(
         ? { trigger: { bugs, days } }
         : {}),
       ...(optional("goal") ? { goal: optional("goal") } : {}),
-      ...(due && !Number.isNaN(due.getTime())
-        ? { dueAt: due.toISOString() }
-        : {}),
+      ...(dueAt ? { dueAt } : {}),
       ...(episodeDays !== undefined ? { episodeDays } : {}),
     };
   } else {
@@ -220,7 +226,12 @@ export function permanenceToPatch(
       ? { patch: {}, invalid: [] }
       : { patch: { permanence: null, permanenceParams: null }, invalid: [] };
   }
-  const { params, invalid } = buildParams(draft.category, draft);
+  const stored = record(meta.permanenceParams);
+  const storedDueAt =
+    meta.permanence === "focus" && typeof stored.dueAt === "string"
+      ? stored.dueAt
+      : undefined;
+  const { params, invalid } = buildParams(draft.category, draft, storedDueAt);
   if (invalid.length) return { patch: {}, invalid };
   if (
     draft.category === meta.permanence &&

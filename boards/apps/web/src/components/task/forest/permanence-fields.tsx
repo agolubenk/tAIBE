@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { useTranslation } from "react-i18next";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { MetaTextField } from "./meta-text-field";
@@ -28,10 +29,15 @@ function Choice<T extends string>({
   optionLabel: (option: T) => string;
   onChange: (value: T) => void;
 }) {
+  // The screen reader names the group by its visible label.
+  const labelId = useId();
   return (
     <div className="flex flex-col gap-1">
-      <span className="font-medium text-xs">{label}</span>
+      <span id={labelId} className="font-medium text-xs">
+        {label}
+      </span>
       <ToggleGroup
+        aria-labelledby={labelId}
         variant="outline"
         size="sm"
         className="flex-wrap"

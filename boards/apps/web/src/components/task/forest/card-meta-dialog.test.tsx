@@ -15,7 +15,11 @@ import type { CardMeta } from "./card-types";
 
 vi.mock("react-i18next", async (importOriginal) => ({
   ...(await importOriginal<typeof import("react-i18next")>()),
-  useTranslation: () => ({ t: (key: string) => key }),
+  // The reason shows after "|" so a test sees what the text gets.
+  useTranslation: () => ({
+    t: (key: string, options?: { reason?: string }) =>
+      options?.reason ? `${key}|${options.reason}` : key,
+  }),
 }));
 vi.mock("@/fetchers/forest/update-card-meta", () => ({ default: vi.fn() }));
 vi.mock("@/lib/toast", () => ({
@@ -122,10 +126,31 @@ describe("CardMetaDialog: permanent question (TB-45)", () => {
     expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ["tasks"] });
   });
 
-  it("names the owner's decision when the server asks for it", async () => {
+  // The bodies as the live API sends a ForestError: the forest code is the
+  // message prefix, body.code is generic (lens backend B1 on #599).
+  it.each([
+    [
+      403,
+      {
+        message:
+          "approval_required: removing a category is the owner's decision",
+        code: "FORBIDDEN",
+      },
+      "tasks:card.permanence.errors.ownerDecision|removing a category is the owner's decision",
+    ],
+    [
+      400,
+      {
+        message: "permanence_invalid: guard.ref: Too big",
+        code: "BAD_REQUEST",
+      },
+      "tasks:card.permanence.errors.invalid|guard.ref: Too big",
+    ],
+  ])("names a %i refusal in words", async (status, body, text) => {
     vi.mocked(updateCardMeta).mockRejectedValue(
-      new HttpError(403, "removing the category is the owner's decision", {
-        code: "approval_required",
+      await HttpError.fromResponse({
+        status,
+        text: async () => JSON.stringify(body),
       }),
     );
     renderDialog();
@@ -136,10 +161,13 @@ describe("CardMetaDialog: permanent question (TB-45)", () => {
     );
     type("guardRef", "apps/api/src/a.test.ts");
     fireEvent.click(save());
-    await waitFor(() =>
-      expect(toast.error).toHaveBeenCalledWith(
-        "tasks:card.permanence.errors.ownerDecision",
-      ),
-    );
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(text));
+  });
+
+  it("names each choice group for a screen reader", () => {
+    renderDialog();
+    expect(
+      screen.getByRole("group", { name: "tasks:card.fields.permanence" }),
+    ).toBeTruthy();
   });
 });
