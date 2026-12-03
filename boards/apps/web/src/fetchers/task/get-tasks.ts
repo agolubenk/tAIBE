@@ -18,9 +18,13 @@ async function getTasks(
       const response = await client.task.tasks[":projectId"].$get(
         {
           param: { projectId },
+          // A permanent question never closes and lives on the «Постоянные»
+          // tab, not in a column (TB-45 rule 4). This list feeds every view
+          // of the project: board, backlog, calendar, gantt.
           query: {
             page: String(page),
             limit: "100",
+            permanence: "none",
             ...(relatedPage ? { relatedPage: String(relatedPage) } : {}),
           },
         },
