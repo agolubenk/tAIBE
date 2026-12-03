@@ -15,6 +15,11 @@ A tree file is JSON:
 
 "defaults" and "common" are optional. A leaf value wins over a default. "lang" in a context item is optional.
 A context item {"skeleton": true} stands for the text common["skeleton"].
+
+Optional leaf keys of spec v0.6 (docs/specs/local-leaves.md, §Критерии листа):
+- "tests": ["infra/test_x.py"] — the test files that Claude wrote in the contract commit. They are not in "files",
+  the dispatcher gives their text in the packet, and an answer that changes them goes back to the model.
+- "exact": ["age = int((now - hb) // 60)"] — the contract formulas as code; the packet gives them in section EXACT.
 """
 import json
 import re
@@ -43,6 +48,24 @@ def _valid_context_item(item, common_skeleton) -> bool:
     if item.get("skeleton") is True:
         return isinstance(common_skeleton, str) and common_skeleton != ""
     return (1 if has_path else 0) + (1 if has_text else 0) == 1
+
+
+def _v06_errors(label, leaf) -> list:
+    """Errors of the optional keys "tests" and "exact" (spec v0.6)."""
+    errors = []
+    for key in ("tests", "exact"):
+        value = leaf.get(key, [])
+        if not _is_str_list(value) or "" in value:
+            errors.append("%s: %s is not a list of non-empty strings" % (label, key))
+    tests = leaf.get("tests", [])
+    if _is_str_list(tests):
+        files = leaf.get("files") if _is_str_list(leaf.get("files")) else []
+        for path in tests:
+            if path.startswith("/") or ".." in path.split("/"):
+                errors.append("%s: unsafe path: %s" % (label, path))
+            if path in files:
+                errors.append("%s: test file in files: %s" % (label, path))
+    return errors
 
 
 def _leaf_errors(index, leaf, ids, common_skeleton, defaults) -> list:
@@ -76,6 +99,8 @@ def _leaf_errors(index, leaf, ids, common_skeleton, defaults) -> list:
     for key in ("constraints", "acceptance"):
         if not _is_str_list(leaf.get(key)):
             errors.append("%s: %s is not a list of strings" % (label, key))
+
+    errors.extend(_v06_errors(label, leaf))
 
     context = leaf.get("context")
     if not isinstance(context, list):

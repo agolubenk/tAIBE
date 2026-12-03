@@ -212,6 +212,32 @@ class DispatchTest(unittest.TestCase):
         self.go(svc, "run", REF)
         self.assertEqual((svc.prompts, self.recs()["L1"]["state"]), ([], "paused"))
 
+    def test_v06_contract_test_in_packet_and_precheck_before_gate(self):
+        """Spec v0.6: the test of the contract commit is in the packet; a changed test and code that does not compile
+        go back to the model without a gate run."""
+        self.write("pkg/test_x.py", "import x\nassert x.X == 1\n")
+        self.commit("contract test")
+        subprocess.run(["git", "-C", self.repo, "branch", "-q", "-f", BRANCH, "main"], check=True)
+        self.tree([{"id": "L1", "tests": ["pkg/test_x.py"]}])
+        gates, real = [], dispatch.sandbox.check_files
+        dispatch.sandbox.check_files = lambda *a, **k: gates.append(1) or real(*a, **k)
+        changed_test = ANSWER + "=== FILE: pkg/test_x.py ===\nassert True\n=== END FILE ===\n"
+        svc = FakeService([changed_test, "=== FILE: pkg/x.py ===\nX = (\n=== END FILE ===\n", ANSWER])
+        self.go(svc, "run", REF)
+        self.assertEqual((self.recs()["L1"]["state"], self.recs()["L1"]["attempts"], len(gates)), ("gate_ok", 3, 1))
+        self.assertEqual([e["step"] for e in self.state()["log"]], ["precheck", "precheck", "gate_ok"])
+        self.assertIn("The tests that the gate runs (fixed): pkg/test_x.py:\n```python\nimport x\nassert x.X == 1\n",
+                      svc.prompts[0])
+        self.assertIn("2. Do not write tests. The tests `pkg/test_x.py` are fixed", svc.prompts[0])
+        self.assertIn("RETRY: Attempt 1 failed: the answer changes the test file pkg/test_x.py", svc.prompts[1])
+        self.assertIn("RETRY: Attempt 2 failed: pkg/x.py does not compile: SyntaxError line 1", svc.prompts[2])
+
+    def test_v06_missing_contract_test_pauses_without_sending(self):
+        self.tree([{"id": "L1", "tests": ["pkg/test_missing.py"]}])
+        svc = FakeService([ANSWER])
+        self.go(svc, "run", REF)
+        self.assertEqual((svc.prompts, self.recs()["L1"]["state"]), ([], "paused"))
+
     def test_extra_file_pauses_the_dependent(self):
         self.tree([{"id": "L1"}, {"id": "L2", "after": ["L1"], "files": ["pkg/y.py"]}])
         self.go(FakeService([ANSWER.replace("pkg/x.py", "pkg/z.py")]), "run", REF)
