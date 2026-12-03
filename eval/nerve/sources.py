@@ -363,6 +363,13 @@ def poll_system(ctx):
         ctx.emit(f"sys:agent:{label}:{day}", "sys.hub", DIGEST, ["release"],
                  f"LaunchAgent {label} не загружен — хаб не поднимется сам после входа в систему; {AGENT_HINT}",
                  "system")
+    if ctx.deliver:  # OPS-107: снимок сессий Mac для секции «Сессии» на /queue; сбой — release раз в сутки на вид сбоя
+        try:
+            import sessions_feed
+            sessions_feed.publish(ctx)
+        except Exception as e:  # noqa: BLE001 — снимок не должен останавливать остальной опрос системы
+            ctx.emit(f"sys:sessions:{day}:{type(e).__name__}", "nerve.error", DIGEST, ["release"],
+                     f"снимок сессий для /queue не отправлен: {type(e).__name__}: {e}"[:200], "system")
 
 
 HUB_HINT = "в папке tAIBE: npm run mcp-hub:status"

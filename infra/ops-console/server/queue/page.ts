@@ -24,6 +24,7 @@ import { LANES_JS } from './page-lanes'
 import { PRODUCTS_JS } from './page-products'
 import { REPORTS_JS } from './page-reports'
 import { TEAM_JS } from './page-team'
+import { SESSIONS_JS } from './page-sessions'
 import { MEMOS_JS } from './page-memos'
 import { OPEN_RULE_JS } from './open-rule'
 
@@ -74,6 +75,7 @@ export function queuePageBuild(): Built {
     scriptTag(assets, 'enhance', ENHANCE_JS) + '\n' +
     scriptTag(assets, 'products', PRODUCTS_JS) + '\n' +
     scriptTag(assets, 'team', TEAM_JS) + '\n' +
+    scriptTag(assets, 'sessions', SESSIONS_JS) + '\n' +
     scriptTag(assets, 'memos', MEMOS_JS) + '\n' +
     html.slice(end)
   built = { html: page, assets, themeHash: sha256(html.slice(themeOpen + '<script>'.length, themeClose), 'base64') }
