@@ -25,6 +25,7 @@ NO_CHECKS_EVERY = 900   # с: дальше такой PR перечитывае�
 FAILED_CI_EVERY = 300   # с: CI упал при собранных линзах — проверки раз в 5 мин: повтор job зеленеет на той же голове
 STALE_PASSES = 5        # проходов подряд с чужой головой в gh pr view — одно событие координатору (SE-134)
 ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+AFTER_RE = re.compile(r"^#{1,6}\s*После мёржа", re.M | re.I)   # шаг после мёржа в теле PR — поле after (Ф2)
 # SE-153: state.github.closed {номер: время} — снятые с учёта PR для digest.fresh. Сутки: дайджест копит события
 # всю ночь (выдаёт только в дневной фазе), за 2 ч ночной pr.changes закрытого PR ушёл бы утром.
 GONE_KEEP = timedelta(hours=24)
@@ -373,6 +374,7 @@ def _check_pr(ctx, n, p, head, viewed=False):
         p["author_line"] = quorum.body_author(body, roles)   # автор для кворума — только строка
         p["author"] = p["author_line"] or p["author"]   # строка, дописанная без push, — и адресат changes
         p["body_verdicts"] = quorum.body_verdicts(body, g["lens_roles"], roles) if g.get("body_verdicts", True) else []
+        p["after"] = bool(AFTER_RE.search(body))   # документ релиза (Ф2): у PR есть шаг после мёржа
     if head_changed:
         p["head_at"] = _iso_now(ctx)   # отсчёт «нет проверок» (SE-126) — только от новой головы
         p.pop("ci_at", None)   # интервал перечитывания упавшего CI — от старой головы: новая читается сразу
@@ -404,7 +406,9 @@ def _check_pr(ctx, n, p, head, viewed=False):
         ok = not train.hold(ctx, n, p, head)   # rebase, стопка, конфликт, UNKNOWN — pr.quorum нет (S60-1)
     else:
         p.pop("await_merge", None)
+        p.pop("hold", None)   # кворума нет — причины держать pr.quorum тоже нет (Ф2)
     own = quorum.author_approved(quorum.last_on_head(verdicts, head), author)
+    p["approved"], p["ready"] = approved, ok   # документ релиза (Ф2): линзы головы и готовность к мёржу
     p["changes_by"] = changes
     # CI нет (none) — ожидание не снимается: если проверки всё же запустят, кворум по ним — обычным правилом (SE-126).
     # failure — тоже: ждём повтора job, проверки раз в FAILED_CI_EVERY (SE-86)
@@ -416,6 +420,8 @@ def _check_pr(ctx, n, p, head, viewed=False):
                  f"#{n}: approve автора {author} на {head[:9]} не засчитан — линз {len(approved)}/{g['min_lenses']}",
                  "github")
     if ok:
+        if p.get("quorum_head") != head:
+            p["quorum_at"] = _iso_now(ctx)   # первая готовность этой головы — порядок документа релиза (Ф2)
         p["quorum_head"] = head   # после чужого мёржа такой PR перечитывается (train.after_merge)
     if ok and ci == "none":
         ctx.emit(f"gh:quorum:{n}:{head}:none", "pr.quorum", NERVOUS, g["quorum_to"],
