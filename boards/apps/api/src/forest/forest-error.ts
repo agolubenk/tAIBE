@@ -21,7 +21,8 @@ export type ForestErrorCode =
   | "card_incomplete"
   | "not_ready"
   | "final_status"
-  | "permanence_invalid";
+  | "permanence_invalid"
+  | "permanent";
 
 const STATUS: Record<ForestErrorCode, 400 | 403 | 409 | 410 | 413> = {
   not_ready: 409,
@@ -45,6 +46,7 @@ const STATUS: Record<ForestErrorCode, 400 | 403 | 409 | 410 | 413> = {
   card_incomplete: 400,
   final_status: 409,
   permanence_invalid: 400,
+  permanent: 409,
 };
 
 // Expected forest refusals carry a machine code so agents can branch on it.
