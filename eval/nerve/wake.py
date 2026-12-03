@@ -19,7 +19,8 @@
 SE-219 (coord tAIBE стоял 02.12 16:31–00:37 после «esc; input not empty»): роль с заданием, которую подъём не разбудил
 (клавиши были или не прошли, Enter нет), — сразу событие `limit.stuck` coord и Контролю (кроме самой роли) и пункт
 владельцу: клавиши в окно роли может нажать только он. Ключ `limit:unstick:<подъём>:stuck:<линия>` — одна тревога на
-линию и подъём; пункт — один на линию и подъём (`actions.owner_item` не перезаписывает существующий).
+линию и подъём; пункт — один на линию и подъём (`actions.owner_item` не перезаписывает существующий). Роль, получившая
+Enter, ставится в дозор тишины (`role_watch.py`): транскрипт не вырос за 15 мин — та же тревога с тем же ключом.
 """
 import glob
 import os
@@ -165,6 +166,11 @@ def step(ctx, st, now_l, warn):
             rows = limit_unstick.unstick(lambda ln: fresh(ctxs, p, ln), stuck=stuck_after(ctx, w["hit"], w["reset"]),
                                          only={line}, wake=opened)
             woke = [record(c, p, w, d, " (задание после подъёма)" if later else "") for d in rows]
+            import role_watch  # SE-219 п. 1: Enter прошёл — дозор тишины роли (role_watch импортирует wake)
+            for d in rows:
+                if d.get("woke"):
+                    role_watch.watch(c, "lift", d["role"], now_l, p + STUCK + d["line"], d["action"], pre=p,
+                                     label=w["label"], reset=w["reset"], line=d["line"], pane=d["pane"])
             for d in rows if opened else []:  # SE-219: роль с заданием осталась стоять — тревога сразу
                 if d["kind"] and not d.get("woke"):
                     alert(c, ctx, p, w, d)
