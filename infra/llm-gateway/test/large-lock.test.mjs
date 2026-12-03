@@ -63,12 +63,23 @@ function proc(args, env = {}) {
   return { child, seen, done: new Promise((r) => child.on('exit', (code) => r({ code, out, err }))) }
 }
 // Блок large_model консилиума: лок L-модели на весь блок; `inner` — ещё и лок инференса внутри (порядок консилиума).
-const council = (holdMs, { model = 'big:1', inner = false, wait = 30 } = {}) => {
-  const body = inner
-    ? `    with ollama.local_inference_slot(${wait}):\n        print("in", flush=True)\n        time.sleep(${holdMs / 1000})\n        print("out", flush=True)\n`
-    : `    print("in", flush=True)\n    time.sleep(${holdMs / 1000})\n    print("out", flush=True)\n`
-  const code = `import sys, time\nsys.path.insert(0, ${JSON.stringify(COUNCIL)})\nimport ollama\nwith ollama.machine_model_slot(${JSON.stringify(model)}, "w1", ${wait}):\n${body}`
+// `release` — путь файла: блок держится, пока тест его не создаст (не дольше holdMs). Проверки «занято» тогда не
+// зависят от скорости запуска процессов на раннере (TB-294: блок 1,5 с кончался раньше второго вызова).
+const council = (holdMs, { model = 'big:1', inner = false, wait = 30, release = '' } = {}) => {
+  const hold = release
+    ? [`deadline = time.time() + ${holdMs / 1000}`, `while not os.path.exists(${JSON.stringify(release)}) and time.time() < deadline:`, '    time.sleep(0.02)']
+    : [`time.sleep(${holdMs / 1000})`]
+  const block = ['print("in", flush=True)', ...hold, 'print("out", flush=True)']
+  const body = inner ? [`with ollama.local_inference_slot(${wait}):`, ...block.map((l) => `    ${l}`)] : block
+  const code = `import os, sys, time\nsys.path.insert(0, ${JSON.stringify(COUNCIL)})\nimport ollama\nwith ollama.machine_model_slot(${JSON.stringify(model)}, "w1", ${wait}):\n${body.map((l) => `    ${l}\n`).join('')}`
   return proc(['-c', code])
+}
+let releases = 0
+/** Блок консилиума, который держится до release(): файл-сигнал — свой на каждый блок. */
+const heldCouncil = (opts = {}) => {
+  const file = join(dir, `release-${++releases}`)
+  const c = council(60_000, { ...opts, release: file })
+  return { ...c, release: () => writeFileSync(file, '') }
 }
 const locked = (args) => proc([LOCKED, ...args])
 
@@ -128,25 +139,34 @@ test('файл лока L-модели — рядом с замком инфер
 
 test('консилиум держит блок large_model — запрос шлюза на L-модель ждёт конца блока, на S-модель идёт сразу', async () => {
   reset()
-  const c = council(1_500)
-  await c.seen('in')
-  const t0 = Date.now()
-  const large = ask('big:1').then((r) => ({ status: r.status, ms: Date.now() - t0 }))
-  const small = await ask('loc:8k')
-  assert.equal(small.status, 200)
-  assert.ok(Date.now() - t0 < 1_000, `S-модель ждала ${Date.now() - t0} мс — лок L-модели ей не нужен`)
-  assert.deepEqual(calls, ['loc:8k'], 'L-модель не вызвана, пока блок консилиума идёт')
-  const r = await large
-  assert.equal(r.status, 200)
-  assert.ok(r.ms >= 1_200, `L-модель дождалась конца блока: ${r.ms} мс`)
-  assert.equal((await c.done).code, 0)
-  assert.deepEqual(calls, ['loc:8k', 'big:1'])
+  const c = heldCouncil()
+  try {
+    await c.seen('in')
+    let largeAt = 0
+    const large = ask('big:1').then((r) => ((largeAt = Date.now()), r.status))
+    const t0 = Date.now()
+    const small = await ask('loc:8k')
+    assert.equal(small.status, 200)
+    assert.ok(Date.now() - t0 < 1_000, `S-модель ждала ${Date.now() - t0} мс — лок L-модели ей не нужен`)
+    await new Promise((r) => setTimeout(r, 200)) // запрос L-модели успевает дойти до лока
+    assert.deepEqual(calls, ['loc:8k'], 'L-модель не вызвана, пока блок консилиума идёт')
+    assert.equal(largeAt, 0, 'L-модель ждёт конца блока')
+    const releasedAt = Date.now()
+    c.release()
+    assert.equal(await large, 200)
+    assert.ok(largeAt >= releasedAt, `L-модель ответила после конца блока: ${largeAt - releasedAt} мс`)
+    assert.equal((await c.done).code, 0)
+    assert.deepEqual(calls, ['loc:8k', 'big:1'])
+  } finally {
+    c.release() // упавшая проверка не держит лок L-модели до предела блока
+    await c.done
+  }
 })
 
 test('лок L-модели занят дольше GW_LOCAL_MAX_WAIT_MS — 503 называет держателя; L по размеру тоже под локом', async () => {
   reset()
   const short = await makeGw({ GW_LOCAL_MAX_WAIT_MS: '300' })
-  const c = council(3_000)
+  const c = heldCouncil()
   try {
     await c.seen('in')
     for (const model of ['big:1', 'huge:1']) {
@@ -157,8 +177,8 @@ test('лок L-модели занят дольше GW_LOCAL_MAX_WAIT_MS — 503
     }
     assert.deepEqual(calls, [], 'Ollama не вызвана')
   } finally {
-    c.child.kill('SIGKILL')
-    await c.done
+    c.release()
+    assert.equal((await c.done).code, 0)
   }
 })
 
@@ -178,24 +198,28 @@ test('порядок замков один: шлюз (L-модель) и бло�
 
 test('прогрев L-модели (ollama-locked.py --model/--large) ждёт блок консилиума: 75 и держатель; шлюз видит «warmup»', async () => {
   reset()
-  const c = council(1_500)
-  await c.seen('in')
-  const busy = await locked(['--who', 'warmup tiel-coder:35b-a3b-iq3s', '--wait', '0.3', '--model', 'tiel-coder:35b-a3b-iq3s', '--', 'python3', '-c', 'print("ran")']).done
-  assert.equal(busy.code, 75)
-  assert.match(busy.err, /модельный лок под tiel-coder:35b-a3b-iq3s занят другим процессом дольше 0\.3 с: .*council w1 big:1/)
-  assert.doesNotMatch(busy.out, /ran/)
-  const forced = await locked(['--wait', '0.3', '--large', '--', 'python3', '-c', 'print("ran")']).done
-  assert.equal(forced.code, 75, '--large без --model — тоже под локом L-модели')
-  // S-модель (её нет в [models.large], размер 0) — только замок инференса, блок консилиума ей не мешает.
-  const small = await locked(['--wait', '0.3', '--model', 'loc:8k', '--', 'python3', '-c', 'print("ran")']).done
-  assert.equal(small.code, 0, small.err)
-  // Конфиг консилиума не читается (неверный TAIBE_HOST_ROOT — HostRootError на импорте): L-тир только по размеру,
-  // команда идёт, а не падает (линза boards, #268).
-  const noCfg = await proc([LOCKED, '--wait', '0.3', '--model', 'loc:8k', '--', 'python3', '-c', 'print("ran")'], { TAIBE_HOST_ROOT: join(dir, 'нет') }).done
-  assert.equal(noCfg.code, 0, noCfg.err)
-  assert.match(noCfg.err, /конфиг консилиума не прочитан \(\w+Error: .*L-тир только по размеру/)
-  assert.match(noCfg.out, /ran/)
-  await c.done
+  const c = heldCouncil()
+  try {
+    await c.seen('in')
+    const busy = await locked(['--who', 'warmup tiel-coder:35b-a3b-iq3s', '--wait', '0.3', '--model', 'tiel-coder:35b-a3b-iq3s', '--', 'python3', '-c', 'print("ran")']).done
+    assert.equal(busy.code, 75)
+    assert.match(busy.err, /модельный лок под tiel-coder:35b-a3b-iq3s занят другим процессом дольше 0\.3 с: .*council w1 big:1/)
+    assert.doesNotMatch(busy.out, /ran/)
+    const forced = await locked(['--wait', '0.3', '--large', '--', 'python3', '-c', 'print("ran")']).done
+    assert.equal(forced.code, 75, '--large без --model — тоже под локом L-модели')
+    // S-модель (её нет в [models.large], размер 0) — только замок инференса, блок консилиума ей не мешает.
+    const small = await locked(['--wait', '0.3', '--model', 'loc:8k', '--', 'python3', '-c', 'print("ran")']).done
+    assert.equal(small.code, 0, small.err)
+    // Конфиг консилиума не читается (неверный TAIBE_HOST_ROOT — HostRootError на импорте): L-тир только по размеру,
+    // команда идёт, а не падает (линза boards, #268).
+    const noCfg = await proc([LOCKED, '--wait', '0.3', '--model', 'loc:8k', '--', 'python3', '-c', 'print("ran")'], { TAIBE_HOST_ROOT: join(dir, 'нет') }).done
+    assert.equal(noCfg.code, 0, noCfg.err)
+    assert.match(noCfg.err, /конфиг консилиума не прочитан \(\w+Error: .*L-тир только по размеру/)
+    assert.match(noCfg.out, /ran/)
+  } finally {
+    c.release() // блок держался до последней проверки «занято» и проверок S-модели при нём
+    assert.equal((await c.done).code, 0)
+  }
 
   const short = await makeGw({ GW_LOCAL_MAX_WAIT_MS: '300' })
   const w = locked(['--who', 'warmup big:1', '--wait', '5', '--large', '--model', 'big:1', '--', 'python3', '-c', 'import time; print("in", flush=True); time.sleep(1)'])
