@@ -915,6 +915,8 @@
 				},
 				"workspaceAll": "All my workspaces",
 				"workspaceDescription": "A key for one workspace can't see your other workspaces, notifications, or account settings.",
+				"readOnlyLabel": "Μόνο ανάγνωση",
+				"readOnlyDescription": "Το κλειδί μπορεί να διαβάζει, αλλά δεν μπορεί να αλλάξει τίποτα. Οι πράκτορες και το hub MCP χρειάζονται εγγραφή — για αυτούς απενεργοποιήστε το.",
 				"workspaceLabel": "Workspace"
 			},
 			"row": {
@@ -925,7 +927,8 @@
 				"expires": "Λήγει {{date}}",
 				"neverExpires": "Δεν λήγει ποτέ",
 				"workspaceBadge": "{{workspace}} only",
-				"workspaceUnknown": "One workspace"
+				"workspaceUnknown": "One workspace",
+				"readOnlyBadge": "Μόνο ανάγνωση"
 			}
 		},
 		"workspaceGeneral": {
@@ -4329,6 +4332,7 @@
 					"GITHUB_UNAVAILABLE": "GitHub did not answer. Try again, or reconnect the integration.",
 					"LINK_CONTENT_TYPE": "Only HTML, Markdown and plain text pages can be added.",
 					"LINK_EMPTY": "The page has no text to add; it may need JavaScript to show it.",
+					"LINK_BUSY": "Too many links are loading right now. Try again in a few seconds.",
 					"LINK_INVALID_URL": "Enter a valid https link without a user name or password.",
 					"LINK_NOT_HTTPS": "Only https links can be added.",
 					"LINK_PDF_UNSUPPORTED": "PDF links are not supported yet.",
