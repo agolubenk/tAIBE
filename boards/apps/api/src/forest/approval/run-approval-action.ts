@@ -24,6 +24,7 @@ import {
 } from "./grant-actions";
 import { grantItems } from "./grant-items";
 import { lockApprovalTask } from "./locked-target";
+import { applyPermanence } from "./permanence-approval";
 import { statusPath } from "./status-path";
 
 export type ApprovalRow = typeof ownerApprovalTable.$inferSelect;
@@ -200,6 +201,8 @@ export async function runApprovalAction(
       return applyStatus(tx, approval, actor);
     case "set_priority":
       return applyPriority(tx, approval, actor);
+    case "set_permanence":
+      return applyPermanence(tx, approval, actor);
     case "fell_tree":
     case "fell_sector":
       return applyFelling(tx, approval, actor);

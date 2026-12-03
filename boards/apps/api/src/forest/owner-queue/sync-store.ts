@@ -14,6 +14,7 @@ import {
 import db from "../../database";
 import {
   agentJournalTable,
+  cardMetaTable,
   ownerApprovalTable,
 } from "../../database/forest-schema";
 import {
@@ -203,10 +204,12 @@ export async function itemCard(approval: ApprovalRow): Promise<ItemCard> {
       status: taskTable.status,
       priority: taskTable.priority,
       assignee: userTable.name,
+      permanence: cardMetaTable.permanence,
     })
     .from(taskTable)
     .innerJoin(projectTable, eq(taskTable.projectId, projectTable.id))
     .leftJoin(userTable, eq(taskTable.userId, userTable.id))
+    .leftJoin(cardMetaTable, eq(cardMetaTable.taskId, taskTable.id))
     .where(eq(taskTable.id, approval.targetId))
     .limit(1);
   if (!row) return null;
@@ -217,7 +220,9 @@ export async function itemCard(approval: ApprovalRow): Promise<ItemCard> {
         ? (row.assignee ?? "—")
         : approval.action === "close_task" || approval.action === "reopen_task"
           ? row.status
-          : null;
+          : approval.action === "set_permanence"
+            ? (row.permanence ?? "без категории")
+            : null;
   return {
     key: `${row.slug}-${row.number ?? "?"}`,
     title: row.title,
