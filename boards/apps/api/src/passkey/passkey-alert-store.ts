@@ -1,12 +1,17 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import {
   PASSKEY_ALERT_TTL_DAYS,
   type PasskeyAlertInspect,
 } from "@kaneo/permissions";
-import { and, eq, gte, inArray, like } from "drizzle-orm";
+import { and, eq, like } from "drizzle-orm";
 import * as z from "zod";
 import db, { schema } from "../database";
-import { agentProfileTable } from "../database/forest-schema";
+import {
+  linkToken,
+  newLinkSecret,
+  parseLinkToken,
+  secretMatches,
+} from "../utils/link-token";
+import { revokeKeysAndSessionsSince } from "../utils/revoke-keys-since";
 
 // TB-31 R-6: «This wasn't me» in the «A passkey was added» email. One
 // `verification` row per key, `tb-passkey-alert:<passkeyId>`; the token is
@@ -26,9 +31,6 @@ const AlertValue = z.object({
 });
 type AlertValue = z.infer<typeof AlertValue>;
 
-const sha256 = (value: string) =>
-  createHash("sha256").update(value).digest("hex");
-
 export type AddedPasskey = {
   id: string;
   userId: string;
@@ -38,10 +40,10 @@ export type AddedPasskey = {
 
 /** Writes the row and returns the token for the email link. */
 export async function issuePasskeyAlert(key: AddedPasskey): Promise<string> {
-  const secret = randomBytes(32).toString("base64url");
+  const { secret, hash } = newLinkSecret();
   const value: AlertValue = {
     userId: key.userId,
-    hash: sha256(secret),
+    hash,
     addedAt: key.createdAt.toISOString(),
     keyName: key.name,
   };
@@ -54,11 +56,8 @@ export async function issuePasskeyAlert(key: AddedPasskey): Promise<string> {
     })
     .returning({ id: table.id });
   if (!row) throw new Error("The passkey alert row was not written.");
-  return `${row.id}.${secret}`;
+  return linkToken(row.id, secret);
 }
-
-// A row id is a cuid2, the secret is 32 bytes in base64url (43 characters).
-const TOKEN_RE = /^([A-Za-z0-9_-]{1,64})\.([A-Za-z0-9_-]{43})$/;
 
 type Found = { rowId: string; passkeyId: string; value: AlertValue };
 
@@ -71,9 +70,9 @@ async function findAlert(
   token: string,
   lock: boolean,
 ): Promise<Found | null> {
-  const match = TOKEN_RE.exec(token);
-  if (!match) return null;
-  const [, rowId = "", secret = ""] = match;
+  const parsed = parseLinkToken(token);
+  if (!parsed) return null;
+  const { rowId, secret } = parsed;
   const query = tx
     .select({
       identifier: table.identifier,
@@ -91,10 +90,7 @@ async function findAlert(
   } catch {
     return null;
   }
-  const given = Buffer.from(sha256(secret), "hex");
-  const stored = Buffer.from(value.hash, "hex");
-  if (given.length !== stored.length || !timingSafeEqual(given, stored))
-    return null;
+  if (!secretMatches(secret, value.hash)) return null;
   return { rowId, passkeyId: row.identifier.slice(PREFIX.length), value };
 }
 
@@ -152,31 +148,12 @@ export async function revokeByPasskeyAlert(
           eq(schema.passkeyTable.userId, userId),
         ),
       );
-    const agents = await tx
-      .select({ id: agentProfileTable.userId })
-      .from(agentProfileTable)
-      .where(eq(agentProfileTable.ownerId, userId));
-    const removedKeys = await tx
-      .delete(schema.apikeyTable)
-      .where(
-        and(
-          inArray(schema.apikeyTable.referenceId, [
-            userId,
-            ...agents.map((agent) => agent.id),
-          ]),
-          gte(schema.apikeyTable.createdAt, new Date(addedAt)),
-        ),
-      )
-      .returning({ referenceId: schema.apikeyTable.referenceId });
-    await tx
-      .delete(schema.sessionTable)
-      .where(eq(schema.sessionTable.userId, userId));
+    const agentIds = await revokeKeysAndSessionsSince(
+      tx,
+      userId,
+      new Date(addedAt),
+    );
     await tx.delete(table).where(eq(table.id, found.rowId));
-    const agentIds = [
-      ...new Set(
-        removedKeys.map((key) => key.referenceId).filter((id) => id !== userId),
-      ),
-    ];
     return { userId, agentIds };
   });
 }
