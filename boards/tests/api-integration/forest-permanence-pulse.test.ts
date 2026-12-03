@@ -3,7 +3,9 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 import db, { schema } from "../../apps/api/src/database";
 import { EPISODE_ACTION } from "../../apps/api/src/forest/permanence/episode-action";
 import { resetTestDatabase } from "./helpers/database";
+import { createProjectFixture } from "./helpers/fixtures";
 import { addTask, createForest, relate } from "./helpers/forest";
+import { addRestrictedMember, asMember } from "./helpers/forest-members";
 
 // TB-45 rules 8–9, acceptance 10, 11, 14. Synthetic cards only.
 // Fake secret assembled at runtime, so this file holds no key-shaped literal.
@@ -102,7 +104,7 @@ type Fire = {
   reason: string;
   hot: boolean;
   dueAt: string | null;
-  root: { taskId: string; title: string } | null;
+  root: { taskId: string; title: string; projectId: string } | null;
 };
 
 describe("API integration: permanent questions in Pulse (TB-45 rule 8)", () => {
@@ -188,11 +190,63 @@ describe("API integration: permanent questions in Pulse (TB-45 rule 8)", () => {
     expect(episode?.root).toMatchObject({
       taskId: root.id,
       title: "Еженедельный разбор",
+      projectId: forest.project.id,
     });
     expect(episode?.dueAt).toBe(overdueAt.toISOString());
-    expect(review?.root?.taskId).toBe(late.id);
+    expect(review?.root).toMatchObject({
+      taskId: late.id,
+      projectId: forest.project.id,
+    });
     expect(review?.dueAt).toBe(`${isoDay(-1)}T00:00:00.000Z`);
     expect(items.every((item) => item.hot === false)).toBe(true);
+  });
+
+  it("hides the root of a moved episode from a member who may not open it", async () => {
+    const forest = await createForest();
+    const ws = forest.workspace.id;
+    const { project: closed } = await createProjectFixture({ workspaceId: ws });
+    const [root] = await db
+      .insert(schema.taskTable)
+      .values({
+        projectId: closed.id,
+        title: "Закрытый корень",
+        status: "to-do",
+        number: null,
+      })
+      .returning();
+    if (!root) throw new Error("root not created");
+    await setPermanence(forest, root.id, "periodic", {
+      interval: { days: 7 },
+      from: "plan",
+    });
+    const overdue = await subtask(
+      forest,
+      root.id,
+      "Эпизод в открытом проекте",
+      new Date(Date.now() - DAY),
+    );
+    const member = await addRestrictedMember(ws);
+    await db.insert(schema.workspaceMemberProjectTable).values({
+      workspaceId: ws,
+      userId: member.id,
+      projectId: forest.project.id,
+    });
+
+    const owner = await forest.owner("/fires");
+    expect(owner.body.items[0]).toMatchObject({
+      taskId: overdue.id,
+      reason: "episode_overdue",
+      root: { taskId: root.id, projectId: closed.id },
+    });
+    const seen = await asMember(member)(`/forest/${ws}/fires`);
+    expect(seen.status).toBe(200);
+    expect(seen.body.items).toHaveLength(1);
+    expect(seen.body.items[0]).toMatchObject({
+      taskId: overdue.id,
+      reason: "episode_overdue",
+      root: null,
+    });
+    expect(JSON.stringify(seen.body).includes("Закрытый корень")).toBe(false);
   });
 
   it("masks the new items for a caller with a token", async () => {

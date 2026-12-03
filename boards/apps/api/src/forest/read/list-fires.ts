@@ -75,8 +75,14 @@ function reviewDue(today: string) {
 }
 
 // The periodic root of each overdue episode on the page: the link the answer
-// shows next to the episode. The scheduler gives an episode one root.
-async function episodeRoots(episodeIds: string[]) {
+// shows next to the episode. The scheduler gives an episode one root. A
+// person can move the episode to another project, so the root is checked on
+// its own: a root the reader may not open, or of another workspace, is null.
+async function episodeRoots(
+  episodeIds: string[],
+  workspaceId: string,
+  userId: string,
+) {
   const roots = new Map<string, CardRef>();
   if (episodeIds.length === 0) return roots;
   const rows = await db
@@ -85,14 +91,18 @@ async function episodeRoots(episodeIds: string[]) {
       taskId: taskTable.id,
       number: taskTable.number,
       title: taskTable.title,
+      projectId: taskTable.projectId,
     })
     .from(taskRelationTable)
     .innerJoin(rootMeta, eq(rootMeta.taskId, taskRelationTable.sourceTaskId))
     .innerJoin(taskTable, eq(taskTable.id, taskRelationTable.sourceTaskId))
+    .innerJoin(projectTable, eq(projectTable.id, taskTable.projectId))
     .where(
       and(
         inArray(taskRelationTable.targetTaskId, episodeIds),
         periodicRootLink(),
+        eq(projectTable.workspaceId, workspaceId),
+        projectAccessCondition(userId, projectTable.id),
       ),
     )
     .orderBy(asc(taskRelationTable.createdAt));
@@ -102,7 +112,12 @@ async function episodeRoots(episodeIds: string[]) {
   return roots;
 }
 
-type CardRef = { taskId: string; number: number | null; title: string };
+type CardRef = {
+  taskId: string;
+  number: number | null;
+  title: string;
+  projectId: string;
+};
 
 // The card the frontend links to: the periodic root of an overdue episode, the
 // accepted card itself for a review. Bugs and urgent cards have none.
@@ -113,7 +128,8 @@ function rootOf(
 ): CardRef | null {
   if (reason === "episode_overdue") return roots.get(item.taskId) ?? null;
   if (reason === "review_due") {
-    return { taskId: item.taskId, number: item.number, title: item.title };
+    const { taskId, number, title, projectId } = item;
+    return { taskId, number, title, projectId };
   }
   return null;
 }
@@ -195,6 +211,8 @@ export async function listFires({
 
   const roots = await episodeRoots(
     rows.filter((row) => row.rank === 2).map((row) => row.taskId),
+    workspaceId,
+    userId,
   );
   return {
     total: rows[0]?.total ?? 0,

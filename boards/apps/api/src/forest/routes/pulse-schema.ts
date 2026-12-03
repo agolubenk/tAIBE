@@ -70,12 +70,13 @@ export const firesSchema = z
             taskId: z.string(),
             number: z.number().nullable(),
             title: z.string(),
+            projectId: z.string(),
           })
           .nullable()
           .optional()
           .openapi({
             description:
-              "The permanent card to link to: the periodic root of an overdue episode, the accepted card itself for a review; null otherwise.",
+              "The permanent card to link to: the periodic root of an overdue episode, the accepted card itself for a review; null otherwise, and null when the reader may not open the root.",
           }),
       }),
     ),

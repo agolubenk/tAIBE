@@ -6917,14 +6917,18 @@
                     },
                     "title": {
                       "type": "string"
+                    },
+                    "projectId": {
+                      "type": "string"
                     }
                   },
                   "required": [
                     "taskId",
                     "number",
-                    "title"
+                    "title",
+                    "projectId"
                   ],
-                  "description": "The permanent card to link to: the periodic root of an overdue episode, the accepted card itself for a review; null otherwise."
+                  "description": "The permanent card to link to: the periodic root of an overdue episode, the accepted card itself for a review; null otherwise, and null when the reader may not open the root."
                 }
               },
               "required": [
