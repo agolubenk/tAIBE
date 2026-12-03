@@ -1,0 +1,56 @@
+{
+  "key": "TB-170",
+  "branch": "feature/TB-170-tree",
+  "model": "hf.co/peculiar-ragdoll/Tiel-Coder-35B-A3B-GGUF:UD-IQ3_S",
+  "defaults": {
+    "max_answer_tokens": 12000,
+    "timeout_min": 15
+  },
+  "notify": "boards",
+  "product": "taibe",
+  "common": {
+    "constraints": [
+      "Use only the Python standard library. Python 3.10 or later.",
+      "Keep the names, the arguments, the constants and the docstrings of the contract file. Replace each `raise NotImplementedError` with code. You can add private helper functions with a leading underscore.",
+      "Remove the mark `# noqa: F401 — leaf …` of an import that the code now uses. Do not add other imports to the contract file, except from the standard library.",
+      "A file has max 500 lines. A function has max 100 lines. A line has max 120 characters.",
+      "Write new comments in English."
+    ]
+  },
+  "leaves": [
+    {
+      "id": "L1",
+      "card": "TB-300",
+      "after": [],
+      "goal": "Write the code of the functions in the contract file `eval/tools/findings_core.py`: the fingerprint of a finding, the check of a finding, the baseline file, the card text and the plan of one run (which findings become cards, which baseline entries stay).",
+      "context": [
+        {
+          "title": "The contract file `eval/tools/findings_core.py` at base_sha",
+          "path": "eval/tools/findings_core.py",
+          "lang": "python"
+        }
+      ],
+      "files": [
+        "eval/tools/findings_core.py"
+      ],
+      "tests": [
+        "eval/tools/test_findings_core.py"
+      ],
+      "exact": [
+        "text = f\"{finding['tool']}\\0{finding['rule']}\\0{finding['path']}\\0{normalize(finding['fragment'])}\"",
+        "return t[:TITLE_MAX - 1] + \"…\" if len(t) > TITLE_MAX else t",
+        "if not isinstance(line, int) or isinstance(line, bool) or line < 0:",
+        "raise ValueError(\"bad baseline\") from None",
+        "kept = {fp: e for fp, e in baseline.items() if fp in seen or e[\"tool\"] not in tools_ran}"
+      ],
+      "constraints": [
+        "In plan(), `seen` is the set of the fingerprints of the valid findings. Build a new dict for \"baseline\": do not change the input dict.",
+        "The Russian text of description() is data. Copy it from the docstring character by character."
+      ],
+      "gate": "python3 -I eval/tools/test_findings_core.py",
+      "acceptance": [
+        "The gate prints OK (18 tests)."
+      ]
+    }
+  ]
+}
