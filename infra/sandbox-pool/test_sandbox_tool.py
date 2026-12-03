@@ -2,6 +2,7 @@
 """Tests of sandbox_tool.py (OPS-108). Unit tests use a fake docker; SANDBOX_POOL_DOCKER_TEST=1 adds real-docker tests
 on a small image (python:3.12-slim + ipykernel). Run: python3 -I infra/sandbox-pool/test_sandbox_tool.py"""
 import asyncio
+import inspect
 import json
 import os
 import subprocess
@@ -108,6 +109,7 @@ class ToolTest(unittest.TestCase):
             self.assertEqual(run[run.index(flag) + 1], value, flag)
         self.assertIn("--rm", run)
         self.assertIn("--read-only", run)
+        self.assertIn("--no-healthcheck", run)
         self.assertEqual(run[run.index("--log-driver") + 1], "none")
         tmpfs = [run[i + 1] for i, a in enumerate(run) if a == "--tmpfs"]
         self.assertEqual(tmpfs, ["/tmp:size=256m,mode=1777", "/home/jovyan:size=1g,uid=1000,gid=100,mode=0700"])
@@ -159,6 +161,11 @@ class ToolTest(unittest.TestCase):
         self.assertEqual(call(tool(fake)), "42\n")
         self.assertIn(("rm", "-f", name), [a for a, _ in fake.calls])
         self.assertEqual(len(fake.runs()), 2)
+
+    def test_the_model_sees_only_run_python(self):
+        # Open WebUI makes each public method of Tools a tool for the model (run_args leaked on 03.12)
+        public = [n for n in dir(st.Tools) if not n.startswith("_") and inspect.isfunction(getattr(st.Tools, n))]
+        self.assertEqual(public, ["run_python"])
 
     def test_a_full_pool_queues_the_user_and_tells_the_model_and_the_chat(self):
         fake, events = FakeDocker(others=4), []

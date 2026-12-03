@@ -219,14 +219,14 @@ class Tools:
                 alive.append((name, start))
         return alive
 
-    def run_args(self, name):
+    def _run_args(self, name):
         """`docker run` of a sandbox. Disk: the image is read-only, home and /tmp are tmpfs inside the memory limit.
         Life: `timeout` is PID 1 — user code cannot stop PID 1 of its namespace, so the hard limit holds even if the
         watchdog (same uid as the kernel) is stopped."""
         v = self.valves
         uid, _, gid = v.user.partition(":")
         idle_s, life_s = int(v.idle_minutes * 60), int(v.life_minutes * 60)
-        return ["run", "-d", "--rm", "--name", name, "--label", f"{LABEL}=1",
+        return ["run", "-d", "--rm", "--no-healthcheck", "--name", name, "--label", f"{LABEL}=1",
                 "--label", f"taibe.sbx.start={int(time.time())}", "--network", "none", "--log-driver", "none",
                 "--user", v.user, "--workdir", v.home, "--read-only", "--tmpfs", f"/tmp:size={v.tmp_size},mode=1777",
                 "--tmpfs", f"{v.home}:size={v.home_size},uid={uid},gid={gid or uid},mode=0700",
@@ -236,7 +236,7 @@ class Tools:
                 "python3", "-c", MAIN, str(idle_s), str(life_s)]
 
     async def _start(self, name):
-        rc, _, err = await self._docker(*self.run_args(name), timeout_s=120)
+        rc, _, err = await self._docker(*self._run_args(name), timeout_s=120)
         if rc != 0 and "Conflict" in err:
             # the name exists: running (another process of the site started it) -> use it;
             # stopped and not removed yet (--rm runs after exit) -> remove it and start again
@@ -244,7 +244,7 @@ class Tools:
             if irc == 0 and state.strip() == "true":
                 return True, ""
             await self._docker("rm", "-f", name)
-            rc, _, err = await self._docker(*self.run_args(name), timeout_s=120)
+            rc, _, err = await self._docker(*self._run_args(name), timeout_s=120)
         return rc == 0, err
 
     async def _slot(self, name, status):
