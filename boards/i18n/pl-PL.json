@@ -4553,7 +4553,9 @@
 				"pullRequests": "Pull requests",
 				"report": "Report",
 				"severity": "Severity",
-				"tokens": "Tokens"
+				"tokens": "Tokens",
+				"permanence": "Permanent question",
+				"permanenceParams": "Permanent question params"
 			},
 			"halfBaked": {
 				"no": "No",
@@ -4595,7 +4597,8 @@
 				"lease": "Lease",
 				"notion": "Notion fields",
 				"memory": "Memory",
-				"place": "Tree and sector"
+				"place": "Tree and sector",
+				"permanence": "Permanent question"
 			},
 			"showAll": "Show all ({{total}})",
 			"showLess": "Show less",
@@ -4644,6 +4647,65 @@
 			"forest": {
 				"openPage": "Forest — on the full page",
 				"title": "Forest"
+			},
+			"permanence": {
+				"category": {
+					"accepted": "Accepted",
+					"check": "Check",
+					"focus": "Focus",
+					"none": "None",
+					"periodic": "Periodic"
+				},
+				"errors": {
+					"finalStatus": "A card in a final status cannot get a category: move it out of the final column first.",
+					"invalid": "The params do not fit the category: {{reason}}",
+					"ownerDecision": "This change is the owner's decision: removing the category, «accepted» and the schedule of a periodic card."
+				},
+				"fields": {
+					"boundary": "Boundary",
+					"decidedBy": "Decided by",
+					"dueAt": "Due",
+					"episodeDays": "Episode length, days",
+					"focusState": "State",
+					"from": "Count from",
+					"goal": "Goal",
+					"guardKind": "Guard",
+					"guardRef": "What the guard runs",
+					"guardRepo": "Repository",
+					"intervalCron": "Cron expression",
+					"intervalDays": "Days between episodes",
+					"intervalMode": "Interval",
+					"reason": "Reason",
+					"returnWhen": "Return when",
+					"reviewAt": "Review date",
+					"triggerBugs": "Trigger: bugs",
+					"triggerDays": "Trigger: within days"
+				},
+				"focusState": {
+					"dormant": "Dormant",
+					"focus": "In focus"
+				},
+				"from": {
+					"close": "From the last close",
+					"plan": "From the plan"
+				},
+				"guardKind": {
+					"ci": "CI",
+					"query": "Query",
+					"script": "Script",
+					"test": "Test"
+				},
+				"hint": "A card with a category never closes: it leaves the project board for the «Permanent» tab. Removing the category, «accepted» and the schedule of a periodic card are the owner's decision.",
+				"hints": {
+					"guardRef": "A test file, a script, a query or a workflow file.",
+					"guardRepo": "owner/name. A CI guard needs it.",
+					"intervalCron": "UTC, at most once a day.",
+					"trigger": "Both numbers or none: that many bugs within that many days start the focus."
+				},
+				"intervalMode": {
+					"cron": "Cron",
+					"days": "Every N days"
+				}
 			}
 		},
 		"severity": {

@@ -43,6 +43,9 @@ type Task = {
   labels?: TaskLabel[];
   externalLinks?: TaskExternalLink[];
   customFieldValues?: TaskCustomFieldValue[];
+  // The category of a permanent question (TB-45); the board lists only
+  // cards without one.
+  permanence?: "check" | "periodic" | "focus" | "accepted" | null;
 };
 
 export default Task;

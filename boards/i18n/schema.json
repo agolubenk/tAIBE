@@ -15143,6 +15143,9 @@
 								},
 								"place": {
 									"type": "string"
+								},
+								"permanence": {
+									"type": "string"
 								}
 							},
 							"required": [
@@ -15152,7 +15155,8 @@
 								"agent",
 								"history",
 								"memory",
-								"place"
+								"place",
+								"permanence"
 							]
 						},
 						"lease": {
@@ -15264,6 +15268,12 @@
 								},
 								"contextPack": {
 									"type": "string"
+								},
+								"permanence": {
+									"type": "string"
+								},
+								"permanenceParams": {
+									"type": "string"
 								}
 							},
 							"required": [
@@ -15279,7 +15289,9 @@
 								"files",
 								"tokens",
 								"cost",
-								"contextPack"
+								"contextPack",
+								"permanence",
+								"permanenceParams"
 							]
 						},
 						"kind": {
@@ -15548,6 +15560,226 @@
 								"progress",
 								"none"
 							]
+						},
+						"permanence": {
+							"type": "object",
+							"additionalProperties": false,
+							"properties": {
+								"hint": {
+									"type": "string"
+								},
+								"category": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"none": {
+											"type": "string"
+										},
+										"check": {
+											"type": "string"
+										},
+										"periodic": {
+											"type": "string"
+										},
+										"focus": {
+											"type": "string"
+										},
+										"accepted": {
+											"type": "string"
+										}
+									},
+									"required": ["none", "check", "periodic", "focus", "accepted"]
+								},
+								"guardKind": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"test": {
+											"type": "string"
+										},
+										"script": {
+											"type": "string"
+										},
+										"query": {
+											"type": "string"
+										},
+										"ci": {
+											"type": "string"
+										}
+									},
+									"required": ["test", "script", "query", "ci"]
+								},
+								"intervalMode": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"days": {
+											"type": "string"
+										},
+										"cron": {
+											"type": "string"
+										}
+									},
+									"required": ["days", "cron"]
+								},
+								"from": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"plan": {
+											"type": "string"
+										},
+										"close": {
+											"type": "string"
+										}
+									},
+									"required": ["plan", "close"]
+								},
+								"focusState": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"dormant": {
+											"type": "string"
+										},
+										"focus": {
+											"type": "string"
+										}
+									},
+									"required": ["dormant", "focus"]
+								},
+								"fields": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"guardKind": {
+											"type": "string"
+										},
+										"guardRef": {
+											"type": "string"
+										},
+										"guardRepo": {
+											"type": "string"
+										},
+										"intervalMode": {
+											"type": "string"
+										},
+										"intervalDays": {
+											"type": "string"
+										},
+										"intervalCron": {
+											"type": "string"
+										},
+										"from": {
+											"type": "string"
+										},
+										"focusState": {
+											"type": "string"
+										},
+										"triggerBugs": {
+											"type": "string"
+										},
+										"triggerDays": {
+											"type": "string"
+										},
+										"goal": {
+											"type": "string"
+										},
+										"dueAt": {
+											"type": "string"
+										},
+										"episodeDays": {
+											"type": "string"
+										},
+										"reason": {
+											"type": "string"
+										},
+										"boundary": {
+											"type": "string"
+										},
+										"decidedBy": {
+											"type": "string"
+										},
+										"reviewAt": {
+											"type": "string"
+										},
+										"returnWhen": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"guardKind",
+										"guardRef",
+										"guardRepo",
+										"intervalMode",
+										"intervalDays",
+										"intervalCron",
+										"from",
+										"focusState",
+										"triggerBugs",
+										"triggerDays",
+										"goal",
+										"dueAt",
+										"episodeDays",
+										"reason",
+										"boundary",
+										"decidedBy",
+										"reviewAt",
+										"returnWhen"
+									]
+								},
+								"hints": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"guardRef": {
+											"type": "string"
+										},
+										"guardRepo": {
+											"type": "string"
+										},
+										"intervalCron": {
+											"type": "string"
+										},
+										"trigger": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"guardRef",
+										"guardRepo",
+										"intervalCron",
+										"trigger"
+									]
+								},
+								"errors": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"ownerDecision": {
+											"type": "string"
+										},
+										"finalStatus": {
+											"type": "string"
+										},
+										"invalid": {
+											"type": "string"
+										}
+									},
+									"required": ["ownerDecision", "finalStatus", "invalid"]
+								}
+							},
+							"required": [
+								"hint",
+								"category",
+								"guardKind",
+								"intervalMode",
+								"from",
+								"focusState",
+								"fields",
+								"hints",
+								"errors"
+							]
 						}
 					},
 					"required": [
@@ -15570,7 +15802,8 @@
 						"memory",
 						"historyField",
 						"toast",
-						"place"
+						"place",
+						"permanence"
 					]
 				},
 				"forms": {

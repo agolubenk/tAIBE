@@ -204,6 +204,34 @@ it("preserves distinct task effects across pagination and a disconnect before re
   }
 });
 
+// TB-45 rule 4, lens boards B1 on #597: the single-task answer names the
+// category, and the board cache drops such a card.
+it("keeps a permanent question off the board on a live update", async () => {
+  mocks.getTask
+    .mockResolvedValueOnce({
+      id: "x",
+      projectId: "p",
+      status: "todo",
+      permanence: "periodic",
+    })
+    .mockResolvedValueOnce({
+      id: "a",
+      projectId: "p",
+      status: "todo",
+      permanence: "focus",
+    });
+  renderHook(() => useProjectWebSocket("p"));
+  Socket.current.message("TASK_UPDATED", { taskId: "x" });
+  Socket.current.message("TASK_UPDATED", { taskId: "a" });
+  for (let i = 0; i < 6; i++) await Promise.resolve();
+  const ids = (
+    mocks.board as { columns: { tasks: { id: string }[] }[] }
+  ).columns.flatMap((column) => column.tasks.map((task) => task.id));
+  expect(mocks.getTask).toHaveBeenCalledWith("x", "board");
+  expect(mocks.getTask).toHaveBeenCalledWith("a", "board");
+  expect(ids).toEqual([]);
+});
+
 it("does not overwrite a parent's newer progress with an older child's response", async () => {
   let finish!: (value: unknown) => void;
   mocks.getTask
