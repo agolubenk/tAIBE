@@ -14,19 +14,18 @@ live here; nerve.py only runs the source.
 Contract for leaf L-E (`docs/specs/local-leaves.md`): show_text, row_text, nerve_age, show, decide, main.
 context() is part of the contract (Claude).
 """
-import argparse  # noqa: F401 — leaf L-E
-import json  # noqa: F401 — leaf L-E
+import argparse
 import os
 import sys
-from datetime import datetime, timezone  # noqa: F401 — leaf L-E
+from datetime import datetime, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-import release_doc  # noqa: E402,F401 — leaf L-E
-import release_inbox  # noqa: E402,F401 — leaf L-E
+import release_doc  # noqa: E402
+import release_inbox  # noqa: E402
 import state_io  # noqa: E402
-from heartbeat import heartbeat_stale_after  # noqa: E402,F401 — leaf L-E
+from heartbeat import heartbeat_stale_after  # noqa: E402
 
 
 def context(product=None):
@@ -47,7 +46,13 @@ def nerve_age(cfg, state_dir, now):
     UTC). age_minutes = int((now - hb) / 60 s). stale = now - hb > heartbeat_stale_after(cfg, mode, cycle), where
     mode = load_json(state_dir/mode.json, {}) and cycle = load_json(state_dir/cycle.json, {}). No heartbeat or a
     heartbeat that does not parse → (None, True)."""
-    raise NotImplementedError("leaf L-E")
+    hb = _parse_time(state_io.read_heartbeat(state_dir))
+    if hb is None:
+        return None, True
+    mode = state_io.load_json(os.path.join(state_dir, "mode.json"), {})
+    cycle = state_io.load_json(os.path.join(state_dir, "cycle.json"), {})
+    age = now - hb
+    return int(age.total_seconds() // 60), age > heartbeat_stale_after(cfg, mode, cycle)
 
 
 def row_text(row, decision, full):
@@ -61,7 +66,22 @@ def row_text(row, decision, full):
     6. If row has "after": "после мёржа: раздел PR".
     7. If decision: f"{d} ({by}: {why})".
     """
-    raise NotImplementedError("leaf L-E")
+    head = row["head"] if full else row["head"][:9]
+    lenses = row.get("lenses") or []
+    parts = [f"#{row['pr']} {head}",
+             ("approve " + ", ".join(lenses) + (" (старые)" if row.get("old") else "")) if lenses else "approve —",
+             f"CI {row.get('ci', '')}", row.get("merge", "UNKNOWN")]
+    if row.get("wait"):
+        parts.append(f"ждёт: {row['wait']}")
+    elif row.get("via") == "control":
+        parts.append("вливает Контроль")
+    else:
+        parts.append(f"m-пункт: {row.get('why', '')}")
+    if row.get("after"):
+        parts.append("после мёржа: раздел PR")
+    if decision:
+        parts.append(f"{decision['d']} ({decision['by']}: {decision['why']})")
+    return " · ".join(parts)
 
 
 def show_text(doc, pending, slug, age, stale):
@@ -77,14 +97,40 @@ def show_text(doc, pending, slug, age, stale):
 
     decision of a row = doc["decisions"].get(str(pr)). Returns the lines joined by "\\n".
     """
-    raise NotImplementedError("leaf L-E")
+    pulse = "Нерв: пульса нет" if age is None else f"Нерв: {age} мин назад"
+    head = f"релиз {slug or 'по умолчанию'} · v{doc['version']} · режим {doc['mode']} · {pulse}"
+    if stale:
+        head += " — УСТАРЕЛ: Нерв молчит дольше 2 проходов, сверять gh pr view"
+    decisions = doc.get("decisions") or {}
+    by_pr = {row["pr"]: row for row in doc["rows"]}
+    lines = [head]
+    if doc["order"]:
+        lines.append("порядок:")
+        lines += [f"{i}. " + row_text(by_pr[n], decisions.get(str(n)), True)
+                  for i, n in enumerate(doc["order"], 1) if n in by_pr]
+    else:
+        lines.append("порядок: пусто")
+    waiting = [row for row in doc["rows"] if row["pr"] not in doc["order"]]
+    if waiting:
+        lines.append("ждут:")
+        lines += ["- " + row_text(row, decisions.get(str(row["pr"])), False) for row in waiting]
+    if pending:
+        lines.append("заявки ждут прохода: " + ", ".join(f"#{r['pr']} {r['d']} ({r['by']})" for r in pending))
+    return "\n".join(lines)
 
 
 def show(if_version, product, now=None):
     """(rc, text). doc = release_doc.load_doc(pdir/release.json). No doc → (1, "документа нет: Нерв его ещё не собрал
     или файл битый — сверять gh pr view"). If if_version == doc["version"] and the Nerve is not stale → (0, "").
     Else (0, show_text(doc, release_inbox.take(pdir)[0], slug, age, stale)). now — datetime in UTC (tests)."""
-    raise NotImplementedError("leaf L-E")
+    cfg, pdir, slug, state_dir = context(product)
+    doc = release_doc.load_doc(os.path.join(pdir, release_doc.DOC))
+    if doc is None:
+        return 1, "документа нет: Нерв его ещё не собрал или файл битый — сверять gh pr view"
+    age, stale = nerve_age(cfg, state_dir, now or datetime.now(timezone.utc))
+    if if_version == doc["version"] and not stale:
+        return 0, ""
+    return 0, show_text(doc, release_inbox.take(pdir)[0], slug, age, stale)
 
 
 def decide(pr, d, why, product, now=None):
@@ -92,14 +138,54 @@ def decide(pr, d, why, product, now=None):
     заявка не записана"). release_inbox.request(pr, d, why, os.environ.get("TAIBE_LINEAGE", ""), now as
     "%Y-%m-%dT%H:%M:%SZ") → ValueError → (2, str(error)). Else release_inbox.append(pdir, req) and
     (0, f"заявка #{pr} {d} записана — Нерв применит её в следующем проходе")."""
-    raise NotImplementedError("leaf L-E")
+    _cfg, pdir, _slug, _state_dir = context(product)
+    state = state_io.load_json(os.path.join(pdir, "state.json"), {})
+    prs = ((state.get("github") or {}).get("prs") or {}) if isinstance(state, dict) else {}
+    if str(pr) not in prs:
+        return 2, f"#{pr}: Нерв не видит открытого PR — заявка не записана"
+    at = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        req = release_inbox.request(pr, d, why, os.environ.get("TAIBE_LINEAGE", ""), at)
+    except ValueError as e:
+        return 2, str(e)
+    release_inbox.append(pdir, req)
+    return 0, f"заявка #{pr} {d} записана — Нерв применит её в следующем проходе"
 
 
 def main(argv=None):
     """argparse: sub-commands show (--if-version int, --product) and decide (pr int, d choice of
     release_inbox.DECISIONS, why, --product). Print the text if it is not empty (rc 0 → stdout, else stderr);
     return rc."""
-    raise NotImplementedError("leaf L-E")
+    ap = argparse.ArgumentParser(prog="release_cli.py", description="Документ релиза (SE-60 S60-2)")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("show", help="порядок мёржей и путь каждого готового PR")
+    s.add_argument("--if-version", type=int, default=None)
+    s.add_argument("--product", default=None)
+    d = sub.add_parser("decide", help="решение Контроля: заявка в файл входа")
+    d.add_argument("pr", type=int)
+    d.add_argument("d", choices=release_inbox.DECISIONS)
+    d.add_argument("why")
+    d.add_argument("--product", default=None)
+    a = ap.parse_args(argv)
+    if a.cmd == "show":
+        rc, text = show(a.if_version, a.product)
+    else:
+        rc, text = decide(a.pr, a.d, a.why, a.product)
+    if text:
+        print(text, file=sys.stdout if rc == 0 else sys.stderr)
+    return rc
+
+
+
+def _parse_time(value):
+    """datetime in UTC from an ISO text ("Z" means UTC; no zone — UTC), or None."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        t = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
 
 
 if __name__ == "__main__":
