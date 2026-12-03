@@ -1,11 +1,12 @@
 import { type EmailChangeInspect, maskEmail } from "@kaneo/permissions";
-import { and, eq, gte, like, ne } from "drizzle-orm";
+import { and, eq, gte, ne } from "drizzle-orm";
 import db, { schema } from "../database";
 import { isUniqueViolation } from "../database/unique-violation";
 import { linkToken, newLinkSecret } from "../utils/link-token";
 import { revokeKeysAndSessionsSince } from "../utils/revoke-keys-since";
 import {
   deleteRequest,
+  deleteResetTokens,
   emailTaken,
   lockEmails,
   lockUser,
@@ -119,15 +120,7 @@ async function confirmOld(tx: Tx, request: Request): Promise<ConfirmResult> {
     await deleteRequest(tx, userId, newEmail);
     return { kind: "taken" };
   }
-  const verification = schema.verificationTable;
-  await tx
-    .delete(verification)
-    .where(
-      and(
-        like(verification.identifier, "reset-password:%"),
-        eq(verification.value, userId),
-      ),
-    );
+  await deleteResetTokens(tx, userId);
   await deleteRequest(tx, userId, newEmail);
   const revoked = await tx
     .delete(schema.sessionTable)

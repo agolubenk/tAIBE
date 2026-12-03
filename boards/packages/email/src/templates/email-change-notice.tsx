@@ -16,13 +16,15 @@ void React;
 
 /**
  * TB-31 R-4: what happened to the email change. "changed" goes to both
- * addresses after the last step, and after an admin's change (R-9). "not-me"
- * goes to the account's address after «This wasn't me»: whoever started the
- * change may know the password.
+ * addresses after the last step. "admin-changed" goes to both addresses after
+ * an administrator set the email (R-9). "not-me" goes to the account's address
+ * after «This wasn't me»: whoever started the change may know the password.
  */
+export type EmailChangeNoticeKind = "changed" | "admin-changed" | "not-me";
+
 export type EmailChangeNoticeEmailProps = RequestContext & {
-  kind: "changed" | "not-me";
-  /** "changed": the new address, masked. */
+  kind: EmailChangeNoticeKind;
+  /** "changed", "admin-changed": the new address, masked. */
   newEmail?: string;
   /** "not-me": the page that asks for a password reset link. */
   resetLink?: string;
@@ -40,7 +42,7 @@ type Copy = {
 
 type Locale = "en" | "de" | "vi" | "ja" | "zh-tw";
 
-const messages: Record<"changed" | "not-me", Record<Locale, Copy>> = {
+const messages: Record<EmailChangeNoticeKind, Record<Locale, Copy>> = {
   changed: {
     en: {
       subject: "The email of your Kaneo account was changed",
@@ -81,6 +83,49 @@ const messages: Record<"changed" | "not-me", Record<Locale, Copy>> = {
         `帳號的電子郵件現在是 ${newEmail}。請使用新地址登入。`,
       noteTitle: "不是你？",
       note: "其他工作階段已登出。如果你沒有變更電子郵件，請聯絡這個 Kaneo 執行個體的管理員。",
+    },
+  },
+  "admin-changed": {
+    en: {
+      subject: "An administrator changed the email of your Kaneo account",
+      title: "An administrator changed the email",
+      subtitle: (newEmail) =>
+        `An administrator of this Kaneo instance set the account's email to ${newEmail}. Every session was signed out. Sign in with the new address.`,
+      noteTitle: "Didn't ask for this?",
+      note: "Contact the administrator of this Kaneo instance.",
+    },
+    de: {
+      subject:
+        "Ein Administrator hat die E-Mail-Adresse deines Kaneo-Kontos geändert",
+      title: "Ein Administrator hat die E-Mail-Adresse geändert",
+      subtitle: (newEmail) =>
+        `Ein Administrator dieser Kaneo-Instanz hat die E-Mail-Adresse des Kontos auf ${newEmail} gesetzt. Alle Sitzungen wurden abgemeldet. Melde dich mit der neuen Adresse an.`,
+      noteTitle: "Nicht angefragt?",
+      note: "Wende dich an den Administrator dieser Kaneo-Instanz.",
+    },
+    vi: {
+      subject: "Quản trị viên đã đổi email tài khoản Kaneo của bạn",
+      title: "Quản trị viên đã đổi email",
+      subtitle: (newEmail) =>
+        `Quản trị viên của phiên bản Kaneo này đã đặt email của tài khoản thành ${newEmail}. Mọi phiên đã bị đăng xuất. Hãy đăng nhập bằng địa chỉ mới.`,
+      noteTitle: "Bạn không yêu cầu việc này?",
+      note: "Hãy liên hệ quản trị viên của phiên bản Kaneo này.",
+    },
+    ja: {
+      subject: "管理者が Kaneo アカウントのメールアドレスを変更しました",
+      title: "管理者がメールアドレスを変更しました",
+      subtitle: (newEmail) =>
+        `この Kaneo インスタンスの管理者が、アカウントのメールアドレスを ${newEmail} に設定しました。すべてのセッションはサインアウトされました。新しいアドレスでサインインしてください。`,
+      noteTitle: "心当たりがない場合",
+      note: "この Kaneo インスタンスの管理者に連絡してください。",
+    },
+    "zh-tw": {
+      subject: "管理員已變更你 Kaneo 帳號的電子郵件",
+      title: "管理員已變更電子郵件",
+      subtitle: (newEmail) =>
+        `這個 Kaneo 執行個體的管理員已將帳號的電子郵件設為 ${newEmail}。所有工作階段都已登出。請以新地址登入。`,
+      noteTitle: "不是你要求的？",
+      note: "請聯絡這個 Kaneo 執行個體的管理員。",
     },
   },
   "not-me": {
@@ -133,7 +178,7 @@ const messages: Record<"changed" | "not-me", Record<Locale, Copy>> = {
 };
 
 export function emailChangeNoticeSubject(
-  kind: "changed" | "not-me",
+  kind: EmailChangeNoticeKind,
   locale?: string | null,
 ) {
   return messages[kind][resolveEmailLocale(locale)].subject;

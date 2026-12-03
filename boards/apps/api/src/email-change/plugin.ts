@@ -4,15 +4,10 @@ import {
   EMAIL_CHANGE_ROUTES,
   type EmailChangeConfirmed,
   type EmailChangeDenied,
-  type EmailChangeError,
   type EmailChangeStatus,
 } from "@kaneo/permissions";
 import type { BetterAuthPlugin } from "better-auth";
-import {
-  APIError,
-  createAuthEndpoint,
-  sessionMiddleware,
-} from "better-auth/api";
+import { createAuthEndpoint, sessionMiddleware } from "better-auth/api";
 import * as z from "zod";
 import { isAgentEmail } from "../agent-identity/agent-naming";
 import { revokeSessionConnections, revokeUserConnections } from "../ws";
@@ -21,6 +16,7 @@ import {
   denyEmailChange,
   inspectEmailChange,
 } from "./link-steps";
+import { changeError } from "./errors";
 import { sendChanged, sendConfirmStep, sendNotMe } from "./notify";
 import {
   cancelEmailChange,
@@ -34,23 +30,6 @@ import {
 // docs/impl/impl-tb119-profile-login.md, R-4. `start` needs a fresh session
 // (reauth/guard.ts); API keys are refused on all of these routes
 // (utils/api-key-auth-routes.ts); limits per IP — utils/auth-rate-limit.ts.
-
-type Status = "BAD_REQUEST" | "CONFLICT" | "TOO_MANY_REQUESTS";
-
-const MESSAGES: Record<EmailChangeError, string> = {
-  INVALID_EMAIL: "Enter an email address.",
-  RESERVED_EMAIL: "This address is reserved.",
-  EMAIL_CHANGE_SAME_EMAIL: "This is the account's email already.",
-  EMAIL_CHANGE_UNAVAILABLE: "Email is not set up on this server.",
-  EMAIL_CHANGE_TOO_MANY: "Too many emails. Try again in an hour.",
-  EMAIL_CHANGE_NO_REQUEST: "There is no email change to send again.",
-  EMAIL_CHANGE_LINK_INVALID: "The link is not valid any more.",
-  EMAIL_CHANGE_EMAIL_TAKEN: "Another account uses this address now.",
-};
-
-function changeError(status: Status, code: EmailChangeError) {
-  return new APIError(status, { code, message: MESSAGES[code] });
-}
 
 type SessionCtx = { context: { session: unknown } };
 type Signed = {
