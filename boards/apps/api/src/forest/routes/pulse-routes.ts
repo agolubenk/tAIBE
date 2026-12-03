@@ -48,7 +48,7 @@ const listFiresRoute = createRoute({
   tags: ["Forest"],
   summary: "List what is on fire",
   description:
-    "Open bugs and urgent cards you may open: critical and high bugs first, then urgent cards, then other bugs, oldest first in each group. `total` counts them all.",
+    "Open bugs, urgent cards, overdue episodes of periodic cards and accepted cards due for review that you may open: critical and high bugs first, then urgent cards, overdue episodes, reviews, then other bugs; the one burning longest first in each group. Each item says its reason; a card is listed once. `total` counts them all.",
   middleware: [
     workspaceAccess.fromParam(),
     requireWorkspacePermission({ task: ["read"] }),
