@@ -4,6 +4,9 @@ import type { RegisterTool } from "../register-tool.js";
 import { run } from "../register-tool.js";
 import { forestCall, id } from "./request.js";
 
+// The categories of a permanent question (TB-45), as the API takes them.
+export const PERMANENCE = ["check", "periodic", "focus", "accepted"] as const;
+
 const text = (max: number) => z.string().trim().min(1).max(max);
 
 // D-018 (owner, d-0111-d18): actual provider numbers first, o200k_base only
@@ -47,7 +50,7 @@ const cardFields = {
   contextPack: text(2000).nullable().optional(),
   // The API checks the params against the category (TB-45 S45-1).
   permanence: z
-    .enum(["check", "periodic", "focus", "accepted"])
+    .enum(PERMANENCE)
     .nullable()
     .optional()
     .describe(
