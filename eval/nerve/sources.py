@@ -225,6 +225,9 @@ def poll_queue(ctx):
         _emit_to(ctx, target, key, "owner.answer", NERVOUS, [role, "coord"] if orphan else [role],
                  f"ответ владельца {c['id']}: {label}{' · есть заметка' if a.get('note') else ''}"
                  + (f" · роль {role} без сессии — возьми, coord" if orphan else ""), "queue")
+        if orphan or role == "coord":  # SE-219 п. 3: coord молчит после ответа — копия Контролю
+            import role_watch  # role_watch импортирует sources
+            role_watch.watch(target, "answer", "coord", ctx.now, key, f"ответ владельца {c['id']}: {label}")
     for iid, it in items.items():
         if it.get("kind") != "inbox" or it.get("archived"):
             continue
@@ -363,6 +366,13 @@ def poll_system(ctx):
         ctx.emit(f"sys:agent:{label}:{day}", "sys.hub", DIGEST, ["release"],
                  f"LaunchAgent {label} не загружен — хаб не поднимется сам после входа в систему; {AGENT_HINT}",
                  "system")
+    if ctx.deliver:  # OPS-107: снимок сессий Mac для секции «Сессии» на /queue; сбой — release раз в сутки на вид сбоя
+        try:
+            import sessions_feed
+            sessions_feed.publish(ctx)
+        except Exception as e:  # noqa: BLE001 — снимок не должен останавливать остальной опрос системы
+            ctx.emit(f"sys:sessions:{day}:{type(e).__name__}", "nerve.error", DIGEST, ["release"],
+                     f"снимок сессий для /queue не отправлен: {type(e).__name__}: {e}"[:200], "system")
 
 
 HUB_HINT = "в папке tAIBE: npm run mcp-hub:status"
