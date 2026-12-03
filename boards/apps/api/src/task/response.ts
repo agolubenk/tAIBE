@@ -1,4 +1,5 @@
 import { AUTHOR_KINDS } from "../forest/author-kind";
+import { PERMANENCE } from "../forest/permanence/permanence-params";
 import { nullableResponseTimestamp, responseTimestamp, z } from "../openapi";
 
 const priorityDescription = "One of: no-priority, low, medium, high, urgent.";
@@ -122,6 +123,10 @@ export const boardTaskSchema = z
     assigneeId: z.string().nullable(),
     assigneeImage: z.string().nullable(),
     projectId: z.string(),
+    permanence: z.enum(PERMANENCE).nullable().openapi({
+      description:
+        "The category of a permanent question (TB-45), null for a card without one. The board does not show such cards; filter with permanence.",
+    }),
     subtaskCounts: z
       .object({
         completed: z.number().int().nonnegative(),

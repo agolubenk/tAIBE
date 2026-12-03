@@ -276,6 +276,20 @@
           "projectId": {
             "type": "string"
           },
+          "permanence": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "check",
+              "periodic",
+              "focus",
+              "accepted",
+              null
+            ],
+            "description": "The category of a permanent question (TB-45), null for a card without one. The board does not show such cards; filter with permanence."
+          },
           "subtaskCounts": {
             "type": "object",
             "properties": {
@@ -323,6 +337,7 @@
           "assigneeId",
           "assigneeImage",
           "projectId",
+          "permanence",
           "subtaskCounts",
           "labels",
           "externalLinks"
@@ -10894,6 +10909,24 @@
             "required": false,
             "name": "dueAfter",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "none",
+                "any",
+                "check",
+                "periodic",
+                "focus",
+                "accepted"
+              ],
+              "description": "Permanent questions (TB-45): none — cards without a category, any — cards with one, or one category."
+            },
+            "required": false,
+            "description": "Permanent questions (TB-45): none — cards without a category, any — cards with one, or one category.",
+            "name": "permanence",
+            "in": "query"
           }
         ],
         "responses": {
@@ -15976,6 +16009,24 @@
             },
             "required": false,
             "name": "dueAfter",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "none",
+                "any",
+                "check",
+                "periodic",
+                "focus",
+                "accepted"
+              ],
+              "description": "Permanent questions (TB-45): none — cards without a category, any — cards with one, or one category."
+            },
+            "required": false,
+            "description": "Permanent questions (TB-45): none — cards without a category, any — cards with one, or one category.",
+            "name": "permanence",
             "in": "query"
           }
         ],
