@@ -5,7 +5,7 @@ of the probe itself (a wrong import, a typo in a name) is not a defect. A handle
 DEFECT turns such a crash into a false defect: the measurement of 03.12 gave 3 "confirmed" defects on correct code
 (`docs/ai/local-leaves-eval-2026-12-03.md`, experiment 2b). The dispatcher does not run such a probe.
 """
-import ast  # noqa: F401 — leaf OPS-114 uses it
+import ast
 
 # Exception types whose handler catches a crash of the probe itself, not a defect of the code.
 BROAD = ("Exception", "BaseException", "ImportError", "ModuleNotFoundError")
@@ -21,17 +21,40 @@ def handler_names(handler) -> list:
     ["KeyError", "Exception"]: a dotted type gives its last part. A type that is not a name, a dotted name or a tuple
     of them (a call, a subscript) gives "?".
     """
-    raise NotImplementedError
+    if handler.type is None:
+        return []
+    return [_type_name(t) for t in _iter_types(handler.type)]
+
+
+def _type_name(node) -> str:
+    """The name of one exception type node: last part of a dotted name, else "?"."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return "?"
+
+
+def _iter_types(node):
+    """Yield the exception type nodes of an except clause (a tuple or a single type)."""
+    if isinstance(node, ast.Tuple):
+        for item in node.elts:
+            yield from _iter_types(item)
+    else:
+        yield node
 
 
 def is_broad(handler) -> bool:
     """True if the handler has no type, or one of its type names is in BROAD."""
-    raise NotImplementedError
+    return handler.type is None or any(name in BROAD for name in handler_names(handler))
 
 
 def prints_mark(node) -> bool:
     """True if a string constant that contains MARK is anywhere inside the node (also nested, also an f-string part)."""
-    raise NotImplementedError
+    for child in ast.walk(node):
+        if isinstance(child, ast.Constant) and isinstance(child.value, str) and MARK in child.value:
+            return True
+    return False
 
 
 def probe_refusal(code: str) -> str:
@@ -43,4 +66,12 @@ def probe_refusal(code: str) -> str:
     - Else "". A narrow handler that prints MARK (`except KeyError: print("DEFECT")`) is allowed: the contract can
       name an exception as the defect. A broad handler that prints only OK is allowed.
     """
-    raise NotImplementedError
+    try:
+        tree = ast.parse(code)
+    except (SyntaxError, ValueError):
+        return NOT_PARSED
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ExceptHandler) and is_broad(node):
+            if any(prints_mark(stmt) for stmt in node.body):
+                return BROAD_DEFECT
+    return ""
