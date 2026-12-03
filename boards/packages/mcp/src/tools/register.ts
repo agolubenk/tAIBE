@@ -3,6 +3,7 @@ import { z } from "zod";
 import { buildFullTaskUpdateBody } from "../kaneo/task-helpers.js";
 import { excerptSearchResults } from "../view/excerpt.js";
 import { GROUP_HEADER, withHeaders } from "./agent-write.js";
+import { PERMANENCE } from "./forest/card-tools.js";
 import { registerForestTools } from "./forest/register-forest.js";
 import { registerFormTools } from "./form-tools.js";
 import { getCurrentUser } from "./get-current-user.js";
@@ -222,6 +223,12 @@ export function registerTools(
     sortOrder: z.enum(["asc", "desc"]).optional(),
     dueBefore: optionalIsoDateTimeSchema,
     dueAfter: optionalIsoDateTimeSchema,
+    permanence: z
+      .enum(["none", "any", ...PERMANENCE])
+      .optional()
+      .describe(
+        "Permanent questions: none — cards without a category, any — with one, or one category.",
+      ),
   });
 
   registerTool(
