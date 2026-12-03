@@ -24,8 +24,8 @@ A missing field reads as empty. Decisions of Control: {"<number>": {"d": "hold"|
 Document (release.json, compact JSON):
 {"version": int, "mode": str, "order": [int], "rows": [row], "decisions": {...}}
 """
-import json  # noqa: F401 — leaf L-A
-import os  # noqa: F401 — leaf L-A
+import json
+import os
 
 DOC = "release.json"
 WHY_MAX = 60          # chars of a route reason in a row
@@ -43,7 +43,19 @@ def wait_of(p, ci, min_lenses):
 
     Example: wait_of({"approved": ["a", "b", "c"], "hold": "конфликт"}, "ok", 3) == "конфликт".
     """
-    raise NotImplementedError("leaf L-A")
+    if p.get("ready") is True:
+        return ""
+    head = p.get("head")
+    if head and p.get("rebase_head") == head:
+        return "rebase"
+    hold = p.get("hold")
+    if isinstance(hold, str) and hold:
+        return hold
+    if ci in ("pending", "failure"):
+        return f"CI {ci}"
+    if len(p.get("approved") or []) < min_lenses or p.get("changes_by"):
+        return "линзы"
+    return "кворум"
 
 
 def make_row(n, p, ci, min_lenses, key):
@@ -65,48 +77,106 @@ def make_row(n, p, ci, min_lenses, key):
     "route": {"head": "h", "key": "k", "via": "control", "why": ""}}, "ok", 1, "k") ==
     {"pr": 5, "head": "h", "lenses": ["a"], "ci": "ok", "merge": "MERGEABLE", "via": "control"}.
     """
-    raise NotImplementedError("leaf L-A")
+    head = p["head"]
+    wait = wait_of(p, ci, min_lenses)
+    via = why = None
+    if wait == "":
+        r = p.get("route") or {}
+        if r.get("head") == head and r.get("key") == key:
+            via, why = r.get("via") or "m", (r.get("why") or "")[:WHY_MAX]
+        else:
+            via, why = "m", "файлы не сверены"
+    pairs = (("pr", n), ("head", head), ("lenses", list(p.get("approved") or [])),
+             ("old", p.get("rebase_head") == head), ("ci", ci), ("merge", p.get("mergeable") or "UNKNOWN"),
+             ("wait", wait), ("via", via), ("why", why), ("after", bool(p.get("after"))))
+    return {k: v for k, v in pairs if not _empty(v)}
 
 
 def pick(known, decisions, min_lenses):
     """Numbers (str keys of known) that get a row, sorted by int value. A PR gets a row if p.get("ready") is True, or
     it has at least min_lenses names in "approved" and no "changes_by", or its number is a key of decisions."""
-    raise NotImplementedError("leaf L-A")
+    return sorted((num for num, p in known.items()
+                   if p.get("ready") is True or num in decisions
+                   or (len(p.get("approved") or []) >= min_lenses and not p.get("changes_by"))), key=int)
 
 
 def order(rows, decisions, known):
     """Merge order — a list of PR numbers (int). Only rows with no "wait" key and no "hold" decision. Sort key:
     (0 if the decision is "first", 2 if it is "skip", else 1; then decision "at" for "first", else
     known[str(pr)].get("quorum_at") or "~"; then pr)."""
-    raise NotImplementedError("leaf L-A")
+    def sort_key(pr):
+        d = decisions.get(str(pr)) or {}
+        kind = d.get("d")
+        rank = 0 if kind == "first" else 2 if kind == "skip" else 1
+        when = d.get("at") if kind == "first" else (known.get(str(pr)) or {}).get("quorum_at")
+        return rank, when or "~", pr
+
+    prs = [r["pr"] for r in rows if "wait" not in r and (decisions.get(str(r["pr"])) or {}).get("d") != "hold"]
+    return sorted(prs, key=sort_key)
 
 
 def build(known, decisions, mode, ci_of, min_lenses, key):
     """The document without "version": {"mode": mode, "order": order(...), "rows": [...], "decisions": {...}}.
     Rows — make_row for each number from pick, in that order, with ci = ci_of(p). Decisions — only for numbers in
     known (a closed PR drops its decision). Do not change known or decisions."""
-    raise NotImplementedError("leaf L-A")
+    rows = [make_row(int(num), known[num], ci_of(known[num]), min_lenses, key)
+            for num in pick(known, decisions, min_lenses)]
+    kept = {num: dict(d) for num, d in decisions.items() if num in known}
+    return {"mode": mode, "order": order(rows, kept, known), "rows": rows, "decisions": kept}
 
 
 def changed(old, new):
     """True if the documents differ in any key except "version". old None → True."""
-    raise NotImplementedError("leaf L-A")
+    if old is None:
+        return True
+    return _without_version(old) != _without_version(new)
 
 
 def next_version(old_version, now_epoch):
     """New version after a change: max(old_version + 1, now_epoch). old_version None → now_epoch. Both int.
     The epoch start keeps the version growing after the file is lost and built again."""
-    raise NotImplementedError("leaf L-A")
+    return now_epoch if old_version is None else max(old_version + 1, now_epoch)
 
 
 def load_doc(path):
     """The document from path, or None if the file is missing, is not valid JSON, is not a dict, or "version" is not
     an int (bool is not an int here), or "rows" or "order" is not a list, or "decisions" is not a dict."""
-    raise NotImplementedError("leaf L-A")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+    except (OSError, ValueError):            # ValueError covers JSONDecodeError and UnicodeDecodeError
+        return None
+    if not isinstance(doc, dict):
+        return None
+    version = doc.get("version")
+    if not isinstance(version, int) or isinstance(version, bool):
+        return None
+    if not isinstance(doc.get("rows"), list) or not isinstance(doc.get("order"), list):
+        return None
+    if not isinstance(doc.get("decisions"), dict):
+        return None
+    return doc
 
 
 def write_doc(path, doc):
     """Atomic write: JSON (ensure_ascii=False, separators=(",", ":")) and "\\n" into f"{path}.tmp{os.getpid()}", then
     os.replace to path."""
-    raise NotImplementedError("leaf L-A")
+    tmp = f"{path}.tmp{os.getpid()}"
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh, ensure_ascii=False, separators=(",", ":"))
+            fh.write("\n")
+        os.replace(tmp, path)
+    except BaseException:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
 
+
+def _empty(value):
+    """A row key with this value is left out: "", [], False or None (0 is kept)."""
+    return value is None or value is False or value == "" or value == []
+
+
+def _without_version(doc):
+    return {k: v for k, v in doc.items() if k != "version"}
