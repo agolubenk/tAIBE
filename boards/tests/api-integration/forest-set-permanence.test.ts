@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 import db from "../../apps/api/src/database";
 import {
   agentJournalTable,
+  cardHistoryTable,
   cardMetaTable,
   ownerApprovalTable,
 } from "../../apps/api/src/database/forest-schema";
@@ -140,5 +141,43 @@ describe("API integration: set_permanence carries the owner's three changes (rul
     expect(decided.body.status).toBe("failed");
     expect(decided.body.failReason).toBe("params_mismatch");
     expect((await metaOf(task.id))?.permanence ?? null).toBeNull();
+  });
+
+  it("refuses a request without the permanence object, with a code", async () => {
+    const forest = await createForest();
+    const task = await addTask(forest.project.id, "Без поля");
+
+    const res = await forest.agent("/approvals", {
+      action: "set_permanence",
+      targetId: task.id,
+      reason: "правило 2: решение владельца",
+    });
+    expect(res.status).toBe(400);
+    expect(res.body.message).toContain("permanence_invalid");
+    expect(await db.select().from(ownerApprovalTable)).toHaveLength(0);
+  });
+
+  it("consumes a «да» for the category the card already has, writing nothing", async () => {
+    const forest = await createForest();
+    const task = await addTask(forest.project.id, "Уже решено");
+    const put = await forest.ownerApi(
+      "PUT",
+      `/forest/${forest.workspace.id}/cards/${task.id}/meta`,
+      { permanence: "accepted", permanenceParams: ACCEPTED },
+    );
+    expect(put.status).toBe(200);
+    const historyOf = async () =>
+      db
+        .select()
+        .from(cardHistoryTable)
+        .where(eq(cardHistoryTable.taskId, task.id));
+    const historyBefore = (await historyOf()).length;
+    const metaBefore = await metaOf(task.id);
+
+    const requested = await request(forest, task.id, "accepted", ACCEPTED);
+    const decided = await approve(forest, requested.body.id);
+    expect(decided.body.status).toBe("consumed");
+    expect(await historyOf()).toHaveLength(historyBefore);
+    expect(await metaOf(task.id)).toEqual(metaBefore);
   });
 });
