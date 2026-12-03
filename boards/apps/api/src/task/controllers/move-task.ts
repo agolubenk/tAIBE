@@ -15,6 +15,7 @@ import { filterUsersWithProjectAccess } from "../../project-access/filter-users-
 import { resolveDestinationStatus } from "../resolve-destination-status";
 import { claimTaskNumber } from "./claim-task-numbers";
 import { nextTaskPosition } from "./next-task-position";
+import { assertStatusMayChange } from "../../forest/permanence/permanent-status";
 
 function isSameProjectMove(
   sourceProjectId: string,
@@ -96,6 +97,19 @@ async function moveTask({
           message: "Project was moved to another workspace, please try again",
         });
     }
+    // Rule 1 (TB-45): the row lock orders the check with a category write.
+    await tx
+      .select({ id: taskTable.id })
+      .from(taskTable)
+      .where(eq(taskTable.id, existingTask.id))
+      .for("update");
+    await assertStatusMayChange(tx, [
+      {
+        taskId: existingTask.id,
+        from: existingTask.status,
+        to: resolvedColumn.slug,
+      },
+    ]);
     const nextTaskNumber = await claimTaskNumber(destinationProjectId, tx);
     const nextPosition = await nextTaskPosition(
       tx,

@@ -19,7 +19,10 @@ export async function writeCardMeta(input: {
     Partial<PermanenceValues>;
   actorId: string;
   expectedRevision?: string | null;
+  // A category write runs in the transaction that holds the task row.
+  executor?: Pick<typeof db, "insert" | "update">;
 }) {
+  const executor = input.executor ?? db;
   const { costUsd, ...rest } = input.patch;
   const values = {
     ...rest,
@@ -36,7 +39,7 @@ export async function writeCardMeta(input: {
     ...values,
     updatedAt: sql`greatest(${values.updatedAt.toISOString()}::timestamp, date_trunc('milliseconds', ${cardMetaTable.updatedAt}) + interval '1 millisecond')`,
   };
-  const insert = db.insert(cardMetaTable).values({
+  const insert = executor.insert(cardMetaTable).values({
     taskId: input.taskId,
     workspaceId: input.workspaceId,
     ...values,
@@ -56,7 +59,7 @@ export async function writeCardMeta(input: {
         .returning();
       return row;
     }
-    const [row] = await db
+    const [row] = await executor
       .update(cardMetaTable)
       .set(set)
       .where(

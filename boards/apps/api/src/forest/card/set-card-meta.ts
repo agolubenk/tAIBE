@@ -6,9 +6,11 @@ import { assertAgentLease } from "../agent-guard/assert-agent-lease";
 import { ForestError } from "../forest-error";
 import { writeJournal } from "../journal";
 import {
+  assertCategoryFits,
   type PermanenceValues,
   resolvePermanence,
 } from "../permanence/resolve-permanence";
+import db from "../../database";
 import { isMirroredCard } from "./card-mirror";
 import {
   type CardMetaRow,
@@ -19,6 +21,8 @@ import {
 import { type CardMetaPatch, patchFields } from "./card-patch";
 import { decideCardWrite } from "./decide-card-write";
 import { writeCardMeta } from "./write-card-meta";
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 export const CARD_META_ACTION = "card.meta";
 
@@ -76,13 +80,27 @@ export async function setCardMeta(input: {
     throw error;
   }
 
-  const row = await writeCardMeta({
-    taskId,
-    workspaceId,
-    patch: { ...patch, ...permanence },
-    actorId: actor.id,
-    expectedRevision,
-  });
+  const write = (executor?: Tx) =>
+    writeCardMeta({
+      taskId,
+      workspaceId,
+      patch: { ...patch, ...permanence },
+      actorId: actor.id,
+      expectedRevision,
+      executor,
+    });
+  let row: Awaited<ReturnType<typeof write>>;
+  try {
+    row = permanence?.permanence
+      ? await db.transaction(async (tx) => {
+          await assertCategoryFits(tx, taskId);
+          return write(tx);
+        })
+      : await write();
+  } catch (error) {
+    if (error instanceof ForestError) await journal("denied", error.message);
+    throw error;
+  }
   if (!row) {
     // Someone else (the owner in the UI holds no lease) wrote in between.
     const error = revisionConflict(
