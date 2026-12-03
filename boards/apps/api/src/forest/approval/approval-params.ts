@@ -9,8 +9,12 @@ export const APPROVAL_ACTIONS = [
   "create_label",
   "attach_label",
   "set_assignee",
+  "set_permanence",
 ] as const;
 export type ApprovalAction = (typeof APPROVAL_ACTIONS)[number];
+
+// TB-45 rule 2: the owner's three changes of a permanent question's category.
+export const SET_PERMANENCE = "set_permanence";
 
 // Task actions an agent needs the owner's «да» for (R-022); felling has its
 // own route and needs task:delete.
@@ -37,7 +41,7 @@ export const GRANT_TASKS_MAX = 20;
 
 export type FellAction = Exclude<
   ApprovalAction,
-  TaskApprovalAction | GrantApprovalAction
+  TaskApprovalAction | GrantApprovalAction | typeof SET_PERMANENCE
 >;
 
 export function isTaskApprovalAction(

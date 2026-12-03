@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { ToolClient } from "../register.js";
 import { type RegisterTool, run } from "../register-tool.js";
+import { PERMANENCE } from "./card-tools.js";
 import { forestCall, id, sessionField } from "./request.js";
 
 const reason = z.string().trim().min(1).max(2000);
@@ -48,7 +49,7 @@ export function registerForestWriteTools(
     "forest_request_approval",
     {
       description:
-        "Ask the owner for a «да»: fell a tree (root task with its subtasks) or a sector, close a task (move it to a final column or archived), reopen a done or archived one (a card in «Брёвна», status closed, is terminal), change its priority, or a one-time grant: create_label, attach_label, set_assignee. Only the owner answers — in the t-boards UI or in the owner queue, where the server puts the request itself (never add a queue item for it). On «да» the server applies the action itself, the whole path to the target status included; do not repeat the write. Read the outcome with forest_list_approvals: consumed (applied), rejected, failed (failReason) or expired. close_task needs doneRef or doneReason; with taskIds it closes a list of cards at once (targetId = workspace id).",
+        "Ask the owner for a «да»: fell a tree (root task with its subtasks) or a sector, close a task (move it to a final column or archived), reopen a done or archived one (a card in «Брёвна», status closed, is terminal), change its priority or the category of a permanent question (set_permanence), or a one-time grant: create_label, attach_label, set_assignee. Only the owner answers — in the t-boards UI or in the owner queue, where the server puts the request itself (never add a queue item for it). On «да» the server applies the action itself, the whole path to the target status included; do not repeat the write. Read the outcome with forest_list_approvals: consumed (applied), rejected, failed (failReason) or expired. close_task needs doneRef or doneReason; with taskIds it closes a list of cards at once (targetId = workspace id).",
       inputSchema: z.object({
         workspaceId: id,
         action: z.enum([
@@ -60,6 +61,7 @@ export function registerForestWriteTools(
           "create_label",
           "attach_label",
           "set_assignee",
+          "set_permanence",
         ]),
         targetId: id.describe(
           "Root task id, sector id, the task to close, reopen, reprioritize or assign; create_label and close_task with taskIds: the workspace id; attach_label: the workspace label id.",
@@ -99,6 +101,16 @@ export function registerForestWriteTools(
           .enum(["duplicate", "obsolete", "import"])
           .optional()
           .describe("close_task without a done entry: why there is none."),
+        permanence: z
+          .object({
+            permanence: z.enum(PERMANENCE).nullable(),
+            permanenceParams: z.record(z.string(), z.unknown()).nullable(),
+          })
+          .strict()
+          .optional()
+          .describe(
+            "set_permanence (targetId = the task): the category and its params as forest_set_card_meta takes them; null and null remove the category. Use it for the owner's three changes: entering, leaving or changing accepted, removing a category, the schedule of periodic.",
+          ),
         reason,
         session: sessionField.optional(),
       }),

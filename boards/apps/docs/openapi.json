@@ -26798,6 +26798,37 @@
                         ],
                         "description": "close_task without a done entry: duplicate, obsolete or import (R-9)."
                       },
+                      "permanence": {
+                        "type": "object",
+                        "properties": {
+                          "permanence": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "check",
+                              "periodic",
+                              "focus",
+                              "accepted",
+                              null
+                            ]
+                          },
+                          "permanenceParams": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "additionalProperties": {}
+                          }
+                        },
+                        "required": [
+                          "permanence",
+                          "permanenceParams"
+                        ],
+                        "additionalProperties": false,
+                        "description": "set_permanence (targetId is the task): the category and its params as the card fields take them; null and null remove the category. Checked at the request and again at «да» (400 permanence_invalid, 409 final_status). Part of what the owner approves."
+                      },
                       "taskIds": {
                         "type": "array",
                         "items": {
@@ -26826,7 +26857,8 @@
                           "close_task",
                           "reopen_task",
                           "set_priority",
-                          "set_assignee"
+                          "set_assignee",
+                          "set_permanence"
                         ]
                       },
                       "targetId": {
@@ -26875,6 +26907,37 @@
                           "import"
                         ],
                         "description": "close_task without a done entry: duplicate, obsolete or import (R-9)."
+                      },
+                      "permanence": {
+                        "type": "object",
+                        "properties": {
+                          "permanence": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "enum": [
+                              "check",
+                              "periodic",
+                              "focus",
+                              "accepted",
+                              null
+                            ]
+                          },
+                          "permanenceParams": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "additionalProperties": {}
+                          }
+                        },
+                        "required": [
+                          "permanence",
+                          "permanenceParams"
+                        ],
+                        "additionalProperties": false,
+                        "description": "set_permanence (targetId is the task): the category and its params as the card fields take them; null and null remove the category. Checked at the request and again at «да» (400 permanence_invalid, 409 final_status). Part of what the owner approves."
                       },
                       "taskIds": {
                         "type": "array",

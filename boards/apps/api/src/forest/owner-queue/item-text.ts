@@ -54,6 +54,10 @@ function actionLine(approval: ItemApproval): string {
       return `вернуть карточку в работу → «${p.status ?? "?"}»`;
     case "set_priority":
       return `приоритет → «${p.priority ?? "?"}»`;
+    case "set_permanence":
+      return p.permanence
+        ? `постоянный вопрос → «${p.permanence}»: ${paramsText(p.permanenceParams)}`
+        : "снять категорию постоянного вопроса";
     case "set_assignee":
       return `исполнитель → ${p.userName ?? p.userId ?? "?"}`;
     case "create_label":
@@ -151,4 +155,22 @@ export function approvalItemData({
     source: "t-boards",
     ...itemLinks(approval.doneRef),
   };
+}
+
+// The stored params of set_permanence are canonical JSON; the owner reads
+// them as «key: value» pairs. An empty string is a category without params.
+function paramsText(stored: string | undefined) {
+  if (!stored) return "без параметров";
+  try {
+    const params = JSON.parse(stored) as Record<string, unknown>;
+    return Object.entries(params)
+      .map(([key, value]) =>
+        typeof value === "object" && value !== null
+          ? `${key}: ${JSON.stringify(value)}`
+          : `${key}: ${String(value)}`,
+      )
+      .join("; ");
+  } catch {
+    return stored;
+  }
 }
