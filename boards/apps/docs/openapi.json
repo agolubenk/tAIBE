@@ -21239,7 +21239,7 @@
           "Search"
         ],
         "summary": "Global search",
-        "description": "Search across tasks, projects, workspaces, comments, and activities in one workspace. Results are ranked by relevance and returned as a single flat list, each entry tagged with its `type`.\n\nA row matches when each word of `q` (split on white space, the first 8) is in one of its fields, in any order and case; `_` and `%` are literal characters. All words in the title or name rank first, then all words in the description or text, then words split between fields.\n\nA caller with an API key reads text with secrets masked, so a match counts only in that text: a query with a word found only inside a secret returns nothing, and a query with a `[REDACTED:` marker returns an empty list. Such a caller gets the matches among the 200 newest candidates of each type, at most 1 MiB of their text, so a page shorter than `limit` does not mean that no other matches exist; narrow the query to find older ones.",
+        "description": "Search across tasks, projects, workspaces, comments, and activities in one workspace. Results are ranked by relevance and returned as a single flat list, each entry tagged with its `type`.\n\nA row matches when each word of `q` (split on white space, the first 8) is in one of its fields, in any order and case; `_` and `%` are literal characters. All words in the title or name rank first, then all words in the description or text, then words split between fields.\n\nA caller with an API key reads text with secrets masked, so a match counts only in that text: a query with a word found only inside a secret returns nothing, and a query with a `[REDACTED:` marker returns an empty list. Such a caller gets the matches among the 200 newest candidates of each type, at most 1 MiB of their text, so a page shorter than `limit` does not mean that no other matches exist; narrow the query to find older ones. A candidate with more text than that alone is matched on its title or name only and comes back without its description or text: read the task to get it.",
         "parameters": [
           {
             "schema": {
@@ -23094,7 +23094,7 @@
           "Gitea"
         ],
         "summary": "Get Gitea integration",
-        "description": "Get the Gitea integration for a project, or null when none is configured. The webhook secret is included only for callers with workspace:manage_settings.",
+        "description": "Get the Gitea integration for a project, or null when none is configured. The webhook secret is included only for callers with workspace:manage_settings, and never for a read-only API key.",
         "parameters": [
           {
             "schema": {
@@ -23722,7 +23722,7 @@
           "GitLab"
         ],
         "summary": "Get GitLab integration",
-        "description": "Get the GitLab integration for a project, or null when none is configured. The masked access token and the webhook secret are included only for callers with workspace:manage_settings.",
+        "description": "Get the GitLab integration for a project, or null when none is configured. The masked access token and the webhook secret are included only for callers with workspace:manage_settings, and never for a read-only API key.",
         "parameters": [
           {
             "schema": {
@@ -30259,7 +30259,7 @@
           "Notebook"
         ],
         "summary": "Add or refresh a web page in the notebook",
-        "description": "Fetches one https page a member asked for: every redirect hop and the connected address must be public, whatever KANEO_ALLOW_PRIVATE_WEBHOOK_DESTINATIONS says. HTML, Markdown and plain text only, up to 2 MB and 10 seconds. Each refusal carries its own code (LINK_*).",
+        "description": "Fetches one https page a member asked for: every redirect hop and the connected address must be public, whatever KANEO_ALLOW_PRIVATE_WEBHOOK_DESTINATIONS says. HTML, Markdown and plain text only, up to 2 MB and 10 seconds. Two links load at a time per workspace and eight per API process; beyond that 429 LINK_BUSY. Each refusal carries its own code (LINK_*).",
         "parameters": [
           {
             "schema": {
@@ -30363,7 +30363,14 @@
             }
           },
           "429": {
-            "$ref": "#/components/responses/ApiKeyRateLimited"
+            "description": "Two links of this workspace or eight on the server are already loading",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
           }
         }
       }
@@ -31641,6 +31648,10 @@
                         "content": {
                           "type": "string",
                           "maxLength": 600000
+                        },
+                        "commitSha": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{6,40}$/i"
                         }
                       },
                       "required": [

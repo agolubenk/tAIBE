@@ -85,6 +85,7 @@ import { authRateLimitOptions } from "./utils/auth-rate-limit";
 import { resolveFileSecret } from "./utils/file-secret";
 import { generateDemoName } from "./utils/generate-demo-name";
 import { passkeyOptions } from "./passkey/passkey-options";
+import { emailChangePlugin } from "./email-change/plugin";
 import { passkeyHooksPlugin } from "./passkey/passkey-plugin";
 import { ADMIN_PLUGIN_OPTIONS } from "./reauth/admin-role";
 import { assertFreshSession, type GuardSession } from "./reauth/guard";
@@ -772,6 +773,8 @@ export const auth = betterAuth({
     adminPlugin(ADMIN_PLUGIN_OPTIONS),
     openAPI(),
     reauthPlugin(),
+    // TB-31 R-4: the email change (email-change/).
+    emailChangePlugin({ clientUrl }),
   ],
   session: {
     // TB-31 R-5: freshness is only the tb-reauth mark (reauth/guard.ts).

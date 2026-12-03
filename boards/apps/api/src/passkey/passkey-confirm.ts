@@ -8,6 +8,7 @@ import {
   REAUTH_ERRORS,
 } from "@kaneo/permissions";
 import { APIError } from "better-auth/api";
+import { moveEmailChangeInitiator } from "../email-change/session-steps";
 import { availableMethods } from "../reauth/methods";
 import {
   failureCount,
@@ -15,6 +16,7 @@ import {
   recordFailure,
   resetFailures,
 } from "../reauth/store";
+import { revokeSessionConnections } from "../ws";
 import { passkeyCount, passkeyOwner } from "./passkey-store";
 
 type AfterAuthentication = NonNullable<
@@ -96,6 +98,8 @@ export const confirmPasskeySignIn: AfterAuthentication = async ({
  * After a confirmation by key the browser has a new fresh session (the
  * session hook marks `/passkey/verify-authentication`). The one it confirmed
  * is revoked: no duplicate in the sessions list, and a copied old cookie dies.
+ * Its sockets close with 4001 (`replaced`): the tab reconnects with the new
+ * cookie and stays signed in (TB-31 R-5 «Сокеты»).
  */
 export async function replaceConfirmedSession(
   ctx: EndpointContext,
@@ -110,6 +114,17 @@ export async function replaceConfirmedSession(
   )
     return;
   await ctx.context.internalAdapter.deleteSession(previous.session.token);
+  // TB-31 R-4: the new session takes the old one's place in an email change.
+  await moveEmailChangeInitiator(
+    fresh.user.id,
+    previous.session.id,
+    fresh.session.id,
+  );
+  await revokeSessionConnections(
+    fresh.user.id,
+    [previous.session.id],
+    "replaced",
+  );
   await resetFailures(fresh.user.id);
 }
 

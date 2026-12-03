@@ -906,6 +906,8 @@
 				},
 				"workspaceAll": "All my workspaces",
 				"workspaceDescription": "A key for one workspace can't see your other workspaces, notifications, or account settings.",
+				"readOnlyLabel": "唯讀",
+				"readOnlyDescription": "此金鑰只能讀取，無法變更任何內容。代理程式與 MCP 中樞需要寫入權限——為它們建立金鑰時請關閉此項。",
 				"workspaceLabel": "Workspace"
 			},
 			"row": {
@@ -916,7 +918,8 @@
 				"expires": "{{date}} 到期",
 				"neverExpires": "永不到期",
 				"workspaceBadge": "{{workspace}} only",
-				"workspaceUnknown": "One workspace"
+				"workspaceUnknown": "One workspace",
+				"readOnlyBadge": "唯讀"
 			}
 		},
 		"workspaceGeneral": {
@@ -4263,6 +4266,7 @@
 					"GITHUB_UNAVAILABLE": "GitHub did not answer. Try again, or reconnect the integration.",
 					"LINK_CONTENT_TYPE": "Only HTML, Markdown and plain text pages can be added.",
 					"LINK_EMPTY": "The page has no text to add; it may need JavaScript to show it.",
+					"LINK_BUSY": "Too many links are loading right now. Try again in a few seconds.",
 					"LINK_INVALID_URL": "Enter a valid https link without a user name or password.",
 					"LINK_NOT_HTTPS": "Only https links can be added.",
 					"LINK_PDF_UNSUPPORTED": "PDF links are not supported yet.",

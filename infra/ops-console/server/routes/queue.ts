@@ -13,6 +13,7 @@ import { beatProduct, beatRelay, readRelay, relayBeatSchema } from '../queue/rel
 import { acceptNotify, notifySchema } from '../queue/notify'
 import { throttleNotify, throttleWrite, writeCounted } from '../queue/throttle'
 import { beatTeam, readTeam, teamBeatSchema } from '../queue/team'
+import { readSessions, sessionsFeedSchema, sessionsTag, writeSessions } from '../queue/sessions'
 import { filesRoutes } from './queue-files'
 import { etagMatches } from '../queue/etag'
 import { acceptsGzip, GZIP_MIN_BYTES, gzipJson, gzipListOnce } from '../queue/list-gzip'
@@ -230,6 +231,29 @@ queueRoutes.put('/team', requireScope('agent'), async (c) => {
   throttleWrite(actor.name)
   return c.json(await beatTeam(await parseBody(c, teamBeatSchema), actor.name))
 })
+
+// Сессии и агенты Mac (queue/sessions.ts, OPS-107): снимок Нерва и секция «Сессии» на /queue — она спрашивает, только
+// пока раскрыта. Тег — время отметки и видимость: повтор до новой отметки — 304 без тела.
+queueRoutes.get('/sessions', requireScope('read', 'agent'), async (c) => {
+  const products = c.get('oqActor').products
+  const view = await readSessions(products)
+  return listResponse(c, `sessions|${visibilityKey(products)}`, sessionsTag(view, products), async () => view)
+})
+queueRoutes.put(
+  '/sessions',
+  requireScope('agent'),
+  bodyLimit({
+    maxSize: 64 * 1024,
+    onError: () => {
+      throw apiError(413, 'Слишком большой запрос')
+    },
+  }),
+  async (c) => {
+    const actor = c.get('oqActor')
+    throttleWrite(actor.name)
+    return c.json(await writeSessions(await parseBody(c, sessionsFeedSchema), actor.name, actor.products))
+  },
+)
 
 // PR репозитория консоли для графика «Сколько PR ждали мёржа» (queue/prs.ts). Репозиторий — HR: токен без HR — 404.
 // Тег — время сборки кэша: повторный опрос страницы до новой сборки — 304 без тела.

@@ -55,3 +55,31 @@ export const passkeyAddedReason: Record<EmailLocale, Reason> = {
   "zh-tw": (email, instance = "Kaneo") =>
     `因為你在 ${instance} 的帳號新增了通行金鑰，所以寄送至 ${email}。`,
 };
+
+// TB-31 R-4: the email change. The new address gets the email because
+// someone typed it; the current one because it is the account's address.
+export const emailChangeNewReason: Record<EmailLocale, Reason> = {
+  en: (email, instance = "Kaneo") =>
+    `Sent to ${email} because someone asked to use this address for an account on ${instance}.`,
+  de: (email, instance = "Kaneo") =>
+    `Gesendet an ${email}, weil jemand diese Adresse für ein Konto bei ${instance} verwenden möchte.`,
+  vi: (email, instance = "Kaneo") =>
+    `Đã gửi đến ${email} vì có người muốn dùng địa chỉ này cho một tài khoản trên ${instance}.`,
+  ja: (email, instance = "Kaneo") =>
+    `${instance} のアカウントでこのアドレスを使うリクエストがあったため、${email} に送信しました。`,
+  "zh-tw": (email, instance = "Kaneo") =>
+    `因為有人要求在 ${instance} 的帳號使用此地址，所以寄送至 ${email}。`,
+};
+
+export const emailChangeAccountReason: Record<EmailLocale, Reason> = {
+  en: (email, instance = "Kaneo") =>
+    `Sent to ${email} because the email of your account on ${instance} is being changed.`,
+  de: (email, instance = "Kaneo") =>
+    `Gesendet an ${email}, weil die E-Mail-Adresse deines Kontos bei ${instance} geändert wird.`,
+  vi: (email, instance = "Kaneo") =>
+    `Đã gửi đến ${email} vì email của tài khoản bạn trên ${instance} đang được thay đổi.`,
+  ja: (email, instance = "Kaneo") =>
+    `${instance} のアカウントのメールアドレスが変更されるため、${email} に送信しました。`,
+  "zh-tw": (email, instance = "Kaneo") =>
+    `因為你在 ${instance} 的帳號電子郵件正在變更，所以寄送至 ${email}。`,
+};

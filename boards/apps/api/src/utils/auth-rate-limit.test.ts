@@ -61,6 +61,14 @@ describe("auth rate limit (TB-31 R-8)", () => {
       window: 60,
       max: 3,
     });
+    // TB-31 R-4: the links from the email-change emails. Starts and resends
+    // are counted per user (email-change/rate.ts), not here.
+    for (const step of ["inspect", "confirm", "deny"]) {
+      expect(AUTH_RATE_LIMIT_RULES[`/tb/email-change/${step}`]).toEqual({
+        window: 60,
+        max: 10,
+      });
+    }
     // The earlier fork rules stay.
     expect(AUTH_RATE_LIMIT_RULES["/sign-up/email"]).toEqual({
       window: 60,

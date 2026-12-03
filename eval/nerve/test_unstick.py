@@ -79,8 +79,9 @@ class QueueBase(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.d = tmp.name
         self.calls = []
+        self.items = []  # SE-219: пункты владельцу (actions.owner_item — мок, без сети)
 
-    def fake(self, panes=PANES, out=OUT, paused=False, fail=None):
+    def fake(self, panes=PANES, out=OUT, paused=False, fail=None, queue_fail=None):
         def unstick(fresh, stuck=None, only=None, wake=True):
             self.calls.append((sorted(only), wake))
             if fail:
@@ -99,6 +100,13 @@ class QueueBase(unittest.TestCase):
         stack.enter_context(mock.patch.object(limit_unstick, "role_panes", return_value=list(panes)))
         stack.enter_context(mock.patch.object(limit_unstick, "unstick", side_effect=unstick))
         stack.enter_context(mock.patch.object(limit_unstick, "owner_paused", return_value=paused))
+
+        def item(c, iid, title, body):
+            if queue_fail:
+                raise queue_fail
+            self.items.append((c.cfg.get("slug"), iid, title, body))
+            return True
+        stack.enter_context(mock.patch.object(actions, "owner_item", side_effect=item))
         return stack
 
     def asked(self):
