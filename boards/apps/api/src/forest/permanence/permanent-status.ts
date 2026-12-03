@@ -84,3 +84,18 @@ export async function statusFromSync(
   );
   return input.from;
 }
+
+// statusFromSync for a sync that knows only the status it wants: reads the
+// card's status under the caller's row lock. undefined — keep the status.
+export async function syncedStatus(
+  executor: Executor,
+  input: { taskId: string; to: string; source: string },
+) {
+  const [task] = await executor
+    .select({ status: taskTable.status })
+    .from(taskTable)
+    .where(eq(taskTable.id, input.taskId));
+  if (!task) return undefined;
+  const kept = await statusFromSync(executor, { ...input, from: task.status });
+  return kept === input.to ? kept : undefined;
+}
