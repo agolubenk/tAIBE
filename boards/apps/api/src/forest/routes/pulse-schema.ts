@@ -17,6 +17,12 @@ export const journalSchema = z
       z.object({
         id: z.string(),
         actorKind: z.string(),
+        // TB-43 S43-2: the exact actor_id the rollback routes take.
+        // Optional in the type only: the answer always has it.
+        actorId: z.string().optional().openapi({
+          description:
+            "The actor's id as the journal stores it (user id, key:<id>, agent:<id>, system:<name>).",
+        }),
         actorName: z.string(),
         action: z.string(),
         targetType: z.string(),

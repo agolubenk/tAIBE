@@ -72,6 +72,21 @@ export const actorRollbackBody = z
   .openapi("ForestActorRollbackRequest");
 
 const verdict = z.enum(["revert", "already", "conflict", "fixed"]);
+// TB-43 S43-2: what the panel needs to name a card and link to it.
+const cardRefs = z
+  .array(
+    z.object({
+      taskId: z.string(),
+      number: z.number().nullable(),
+      title: z.string(),
+      projectId: z.string(),
+    }),
+  )
+  .openapi({
+    description:
+      "The cards this answer names, once each, in the order of first mention; a card deleted since is left out.",
+  });
+
 const capped = <T extends z.ZodType>(item: T) =>
   z.object({ items: z.array(item), total: z.number() });
 
@@ -103,6 +118,7 @@ export const actorPlanSchema = z
     }),
     cards: z.number(),
     truncated: z.boolean(),
+    cardRefs,
     created: capped(z.string()).openapi({
       description: "Cards the actor created: listed, not deleted.",
     }),
@@ -144,5 +160,6 @@ export const actorRollbackSchema = z
         ),
       }),
     ),
+    cardRefs,
   })
   .openapi("ForestActorRollback");

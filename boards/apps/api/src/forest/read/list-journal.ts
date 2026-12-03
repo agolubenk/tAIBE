@@ -46,6 +46,7 @@ export async function listJournal({
     .select({
       id: journal.id,
       actorKind: journal.actorKind,
+      actorId: journal.actorId,
       actorName: journal.actorName,
       action: journal.action,
       targetType: journal.targetType,

@@ -192,4 +192,25 @@ describe("API integration: forest pulse (R-090)", () => {
     expect(seen.status).toBe(200);
     expect(targets(seen.body)).toEqual(["approval-1", openCard.id]);
   });
+
+  it("gives each journal entry the exact actor id (TB-43 S43-2)", async () => {
+    const forest = await createForest();
+    const target = await card(forest.project.id, "Цель", 5);
+    await db.insert(schema.agentJournalTable).values({
+      workspaceId: forest.workspace.id,
+      actorKind: "agent",
+      actorId: "key:k1",
+      actorName: "dev #1",
+      action: "task.update",
+      targetType: "task",
+      targetId: target.id,
+      outcome: "allowed",
+    });
+
+    const feed = await forest.owner("/journal");
+    expect(feed.status).toBe(200);
+    expect(feed.body.items).toMatchObject([
+      { actorId: "key:k1", actorName: "dev #1", targetId: target.id },
+    ]);
+  });
 });

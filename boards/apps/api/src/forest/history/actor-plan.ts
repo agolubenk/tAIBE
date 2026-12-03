@@ -10,6 +10,7 @@ import {
 } from "./actor-edits";
 import { type ActorRef, parseActor } from "./actor-ref";
 import { planView } from "./actor-plan-view";
+import { loadCardRefs } from "./card-refs";
 import { revertCount } from "./actor-portion";
 import {
   actorComments,
@@ -116,12 +117,20 @@ export async function planActorRollback(request: ActorRequest) {
       pendingApprovals(workspaceId, ref, period),
       countEditsElsewhere(workspaceId, ref, period),
     ]);
+  const view = planView(plans);
+  // Every card the answer names: the panel shows and links them by these.
+  const cardRefs = await loadCardRefs(workspaceId, [
+    ...view.edits.map((edit) => edit.taskId),
+    ...created.items,
+    ...comments.items.map((comment) => comment.taskId),
+  ]);
   return {
     actor: ref.base,
     actorName: name,
     status,
     warnings: status === "unchecked" ? [BEARER_WARNING] : [],
-    ...planView(plans),
+    ...view,
+    cardRefs,
     created,
     comments,
     pendingApprovals: approvals.length,

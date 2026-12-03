@@ -26,6 +26,7 @@ import { currentMetaFields, currentTaskFields } from "./history-fields";
 import { type ActorEdit, type PlannedEdit, planCard } from "./plan-edits";
 import { defaultFields } from "./restore-meta";
 import { applyTaskRestore, publishTaskRestore } from "./restore-task";
+import { loadCardRefs } from "./card-refs";
 import { ROLLBACK_ACTION } from "./rollback-card";
 
 // R-023 S43-1 (TB-43): the rollback of one actor, one portion per call.
@@ -101,6 +102,10 @@ export async function rollbackActor(request: ActorRollbackRequest) {
     remaining,
     approvalsRejected,
     cards: outcomes.map(cardResult),
+    cardRefs: await loadCardRefs(
+      workspaceId,
+      outcomes.map((outcome) => outcome.taskId),
+    ),
   };
 }
 

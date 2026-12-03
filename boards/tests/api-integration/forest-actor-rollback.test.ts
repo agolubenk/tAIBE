@@ -235,6 +235,33 @@ describe("API integration: rollback of one actor (R-023 S43-1)", () => {
     expect((await task(t.id))?.title).toBe("x");
   });
 
+  it("names the cards of the plan and of the rollback (TB-43 S43-2 cardRefs)", async () => {
+    const forest = await createForest();
+    const actor = `key:${await keyId(forest)}`;
+    const first = await addTask(forest.project.id, "Первая");
+    const second = await addTask(forest.project.id, "Вторая");
+    if (!first || !second) throw new Error("no task");
+    const since = await dbNow();
+    await editAs(actor, first.id, { title: "Первая 2" });
+    await editAs(actor, second.id, { title: "Вторая 2" });
+    await disableKey(actor.slice(4));
+    type Ref = { taskId: string; title: string; projectId: string };
+    const ids = (refs: Ref[]) => refs.map((ref) => ref.taskId).sort();
+    const both = [first.id, second.id].sort();
+
+    const planned = await plan(forest, actor, since);
+    const refs = planned.cardRefs as Ref[];
+    expect(ids(refs)).toEqual(both);
+    expect(refs.every((ref) => ref.projectId === forest.project.id)).toBe(true);
+    expect(refs.find((ref) => ref.taskId === first.id)?.title).toBe("Первая 2");
+
+    const done = await rollback(forest, actor, since, 2);
+    expect(done.status).toBe(200);
+    const after = done.body.cardRefs as Ref[];
+    expect(ids(after)).toEqual(both);
+    expect(after.find((ref) => ref.taskId === first.id)?.title).toBe("Первая");
+  });
+
   it("refuses the rollback while the key is enabled, still builds the plan (AC-4)", async () => {
     const forest = await createForest();
     const actor = `key:${await keyId(forest)}`;

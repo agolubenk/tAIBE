@@ -4861,6 +4861,36 @@
           "truncated": {
             "type": "boolean"
           },
+          "cardRefs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "taskId": {
+                  "type": "string"
+                },
+                "number": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "title": {
+                  "type": "string"
+                },
+                "projectId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "taskId",
+                "number",
+                "title",
+                "projectId"
+              ]
+            },
+            "description": "The cards this answer names, once each, in the order of first mention; a card deleted since is left out."
+          },
           "created": {
             "type": "object",
             "properties": {
@@ -4932,6 +4962,7 @@
           "counts",
           "cards",
           "truncated",
+          "cardRefs",
           "created",
           "comments",
           "pendingApprovals",
@@ -5049,13 +5080,44 @@
                 "conflicts"
               ]
             }
+          },
+          "cardRefs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "taskId": {
+                  "type": "string"
+                },
+                "number": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "title": {
+                  "type": "string"
+                },
+                "projectId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "taskId",
+                "number",
+                "title",
+                "projectId"
+              ]
+            },
+            "description": "The cards this answer names, once each, in the order of first mention; a card deleted since is left out."
           }
         },
         "required": [
           "counts",
           "remaining",
           "approvalsRejected",
-          "cards"
+          "cards",
+          "cardRefs"
         ]
       },
       "ForestActorRollbackRequest": {
@@ -6938,6 +7000,10 @@
                 },
                 "actorKind": {
                   "type": "string"
+                },
+                "actorId": {
+                  "type": "string",
+                  "description": "The actor's id as the journal stores it (user id, key:<id>, agent:<id>, system:<name>)."
                 },
                 "actorName": {
                   "type": "string"
