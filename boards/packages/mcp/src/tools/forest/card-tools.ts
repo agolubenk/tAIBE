@@ -45,6 +45,21 @@ const cardFields = {
     .describe(CARD_TOKENS_RULE),
   costUsd: z.number().min(0).max(1e8).nullable().optional(),
   contextPack: text(2000).nullable().optional(),
+  // The API checks the params against the category (TB-45 S45-1).
+  permanence: z
+    .enum(["check", "periodic", "focus", "accepted"])
+    .nullable()
+    .optional()
+    .describe(
+      "A permanent question: the card never closes. You set check and focus yourself; accepted, removing a category (null) and the schedule of periodic need the owner's «да» (403 approval_required).",
+    ),
+  permanenceParams: z
+    .record(z.string(), z.unknown())
+    .nullable()
+    .optional()
+    .describe(
+      "Params of the category. check: {guard: {kind: test|script|query|ci, ref, repo?}}; periodic: {interval: {days}|{cron}, from: plan|close}; focus: {state: dormant|focus, trigger?: {bugs, days}, goal?, dueAt?, episodeDays?}; accepted: {reason, boundary?, decidedBy, reviewAt, returnWhen?}.",
+    ),
 };
 
 const cardPath = (taskId: string, part = "meta") =>

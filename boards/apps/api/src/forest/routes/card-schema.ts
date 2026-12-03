@@ -1,5 +1,6 @@
 import { nullableResponseTimestamp, z } from "../../openapi";
 import { CARD_KINDS } from "../card/card-fields";
+import { PERMANENCE } from "../permanence/permanence-params";
 import { workspaceParam } from "./schema";
 
 export const cardParam = workspaceParam.extend({ taskId: z.string() });
@@ -23,6 +24,15 @@ export const cardMetaSchema = z
     tokens: z.number().nullable(),
     costUsd: z.number().nullable(),
     contextPack: z.string().nullable(),
+    permanence: z.enum(PERMANENCE).nullable().openapi({
+      description:
+        "A permanent question (R-100): check, periodic, focus or accepted. The card never closes.",
+    }),
+    permanenceParams: z.record(z.string(), z.unknown()).nullable(),
+    nextDueAt: nullableResponseTimestamp.openapi({
+      description:
+        "When the scheduler acts on the card next. Read-only; not in the history.",
+    }),
     updatedBy: z.string().nullable(),
     updatedAt: nullableResponseTimestamp,
     revision: z.string().nullable().openapi({
