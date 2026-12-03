@@ -2,13 +2,14 @@ import { Flame } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import useFires from "@/hooks/queries/forest/use-fires";
-import { formatDateTime, formatRelativeTime } from "@/lib/format";
 import { getSeverityLabel } from "@/lib/i18n/domain";
 import { ForestListState } from "./forest-list-state";
 import { ForestTaskLink } from "./forest-task-link";
+import { FireReason, FireWhen } from "./pulse-fire-reason";
 import { PulseSection } from "./pulse-section";
 
-// Open bugs and urgent cards, hot bugs first (R-090).
+// Open bugs, urgent cards, overdue episodes and reviews due, hot bugs
+// first (R-090, TB-45 rule 8).
 export function PulseFires({ workspaceId }: { workspaceId: string }) {
   const { t } = useTranslation();
   const fires = useFires(workspaceId);
@@ -58,15 +59,9 @@ export function PulseFires({ workspaceId }: { workspaceId: string }) {
                   {t("workspace:forest.pulse.urgent")}
                 </Badge>
               ) : null}
+              <FireReason workspaceId={workspaceId} fire={fire} />
               <Badge variant="outline">{fire.projectName}</Badge>
-              <span
-                className="ms-auto text-muted-foreground text-xs"
-                title={formatDateTime(fire.createdAt)}
-              >
-                {t("workspace:forest.pulse.since", {
-                  when: formatRelativeTime(fire.createdAt),
-                })}
-              </span>
+              <FireWhen fire={fire} />
             </li>
           ))}
         </ul>
