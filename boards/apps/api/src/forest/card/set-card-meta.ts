@@ -5,6 +5,10 @@ import type { AgentHeaders } from "../agent-guard/agent-headers";
 import { assertAgentLease } from "../agent-guard/assert-agent-lease";
 import { ForestError } from "../forest-error";
 import { writeJournal } from "../journal";
+import {
+  type PermanenceValues,
+  resolvePermanence,
+} from "../permanence/resolve-permanence";
 import { isMirroredCard } from "./card-mirror";
 import {
   type CardMetaRow,
@@ -33,6 +37,7 @@ export async function setCardMeta(input: {
   const { workspaceId, taskId, actor, expectedRevision } = input;
   const fields = patchFields(input.patch);
   let patch = input.patch;
+  let permanence: PermanenceValues | undefined;
   const journal = (outcome: "allowed" | "denied", detail: string) =>
     actor.kind === "agent"
       ? writeJournal({
@@ -60,6 +65,12 @@ export async function setCardMeta(input: {
     if (input.restore) {
       patch = await restoreAt(input.restore, current, expectedRevision);
     }
+    permanence = await resolvePermanence({
+      taskId,
+      stored: current,
+      patch,
+      actorKind: actor.kind,
+    });
   } catch (error) {
     if (error instanceof ForestError) await journal("denied", error.message);
     throw error;
@@ -68,7 +79,7 @@ export async function setCardMeta(input: {
   const row = await writeCardMeta({
     taskId,
     workspaceId,
-    patch,
+    patch: { ...patch, ...permanence },
     actorId: actor.id,
     expectedRevision,
   });

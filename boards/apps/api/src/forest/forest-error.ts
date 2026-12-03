@@ -19,7 +19,9 @@ export type ForestErrorCode =
   | "mirror_read_only"
   | "history_conflict"
   | "card_incomplete"
-  | "not_ready";
+  | "not_ready"
+  | "final_status"
+  | "permanence_invalid";
 
 const STATUS: Record<ForestErrorCode, 400 | 403 | 409 | 410 | 413> = {
   not_ready: 409,
@@ -41,6 +43,8 @@ const STATUS: Record<ForestErrorCode, 400 | 403 | 409 | 410 | 413> = {
   mirror_read_only: 403,
   history_conflict: 409,
   card_incomplete: 400,
+  final_status: 409,
+  permanence_invalid: 400,
 };
 
 // Expected forest refusals carry a machine code so agents can branch on it.

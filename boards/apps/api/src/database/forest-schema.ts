@@ -5,7 +5,9 @@
 import { createId } from "@paralleldrive/cuid2";
 import { sql } from "drizzle-orm";
 import {
+  bigint,
   boolean,
+  check,
   index,
   integer,
   jsonb,
@@ -20,6 +22,7 @@ import type {
   MirrorRunReport,
   MirrorRunStatus,
 } from "../import/notion-mirror/mirror-report";
+import type { Permanence } from "../forest/permanence/permanence-params";
 import { taskTable, userTable, workspaceTable } from "./schema";
 
 const utcNow = sql`(now() AT TIME ZONE 'utc')`;
@@ -386,6 +389,15 @@ export const cardMetaTable = pgTable(
     tokens: integer("tokens"),
     costUsd: numeric("cost_usd", { precision: 12, scale: 4 }),
     contextPack: text("context_pack"),
+    // A permanent question (R-100, TB-45): the card never closes, and its
+    // category tells the server what to do with it. The params schema depends
+    // on the category (forest/permanence/permanence-params.ts). next_due_at is
+    // the scheduler's (S45-3) and stays out of the history: it moves on every
+    // episode.
+    permanence: text("permanence").$type<Permanence>(),
+    permanenceParams:
+      jsonb("permanence_params").$type<Record<string, unknown>>(),
+    nextDueAt: timestamp("next_due_at", { mode: "date" }),
     updatedBy: text("updated_by").notNull(),
     updatedAt: timestamp("updated_at", { mode: "date" })
       .default(utcNow)
@@ -398,6 +410,73 @@ export const cardMetaTable = pgTable(
     ),
     uniqueIndex("card_meta_notion_page_id_idx").on(table.notionPageId),
     index("card_meta_workspace_kind_idx").on(table.workspaceId, table.kind),
+    index("card_meta_permanence_due_idx")
+      .on(table.workspaceId, table.nextDueAt)
+      .where(sql`${table.permanence} IS NOT NULL`),
+    check(
+      "card_meta_permanence_check",
+      sql`${table.permanence} IN ('check', 'periodic', 'focus', 'accepted')`,
+    ),
+  ],
+);
+
+// One run of a check card's guard (R-101, rule 7 of the TB-45 spec). Runs are
+// ordered by (run_created_at, attempt, run_id), not by ran_at: a rerun of an
+// old run arrives late and must not read as the latest result. bug_task_id
+// points at the bug this red run opened or commented on; deleting the bug
+// clears it, and the next red run opens a new one.
+export const guardRunTable = pgTable(
+  "guard_run",
+  {
+    id: text("id")
+      .$defaultFn(() => createId())
+      .primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaceTable.id, {
+        onDelete: "cascade",
+        onUpdate: "cascade",
+      }),
+    taskId: text("task_id")
+      .notNull()
+      .references(() => taskTable.id, {
+        onDelete: "cascade",
+        onUpdate: "cascade",
+      }),
+    status: text("status").$type<"green" | "red">().notNull(),
+    source: text("source")
+      .$type<"ci" | "script" | "nerve" | "manual">()
+      .notNull(),
+    runUrl: text("run_url").notNull(),
+    summary: text("summary"),
+    ranAt: timestamp("ran_at", { mode: "date" }).notNull(),
+    runCreatedAt: timestamp("run_created_at", { mode: "date" }).notNull(),
+    attempt: integer("attempt").notNull().default(1),
+    runId: bigint("run_id", { mode: "number" }).notNull().default(0),
+    bugTaskId: text("bug_task_id").references(() => taskTable.id, {
+      onDelete: "set null",
+      onUpdate: "cascade",
+    }),
+  },
+  (table) => [
+    uniqueIndex("guard_run_task_run_url_idx").on(table.taskId, table.runUrl),
+    index("guard_run_task_order_idx").on(
+      table.taskId,
+      table.runCreatedAt.desc(),
+      table.attempt.desc(),
+      table.runId.desc(),
+    ),
+    index("guard_run_ran_at_idx").on(table.ranAt),
+    // A deleted bug clears its link (set null): without the index every task
+    // delete would scan guard_run.
+    index("guard_run_bug_task_idx")
+      .on(table.bugTaskId)
+      .where(sql`${table.bugTaskId} IS NOT NULL`),
+    check("guard_run_status_check", sql`${table.status} IN ('green', 'red')`),
+    check(
+      "guard_run_source_check",
+      sql`${table.source} IN ('ci', 'script', 'nerve', 'manual')`,
+    ),
   ],
 );
 
