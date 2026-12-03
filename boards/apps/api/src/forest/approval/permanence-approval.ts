@@ -1,5 +1,4 @@
 import { eq } from "drizzle-orm";
-import { HTTPException } from "hono/http-exception";
 import db from "../../database";
 import { cardMetaTable } from "../../database/forest-schema";
 import type { ForestActor } from "../actor";
@@ -75,10 +74,10 @@ export async function permanenceApprovalTarget(
   request: PermanenceRequest | undefined,
 ) {
   if (!request) {
-    throw new HTTPException(400, {
-      message:
-        "set_permanence needs permanence: {permanence, permanenceParams}",
-    });
+    throw new ForestError(
+      "permanence_invalid",
+      "set_permanence needs permanence: {permanence, permanenceParams}",
+    );
   }
   await assertTaskInWorkspace(taskId, workspaceId, userId);
   const state = checkRequest(request);
