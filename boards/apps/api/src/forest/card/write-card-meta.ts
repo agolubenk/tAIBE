@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import db from "../../database";
 import { cardMetaTable } from "../../database/forest-schema";
 import { isUniqueViolation } from "../../database/unique-violation";
+import type { PermanenceValues } from "../permanence/resolve-permanence";
 import type { CardMetaPatch } from "./card-patch";
 
 // Upsert: the first write creates the row with the defaults for the rest.
@@ -12,7 +13,10 @@ import type { CardMetaPatch } from "./card-patch";
 export async function writeCardMeta(input: {
   taskId: string;
   workspaceId: string;
-  patch: CardMetaPatch;
+  // The category fields come checked by resolvePermanence, with the reset
+  // of next_due_at when the category or schedule changes.
+  patch: Omit<CardMetaPatch, keyof PermanenceValues> &
+    Partial<PermanenceValues>;
   actorId: string;
   expectedRevision?: string | null;
 }) {

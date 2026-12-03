@@ -21,9 +21,14 @@ export const AGENT_FIELDS = [
   "contextPack",
 ] as const;
 
+// A permanent question (R-100, TB-45): who may change what is decided by
+// forest/permanence/decide-permanence-write.ts.
+export const PERMANENCE_FIELDS = ["permanence", "permanenceParams"] as const;
+
 export type CardField =
   | (typeof NOTION_FIELDS)[number]
-  | (typeof AGENT_FIELDS)[number];
+  | (typeof AGENT_FIELDS)[number]
+  | (typeof PERMANENCE_FIELDS)[number];
 
 export function isNotionField(field: CardField) {
   return (NOTION_FIELDS as readonly string[]).includes(field);
