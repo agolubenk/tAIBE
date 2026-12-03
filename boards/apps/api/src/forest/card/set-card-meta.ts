@@ -7,9 +7,11 @@ import { ForestError } from "../forest-error";
 import { writeJournal } from "../journal";
 import { publishCategoryChange } from "../permanence/publish-category-change";
 import {
+  assertCategoryFits,
   type PermanenceValues,
   resolvePermanence,
 } from "../permanence/resolve-permanence";
+import db from "../../database";
 import { isMirroredCard } from "./card-mirror";
 import {
   type CardMetaRow,
@@ -20,6 +22,8 @@ import {
 import { type CardMetaPatch, patchFields } from "./card-patch";
 import { decideCardWrite } from "./decide-card-write";
 import { writeCardMeta } from "./write-card-meta";
+
+type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
 export const CARD_META_ACTION = "card.meta";
 
@@ -39,6 +43,7 @@ export async function setCardMeta(input: {
   const fields = patchFields(input.patch);
   let patch = input.patch;
   let permanence: PermanenceValues | undefined;
+  let revision = expectedRevision;
   const journal = (outcome: "allowed" | "denied", detail: string) =>
     actor.kind === "agent"
       ? writeJournal({
@@ -72,24 +77,40 @@ export async function setCardMeta(input: {
       patch,
       actorKind: actor.kind,
     });
+    // Rule 2 decided on this row: a category written since must not slip
+    // past the decision, so the write is conditional on the row as read.
+    if (permanence && revision === undefined) {
+      revision = current ? metaRevision(current.updatedAt) : null;
+    }
   } catch (error) {
     if (error instanceof ForestError) await journal("denied", error.message);
     throw error;
   }
 
-  const row = await writeCardMeta({
-    taskId,
-    workspaceId,
-    patch: { ...patch, ...permanence },
-    actorId: actor.id,
-    expectedRevision,
-  });
+  const write = (executor?: Tx) =>
+    writeCardMeta({
+      taskId,
+      workspaceId,
+      patch: { ...patch, ...permanence },
+      actorId: actor.id,
+      expectedRevision: revision,
+      executor,
+    });
+  let row: Awaited<ReturnType<typeof write>>;
+  try {
+    row = permanence?.permanence
+      ? await db.transaction(async (tx) => {
+          await assertCategoryFits(tx, taskId);
+          return write(tx);
+        })
+      : await write();
+  } catch (error) {
+    if (error instanceof ForestError) await journal("denied", error.message);
+    throw error;
+  }
   if (!row) {
     // Someone else (the owner in the UI holds no lease) wrote in between.
-    const error = revisionConflict(
-      await loadCardMeta(taskId),
-      expectedRevision,
-    );
+    const error = revisionConflict(await loadCardMeta(taskId), revision);
     await journal("denied", error.message);
     throw error;
   }

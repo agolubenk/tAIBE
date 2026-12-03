@@ -22,6 +22,7 @@ import {
   setHistoryActor,
   taskFields,
 } from "./history-fields";
+import { assertStatusMayChange } from "../permanence/permanent-status";
 
 const FIXED = {
   projectId: "the card moved to another project; move it back first",
@@ -86,6 +87,9 @@ export async function restoreTask(input: {
     // alone counts only while it is still in the project.
     if (restore.status !== undefined) {
       await assertValidTaskStatus(restore.status, task.projectId, tx);
+      await assertStatusMayChange(tx, [
+        { taskId, from: task.status, to: restore.status },
+      ]);
     }
     const column =
       restore.status !== undefined || restore.columnId
