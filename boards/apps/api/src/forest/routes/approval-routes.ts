@@ -24,6 +24,7 @@ import { batchCloseTarget } from "../approval/batch-close-target";
 import { closingDoneRef } from "../approval/done-ref";
 import { fellTargets } from "../approval/fell-targets";
 import { grantApprovalTarget } from "../approval/grant-target";
+import { permanenceApprovalTarget } from "../approval/permanence-approval";
 import { requestApproval } from "../approval/request-approval";
 import { taskApprovalTarget } from "../approval/task-approval-target";
 import { loadApprovalTargets } from "../read/approval-targets";
@@ -170,32 +171,39 @@ export const approvalRoutes = apiRouter<
     const target =
       body.action === "close_task" && body.taskIds
         ? await batchCloseTarget(workspaceId, userId, body)
-        : isTaskApprovalAction(body.action)
-          ? {
-              targetType: "task" as const,
-              ...(await taskApprovalTarget(
-                workspaceId,
-                userId,
-                body.action,
-                body.targetId,
-                body.value,
-              )),
-            }
-          : isGrantApprovalAction(body.action)
-            ? await grantApprovalTarget(
-                c,
-                workspaceId,
-                userId,
-                body.action,
-                body,
-              )
-            : await fellApprovalTarget(
-                c,
-                workspaceId,
-                userId,
-                body.action,
-                body.targetId,
-              );
+        : body.action === "set_permanence"
+          ? await permanenceApprovalTarget(
+              workspaceId,
+              userId,
+              body.targetId,
+              body.permanence,
+            )
+          : isTaskApprovalAction(body.action)
+            ? {
+                targetType: "task" as const,
+                ...(await taskApprovalTarget(
+                  workspaceId,
+                  userId,
+                  body.action,
+                  body.targetId,
+                  body.value,
+                )),
+              }
+            : isGrantApprovalAction(body.action)
+              ? await grantApprovalTarget(
+                  c,
+                  workspaceId,
+                  userId,
+                  body.action,
+                  body,
+                )
+              : await fellApprovalTarget(
+                  c,
+                  workspaceId,
+                  userId,
+                  body.action,
+                  body.targetId,
+                );
     const approval = await requestApproval({
       ...done,
       workspaceId,

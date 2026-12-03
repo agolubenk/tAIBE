@@ -54,6 +54,10 @@ function actionLine(approval: ItemApproval): string {
       return `вернуть карточку в работу → «${p.status ?? "?"}»`;
     case "set_priority":
       return `приоритет → «${p.priority ?? "?"}»`;
+    case "set_permanence":
+      return p.permanence
+        ? `постоянный вопрос → «${p.permanence}»: ${p.permanenceParams ?? "?"}`
+        : "снять категорию постоянного вопроса";
     case "set_assignee":
       return `исполнитель → ${p.userName ?? p.userId ?? "?"}`;
     case "create_label":
