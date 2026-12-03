@@ -7,6 +7,7 @@ import type listLeases from "@/fetchers/forest/list-leases";
 import type listLogs from "@/fetchers/forest/list-logs";
 import type listMirrorRuns from "@/fetchers/forest/list-mirror-runs";
 import type listOwnerQueue from "@/fetchers/forest/list-owner-queue";
+import type listPermanent from "@/fetchers/forest/list-permanent";
 import type listSectors from "@/fetchers/forest/list-sectors";
 import type listTrees from "@/fetchers/forest/list-trees";
 import type listWorkState from "@/fetchers/forest/list-work-state";
@@ -34,9 +35,15 @@ export type ForestMirrorDatabase = NonNullable<
 export type OwnerQueuePage = Awaited<ReturnType<typeof listOwnerQueue>>;
 export type OwnerQueueRow = OwnerQueuePage["docs"][number];
 export type OwnerQueueDocView = Awaited<ReturnType<typeof getOwnerQueueDoc>>;
+export type ForestPermanent = Awaited<ReturnType<typeof listPermanent>>;
+export type ForestPermanentLane = keyof ForestPermanent["lanes"];
+export type ForestPermanentCard =
+  ForestPermanent["lanes"][ForestPermanentLane][number];
 
 export const FOREST_TABS = [
   "pulse",
+  // TB-45 rule 5: cards with a category, four lanes (F-45-2 = A).
+  "permanent",
   "trees",
   "sectors",
   "graph",
