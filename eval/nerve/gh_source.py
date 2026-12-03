@@ -288,8 +288,8 @@ def poll_github(ctx):
                     continue
         # «author» — признак разобранного PR: в rev 1 head и updated писались до сбоя _gh_view (SE-40).
         if not moved and p["updated"] == pr["updated_at"] and p["head"] == pr["head"]["sha"] and "author" in p:
-            if "body_verdicts" not in p and reread < GH_NEW_PER_PASS:
-                reread += 1   # разобран до SE-50: тело читается один раз, не больше 20 PR за проход
+            if ("body_verdicts" not in p or "ready" not in p) and reread < GH_NEW_PER_PASS:
+                reread += 1   # разобран до SE-50 или до Ф2 (нет ready): один разбор, не больше 20 PR за проход
             else:
                 if p.get("await_ci") or p.get("await_merge"):
                     # CI доезжает, не меняя PR: кворум, ждущий только CI, перепроверяется каждый проход. Раньше — только

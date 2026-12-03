@@ -14,8 +14,7 @@
 state/products/<slug>/. Режим, пульс, cycle.json, бюджет и замок — общие, в state/.
 
 Журнал — state/journal.jsonl (append-only, ключ идемпотентности, запись до доставки). Режим — state/mode.json.
-Откат: launchctl bootout gui/$(id -u)/space.hrhelper.nerve; сессии возвращаются к правилу 3 TEAM-0.
-"""
+Откат: launchctl bootout gui/$(id -u)/space.hrhelper.nerve; сессии возвращаются к правилу 3 TEAM-0."""
 import argparse
 import fcntl
 import json
@@ -168,7 +167,6 @@ def one_pass(ctx, polls=None, finish=True):
 
 
 # ---------- Продукты (OPS-25) ----------
-
 # Свой репо продукта. Очередь и бюджет аккаунта общие — их обходит проход по умолчанию и раздаёт продуктам (Ф2b).
 PRODUCT_POLLS = [("github", gh_source.poll_github), ("release", release.poll_release)]   # S60-2
 
