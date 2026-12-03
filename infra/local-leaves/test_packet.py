@@ -56,7 +56,7 @@ class PacketTest(unittest.TestCase):
             "2. Keep it fast.\n\n"
             "ACCEPTANCE: The command `make test` runs from the repository root and exits with code 0.\n"
             "1. Tests pass.\n\n"
-            "RETURN: For each file in the list of files that you change or create, give its full new text in this form: a "
+            "RETURN: For each file in the list of files, give its full new text in this form: a "
             "line `=== FILE: <path> ===`, then the full text of the file, then a line `=== END FILE ===`. Do not "
             "use code fences inside these blocks. Do not give a diff. After the last block, write a summary of max "
             "3 lines. Do not call tools: all data is in this packet.\n\n"
@@ -123,6 +123,31 @@ class PacketTest(unittest.TestCase):
         }
         result = m.build(leaf, "abc", 1)
         self.assertIn("ACCEPTANCE: The command `t` runs from the repository root and exits with code 0.\n", result)
+
+    def test_build_tests_and_exact(self):
+        """Spec v0.6: the tests of the contract commit are fixed, the contract formulas come as code."""
+        leaf = {
+            "id": "L2", "card": "OPS-101", "goal": "g", "context": [], "files": ["a.py"],
+            "tests": ["test_a.py", "test_b.py"], "exact": ["age = int((now - hb) // 60)", "x = 1\ny = 2"],
+            "constraints": ["c"], "gate": "t", "acceptance": [], "max_answer_tokens": 1, "timeout_min": 1,
+        }
+        result = m.build(leaf, "abc", 1)
+        self.assertIn(
+            "CONSTRAINTS:\n1. Change only these files: `a.py`. Do not change other files.\n"
+            "2. Do not write tests. The tests `test_a.py`, `test_b.py` are fixed and the gate runs them. Make them "
+            "pass.\n3. c\n\n"
+            "EXACT: The contract gives these expressions as code. Use each one in the code exactly as it is written "
+            "here. Do not write it in a different form.\n"
+            "1. ```\nage = int((now - hb) // 60)\n```\n2. ```\nx = 1\ny = 2\n```\n\n"
+            "ACCEPTANCE: ", result)
+
+    def test_build_empty_tests_and_exact_change_nothing(self):
+        leaf = {
+            "id": "L2", "card": "OPS-101", "goal": "g", "context": [], "files": ["a.py"],
+            "constraints": ["c"], "gate": "t", "acceptance": [], "max_answer_tokens": 1, "timeout_min": 1,
+        }
+        self.assertEqual(m.build({**leaf, "tests": [], "exact": []}, "abc", 1), m.build(leaf, "abc", 1))
+        self.assertNotIn("EXACT:", m.build(leaf, "abc", 1))
 
 
 if __name__ == '__main__':
