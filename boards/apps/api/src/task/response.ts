@@ -125,7 +125,7 @@ export const boardTaskSchema = z
     projectId: z.string(),
     permanence: z.enum(PERMANENCE).nullable().openapi({
       description:
-        "The category of a permanent question (TB-45), null for a card without one. The board does not show such cards; filter with permanence.",
+        "The category of a permanent question (TB-45), or null for a card without one. The permanence filter lists cards with or without a category; a public board lists only cards without one.",
     }),
     subtaskCounts: z
       .object({
@@ -320,6 +320,10 @@ export const assignedTasksSchema = z
           projectSlug: z.string(),
           projectIcon: z.string().nullable(),
           labels: z.array(taskLabelSchema),
+          permanence: z.enum(PERMANENCE).nullable().openapi({
+            description:
+              "The category of a permanent question (TB-45), or null for a card without one.",
+          }),
         })
         .openapi("AssignedTask"),
     ),

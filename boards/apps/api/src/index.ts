@@ -381,7 +381,7 @@ export function createApp() {
         tags: ["Projects"],
         summary: "Get a public project board",
         description:
-          "Read a public board in bounded task pages. Visibility is checked before loading tasks. Continue through pagination.totalPages for all tasks and through relatedPage/pagination.relatedTotalPages for their complete related records.",
+          "Read a public board in bounded task pages. Visibility is checked before loading tasks. Cards with a permanent-question category (TB-45) are not listed; the permanence filter is ignored. Continue through pagination.totalPages for all tasks and through relatedPage/pagination.relatedTotalPages for their complete related records.",
         security: [],
         request: {
           params: z.object({ id: z.string() }),
