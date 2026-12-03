@@ -4185,7 +4185,14 @@
 				"toApprovals": "All requests",
 				"denied": "Refused in the last day",
 				"deniedEmpty": "Nothing was refused in the last day.",
-				"toJournal": "Open the feed"
+				"toJournal": "Open the feed",
+				"overdue": "due {{when}}",
+				"reason": {
+					"episodeOverdue": "Episode overdue",
+					"reviewDue": "Review due"
+				},
+				"reviewFrom": "review since {{date}}",
+				"root": "Root:"
 			},
 			"leases": {
 				"empty": "Nobody holds a card right now.",
