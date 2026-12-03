@@ -20,7 +20,7 @@
   },
   "github": {
     "repo": "agolubenk/tAIBE",
-    "min_lenses": 3,
+    "min_lenses": 2,
     "body_verdicts": false,
     "quorum_to": [
       "release"
