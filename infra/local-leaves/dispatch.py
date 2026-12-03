@@ -64,7 +64,8 @@ def est_tokens(text: str) -> int:
 
 
 def resolve(run: Run, leaf: dict, base: str) -> dict:
-    """The leaf for packet.build: context items get their text (file at base, or the common skeleton)."""
+    """The leaf for packet.build: context items get their text (file at base, or the common skeleton). Each test file
+    of the leaf (spec v0.6) that is not a context item is added at the end; a test file missing at base pauses it."""
     common = run.tree.get("common", {})
     ctx = []
     for item in leaf["context"]:
@@ -75,6 +76,9 @@ def resolve(run: Run, leaf: dict, base: str) -> dict:
         else:
             text = item["text"]
         ctx.append({"title": item["title"], "lang": item.get("lang", ""), "text": text})
+    for path in [t for t in leaf.get("tests", []) if t not in {i.get("path") for i in leaf["context"]}]:
+        ctx.append({"title": f"The tests that the gate runs (fixed): {path}",
+                    "lang": "python" if path.endswith(".py") else "", "text": git("show", f"{base}:{path}")})
     return {**DEFAULTS, **leaf, "context": ctx}
 
 
@@ -276,16 +280,20 @@ def attempt(run: Run, lid: str, leaf: dict, text: str, tokens: int, base: str, d
 
 
 def judge(run: Run, lid: str, rec: dict, content: str, base: str, d: str, text: str, entry: dict, key: str):
-    """Files -> allowed list -> gate in docker -> lenses. Return (new record, log entry)."""
+    """Files -> allowed list -> precheck (tests, presence, compile) -> docker gate -> lenses. Return (record, entry)."""
     leaf = run.by_id[lid]
     try:
         files = envelope.extract_files(content)
-        extra = envelope.outside(list(files), leaf["files"])
+        extra = envelope.outside(list(files), leaf["files"] + leaf.get("tests", []))   # a test file: precheck
     except envelope.BadAnswer as e:
         run.st["retry"][lid] = {"reason": str(e), "diff": "", "log": ""}
         return state.step(rec, "bad_diff"), {**entry, "step": "bad_diff", "why": str(e)}
     if extra:
         return state.step(rec, "extra_file"), {**entry, "step": "extra_file", "extra": extra}
+    why = envelope.precheck(files, leaf["files"], leaf.get("tests", []))
+    if why:                                 # spec v0.6 item 3: seconds, not a docker gate
+        run.st["retry"][lid] = {"reason": why, "diff": "", "log": ""}
+        return state.step(rec, "bad_diff"), {**entry, "step": "precheck", "why": why}
     res = treestate.stage_get(d, "gate", key)
     if res is None or not os.path.isdir(os.path.join(d, "export")):
         res = sandbox.check_files(treestate.REPO, base, files, leaf["files"], leaf["gate"], d)
