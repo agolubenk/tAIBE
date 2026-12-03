@@ -97,16 +97,17 @@ async function moveTask({
           message: "Project was moved to another workspace, please try again",
         });
     }
-    // Rule 1 (TB-45): the row lock orders the check with a category write.
-    await tx
-      .select({ id: taskTable.id })
+    // Rule 1 (TB-45): the row lock orders the check with a category write;
+    // the status read under it, not the one read before the transaction.
+    const [locked] = await tx
+      .select({ status: taskTable.status })
       .from(taskTable)
       .where(eq(taskTable.id, existingTask.id))
       .for("update");
     await assertStatusMayChange(tx, [
       {
         taskId: existingTask.id,
-        from: existingTask.status,
+        from: locked?.status ?? existingTask.status,
         to: resolvedColumn.slug,
       },
     ]);
