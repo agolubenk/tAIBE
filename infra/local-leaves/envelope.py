@@ -93,3 +93,37 @@ def outside(paths: list, allowed: list) -> list:
     """Return the sorted paths that are not in `allowed` (exact string match, no globs)."""
     allowed_set = set(allowed)
     return sorted(p for p in paths if p not in allowed_set)
+
+
+def precheck(files: dict, leaf_files: list, tests: list) -> str:
+    """Checks of the answer before the gate (spec v0.6, item 3). Return the reason of the first failed check, or "".
+
+    `files` is the result of extract_files. The checks, in this order (the first that fails gives the result):
+
+    1. A path of `tests` is in `files` -> "the answer changes the test file <path>: the tests are fixed, give only the
+       code files". The test files are in the contract commit: Claude writes them, the model does not change them.
+    2. A path of `leaf_files` is not in `files` -> "the answer has no block for <path>: give the full text of each
+       file in the list".
+    3. A ".py" file of `files` does not compile (built-in compile(), the code is not run) -> "<path> does not compile:
+       <ErrorName> line <n>: <message>". A ValueError of compile() (a null byte) -> "<path> does not compile:
+       ValueError: <message>".
+
+    Example: precheck({"a.py": "x = (\\n"}, ["a.py"], []) == "a.py does not compile: SyntaxError line 1: '(' was
+    never closed" (the message text is the text of the Python that runs the dispatcher).
+    """
+    for path in tests:
+        if path in files:
+            return f"the answer changes the test file {path}: the tests are fixed, give only the code files"
+    for path in leaf_files:
+        if path not in files:
+            return f"the answer has no block for {path}: give the full text of each file in the list"
+    for path, text in files.items():
+        if not path.endswith(".py"):
+            continue
+        try:
+            compile(text, path, "exec", dont_inherit=True)
+        except SyntaxError as e:
+            return f"{path} does not compile: {type(e).__name__} line {e.lineno}: {e.msg}"
+        except ValueError as e:
+            return f"{path} does not compile: ValueError: {e}"
+    return ""
