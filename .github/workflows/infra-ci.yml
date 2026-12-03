@@ -47,6 +47,10 @@ jobs:
         env:
           LOCAL_LEAVES_DOCKER_TEST: "1"
         run: for t in infra/local-leaves/test_*.py; do python3 -I "$t" || exit 1; done
+      - name: sandbox-pool tool (OPS-108)
+        env:
+          SANDBOX_POOL_DOCKER_TEST: "1"
+        run: python3 -I infra/sandbox-pool/test_sandbox_tool.py
       - name: closed-items index and docs links
         run: |
           python3 infra/scripts/misc/done-index.py --check
