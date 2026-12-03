@@ -213,6 +213,24 @@ class PollBodyTest(unittest.TestCase):
         self.assertIn("pr.quorum", self.kinds())  # #700: вердикты тела старого PR
         self.assertNotIn("pr.new", self.kinds())
 
+    def test_state_before_release_doc_is_read_again_20_prs_per_pass(self):
+        """PR, разобранные до документа релиза (Ф2, нет ready), перечитываются один раз — не больше GH_NEW_PER_PASS за
+        проход. Без этого готовый к мёржу PR, который не меняется, в документ не попадёт (#582, N1 Контроля)."""
+        upd, first, many = "2026-11-14T03:00:00Z", 700, gh_source.GH_NEW_PER_PASS + 5
+        self.ctx.state["github"] = {"rev": gh_source.GH_STATE_REV, "prs": {str(n): {
+            "head": HEAD, "updated": upd, "seen": [], "changes_by": [], "author": "backend", "author_line": None,
+            "checks": ["SUCCESS"], "body_verdicts": []} for n in range(first, first + many)}}
+        open_prs = [_pr(n, HEAD, upd) for n in range(first, first + many)]
+        prs = self.ctx.state["github"]["prs"]
+        reads, ready = [], []
+        for _ in range(3):
+            reads.append(len(body_reads(self.poll(FakeGh(open_prs, bodies={first: hr_body(ROWS)})))))
+            ready.append(sum("ready" in p for p in prs.values()))
+        self.assertEqual((reads, ready), ([gh_source.GH_NEW_PER_PASS, 5, 0], [gh_source.GH_NEW_PER_PASS, many, many]))
+        self.assertEqual((prs[str(first)]["ready"], prs[str(first + 1)]["ready"]), (True, False))  # #700 — кворум тела
+        self.assertTrue(prs[str(first)]["approved"])
+        self.assertNotIn("pr.new", self.kinds())
+
 
 def body_519():
     """Тело tAIBE #519 (24.11): таблица раундов opencode автора и строка вердикта Backend, вписанная автором в тело.

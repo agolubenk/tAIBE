@@ -107,9 +107,11 @@ def unknown(ctx, n, p, head):
 
 def hold(ctx, n, p, head):
     """Причина не слать pr.quorum (rebase, stack, conflict, unknown) или None — по полям свежего gh pr view.
-    UNKNOWN ставит await_merge: PR перечитывается каждый проход и без изменений."""
+    UNKNOWN ставит await_merge: PR перечитывается каждый проход и без изменений. Причину пишет в p["hold"] (Ф2)."""
     p.pop("await_merge", None)
+    p.pop("hold", None)
     if p.get("rebase_head") == head:
+        p["hold"] = "rebase"
         return "rebase"   # pr.rebase ушёл при смене базы
     base, why = p.get("base") or "", None
     if p.get("stack"):
@@ -122,12 +124,15 @@ def hold(ctx, n, p, head):
         ctx.emit(f"gh:stacked:{n}:{head}:{base}:{p.get('stack') or ''}", "pr.stacked", DIGEST, ["coord"],
                  f"#{n}: линзы собраны на {head[:9]}, PR в стопке: {why} — pr.quorum после мёржа базы и rebase",
                  "github", pr=n, sha=head)
+        p["hold"] = why
         return "stack"
     m = p.get("mergeable") or "UNKNOWN"
     if m == "CONFLICTING":
+        p["hold"] = "конфликт"
         conflict(ctx, n, p, head)
         return "conflict"
     if m != "MERGEABLE":
+        p["hold"] = "mergeable UNKNOWN"
         p["await_merge"] = True
         unknown(ctx, n, p, head)
         return "unknown"
@@ -142,6 +147,7 @@ def watch(ctx, n, p):
         return
     p.pop("await_merge", None)
     if m == "CONFLICTING":
+        p["ready"], p["hold"] = False, "конфликт"   # документ релиза (Ф2): строка больше не готова к мёржу
         conflict(ctx, n, p, head)
 
 

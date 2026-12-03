@@ -792,7 +792,8 @@ class GithubPollTest(unittest.TestCase):
 
     def _known(self, *ns):
         return {str(n): {"head": "a" * 40, "updated": "2026-11-04T10:00:00Z", "seen": [], "changes_by": [],
-                         "author": "backend", "checks": [], "body_verdicts": []} for n in ns}   # разобраны после SE-50
+                         "author": "backend", "checks": [], "body_verdicts": [], "ready": False}
+                for n in ns}   # разобраны после SE-50 и документа релиза (Ф2)
 
     def test_one_list_call_covers_all_open_prs(self):
         """Дайджест 14.11 18:32: «#267 закрыт» при открытом PR — читалась одна страница из 50 при 161 открытом.

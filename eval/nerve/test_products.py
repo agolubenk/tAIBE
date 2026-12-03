@@ -188,6 +188,30 @@ class ErrorsTest(unittest.TestCase):
         edit(self.d, "_shared.json", lambda d: d.setdefault("github", {}).update(wt_sweep_minutes=0))
         self.fails("wt_sweep_minutes")
 
+    def test_merge_mode_is_a_product_field(self):
+        """SE-60 S60-2: github.merge — поле продукта; доходит до конфига продукта и до config.json продукта по
+        умолчанию, release_route читает его; нет блока — owner_item. В _shared — ошибка."""
+        import release_route
+        block = {"mode": "control", "owner_paths": [".claude/", "instances/"]}
+        for name in ("taibe.json", "hr-helper.json"):
+            edit(self.d, name, lambda d: d["github"].update(merge=block))
+        shared, products = P.load(self.d)
+        for slug in ("taibe", "hr-helper"):
+            self.assertEqual(release_route.merge_mode(P.config_for(slug, shared, products))["mode"], "control")
+        self.assertEqual(json.loads(P.render_text(shared, products))["github"]["merge"], block)
+        edit(self.d, "taibe.json", lambda d: d["github"].pop("merge"))
+        shared, products = P.load(self.d)
+        self.assertEqual(release_route.merge_mode(P.config_for("taibe", shared, products))["mode"], "owner_item")
+        edit(self.d, "_shared.json", lambda d: d.setdefault("github", {}).update(merge=block))
+        self.fails("merge")
+
+    def test_live_instances_have_no_merge_block(self):
+        """Режим мёржа меняет владелец (спека Ф2, «Что снимается» п. 2): живые instances/ — без блока, режим
+        owner_item."""
+        shared, products = P.load()
+        for slug, data in products.items():
+            self.assertNotIn("merge", data.get("github") or {}, slug)
+
     def test_body_verdicts_switch_is_a_product_field(self):
         """#519: голоса тела PR (SE-50) — поле продукта; true или false, иначе ошибка; в _shared — ошибка.
         SE-200: null — тоже ошибка: загрузка пропускала его как «нет поля», а gh_source читал как false."""

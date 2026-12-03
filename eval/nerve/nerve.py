@@ -14,8 +14,7 @@
 state/products/<slug>/. Режим, пульс, cycle.json, бюджет и замок — общие, в state/.
 
 Журнал — state/journal.jsonl (append-only, ключ идемпотентности, запись до доставки). Режим — state/mode.json.
-Откат: launchctl bootout gui/$(id -u)/space.hrhelper.nerve; сессии возвращаются к правилу 3 TEAM-0.
-"""
+Откат: launchctl bootout gui/$(id -u)/space.hrhelper.nerve; сессии возвращаются к правилу 3 TEAM-0."""
 import argparse
 import fcntl
 import json
@@ -35,6 +34,7 @@ import actions  # noqa: E402
 import budget  # noqa: E402
 import gh_source  # noqa: E402
 import mem_health  # noqa: E402
+import release  # noqa: E402
 import role_watch  # noqa: E402
 import digest  # noqa: E402
 import sources  # noqa: E402
@@ -147,8 +147,9 @@ def peer_emit(peer, write):
         return False
 
 
-POLLS = [("github", gh_source.poll_github), ("queue", sources.poll_queue), ("system", sources.poll_system),
-         ("budget", actions.poll_budget), ("role_watch", role_watch.poll), ("mem", mem_health.poll_mem_health)]
+POLLS = [("github", gh_source.poll_github), ("release", release.poll_release), ("queue", sources.poll_queue),
+         ("system", sources.poll_system), ("budget", actions.poll_budget), ("role_watch", role_watch.poll),
+         ("mem", mem_health.poll_mem_health)]
 
 
 def one_pass(ctx, polls=None, finish=True):
@@ -168,9 +169,8 @@ def one_pass(ctx, polls=None, finish=True):
 
 
 # ---------- Продукты (OPS-25) ----------
-
 # Свой репо продукта. Очередь и бюджет аккаунта общие — их обходит проход по умолчанию и раздаёт продуктам (Ф2b).
-PRODUCT_POLLS = [("github", gh_source.poll_github)]
+PRODUCT_POLLS = [("github", gh_source.poll_github), ("release", release.poll_release)]   # S60-2
 
 
 def load_products():
