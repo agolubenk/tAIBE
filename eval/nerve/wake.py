@@ -15,19 +15,26 @@
 Ключ линии `limit:unstick:<подъём>:<линия>` — общий с A: очередь, построенная заново после сбоя прохода, линию с
 ключом пропускает, второго текста нет (условие 3 Контроля). Новый подъём заменяет очередь старого: ключи у подъёмов
 разные, его роли проходят по новому ключу.
+
+SE-219 (coord tAIBE стоял 02.12 16:31–00:37 после «esc; input not empty»): роль с заданием, которую подъём не разбудил
+(клавиши были или не прошли, Enter нет), — сразу событие `limit.stuck` coord и Контролю (кроме самой роли) и пункт
+владельцу: клавиши в окно роли может нажать только он. Ключ `limit:unstick:<подъём>:stuck:<линия>` — одна тревога на
+линию и подъём; пункт — один на линию и подъём (`actions.owner_item` не перезаписывает существующий).
 """
 import glob
 import os
+import re
 from datetime import datetime, timedelta
 
 import budget
-from journal import ALL, DIGEST, read_from
+from journal import ALL, DIGEST, NERVOUS, read_from
 
 MARGIN = timedelta(minutes=5)  # отказ за 5 мин до лимита — уже «после лимита»
 LOOKBACK_S = 4 * 3600  # budget.wake_task_lookback_s по умолчанию: задание за 4 ч до лимита открывает роль (D7)
 TASK_KINDS = ("assign", "reply", "review", "lens", "task")  # coord 20.11 01:52: всё, что адресует роли работу
 LATER = "task:"  # ключ линии, разбуженной заданием после подъёма: limit:unstick:<подъём>:task:<линия>
 NO_TASK = "no open task"  # исход limit_unstick при wake=False
+STUCK = "stuck:"  # SE-219: тревога линии — limit:unstick:<подъём>:stuck:<линия>
 
 
 def _dt(s):
@@ -158,6 +165,9 @@ def step(ctx, st, now_l, warn):
             rows = limit_unstick.unstick(lambda ln: fresh(ctxs, p, ln), stuck=stuck_after(ctx, w["hit"], w["reset"]),
                                          only={line}, wake=opened)
             woke = [record(c, p, w, d, " (задание после подъёма)" if later else "") for d in rows]
+            for d in rows if opened else []:  # SE-219: роль с заданием осталась стоять — тревога сразу
+                if d["kind"] and not d.get("woke"):
+                    alert(c, ctx, p, w, d)
             if not opened:  # D7: Esc без Enter — линия ждёт задания роли
                 w["later"] += [[d["line"], role, slug] for d in rows if d["action"].endswith(NO_TASK)]
             if any(woke):
@@ -202,6 +212,40 @@ def record(c, pre, w, d, why=""):
                    sha256=d["sha256"])
     w["rows"].append([_slug(c), d["role"], d["line"], d["action"]])
     return bool(d.get("woke"))
+
+
+def item_id(c, default, w, line, tz=None):
+    """SE-219: id пункта владельцу. Продукт не по умолчанию — с префиксом `<slug>-` (консоль относит пункт к продукту
+    по началу id, Нерв — по полю `product`); подъём — дата и время сброса, линия — без «r.»."""
+    when = _dt(w["reset"]).astimezone(tz)
+    tail = f"c-limit-stuck-{when:%d%m-%H%M}-{re.sub(r'[^a-z0-9]', '', line.lower().removeprefix('r.'))}"
+    return tail if default else f"{_slug(c)}-{tail}"
+
+
+def alert(c, ctx, pre, w, d):
+    """SE-219: роль с заданием после подъёма стоит — событие `limit.stuck` (NERVOUS) в журнал её продукта c, coord и
+    Контролю, кроме самой роли, и пункт владельцу через очередь продукта по умолчанию ctx (как недельный лимит).
+    Ключ события — один на линию и подъём: повтор прохода второго пункта не пишет. Сбой очереди — nerve.error
+    Контролю, подъём идёт дальше."""
+    role, line = d["role"] or "роль", d["line"]
+    to = [r for r in ("coord", "release") if r != d["role"]]
+    text = (f"{role} ({line}, панель {d['pane']}), {w['label']}: стоит — {d['action']}. Нерв больше клавиш не нажмёт; "
+            f"нужен владелец (пункт очереди).")
+    if not _emit_safe(c, pre + STUCK + line, "limit.stuck", NERVOUS, to, text, "budget"):
+        return
+    if not (c.deliver and ctx.deliver and (ctx.cfg.get("queue") or {}).get("owner_items")):
+        return
+    iid = item_id(c, c is ctx, w, line, getattr(ctx, "tz", None))
+    try:
+        import actions  # actions импортирует wake: импорт здесь, не в начале
+        actions.owner_item(ctx, iid, f"Нерв: {role} ({line}) стоит после лимита — нужен ввод в окне роли",
+                           f"{w['label']}: панель {d['pane']}, исход «{d['action']}».\n\nУ роли есть задание, но "
+                           f"подъём её не разбудил, и других клавиш Нерв не нажмёт.\n\nЧто сделать: `tmux -L agents "
+                           f"attach`, окно роли {role} (линия {line}). Если в строке ввода текст — оставить или "
+                           f"стереть его по смыслу, ввести «продолжай с work_state» и Enter. Потом отметить «сделано».")
+    except Exception as e:  # noqa: BLE001 — очередь недоступна: тревога в журнале уже есть
+        _emit_safe(c, pre + STUCK + line + ":error", "nerve.error", DIGEST, ["release"],
+                   f"пункт {iid} не создан: {type(e).__name__}: {e}"[:200], "budget")
 
 
 def summary(ctxs, pre, w):
