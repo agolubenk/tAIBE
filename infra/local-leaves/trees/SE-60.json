@@ -14,6 +14,7 @@
       "A file has max 500 lines. A function has max 100 lines. A line has max 120 characters.",
       "Write new comments in English.",
       "The test file imports the module with `sys.path.insert(0, HERE)`, as in the test skeleton. It ends with `if __name__ == \"__main__\": unittest.main()`.",
+      "Keep every import line of the test skeleton (`import os`, `import sys`, `import unittest`). Only the <...> parts are placeholders. Put a new import next to the imports of the skeleton.",
       "Each test checks one fact of the contract. Compare whole values (strings, lists, dicts), not only a part.",
       "Tests do not use the network and do not read `eval/nerve/state/`. Temporary folders come from `tempfile.mkdtemp()`.",
       "The gate runs all tests of eval/nerve. Do not change other files: the other tests must stay green."
