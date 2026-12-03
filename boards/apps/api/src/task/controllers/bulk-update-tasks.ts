@@ -23,6 +23,7 @@ import {
   assertValidPriority,
   assertValidTaskStatus,
 } from "../validate-task-fields";
+import { assertStatusMayChange } from "../../forest/permanence/permanent-status";
 
 type BulkOperation =
   | "updateStatus"
@@ -128,6 +129,14 @@ async function bulkUpdateTasks({
           .orderBy(asc(taskTable.id))
           .for("update");
         const beforeById = new Map(before.map((task) => [task.id, task]));
+        await assertStatusMayChange(
+          tx,
+          before.map((task) => ({
+            taskId: task.id,
+            from: task.status,
+            to: value,
+          })),
+        );
         // Brevna guards (spec R-007, D-011): bulk moves obey the same rules —
         // into closed only from done, and closed cards never move again.
         if (value === "closed") {

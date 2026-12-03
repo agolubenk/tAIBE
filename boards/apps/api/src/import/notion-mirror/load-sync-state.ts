@@ -33,7 +33,9 @@ export async function loadPlacements(
   taskIds: readonly string[],
 ): Promise<Map<string, CurrentPlacement>> {
   const placements = new Map<string, CurrentPlacement>();
-  for (const batch of chunk(taskIds)) {
+  // Rule 1 (TB-45): the rows stay locked until the status write, so a
+  // category written meanwhile waits; ascending id, as bulk locks them.
+  for (const batch of chunk([...taskIds].sort())) {
     const rows = await tx
       .select({
         id: taskTable.id,
@@ -42,7 +44,9 @@ export async function loadPlacements(
         status: taskTable.status,
       })
       .from(taskTable)
-      .where(inArray(taskTable.id, batch));
+      .where(inArray(taskTable.id, batch))
+      .orderBy(taskTable.id)
+      .for("no key update");
     for (const { id, ...placement } of rows) placements.set(id, placement);
   }
   return placements;

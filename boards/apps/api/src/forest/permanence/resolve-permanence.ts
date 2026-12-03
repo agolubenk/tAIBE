@@ -17,10 +17,13 @@ export type PermanenceValues = Pick<
   "permanence" | "permanenceParams"
 > & { nextDueAt?: null };
 
+type Executor = Pick<typeof db, "select">;
+
 // The category and its params as the write leaves them, checked by the rules
-// of the TB-45 spec: the params fit the category (400, rule 3 among them),
-// three changes are the owner's (rule 2), and a card in a final column takes
-// no category (409 final_status). undefined — the write does not touch them.
+// of the TB-45 spec: the params fit the category (400, rule 3 among them) and
+// three changes are the owner's (rule 2). A category also needs a card out of
+// the final columns: assertCategoryFits, in the transaction of the write.
+// undefined — the write does not touch them.
 export async function resolvePermanence(input: {
   taskId: string;
   stored: CardMetaRow | undefined;
@@ -38,12 +41,6 @@ export async function resolvePermanence(input: {
   const after = nextState(before, patch);
   const decision = decidePermanenceWrite(before, after, input.actorKind);
   if (!decision.ok) throw new ForestError(decision.code, decision.message);
-  if (after.permanence !== null && (await inFinalColumn(input.taskId))) {
-    throw new ForestError(
-      "final_status",
-      "a card in a final column takes no category: move it back to work first",
-    );
-  }
   return {
     permanence: after.permanence,
     permanenceParams: after.params,
@@ -84,19 +81,31 @@ function nextState(
   return { permanence, params: parsed.params };
 }
 
-// Final as the felling reads it: the column with the card's status slug.
-async function inFinalColumn(taskId: string) {
-  const [row] = await db
-    .select({ isFinal: columnTable.isFinal })
+// 409 final_status for a card in a final column (final as the felling reads
+// it: the column with the card's status slug). The share lock of the task row
+// holds a status change back until the category is written; a status change
+// holds the row for update and reads the category (rule 1, permanent-status).
+export async function assertCategoryFits(executor: Executor, taskId: string) {
+  const [task] = await executor
+    .select({ projectId: taskTable.projectId, status: taskTable.status })
     .from(taskTable)
-    .innerJoin(
-      columnTable,
+    .where(eq(taskTable.id, taskId))
+    .for("share");
+  if (!task) return;
+  const [column] = await executor
+    .select({ isFinal: columnTable.isFinal })
+    .from(columnTable)
+    .where(
       and(
-        eq(columnTable.projectId, taskTable.projectId),
-        eq(columnTable.slug, taskTable.status),
+        eq(columnTable.projectId, task.projectId),
+        eq(columnTable.slug, task.status),
       ),
     )
-    .where(eq(taskTable.id, taskId))
     .limit(1);
-  return row?.isFinal === true;
+  if (column?.isFinal) {
+    throw new ForestError(
+      "final_status",
+      "a card in a final column takes no category: move it back to work first",
+    );
+  }
 }

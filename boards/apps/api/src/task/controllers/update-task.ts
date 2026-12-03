@@ -14,6 +14,7 @@ import {
 import { boardDescription, descriptionDeferred } from "../description-pages";
 import { assertValidTaskStatus } from "../validate-task-fields";
 import { assertTaskPosition } from "./next-task-position";
+import { assertStatusMayChange } from "../../forest/permanence/permanent-status";
 
 async function updateTask(
   id: string,
@@ -114,6 +115,9 @@ async function updateTask(
         message: "Task order changed; refresh before updating",
       });
     existingTask = locked;
+    await assertStatusMayChange(tx, [
+      { taskId: id, from: locked.status, to: status },
+    ]);
 
     const [task] = await tx
       .update(taskTable)
