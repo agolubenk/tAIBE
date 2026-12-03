@@ -42,6 +42,7 @@ export async function setCardMeta(input: {
   const fields = patchFields(input.patch);
   let patch = input.patch;
   let permanence: PermanenceValues | undefined;
+  let revision = expectedRevision;
   const journal = (outcome: "allowed" | "denied", detail: string) =>
     actor.kind === "agent"
       ? writeJournal({
@@ -75,6 +76,11 @@ export async function setCardMeta(input: {
       patch,
       actorKind: actor.kind,
     });
+    // Rule 2 decided on this row: a category written since must not slip
+    // past the decision, so the write is conditional on the row as read.
+    if (permanence && revision === undefined) {
+      revision = current ? metaRevision(current.updatedAt) : null;
+    }
   } catch (error) {
     if (error instanceof ForestError) await journal("denied", error.message);
     throw error;
@@ -86,7 +92,7 @@ export async function setCardMeta(input: {
       workspaceId,
       patch: { ...patch, ...permanence },
       actorId: actor.id,
-      expectedRevision,
+      expectedRevision: revision,
       executor,
     });
   let row: Awaited<ReturnType<typeof write>>;
@@ -103,10 +109,7 @@ export async function setCardMeta(input: {
   }
   if (!row) {
     // Someone else (the owner in the UI holds no lease) wrote in between.
-    const error = revisionConflict(
-      await loadCardMeta(taskId),
-      expectedRevision,
-    );
+    const error = revisionConflict(await loadCardMeta(taskId), revision);
     await journal("denied", error.message);
     throw error;
   }
