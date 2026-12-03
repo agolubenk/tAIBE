@@ -1,15 +1,21 @@
 """SE-115: отметка автопередачи (PUT /relay) продукта, пока tap координатора свежий. Тесты контракта (спека листьев
 v0.6: тесты пишет Claude, код — модель). Запуск: python3 -I eval/nerve/test_relay_beat.py"""
+import copy
 import json
 import os
 import shutil
 import sys
 import tempfile
 import unittest
+from datetime import timedelta
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import relay_beat as m  # noqa: E402
+import sessions_feed  # noqa: E402
+from journal import read_from  # noqa: E402
+from test_nerve import CFG, FakeCtx  # noqa: E402
 
 NOW = 1_800_000_000.0
 
@@ -180,6 +186,47 @@ class RelayBeatTest(unittest.TestCase):
             fh.write("{}")
         self.assertEqual(m.publish(ctx), ["hr-helper"])
         self.assertGreater(ctx.state["relay_beat"]["hr-helper"], NOW - 10 ** 9)
+
+
+class PollSystemTest(unittest.TestCase):
+    """Вызов из прохода Нерва (sources.poll_system), без нового задания launchd: только при доставке; сбой метки —
+    nerve.error release раз в сутки на вид сбоя; сбой снимка сессий метку не отменяет."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.ctx = FakeCtx(tmp.name)
+        self.ctx.cfg = copy.deepcopy(CFG)
+        self.ctx.cfg["system"].update(hub_health="http://h/health", serena_mcp=[], launch_agents=[])
+
+    def poll(self, publish, feed=None, passes=1):
+        with mock.patch.object(m.sources.shutil, "which", return_value=None), \
+                mock.patch.object(m.sources, "_http_code", return_value="200"), \
+                mock.patch.object(sessions_feed, "publish", side_effect=feed), \
+                mock.patch.object(m, "publish", side_effect=publish) as pub:
+            for _ in range(passes):
+                m.sources.poll_system(self.ctx)
+                self.ctx.now += timedelta(minutes=1)
+        errs = [(r["to"], r["text"]) for r in read_from(self.ctx.journal.path, 0)[0] if r["kind"] == "nerve.error"]
+        return pub.call_count, errs
+
+    def test_no_mark_without_delivery(self):
+        self.assertEqual(self.poll(lambda ctx: []), (0, []))
+
+    def test_each_pass_calls_publish_with_the_context(self):
+        self.ctx.deliver = True
+        seen = []
+        self.assertEqual(self.poll(seen.append, passes=2), (2, []))
+        self.assertEqual(seen, [self.ctx, self.ctx])
+
+    def test_failure_is_reported_once_a_day_and_the_feed_failure_does_not_stop_the_mark(self):
+        self.ctx.deliver = True
+        calls, errs = self.poll(RuntimeError("hr-helper: PUT /api/oq/v1/relay hr-helper: 403"), feed=OSError("no ps"),
+                                passes=2)
+        self.assertEqual(calls, 2)
+        self.assertEqual(errs, [(["release"], "снимок сессий для /queue не отправлен: OSError: no ps"),
+                                (["release"], "метка /relay не отправлена: RuntimeError: hr-helper: PUT "
+                                              "/api/oq/v1/relay hr-helper: 403")])
 
 
 if __name__ == "__main__":
