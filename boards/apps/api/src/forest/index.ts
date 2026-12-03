@@ -11,6 +11,7 @@ import { leaseRoutes } from "./routes/lease-routes";
 import { memoryRoutes } from "./routes/memory-routes";
 import { mirrorRoutes } from "./routes/mirror-routes";
 import { ownerQueueRoutes } from "./routes/owner-queue-routes";
+import { permanentRoutes } from "./routes/permanent-routes";
 import { pulseRoutes } from "./routes/pulse-routes";
 import { readRoutes } from "./routes/read-routes";
 import { treeRoutes } from "./routes/tree-routes";
@@ -41,6 +42,7 @@ const forest = apiRouter<BaseVariables & { workspaceId: string }>()
   .route("/", workersRoutes)
   .route("/", bugsRoutes)
   .route("/", pulseRoutes)
+  .route("/", permanentRoutes)
   .route("/", graphRoutes);
 
 export default forest;

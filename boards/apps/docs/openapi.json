@@ -6863,6 +6863,180 @@
           "items"
         ]
       },
+      "PermanentQuestions": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "number",
+            "description": "All cards with a category you may open; the lanes hold at most 200, urgent first."
+          },
+          "lanes": {
+            "type": "object",
+            "properties": {
+              "check": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PermanentCard"
+                }
+              },
+              "periodic": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PermanentCard"
+                }
+              },
+              "focus": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PermanentCard"
+                }
+              },
+              "accepted": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PermanentCard"
+                }
+              }
+            },
+            "required": [
+              "check",
+              "periodic",
+              "focus",
+              "accepted"
+            ]
+          }
+        },
+        "required": [
+          "total",
+          "lanes"
+        ]
+      },
+      "PermanentCard": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string"
+          },
+          "number": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "priority": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "projectName": {
+            "type": "string"
+          },
+          "permanence": {
+            "type": "string",
+            "enum": [
+              "check",
+              "periodic",
+              "focus",
+              "accepted"
+            ]
+          },
+          "permanenceParams": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {},
+            "description": "The params of the category; for check the guard (kind, ref, repo). Masked for a caller with a token."
+          },
+          "nextDueAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "urgency": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "red",
+              "overdue",
+              "review",
+              null
+            ],
+            "description": "red — the newest guard run is red; overdue — a periodic due date or a focus episode date has passed; review — the review date of accepted has come."
+          },
+          "greenStreak": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "check: green runs since the newest red, counted up to 100 (show 100+); null for other categories."
+          },
+          "lastRun": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "green",
+                  "red"
+                ]
+              },
+              "ranAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "runUrl": {
+                "type": "string"
+              },
+              "bugTaskId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "status",
+              "ranAt",
+              "runUrl",
+              "bugTaskId"
+            ]
+          }
+        },
+        "required": [
+          "taskId",
+          "number",
+          "title",
+          "status",
+          "priority",
+          "projectId",
+          "projectName",
+          "permanence",
+          "permanenceParams",
+          "nextDueAt",
+          "urgency",
+          "greenStreak",
+          "lastRun"
+        ]
+      },
       "ForestGraph": {
         "type": "object",
         "properties": {
@@ -29674,6 +29848,61 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ForestFires"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing task:read permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/ApiKeyRateLimited"
+          }
+        }
+      }
+    },
+    "/forest/{workspaceId}/permanent": {
+      "get": {
+        "operationId": "listForestPermanent",
+        "tags": [
+          "Forest"
+        ],
+        "summary": "List permanent questions",
+        "description": "Cards with a category (TB-45), by lane, at most 200: a red guard run first, then overdue, then a review due, then the oldest. Cards of projects you may not open and of archived projects are left out.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "workspaceId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Permanent questions by lane",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermanentQuestions"
                 }
               }
             }

@@ -1,4 +1,4 @@
-import { and, eq, inArray, or } from "drizzle-orm";
+import { and, eq, inArray, notInArray, or } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import db from "../../database";
 import {
@@ -251,6 +251,18 @@ export async function fellInTx(
         and(inArray(taskTable.id, taskIds), eq(taskTable.projectId, projectId)),
       );
   }
+
+  // TB-45 rule 10: an episode root leaves its permanent parent. assertRootsAreTrees
+  // let a root with a parent through only when the parent has a category.
+  await tx
+    .delete(taskRelationTable)
+    .where(
+      and(
+        eq(taskRelationTable.relationType, "subtask"),
+        inArray(taskRelationTable.targetTaskId, rootIds),
+        notInArray(taskRelationTable.sourceTaskId, taskIds),
+      ),
+    );
 
   await writeJournal(
     {
