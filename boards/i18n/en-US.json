@@ -4180,7 +4180,9 @@
 					"fellSector": "Fell the sector",
 					"createLabel": "Create label «{{name}}» on {{count}} cards",
 					"attachLabel": "Add label «{{name}}» to {{count}} cards",
-					"setAssignee": "Assign to {{name}}"
+					"setAssignee": "Assign to {{name}}",
+					"setPermanence": "Make it a permanent question: «{{category}}»",
+					"clearPermanence": "Take the permanent question category off"
 				},
 				"status": {
 					"pending": "Waiting",

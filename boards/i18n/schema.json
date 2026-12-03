@@ -17301,6 +17301,12 @@
 										},
 										"setAssignee": {
 											"type": "string"
+										},
+										"setPermanence": {
+											"type": "string"
+										},
+										"clearPermanence": {
+											"type": "string"
 										}
 									},
 									"required": [
@@ -17309,7 +17315,9 @@
 										"setPriority",
 										"fellTree",
 										"fellSector",
-										"setAssignee"
+										"setAssignee",
+										"setPermanence",
+										"clearPermanence"
 									]
 								},
 								"status": {

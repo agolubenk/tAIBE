@@ -114,3 +114,68 @@ describe("approvalItemData for a batch close (TB-108 R-5)", () => {
     expect(single).not.toHaveProperty("links");
   });
 });
+
+// TB-45 rule 2, #593 N1: the owner reads a set_permanence item in words.
+describe("approvalItemData for set_permanence", () => {
+  const permanence = (permanence: string, params: Record<string, unknown>) =>
+    item({
+      action: "set_permanence",
+      params: { permanence, permanenceParams: JSON.stringify(params) },
+    });
+
+  it("names the category in the title and lists the params in the body", () => {
+    const reason = "известный риск, ".repeat(100);
+    const data = permanence("accepted", {
+      reason,
+      decidedBy: "владелец",
+      reviewAt: "2027-03-01",
+    });
+    expect(data.title).toBe("t-boards: постоянный вопрос → «принято» — TB-105");
+    expect(data.body).toContain(
+      `Параметры:\n- Причина: ${reason}\n- Кто решил: владелец\n- Дата пересмотра: 2027-03-01`,
+    );
+  });
+
+  it("names the values of a guard, an interval and a focus", () => {
+    expect(
+      permanence("check", {
+        guard: { kind: "ci", ref: "ci.yml", repo: "o/r" },
+      }).body,
+    ).toContain(
+      "- Сторож: CI\n- Что запускает сторож: ci.yml\n- Репозиторий: o/r",
+    );
+    expect(
+      permanence("periodic", { interval: { days: 30 }, from: "close" }).body,
+    ).toContain("- Раз в, дней: 30\n- Отсчёт: от закрытия");
+    const focus = permanence("focus", {
+      state: "dormant",
+      trigger: { bugs: 3, days: 7 },
+      dueAt: "2027-01-15T07:30:00Z",
+    }).body as string;
+    expect(focus).toContain(
+      "- Состояние: спит\n- Триггер: ошибок: 3\n- Триггер: за дней: 7\n- Срок: 15.01, 10:30 МСК",
+    );
+  });
+
+  it("shows a key it does not know instead of hiding it", () => {
+    expect(
+      permanence("accepted", {
+        reason: "r",
+        decidedBy: "d",
+        reviewAt: "2027-03-01",
+        extra: { a: 1 },
+      }).body,
+    ).toContain('- extra: {"a":1}');
+  });
+
+  it("says the removal of a category without params", () => {
+    const data = item({
+      action: "set_permanence",
+      params: { permanence: "", permanenceParams: "" },
+    });
+    expect(data.title).toBe(
+      "t-boards: снять категорию постоянного вопроса — TB-105",
+    );
+    expect(data.body).not.toContain("Параметры:");
+  });
+});
