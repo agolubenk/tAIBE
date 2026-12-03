@@ -22,14 +22,30 @@ ACTIONS = ("none", "unknown", "fork", "busy", "stale", "start")
 def has_label(pr):
     """True if one item of pr.get("labels") is a dict whose "name" == LABEL. No list or a bad item -> no match for
     that item; never an error."""
-    raise NotImplementedError
+    labels = pr.get("labels")
+    if not isinstance(labels, list):
+        return False
+    for item in labels:
+        if isinstance(item, dict) and item.get("name") == LABEL:
+            return True
+    return False
 
 
 def head_repo(pr):
     """The full name "<owner>/<name>" of the head repository: pr["headRepositoryOwner"]["login"] + "/" +
     pr["headRepository"]["name"]. Return None if a key is missing, a value is not a dict, or a name is not a
     non-empty str."""
-    raise NotImplementedError
+    owner = pr.get("headRepositoryOwner")
+    repo = pr.get("headRepository")
+    if not isinstance(owner, dict) or not isinstance(repo, dict):
+        return None
+    login = owner.get("login")
+    name = repo.get("name")
+    if not isinstance(login, str) or not login:
+        return None
+    if not isinstance(name, str) or not name:
+        return None
+    return login + "/" + name
 
 
 def same_repo(pr, repo):
@@ -40,7 +56,14 @@ def same_repo(pr, repo):
     3. head_repo(pr) is None -> None.
     4. head_repo(pr).lower() == repo.lower() -> True, else False.
     """
-    raise NotImplementedError
+    if pr.get("isCrossRepository") is True:
+        return False
+    if pr.get("isCrossRepository") is not False:
+        return None
+    full = head_repo(pr)
+    if full is None:
+        return None
+    return full.lower() == repo.lower()
 
 
 def decide(pr, repo, marks, now):
@@ -53,7 +76,20 @@ def decide(pr, repo, marks, now):
     5. str(number) in marks: now - marks[str(number)] > RUN_MAX_S -> "stale", else "busy".
     6. Otherwise -> "start".
     """
-    raise NotImplementedError
+    if not has_label(pr):
+        return "none"
+    number = pr.get("number")
+    if not isinstance(number, int) or isinstance(number, bool):
+        return "unknown"
+    same = same_repo(pr, repo)
+    if same is None:
+        return "unknown"
+    if same is False:
+        return "fork"
+    key = str(number)
+    if key in marks:
+        return "stale" if now - marks[key] > RUN_MAX_S else "busy"
+    return "start"
 
 
 def plan(prs, repo, marks, now):
@@ -66,4 +102,16 @@ def plan(prs, repo, marks, now):
       {str(number): int(now)} for each "start". A PR without the label, a closed PR (not in `prs`) and a fork lose
       their mark.
     """
-    raise NotImplementedError
+    result = {"start": [], "fork": [], "stale": [], "unknown": [], "marks": {}}
+    for index, pr in enumerate(prs):
+        action = decide(pr, repo, marks, now)
+        if action in ("start", "fork", "stale"):
+            result[action].append(pr.get("number"))
+        elif action == "unknown":
+            result["unknown"].append(index)
+        key = str(pr.get("number"))
+        if action in ("busy", "stale", "unknown") and key in marks:
+            result["marks"][key] = marks[key]
+        elif action == "start":
+            result["marks"][key] = int(now)
+    return result
