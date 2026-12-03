@@ -1,0 +1,89 @@
+import { render } from "@react-email/render";
+import { createElement } from "react";
+import { describe, expect, it } from "vite-plus/test";
+import EmailChangeConfirmEmail, {
+  emailChangeConfirmSubject,
+} from "./email-change-confirm";
+import EmailChangeNoticeEmail, {
+  emailChangeNoticeSubject,
+} from "./email-change-notice";
+
+const CONFIRM = "https://kaneo.example/account/email-change#t=row.secret";
+const DENY = `${CONFIRM}&a=deny`;
+
+describe("EmailChangeConfirmEmail (TB-31 R-4)", () => {
+  it("new address: confirm and «This isn't my request», the TTL in hours", async () => {
+    const html = await render(
+      createElement(EmailChangeConfirmEmail, {
+        step: "new",
+        target: "maya.new@example.com",
+        confirmLink: CONFIRM,
+        denyLink: DENY,
+        hours: 24,
+      }),
+    );
+    expect(html).toContain("maya.new@example.com");
+    expect(html).toContain(CONFIRM);
+    expect(html).toContain(DENY.replace("&", "&amp;"));
+    expect(html).toContain("This isn&#x27;t my request:");
+    expect(html).toContain("The links work for 24 hours.");
+  });
+
+  it("current address: the new one masked, «This wasn't me» says what it removes", async () => {
+    const html = await render(
+      createElement(EmailChangeConfirmEmail, {
+        step: "old",
+        target: "m***@example.com",
+        confirmLink: CONFIRM,
+        denyLink: DENY,
+        hours: 24,
+      }),
+    );
+    expect(html).toContain("m***@example.com");
+    expect(html).toContain("This wasn&#x27;t me:");
+    expect(html).toContain("every session is signed out");
+  });
+
+  it.each([
+    ["new", "de-DE", "Bestätige die neue E-Mail-Adresse deines Kaneo-Kontos"],
+    ["old", "ja", "Kaneo アカウントのメールアドレス変更を確認してください"],
+    ["new", "xx", "Confirm the new email for your Kaneo account"],
+  ] as const)("subject %s in %s", (step, locale, subject) => {
+    expect(emailChangeConfirmSubject(step, locale)).toBe(subject);
+  });
+});
+
+describe("EmailChangeNoticeEmail (TB-31 R-4)", () => {
+  it("changed: names the new address, no button", async () => {
+    const html = await render(
+      createElement(EmailChangeNoticeEmail, {
+        kind: "changed",
+        newEmail: "m***@example.com",
+      }),
+    );
+    expect(html).toContain("The account&#x27;s email is now m***@example.com");
+    expect(html).not.toContain("Reset the password");
+  });
+
+  it("not-me: the reset button and why", async () => {
+    const reset = "https://kaneo.example/auth/forgot-password";
+    const html = await render(
+      createElement(EmailChangeNoticeEmail, {
+        kind: "not-me",
+        resetLink: reset,
+      }),
+    );
+    expect(html).toContain(reset);
+    expect(html).toContain("Reset the password");
+    expect(html).toContain("may know your password");
+  });
+
+  it("subjects", () => {
+    expect(emailChangeNoticeSubject("changed", "vi")).toBe(
+      "Email của tài khoản Kaneo đã được thay đổi",
+    );
+    expect(emailChangeNoticeSubject("not-me", "zh-TW")).toBe(
+      "請變更你 Kaneo 帳號的密碼",
+    );
+  });
+});
