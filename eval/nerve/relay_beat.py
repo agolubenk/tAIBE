@@ -9,9 +9,9 @@ of the product every 15 s. While that file is fresh, the Nerve sends the relay m
 launchd job: the system pass of the Nerve calls publish(). A product sends the mark only if its config has
 `queue.relay_beat` = the product slug (a non-empty str; `instances/<slug>.json`).
 """
-import json  # noqa: F401 — leaf L1: put() writes the payload with json.dump
+import json
 import os
-import time  # noqa: F401 — leaf L1: publish() takes time.time() when now is None
+import time
 
 import sources  # noqa: F401 — leaf L1: put() calls sources.run
 
@@ -24,18 +24,21 @@ BEAT_S = 60                      # the console waits 3 min (RELAY_STALE_MS) for 
 
 def tap_age(path, now, mtime=os.path.getmtime):
     """Seconds since the last write of the file `path`: now - mtime(path). None if mtime raises OSError (no file)."""
-    raise NotImplementedError
+    try:
+        return now - mtime(path)
+    except OSError:
+        return None
 
 
 def due(age, last_sent, now):
     """True if the tap is fresh and the last mark is old enough:
     age is not None and age < TAP_FRESH_S and now - (last_sent or 0) >= BEAT_S. Else False."""
-    raise NotImplementedError
+    return age is not None and age < TAP_FRESH_S and now - (last_sent or 0) >= BEAT_S
 
 
 def body(product):
     """The JSON body of the mark: {"session": SESSION, "relayed": [], "product": product}."""
-    raise NotImplementedError
+    return {"session": SESSION, "relayed": [], "product": product}
 
 
 def put(ctx, product):
@@ -50,7 +53,18 @@ def put(ctx, product):
     3. Remove the payload file in a `finally` block: it is removed also if sources.run raises.
     4. code != 0 -> raise RuntimeError(f"PUT {RELAY_API} {product}: {err.strip()[:120]}").
     """
-    raise NotImplementedError
+    url = ctx.cfg["queue"]["url"].rstrip("/") + RELAY_API
+    payload = os.path.join(ctx.state_dir, "relay-beat.json")
+    with open(payload, "w", encoding="utf-8") as f:
+        json.dump(body(product), f, separators=(",", ":"))
+    try:
+        code, out, err = sources.run(["curl", "-sS", "-f", "-m", "20", "-X", "PUT", "-H", "@-", "-H",
+                                      "Content-Type: application/json", "--data-binary", f"@{payload}", url],
+                                     stdin=f"Authorization: Bearer {ctx.oq_token()}\n")
+    finally:
+        os.remove(payload)
+    if code != 0:
+        raise RuntimeError(f"PUT {RELAY_API} {product}: {err.strip()[:120]}")
 
 
 def publish(ctx, now=None, mtime=os.path.getmtime):
@@ -68,4 +82,24 @@ def publish(ctx, now=None, mtime=os.path.getmtime):
        d. marks[product] = int(now); add product to the result.
     4. If there are errors, raise RuntimeError("; ".join(errors)) after the loop. Else return the result.
     """
-    raise NotImplementedError
+    if now is None:
+        now = time.time()
+    marks = ctx.state.setdefault("relay_beat", {})
+    result, errors = [], []
+    for c in [ctx] + list((ctx.peers or {}).values()):
+        product = (c.cfg.get("queue") or {}).get("relay_beat")
+        if not isinstance(product, str) or not product:
+            continue
+        age = tap_age(os.path.join(c.state_dir, TAP_FILE), now, mtime)
+        if not due(age, marks.get(product), now):
+            continue
+        try:
+            put(c, product)
+        except Exception as e:
+            errors.append(f"{product}: {e}")
+            continue
+        marks[product] = int(now)
+        result.append(product)
+    if errors:
+        raise RuntimeError("; ".join(errors))
+    return result
