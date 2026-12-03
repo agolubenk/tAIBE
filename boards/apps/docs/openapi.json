@@ -1397,6 +1397,20 @@
                   "null"
                 ]
               },
+              "permanence": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "check",
+                  "periodic",
+                  "focus",
+                  "accepted",
+                  null
+                ],
+                "description": "The category of a permanent question (TB-45), or null for a card without one. Included by GET /task/{id} in both views; a board drops a card that has one."
+              },
               "author": {
                 "type": "string",
                 "enum": [

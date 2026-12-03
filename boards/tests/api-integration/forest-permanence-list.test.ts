@@ -147,4 +147,24 @@ describe("API integration: the task list filters permanent questions (rule 4)", 
       expect(byId(page)).toEqual({ [plain.id]: null });
     }
   });
+
+  it("gives the category in the answer for one card, board view too", async () => {
+    const forest = await createForest();
+    const focus = await addTask(forest.project.id, "Фокус: доступность");
+    const plain = await addTask(forest.project.id, "Обычная");
+    await setCategory(forest, focus.id, "focus", { state: "dormant" });
+
+    for (const view of ["board", "detail"]) {
+      const permanenceOf = async (taskId: string) => {
+        const res = await forest.ownerApi(
+          "GET",
+          `/task/${taskId}?view=${view}`,
+        );
+        expect(res.status).toBe(200);
+        return (res.body as BoardTask).permanence;
+      };
+      expect(await permanenceOf(focus.id)).toBe("focus");
+      expect(await permanenceOf(plain.id)).toBeNull();
+    }
+  });
 });
