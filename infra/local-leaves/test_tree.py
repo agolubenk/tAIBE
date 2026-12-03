@@ -81,6 +81,28 @@ class TreeTest(unittest.TestCase):
         tree["leaves"][0]["files"] = ["../x.py"]
         self.assertIn("L1: unsafe path: ../x.py", m.validate(tree))
 
+    def test_v06_tests_and_exact_ok(self):
+        tree = self._valid_tree()
+        tree["leaves"][0].update(tests=["infra/test_x.py"], exact=["a = b // 60"])
+        self.assertEqual(m.validate(tree), [])
+        self.assertEqual(m.leaf(tree, "L1")["tests"], ["infra/test_x.py"])
+
+    def test_v06_test_file_in_files(self):
+        tree = self._valid_tree()
+        tree["leaves"][0]["tests"] = ["infra/x.py"]
+        self.assertEqual(m.validate(tree), ["L1: test file in files: infra/x.py"])
+
+    def test_v06_unsafe_test_path(self):
+        tree = self._valid_tree()
+        tree["leaves"][0]["tests"] = ["/etc/test_x.py"]
+        self.assertEqual(m.validate(tree), ["L1: unsafe path: /etc/test_x.py"])
+
+    def test_v06_bad_types(self):
+        tree = self._valid_tree()
+        tree["leaves"][0].update(tests="infra/test_x.py", exact=[""])
+        self.assertEqual(m.validate(tree), ["L1: tests is not a list of non-empty strings",
+                                            "L1: exact is not a list of non-empty strings"])
+
     def test_bad_context_item(self):
         tree = self._valid_tree()
         tree["leaves"][0]["context"] = [{"title": "t", "path": 5}]
