@@ -25,7 +25,9 @@ LENSES = (
      "focus": "Tests and acceptance. Each ACCEPTANCE item has a test that compares the whole value. A wrong "
               "implementation makes a test fail: no test that always passes. No test uses time, network or files "
               "outside the tempfile module."},
-    {"id": "simplicity", "model": "qwen3.5:9b-q4_K_M", "think": False,
+    # "blocks": False (spec v0.7, coord r.qiuf 03.12): the lens gives notes only. Run 03.12: 3 unconfirmed false
+    # "critical" findings and 2 broken JSON answers on 5 leaves; correctness and tests approved all 5.
+    {"id": "simplicity", "model": "qwen3.5:9b-q4_K_M", "think": False, "blocks": False,
      "options": {"num_ctx": 32768, "num_predict": 4000, "temperature": 0.1},
      "focus": "Simplicity and resources. Only the Python standard library. No file over 500 lines, no function over 100 "
               "lines. No repeated work in loops, no dead code, no change outside the allowed files. Docstrings and "
@@ -108,17 +110,23 @@ def decide(verdicts: dict, quorum: int = 3) -> dict:
     dispatcher after a run in the sandbox); others go to Claude as notes. Pilot 02.12: 2 of 23 lens findings were
     real, and both had a reproducible check.
 
+    A lens with "blocks": False in LENSES (spec v0.7: simplicity) gives notes only: its finding does not block even
+    if confirmed, and it is not in the quorum (`quorum` minus such lenses in `verdicts`).
+
     Return {"step": "pass" | "changes" | "no_quorum", "blocking": [...], "notes": [...]}: "changes" if any finding
-    is confirmed; "no_quorum" if fewer than `quorum` lenses gave data; else "pass".
+    of a blocking lens is confirmed; "no_quorum" if fewer blocking lenses than the quorum gave data; else "pass".
     """
+    note_only = {lens["id"] for lens in LENSES if lens.get("blocks") is False} & set(verdicts)
     got = {k: v for k, v in verdicts.items() if v}
     found = [dict(f, lens=k) for k, v in got.items() for f in v["findings"]]
-    blocking = [f for f in found if f["severity"] != "minor" and f.get("confirmed") is True]
+    blocking = [f for f in found
+                if f["severity"] != "minor" and f.get("confirmed") is True and f["lens"] not in note_only]
     notes = [f for f in found if f not in blocking]
     if blocking:
         return {"step": "changes", "blocking": blocking, "notes": notes}
-    if len(got) < quorum:
-        return {"step": "no_quorum", "blocking": [], "notes": notes, "missing": sorted(set(verdicts) - set(got))}
+    if len(set(got) - note_only) < quorum - len(note_only):
+        return {"step": "no_quorum", "blocking": [], "notes": notes,
+                "missing": sorted(set(verdicts) - set(got) - note_only)}
     return {"step": "pass", "blocking": [], "notes": notes}
 
 
