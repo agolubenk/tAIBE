@@ -16,7 +16,7 @@ export async function writeFocusSummary(
   root: { id: string; workspaceId: string },
   episode: Episode,
 ) {
-  const content = focusSummary(episode, await closedBugs(tx, root.id, episode));
+  const content = focusSummary(episode, await closedBugs(tx, root, episode));
   await tx.insert(activityTable).values({
     taskId: root.id,
     type: "comment",

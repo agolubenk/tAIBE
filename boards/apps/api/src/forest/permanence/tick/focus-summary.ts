@@ -28,9 +28,11 @@ export function focusSummary(episode: Episode, bugs: ClosedBug[]) {
       : `Закрытые ошибки: ${bugs.length}.`,
   );
   for (const bug of shown) {
+    // By code points: a cut by UTF-16 units can split an emoji in two.
+    const points = Array.from(bug.title);
     const title =
-      bug.title.length > TITLE_LIMIT
-        ? `${bug.title.slice(0, TITLE_LIMIT - 1)}…`
+      points.length > TITLE_LIMIT
+        ? `${points.slice(0, TITLE_LIMIT - 1).join("")}…`
         : bug.title;
     lines.push(`- ${bug.number === null ? "" : `#${bug.number} `}${title}`);
   }

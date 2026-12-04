@@ -122,6 +122,17 @@ describe("focus helpers", () => {
     expect(lines.at(-1)).toBe("- и другие");
     expect(lines[2]?.length).toBeLessThanOrEqual(130);
   });
+
+  it("cuts a long title by code points, not inside an emoji", () => {
+    const closed = episode("2026-12-02T15:00:00Z");
+    const title = `${"x".repeat(118)}🔥🔥🔥`;
+    const [, , line] = focusSummary(closed, [
+      { id: "b1", number: null, title, completedAt: NOW },
+    ]).split("\n");
+    expect(line).toBe(`- ${"x".repeat(118)}🔥…`);
+    // With the u flag a lone surrogate is a code point of this range.
+    expect(/[\uD800-\uDFFF]/u.test(line ?? "")).toBe(false);
+  });
 });
 
 describe("planCard", () => {
@@ -145,6 +156,22 @@ describe("planCard", () => {
       await planCard(
         reader,
         { ...card, permanence: "check", permanenceParams: {} },
+        undefined,
+        NOW,
+      ),
+    ).toEqual({ kind: "none" });
+    expect(
+      await planCard(
+        reader,
+        {
+          ...card,
+          permanence: "accepted",
+          permanenceParams: {
+            reason: "известно",
+            decidedBy: "owner",
+            reviewAt: "2026-12-01",
+          },
+        },
         undefined,
         NOW,
       ),

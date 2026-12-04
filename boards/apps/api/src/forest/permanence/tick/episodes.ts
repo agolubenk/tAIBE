@@ -1,22 +1,14 @@
 import { and, desc, eq, exists, inArray, sql } from "drizzle-orm";
 import type db from "../../../database";
 import { agentJournalTable } from "../../../database/forest-schema";
-import {
-  columnTable,
-  taskRelationTable,
-  taskTable,
-} from "../../../database/schema";
-import { claimTaskNumber } from "../../../task/controllers/claim-task-numbers";
-import { nextTaskPosition } from "../../../task/controllers/next-task-position";
+import { taskRelationTable, taskTable } from "../../../database/schema";
+import { insertChildCard } from "../../card/insert-child-card";
 import { writeJournal } from "../../journal";
 import type { Tx } from "../../tx";
 import { PERMANENCE_ACTOR } from "../permanent-status";
+import { EPISODE_ACTION } from "../episode-action";
 
-// Each episode the scheduler creates has this journal entry (rule 6). The
-// entry also tells an episode from other subtasks of the root: a focus root
-// has bug subtasks, and a person can add any subtask to a root.
-export const EPISODE_ACTION = "permanence.episode";
-const START_STATUS = "to-do";
+export { EPISODE_ACTION };
 
 type Reader = Pick<typeof db, "select" | "selectDistinctOn">;
 
@@ -92,47 +84,12 @@ export async function createEpisode(
   },
 ) {
   const { root } = input;
-  const [column] = await tx
-    .select({ id: columnTable.id })
-    .from(columnTable)
-    .where(
-      and(
-        eq(columnTable.projectId, root.projectId),
-        eq(columnTable.slug, START_STATUS),
-      ),
-    )
-    .limit(1);
-  const number = await claimTaskNumber(root.projectId, tx);
-  const position = await nextTaskPosition(
-    tx,
-    root.projectId,
-    START_STATUS,
-    column?.id ?? null,
-  );
-  const [episode] = await tx
-    .insert(taskTable)
-    .values({
-      projectId: root.projectId,
-      title: `${root.title} — ${input.now.toISOString().slice(0, 10)}`,
-      description: input.description,
-      status: START_STATUS,
-      columnId: column?.id ?? null,
-      priority: "no-priority",
-      dueDate: input.dueDate,
-      number,
-      position,
-    })
-    .returning();
-  if (!episode) throw new Error("episode insert returned nothing");
-  const [relation] = await tx
-    .insert(taskRelationTable)
-    .values({
-      sourceTaskId: root.id,
-      targetTaskId: episode.id,
-      relationType: "subtask",
-    })
-    .returning();
-  if (!relation) throw new Error("episode relation insert returned nothing");
+  const { task: episode, relation } = await insertChildCard(tx, {
+    parent: root,
+    title: `${root.title} — ${input.now.toISOString().slice(0, 10)}`,
+    description: input.description,
+    dueDate: input.dueDate,
+  });
   await writeJournal(
     {
       workspaceId: root.workspaceId,

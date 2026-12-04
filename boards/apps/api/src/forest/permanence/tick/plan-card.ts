@@ -124,7 +124,7 @@ async function summarized(reader: Reader, episodeId: string) {
 // owner's word) stays as it is.
 async function planFocus(
   reader: Reader,
-  rootId: string,
+  root: { id: string; workspaceId: string },
   params: FocusParams,
   episode: Episode | undefined,
   now: Date,
@@ -143,7 +143,7 @@ async function planFocus(
   if (!params.trigger || (episode && episode.completedAt === null)) return NONE;
   const bugs = await countLinkedBugs(
     reader,
-    rootId,
+    root,
     focusWindowStart(params.trigger, episode, now),
   );
   if (bugs < params.trigger.bugs) return NONE;
@@ -185,7 +185,7 @@ export async function planCard(
   }
   return planFocus(
     reader,
-    card.taskId,
+    { id: card.taskId, workspaceId: card.workspaceId },
     parsed.params as FocusParams,
     episode,
     now,

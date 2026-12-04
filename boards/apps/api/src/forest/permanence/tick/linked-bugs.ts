@@ -39,23 +39,27 @@ function linkedTo(rootId: string, episodeId?: string) {
   return { ends: or(...ends), links: or(...links) };
 }
 
-const isBug = and(
-  eq(cardMetaTable.taskId, taskTable.id),
-  eq(cardMetaTable.kind, "bug"),
-);
+// A relation does not check the workspace of its ends: a bug counts only if
+// its card_meta is in the root's workspace.
+const isBug = (workspaceId: string) =>
+  and(
+    eq(cardMetaTable.taskId, taskTable.id),
+    eq(cardMetaTable.kind, "bug"),
+    eq(cardMetaTable.workspaceId, workspaceId),
+  );
 
 // The trigger «N bugs in D days»: the bugs of the root created since `since`.
 export async function countLinkedBugs(
   reader: Reader,
-  rootId: string,
+  root: { id: string; workspaceId: string },
   since: Date,
 ) {
-  const { ends, links } = linkedTo(rootId);
+  const { ends, links } = linkedTo(root.id);
   const [row] = await reader
     .select({ total: countDistinct(taskTable.id) })
     .from(taskRelationTable)
     .innerJoin(taskTable, links)
-    .innerJoin(cardMetaTable, isBug)
+    .innerJoin(cardMetaTable, isBug(root.workspaceId))
     .where(and(ends, gte(taskTable.createdAt, since)));
   return row?.total ?? 0;
 }
@@ -73,11 +77,11 @@ export type ClosedBug = {
 // more than the limit tells the summary that the list goes on.
 export async function closedBugs(
   reader: Reader,
-  rootId: string,
+  root: { id: string; workspaceId: string },
   episode: Episode,
 ): Promise<ClosedBug[]> {
   if (!episode.completedAt) return [];
-  const { ends, links } = linkedTo(rootId, episode.id);
+  const { ends, links } = linkedTo(root.id, episode.id);
   return reader
     .selectDistinct({
       id: taskTable.id,
@@ -87,7 +91,7 @@ export async function closedBugs(
     })
     .from(taskRelationTable)
     .innerJoin(taskTable, links)
-    .innerJoin(cardMetaTable, isBug)
+    .innerJoin(cardMetaTable, isBug(root.workspaceId))
     .where(
       and(
         ends,

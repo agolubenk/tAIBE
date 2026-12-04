@@ -14,7 +14,9 @@ import {
 import { resetTestDatabase } from "./helpers/database";
 import { addTask, createForest, relate } from "./helpers/forest";
 
-const publish = vi.hoisted(() => vi.fn(async () => undefined));
+const publish = vi.hoisted(() =>
+  vi.fn(async (_type: string, _data: unknown) => undefined),
+);
 vi.mock("../../apps/api/src/events", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../apps/api/src/events")>()),
   publishEvent: publish,
@@ -190,12 +192,23 @@ describe("API integration: permanence-tick (TB-45 rule 6)", () => {
     await relate(root.id, old.id, "related");
     const task = await addTask(forest.project.id, "Не ошибка");
     await relate(root.id, task.id, "related");
+    // A relation does not check the workspace: a bug of another one does
+    // not count and does not go into the summary.
+    const other = await createForest();
+    const foreign = await addBug(other, "Чужая ошибка");
+    await relate(root.id, foreign.id, "related");
 
+    const before = Date.now();
     await permanencePass(new Date());
     await permanencePass(new Date());
+    const after = Date.now();
 
     const episodes = await episodesOf(root.id);
     expect(episodes).toHaveLength(1);
+    // Decision 8: the episode is due in episodeDays (7 by default).
+    const due = episodes[0]?.dueDate?.getTime() ?? 0;
+    expect(due).toBeGreaterThanOrEqual(before + 7 * DAY);
+    expect(due).toBeLessThanOrEqual(after + 7 * DAY);
     const focused = await metaOf(root.id);
     expect(focused?.permanenceParams).toMatchObject({
       state: "focus",
@@ -209,9 +222,17 @@ describe("API integration: permanence-tick (TB-45 rule 6)", () => {
 
     const episodeId = episodes[0]?.id ?? "";
     await close(child.id);
+    await close(foreign.id);
     await close(episodeId);
+    publish.mockClear();
     await permanencePass(new Date());
     await permanencePass(new Date());
+
+    // Decision 7: the summary goes out as task.updated of the root, not as
+    // comment.created, which integrations take for a user's comment.
+    const published = publish.mock.calls.map((call) => call[0]);
+    expect(published).toContain("task.updated");
+    expect(published).not.toContain("comment.created");
 
     const comments = await db
       .select({
@@ -231,6 +252,7 @@ describe("API integration: permanence-tick (TB-45 rule 6)", () => {
     expect(comments[0]?.content).toContain(`«${episodes[0]?.title}»`);
     expect(comments[0]?.content).toContain("Закрытые ошибки: 1.");
     expect(comments[0]?.content).toContain("Падает вход по ссылке");
+    expect(comments[0]?.content).not.toContain("Чужая ошибка");
 
     const dormant = await metaOf(root.id);
     expect(dormant?.permanenceParams).toEqual({
