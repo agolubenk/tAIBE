@@ -4726,6 +4726,100 @@
           "mirrored"
         ]
       },
+      "ForestGuardRunResult": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "duplicate": {
+            "type": "boolean",
+            "description": "The card already had a run with this runUrl: nothing new."
+          },
+          "applied": {
+            "type": "boolean",
+            "description": "The run is newer than the last one by (runCreatedAt, attempt, runId): it moves the card's result, streak and bug. An older run is a history row only."
+          },
+          "bugTaskId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bugCreated": {
+            "type": "boolean"
+          },
+          "commented": {
+            "type": "boolean",
+            "description": "A comment with the run went into the open bug."
+          }
+        },
+        "required": [
+          "id",
+          "duplicate",
+          "applied",
+          "bugTaskId",
+          "bugCreated",
+          "commented"
+        ]
+      },
+      "ForestCardGuardRunRequest": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "green",
+              "red"
+            ]
+          },
+          "runUrl": {
+            "type": "string",
+            "maxLength": 2000,
+            "pattern": "^https?:\\/\\/\\S+$"
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "At most 500 UTF-16 units; secrets in it are stored as [REDACTED:<kind>]."
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "script"
+            ],
+            "description": "manual (default) or script."
+          },
+          "ranAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "runCreatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "The run's order time; ranAt if not sent."
+          },
+          "attempt": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000,
+            "description": "The attempt of the run; 1 if not sent."
+          },
+          "runId": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "Breaks a tie of the order; 0 if not sent."
+          }
+        },
+        "required": [
+          "status",
+          "runUrl",
+          "ranAt"
+        ],
+        "additionalProperties": false
+      },
       "ForestCardHistory": {
         "type": "object",
         "properties": {
@@ -28293,6 +28387,119 @@
           },
           "409": {
             "description": "No live lease of this session, the Backlog ID is taken, revision_conflict: the fields moved past expectedMetaRevision (the message names the current revision), or REDACTED_MARKERS_MISMATCH: a block with a [REDACTED:…] marker in report or context pack does not match the stored text",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/ApiKeyRateLimited"
+          }
+        }
+      }
+    },
+    "/forest/{workspaceId}/cards/{taskId}/guard-runs": {
+      "post": {
+        "operationId": "recordForestCardGuardRun",
+        "tags": [
+          "Forest"
+        ],
+        "summary": "Record a guard run of a check card",
+        "description": "TB-45 rule 7. The owner's session only, no lease: a run is only added. A newer run by (runCreatedAt, attempt, runId) moves the card's result and streak; a red one opens a child bug, or comments into the open bug of the last red. An older run is a history row only. The same runUrl again is one row. A ci card takes runs only from CI, through the workspace route.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "workspaceId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "taskId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForestCardGuardRunRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The run as recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForestGuardRunResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body does not pass the schema, or run_in_future: ranAt or runCreatedAt is later than now + 5 min",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "owner_session_required: not the owner's own session (an agent key or a member)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Workspace or task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "not_check: the card is not a check card; ci_card: a ci card takes runs only from CI",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "too_large: the body is over 8 KB",
             "content": {
               "application/json": {
                 "schema": {
