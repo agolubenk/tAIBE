@@ -7,6 +7,7 @@ import {
   jsonResponse,
 } from "../../openapi";
 import { requireWorkspacePermission } from "../../utils/require-workspace-permission";
+import { maskForTokenCaller } from "../../utils/token-caller-text";
 import { workspaceAccess } from "../../utils/workspace-access-middleware";
 import { resolveForestActor } from "../actor";
 import { ForestError } from "../forest-error";
@@ -99,5 +100,6 @@ export const guardRunRoutes = apiRouter<
       key: { runCreatedAt, attempt: body.attempt ?? 1, runId: body.runId ?? 0 },
     },
   });
-  return c.json(result, 200);
+  // TB-204: every forest answer goes through the mask, ids and flags too.
+  return c.json(maskForTokenCaller(c, result), 200);
 });
