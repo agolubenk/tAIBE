@@ -431,6 +431,31 @@ describe("API integration: CI runs through the workspace route (TB-45 rule 7)", 
     );
     expect(noWorkspace.status).toBe(403);
 
+    // A member may make a key with the same metadata: it is not the owner's.
+    const [member] = await db
+      .insert(schema.userTable)
+      .values({
+        id: `user-member-${Date.now()}`,
+        email: `member-${Date.now()}@example.com`,
+        emailVerified: true,
+        name: "Member",
+      })
+      .returning();
+    await db.insert(schema.workspaceUserTable).values({
+      workspaceId: forest.workspace.id,
+      userId: member!.id,
+      role: "member",
+      joinedAt: new Date(),
+    });
+    const memberKey = await guardRunsKey(member!.id, {
+      access: "guard-runs",
+      workspaceId: forest.workspace.id,
+      guardRepos: ["acme/app"],
+    });
+    const byMember = await withKey(forest, memberKey, "POST", route, ciRun(7));
+    expect(byMember.status).toBe(403);
+    expect(String(byMember.body?.message)).toContain("owner issued it");
+
     const agent = await forest.agent("/guard-runs", ciRun(6));
     expect(agent.status).toBe(403);
     expect(String(agent.body?.message)).toContain("owner_session_required");

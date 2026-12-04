@@ -123,6 +123,17 @@ function workspaceCaller<E extends { Variables: BaseVariables }>(
   const actor = resolveForestActor(c);
   const access = requestKeyAccess(c);
   if (isGuardRunsAccess(access)) {
+    // A2 is the owner's service key (rule 7: the owner and the service key
+    // write runs). Any member may make a key with this metadata, so the key
+    // of a member or an agent user gets nothing: else a member's key would
+    // write what the member's session may not.
+    const role = (c.get("user") as { role?: string | null } | null)?.role;
+    if (role !== "admin") {
+      throw new ForestError(
+        "owner_session_required",
+        "a guard-runs key works only when the owner issued it",
+      );
+    }
     return { actor, source: "nerve", repos: access.repos };
   }
   if (actor.kind === "owner-ui")
