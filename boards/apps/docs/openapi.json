@@ -6896,7 +6896,10 @@
                   "description": "Why the card is listed: bug, urgent, episode_overdue (an open episode of a periodic card past its due date) or review_due (the review date of an accepted card has come)."
                 },
                 "dueAt": {
-                  "type": "string",
+                  "type": [
+                    "string",
+                    "null"
+                  ],
                   "format": "date-time",
                   "description": "The episode's due date or the review date (midnight UTC); null for bugs and urgent cards."
                 },

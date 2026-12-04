@@ -22,4 +22,8 @@ describe("fire reasons (TB-45 rule 8)", () => {
     expect(fireDueAt("urgent", due, null)).toBeNull();
     expect(fireDueAt("review_due", null, null)).toBeNull();
   });
+
+  it("gives no date for a review date edited past the schema", () => {
+    expect(fireDueAt("review_due", null, "не дата")).toBeNull();
+  });
 });

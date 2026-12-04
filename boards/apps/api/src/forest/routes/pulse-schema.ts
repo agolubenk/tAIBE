@@ -1,4 +1,9 @@
-import { pagingNumber, responseTimestamp, z } from "../../openapi";
+import {
+  nullableResponseTimestamp,
+  pagingNumber,
+  responseTimestamp,
+  z,
+} from "../../openapi";
 import { FIRE_REASONS } from "../read/fire-reason";
 import { pageQuery } from "./schema";
 
@@ -61,7 +66,7 @@ export const firesSchema = z
           description:
             "Why the card is listed: bug, urgent, episode_overdue (an open episode of a periodic card past its due date) or review_due (the review date of an accepted card has come).",
         }),
-        dueAt: responseTimestamp.nullable().optional().openapi({
+        dueAt: nullableResponseTimestamp.optional().openapi({
           description:
             "The episode's due date or the review date (midnight UTC); null for bugs and urgent cards.",
         }),

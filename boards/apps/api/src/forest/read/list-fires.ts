@@ -69,9 +69,13 @@ function overdueEpisode(now: Date) {
 }
 
 // An accepted card whose review date has come (rule 8). The date is an ISO
-// day (permanence-params.ts), so the text comparison orders it.
+// day (permanence-params.ts), so the text comparison orders it. The shape
+// check keeps a row edited past the schema ('') out; no cast, so a bad date
+// cannot fail the whole list.
+const reviewAtText = sql`(${cardMetaTable.permanenceParams} ->> 'reviewAt')`;
+
 function reviewDue(today: string) {
-  return sql`(${cardMetaTable.permanence} = 'accepted' and ${cardMetaTable.permanenceParams} ->> 'reviewAt' <= ${today})`;
+  return sql`(${cardMetaTable.permanence} = 'accepted' and ${reviewAtText} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' and ${reviewAtText} <= ${today})`;
 }
 
 // The periodic root of each overdue episode on the page: the link the answer
@@ -160,8 +164,9 @@ export async function listFires({
     else 4 end`;
   const since = sql`case ${rank}
     when 2 then ${taskTable.dueDate}
-    when 3 then (${cardMetaTable.permanenceParams} ->> 'reviewAt')::timestamp
+    when 3 then null
     else ${taskTable.createdAt} end`;
+  const reviewSince = sql`case ${rank} when 3 then ${reviewAtText} end`;
   const rows = await db
     .select({
       taskId: taskTable.id,
@@ -206,7 +211,7 @@ export async function listFires({
         projectAccessCondition(userId, projectTable.id),
       ),
     )
-    .orderBy(asc(rank), asc(since), desc(taskTable.id))
+    .orderBy(asc(rank), asc(since), asc(reviewSince), desc(taskTable.id))
     .limit(pageSize(take, 10));
 
   const roots = await episodeRoots(

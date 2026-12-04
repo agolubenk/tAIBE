@@ -201,6 +201,26 @@ describe("API integration: permanent questions in Pulse (TB-45 rule 8)", () => {
     expect(items.every((item) => item.hot === false)).toBe(true);
   });
 
+  it("keeps the list when a review date was edited past the schema", async () => {
+    const forest = await createForest();
+    const empty = await card(forest, "Принято: пустая дата");
+    await setPermanence(forest, empty.id, "accepted", accepted("—", ""));
+    const wrong = await card(forest, "Принято: 30 февраля");
+    await setPermanence(
+      forest,
+      wrong.id,
+      "accepted",
+      accepted("—", "2024-02-30"),
+    );
+
+    const fires = await forest.owner("/fires");
+    expect(fires.status).toBe(200);
+    const items = fires.body.items as Fire[];
+    expect(items.map((item) => [item.taskId, item.reason])).toEqual([
+      [wrong.id, "review_due"],
+    ]);
+  });
+
   it("hides the root of a moved episode from a member who may not open it", async () => {
     const forest = await createForest();
     const ws = forest.workspace.id;
