@@ -1,5 +1,6 @@
 import { and, eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { auth } from "../../apps/api/src/auth";
 import db, { schema } from "../../apps/api/src/database";
 import { resetTestDatabase } from "./helpers/database";
 import { addTask, createForest } from "./helpers/forest";
@@ -273,5 +274,200 @@ describe("API integration: guard run route refusals (TB-45 acceptance 9)", () =>
     );
     expect(big.status).toBe(413);
     expect(await runsOf(card.id)).toHaveLength(1);
+  });
+});
+
+// The workspace route (rule 7): CI runs by repo and workflow path.
+const gh = (repo: string, n: number) =>
+  `https://github.com/${repo}/actions/runs/${n}`;
+
+const ciRun = (
+  n: number,
+  extra: Record<string, unknown> = {},
+): Record<string, unknown> => {
+  const at = ago(5);
+  return {
+    repo: "acme/app",
+    path: ".github/workflows/ci.yml@refs/heads/main",
+    runUrl: gh("acme/app", n),
+    runId: n,
+    status: "red",
+    ranAt: at,
+    runCreatedAt: at,
+    attempt: 1,
+    ...extra,
+  };
+};
+
+async function guardRunsKey(
+  userId: string,
+  metadata: Record<string, unknown>,
+): Promise<string> {
+  const { key } = await auth.api.createApiKey({
+    body: { userId, name: "Guard runs", metadata },
+  });
+  return key;
+}
+
+const withKey = (
+  forest: Forest,
+  key: string,
+  method: string,
+  path: string,
+  body?: unknown,
+) => forest.agentApi(method, path, body, { "x-api-key": key });
+
+describe("API integration: CI runs through the workspace route (TB-45 rule 7)", () => {
+  beforeEach(resetTestDatabase);
+
+  it("records a run on the ci cards of the repo and workflow only", async () => {
+    const forest = await createForest();
+    const byPath = await checkCard(forest, {
+      kind: "ci",
+      ref: ".github/workflows/ci.yml",
+      repo: "Acme/App",
+    });
+    const byFile = await checkCard(forest, {
+      kind: "ci",
+      ref: "ci.yml",
+      repo: "acme/app",
+    });
+    const otherRepo = await checkCard(forest, {
+      kind: "ci",
+      ref: "ci.yml",
+      repo: "other/app",
+    });
+    const otherFlow = await checkCard(forest, {
+      kind: "ci",
+      ref: "deploy.yml",
+      repo: "acme/app",
+    });
+    const notCi = await checkCard(forest, { kind: "test", ref: "ci.yml" });
+
+    const run = await forest.owner("/guard-runs", ciRun(1));
+    expect(run.status).toBe(200);
+    expect(run.body).toEqual({ matched: 2 });
+    for (const card of [byPath, byFile]) {
+      const [row] = await runsOf(card.id);
+      expect(row).toMatchObject({ source: "manual", runId: 1, status: "red" });
+      expect(await bugsOf(card.id)).toHaveLength(1);
+    }
+    for (const card of [otherRepo, otherFlow, notCi]) {
+      expect(await runsOf(card.id)).toHaveLength(0);
+    }
+
+    const none = await forest.owner(
+      "/guard-runs",
+      ciRun(2, { repo: "acme/none", runUrl: gh("acme/none", 2) }),
+    );
+    expect(none.status).toBe(200);
+    expect(none.body).toEqual({ matched: 0 });
+  });
+
+  it("takes a guard-runs key only for its repos, on this route, in its workspace", async () => {
+    const forest = await createForest();
+    const card = await checkCard(forest, {
+      kind: "ci",
+      ref: "ci.yml",
+      repo: "acme/app",
+    });
+    await checkCard(forest, { kind: "ci", ref: "ci.yml", repo: "other/app" });
+    const key = await guardRunsKey(forest.ownerId, {
+      access: "guard-runs",
+      workspaceId: forest.workspace.id,
+      guardRepos: ["acme/app"],
+    });
+    const route = `/forest/${forest.workspace.id}/guard-runs`;
+
+    const ok = await withKey(forest, key, "POST", route, ciRun(1));
+    expect(ok.status).toBe(200);
+    expect(ok.body).toEqual({ matched: 1 });
+    const [row] = await runsOf(card.id);
+    expect(row?.source).toBe("nerve");
+
+    const foreignRepo = await withKey(
+      forest,
+      key,
+      "POST",
+      route,
+      ciRun(2, { repo: "other/app", runUrl: gh("other/app", 2) }),
+    );
+    expect(foreignRepo.status).toBe(403);
+    expect(String(foreignRepo.body?.message)).toContain("repo_not_allowed");
+
+    for (const [method, path, body] of [
+      ["GET", `/forest/${forest.workspace.id}/fires`, undefined],
+      [
+        "POST",
+        `/forest/${forest.workspace.id}/cards/${card.id}/guard-runs`,
+        run("red", 3, 1),
+      ],
+      ["GET", "/workspace", undefined],
+    ] as const) {
+      const refused = await withKey(forest, key, method, path, body);
+      expect(refused.status, path).toBe(403);
+    }
+
+    const other = await createForest();
+    const elsewhere = await withKey(
+      forest,
+      key,
+      "POST",
+      `/forest/${other.workspace.id}/guard-runs`,
+      ciRun(4),
+    );
+    expect(elsewhere.status).toBe(403);
+
+    const unscoped = await guardRunsKey(forest.ownerId, {
+      access: "guard-runs",
+      guardRepos: ["acme/app"],
+    });
+    const noWorkspace = await withKey(
+      forest,
+      unscoped,
+      "POST",
+      route,
+      ciRun(5),
+    );
+    expect(noWorkspace.status).toBe(403);
+
+    const agent = await forest.agent("/guard-runs", ciRun(6));
+    expect(agent.status).toBe(403);
+    expect(String(agent.body?.message)).toContain("owner_session_required");
+    expect(await runsOf(card.id)).toHaveLength(1);
+  });
+
+  it("refuses a run link of another repo, a long summary, a big body and an unknown workspace", async () => {
+    const forest = await createForest();
+    const card = await checkCard(forest, {
+      kind: "ci",
+      ref: "ci.yml",
+      repo: "acme/app",
+    });
+    const foreignLink = await forest.owner(
+      "/guard-runs",
+      ciRun(1, { runUrl: gh("evil/app", 1) }),
+    );
+    expect(foreignLink.status).toBe(400);
+    const long = await forest.owner(
+      "/guard-runs",
+      ciRun(2, { summary: "я".repeat(501) }),
+    );
+    expect(long.status).toBe(400);
+    const big = await forest.owner(
+      "/guard-runs",
+      ciRun(3, { summary: "x".repeat(9000) }),
+    );
+    expect(big.status).toBe(413);
+    const future = new Date(Date.now() + 10 * MINUTE).toISOString();
+    const late = await forest.owner("/guard-runs", ciRun(4, { ranAt: future }));
+    expect(late.status).toBe(400);
+    const unknown = await forest.ownerApi(
+      "POST",
+      "/forest/no-such-workspace/guard-runs",
+      ciRun(5),
+    );
+    expect(unknown.status).toBe(404);
+    expect(await runsOf(card.id)).toHaveLength(0);
   });
 });
