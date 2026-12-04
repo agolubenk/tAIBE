@@ -43,8 +43,8 @@ type Next = { since: string; expectEdits: number };
 // R-023 rules 4 and 5 (TB-43 S43-2): calls the rollback portion by portion
 // until nothing remains. One run at a time: a second press while a call is
 // in flight does nothing. Closing the panel stops after the current portion.
-// After a write or 409 plan_changed the forest reads refresh, the plan with
-// them (one request: the plan key sits under the forest prefix).
+// After a write, 409 plan_changed or 409 actor_active the forest reads
+// refresh, the plan with them (the plan key sits under the forest prefix).
 function useActorRollbackRun({
   workspaceId,
   actor,
@@ -73,7 +73,7 @@ function useActorRollbackRun({
       setRun((current) => ({ ...current, phase: "running", error: null }));
       let expect = expectEdits;
       let wrote = false;
-      let changed = false;
+      let stale = false;
       try {
         while (alive.current) {
           const portion = await rollbackActor({
@@ -108,10 +108,11 @@ function useActorRollbackRun({
             refusal?.reason ??
             (error instanceof Error ? error.message : String(error)),
         }));
-        changed = phase === "changed";
+        // The plan's status or count moved: build it again.
+        stale = phase === "changed" || phase === "refused";
       } finally {
         busy.current = false;
-        if (wrote || changed) {
+        if (wrote || stale) {
           void queryClient.invalidateQueries({
             queryKey: forestKeys.all(workspaceId),
           });

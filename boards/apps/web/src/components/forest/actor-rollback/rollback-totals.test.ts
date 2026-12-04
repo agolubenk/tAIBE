@@ -10,6 +10,7 @@ function portion(over: Partial<ActorPortion> = {}): ActorPortion {
     remaining: 0,
     approvalsRejected: 0,
     cards: [],
+    cardRefs: [],
     ...over,
   };
 }
@@ -82,9 +83,9 @@ describe("addPortion", () => {
       EMPTY_TOTALS,
       portion({ cards: [card("a", { ok: false, error: "x", reverted: 0 })] }),
     );
-    expect(addPortion(first, portion({ cards: [card("a")] })).failedCards).toEqual(
-      [],
-    );
+    expect(
+      addPortion(first, portion({ cards: [card("a")] })).failedCards,
+    ).toEqual([]);
   });
 
   it("lists each conflict once with its card", () => {
@@ -106,7 +107,11 @@ describe("addPortion", () => {
     );
     expect(second.conflicts).toEqual([
       { taskId: "a", historyId: "h1", reason: "title changed by someone else" },
-      { taskId: "a", historyId: "h2", reason: "status changed by someone else" },
+      {
+        taskId: "a",
+        historyId: "h2",
+        reason: "status changed by someone else",
+      },
       { taskId: "b", historyId: "h3", reason: "moved" },
     ]);
   });
@@ -119,13 +124,20 @@ describe("addPortion", () => {
     const before = structuredClone(totals);
     const next = portion({
       counts: { reverted: 1, already: 0, conflict: 0, fixed: 0, failed: 0 },
-      cards: [card("a"), card("b", { conflicts: [{ historyId: "h", reason: "r" }] })],
+      cards: [
+        card("a"),
+        card("b", { conflicts: [{ historyId: "h", reason: "r" }] }),
+      ],
     });
     const nextBefore = structuredClone(next);
     addPortion(totals, next);
     expect(totals).toEqual(before);
     expect(next).toEqual(nextBefore);
-    expect(EMPTY_TOTALS).toMatchObject({ portions: 0, failedCards: [], conflicts: [] });
+    expect(EMPTY_TOTALS).toMatchObject({
+      portions: 0,
+      failedCards: [],
+      conflicts: [],
+    });
   });
 });
 
@@ -138,7 +150,9 @@ describe("portionStep", () => {
 
   it("goes on with remaining as the next expectEdits", () => {
     expect(
-      portionStep(portion({ remaining: 50, counts: { ...counts, reverted: 200 } })),
+      portionStep(
+        portion({ remaining: 50, counts: { ...counts, reverted: 200 } }),
+      ),
     ).toEqual({ kind: "next", expectEdits: 50 });
   });
 

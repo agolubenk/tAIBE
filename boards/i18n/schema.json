@@ -17610,6 +17610,247 @@
 								"history",
 								"error"
 							]
+						},
+						"actorRollback": {
+							"type": "object",
+							"additionalProperties": false,
+							"properties": {
+								"open": {
+									"type": "string"
+								},
+								"title": {
+									"type": "string"
+								},
+								"description": {
+									"type": "string"
+								},
+								"cardGone": {
+									"type": "string"
+								},
+								"period": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"label": {
+											"type": "string"
+										},
+										"hour": {
+											"type": "string"
+										},
+										"day": {
+											"type": "string"
+										},
+										"week": {
+											"type": "string"
+										},
+										"all": {
+											"type": "string"
+										},
+										"confirmAll": {
+											"type": "string"
+										},
+										"confirmAllYes": {
+											"type": "string"
+										},
+										"confirmAllNo": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"label",
+										"hour",
+										"day",
+										"week",
+										"all",
+										"confirmAll",
+										"confirmAllYes",
+										"confirmAllNo"
+									]
+								},
+								"plan": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"empty": {
+											"type": "string"
+										},
+										"tooLarge": {
+											"type": "string"
+										},
+										"ownerOnly": {
+											"type": "string"
+										},
+										"unchecked": {
+											"type": "string"
+										},
+										"toRevert_one": {
+											"type": "string"
+										},
+										"toRevert_zero": {
+											"type": "string"
+										},
+										"toRevert_two": {
+											"type": "string"
+										},
+										"toRevert_few": {
+											"type": "string"
+										},
+										"toRevert_many": {
+											"type": "string"
+										},
+										"toRevert_other": {
+											"type": "string"
+										},
+										"cards_one": {
+											"type": "string"
+										},
+										"cards_zero": {
+											"type": "string"
+										},
+										"cards_two": {
+											"type": "string"
+										},
+										"cards_few": {
+											"type": "string"
+										},
+										"cards_many": {
+											"type": "string"
+										},
+										"cards_other": {
+											"type": "string"
+										},
+										"already": {
+											"type": "string"
+										},
+										"conflict": {
+											"type": "string"
+										},
+										"fixed": {
+											"type": "string"
+										},
+										"approvals": {
+											"type": "string"
+										},
+										"comments": {
+											"type": "string"
+										},
+										"elsewhere": {
+											"type": "string"
+										},
+										"truncated": {
+											"type": "string"
+										},
+										"conflictsTitle": {
+											"type": "string"
+										},
+										"created": {
+											"type": "string"
+										},
+										"more": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"empty",
+										"tooLarge",
+										"ownerOnly",
+										"unchecked",
+										"already",
+										"conflict",
+										"fixed",
+										"approvals",
+										"comments",
+										"elsewhere",
+										"truncated",
+										"conflictsTitle",
+										"created",
+										"more"
+									]
+								},
+								"run": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"start_one": {
+											"type": "string"
+										},
+										"start_zero": {
+											"type": "string"
+										},
+										"start_two": {
+											"type": "string"
+										},
+										"start_few": {
+											"type": "string"
+										},
+										"start_many": {
+											"type": "string"
+										},
+										"start_other": {
+											"type": "string"
+										},
+										"running": {
+											"type": "string"
+										},
+										"progressLabel": {
+											"type": "string"
+										},
+										"progress": {
+											"type": "string"
+										},
+										"continue": {
+											"type": "string"
+										},
+										"done": {
+											"type": "string"
+										},
+										"stopped": {
+											"type": "string"
+										},
+										"changed": {
+											"type": "string"
+										},
+										"refused": {
+											"type": "string"
+										},
+										"stuck": {
+											"type": "string"
+										},
+										"active": {
+											"type": "string"
+										},
+										"disable": {
+											"type": "string"
+										},
+										"failedTitle": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"running",
+										"progressLabel",
+										"progress",
+										"continue",
+										"done",
+										"stopped",
+										"changed",
+										"refused",
+										"stuck",
+										"active",
+										"disable",
+										"failedTitle"
+									]
+								}
+							},
+							"required": [
+								"open",
+								"title",
+								"description",
+								"cardGone",
+								"period",
+								"plan",
+								"run"
+							]
 						}
 					},
 					"required": [
@@ -17629,7 +17870,8 @@
 						"sessions",
 						"journal",
 						"mirror",
-						"queue"
+						"queue",
+						"actorRollback"
 					]
 				},
 				"notebook": {

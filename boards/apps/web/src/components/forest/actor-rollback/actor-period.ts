@@ -18,5 +18,7 @@ export const HOUR_MS = 3_600_000;
 //   portions is counted and the server answers 409 plan_changed (rule 4).
 // - Pure: `now` is not changed.
 export function periodSince(period: ActorPeriod, now: Date): string {
-  throw new Error(`TB-43 leaf not done: periodSince (${period}, ${now.getTime()})`);
+  throw new Error(
+    `TB-43 leaf not done: periodSince (${period}, ${now.getTime()})`,
+  );
 }

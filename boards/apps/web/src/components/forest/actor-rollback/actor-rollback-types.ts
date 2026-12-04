@@ -6,3 +6,17 @@ export type ActorPlan = Awaited<ReturnType<typeof planActorRollback>>;
 export type ActorPlanEdit = ActorPlan["edits"][number];
 export type ActorPortion = Awaited<ReturnType<typeof rollbackActor>>;
 export type ActorPortionCard = ActorPortion["cards"][number];
+export type ActorCardRef = ActorPlan["cardRefs"][number];
+
+// The actor a row opens the panel for: its exact id and the name to show
+// until the plan brings `actorName`.
+export type ActorRollbackTarget = { actor: string; name: string };
+
+// R-023 rule 1: the forms of actor the rollback takes (the server's
+// parseActor). Owner and member sessions and system actors have no rollback.
+const ROLLBACK_ACTOR = /^(agent|key|bearer):\S+$/;
+
+/** The journal's actor id if the bulk rollback takes it, else null. */
+export function rollbackTarget(actorId: string | null | undefined) {
+  return actorId && ROLLBACK_ACTOR.test(actorId) ? actorId : null;
+}
