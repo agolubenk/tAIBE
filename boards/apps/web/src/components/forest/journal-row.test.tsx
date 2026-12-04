@@ -62,8 +62,32 @@ describe("JournalRow — the actor's edits", () => {
     });
   });
 
+  it("takes every form the server takes, a session label with spaces too", () => {
+    for (const actorId of [
+      "key:k1:taibe backend",
+      "bearer:u1:a b",
+      "key:k1",
+      "agent:u1",
+    ]) {
+      const onRollback = vi.fn();
+      show(entry({ actorId, actorName: "dev" }), onRollback);
+      fireEvent.click(screen.getByRole("button"));
+      expect(onRollback).toHaveBeenCalledWith({ actor: actorId, name: "dev" });
+      cleanup();
+    }
+  });
+
   it("offers no rollback of a person's session or a system actor", () => {
-    for (const actorId of ["session:s1", "u1", "system:scheduler", undefined]) {
+    for (const actorId of [
+      "session:s1",
+      "u1",
+      "system:scheduler",
+      undefined,
+      // An agent user is one session: the server refuses a label (400).
+      "agent:u1:x",
+      "key:",
+      "key: k1",
+    ]) {
       show(entry({ actorId, actorKind: "owner-ui" }), vi.fn());
       expect(screen.queryByRole("button")).toBeNull();
       cleanup();

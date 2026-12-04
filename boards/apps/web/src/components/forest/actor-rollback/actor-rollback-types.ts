@@ -12,9 +12,12 @@ export type ActorCardRef = ActorPlan["cardRefs"][number];
 // until the plan brings `actorName`.
 export type ActorRollbackTarget = { actor: string; name: string };
 
-// R-023 rule 1: the forms of actor the rollback takes (the server's
-// parseActor). Owner and member sessions and system actors have no rollback.
-const ROLLBACK_ACTOR = /^(agent|key|bearer):\S+$/;
+// R-023 rule 1: the forms of actor the rollback takes, as the server's
+// parseActor (forest/history/actor-ref.ts): agent:<userId> without a label,
+// key:<apiKeyId>[:label] and bearer:<userId>[:label]. A session label may hold
+// spaces («taibe backend», SESSION_LABEL_PATTERN). Owner and member sessions
+// and system actors have no rollback.
+const ROLLBACK_ACTOR = /^(?:agent:[^:\s]+|(?:key|bearer):[^:\s]+(?::.+)?)$/;
 
 /** The journal's actor id if the bulk rollback takes it, else null. */
 export function rollbackTarget(actorId: string | null | undefined) {
