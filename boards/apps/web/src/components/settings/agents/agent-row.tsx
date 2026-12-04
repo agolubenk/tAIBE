@@ -1,4 +1,4 @@
-import { BotIcon } from "lucide-react";
+import { BotIcon, HistoryIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { SettingsRow } from "@/components/settings/settings-row";
 import { StatusBadge } from "@/components/settings/status-badge";
@@ -14,8 +14,15 @@ export type AgentItem = Awaited<ReturnType<typeof listAgents>>[number];
 // One session's agent: what it is called, when it last took a key, and the
 // switch that stops all its keys at once. A disabled agent gets no switch
 // back on: the owner moves it to the archive, and its session brings it back
-// from there (TB-74).
-export function AgentRow({ agent }: { agent: AgentItem }) {
+// from there (TB-74). The owner opens the agent's edits from here (R-023):
+// `onRollback` is set for the owner only.
+export function AgentRow({
+  agent,
+  onRollback,
+}: {
+  agent: AgentItem;
+  onRollback?: () => void;
+}) {
   const { t } = useTranslation();
   const { mutate, isPending } = useSetAgentEnabled();
   const state = agentState(agent);
@@ -55,6 +62,22 @@ export function AgentRow({ agent }: { agent: AgentItem }) {
         </span>
       }
     >
+      {onRollback ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          aria-label={t("workspace:forest.actorRollback.open", {
+            name: agent.name,
+          })}
+          title={t("workspace:forest.actorRollback.open", {
+            name: agent.name,
+          })}
+          onClick={onRollback}
+        >
+          <HistoryIcon aria-hidden="true" />
+        </Button>
+      ) : null}
       {state === "disabled" ? (
         <Button
           type="button"

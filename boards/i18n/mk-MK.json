@@ -4257,6 +4257,58 @@
 					"related": "Related",
 					"subtask": "Subtask"
 				}
+			},
+			"actorRollback": {
+				"cardGone": "a card that is gone or closed to you",
+				"description": "Puts back what this actor changed in the workspace in the chosen period, card by card. A change someone else made since stays.",
+				"open": "Roll back the edits of {{name}}",
+				"period": {
+					"all": "All time",
+					"confirmAll": "All time also rolls back the actor's honest work before the leak. Show the plan for all time?",
+					"confirmAllNo": "Cancel",
+					"confirmAllYes": "Show all time",
+					"day": "24 hours",
+					"hour": "1 hour",
+					"label": "Period",
+					"week": "7 days"
+				},
+				"plan": {
+					"already": "Already rolled back: {{n}}",
+					"approvals": "Open requests for «yes», the rollback rejects them: {{n}}",
+					"cards_one": "on {{count}} card",
+					"cards_other": "on {{count}} cards",
+					"comments": "Comments, they stay: {{n}}",
+					"conflict": "Changed by someone else since, these stay: {{n}}",
+					"conflictsTitle": "Changed by someone else since",
+					"created": "Cards the actor created (listed, not deleted): {{n}}",
+					"elsewhere": "Edits in other workspaces, they stay: {{n}}",
+					"empty": "The actor did nothing here in this period.",
+					"fixed": "Cannot be rolled back (project, Notion): {{n}}",
+					"more": "and {{n}} more",
+					"ownerOnly": "Only the owner rolls back an actor's edits.",
+					"tooLarge": "Over 2,000 edits in this period: pick a shorter one.",
+					"toRevert_one": "{{count}} edit to roll back",
+					"toRevert_other": "{{count}} edits to roll back",
+					"truncated": "The plan shows the first 500 edits. Pick a shorter period to see them all.",
+					"unchecked": "A bearer session is not checked: sign it out before the rollback, or the edits it makes meanwhile stay."
+				},
+				"run": {
+					"active": "The actor is on: during a rollback it would go on writing.",
+					"changed": "The plan changed: the actor made another edit. Here is the new plan; check it and start again.",
+					"continue": "Continue",
+					"disable": "Turn off the agent",
+					"done": "Done. Rolled back: {{reverted}}, kept as changed by others: {{conflict}}, failed: {{failed}}.",
+					"failedTitle": "Cards not rolled back",
+					"progress": "Rolled back {{done}} of {{total}}",
+					"progressLabel": "Rollback progress",
+					"refused": "The actor is on again, the rollback is refused. Turn it off and start again.",
+					"running": "Rolling back…",
+					"start_one": "Roll back {{count}} edit",
+					"start_other": "Roll back {{count}} edits",
+					"stopped": "The rollback stopped: {{error}}. What went back stays; «Continue» goes on from here.",
+					"stuck": "The last portion rolled nothing back. The cards below did not go back; fix them by hand."
+				},
+				"title": "Edits of {{name}}"
 			}
 		},
 		"notebook": {

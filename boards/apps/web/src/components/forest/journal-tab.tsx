@@ -5,6 +5,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import useJournal from "@/hooks/queries/forest/use-journal";
+import { useActorRollback } from "./actor-rollback/use-actor-rollback";
 import { ForestListState } from "./forest-list-state";
 import { JournalRow } from "./journal-row";
 
@@ -21,6 +22,7 @@ export function JournalTab({ workspaceId }: { workspaceId: string }) {
   const [denied, setDenied] = useState(false);
   const journal = useJournal(workspaceId, { actor, denied });
   const items = journal.data?.pages.flatMap((page) => page.items) ?? [];
+  const rollback = useActorRollback(workspaceId);
 
   return (
     <div className="flex flex-col gap-3">
@@ -61,6 +63,7 @@ export function JournalTab({ workspaceId }: { workspaceId: string }) {
               key={entry.id}
               workspaceId={workspaceId}
               entry={entry}
+              onRollback={rollback.open}
             />
           ))}
         </ul>
@@ -76,6 +79,7 @@ export function JournalTab({ workspaceId }: { workspaceId: string }) {
           </Button>
         ) : null}
       </ForestListState>
+      {rollback.sheet}
     </div>
   );
 }
