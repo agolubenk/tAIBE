@@ -6,6 +6,7 @@ import { contextRoutes } from "./routes/context-routes";
 import { costRoutes } from "./routes/cost-routes";
 import { fellRoutes } from "./routes/fell-routes";
 import { graphRoutes } from "./routes/graph-routes";
+import { guardRunRoutes } from "./routes/guard-run-routes";
 import { historyRoutes } from "./routes/history-routes";
 import { leaseRoutes } from "./routes/lease-routes";
 import { memoryRoutes } from "./routes/memory-routes";
@@ -30,6 +31,7 @@ const forest = apiRouter<BaseVariables & { workspaceId: string }>()
   .route("/", fellRoutes)
   .route("/", readRoutes)
   .route("/", cardRoutes)
+  .route("/", guardRunRoutes)
   .route("/", historyRoutes)
   .route("/", contextRoutes)
   .route("/", memoryRoutes)
