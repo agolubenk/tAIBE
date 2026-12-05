@@ -3825,7 +3825,8 @@
 				"errors": {
 					"ownerDecision": "This change is the owner's decision: removing the category, «accepted» and the schedule of a periodic card.",
 					"finalStatus": "A card in a final status cannot get a category: move it out of the final column first.",
-					"invalid": "The params do not fit the category: {{reason}}"
+					"invalid": "The params do not fit the category: {{reason}}",
+					"permanent": "A permanent question does not change status. Remove its category first; that is the owner's decision."
 				}
 			}
 		},
