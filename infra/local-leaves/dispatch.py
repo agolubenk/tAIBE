@@ -11,8 +11,9 @@ Spec: docs/specs/local-leaves.md. Card: OPS-99. Code, not a model, wakes and pol
     python3 -I infra/local-leaves/dispatch.py reject|claude-done <branch>:<tree path> <leaf>
     python3 -I infra/local-leaves/dispatch.py status | report <branch>:<tree path>
 
-One leaf: the author model writes whole files -> the gate runs in docker without network -> 3 lens models review the
-diff (a different model for each lens) -> confirmed findings go back to the author (max 3 attempts) -> Claude accepts.
+One leaf: the author model writes whole files -> the gate runs in docker without network -> 2 lenses review the diff
+(correctness, tests; one model, not the author model) -> confirmed findings go back to the author (max 3 attempts)
+-> Claude accepts.
 One model at a time on the GPU of the service (`owui.serial_call`). A tree is read from its branch (`git show`); a
 leaf is accepted with a commit on the branch, so a tree needs no worktree. State: `treestate.py`.
 
@@ -151,7 +152,7 @@ def lens_verdict(run: Run, lid: str, lens: dict, msgs: list, out_dir: str):
 
 
 def lenses(run: Run, lid: str, text: str, diff: str, gate_log: str, out_dir: str, key: str) -> dict:
-    """Run the 3 lens models one by one. A lens with a saved verdict for this packet is not called again.
+    """Run the lenses (review.LENSES) one by one. A lens with a saved verdict for this packet is not called again.
 
     The lens prompt holds the gate log: the output of code that nobody has read yet. If egress.scan finds data in it,
     no lens is called (the leaf goes to Claude as no_quorum with the reason).

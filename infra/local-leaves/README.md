@@ -26,7 +26,7 @@
 | `owui.py` | клиент сервиса: ключ из Keychain только в stdin `curl -K -`, в выводе — хэш; `serial_call` — общий слот диспетчера, ревью PR и консилиума, чат сайта главнее | Claude |
 | `egress.py` | секреты (`infra/checks/secrets_scan.py`) и PII до любой отправки | Claude |
 | `sandbox.py` | экспорт `base_sha`, сверка файлов, гейт и пробы линз в docker без сети (образ с git, снятие по таймауту) | Claude |
-| `review.py` | три линзы-модели, разбор вердикта, решение по подтверждённым пробам | Claude |
+| `review.py` | две линзы (correctness, tests) на `gpt-oss:20b`, разбор вердикта, решение по подтверждённым пробам | Claude |
 | `treestate.py` | состояние дерева на диске: блокировка, стадии попытки, коммит листа | Claude |
 | `dispatch.py` | CLI: `whoami`, `add`, `serve`, `run`, `accept`/`reject`/`claude-done`, `status`, `report` | Claude |
 | `service.py` | настройки сервиса (агенты, роутер, база знаний) из `service.json`: `plan`, `apply`, `docs` | Claude |

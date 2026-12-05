@@ -174,7 +174,7 @@ class DispatchTest(unittest.TestCase):
         svc = FakeService([ANSWER])
         self.go(svc, "run", REF)
         self.assertEqual(self.recs()["L1"]["state"], "gate_ok")
-        self.assertEqual(svc.models, ["author-model", "devstral:24b", "gpt-oss:20b", "qwen3.5:9b-q4_K_M"])
+        self.assertEqual(svc.models, ["author-model", "gpt-oss:20b", "gpt-oss:20b"])
         rc, out = self.go(FakeService([]), "accept", REF, "L1")
         self.assertIn("L1: accepted@1", out)
         shown = subprocess.run(["git", "-C", self.repo, "show", f"{BRANCH}:pkg/x.py"], capture_output=True,
@@ -309,12 +309,12 @@ class DispatchTest(unittest.TestCase):
         self.tree([{"id": "L1"}])
         svc, idle = FakeService([ANSWER]), []
         svc.wait_idle = lambda max_s, poll_s=15, sleep=None: (idle.append(1), len(idle) != 3)[1]
-        rc, _ = self.go(svc, "run", REF)                   # author, lens 1 idle; lens 2 busy
+        rc, _ = self.go(svc, "run", REF)                   # author, lens correctness idle; lens tests busy
         rec = self.recs()["L1"]
         self.assertEqual((rc, rec["state"], rec["attempts"]), (4, "ready", 0))
         svc2 = FakeService([ANSWER])
         self.go(svc2, "run", REF)
-        self.assertEqual(svc2.models, ["gpt-oss:20b", "qwen3.5:9b-q4_K_M"])
+        self.assertEqual(svc2.models, ["gpt-oss:20b"])
         self.assertEqual(self.recs()["L1"]["state"], "gate_ok")
 
     def test_a_sandbox_failure_spends_no_attempt_and_keeps_the_answer(self):
@@ -375,7 +375,7 @@ class DispatchTest(unittest.TestCase):
         svc.chat_stream = keep
         self.go(svc, "run", REF)
         lens = [p for m, p in prompts if m != "author-model"]
-        self.assertEqual(len(lens), 3)
+        self.assertEqual(len(lens), 2)
         self.assertTrue(all("GOAL: Add X." in p and "CONTEXT_ONLY_MARK" not in p for p in lens))
         self.assertIn("CONTEXT_ONLY_MARK", prompts[0][1])
 
