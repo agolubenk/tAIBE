@@ -19,7 +19,14 @@ const key = (extra: Partial<ApiKey>): ApiKey =>
 describe("agentKeyIssuer", () => {
   it("refuses a read-only key (TB-96 R-016)", () => {
     expect(() => agentKeyIssuer(context(key({ access: "read" })))).toThrow(
-      "agent_forbidden: a read-only key cannot issue or manage agent keys",
+      "agent_forbidden: a read-only or guard-runs key cannot issue or manage agent keys",
+    );
+  });
+
+  it("refuses a guard-runs key (TB-45 A2)", () => {
+    const guardRuns = { kind: "guard-runs" as const, repos: ["acme/app"] };
+    expect(() => agentKeyIssuer(context(key({ access: guardRuns })))).toThrow(
+      "agent_forbidden",
     );
   });
 

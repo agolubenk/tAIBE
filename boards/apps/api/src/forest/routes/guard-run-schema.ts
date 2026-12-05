@@ -39,6 +39,52 @@ export const cardGuardRunBody = z
   .strict()
   .openapi("ForestCardGuardRunRequest");
 
+const REPO = /^[\w.-]+\/[\w.-]+$/;
+
+// Rule 7: the route of CI runs, without taskId. No source: the server sets
+// nerve for the guard-runs key.
+export const workspaceGuardRunBody = z
+  .object({
+    repo: z.string().max(200).regex(REPO, "a repo as owner/name"),
+    path: z.string().min(1).max(500).openapi({
+      description:
+        "The workflow path; a suffix «@…» is dropped. It matches guard.ref by the path or by the file name.",
+    }),
+    runUrl: z.string().max(2000),
+    runId: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    status: z.enum(["green", "red"]),
+    ranAt: isoTime,
+    runCreatedAt: isoTime,
+    attempt: z.number().int().min(1).max(10_000),
+    summary: z.string().max(GUARD_SUMMARY_MAX).optional().openapi({
+      description:
+        "At most 500 UTF-16 units; secrets in it are stored as [REDACTED:<kind>].",
+    }),
+  })
+  .strict()
+  .refine(
+    (body) =>
+      body.runUrl
+        .toLowerCase()
+        .startsWith(
+          `https://github.com/${body.repo.toLowerCase()}/actions/runs/`,
+        ),
+    {
+      path: ["runUrl"],
+      message: "runUrl starts with https://github.com/{repo}/actions/runs/",
+    },
+  )
+  .openapi("ForestWorkspaceGuardRunRequest");
+
+export const workspaceGuardRunResultSchema = z
+  .object({
+    matched: z.number().int().openapi({
+      description:
+        "The ci cards of the workspace the run was recorded on; 0 when none match.",
+    }),
+  })
+  .openapi("ForestWorkspaceGuardRunResult");
+
 export const guardRunResultSchema = z
   .object({
     id: z.string(),
