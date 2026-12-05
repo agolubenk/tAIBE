@@ -1,8 +1,28 @@
-import { and, asc, desc, eq, isNull, ne, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  exists,
+  inArray,
+  isNull,
+  lt,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import db from "../../database";
-import { cardMetaTable } from "../../database/forest-schema";
-import { columnTable, projectTable, taskTable } from "../../database/schema";
+import { agentJournalTable, cardMetaTable } from "../../database/forest-schema";
+import {
+  columnTable,
+  projectTable,
+  taskRelationTable,
+  taskTable,
+} from "../../database/schema";
 import { projectAccessCondition } from "../../project-access/project-access-condition";
+import { EPISODE_ACTION } from "../permanence/episode-action";
+import { type FireReason, fireDueAt, reasonOfRank } from "./fire-reason";
 import { pageSize } from "./page-cursor";
 
 // Severity is free text from Notion and agents («High», «major», «Критичная»),
@@ -10,22 +30,143 @@ import { pageSize } from "./page-cursor";
 // spelled out: a database with the C locale folds case for ASCII only.
 const HOT_SEVERITY = "^(crit|block|high|major|p0|p1|[кК]рит|[бБ]лок|[вВ]ысок)";
 
-// What is on fire (R-090): open bugs and urgent cards the reader may open,
-// hot bugs first, then urgent cards, then other bugs; oldest first inside each
-// group, since those have burned longest. `total` counts all of them.
+const rootMeta = alias(cardMetaTable, "root_meta");
+
+// The subtask link from a periodic root to the card.
+function periodicRootLink() {
+  return and(
+    eq(taskRelationTable.relationType, "subtask"),
+    eq(rootMeta.permanence, "periodic"),
+  );
+}
+
+// An open episode of a periodic card past its due date (TB-45 rule 8). The
+// journal entry tells an episode from a subtask a person added to the root.
+function overdueEpisode(now: Date) {
+  return sql`(${lt(taskTable.dueDate, now)} and ${exists(
+    db
+      .select({ one: sql`1` })
+      .from(taskRelationTable)
+      .innerJoin(rootMeta, eq(rootMeta.taskId, taskRelationTable.sourceTaskId))
+      .where(
+        and(
+          eq(taskRelationTable.targetTaskId, taskTable.id),
+          periodicRootLink(),
+        ),
+      ),
+  )} and ${exists(
+    db
+      .select({ one: sql`1` })
+      .from(agentJournalTable)
+      .where(
+        and(
+          eq(agentJournalTable.targetType, "task"),
+          eq(agentJournalTable.targetId, taskTable.id),
+          eq(agentJournalTable.action, EPISODE_ACTION),
+        ),
+      ),
+  )})`;
+}
+
+// An accepted card whose review date has come (rule 8). The date is an ISO
+// day (permanence-params.ts), so the text comparison orders it. The shape
+// check keeps a row edited past the schema ('') out; no cast, so a bad date
+// cannot fail the whole list.
+const reviewAtText = sql`(${cardMetaTable.permanenceParams} ->> 'reviewAt')`;
+
+function reviewDue(today: string) {
+  return sql`(${cardMetaTable.permanence} = 'accepted' and ${reviewAtText} ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' and ${reviewAtText} <= ${today})`;
+}
+
+// The periodic root of each overdue episode on the page: the link the answer
+// shows next to the episode. The scheduler gives an episode one root. A
+// person can move the episode to another project, so the root is checked on
+// its own: a root the reader may not open, or of another workspace, is null.
+async function episodeRoots(
+  episodeIds: string[],
+  workspaceId: string,
+  userId: string,
+) {
+  const roots = new Map<string, CardRef>();
+  if (episodeIds.length === 0) return roots;
+  const rows = await db
+    .select({
+      episodeId: taskRelationTable.targetTaskId,
+      taskId: taskTable.id,
+      number: taskTable.number,
+      title: taskTable.title,
+      projectId: taskTable.projectId,
+    })
+    .from(taskRelationTable)
+    .innerJoin(rootMeta, eq(rootMeta.taskId, taskRelationTable.sourceTaskId))
+    .innerJoin(taskTable, eq(taskTable.id, taskRelationTable.sourceTaskId))
+    .innerJoin(projectTable, eq(projectTable.id, taskTable.projectId))
+    .where(
+      and(
+        inArray(taskRelationTable.targetTaskId, episodeIds),
+        periodicRootLink(),
+        eq(projectTable.workspaceId, workspaceId),
+        projectAccessCondition(userId, projectTable.id),
+      ),
+    )
+    .orderBy(asc(taskRelationTable.createdAt));
+  for (const { episodeId, ...root } of rows) {
+    if (!roots.has(episodeId)) roots.set(episodeId, root);
+  }
+  return roots;
+}
+
+type CardRef = {
+  taskId: string;
+  number: number | null;
+  title: string;
+  projectId: string;
+};
+
+// The card the frontend links to: the periodic root of an overdue episode, the
+// accepted card itself for a review. Bugs and urgent cards have none.
+function rootOf(
+  reason: FireReason,
+  item: CardRef,
+  roots: Map<string, CardRef>,
+): CardRef | null {
+  if (reason === "episode_overdue") return roots.get(item.taskId) ?? null;
+  if (reason === "review_due") {
+    const { taskId, number, title, projectId } = item;
+    return { taskId, number, title, projectId };
+  }
+  return null;
+}
+
+// What is on fire (R-090): open bugs, urgent cards, overdue episodes and
+// accepted cards due for review that the reader may open. Hot bugs first, then
+// urgent cards, overdue episodes, reviews, other bugs; inside each group the
+// one burning longest first (created, or past its due date). `total` counts
+// all of them. A card is listed once, under its first reason.
 export async function listFires({
   workspaceId,
   userId,
   take,
+  now = new Date(),
 }: {
   workspaceId: string;
   userId: string;
   take?: number;
+  now?: Date;
 }) {
+  const overdue = overdueEpisode(now);
+  const review = reviewDue(now.toISOString().slice(0, 10));
   const rank = sql<number>`case
     when ${cardMetaTable.kind} = 'bug' and coalesce(${cardMetaTable.severity}, '') ~* ${HOT_SEVERITY} then 0
     when ${taskTable.priority} = 'urgent' then 1
-    else 2 end`;
+    when ${overdue} then 2
+    when ${review} then 3
+    else 4 end`;
+  const since = sql`case ${rank}
+    when 2 then ${taskTable.dueDate}
+    when 3 then null
+    else ${taskTable.createdAt} end`;
+  const reviewSince = sql`case ${rank} when 3 then ${reviewAtText} end`;
   const rows = await db
     .select({
       taskId: taskTable.id,
@@ -38,7 +179,11 @@ export async function listFires({
       projectId: projectTable.id,
       projectName: projectTable.name,
       createdAt: taskTable.createdAt,
-      hot: sql<boolean>`${rank} = 0`,
+      rank: rank.mapWith(Number),
+      dueDate: taskTable.dueDate,
+      reviewAt: sql<
+        string | null
+      >`${cardMetaTable.permanenceParams} ->> 'reviewAt'`,
       total: sql<number>`count(*) over ()`.mapWith(Number),
     })
     .from(taskTable)
@@ -57,15 +202,34 @@ export async function listFires({
         isNull(projectTable.archivedAt),
         ne(taskTable.status, "archived"),
         or(isNull(columnTable.isFinal), eq(columnTable.isFinal, false)),
-        or(eq(cardMetaTable.kind, "bug"), eq(taskTable.priority, "urgent")),
+        or(
+          eq(cardMetaTable.kind, "bug"),
+          eq(taskTable.priority, "urgent"),
+          overdue,
+          review,
+        ),
         projectAccessCondition(userId, projectTable.id),
       ),
     )
-    .orderBy(asc(rank), asc(taskTable.createdAt), desc(taskTable.id))
+    .orderBy(asc(rank), asc(since), asc(reviewSince), desc(taskTable.id))
     .limit(pageSize(take, 10));
 
+  const roots = await episodeRoots(
+    rows.filter((row) => row.rank === 2).map((row) => row.taskId),
+    workspaceId,
+    userId,
+  );
   return {
     total: rows[0]?.total ?? 0,
-    items: rows.map(({ total: _total, ...item }) => item),
+    items: rows.map(({ total: _total, rank, dueDate, reviewAt, ...item }) => {
+      const reason = reasonOfRank(rank);
+      return {
+        ...item,
+        hot: rank === 0,
+        reason,
+        dueAt: fireDueAt(reason, dueDate, reviewAt),
+        root: rootOf(reason, item, roots),
+      };
+    }),
   };
 }

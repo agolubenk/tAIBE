@@ -1,4 +1,10 @@
-import { pagingNumber, responseTimestamp, z } from "../../openapi";
+import {
+  nullableResponseTimestamp,
+  pagingNumber,
+  responseTimestamp,
+  z,
+} from "../../openapi";
+import { FIRE_REASONS } from "../read/fire-reason";
 import { pageQuery } from "./schema";
 
 // R-090: the agents' feed and what is on fire.
@@ -54,6 +60,29 @@ export const firesSchema = z
         projectName: z.string(),
         createdAt: responseTimestamp,
         hot: z.boolean(),
+        // TB-45 rule 8: additive fields. The server always sends them; a
+        // client that does not know them reads the item as before.
+        reason: z.enum(FIRE_REASONS).optional().openapi({
+          description:
+            "Why the card is listed: bug, urgent, episode_overdue (an open episode of a periodic card past its due date) or review_due (the review date of an accepted card has come).",
+        }),
+        dueAt: nullableResponseTimestamp.optional().openapi({
+          description:
+            "The episode's due date or the review date (midnight UTC); null for bugs and urgent cards.",
+        }),
+        root: z
+          .object({
+            taskId: z.string(),
+            number: z.number().nullable(),
+            title: z.string(),
+            projectId: z.string(),
+          })
+          .nullable()
+          .optional()
+          .openapi({
+            description:
+              "The permanent card to link to: the periodic root of an overdue episode, the accepted card itself for a review; null otherwise, and null when the reader may not open the root.",
+          }),
       }),
     ),
   })

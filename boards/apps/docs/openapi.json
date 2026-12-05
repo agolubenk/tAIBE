@@ -5278,6 +5278,48 @@
             },
             "description": "The latest edits, newest first, at most 10: which fields changed, not the values (those are in the card history)."
           },
+          "knownIssues": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "boundary": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "reviewAt": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "doNotFix": {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ]
+                }
+              },
+              "required": [
+                "key",
+                "title",
+                "reason",
+                "boundary",
+                "reviewAt",
+                "doNotFix"
+              ]
+            },
+            "description": "Known issues, do not fix (R-104): accepted cards of this card's tree first, then of the other trees in its active sectors, at most 10 and 4 KB in all; long texts are cut with «…». Read the card for the full reason."
+          },
           "truncated": {
             "type": "array",
             "items": {
@@ -5286,7 +5328,8 @@
                 "approvals",
                 "relations",
                 "comments",
-                "history"
+                "history",
+                "knownIssues"
               ]
             },
             "description": "Sections that had more than the pack holds; read them in full from their own endpoints."
@@ -5315,6 +5358,7 @@
           "relations",
           "comments",
           "history",
+          "knownIssues",
           "truncated"
         ]
       },
@@ -6840,6 +6884,54 @@
                 },
                 "hot": {
                   "type": "boolean"
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "bug",
+                    "urgent",
+                    "episode_overdue",
+                    "review_due"
+                  ],
+                  "description": "Why the card is listed: bug, urgent, episode_overdue (an open episode of a periodic card past its due date) or review_due (the review date of an accepted card has come)."
+                },
+                "dueAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time",
+                  "description": "The episode's due date or the review date (midnight UTC); null for bugs and urgent cards."
+                },
+                "root": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "taskId": {
+                      "type": "string"
+                    },
+                    "number": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "projectId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "taskId",
+                    "number",
+                    "title",
+                    "projectId"
+                  ],
+                  "description": "The permanent card to link to: the periodic root of an overdue episode, the accepted card itself for a review; null otherwise, and null when the reader may not open the root."
                 }
               },
               "required": [
@@ -29820,7 +29912,7 @@
           "Forest"
         ],
         "summary": "List what is on fire",
-        "description": "Open bugs and urgent cards you may open: critical and high bugs first, then urgent cards, then other bugs, oldest first in each group. `total` counts them all.",
+        "description": "Open bugs, urgent cards, overdue episodes of periodic cards and accepted cards due for review that you may open: critical and high bugs first, then urgent cards, overdue episodes, reviews, then other bugs; the one burning longest first in each group. Each item says its reason; a card is listed once. `total` counts them all.",
         "parameters": [
           {
             "schema": {

@@ -7,15 +7,18 @@ import {
   capSection,
   toContextRelations,
 } from "./context-sections";
+import { fitKnownIssues } from "./known-issues";
 import { loadContextTask } from "./load-context-task";
 import {
   loadContextComments,
   loadContextHistory,
 } from "./load-context-threads";
 import { loadContextApprovals, loadContextLease } from "./load-context-work";
+import { loadKnownIssues } from "./load-known-issues";
 
 // One read to pick up a card (R-031): the task, its fields, who holds it,
-// open «да» requests, links, the latest comments and edits. The route has
+// open «да» requests, links, the latest comments and edits, and the known
+// issues of its tree and sector (TB-45 rule 9). The route has
 // already checked the card belongs to the workspace and the caller sees it;
 // linked cards from projects the caller cannot see are left out.
 export async function buildCardContext(
@@ -24,21 +27,30 @@ export async function buildCardContext(
   userId: string,
 ) {
   const now = new Date();
-  const [task, meta, lease, approvals, relations, comments, history] =
-    await Promise.all([
-      loadContextTask(taskId),
-      loadCardMeta(taskId),
-      loadContextLease(taskId, now),
-      loadContextApprovals(
-        workspaceId,
-        taskId,
-        now,
-        CONTEXT_LIMITS.approvals + 1,
-      ),
-      getTaskRelations(taskId, workspaceId, userId),
-      loadContextComments(taskId, CONTEXT_LIMITS.comments + 1),
-      loadContextHistory(taskId, CONTEXT_LIMITS.history + 1),
-    ]);
+  const [
+    task,
+    meta,
+    lease,
+    approvals,
+    relations,
+    comments,
+    history,
+    knownIssues,
+  ] = await Promise.all([
+    loadContextTask(taskId),
+    loadCardMeta(taskId),
+    loadContextLease(taskId, now),
+    loadContextApprovals(
+      workspaceId,
+      taskId,
+      now,
+      CONTEXT_LIMITS.approvals + 1,
+    ),
+    getTaskRelations(taskId, workspaceId, userId),
+    loadContextComments(taskId, CONTEXT_LIMITS.comments + 1),
+    loadContextHistory(taskId, CONTEXT_LIMITS.history + 1),
+    loadKnownIssues(taskId, workspaceId, userId),
+  ]);
   if (!task) throw new HTTPException(404, { message: "Task not found" });
 
   const sections = {
@@ -46,6 +58,7 @@ export async function buildCardContext(
     relations: capSection(toContextRelations(taskId, relations), "relations"),
     comments: capSection(comments, "comments"),
     history: capSection(history, "history"),
+    knownIssues: fitKnownIssues(knownIssues),
   };
   const truncated = (Object.keys(sections) as ContextSection[]).filter(
     (section) => sections[section].cut,
@@ -60,6 +73,7 @@ export async function buildCardContext(
     relations: sections.relations.items,
     comments: sections.comments.items,
     history: sections.history.items,
+    knownIssues: sections.knownIssues.items,
     truncated,
   };
 }

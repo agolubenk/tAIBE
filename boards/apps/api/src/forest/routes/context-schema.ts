@@ -95,8 +95,30 @@ export const cardContextSchema = z
       .openapi({
         description: `The latest edits, newest first, at most ${CONTEXT_LIMITS.history}: which fields changed, not the values (those are in the card history).`,
       }),
+    knownIssues: z
+      .array(
+        z.object({
+          key: z.string(),
+          title: z.string(),
+          reason: z.string(),
+          boundary: z.string().nullable(),
+          reviewAt: z.string().openapi({ format: "date" }),
+          doNotFix: z.literal(true),
+        }),
+      )
+      .openapi({
+        description: `Known issues, do not fix (R-104): accepted cards of this card's tree first, then of the other trees in its active sectors, at most ${CONTEXT_LIMITS.knownIssues} and 4 KB in all; long texts are cut with «…». Read the card for the full reason.`,
+      }),
     truncated: z
-      .array(z.enum(["approvals", "relations", "comments", "history"]))
+      .array(
+        z.enum([
+          "approvals",
+          "relations",
+          "comments",
+          "history",
+          "knownIssues",
+        ]),
+      )
       .openapi({
         description:
           "Sections that had more than the pack holds; read them in full from their own endpoints.",
