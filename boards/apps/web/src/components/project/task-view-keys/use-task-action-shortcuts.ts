@@ -20,6 +20,7 @@ import { useWorkspacePermission } from "@/hooks/use-workspace-permission";
 import { generateLink } from "@/lib/generate-link";
 import { useShortcut } from "@/lib/shortcuts/use-shortcut";
 import { getTaskPath } from "@/lib/task-link";
+import { refusalWords } from "@/lib/forest-refusal";
 import { toast } from "@/lib/toast";
 import useProjectStore from "@/store/project";
 import type { ProjectWithTasks } from "@/types/project";
@@ -76,8 +77,9 @@ export function useTaskActionShortcuts(selection: TaskSelectionStore) {
       await action(target.ids);
       toast.message(success(target.ids.length), { icon });
       if (target.fromSelection) selection.getState().clearSelection();
-    } catch {
-      toast.error(error);
+    } catch (caught) {
+      // A permanent question refuses a status change (TB-45 rule 1).
+      toast.error(refusalWords(caught, t) ?? error);
     }
   };
 

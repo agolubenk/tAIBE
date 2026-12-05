@@ -31,6 +31,7 @@ import { getInitials } from "@/lib/get-initials";
 import { getPriorityLabel } from "@/lib/i18n/domain";
 import { getPriorityIcon } from "@/lib/priority";
 import { getTaskPath } from "@/lib/task-link";
+import { refusalWords } from "@/lib/forest-refusal";
 import { toast } from "@/lib/toast";
 import useProjectStore from "@/store/project";
 import type Task from "@/types/task";
@@ -155,8 +156,10 @@ export default function TaskCardContextMenuContent({
           });
       }
     } catch (error) {
+      // A permanent question refuses a status change (TB-45 rule 1).
       toast.error(
-        error instanceof Error ? error.message : t("tasks:update.error"),
+        refusalWords(error, t) ??
+          (error instanceof Error ? error.message : t("tasks:update.error")),
       );
     }
   };

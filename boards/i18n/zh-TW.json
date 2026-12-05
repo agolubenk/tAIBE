@@ -3713,7 +3713,8 @@
 				"errors": {
 					"finalStatus": "A card in a final status cannot get a category: move it out of the final column first.",
 					"invalid": "The params do not fit the category: {{reason}}",
-					"ownerDecision": "This change is the owner's decision: removing the category, «accepted» and the schedule of a periodic card."
+					"ownerDecision": "This change is the owner's decision: removing the category, «accepted» and the schedule of a periodic card.",
+					"permanent": "A permanent question does not change status. Remove its category first; that is the owner's decision."
 				},
 				"fields": {
 					"boundary": "Boundary",
@@ -3974,7 +3975,9 @@
 					"reopenTask": "Reopen the card as «{{status}}»",
 					"createLabel": "Create label «{{name}}» on {{count}} cards",
 					"attachLabel": "Add label «{{name}}» to {{count}} cards",
-					"setAssignee": "Assign to {{name}}"
+					"setAssignee": "Assign to {{name}}",
+					"clearPermanence": "Take the permanent question category off",
+					"setPermanence": "Make it a permanent question: «{{category}}»"
 				},
 				"approve": "Approve",
 				"empty": "No requests here.",
