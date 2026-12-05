@@ -11,6 +11,7 @@ import {
   isGuardRunsAccess,
   requestKeyAccess,
 } from "../../utils/api-key-access";
+import { isInstanceAdmin } from "../../utils/is-instance-admin";
 import { requireWorkspacePermission } from "../../utils/require-workspace-permission";
 import { maskForTokenCaller } from "../../utils/token-caller-text";
 import { workspaceAccess } from "../../utils/workspace-access-middleware";
@@ -117,18 +118,18 @@ type WorkspaceCaller = {
   repos: string[] | null;
 };
 
-function workspaceCaller<E extends { Variables: BaseVariables }>(
+async function workspaceCaller<E extends { Variables: BaseVariables }>(
   c: Context<E, any, any>,
-): WorkspaceCaller {
+): Promise<WorkspaceCaller> {
   const actor = resolveForestActor(c);
   const access = requestKeyAccess(c);
   if (isGuardRunsAccess(access)) {
     // A2 is the owner's service key (rule 7: the owner and the service key
     // write runs). Any member may make a key with this metadata, so the key
     // of a member or an agent user gets nothing: else a member's key would
-    // write what the member's session may not.
-    const role = (c.get("user") as { role?: string | null } | null)?.role;
-    if (role !== "admin") {
+    // write what the member's session may not. A key request has no user
+    // object (authenticate-api-request.ts), so the role is read by userId.
+    if (!(await isInstanceAdmin(c))) {
       throw new ForestError(
         "owner_session_required",
         "a guard-runs key works only when the owner issued it",
@@ -191,7 +192,7 @@ export const guardRunRoutes = apiRouter<
   })
   .openapi(recordWorkspaceGuardRunRoute, async (c) => {
     const { workspaceId } = c.req.valid("param");
-    const caller = workspaceCaller(c);
+    const caller = await workspaceCaller(c);
     const body = c.req.valid("json");
     if (caller.repos && !caller.repos.includes(body.repo.toLowerCase())) {
       throw new ForestError(
