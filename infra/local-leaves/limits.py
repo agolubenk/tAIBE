@@ -9,6 +9,9 @@ the model, removes the mark at acceptance, if the import is now used. Pure funct
 import ast
 import re
 
+CHARS_PER_TOKEN = 3      # measured on AC-0 packets (code + English): ~2.98 chars per token
+TOKEN_MARGIN = 1.1       # Cyrillic comments give more tokens per char than the measured English
+ANSWER_ROOM = 2 / 3      # spec §Критерии листа 2: the files of a leaf fit in 2/3 of the answer limit
 LIMIT_FACTOR = 4         # whole files come back: the answer is about the size of the files plus the new code
 LIMIT_MIN = 4000         # a small contract file still gets room for its code
 LIMIT_MAX = 12000        # the old fixed limit (spec v0.6), now the ceiling
@@ -23,6 +26,31 @@ def answer_limit(file_tokens: int, ceiling: int = LIMIT_MAX) -> int:
     answer_limit(500) -> 4000; answer_limit(2000) -> 8000; answer_limit(5000) -> 12000; answer_limit(2000, 6000) -> 6000.
     """
     return min(ceiling, LIMIT_MAX, max(LIMIT_MIN, LIMIT_FACTOR * file_tokens))
+
+
+def chars_tokens(chars: int) -> int:
+    """The estimated tokens of `chars` characters: chars_tokens(3000) -> 1100."""
+    return int(chars / CHARS_PER_TOKEN * TOKEN_MARGIN)
+
+
+def est_tokens(text: str) -> int:
+    """The estimated tokens of a text."""
+    return chars_tokens(len(text))
+
+
+def room_error(file_tokens: int, ceiling: int) -> str:
+    """Why leaf files of `file_tokens` tokens do not fit in an answer limit of `ceiling` (whole files come back),
+    or "". room_error(9000, 12000) -> "answer room: the files have ~9000 tokens > 8000; split the leaf"."""
+    room = int(ceiling * ANSWER_ROOM)
+    return f"answer room: the files have ~{file_tokens} tokens > {room}; split the leaf" if file_tokens > room else ""
+
+
+def leaf_limit(file_tokens: int, ceiling: int, cut_before: bool) -> int:
+    """The num_predict of the next author call of a leaf. After an answer of the leaf that the limit cut
+    (`done_reason` "length") the leaf gets the ceiling: a new file or a stub at base does not tell the answer size.
+    leaf_limit(500, 12000, False) -> 4000; leaf_limit(500, 12000, True) -> 12000; leaf_limit(500, 3000, True) -> 3000.
+    """
+    return min(ceiling, LIMIT_MAX) if cut_before else answer_limit(file_tokens, ceiling)
 
 
 def bound_names(node) -> list:

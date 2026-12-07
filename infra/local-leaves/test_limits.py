@@ -40,6 +40,22 @@ class AnswerLimitTest(unittest.TestCase):
         self.assertIsInstance(limits.answer_limit(1234, 9000), int)
 
 
+class SizeTest(unittest.TestCase):
+    def test_tokens(self):
+        self.assertEqual((limits.chars_tokens(3000), limits.est_tokens("x" * 3000), limits.chars_tokens(0)),
+                         (1100, 1100, 0))
+
+    def test_room_error(self):
+        self.assertEqual(limits.room_error(8000, 12000), "")
+        self.assertEqual(limits.room_error(9000, 12000),
+                         "answer room: the files have ~9000 tokens > 8000; split the leaf")
+
+    def test_leaf_limit(self):
+        self.assertEqual([limits.leaf_limit(500, 12000, False), limits.leaf_limit(500, 12000, True),
+                          limits.leaf_limit(500, 3000, True), limits.leaf_limit(500, 20000, True),
+                          limits.leaf_limit(2000, 12000, False)], [4000, 12000, 3000, 12000, 8000])
+
+
 class BoundNamesTest(unittest.TestCase):
     def test_forms(self):
         cases = {

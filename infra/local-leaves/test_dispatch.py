@@ -60,8 +60,9 @@ class FakeService:
         answer = queue.pop(0) if queue else APPROVE
         if answer is None:
             return {"content": "", "thinking": "", "stats": {}, "error": "HTTP 500"}
+        reason, answer = answer if isinstance(answer, tuple) else ("stop", answer)
         return {"content": answer, "thinking": "", "error": None,
-                "stats": {"done_reason": "stop", "prompt_eval_count": 10, "eval_count": 5}}
+                "stats": {"done_reason": reason, "prompt_eval_count": 10, "eval_count": 5}}
 
     def wait_idle(self, max_s, poll_s=15, sleep=None):
         return True
@@ -389,6 +390,14 @@ class DispatchTest(unittest.TestCase):
         svc = FakeService([ANSWER, ANSWER.replace("pkg/x.py", "pkg/new.py"), ANSWER.replace("pkg/x.py", "pkg/new3.py")])
         self.go(svc, "run", REF)
         self.assertEqual([o["num_predict"] for o in svc.author_options], [8800, 4000, 3000])
+
+    def test_an_answer_cut_by_the_limit_gives_the_next_attempt_the_ceiling(self):
+        self.tree([{"id": "L1", "files": ["pkg/new.py"]}])
+        cut = ("length", "=== FILE: pkg/new.py ===\nx = 1\n")
+        svc = FakeService([cut, ANSWER.replace("pkg/x.py", "pkg/new.py")])
+        self.go(svc, "run", REF)
+        self.go(svc, "run", REF)
+        self.assertEqual([o["num_predict"] for o in svc.author_options], [4000, 12000])
 
     def test_accept_removes_the_leaf_mark_of_a_used_import(self):
         self.tree([{"id": "L1"}])

@@ -46,9 +46,6 @@ import treestate  # noqa: E402
 from treestate import Run, ensure_dir, git  # noqa: E402,F401
 
 TOKEN_LIMIT = 26000          # spec §Критерии листа 1: min(40k, C/4), C = 105k measured 02.12
-CHARS_PER_TOKEN = 3          # measured on AC-0 packets (code + English): ~2.98 chars per token
-TOKEN_MARGIN = 1.1           # Cyrillic comments give more tokens per char than the measured English
-ANSWER_ROOM = 2 / 3          # spec §Критерии листа 2: the files of a leaf fit in 2/3 of the answer limit
 IDLE_WAIT_S = 15 * 60        # a model of another client: wait for its keep-alive, do not unload it
 IDLE_SLEEP_S = 60            # serve: no ready leaf in any tree
 DEFAULTS = {"max_answer_tokens": 12000, "timeout_min": 15}
@@ -59,10 +56,6 @@ INFRA = (owui.Busy, owui.ServiceError, sandbox.SandboxError)
 
 class Busy(owui.Busy):
     """The GPU of the service is used by another client: try the leaf later, no attempt is spent."""
-
-
-def est_tokens(text: str) -> int:
-    return int(len(text) / CHARS_PER_TOKEN * TOKEN_MARGIN)
 
 
 def resolve(run: Run, leaf: dict, base: str) -> dict:
@@ -87,15 +80,13 @@ def resolve(run: Run, leaf: dict, base: str) -> dict:
 def files_tokens(leaf: dict, base: str) -> int:
     """The estimated tokens of the leaf files at base (a new file counts 0)."""
     out = git("ls-tree", "-l", base, "--", *leaf["files"])
-    size = sum(int(ln.split()[3]) for ln in out.splitlines() if ln.split()[3].isdigit())
-    return int(size / CHARS_PER_TOKEN * TOKEN_MARGIN)
+    return limits.chars_tokens(sum(int(ln.split()[3]) for ln in out.splitlines() if ln.split()[3].isdigit()))
 
 
 def answer_room(leaf: dict, base: str) -> str:
     """Why the files of the leaf do not fit in the answer limit (whole files come back), or ""."""
-    room = int(int(leaf.get("max_answer_tokens", DEFAULTS["max_answer_tokens"])) * ANSWER_ROOM)
-    tokens = files_tokens(leaf, base)
-    return f"answer room: the files have ~{tokens} tokens > {room}; split the leaf" if tokens > room else ""
+    return limits.room_error(files_tokens(leaf, base),
+                             int(leaf.get("max_answer_tokens", DEFAULTS["max_answer_tokens"])))
 
 
 def call(run: Run, model: str, messages: list, options: dict, timeout_s: int, title: str, out_dir: str,
@@ -141,7 +132,7 @@ def confirm(verdicts: dict, export: str, module_dir: str) -> None:
 def lens_verdict(run: Run, lid: str, lens: dict, msgs: list, out_dir: str):
     """Two tries of one lens. None = no data (no usable verdict, or the input was cut)."""
     opts = lens["options"]
-    if est_tokens(msgs[-1]["content"]) > opts["num_ctx"] - opts["num_predict"] - 2048:
+    if limits.est_tokens(msgs[-1]["content"]) > opts["num_ctx"] - opts["num_predict"] - 2048:
         print(f"{lid} lens {lens['id']}: the input does not fit num_ctx {opts['num_ctx']}", file=sys.stderr)
         return None
     for _ in range(2):
@@ -228,7 +219,7 @@ def process(run: Run, lid: str) -> str:
         return hold(run, lid, rec, {**entry, "step": "not_sent", "why": f"packet: {e}"[:300]}, d)
     with open(os.path.join(d, "packet.txt"), "w", encoding="utf-8") as fh:
         fh.write(text)
-    tokens = est_tokens(text)
+    tokens = limits.est_tokens(text)
     found, stops = egress.scan(text), [s for s in run.stops(run.tree["model"]) if s in text]
     entry["tokens_est"] = tokens
     if found or stops or tokens > TOKEN_LIMIT or room:
@@ -259,14 +250,19 @@ def process(run: Run, lid: str) -> str:
     return new["state"]
 
 
+def author_limit(run: Run, lid: str, leaf: dict, base: str) -> int:
+    """`num_predict` of the author (OPS-114 improvement 4): `limits.leaf_limit` over the log of the leaf."""
+    cut = any(e.get("leaf") == lid and e.get("done_reason") == "length" for e in run.st["log"])
+    ceiling = int(leaf.get("max_answer_tokens", DEFAULTS["max_answer_tokens"]))
+    return limits.leaf_limit(files_tokens(leaf, base), ceiling, cut)
+
+
 def attempt(run: Run, lid: str, leaf: dict, text: str, tokens: int, base: str, d: str, n: int, entry: dict):
     """The author call (or its saved answer for this packet) and the judgement. Return (new record, log entry)."""
     key = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
     got = treestate.stage_get(d, "author", key)
     if got is None:
-        # OPS-114 improvement 4: the limit follows the size of the files; max_answer_tokens is the ceiling
-        limit = limits.answer_limit(files_tokens(leaf, base), int(leaf.get("max_answer_tokens",
-                                                                             DEFAULTS["max_answer_tokens"])))
+        limit = author_limit(run, lid, leaf, base)
         ctx = min(65536, max(16384, -(-(tokens + limit + 2048) // 4096) * 4096))
         res = call(run, run.tree["model"], [{"role": "system", "content": AUTHOR_SYSTEM},
                                             {"role": "user", "content": text}],
