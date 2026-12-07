@@ -41,7 +41,7 @@ def est_tokens(text: str) -> int:
 def room_error(file_tokens: int, ceiling: int) -> str:
     """Why leaf files of `file_tokens` tokens do not fit in an answer limit of `ceiling` (whole files come back),
     or "". room_error(9000, 12000) -> "answer room: the files have ~9000 tokens > 8000; split the leaf"."""
-    room = int(ceiling * ANSWER_ROOM)
+    room = int(min(ceiling, LIMIT_MAX) * ANSWER_ROOM)  # the answer limit never goes above LIMIT_MAX
     return f"answer room: the files have ~{file_tokens} tokens > {room}; split the leaf" if file_tokens > room else ""
 
 

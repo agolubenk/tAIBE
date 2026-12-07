@@ -49,6 +49,7 @@ class SizeTest(unittest.TestCase):
         self.assertEqual(limits.room_error(8000, 12000), "")
         self.assertEqual(limits.room_error(9000, 12000),
                          "answer room: the files have ~9000 tokens > 8000; split the leaf")
+        self.assertEqual(limits.room_error(9000, 16000), limits.room_error(9000, 12000))  # LIMIT_MAX caps the room
 
     def test_leaf_limit(self):
         self.assertEqual([limits.leaf_limit(500, 12000, False), limits.leaf_limit(500, 12000, True),

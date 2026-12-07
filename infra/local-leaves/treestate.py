@@ -70,9 +70,10 @@ def strip_leaf_marks(export: str, files: list) -> None:
         with open(path, encoding="utf-8", newline="") as fh:
             text = fh.read()
         new = limits.strip_marks(text)
-        if new != text:
-            with open(path, "w", encoding="utf-8", newline="") as fh:
+        if new != text:                     # a crash between the writes keeps the gated file whole
+            with open(path + ".strip", "w", encoding="utf-8", newline="") as fh:
                 fh.write(new)
+            os.replace(path + ".strip", path)
 
 
 def empty() -> dict:
