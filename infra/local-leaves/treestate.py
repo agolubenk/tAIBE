@@ -16,6 +16,7 @@ import os
 import subprocess
 import tempfile
 
+import limits
 import owui
 import state
 import tree as treemod
@@ -57,6 +58,21 @@ def git(*args, repo=None, env=None) -> str:
 def ensure_dir(path: str) -> str:
     os.makedirs(path, mode=0o700, exist_ok=True)
     return path
+
+
+def strip_leaf_marks(export: str, files: list) -> None:
+    """Remove the `# noqa: F401 — leaf` marks of used imports from the .py files of a leaf (OPS-114 improvement 4):
+    the dispatcher does it at acceptance, so the packet needs no rule about the marks."""
+    for rel in files:
+        path = os.path.join(export, rel)
+        if not rel.endswith(".py") or not os.path.isfile(path):
+            continue
+        with open(path, encoding="utf-8", newline="") as fh:
+            text = fh.read()
+        new = limits.strip_marks(text)
+        if new != text:
+            with open(path, "w", encoding="utf-8", newline="") as fh:
+                fh.write(new)
 
 
 def empty() -> dict:
@@ -216,6 +232,7 @@ class Run:
         """Commit the checked files of a gate_ok leaf on the tree branch without a worktree (temporary index)."""
         info = self.st["gate_ok"][lid]
         leaf, export = self.by_id[lid], os.path.join(info["dir"], "export")
+        strip_leaf_marks(export, leaf["files"])
         subprocess.run(["git", "-C", export, "add", "-A", "--", *leaf["files"]], check=True)  # Claude may edit export
         patch = subprocess.run(["git", "-C", export, "diff", "--cached", "--binary", "HEAD", "--", *leaf["files"]],
                                capture_output=True, text=True, check=True).stdout

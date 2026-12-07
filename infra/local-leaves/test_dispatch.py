@@ -37,7 +37,7 @@ class FakeService:
 
     def __init__(self, author, lens=None, stops=()):
         self.author, self.lens, self.stops = list(author), list(lens or []), list(stops)
-        self.prompts, self.models = [], []
+        self.prompts, self.models, self.author_options = [], [], []
 
     def install(self, mod):
         for name in ("create_folder", "chat_stream", "wait_idle", "loaded", "unload", "save_chat", "model_stops",
@@ -55,6 +55,7 @@ class FakeService:
         is_author = model == "author-model"
         if is_author:
             self.prompts.append(messages[-1]["content"])
+            self.author_options.append(options)
         queue = self.author if is_author else self.lens
         answer = queue.pop(0) if queue else APPROVE
         if answer is None:
@@ -378,6 +379,25 @@ class DispatchTest(unittest.TestCase):
         self.assertEqual(len(lens), 2)
         self.assertTrue(all("GOAL: Add X." in p and "CONTEXT_ONLY_MARK" not in p for p in lens))
         self.assertIn("CONTEXT_ONLY_MARK", prompts[0][1])
+
+    def test_the_answer_limit_follows_the_size_of_the_leaf_files(self):
+        self.write("pkg/x.py", "x = 1\n" * 1000)  # 6000 chars ~ 2200 tokens -> 4 x = 8800
+        self.commit("x")
+        subprocess.run(["git", "-C", self.repo, "branch", "-q", "-f", BRANCH, "main"], check=True)
+        self.tree([{"id": "L1"}, {"id": "L2", "files": ["pkg/new.py"]},
+                   {"id": "L3", "files": ["pkg/new3.py"], "max_answer_tokens": 3000}])
+        svc = FakeService([ANSWER, ANSWER.replace("pkg/x.py", "pkg/new.py"), ANSWER.replace("pkg/x.py", "pkg/new3.py")])
+        self.go(svc, "run", REF)
+        self.assertEqual([o["num_predict"] for o in svc.author_options], [8800, 4000, 3000])
+
+    def test_accept_removes_the_leaf_mark_of_a_used_import(self):
+        self.tree([{"id": "L1"}])
+        marked = "import os  # noqa: F401 — leaf L1\nimport re  # noqa: F401 — leaf L1\nX = os.sep\n"
+        self.go(FakeService([f"=== FILE: pkg/x.py ===\n{marked}=== END FILE ===\n"]), "run", REF)
+        self.go(FakeService([]), "accept", REF, "L1")
+        shown = subprocess.run(["git", "-C", self.repo, "show", f"{BRANCH}:pkg/x.py"], capture_output=True,
+                               text=True).stdout
+        self.assertEqual(shown, "import os\nimport re  # noqa: F401 — leaf L1\nX = os.sep\n")
 
     def test_files_bigger_than_the_answer_room_pause_the_leaf(self):
         self.write("pkg/x.py", "x = 1\n" * 6000)

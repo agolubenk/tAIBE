@@ -35,6 +35,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import egress  # noqa: E402
 import envelope  # noqa: E402
+import limits  # noqa: E402
 import owui  # noqa: E402
 import packet  # noqa: E402
 import report  # noqa: E402
@@ -83,12 +84,17 @@ def resolve(run: Run, leaf: dict, base: str) -> dict:
     return {**DEFAULTS, **leaf, "context": ctx}
 
 
-def answer_room(leaf: dict, base: str) -> str:
-    """Why the files of the leaf do not fit in the answer limit (whole files come back), or ""."""
+def files_tokens(leaf: dict, base: str) -> int:
+    """The estimated tokens of the leaf files at base (a new file counts 0)."""
     out = git("ls-tree", "-l", base, "--", *leaf["files"])
     size = sum(int(ln.split()[3]) for ln in out.splitlines() if ln.split()[3].isdigit())
+    return int(size / CHARS_PER_TOKEN * TOKEN_MARGIN)
+
+
+def answer_room(leaf: dict, base: str) -> str:
+    """Why the files of the leaf do not fit in the answer limit (whole files come back), or ""."""
     room = int(int(leaf.get("max_answer_tokens", DEFAULTS["max_answer_tokens"])) * ANSWER_ROOM)
-    tokens = int(size / CHARS_PER_TOKEN * TOKEN_MARGIN)
+    tokens = files_tokens(leaf, base)
     return f"answer room: the files have ~{tokens} tokens > {room}; split the leaf" if tokens > room else ""
 
 
@@ -258,7 +264,9 @@ def attempt(run: Run, lid: str, leaf: dict, text: str, tokens: int, base: str, d
     key = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
     got = treestate.stage_get(d, "author", key)
     if got is None:
-        limit = int(leaf.get("max_answer_tokens", DEFAULTS["max_answer_tokens"]))
+        # OPS-114 improvement 4: the limit follows the size of the files; max_answer_tokens is the ceiling
+        limit = limits.answer_limit(files_tokens(leaf, base), int(leaf.get("max_answer_tokens",
+                                                                             DEFAULTS["max_answer_tokens"])))
         ctx = min(65536, max(16384, -(-(tokens + limit + 2048) // 4096) * 4096))
         res = call(run, run.tree["model"], [{"role": "system", "content": AUTHOR_SYSTEM},
                                             {"role": "user", "content": text}],
