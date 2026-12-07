@@ -90,7 +90,7 @@ def strip_marks(text: str) -> str:
 
     For each import statement whose first line contains MARK: if every name that it binds is in used_names, remove
     the mark from that line: from the spaces before MARK to the end of the line. If one of its names is not used,
-    keep the mark: lint then shows the unused import to Claude. `from x import *` keeps its mark. Other lines do not
+    keep the mark: the mark in the accepted diff shows Claude the unused import (`noqa` hides it from lint). `from x import *` keeps its mark. Other lines do not
     change; the line endings and the final newline stay. A text that does not parse comes back unchanged.
     """
     try:

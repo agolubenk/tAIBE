@@ -77,15 +77,15 @@ def resolve(run: Run, leaf: dict, base: str) -> dict:
     return {**DEFAULTS, **leaf, "context": ctx}
 
 
-def files_tokens(leaf: dict, base: str) -> int:
-    """The estimated tokens of the leaf files at base (a new file counts 0)."""
-    out = git("ls-tree", "-l", base, "--", *leaf["files"])
-    return limits.chars_tokens(sum(int(ln.split()[3]) for ln in out.splitlines() if ln.split()[3].isdigit()))
+def files_tokens(leaf: dict, base: str) -> tuple:
+    """(the estimated tokens of the leaf files at base, True if each leaf file is at base). A new file counts 0."""
+    rows = [ln.split() for ln in git("ls-tree", "-l", base, "--", *leaf["files"]).splitlines()]
+    return limits.chars_tokens(sum(int(r[3]) for r in rows if r[3].isdigit())), len(rows) == len(leaf["files"])
 
 
 def answer_room(leaf: dict, base: str) -> str:
     """Why the files of the leaf do not fit in the answer limit (whole files come back), or ""."""
-    return limits.room_error(files_tokens(leaf, base),
+    return limits.room_error(files_tokens(leaf, base)[0],
                              int(leaf.get("max_answer_tokens", DEFAULTS["max_answer_tokens"])))
 
 
@@ -251,10 +251,12 @@ def process(run: Run, lid: str) -> str:
 
 
 def author_limit(run: Run, lid: str, leaf: dict, base: str) -> int:
-    """`num_predict` of the author (OPS-114 improvement 4): `limits.leaf_limit` over the log of the leaf."""
+    """`num_predict` of the author (OPS-114 improvement 4): `limits.leaf_limit` over the log of the leaf. A leaf file
+    that is not at base gives no size: the leaf gets the ceiling at once, as after a cut answer."""
     cut = any(e.get("leaf") == lid and e.get("done_reason") == "length" for e in run.st["log"])
+    tokens, all_at_base = files_tokens(leaf, base)
     ceiling = int(leaf.get("max_answer_tokens", DEFAULTS["max_answer_tokens"]))
-    return limits.leaf_limit(files_tokens(leaf, base), ceiling, cut)
+    return limits.leaf_limit(tokens, ceiling, cut or not all_at_base)
 
 
 def attempt(run: Run, lid: str, leaf: dict, text: str, tokens: int, base: str, d: str, n: int, entry: dict):

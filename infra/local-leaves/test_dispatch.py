@@ -389,12 +389,15 @@ class DispatchTest(unittest.TestCase):
                    {"id": "L3", "files": ["pkg/new3.py"], "max_answer_tokens": 3000}])
         svc = FakeService([ANSWER, ANSWER.replace("pkg/x.py", "pkg/new.py"), ANSWER.replace("pkg/x.py", "pkg/new3.py")])
         self.go(svc, "run", REF)
-        self.assertEqual([o["num_predict"] for o in svc.author_options], [8800, 4000, 3000])
+        self.assertEqual([o["num_predict"] for o in svc.author_options], [8800, 12000, 3000])  # new file: ceiling
 
     def test_an_answer_cut_by_the_limit_gives_the_next_attempt_the_ceiling(self):
-        self.tree([{"id": "L1", "files": ["pkg/new.py"]}])
-        cut = ("length", "=== FILE: pkg/new.py ===\nx = 1\n")
-        svc = FakeService([cut, ANSWER.replace("pkg/x.py", "pkg/new.py")])
+        self.write("pkg/x.py", "x = 1\n")                          # at base: a size, so the floor
+        self.commit("x")
+        subprocess.run(["git", "-C", self.repo, "branch", "-q", "-f", BRANCH, "main"], check=True)
+        self.tree([{"id": "L1"}])
+        cut = ("length", "=== FILE: pkg/x.py ===\nx = 1\n")
+        svc = FakeService([cut, ANSWER])
         self.go(svc, "run", REF)
         self.go(svc, "run", REF)
         self.assertEqual([o["num_predict"] for o in svc.author_options], [4000, 12000])

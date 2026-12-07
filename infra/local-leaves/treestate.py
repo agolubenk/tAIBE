@@ -67,8 +67,11 @@ def strip_leaf_marks(export: str, files: list) -> None:
         path = os.path.join(export, rel)
         if not rel.endswith(".py") or not os.path.isfile(path):
             continue
-        with open(path, encoding="utf-8", newline="") as fh:
-            text = fh.read()
+        try:
+            with open(path, encoding="utf-8", newline="") as fh:
+                text = fh.read()
+        except UnicodeDecodeError:          # a PEP 263 cookie file: the marks stay, the leaf is accepted
+            continue
         new = limits.strip_marks(text)
         if new != text:                     # a crash between the writes keeps the gated file whole
             with open(path + ".strip", "w", encoding="utf-8", newline="") as fh:

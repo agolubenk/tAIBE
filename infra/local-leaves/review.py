@@ -8,7 +8,7 @@ context files), the diff and the tail of the gate log; it does not write code.
 
 Owner decision taibe-d-leaves-lenses-0312 = a (03.12): correctness runs on gpt-oss:20b (it found 5 of 6 gate-passing
 bugs, devstral:24b found 0 of 6); simplicity is out of the leaf loop (Claude reads each leaf at acceptance; the
-500/100 line limits are a precheck). Both lenses on one model: no model reload between them.
+500-line limit is a CONSTRAINT of the tree and a warning of infra/checks/hygiene.py). Both lenses on one model: no model reload between them.
 """
 import json
 import re
