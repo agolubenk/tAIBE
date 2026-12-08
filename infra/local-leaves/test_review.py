@@ -74,6 +74,25 @@ class ReviewTest(unittest.TestCase):
         d = review.decide({"a": ok, "b": None, "c": ok})
         self.assertEqual((d["step"], d["missing"]), ("no_quorum", ["b"]))
 
+    def test_simplicity_gives_notes_only(self):
+        """Spec v0.7 (03.12): simplicity does not block and is not in the quorum; correctness and tests do and are."""
+        self.assertEqual({lens["id"]: lens.get("blocks", True) for lens in review.LENSES},
+                         {"correctness": True, "tests": True, "simplicity": False})
+        ok = review.parse(APPROVE)
+        confirmed = review.parse(MAJOR)
+        confirmed["findings"][0]["confirmed"] = True
+        d = review.decide({"correctness": ok, "tests": ok, "simplicity": None})
+        self.assertEqual((d["step"], d["notes"]), ("pass", []))
+        d = review.decide({"correctness": ok, "tests": ok, "simplicity": confirmed})
+        self.assertEqual((d["step"], d["blocking"], [f["lens"] for f in d["notes"]]),
+                         ("pass", [], ["simplicity", "simplicity"]))
+        d = review.decide({"correctness": ok, "tests": None, "simplicity": ok})
+        self.assertEqual((d["step"], d["missing"]), ("no_quorum", ["tests"]))
+        d = review.decide({"correctness": confirmed, "tests": ok, "simplicity": ok})
+        self.assertEqual((d["step"], d["blocking"][0]["lens"]), ("changes", "correctness"))
+        d = review.decide({"correctness": ok, "tests": confirmed, "simplicity": None})
+        self.assertEqual((d["step"], d["blocking"][0]["lens"]), ("changes", "tests"))
+
     def test_parse_keeps_the_probe(self):
         text = MAJOR.replace('"what": "Empty input crashes."', '"what": "Empty input crashes.", "probe": "print(1)"')
         self.assertEqual(review.parse(text)["findings"][0]["probe"], "print(1)")

@@ -7,6 +7,12 @@
 > **Статус (2026-12-02):** 🔶 пилот. Листья L1–L5 дерева [`trees/OPS-99.json`](trees/OPS-99.json) написаны группой
 > моделей и приняты Claude. Работа Claude — `owui.py`, `egress.py`, `sandbox.py`, `review.py`, `treestate.py`,
 > `dispatch.py`, `service.py`. Агент launchd — `install.sh <sha>` (ставит владелец).
+>
+> **Установка (03.12):** `install.sh` ждёт, пока launchd снимет старое задание после `bootout` (до 30 с), повторяет
+> `bootstrap` и проверяет, что задание загружено; иначе — код 1 и причина. Раньше `bootstrap` сразу после `bootout`
+> падал с 37 «Operation already in progress»: старый serve останавливался, новый не стартовал. Снимок получает файл
+> `.repo` с путём основного checkout: `dispatch.py status|add|accept` из снимка работает без `LOCAL_LEAVES_REPO`.
+> Тест — `test_install.py` (поддельный `launchctl`, временный HOME).
 
 ## Модули
 

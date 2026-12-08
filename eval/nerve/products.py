@@ -33,14 +33,16 @@ NESTED = {
     "github": ("repo", "min_lenses", "quorum_to", "path_roles", "lens_roles", "wt_sweep_minutes",  # OPS-81: 0 — выкл.
                "body_verdicts",   # false — вердикты только из комментариев PR (кворум tAIBE, #519)
                "merge"),          # режим мёржа и owner_paths (SE-60 S60-2, release_route.merge_mode)
-    "queue": ("url", "secret_cmd", "owner_items", "delta", "source_roles"),
+    "queue": ("url", "secret_cmd", "owner_items", "delta", "source_roles",
+              "relay_beat"),      # SE-115: slug продукта — метка /relay, пока свеж tap его координатора (relay_beat.py)
     "boards": ("url", "product", "workspace", "note"),
 }
 # Где живёт поле: путь или его префикс. Поля продукта, которых нет в config.json (slug, title, active, queue.match,
 # genome — его читает сборщик геномов, SE-79; council — его читает консилиум, infra/ai-council/product.py, Ф2 OPS-23),
 # render не выводит.
 PRODUCT = ("slug", "title", "active", "repo_root", "product_tree", "team.project_dir", "team.roles", "team.active_hours",
-           "github", "queue.source_roles", "queue.match", "genome.disabledMcpjsonServers", "council")
+           "github", "queue.source_roles", "queue.match", "queue.relay_beat", "genome.disabledMcpjsonServers",
+           "council")
 SHARED = ("default_product", "layer_home", "interval_seconds", "sources", "team.projects_root", "queue.url",
           "queue.secret_cmd", "queue.owner_items", "queue.delta", "system", "budget", "circadian", "tap", "boards")
 REQUIRED = ("slug", "repo_root", "product_tree", "team.project_dir", "team.roles", "team.active_hours", "github.repo",
@@ -194,6 +196,9 @@ def load(instances=INSTANCES):
             if isinstance(value, str) and not value.strip():   # SE-172: `get` отдал бы "" с кодом 0
                 raise ProductError(f"instances/{name}: пустое обязательное поле {path}")
         _check_match(name, _get(data, "queue.match"))
+        beat = _get(data, "queue.relay_beat")   # SE-115: метка по tap своего координатора — только своему продукту
+        if beat is not None and beat != slug:
+            raise ProductError(f"instances/{name}: queue.relay_beat «{beat}» — только slug этого продукта «{slug}»")
         gh = data.get("github") if isinstance(data.get("github"), dict) else {}
         if not isinstance(gh.get("body_verdicts", True), bool):   # 0, "false" и null — ошибка: null гасил голоса тела (SE-200)
             raise ProductError(f"instances/{name}: github.body_verdicts — true или false")

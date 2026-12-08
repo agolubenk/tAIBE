@@ -117,6 +117,17 @@ class SandboxTest(unittest.TestCase):
         self.assertEqual(sandbox.probe(self.dest, "import a\nprint('DEFECT' if a.B == 3 else 'OK')", "pkg", "p2")[0],
                          False)
         self.assertEqual(sandbox.probe(self.dest, "import nothing_here\nprint('DEFECT')", "pkg", "p3")[0], False)
+        # OPS-114: the repository root is on sys.path too, so the package form of the import works.
+        self.assertEqual(sandbox.probe(self.dest, "import pkg.a as a\nprint('DEFECT' if a.B == 2 else 'OK')", "pkg",
+                                       "p4")[0], True)
+
+    def test_probe_that_turns_its_crash_into_a_defect_does_not_run(self):
+        # OPS-114 (measurement 03.12): `except Exception: print("DEFECT")` confirmed a defect on correct code. The
+        # refusal comes before docker: no container, no probe file.
+        code = "try:\n    import nothing_here\nexcept Exception:\n    print('DEFECT')\n"
+        self.assertEqual(sandbox.probe(self.dest, code, "pkg", "p5"),
+                         (False, "[probe refused: a broad except prints DEFECT]"))
+        self.assertFalse(os.path.exists(os.path.join(self.dest, ".probes", "p5.py")))
 
     @unittest.skipUnless(os.environ.get("LOCAL_LEAVES_DOCKER_TEST") == "1", "docker gate test is opt-in")
     def test_gate_runs_without_network_and_read_only(self):

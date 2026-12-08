@@ -12,6 +12,8 @@ import shutil
 import subprocess
 import uuid
 
+import probe_rules
+
 DEFAULT_IMAGE = "taibe-leaf-gate:py3.12"
 IMAGE = os.environ.get("LOCAL_LEAVES_GATE_IMAGE", DEFAULT_IMAGE)
 DOCKERFILE = ("FROM python:3.12-slim\nRUN apt-get update && apt-get install -y --no-install-recommends git "
@@ -181,11 +183,16 @@ def probe(dest: str, code: str, module_dir: str, name: str, timeout_s: int = 120
     """Run a lens probe in the container over the export. Return (confirmed, output tail).
 
     The probe file goes to `<dest>/.probes/<name>.py` (host side, before the read-only mount). Confirmed means the
-    last line of stdout is exactly DEFECT; a crash of the probe itself is not a confirmation.
+    last line of stdout is exactly DEFECT; a crash of the probe itself is not a confirmation. A probe that turns its
+    own crash into DEFECT (`probe_rules.probe_refusal`, OPS-114) does not run. The module folder and the repository
+    root are on sys.path: `import a` and `import pkg.a` both work.
     """
+    why = probe_rules.probe_refusal(code)
+    if why:
+        return False, f"[probe refused: {why}]"
     pdir = os.path.join(dest, ".probes")
     os.makedirs(pdir, exist_ok=True)
-    header = f"import sys\nsys.path.insert(0, {('/w/' + module_dir).rstrip('/')!r})\n"
+    header = f"import sys\nsys.path[:0] = [{('/w/' + module_dir).rstrip('/')!r}, '/w']\n"
     with open(os.path.join(pdir, f"{name}.py"), "w", encoding="utf-8") as fh:
         fh.write(header + code + "\n")
     args = ["--network", "none", "--memory", "512m", "--cpus", "1", "--pids-limit", "64",

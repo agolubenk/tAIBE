@@ -22,7 +22,25 @@ import tree as treemod
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE_ROOT = os.path.expanduser(os.environ.get("LOCAL_LEAVES_STATE", "~/.local/state/taibe/local-leaves"))
-REPO = os.environ.get("LOCAL_LEAVES_REPO") or os.path.realpath(os.path.join(HERE, "..", ".."))
+
+
+def repo_root(env=None, here=HERE) -> str:
+    """The repository of the trees: LOCAL_LEAVES_REPO; else the path in <snapshot>/.repo that install.sh writes (the
+    snapshot of ~/.local/share is not a git checkout: without it `dispatch.py status` failed, 03.12); else the
+    checkout of this file."""
+    env = os.environ if env is None else env
+    if env.get("LOCAL_LEAVES_REPO"):
+        return env["LOCAL_LEAVES_REPO"]
+    root = os.path.realpath(os.path.join(here, "..", ".."))
+    try:
+        with open(os.path.join(root, ".repo"), encoding="utf-8") as fh:
+            path = fh.read().strip()
+    except OSError:
+        return root
+    return path or root
+
+
+REPO = repo_root()
 MAX_RESTARTS = 2             # a dispatcher that dies again on the same leaf spends the attempt
 OWNED = ("retry", "gate_ok", "inflight", "restarts")      # per leaf: only the process that works on the leaf writes
 DISPATCHER_ID = {"GIT_AUTHOR_NAME": "local-leaves", "GIT_AUTHOR_EMAIL": "dispatcher@local",
