@@ -1,7 +1,7 @@
 #!/bin/bash
 # Пакет ревью PR на GLM Coding Plan: по одному PR, вердикты линз — комментариями в PR (review_post.py).
 # usage: review_batch.sh <папка репозитория> <owner/repo> <out dir> PR...
-# Перед каждым PR — glm_helper.py can --kind pr: не хватает кредитов окна 5 ч или час пик Z.AI — пакет
+# Перед каждым PR — glm_quota.py can --kind pr: не хватает кредитов окна 5 ч или час пик Z.AI — пакет
 # останавливается до начала PR (ничего не потрачено), строка с причиной и временем сброса — в <out>/summary.txt.
 # Пересобрать хвост: тот же вызов с PR, которых нет в summary.txt со словом posted.
 set -u
@@ -13,7 +13,7 @@ out="${3:?usage}"
 shift 3
 mkdir -p "$out"
 for pr in "$@"; do
-  if ! why=$(python3 -I "$layer/.claude/scripts/glm_helper.py" can --kind pr 2>&1); then
+  if ! why=$(python3 -I "$layer/.claude/scripts/glm_quota.py" can --kind pr 2>&1); then
     echo "$(date +%H:%M) стоп перед $repo#$pr: $why" >> "$out/summary.txt"
     break
   fi

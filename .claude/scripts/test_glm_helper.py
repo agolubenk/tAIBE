@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests of glm_helper.py: quota answer, peak hours, the credit gate, the ledger, the GLM config dir, the child env.
+"""Tests of glm_quota.py and glm_helper.py: quota answer, peak hours, the credit gate, the ledger, the GLM config dir, the child env.
 No network, no key, no Keychain."""
 import datetime as dt
 import json
@@ -10,7 +10,12 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import glm_helper as g  # noqa: E402
+import glm_helper as h  # noqa: E402
+import glm_quota as q  # noqa: E402
+
+# one namespace for the tests: credits (glm_quota) and launch (glm_helper); no test patches module attributes
+g = type("G", (), {**{k: v for k, v in vars(q).items() if not k.startswith("__")},
+                     **{k: v for k, v in vars(h).items() if not k.startswith("__")}})
 
 ANSWER = {"code": 200, "success": True, "data": {"level": "lite", "limits": [
     {"type": "CREDIT_LIMIT", "unit": 3, "number": 5, "usage": 2000, "currentValue": 765, "remaining": 1234,

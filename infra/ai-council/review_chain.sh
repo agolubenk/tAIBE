@@ -71,7 +71,7 @@ if [[ -s "$out" ]]; then
 fi
 # Кредиты Coding Plan — до первого вызова: PR, оборванный квотой посередине, тратит кредиты без вердикта (08.12:
 # 7 из 19 PR пакета). Квота неизвестна (сеть) — проверка пропускает. Журнал start/end — цена PR для `can`.
-quota="$here/../../.claude/scripts/glm_helper.py"
+quota="$here/../../.claude/scripts/glm_quota.py"
 # Размер диффа — из плана вызовов (--dry-run: только gh, без GLM): цена PR = ставка кредитов на 1000 символов × размер.
 size="$(review glm "" --dry-run "$@" 2>/dev/null | sed -n 's/.*дифф \([0-9][0-9]*\) симв.*/\1/p')"
 size="${size%%$'\n'*}"

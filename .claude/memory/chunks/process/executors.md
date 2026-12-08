@@ -3,7 +3,7 @@
 | Работа | Кто | Если лимит кончился |
 |---|---|---|
 | Разработка (код, тесты, PR) | Claude — сессии ролей | — |
-| Ревью PR | GLM Coding Plan: `REVIEW_CHAIN_FORCE=glm`, пакет — `review_batch.sh` (кредиты — `glm_helper.py can`) | Claude (≤ 2 агента-линзы на PR) |
+| Ревью PR | GLM Coding Plan: `REVIEW_CHAIN_FORCE=glm`, пакет — `review_batch.sh` (кредиты — `glm_quota.py can`) | Claude (≤ 2 агента-линзы на PR) |
 | Мелкая правка по находке ревью: ≤ 20 строк кода и ≤ 2 файла кода, тесты не считаются | GLM-помощник (`docs/ai/glm-helper.md`) | Claude |
 | Ответы блокнота, проработка идей и решений, поиск, участие в спеках | GLM (модель блокнота t-boards) | Claude, с опорой на `notebook_search` |
 
