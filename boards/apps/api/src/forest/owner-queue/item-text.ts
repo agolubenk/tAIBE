@@ -125,9 +125,10 @@ export function approvalItemData({
     `Действие: ${action}${card?.current ? ` (сейчас: «${card.current}»)` : ""}`,
     `Срок ответа: до ${moscowTime(approval.expiresAt)}. Просит: ${approval.requestedByName}.`,
   ];
+  // A removal ("" category) has no params to read, whatever is stored.
   const permanence =
-    approval.action === "set_permanence"
-      ? permanenceLines(approval.params?.permanenceParams, moscowTime)
+    approval.action === "set_permanence" && approval.params?.permanence
+      ? permanenceLines(approval.params.permanenceParams, moscowTime)
       : [];
   if (permanence.length > 0) {
     paragraphs.push(

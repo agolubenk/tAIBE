@@ -75,7 +75,8 @@ export function ApprovalSummary({ action, params }: ApprovalSummaryProps) {
       );
     case "set_permanence":
       // TB-45 rule 2: the owner allows a category; "" takes it off. The
-      // params are on the card (its form), the owner queue item lists them.
+      // asked params are under the summary (ApprovalParams) and in the owner
+      // queue item.
       return (
         <>
           {params?.permanence

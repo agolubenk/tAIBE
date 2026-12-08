@@ -25,7 +25,8 @@ const REFUSAL_WORDS = {
 /** The words for a known forest refusal, or undefined for any other error. */
 export function refusalWords(error: unknown, t: TFunction): string | undefined {
   const code = forestRefusal(error)?.code;
-  return code && code in REFUSAL_WORDS
+  // Own keys only: a code "constructor" or "toString" names nothing.
+  return code && Object.hasOwn(REFUSAL_WORDS, code)
     ? t(REFUSAL_WORDS[code as keyof typeof REFUSAL_WORDS])
     : undefined;
 }

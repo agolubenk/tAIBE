@@ -37,8 +37,36 @@ const FIELDS: [string[], string][] = [
   [["returnWhen"], "Вернуться, когда"],
 ];
 
+// Own keys only: a value "toString" names nothing (GLM #601).
+const name = (names: Record<string, string> | undefined, value: string) =>
+  names && Object.hasOwn(names, value) ? names[value] : undefined;
+
 export function categoryName(permanence: string): string {
-  return CATEGORY[permanence] ?? permanence;
+  return name(CATEGORY, permanence) ?? permanence;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+const PATHS = FIELDS.map(([path]) => path);
+
+// Paths compare by segment: a key "guard.kind" is not the path guard → kind.
+const startsWith = (path: string[], head: string[]) =>
+  head.length <= path.length && head.every((key, i) => path[i] === key);
+
+// What FIELDS did not show, at any depth: a key the schema gains later
+// (guard.branch) or a known key of another shape (guard as a string). The
+// owner confirms what they read, so nothing in the params stays hidden.
+function unshown(value: unknown, path: string[]): string[] {
+  const under = PATHS.filter((field) => startsWith(field, path));
+  if (under.some((field) => field.length === path.length)) return [];
+  if (under.length > 0 && isRecord(value)) {
+    return Object.entries(value).flatMap(([key, inner]) =>
+      unshown(inner, [...path, key]),
+    );
+  }
+  return [`${path.join(".")}: ${JSON.stringify(value)}`];
 }
 
 function at(params: Record<string, unknown>, path: string[]): unknown {
@@ -56,7 +84,10 @@ function shown(path: string[], value: unknown, time: (d: Date) => string) {
     const date = new Date(value);
     return Number.isNaN(date.getTime()) ? value : time(date);
   }
-  if (typeof value === "string") return VALUE[key]?.[value] ?? value;
+  if (typeof value === "string") {
+    // key is a FIELDS path, not params data; the value is data.
+    return name(VALUE[key], value) ?? value;
+  }
   return typeof value === "object" ? JSON.stringify(value) : String(value);
 }
 
@@ -66,20 +97,17 @@ export function permanenceLines(
   time: (date: Date) => string,
 ): string[] {
   if (!stored) return [];
-  let params: Record<string, unknown>;
+  let parsed: unknown;
   try {
-    params = JSON.parse(stored) as Record<string, unknown>;
+    parsed = JSON.parse(stored);
   } catch {
     return [stored];
   }
+  if (!isRecord(parsed)) return [stored];
+  const params = parsed;
   const lines = FIELDS.flatMap(([path, label]) => {
     const value = at(params, path);
     return value === undefined ? [] : [`${label}: ${shown(path, value, time)}`];
   });
-  // A key the schema gains later is still shown, not hidden from the owner.
-  const known = new Set(FIELDS.map(([path]) => path[0]));
-  for (const [key, value] of Object.entries(params)) {
-    if (!known.has(key)) lines.push(`${key}: ${JSON.stringify(value)}`);
-  }
-  return lines;
+  return [...lines, ...unshown(params, [])];
 }

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import useDecideApproval from "@/hooks/mutations/forest/use-decide-approval";
 import { cn } from "@/lib/cn";
 import { formatDateTime, formatRelativeTime } from "@/lib/format";
+import { ApprovalParams } from "./approval-params";
 import { ApprovalSummary } from "./approval-summary";
 
 const STATUS_VARIANT: Record<string, "success" | "error" | "secondary"> = {
@@ -65,6 +66,7 @@ export function ApprovalItem({
           </Badge>
         )}
       </div>
+      <ApprovalParams action={approval.action} params={approval.params} />
       {target}
       {approval.doneRef ? (
         <a

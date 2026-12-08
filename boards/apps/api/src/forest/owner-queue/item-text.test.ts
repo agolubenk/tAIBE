@@ -168,6 +168,48 @@ describe("approvalItemData for set_permanence", () => {
     ).toContain('- extra: {"a":1}');
   });
 
+  // GLM #601 (correctness, contract): the fallback works at any depth.
+  it("shows a nested key it does not know and a known key of another shape", () => {
+    const focus = permanence("focus", {
+      state: "dormant",
+      trigger: { bugs: 3, days: 7, prs: 2 },
+    }).body as string;
+    expect(focus).toContain(
+      "- Триггер: ошибок: 3\n- Триггер: за дней: 7\n- trigger.prs: 2",
+    );
+    const check = permanence("check", {
+      guard: "ci.yml",
+      "guard.kind": "ci",
+      interval: null,
+    }).body as string;
+    expect(check).toContain('- guard: "ci.yml"');
+    expect(check).toContain('- guard.kind: "ci"');
+    expect(check).toContain("- interval: null");
+    expect(check).not.toContain("Сторож");
+  });
+
+  it("names an unknown category and value by their code", () => {
+    const data = permanence("toString", { from: "constructor" });
+    expect(data.title).toBe(
+      "t-boards: постоянный вопрос → «toString» — TB-105",
+    );
+    expect(data.body).toContain("- Отсчёт: constructor");
+  });
+
+  it("lists no params for a removal, whatever is stored", () => {
+    const data = item({
+      action: "set_permanence",
+      params: { permanence: "", permanenceParams: '{"reason":"r"}' },
+    });
+    expect(data.body).not.toContain("Параметры:");
+  });
+
+  it("shows params that are not an object as stored", () => {
+    expect(permanence("accepted", [1, 2] as never).body).toContain(
+      "Параметры:\n- [1,2]",
+    );
+  });
+
   it("says the removal of a category without params", () => {
     const data = item({
       action: "set_permanence",
