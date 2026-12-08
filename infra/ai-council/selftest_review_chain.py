@@ -234,6 +234,34 @@ def _host(check, tmp: Path) -> None:
           got == [(0, "host=/instances/host"), (0, "host=/instances/host"), (0, "host=/env/host"), (1, "")],
           str(got))
 
+    # OPS-115: кредиты GLM — до первого вызова модели; размер диффа — из плана (--dry-run), цена PR — в журнал.
+    calls, gate = tmp / "chain-calls.txt", tmp / "glm_quota_stub.py"
+    (root / "infra/ai-council/glm_pr_review.py").write_text(
+        f"import sys\nopen({str(calls)!r}, 'a').write('review ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+        "print('план: 4 линз, 12 вызовов; дифф 41084 симв., файлов 11' if '--dry-run' in sys.argv else 'ok')\n")
+
+    def gated(can_rc):
+        calls.write_text("")
+        gate.write_text(f"import sys\nopen({str(calls)!r}, 'a').write('quota ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+                        f"sys.exit({can_rc} if sys.argv[1] == 'can' else 0)\n")
+        env = {k: v for k, v in os.environ.items() if k != "TAIBE_HOST_ROOT"}
+        env.update(REVIEW_CHAIN_FORCE="glm", GLM_QUOTA_PY=str(gate), TAIBE_HOST_ROOT="/env/host")
+        p = subprocess.run(["bash", str(root / "infra/ai-council/review_chain.sh"), "1", str(tmp / "rc.json")],
+                           capture_output=True, text=True, env=env, cwd="/", timeout=30)
+        seen = calls.read_text().splitlines()
+        return p.returncode, seen, [s for s in seen if s.startswith("review ") and "--dry-run" not in s]
+
+    code, seen, real = gated(3)
+    check("review_chain: кредитов GLM не хватит (can → 3) — код 3, модель не вызвана, нужное — по размеру диффа",
+          code == 3 and not real and any(s.startswith("quota can --kind pr --peak-ok --size 41084") for s in seen),
+          f"{code} {seen}")
+    code, seen, real = gated(0)
+    logs = [s for s in seen if s.startswith("quota quota --log")]
+    check("review_chain: кредитов хватает — ревью идёт, журнал: start с размером диффа до вызова и end после",
+          code == 0 and len(real) == 1 and len(logs) == 2 and logs[0].endswith(":start --size 41084")
+          and logs[1].endswith(":end") and seen.index(logs[0]) < seen.index(real[0]) < seen.index(logs[1]),
+          f"{code} {seen}")
+
 
 def _timeouts(check, gr) -> None:
     import opencode_client as oc
