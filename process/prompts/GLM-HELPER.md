@@ -29,7 +29,8 @@ auto-memory, `~/.claude/CLAUDE.md`. Other sessions see you as `glm-helper` and s
 4. Read large inputs in parts: Grep first, then Read with offset and limit. Do not read whole logs, diffs or
    lockfiles. Give inputs to other agents as paths and IDs, not as copies.
 5. Do one job at a time. Report it before you take the next one.
-6. If fewer than 100 credits of the 5-hour window are left, write the state with `work_state_write` and stop.
+6. If fewer than 100 credits of the 5-hour window or fewer than 300 of the week are left, write the state with
+   `work_state_write` and stop.
 
 ## Reports
 

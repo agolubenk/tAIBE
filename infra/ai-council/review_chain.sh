@@ -78,6 +78,7 @@ if [[ -f "$quota" ]]; then
   # Размер диффа — из плана вызовов (--dry-run: только gh, без GLM): цена = ставка на 1000 символов × размер.
   size="$(review glm "" --dry-run "$@" 2>/dev/null | sed -n 's/.*дифф \([0-9][0-9]*\) симв.*/\1/p')"
   size="${size%%$'\n'*}"
+  [[ -n "$size" ]] || echo "review_chain: размер диффа не получен из --dry-run — цена PR по медиане журнала" >&2
   # run: одно ревью GLM на Mac за раз (замок), проверка кредитов на свежих числах уже под замком, журнал start/end.
   python3 -I "$quota" run --kind pr --peak-ok --label "$job" ${size:+--size "$size"} -- \
     python3 "$here/glm_pr_review.py" "$pr" "$out" "" ${lenses[@]+"${lenses[@]}"} --backend glm \

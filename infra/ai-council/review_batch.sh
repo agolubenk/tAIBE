@@ -25,6 +25,10 @@ for pr in "$@"; do
   (cd "$dir" && GH_REPO="$repo" REVIEW_CHAIN_FORCE=glm "$here/review_chain.sh" "$pr" "$out/$pr.json" \
     --chunk-chars 6000 > "$out/$pr.log" 2>&1)
   rc=$?
+  if [[ $rc -eq 3 && ! -s "$out/$pr.json" ]]; then
+    echo "$(date +%H:%M) $repo#$pr: не начато — $(tail -1 "$out/$pr.log")" >> "$out/summary.txt"
+    break
+  fi
   head2=$(gh pr view "$pr" -R "$repo" --json headRefOid --jq .headRefOid 2>/dev/null)
   line=$(python3 -I "$here/review_post.py" "$repo" "$pr" "$head" "$head2" "$out/$pr.json")
   echo "$(date +%H:%M) $(( ($(date +%s) - start) / 60 ))m $line" >> "$out/summary.txt"

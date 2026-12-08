@@ -255,6 +255,21 @@ def _host(check, tmp: Path) -> None:
         seen = calls.read_text().splitlines()
         return p.returncode, seen, [s for s in seen if s.startswith("review ") and "--dry-run" not in s]
 
+    # Формат строки плана настоящего glm_pr_review.py — тот, что разбирает sed цепочки (размер диффа для цены PR).
+    import re
+    diff = tmp / "plan.diff"
+    diff.write_text("diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-a\n+b\n")
+    (tmp / "plan-body.txt").write_text("b")
+    real_plan = subprocess.run([sys.executable, str(Path(__file__).with_name("glm_pr_review.py")), "1",
+                                str(tmp / "plan.json"), "--dry-run", "--diff-file", str(diff),
+                                "--body-file", str(tmp / "plan-body.txt")],
+                               capture_output=True, text=True, timeout=60, env={**os.environ, "GH_REPO": "o/r"})
+    sed = r"дифф \([0-9][0-9]*\) симв" in (root / "infra/ai-council/review_chain.sh").read_text() or None
+    sizes = re.findall(r"дифф ([0-9]+) симв", real_plan.stdout)
+    check("review_chain: размер диффа разбирается из плана настоящего glm_pr_review.py --dry-run",
+          real_plan.returncode == 0 and sed is not None and len(sizes) == 1 and int(sizes[0]) > 0,
+          f"rc={real_plan.returncode} {sizes} {real_plan.stdout[-200:]} {real_plan.stderr[-200:]}")
+
     code, seen, real = gated(3)
     check("review_chain: кредитов GLM не хватит или GLM занят (run → 3) — код 3, модель не вызвана, размер — из плана",
           code == 3 and not real and any(s.startswith("quota run --kind pr --peak-ok --label pr-") and

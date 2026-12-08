@@ -58,7 +58,7 @@ def prepare(cwd: Path, glm_dir: Path = GLM_DIR, main_dir: Path = MAIN_DIR,
     for name in SHARED:
         src, dst = main_dir / name, glm_dir / name
         if src.exists() and not dst.exists() and not dst.is_symlink():
-            dst.symlink_to(src)
+            link(dst, src)
     for name in COPIED:
         src, dst = main_dir / name, glm_dir / name
         if dst.is_symlink():
@@ -69,7 +69,7 @@ def prepare(cwd: Path, glm_dir: Path = GLM_DIR, main_dir: Path = MAIN_DIR,
     src, dst = main_dir / "projects" / slug / "memory", glm_dir / "projects" / slug / "memory"
     if src.is_dir() and not dst.exists() and not dst.is_symlink():
         dst.parent.mkdir(parents=True, exist_ok=True)
-        dst.symlink_to(src)
+        link(dst, src)
     target = glm_dir / ".claude.json"
     try:
         cur = json.loads(target.read_text(encoding="utf-8"))
@@ -80,6 +80,14 @@ def prepare(cwd: Path, glm_dir: Path = GLM_DIR, main_dir: Path = MAIN_DIR,
     except (OSError, ValueError):
         cur.setdefault("hasCompletedOnboarding", True)
     write_private(target, json.dumps(cur, ensure_ascii=False, indent=1))
+
+
+def link(dst: Path, src: Path) -> None:
+    """Symlink; a link made by a second launch at the same moment is not an error."""
+    try:
+        dst.symlink_to(src)
+    except FileExistsError:
+        pass
 
 
 def write_private(target: Path, text: str) -> None:
