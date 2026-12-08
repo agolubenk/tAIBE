@@ -4034,6 +4034,7 @@
 			"loadError": "Could not load this list. Try again in a moment.",
 			"tabs": {
 				"pulse": "Pulse",
+				"permanent": "Permanent",
 				"trees": "Trees",
 				"sectors": "Sectors",
 				"graph": "Graph",
@@ -4072,6 +4073,49 @@
 				"denied": "Refused in the last day",
 				"deniedEmpty": "Nothing was refused in the last day.",
 				"toJournal": "Open the feed"
+			},
+			"permanent": {
+				"lanes": {
+					"check": "Checks",
+					"periodic": "Periodic",
+					"focus": "Focuses",
+					"accepted": "Accepted"
+				},
+				"empty": {
+					"check": "No checks. A check card keeps a guard: a test, a script, a query or a CI workflow.",
+					"periodic": "No periodic questions. A periodic card opens an episode on a schedule.",
+					"focus": "No focuses. A focus wakes up when bugs pile up and sets a goal with a date.",
+					"accepted": "No accepted problems. An accepted card records a known issue and when to look at it again."
+				},
+				"cut": "Showing {{shown}} of {{total}}: urgent ones first.",
+				"urgency": {
+					"red": "Red run",
+					"overdue": "Overdue",
+					"review": "Review due"
+				},
+				"run": {
+					"green": "Green run {{when}}",
+					"red": "Red run {{when}}",
+					"none": "No runs yet"
+				},
+				"streak_one": "{{count}} green run in a row",
+				"streak_other": "{{count}} green runs in a row",
+				"streakMax": "{{count}}+ green runs in a row",
+				"guard": "Guard: {{ref}}",
+				"nextDue": "Next due: {{when}}",
+				"nextDueNone": "No due date yet",
+				"everyDays_one": "Every day",
+				"everyDays_other": "Every {{count}} days",
+				"cron": "Schedule: {{cron}}",
+				"focusState": {
+					"dormant": "Dormant",
+					"focus": "In focus"
+				},
+				"goal": "Goal: {{goal}}",
+				"episodeDue": "Episode due: {{when}}",
+				"reason": "Reason: {{reason}}",
+				"boundary": "Boundary: {{boundary}}",
+				"reviewAt": "Review on {{when}}"
 			},
 			"trees": {
 				"project": "Project",
