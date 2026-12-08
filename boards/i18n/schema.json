@@ -15764,9 +15764,17 @@
 										},
 										"invalid": {
 											"type": "string"
+										},
+										"permanent": {
+											"type": "string"
 										}
 									},
-									"required": ["ownerDecision", "finalStatus", "invalid"]
+									"required": [
+										"ownerDecision",
+										"finalStatus",
+										"invalid",
+										"permanent"
+									]
 								}
 							},
 							"required": [
