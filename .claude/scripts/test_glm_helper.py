@@ -1,0 +1,177 @@
+#!/usr/bin/env python3
+"""Tests of glm_helper.py: quota answer, peak hours, the credit gate, the ledger, the GLM config dir, the child env.
+No network, no key, no Keychain."""
+import datetime as dt
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import glm_helper as g  # noqa: E402
+
+ANSWER = {"code": 200, "success": True, "data": {"level": "lite", "limits": [
+    {"type": "CREDIT_LIMIT", "unit": 3, "number": 5, "usage": 2000, "currentValue": 765, "remaining": 1234,
+     "percentage": 38, "nextResetTime": 1796704464960},
+    {"type": "CREDIT_LIMIT", "unit": 6, "number": 1, "usage": 10000, "currentValue": 2825, "remaining": 7174,
+     "percentage": 28, "nextResetTime": 1797272942999}]}}
+UTC = dt.timezone.utc
+TUE_NIGHT = dt.datetime(2026, 12, 8, 1, 30, tzinfo=UTC)   # 04:30 MSK
+TUE_PEAK = dt.datetime(2026, 12, 8, 7, 0, tzinfo=UTC)     # 10:00 MSK
+
+
+def quota(h5_left=1234, week_left=7174):
+    q = g.parse_quota(json.dumps(ANSWER))
+    q["h5"]["left"], q["week"]["left"] = h5_left, week_left
+    return q
+
+
+class QuotaTest(unittest.TestCase):
+    def test_parse(self):
+        q = g.parse_quota(json.dumps(ANSWER))
+        self.assertEqual(q["level"], "lite")
+        self.assertEqual((q["h5"]["used"], q["h5"]["total"], q["h5"]["left"]), (765, 2000, 1234))
+        self.assertEqual(q["week"]["total"], 10000)
+
+    def test_parse_errors(self):
+        with self.assertRaises(ValueError):
+            g.parse_quota(json.dumps({"success": False, "msg": "token expired"}))
+        with self.assertRaises(ValueError):
+            g.parse_quota(json.dumps({"success": True, "data": {"limits": []}}))
+        with self.assertRaises(ValueError):
+            g.parse_quota("<html>")
+
+    def test_peak(self):
+        self.assertTrue(g.peak(TUE_PEAK))
+        self.assertFalse(g.peak(TUE_NIGHT))
+        self.assertFalse(g.peak(dt.datetime(2026, 12, 12, 7, 0, tzinfo=UTC)))  # Saturday
+        self.assertFalse(g.peak(dt.datetime(2026, 12, 8, 10, 0, tzinfo=UTC)))  # 13:00 MSK: the end is open
+
+    def test_summary_has_no_key_and_has_reset(self):
+        s = g.summary(quota(), TUE_NIGHT)
+        self.assertIn("765/2000", s)
+        self.assertIn("сброс", s)
+
+
+class GateTest(unittest.TestCase):
+    def test_enough(self):
+        ok, _ = g.decide(quota(), 200, "pr", TUE_NIGHT)
+        self.assertTrue(ok)
+
+    def test_five_hours_short_with_reserve(self):
+        ok, why = g.decide(quota(h5_left=350), 200, "pr", TUE_NIGHT)  # 350 - reserve 200 < 200
+        self.assertFalse(ok)
+        self.assertIn("сброс", why)
+        ok, _ = g.decide(quota(h5_left=350), 200, "job", TUE_NIGHT)  # no reserve outside batches
+        self.assertTrue(ok)
+
+    def test_week_short(self):
+        ok, why = g.decide(quota(week_left=150), 200, "pr", TUE_NIGHT)
+        self.assertFalse(ok)
+        self.assertIn("недел", why)
+
+    def test_peak_stops_batch_only(self):
+        self.assertFalse(g.decide(quota(), 200, "pr", TUE_PEAK)[0])
+        self.assertTrue(g.decide(quota(), 200, "pr", TUE_PEAK, peak_ok=True)[0])
+        self.assertTrue(g.decide(quota(), 200, "job", TUE_PEAK)[0])
+
+
+class LedgerTest(unittest.TestCase):
+    def rows(self, pairs):
+        out, week = [], 1000
+        for n, cost in enumerate(pairs):
+            out.append({"label": f"pr-o/r#{n}:start", "week": week})
+            week += cost
+            out.append({"label": f"pr-o/r#{n}:end", "week": week})
+        return out
+
+    def test_costs_and_need(self):
+        rows = self.rows([100, 140, 120])
+        self.assertEqual(g.costs("pr", rows), [100, 140, 120])
+        self.assertEqual(g.need_of("pr", rows), 151)  # median 120 x 1.25 + 1
+        self.assertEqual(g.need_of("pr", rows[:4]), g.DEFAULT_NEED["pr"])  # fewer than 3 jobs
+        self.assertEqual(g.need_of("pr", rows, explicit=50), 50)
+
+    def test_weekly_reset_and_open_jobs_dropped(self):
+        rows = [{"label": "pr-a#1:start", "week": 9000}, {"label": "pr-a#1:end", "week": 30},
+                {"label": "pr-a#2:start", "week": 40}, {"label": "job-x:end", "week": 99}]
+        self.assertEqual(g.costs("pr", rows), [])
+
+    def test_log_appends(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "s" / "quota.jsonl"
+            g.log("pr-x#1:start", quota(), path)
+            g.log("pr-x#1:end", quota(), path)
+            self.assertEqual([r["label"] for r in g.ledger_rows(path)], ["pr-x#1:start", "pr-x#1:end"])
+
+
+class ConfigDirTest(unittest.TestCase):
+    def test_merge_drops_login(self):
+        main = {"oauthAccount": {"emailAddress": "x"}, "userID": "u", "hasCompletedOnboarding": True,
+                "mcpServers": {"owner-queue": {}}, "projects": {"/r": {"hasTrustDialogAccepted": True,
+                                                                     "lastCost": 3, "mcpServers": {"hub": {}}}}}
+        out = g.merge_config(main)
+        self.assertNotIn("oauthAccount", out)
+        self.assertNotIn("userID", out)
+        self.assertEqual(out["mcpServers"], {"owner-queue": {}})
+        self.assertEqual(out["projects"]["/r"], {"hasTrustDialogAccepted": True, "mcpServers": {"hub": {}}})
+
+    def test_prepare_links_and_private_config(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            main, glm, cwd = d / "main", d / "glm", Path("/x/repo")
+            (main / "rules").mkdir(parents=True)
+            (main / "settings.json").write_text("{}")
+            mem = main / "projects" / "-x-repo" / "memory"
+            mem.mkdir(parents=True)
+            main_json = d / "main.json"
+            main_json.write_text(json.dumps({"oauthAccount": {"a": 1}, "hasCompletedOnboarding": True}))
+            g.prepare(cwd, glm, main, main_json)
+            g.prepare(cwd, glm, main, main_json)  # second launch: no error, links stay
+            self.assertTrue((glm / "rules").is_symlink())
+            self.assertEqual((glm / "settings.json").resolve(), (main / "settings.json").resolve())
+            self.assertEqual((glm / "projects" / "-x-repo" / "memory").resolve(), mem.resolve())
+            cfg = glm / ".claude.json"
+            self.assertEqual(oct(cfg.stat().st_mode & 0o777), "0o600")
+            self.assertNotIn("oauthAccount", json.loads(cfg.read_text()))
+
+    def test_child_env(self):
+        base = {"PATH": "/bin", "ZAI_API_KEY": "k1", "ANTHROPIC_API_KEY": "a", "CLAUDE_CODE_OAUTH_TOKEN": "o"}
+        env = g.child_env("secret", base, Path("/g"))
+        self.assertEqual(env["ANTHROPIC_AUTH_TOKEN"], "secret")
+        self.assertEqual(env["CLAUDE_CONFIG_DIR"], "/g")
+        self.assertEqual(env["ANTHROPIC_DEFAULT_HAIKU_MODEL"], g.FAST_MODEL)
+        self.assertEqual(env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "128000")
+        for k in ("ZAI_API_KEY", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"):
+            self.assertNotIn(k, env)
+
+
+class KeepBytesTest(unittest.TestCase):
+    def test_reorder_put_back_real_edit_kept(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = Path(d) / "settings.json"
+            before = b'{"a": 1, "b": [2]}'
+            p.write_bytes(b'{"b": [2], "a": 1}')
+            self.assertTrue(g.keep_bytes(p, before))
+            self.assertEqual(p.read_bytes(), before)
+            p.write_bytes(b'{"a": 1, "b": [3]}')
+            self.assertFalse(g.keep_bytes(p, before))
+            self.assertEqual(p.read_bytes(), b'{"a": 1, "b": [3]}')
+            self.assertFalse(g.keep_bytes(p, None))
+
+
+class KeyTest(unittest.TestCase):
+    def test_env_then_dotenv(self):
+        self.assertEqual(g.read_key({"ZAI_API_KEY": " k "}, helper=None, host=Path("/nope")), "k")
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / ".continue").mkdir()
+            (Path(d) / ".continue" / ".env").write_text('ZAI_API_KEY="b"\nZAI_CODING_API_KEY=a\n')
+            self.assertEqual(g.read_key({}, helper=None, host=Path(d)), "a")
+            self.assertEqual(g.read_key({}, helper=None, host=Path(d) / "none"), "")
+
+
+if __name__ == "__main__":
+    os.environ.pop("ZAI_API_KEY", None)
+    unittest.main(verbosity=1)

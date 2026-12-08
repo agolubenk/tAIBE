@@ -69,8 +69,18 @@ resume=()
 if [[ -s "$out" ]]; then
   resume=(--resume "$out")
 fi
+# Кредиты Coding Plan — до первого вызова: PR, оборванный квотой посередине, тратит кредиты без вердикта (08.12:
+# 7 из 19 PR пакета). Квота неизвестна (сеть) — проверка пропускает. Журнал start/end — цена PR для `can`.
+quota="$here/../../.claude/scripts/glm_helper.py"
+if ! python3 -I "$quota" can --kind pr --peak-ok; then
+  echo "review_chain: кредитов GLM не хватит на PR — ревью не начато, кредиты не потрачены" >&2
+  exit 3
+fi
+job="pr-${GH_REPO:-$(basename "$PWD")}#$pr"
+python3 -I "$quota" quota --log "$job:start" >/dev/null 2>&1 || true
 review glm "" ${resume[@]+"${resume[@]}"} "$@"
 rc=$?
+python3 -I "$quota" quota --log "$job:end" >/dev/null 2>&1 || true
 if [[ $rc -ne 0 ]]; then
   echo "review_chain: GLM код $rc — непройденные части (_meta.not_passed в $out) берёт Claude: не больше 2 агентов-линз на PR" >&2
 fi
