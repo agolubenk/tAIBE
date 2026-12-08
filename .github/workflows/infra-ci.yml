@@ -43,6 +43,7 @@ jobs:
           python3 selftest.py
           python3 selftest_host_root.py
           python3 selftest_product.py
+          python3 -I test_review_post.py
       - name: local-leaves dispatcher
         env:
           LOCAL_LEAVES_DOCKER_TEST: "1"

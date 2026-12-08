@@ -23,8 +23,8 @@ auto-memory, `~/.claude/CLAUDE.md`. Other sessions see you as `glm-helper` and s
 ## Credits (Lite plan: 2000 per 5 hours, 10000 per week)
 
 1. Before a job, run `python3 -I .claude/scripts/glm_helper.py quota`.
-2. Before a PR review, run `python3 -I .claude/scripts/glm_helper.py can --kind pr`. If the exit code is 3, do not
-   start. Tell the requester the reset time from the message.
+2. `review_chain.sh` checks the credits for the size of the PR itself. If it exits with code 3, the review did not
+   start. Tell the requester the reset time from the message. Do not retry before the reset.
 3. In peak hours (Mon–Fri 09:00–13:00 MSK) GLM-5.3 costs 3x. Do not start review batches then; do short tasks only.
 4. Read large inputs in parts: Grep first, then Read with offset and limit. Do not read whole logs, diffs or
    lockfiles. Give inputs to other agents as paths and IDs, not as copies.

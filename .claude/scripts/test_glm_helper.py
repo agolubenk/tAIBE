@@ -42,6 +42,10 @@ class QuotaTest(unittest.TestCase):
             g.parse_quota(json.dumps({"success": True, "data": {"limits": []}}))
         with self.assertRaises(ValueError):
             g.parse_quota("<html>")
+        with self.assertRaises(ValueError):  # success without data: KeyError inside -> ValueError
+            g.parse_quota(json.dumps({"success": True}))
+        with self.assertRaises(ValueError):
+            g.parse_quota(json.dumps({"success": True, "data": {"limits": [{"unit": 3, "usage": None}]}}))
 
     def test_peak(self):
         self.assertTrue(g.peak(TUE_PEAK))
@@ -77,34 +81,50 @@ class GateTest(unittest.TestCase):
         self.assertTrue(g.decide(quota(), 200, "pr", TUE_PEAK, peak_ok=True)[0])
         self.assertTrue(g.decide(quota(), 200, "job", TUE_PEAK)[0])
 
+    def test_peak_triples_need(self):
+        ok, why = g.decide(quota(h5_left=700), 300, "pr", TUE_PEAK, peak_ok=True)  # 900 + reserve 200 > 700
+        self.assertFalse(ok)
+        self.assertIn("900", why)
+        self.assertTrue(g.decide(quota(h5_left=700), 300, "pr", TUE_NIGHT)[0])
+
 
 class LedgerTest(unittest.TestCase):
     def rows(self, pairs):
         out, week = [], 1000
-        for n, cost in enumerate(pairs):
-            out.append({"label": f"pr-o/r#{n}:start", "week": week})
+        for n, (cost, size) in enumerate(pairs):
+            out.append({"label": f"pr-o/r#{n}:start", "week": week, **({"size": size} if size else {})})
             week += cost
             out.append({"label": f"pr-o/r#{n}:end", "week": week})
         return out
 
     def test_costs_and_need(self):
-        rows = self.rows([100, 140, 120])
-        self.assertEqual(g.costs("pr", rows), [100, 140, 120])
-        self.assertEqual(g.need_of("pr", rows), 151)  # median 120 x 1.25 + 1
-        self.assertEqual(g.need_of("pr", rows[:4]), g.DEFAULT_NEED["pr"])  # fewer than 3 jobs
-        self.assertEqual(g.need_of("pr", rows, explicit=50), 50)
+        rows = self.rows([(100, 0), (140, 0), (120, 0)])
+        self.assertEqual(g.costs("pr", rows), [(100, 0), (140, 0), (120, 0)])
+        self.assertEqual(g.need_of("pr", rows)[0], 151)  # median 120 x 1.25 + 1
+        self.assertEqual(g.need_of("pr", rows[:4])[0], g.DEFAULT_NEED["pr"])  # fewer than 3 jobs
+        self.assertEqual(g.need_of("pr", rows, explicit=50)[0], 50)
+
+    def test_need_by_size(self):
+        rows = self.rows([(200, 20000), (450, 40000), (90, 10000)])  # 10, 11.25, 9 per 1000 chars
+        self.assertEqual(g.need_of("pr", rows, size=30000)[0], int(10 * 30 * 1.25) + 1)
+        self.assertEqual(g.need_of("pr", rows[:2], size=30000)[0], int(g.DEFAULT_RATE * 30 * 1.25) + 1)
 
     def test_weekly_reset_and_open_jobs_dropped(self):
         rows = [{"label": "pr-a#1:start", "week": 9000}, {"label": "pr-a#1:end", "week": 30},
                 {"label": "pr-a#2:start", "week": 40}, {"label": "job-x:end", "week": 99}]
         self.assertEqual(g.costs("pr", rows), [])
 
-    def test_log_appends(self):
+    def test_log_appends_and_broken_line_skipped(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "s" / "quota.jsonl"
-            g.log("pr-x#1:start", quota(), path)
+            g.log("pr-x#1:start", quota(), path, size=5000)
+            with open(path, "a", encoding="utf-8") as fh:
+                fh.write('{"at": 1, "label": "pr-x#9:sta')  # a cut write
+                fh.write("\n")
             g.log("pr-x#1:end", quota(), path)
-            self.assertEqual([r["label"] for r in g.ledger_rows(path)], ["pr-x#1:start", "pr-x#1:end"])
+            rows = g.ledger_rows(path)
+            self.assertEqual([r["label"] for r in rows], ["pr-x#1:start", "pr-x#1:end"])
+            self.assertEqual(rows[0]["size"], 5000)
 
 
 class ConfigDirTest(unittest.TestCase):
@@ -117,6 +137,12 @@ class ConfigDirTest(unittest.TestCase):
         self.assertNotIn("userID", out)
         self.assertEqual(out["mcpServers"], {"owner-queue": {}})
         self.assertEqual(out["projects"]["/r"], {"hasTrustDialogAccepted": True, "mcpServers": {"hub": {}}})
+        cur = {"projects": {"/glm-only": {"hasTrustDialogAccepted": True}, "/r": {"lastCost": 1}}, "x": 1}
+        out = g.merge_config(main, cur)
+        self.assertEqual(out["projects"]["/glm-only"], {"hasTrustDialogAccepted": True})  # kept
+        self.assertEqual(out["projects"]["/r"]["lastCost"], 1)
+        self.assertTrue(out["projects"]["/r"]["hasTrustDialogAccepted"])
+        self.assertEqual(out["x"], 1)
 
     def test_prepare_links_and_private_config(self):
         with tempfile.TemporaryDirectory() as d:
@@ -131,7 +157,12 @@ class ConfigDirTest(unittest.TestCase):
             g.prepare(cwd, glm, main, main_json)
             g.prepare(cwd, glm, main, main_json)  # second launch: no error, links stay
             self.assertTrue((glm / "rules").is_symlink())
-            self.assertEqual((glm / "settings.json").resolve(), (main / "settings.json").resolve())
+            self.assertFalse((glm / "settings.json").is_symlink())  # a copy: GLM writes stay in its dir
+            self.assertEqual((glm / "settings.json").read_text(), "{}")
+            (main / "settings.json").write_text('{"a": 1}')
+            g.prepare(cwd, glm, main, main_json)  # next launch takes the new main settings
+            self.assertEqual((glm / "settings.json").read_text(), '{"a": 1}')
+            self.assertEqual(list(glm.glob("*.tmp")), [])
             self.assertEqual((glm / "projects" / "-x-repo" / "memory").resolve(), mem.resolve())
             cfg = glm / ".claude.json"
             self.assertEqual(oct(cfg.stat().st_mode & 0o777), "0o600")

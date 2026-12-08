@@ -2,14 +2,16 @@
 """GLM helper: Claude Code on the GLM Coding Plan of the owner, and the credits of that plan (owner 08.12).
 
 Commands:
-  quota [--log LABEL]          5-hour and weekly credits, reset times (MSK), peak flag. --log also writes the
-                               snapshot to the ledger ~/.local/state/taibe/glm/quota.jsonl.
-  can [--kind pr] [--need N] [--peak-ok]
+  quota [--log LABEL [--size N]]
+                               5-hour and weekly credits, reset times (MSK), peak flag. --log also writes the
+                               snapshot (and the job size, e.g. diff chars) to ~/.local/state/taibe/glm/quota.jsonl.
+  can [--kind pr] [--need N | --size CHARS] [--peak-ok]
                                exit 0 if the plan has the credits for one job, 3 if not (the reason and the reset time
-                               go to stderr). Need: N; else 1.25 x the median cost of the last 10 jobs of the kind in
-                               the ledger (3 jobs or more); else DEFAULT_NEED. A batch kind (pr) does not start in peak
-                               hours without --peak-ok. Quota unknown (network, no key): exit 0 and a note.
-  cost [--kind pr]             credits per finished job of the kind: pairs "<kind>-<id>:start" / ":end" of the ledger.
+                               go to stderr). Need: N; with --size: credits per 1000 chars learned from the ledger
+                               (need_of); else the median job; x3 in peak hours. A batch kind (pr) does not start in
+                               peak hours without --peak-ok. Quota unknown (network, no key, new answer shape): exit 0
+                               and a note — the gate is advisory; the review still stops on the quota error 1308.
+  cost [--kind pr]             credits per finished job: count, median, max, credits per 1000 chars.
   launch [claude args]         check the credits, prepare ~/.claude-glm, run `claude` on GLM in the current folder;
                                after it, put back .claude/settings.json if the run only re-serialized it.
 
@@ -45,9 +47,13 @@ CARD = LAYER / "process/prompts/GLM-HELPER.md"
 MSK = dt.timezone(dt.timedelta(hours=3))
 PEAK_UTC = (6, 10)  # 14:00-18:00 UTC+8 = 06:00-10:00 UTC = 09:00-13:00 MSK, Mon-Fri
 BATCH_KINDS = ("pr",)
-DEFAULT_NEED = {"pr": 200}  # 08.12: one Lite window (2000) gave 12 full PR reviews + 7 cut ones
+DEFAULT_NEED = {"pr": 300}  # no size known
+DEFAULT_RATE = 11.0  # credits per 1000 diff chars of a PR review, 4 lenses; 08.12 #617: 451 for 41 084 chars
+PEAK_FACTOR = 3  # GLM-5.3 in peak hours
 RESERVE = 0.10  # share of the 5-hour credits that a batch leaves to the interactive helper
-SHARED = ("CLAUDE.md", "settings.json", "rules", "skills", "hooks", "plugins", "agents", "commands", "keybindings.json")
+SHARED = ("CLAUDE.md", "rules", "skills", "hooks", "plugins", "agents", "commands", "keybindings.json")
+COPIED = ("settings.json",)  # a copy on each launch: a write of the GLM session (permissions, hooks) stays in its dir
+TIMEOUT_S = 20
 KEEP_TOP = ("hasCompletedOnboarding", "lastOnboardingVersion", "mcpServers", "installMethod", "theme",
             "shiftEnterKeyBindingInstalled", "optionAsMetaKeyInstalled", "migrationVersion")
 KEEP_PROJECT = ("allowedTools", "mcpServers", "enabledMcpjsonServers", "disabledMcpjsonServers",
@@ -72,8 +78,11 @@ def dotenv(path: Path) -> dict:
 def host_root(env=os.environ) -> Path:
     if env.get("TAIBE_HOST_ROOT"):
         return Path(env["TAIBE_HOST_ROOT"])
-    r = subprocess.run([sys.executable, "-I", str(LAYER / "eval/nerve/products.py"), "get", "default", "repo_root"],
-                       capture_output=True, text=True)
+    try:
+        r = subprocess.run([sys.executable, "-I", str(LAYER / "eval/nerve/products.py"), "get", "default",
+                            "repo_root"], capture_output=True, text=True, timeout=TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return LAYER
     return Path(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip() else LAYER
 
 
@@ -82,34 +91,50 @@ def read_key(env=os.environ, helper: "Path | None" = LAYER / "infra/scripts/dev-
         if env.get(name, "").strip():
             return env[name].strip()
     if helper and Path(helper).exists():
-        r = subprocess.run(["bash", str(helper), KEY_NAMES[0]], capture_output=True, text=True,
-                           env={"PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": env.get("HOME", "")})
-        if r.returncode == 0 and r.stdout.strip():
-            return r.stdout.strip()
+        try:  # a locked Keychain can wait for a dialog: no answer in TIMEOUT_S -> the next source
+            r = subprocess.run(["bash", str(helper), KEY_NAMES[0]], capture_output=True, text=True,
+                               timeout=TIMEOUT_S, env={"PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+                                                       "HOME": env.get("HOME", "")})
+            if r.returncode == 0 and r.stdout.strip():
+                return r.stdout.strip()
+        except subprocess.TimeoutExpired:
+            pass
     values = dotenv((host or host_root(env)) / ".continue/.env")
     return next((values[n] for n in KEY_NAMES if values.get(n)), "")
 
 
 def parse_quota(raw: str) -> dict:
-    d = json.loads(raw)
-    if not d.get("success"):
-        raise ValueError(str(d.get("msg") or "no success")[:120])
-    out = {"level": d["data"].get("level") or "?"}
-    for lim in d["data"].get("limits") or []:
-        name = {3: "h5", 6: "week"}.get(lim.get("unit"))
-        if name:
-            out[name] = {"used": int(lim["currentValue"]), "total": int(lim["usage"]),
-                         "left": int(lim["remaining"]), "pct": int(lim["percentage"]),
-                         "reset": float(lim["nextResetTime"]) / 1000}
+    """The answer of QUOTA_URL -> {"level", "h5", "week"}. Any other shape -> ValueError (the endpoint is not
+    documented: a change of it must not crash the callers)."""
+    try:
+        d = json.loads(raw)
+        if not d.get("success"):
+            raise ValueError(str(d.get("msg") or "no success")[:120])
+        out = {"level": d["data"].get("level") or "?"}
+        for lim in d["data"].get("limits") or []:
+            name = {3: "h5", 6: "week"}.get(lim.get("unit"))
+            if name:
+                out[name] = {"used": int(lim["currentValue"]), "total": int(lim["usage"]),
+                             "left": int(lim["remaining"]), "pct": int(lim["percentage"]),
+                             "reset": float(lim["nextResetTime"]) / 1000}
+    except (KeyError, TypeError, AttributeError) as e:
+        raise ValueError(f"unknown answer shape ({type(e).__name__}: {e})") from e
     if "h5" not in out or "week" not in out:
         raise ValueError("no 5-hour or weekly limit in the answer")
     return out
 
 
-def fetch_quota(key: str, timeout: int = 20) -> dict:
-    r = subprocess.run(["curl", "-s", "-m", str(timeout), "-K", "-", QUOTA_URL],
-                       input=f'header = "Authorization: Bearer {key}"\n', capture_output=True, text=True)
-    return parse_quota(r.stdout)
+def fetch_quota(key: str, timeout: int = TIMEOUT_S) -> dict:
+    try:
+        r = subprocess.run(["curl", "-s", "-S", "-m", str(timeout), "-w", "\n%{http_code}", "-K", "-", QUOTA_URL],
+                           input=f'header = "Authorization: Bearer {key}"\n', capture_output=True, text=True,
+                           timeout=timeout + 5)
+    except subprocess.TimeoutExpired as e:
+        raise ValueError("curl timeout") from e
+    body, _, code = r.stdout.rpartition("\n")
+    if r.returncode != 0 or code != "200":
+        raise ValueError(f"curl rc {r.returncode}, HTTP {code or '-'}: {(r.stderr or body).strip()[:120]}")
+    return parse_quota(body)
 
 
 def peak(now: dt.datetime) -> bool:
@@ -130,21 +155,34 @@ def summary(q: dict, now: dt.datetime) -> str:
 
 
 def ledger_rows(path: Path = LEDGER) -> list:
+    """Rows of the ledger; a broken line (a cut write) is skipped, not the whole file."""
     try:
-        return [json.loads(ln) for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
-    except (OSError, ValueError):
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
         return []
+    rows = []
+    for ln in lines:
+        try:
+            row = json.loads(ln)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and isinstance(row.get("week"), int):
+            rows.append(row)
+    return rows
 
 
-def log(label: str, q: dict, path: Path = LEDGER) -> None:
+def log(label: str, q: dict, path: Path = LEDGER, size: int = 0) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    row = {"at": round(time.time()), "label": label, "h5": q["h5"]["used"], "week": q["week"]["used"]}
+    if size:
+        row["size"] = size
     with open(path, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps({"at": round(time.time()), "label": label, "h5": q["h5"]["used"],
-                             "week": q["week"]["used"]}) + "\n")
+        fh.write(json.dumps(row) + "\n")
 
 
 def costs(kind: str, rows: list) -> list:
-    """Credits of finished jobs of `kind`: weekly counter at "<kind>-<id>:end" minus that at ":start".
+    """(credits, size) of finished jobs of `kind`: weekly counter at "<kind>-<id>:end" minus that at ":start";
+    size = the "size" of the start row (diff chars of a PR) or 0.
 
     The weekly counter does not reset inside a job (the 5-hour one can); a negative delta (weekly reset) is dropped.
     Other GLM users at the same time (the helper, the hook) add to the delta: the number is an upper bound.
@@ -155,23 +193,35 @@ def costs(kind: str, rows: list) -> list:
         if not m:
             continue
         if m.group(2) == "start":
-            starts[m.group(1)] = row["week"]
+            starts[m.group(1)] = row
         elif m.group(1) in starts:
-            d = row["week"] - starts.pop(m.group(1))
+            st = starts.pop(m.group(1))
+            d = row["week"] - st["week"]
             if d >= 0:
-                out.append(d)
+                out.append((d, int(st.get("size") or 0)))
     return out
 
 
-def need_of(kind: str, rows: list, explicit: int = 0) -> int:
+def need_of(kind: str, rows: list, explicit: int = 0, size: int = 0) -> tuple:
+    """(credits, source). With `size`: 1.25 x the median credits per 1000 chars of the last 10 sized jobs (3 or
+    more) x size, else DEFAULT_RATE x size. Without: 1.25 x the median of the last 10 jobs, else DEFAULT_NEED."""
     if explicit:
-        return explicit
-    c = costs(kind, rows)[-10:]
-    return int(statistics.median(c) * 1.25) + 1 if len(c) >= 3 else DEFAULT_NEED.get(kind, 100)
+        return explicit, "задано"
+    done = costs(kind, rows)
+    if size:
+        rates = [c * 1000 / s for c, s in done if s][-10:]
+        rate, src = (statistics.median(rates), f"ставка {len(rates)} работ") if len(rates) >= 3 else \
+            (DEFAULT_RATE, "ставка по умолчанию")
+        return int(rate * size / 1000 * 1.25) + 1, f"{src}, {size} симв."
+    c = [c for c, _ in done][-10:]
+    return (int(statistics.median(c) * 1.25) + 1, f"медиана {len(c)} работ") if len(c) >= 3 else \
+        (DEFAULT_NEED.get(kind, 100), "по умолчанию")
 
 
 def decide(q: dict, need: int, kind: str, now: dt.datetime, peak_ok: bool = False) -> tuple:
     h, w, n = q["h5"], q["week"], now.timestamp()
+    if peak(now):
+        need *= PEAK_FACTOR
     reserve = int(h["total"] * RESERVE) if kind in BATCH_KINDS else 0
     if h["left"] - reserve < need:
         return False, (f"мало кредитов окна 5 ч: осталось {h['left']}, нужно {need} + запас {reserve}; "
@@ -183,11 +233,16 @@ def decide(q: dict, need: int, kind: str, now: dt.datetime, peak_ok: bool = Fals
     return True, f"можно: нужно ~{need}, осталось {h['left']} (5 ч) и {w['left']} (неделя)"
 
 
-def merge_config(main: dict) -> dict:
-    """The global config for the GLM dir: only KEEP_TOP keys and KEEP_PROJECT keys of each project (no login)."""
-    out = {k: main[k] for k in KEEP_TOP if k in main}
-    out["projects"] = {p: {k: v[k] for k in KEEP_PROJECT if k in v}
-                       for p, v in (main.get("projects") or {}).items() if isinstance(v, dict)}
+def merge_config(main: dict, cur: "dict | None" = None) -> dict:
+    """The global config of the GLM dir: `cur` plus KEEP_TOP keys of `main` and KEEP_PROJECT keys of each project of
+    `main` (no login). Projects and keys that only the GLM dir has stay."""
+    out = dict(cur or {})
+    out.update({k: main[k] for k in KEEP_TOP if k in main})
+    projects = {p: dict(v) for p, v in (out.get("projects") or {}).items() if isinstance(v, dict)}
+    for p, v in (main.get("projects") or {}).items():
+        if isinstance(v, dict):
+            projects.setdefault(p, {}).update({k: v[k] for k in KEEP_PROJECT if k in v})
+    out["projects"] = projects
     return out
 
 
@@ -198,6 +253,12 @@ def prepare(cwd: Path, glm_dir: Path = GLM_DIR, main_dir: Path = MAIN_DIR,
         src, dst = main_dir / name, glm_dir / name
         if src.exists() and not dst.exists() and not dst.is_symlink():
             dst.symlink_to(src)
+    for name in COPIED:
+        src, dst = main_dir / name, glm_dir / name
+        if dst.is_symlink():
+            dst.unlink()
+        if src.is_file():
+            write_private(dst, src.read_text(encoding="utf-8"))
     slug = re.sub(r"[^A-Za-z0-9]", "-", str(cwd))
     src, dst = main_dir / "projects" / slug / "memory", glm_dir / "projects" / slug / "memory"
     if src.is_dir() and not dst.exists() and not dst.is_symlink():
@@ -209,13 +270,18 @@ def prepare(cwd: Path, glm_dir: Path = GLM_DIR, main_dir: Path = MAIN_DIR,
     except (OSError, ValueError):
         cur = {}
     try:
-        cur.update(merge_config(json.loads(main_json.read_text(encoding="utf-8"))))
+        cur = merge_config(json.loads(main_json.read_text(encoding="utf-8")), cur)
     except (OSError, ValueError):
         cur.setdefault("hasCompletedOnboarding", True)
-    tmp = target.with_suffix(".tmp")
+    write_private(target, json.dumps(cur, ensure_ascii=False, indent=1))
+
+
+def write_private(target: Path, text: str) -> None:
+    """Atomic write, mode 0600; the tmp name has the pid: two launches at once do not share a tmp file."""
+    tmp = target.with_name(f"{target.name}.{os.getpid()}.tmp")
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        json.dump(cur, fh, ensure_ascii=False, indent=1)
+        fh.write(text)
     os.replace(tmp, target)
 
 
@@ -260,14 +326,22 @@ def _quota_or_none(key: str):
         return None
 
 
+def to_int(text: str) -> int:
+    return int(text) if str(text).isdigit() else 0
+
+
 def main(argv: list) -> int:
     cmd, args = (argv[0] if argv else "quota"), argv[1:]
     opt = lambda name, default="": args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) \
         else default  # noqa: E731
     now = dt.datetime.now(dt.timezone.utc)
     if cmd == "cost":
-        c = costs(opt("--kind", "pr"), ledger_rows())
-        print(f"{len(c)} работ; медиана {statistics.median(c) if c else '-'}, максимум {max(c) if c else '-'} кредитов")
+        done = costs(opt("--kind", "pr"), ledger_rows())
+        c = [x for x, _ in done]
+        rates = [x * 1000 / s for x, s in done if s]
+        print(f"{len(c)} работ; медиана {statistics.median(c) if c else '-'}, максимум {max(c) if c else '-'} кредитов; "
+              f"на 1000 симв. — {round(statistics.median(rates), 1) if rates else DEFAULT_RATE} "
+              f"({'по ' + str(len(rates)) + ' работам' if rates else 'по умолчанию'})")
         return 0
     key = read_key()
     if cmd == "launch":
@@ -300,16 +374,18 @@ def main(argv: list) -> int:
         if q is None:
             return 1
         if opt("--log"):
-            log(opt("--log"), q)
+            log(opt("--log"), q, size=to_int(opt("--size")))
         print(summary(q, now))
         return 0
     if cmd == "can":
         if q is None:
+            print("glm_helper: квота неизвестна — работа идёт без проверки (остановка по квоте — ошибкой 1308)",
+                  file=sys.stderr)
             return 0
         kind = opt("--kind", "pr")
-        ok, why = decide(q, need_of(kind, ledger_rows(), int(opt("--need", "0") or 0)), kind, now,
-                         "--peak-ok" in args)
-        print(f"glm_helper: {why}", file=sys.stderr)
+        need, src = need_of(kind, ledger_rows(), to_int(opt("--need")), to_int(opt("--size")))
+        ok, why = decide(q, need, kind, now, "--peak-ok" in args)
+        print(f"glm_helper: {why} ({src})", file=sys.stderr)
         return 0 if ok else 3
     print(__doc__)
     return 2
