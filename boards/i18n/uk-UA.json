@@ -4468,10 +4468,10 @@
 					"periodic": "No periodic questions. A periodic card opens an episode on a schedule."
 				},
 				"episodeDue": "Episode due: {{when}}",
-				"everyDays_few": "Every {{count}} days",
-				"everyDays_many": "Every {{count}} days",
-				"everyDays_one": "Every day",
-				"everyDays_other": "Every {{count}} days",
+				"everyDays_few": "Interval, days: {{count}}",
+				"everyDays_many": "Interval, days: {{count}}",
+				"everyDays_one": "Interval, days: {{count}}",
+				"everyDays_other": "Interval, days: {{count}}",
 				"focusState": {
 					"dormant": "Dormant",
 					"focus": "In focus"
@@ -4493,10 +4493,10 @@
 					"none": "No runs yet",
 					"red": "Red run {{when}}"
 				},
-				"streak_few": "{{count}} green runs in a row",
-				"streak_many": "{{count}} green runs in a row",
-				"streak_one": "{{count}} green run in a row",
-				"streak_other": "{{count}} green runs in a row",
+				"streak_few": "Green runs in a row: {{count}}",
+				"streak_many": "Green runs in a row: {{count}}",
+				"streak_one": "Green runs in a row: {{count}}",
+				"streak_other": "Green runs in a row: {{count}}",
 				"streakMax": "{{count}}+ green runs in a row",
 				"urgency": {
 					"overdue": "Overdue",

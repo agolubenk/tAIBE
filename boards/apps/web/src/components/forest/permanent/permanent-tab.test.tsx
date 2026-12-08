@@ -185,10 +185,77 @@ describe("PermanentTab", () => {
     );
   });
 
-  it("says the list is cut at 200 of more cards", () => {
-    loaded({ check: [card({})] }, 250);
+  // The API sends at most 200 cards; the tab counts what came in all lanes.
+  it("says the list is cut when the API counts more cards than it sent", () => {
+    loaded(
+      {
+        check: [card({ taskId: "c1" }), card({ taskId: "c2" })],
+        accepted: [card({ taskId: "a1", permanence: "accepted" })],
+      },
+      250,
+    );
     render(<PermanentTab workspaceId="w" />);
-    text("workspace:forest.permanent.cut 1 250");
+    text("workspace:forest.permanent.cut 3 250");
+  });
+
+  it("says nothing of a cut when every card came", () => {
+    loaded({ check: [card({ taskId: "c1" }), card({ taskId: "c2" })] });
+    render(<PermanentTab workspaceId="w" />);
+    expect(screen.queryByText(/workspace:forest.permanent.cut/)).toBeNull();
+  });
+
+  // GLM #603: data of a run and of the params is not trusted to be well formed.
+  it("keeps a run link that is not http(s) as text", () => {
+    loaded({
+      check: [
+        card({
+          lastRun: {
+            status: "green",
+            ranAt: "2026-12-03T10:00:00Z",
+            runUrl: "javascript:alert(1)",
+            bugTaskId: null,
+          },
+        }),
+      ],
+    });
+    render(<PermanentTab workspaceId="w" />);
+    text("workspace:forest.permanent.run.green 5 min ago");
+    expect(screen.queryByRole("link", { name: /run\.green/ })).toBeNull();
+  });
+
+  it("shows a stored date that is no date as it is", () => {
+    loaded({
+      focus: [
+        card({
+          taskId: "f",
+          permanence: "focus",
+          permanenceParams: { state: "focus", dueAt: "soon" },
+        }),
+      ],
+      accepted: [
+        card({
+          taskId: "a",
+          permanence: "accepted",
+          permanenceParams: { reason: "r", reviewAt: "после релиза" },
+        }),
+      ],
+    });
+    render(<PermanentTab workspaceId="w" />);
+    text("workspace:forest.permanent.episodeDue soon");
+    text("workspace:forest.permanent.reviewAt после релиза");
+  });
+
+  it("shows a lane the answer lacks as empty", () => {
+    query.current = {
+      data: { total: 1, lanes: { check: [card({})] } },
+      isLoading: false,
+      isError: false,
+      refetch: vi.fn(),
+    };
+    render(<PermanentTab workspaceId="w" />);
+    text("workspace:forest.permanent.empty.periodic");
+    text("workspace:forest.permanent.empty.focus");
+    text("workspace:forest.permanent.empty.accepted");
   });
 
   it("caps the green streak and survives params of a wrong shape", () => {

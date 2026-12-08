@@ -4,7 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { formatDate, formatDateTime, formatRelativeTime } from "@/lib/format";
 import { ForestTaskLink } from "../forest-task-link";
 import type { ForestPermanentCard } from "../forest-types";
-import { paramNumber, paramText } from "./permanent-params";
+import { paramDate, paramNumber, paramText, runLink } from "./permanent-params";
 
 // The API counts green runs up to this number and the tab shows «100+».
 const GREEN_STREAK_MAX = 100;
@@ -34,21 +34,29 @@ function LaneDetails({ card }: { card: ForestPermanentCard }) {
 
   if (card.permanence === "check") {
     const ref = paramText(params, "guard", "ref");
+    const href = card.lastRun ? runLink(card.lastRun.runUrl) : undefined;
     return (
       <>
         {card.lastRun ? (
           <Detail>
-            <a
-              href={card.lastRun.runUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="underline-offset-2 hover:underline"
-              title={formatDateTime(card.lastRun.ranAt)}
-            >
-              {t(`${key}.run.${card.lastRun.status}`, {
+            {/* Only an http(s) run is a link: a "javascript:" one stays text. */}
+            {href ? (
+              <a
+                href={href}
+                target="_blank"
+                rel="noreferrer"
+                className="underline-offset-2 hover:underline"
+                title={formatDateTime(card.lastRun.ranAt)}
+              >
+                {t(`${key}.run.${card.lastRun.status}`, {
+                  when: formatRelativeTime(card.lastRun.ranAt),
+                })}
+              </a>
+            ) : (
+              t(`${key}.run.${card.lastRun.status}`, {
                 when: formatRelativeTime(card.lastRun.ranAt),
-              })}
-            </a>
+              })
+            )}
           </Detail>
         ) : (
           <Detail>{t(`${key}.run.none`)}</Detail>
@@ -92,7 +100,9 @@ function LaneDetails({ card }: { card: ForestPermanentCard }) {
         {goal ? <Detail>{t(`${key}.goal`, { goal })}</Detail> : null}
         {dueAt ? (
           <Detail>
-            {t(`${key}.episodeDue`, { when: formatDateTime(dueAt) })}
+            {t(`${key}.episodeDue`, {
+              when: paramDate(dueAt, formatDateTime),
+            })}
           </Detail>
         ) : null}
       </>
@@ -116,7 +126,9 @@ function LaneDetails({ card }: { card: ForestPermanentCard }) {
         </Detail>
       ) : null}
       {reviewAt ? (
-        <Detail>{t(`${key}.reviewAt`, { when: day(reviewAt) })}</Detail>
+        <Detail>
+          {t(`${key}.reviewAt`, { when: paramDate(reviewAt, day) })}
+        </Detail>
       ) : null}
     </>
   );

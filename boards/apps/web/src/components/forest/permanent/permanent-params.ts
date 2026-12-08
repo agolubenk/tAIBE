@@ -25,3 +25,17 @@ export function paramNumber(params: Params, ...path: string[]) {
     ? value
     : undefined;
 }
+
+/**
+ * A date of the params in words, or the stored text when it is no date: the
+ * API checks the format on write, but an older row or a masked value must not
+ * throw out of Intl.DateTimeFormat (RangeError) and take the tab down.
+ */
+export function paramDate(value: string, format: (date: string) => string) {
+  return Number.isNaN(Date.parse(value)) ? value : format(value);
+}
+
+/** A link to a run, or undefined for anything but http(s) (GLM #603). */
+export function runLink(url: string) {
+  return /^https?:\/\//i.test(url) ? url : undefined;
+}
