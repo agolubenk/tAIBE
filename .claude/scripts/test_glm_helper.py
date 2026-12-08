@@ -11,11 +11,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import glm_helper as h  # noqa: E402
-import glm_quota as q  # noqa: E402
-
-# one namespace for the tests: credits (glm_quota) and launch (glm_helper); no test patches module attributes
-g = type("G", (), {**{k: v for k, v in vars(q).items() if not k.startswith("__")},
-                     **{k: v for k, v in vars(h).items() if not k.startswith("__")}})
+import glm_quota as gq  # noqa: E402
 
 ANSWER = {"code": 200, "success": True, "data": {"level": "lite", "limits": [
     {"type": "CREDIT_LIMIT", "unit": 3, "number": 5, "usage": 2000, "currentValue": 765, "remaining": 1234,
@@ -28,69 +24,69 @@ TUE_PEAK = dt.datetime(2026, 12, 8, 7, 0, tzinfo=UTC)     # 10:00 MSK
 
 
 def quota(h5_left=1234, week_left=7174):
-    q = g.parse_quota(json.dumps(ANSWER))
+    q = gq.parse_quota(json.dumps(ANSWER))
     q["h5"]["left"], q["week"]["left"] = h5_left, week_left
     return q
 
 
 class QuotaTest(unittest.TestCase):
     def test_parse(self):
-        q = g.parse_quota(json.dumps(ANSWER))
+        q = gq.parse_quota(json.dumps(ANSWER))
         self.assertEqual(q["level"], "lite")
         self.assertEqual((q["h5"]["used"], q["h5"]["total"], q["h5"]["left"]), (765, 2000, 1234))
         self.assertEqual(q["week"]["total"], 10000)
 
     def test_parse_errors(self):
         with self.assertRaises(ValueError):
-            g.parse_quota(json.dumps({"success": False, "msg": "token expired"}))
+            gq.parse_quota(json.dumps({"success": False, "msg": "token expired"}))
         with self.assertRaises(ValueError):
-            g.parse_quota(json.dumps({"success": True, "data": {"limits": []}}))
+            gq.parse_quota(json.dumps({"success": True, "data": {"limits": []}}))
         with self.assertRaises(ValueError):
-            g.parse_quota("<html>")
+            gq.parse_quota("<html>")
         with self.assertRaises(ValueError):  # success without data: KeyError inside -> ValueError
-            g.parse_quota(json.dumps({"success": True}))
+            gq.parse_quota(json.dumps({"success": True}))
         with self.assertRaises(ValueError):
-            g.parse_quota(json.dumps({"success": True, "data": {"limits": [{"unit": 3, "usage": None}]}}))
+            gq.parse_quota(json.dumps({"success": True, "data": {"limits": [{"unit": 3, "usage": None}]}}))
 
     def test_peak(self):
-        self.assertTrue(g.peak(TUE_PEAK))
-        self.assertFalse(g.peak(TUE_NIGHT))
-        self.assertFalse(g.peak(dt.datetime(2026, 12, 12, 7, 0, tzinfo=UTC)))  # Saturday
-        self.assertFalse(g.peak(dt.datetime(2026, 12, 8, 10, 0, tzinfo=UTC)))  # 13:00 MSK: the end is open
+        self.assertTrue(gq.peak(TUE_PEAK))
+        self.assertFalse(gq.peak(TUE_NIGHT))
+        self.assertFalse(gq.peak(dt.datetime(2026, 12, 12, 7, 0, tzinfo=UTC)))  # Saturday
+        self.assertFalse(gq.peak(dt.datetime(2026, 12, 8, 10, 0, tzinfo=UTC)))  # 13:00 MSK: the end is open
 
     def test_summary_has_no_key_and_has_reset(self):
-        s = g.summary(quota(), TUE_NIGHT)
+        s = gq.summary(quota(), TUE_NIGHT)
         self.assertIn("765/2000", s)
         self.assertIn("сброс", s)
 
 
 class GateTest(unittest.TestCase):
     def test_enough(self):
-        ok, _ = g.decide(quota(), 200, "pr", TUE_NIGHT)
+        ok, _ = gq.decide(quota(), 200, "pr", TUE_NIGHT)
         self.assertTrue(ok)
 
     def test_five_hours_short_with_reserve(self):
-        ok, why = g.decide(quota(h5_left=350), 200, "pr", TUE_NIGHT)  # 350 - reserve 200 < 200
+        ok, why = gq.decide(quota(h5_left=350), 200, "pr", TUE_NIGHT)  # 350 - reserve 200 < 200
         self.assertFalse(ok)
         self.assertIn("сброс", why)
-        ok, _ = g.decide(quota(h5_left=350), 200, "job", TUE_NIGHT)  # no reserve outside batches
+        ok, _ = gq.decide(quota(h5_left=350), 200, "job", TUE_NIGHT)  # no reserve outside batches
         self.assertTrue(ok)
 
     def test_week_short(self):
-        ok, why = g.decide(quota(week_left=150), 200, "pr", TUE_NIGHT)
+        ok, why = gq.decide(quota(week_left=150), 200, "pr", TUE_NIGHT)
         self.assertFalse(ok)
         self.assertIn("недел", why)
 
     def test_peak_stops_batch_only(self):
-        self.assertFalse(g.decide(quota(), 200, "pr", TUE_PEAK)[0])
-        self.assertTrue(g.decide(quota(), 200, "pr", TUE_PEAK, peak_ok=True)[0])
-        self.assertTrue(g.decide(quota(), 200, "job", TUE_PEAK)[0])
+        self.assertFalse(gq.decide(quota(), 200, "pr", TUE_PEAK)[0])
+        self.assertTrue(gq.decide(quota(), 200, "pr", TUE_PEAK, peak_ok=True)[0])
+        self.assertTrue(gq.decide(quota(), 200, "job", TUE_PEAK)[0])
 
     def test_peak_triples_need(self):
-        ok, why = g.decide(quota(h5_left=700), 300, "pr", TUE_PEAK, peak_ok=True)  # 900 + reserve 200 > 700
+        ok, why = gq.decide(quota(h5_left=700), 300, "pr", TUE_PEAK, peak_ok=True)  # 900 + reserve 200 > 700
         self.assertFalse(ok)
         self.assertIn("900", why)
-        self.assertTrue(g.decide(quota(h5_left=700), 300, "pr", TUE_NIGHT)[0])
+        self.assertTrue(gq.decide(quota(h5_left=700), 300, "pr", TUE_NIGHT)[0])
 
 
 class LedgerTest(unittest.TestCase):
@@ -104,30 +100,30 @@ class LedgerTest(unittest.TestCase):
 
     def test_costs_and_need(self):
         rows = self.rows([(100, 0), (140, 0), (120, 0)])
-        self.assertEqual(g.costs("pr", rows), [(100, 0), (140, 0), (120, 0)])
-        self.assertEqual(g.need_of("pr", rows)[0], 151)  # median 120 x 1.25 + 1
-        self.assertEqual(g.need_of("pr", rows[:4])[0], g.DEFAULT_NEED["pr"])  # fewer than 3 jobs
-        self.assertEqual(g.need_of("pr", rows, explicit=50)[0], 50)
+        self.assertEqual(gq.costs("pr", rows), [(100, 0), (140, 0), (120, 0)])
+        self.assertEqual(gq.need_of("pr", rows)[0], 151)  # median 120 x 1.25 + 1
+        self.assertEqual(gq.need_of("pr", rows[:4])[0], gq.DEFAULT_NEED["pr"])  # fewer than 3 jobs
+        self.assertEqual(gq.need_of("pr", rows, explicit=50)[0], 50)
 
     def test_need_by_size(self):
         rows = self.rows([(200, 20000), (450, 40000), (90, 10000)])  # 10, 11.25, 9 per 1000 chars
-        self.assertEqual(g.need_of("pr", rows, size=30000)[0], int(10 * 30 * 1.25) + 1)
-        self.assertEqual(g.need_of("pr", rows[:2], size=30000)[0], int(g.DEFAULT_RATE * 30 * 1.25) + 1)
+        self.assertEqual(gq.need_of("pr", rows, size=30000)[0], int(10 * 30 * 1.25) + 1)
+        self.assertEqual(gq.need_of("pr", rows[:2], size=30000)[0], int(gq.DEFAULT_RATE * 30 * 1.25) + 1)
 
     def test_weekly_reset_and_open_jobs_dropped(self):
         rows = [{"label": "pr-a#1:start", "week": 9000}, {"label": "pr-a#1:end", "week": 30},
                 {"label": "pr-a#2:start", "week": 40}, {"label": "job-x:end", "week": 99}]
-        self.assertEqual(g.costs("pr", rows), [])
+        self.assertEqual(gq.costs("pr", rows), [])
 
     def test_log_appends_and_broken_line_skipped(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "s" / "quota.jsonl"
-            g.log("pr-x#1:start", quota(), path, size=5000)
+            gq.log("pr-x#1:start", quota(), path, size=5000)
             with open(path, "a", encoding="utf-8") as fh:
                 fh.write('{"at": 1, "label": "pr-x#9:sta')  # a cut write
                 fh.write("\n")
-            g.log("pr-x#1:end", quota(), path)
-            rows = g.ledger_rows(path)
+            gq.log("pr-x#1:end", quota(), path)
+            rows = gq.ledger_rows(path)
             self.assertEqual([r["label"] for r in rows], ["pr-x#1:start", "pr-x#1:end"])
             self.assertEqual(rows[0]["size"], 5000)
 
@@ -137,13 +133,13 @@ class ConfigDirTest(unittest.TestCase):
         main = {"oauthAccount": {"emailAddress": "x"}, "userID": "u", "hasCompletedOnboarding": True,
                 "mcpServers": {"owner-queue": {}}, "projects": {"/r": {"hasTrustDialogAccepted": True,
                                                                      "lastCost": 3, "mcpServers": {"hub": {}}}}}
-        out = g.merge_config(main)
+        out = h.merge_config(main)
         self.assertNotIn("oauthAccount", out)
         self.assertNotIn("userID", out)
         self.assertEqual(out["mcpServers"], {"owner-queue": {}})
         self.assertEqual(out["projects"]["/r"], {"hasTrustDialogAccepted": True, "mcpServers": {"hub": {}}})
         cur = {"projects": {"/glm-only": {"hasTrustDialogAccepted": True}, "/r": {"lastCost": 1}}, "x": 1}
-        out = g.merge_config(main, cur)
+        out = h.merge_config(main, cur)
         self.assertEqual(out["projects"]["/glm-only"], {"hasTrustDialogAccepted": True})  # kept
         self.assertEqual(out["projects"]["/r"]["lastCost"], 1)
         self.assertTrue(out["projects"]["/r"]["hasTrustDialogAccepted"])
@@ -159,13 +155,13 @@ class ConfigDirTest(unittest.TestCase):
             mem.mkdir(parents=True)
             main_json = d / "main.json"
             main_json.write_text(json.dumps({"oauthAccount": {"a": 1}, "hasCompletedOnboarding": True}))
-            g.prepare(cwd, glm, main, main_json)
-            g.prepare(cwd, glm, main, main_json)  # second launch: no error, links stay
+            h.prepare(cwd, glm, main, main_json)
+            h.prepare(cwd, glm, main, main_json)  # second launch: no error, links stay
             self.assertTrue((glm / "rules").is_symlink())
             self.assertFalse((glm / "settings.json").is_symlink())  # a copy: GLM writes stay in its dir
             self.assertEqual((glm / "settings.json").read_text(), "{}")
             (main / "settings.json").write_text('{"a": 1}')
-            g.prepare(cwd, glm, main, main_json)  # next launch takes the new main settings
+            h.prepare(cwd, glm, main, main_json)  # next launch takes the new main settings
             self.assertEqual((glm / "settings.json").read_text(), '{"a": 1}')
             self.assertEqual(list(glm.glob("*.tmp")), [])
             self.assertEqual((glm / "projects" / "-x-repo" / "memory").resolve(), mem.resolve())
@@ -175,13 +171,61 @@ class ConfigDirTest(unittest.TestCase):
 
     def test_child_env(self):
         base = {"PATH": "/bin", "ZAI_API_KEY": "k1", "ANTHROPIC_API_KEY": "a", "CLAUDE_CODE_OAUTH_TOKEN": "o"}
-        env = g.child_env("secret", base, Path("/g"))
+        env = h.child_env("secret", base, Path("/g"))
         self.assertEqual(env["ANTHROPIC_AUTH_TOKEN"], "secret")
         self.assertEqual(env["CLAUDE_CONFIG_DIR"], "/g")
-        self.assertEqual(env["ANTHROPIC_DEFAULT_HAIKU_MODEL"], g.FAST_MODEL)
+        self.assertEqual(env["ANTHROPIC_DEFAULT_HAIKU_MODEL"], h.FAST_MODEL)
         self.assertEqual(env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "128000")
         for k in ("ZAI_API_KEY", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"):
             self.assertNotIn(k, env)
+
+
+class RunLockedTest(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.lock, self.ledger = Path(self.dir.name) / "job.lock", Path(self.dir.name) / "quota.jsonl"
+        self.ran = []
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def run_job(self, q, wait_s=5.0, size=1000):
+        return gq.run_locked(["job"], "pr", "pr-o/r#1", size, 0, False, lambda: q, lambda: TUE_NIGHT,
+                                lock_path=self.lock, wait_s=wait_s, ledger=self.ledger,
+                                call=lambda cmd: self.ran.append(cmd) or 0)
+
+    def test_runs_with_ledger(self):
+        self.assertEqual(self.run_job(quota()), 0)
+        self.assertEqual(self.ran, [["job"]])
+        self.assertEqual([r["label"] for r in gq.ledger_rows(self.ledger)], ["pr-o/r#1:start", "pr-o/r#1:end"])
+        self.assertEqual(gq.ledger_rows(self.ledger)[0]["size"], 1000)
+
+    def test_no_credits_not_started(self):
+        self.assertEqual(self.run_job(quota(h5_left=100)), 3)
+        self.assertEqual(self.ran, [])
+        self.assertEqual(gq.ledger_rows(self.ledger), [])
+
+    def test_unknown_quota_runs_without_ledger(self):
+        self.assertEqual(self.run_job(None), 0)
+        self.assertEqual(self.ran, [["job"]])
+        self.assertEqual(gq.ledger_rows(self.ledger), [])
+
+    def test_busy_lock_waits_then_gives_up(self):
+        import subprocess
+        holder = subprocess.Popen([sys.executable, "-I", "-c",
+                                   "import fcntl, sys, time\nf = open(sys.argv[1], 'a+')\n"
+                                   "fcntl.flock(f, fcntl.LOCK_EX)\nf.write('pid holder\\n'); f.flush()\n"
+                                   "print('held', flush=True)\ntime.sleep(30)\n", str(self.lock)],
+                                  stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertEqual(holder.stdout.readline().strip(), "held")
+            self.assertEqual(self.run_job(quota(), wait_s=0.2), 3)
+            self.assertEqual(self.ran, [])
+        finally:
+            holder.kill()
+            holder.wait()
+        self.assertEqual(self.run_job(quota()), 0)  # the lock of a dead process is free
+        self.assertIn("pr-o/r#1", self.lock.read_text())
 
 
 class KeepBytesTest(unittest.TestCase):
@@ -190,22 +234,22 @@ class KeepBytesTest(unittest.TestCase):
             p = Path(d) / "settings.json"
             before = b'{"a": 1, "b": [2]}'
             p.write_bytes(b'{"b": [2], "a": 1}')
-            self.assertTrue(g.keep_bytes(p, before))
+            self.assertTrue(h.keep_bytes(p, before))
             self.assertEqual(p.read_bytes(), before)
             p.write_bytes(b'{"a": 1, "b": [3]}')
-            self.assertFalse(g.keep_bytes(p, before))
+            self.assertFalse(h.keep_bytes(p, before))
             self.assertEqual(p.read_bytes(), b'{"a": 1, "b": [3]}')
-            self.assertFalse(g.keep_bytes(p, None))
+            self.assertFalse(h.keep_bytes(p, None))
 
 
 class KeyTest(unittest.TestCase):
     def test_env_then_dotenv(self):
-        self.assertEqual(g.read_key({"ZAI_API_KEY": " k "}, helper=None, host=Path("/nope")), "k")
+        self.assertEqual(gq.read_key({"ZAI_API_KEY": " k "}, helper=None, host=Path("/nope")), "k")
         with tempfile.TemporaryDirectory() as d:
             (Path(d) / ".continue").mkdir()
             (Path(d) / ".continue" / ".env").write_text('ZAI_API_KEY="b"\nZAI_CODING_API_KEY=a\n')
-            self.assertEqual(g.read_key({}, helper=None, host=Path(d)), "a")
-            self.assertEqual(g.read_key({}, helper=None, host=Path(d) / "none"), "")
+            self.assertEqual(gq.read_key({}, helper=None, host=Path(d)), "a")
+            self.assertEqual(gq.read_key({}, helper=None, host=Path(d) / "none"), "")
 
 
 if __name__ == "__main__":

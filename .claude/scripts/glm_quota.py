@@ -12,6 +12,11 @@ Commands:
                                peak hours without --peak-ok. Quota unknown (network, no key, new answer shape): exit 0
                                and a note — the gate is advisory; the review still stops on the quota error 1308.
   cost [--kind pr]             credits per finished job: count, median, max, credits per 1000 chars.
+  run [--kind pr] [--size N | --need N] [--peak-ok] [--label L] -- CMD...
+                               one GLM job at a time on this Mac (lock ~/.local/state/taibe/glm/glm-job.lock; a
+                               second job waits up to GLM_LOCK_WAIT_S, 4 h), then the `can` check on fresh numbers,
+                               then CMD with the ledger rows "L:start" / "L:end". Exit: 3 = not started, else CMD's.
+                               08.12: three GLM jobs at once slowed calls to 105-335 s; #617 hit the 45 min ceiling.
 
 Key: env ZAI_CODING_API_KEY, env ZAI_API_KEY, Keychain (infra/scripts/dev-ai/mcp-secret.sh), <host>/.continue/.env.
 The key goes only to curl stdin; it is never printed and never put in argv. This module writes only the ledger.
@@ -41,6 +46,8 @@ DEFAULT_RATE = 11.0  # credits per 1000 diff chars of a PR review, 4 lenses; 08.
 PEAK_FACTOR = 3  # GLM-5.3 in peak hours
 RESERVE = 0.10  # share of the 5-hour credits that a batch leaves to the interactive helper
 TIMEOUT_S = 20
+LOCK = LEDGER.parent / "glm-job.lock"
+LOCK_WAIT_S = float(os.environ.get("GLM_LOCK_WAIT_S", 4 * 3600))  # a batch waits for the job ahead, not forever
 KEY_NAMES = ("ZAI_CODING_API_KEY", "ZAI_API_KEY")
 
 
@@ -231,11 +238,79 @@ def to_int(text: str) -> int:
     return int(text) if str(text).isdigit() else 0
 
 
+def take_lock(path: Path = LOCK, wait_s: float = LOCK_WAIT_S, poll_s: float = 5.0, label: str = ""):
+    """The machine lock of GLM jobs (fcntl): one review at a time. Returns the open file (the lock lives while it is
+    open) or None after wait_s. The holder line "pid label time" is in the file; a waiter prints it once."""
+    import fcntl
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fh = open(path, "a+", encoding="utf-8")
+    start, told = time.monotonic(), False
+    while True:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except OSError:
+            if not told:
+                fh.seek(0)
+                print(f"glm_quota: GLM занят ({fh.read().strip() or '?'}) — ждём: одно ревью GLM за раз",
+                      file=sys.stderr)
+                told = True
+            if time.monotonic() - start >= wait_s:
+                fh.close()
+                return None
+            time.sleep(poll_s)
+    fh.seek(0)
+    fh.truncate()
+    fh.write(f"pid {os.getpid()} {label} {dt.datetime.now(MSK):%H:%M} МСК\n")
+    fh.flush()
+    return fh
+
+
+def run_locked(cmd: list, kind: str, label: str, size: int, need: int, peak_ok: bool, quota_of, now_of,
+               lock_path: Path = LOCK, wait_s: float = LOCK_WAIT_S, ledger: Path = LEDGER, call=subprocess.call) -> int:
+    """Lock -> fresh credit check -> ledger start -> cmd -> ledger end. 3 = not started (no credits or the lock
+    did not free in wait_s). Quota unknown -> the job runs without the check and without the ledger."""
+    fh = take_lock(lock_path, wait_s, label=label)
+    if fh is None:
+        print(f"glm_quota: GLM занят дольше {round(wait_s / 60)} мин — работа не начата", file=sys.stderr)
+        return 3
+    try:
+        q = quota_of()
+        if q is not None:
+            n, src = need_of(kind, ledger_rows(ledger), need, size)
+            ok, why = decide(q, n, kind, now_of(), peak_ok)
+            print(f"glm_quota: {why} ({src})", file=sys.stderr)
+            if not ok:
+                return 3
+            log(f"{label}:start", q, ledger, size=size)
+        else:
+            print("glm_quota: квота неизвестна — работа идёт без проверки", file=sys.stderr)
+        rc = call(cmd)
+        if q is not None:
+            q2 = quota_of()
+            if q2 is not None:
+                log(f"{label}:end", q2, ledger)
+        return rc
+    finally:
+        fh.close()
+
+
 def main(argv: list) -> int:
     cmd, args = (argv[0] if argv else "quota"), argv[1:]
     opt = lambda name, default="": args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) \
         else default  # noqa: E731
     now = dt.datetime.now(dt.timezone.utc)
+    if cmd == "run":
+        if "--" not in args or args.index("--") == len(args) - 1:
+            print("glm_quota: run … -- <команда>", file=sys.stderr)
+            return 2
+        sep = args.index("--")
+        args, job = args[:sep], args[sep + 1:]
+        kind = opt("--kind", "pr")
+        label = opt("--label") or f"{kind}-{os.getpid()}"
+        key = read_key()
+        return run_locked(job, kind, label, to_int(opt("--size")), to_int(opt("--need")), "--peak-ok" in args,
+                          lambda: _quota_or_none(key), lambda: dt.datetime.now(dt.timezone.utc))
     if cmd == "cost":
         done = costs(opt("--kind", "pr"), ledger_rows())
         c = [x for x, _ in done]

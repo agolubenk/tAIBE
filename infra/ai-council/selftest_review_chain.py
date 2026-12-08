@@ -242,8 +242,12 @@ def _host(check, tmp: Path) -> None:
 
     def gated(can_rc):
         calls.write_text("")
-        gate.write_text(f"import sys\nopen({str(calls)!r}, 'a').write('quota ' + ' '.join(sys.argv[1:]) + '\\n')\n"
-                        f"sys.exit({can_rc} if sys.argv[1] == 'can' else 0)\n")
+        gate.write_text(f"import subprocess, sys\nopen({str(calls)!r}, 'a').write('quota ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+                        f"if {can_rc}:\n    sys.exit({can_rc})\n"
+                        "a = sys.argv[1:]\n"
+                        "rc = subprocess.call(a[a.index('--') + 1:]) if a[0] == 'run' else 0\n"
+                        f"open({str(calls)!r}, 'a').write('quota end\\n')\n"
+                        "sys.exit(rc)\n")
         env = {k: v for k, v in os.environ.items() if k != "TAIBE_HOST_ROOT"}
         env.update(REVIEW_CHAIN_FORCE="glm", GLM_QUOTA_PY=str(gate), TAIBE_HOST_ROOT="/env/host")
         p = subprocess.run(["bash", str(root / "infra/ai-council/review_chain.sh"), "1", str(tmp / "rc.json")],
@@ -252,15 +256,14 @@ def _host(check, tmp: Path) -> None:
         return p.returncode, seen, [s for s in seen if s.startswith("review ") and "--dry-run" not in s]
 
     code, seen, real = gated(3)
-    check("review_chain: кредитов GLM не хватит (can → 3) — код 3, модель не вызвана, нужное — по размеру диффа",
-          code == 3 and not real and any(s.startswith("quota can --kind pr --peak-ok --size 41084") for s in seen),
-          f"{code} {seen}")
+    check("review_chain: кредитов GLM не хватит или GLM занят (run → 3) — код 3, модель не вызвана, размер — из плана",
+          code == 3 and not real and any(s.startswith("quota run --kind pr --peak-ok --label pr-") and
+                                         "--size 41084 -- python3" in s for s in seen), f"{code} {seen}")
     code, seen, real = gated(0)
-    logs = [s for s in seen if s.startswith("quota quota --log")]
-    check("review_chain: кредитов хватает — ревью идёт, журнал: start с размером диффа до вызова и end после",
-          code == 0 and len(real) == 1 and len(logs) == 2 and logs[0].endswith(":start --size 41084")
-          and logs[1].endswith(":end") and seen.index(logs[0]) < seen.index(real[0]) < seen.index(logs[1]),
-          f"{code} {seen}")
+    runs = [s for s in seen if s.startswith("quota run")]
+    check("review_chain: кредиты есть — ревью GLM идёт внутри run (под замком и журналом), один вызов",
+          code == 0 and len(real) == 1 and "--backend glm" in real[0] and len(runs) == 1
+          and seen.index(runs[0]) < seen.index(real[0]) < seen.index("quota end"), f"{code} {seen}")
 
 
 def _timeouts(check, gr) -> None:

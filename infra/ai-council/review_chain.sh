@@ -78,18 +78,19 @@ if [[ -f "$quota" ]]; then
   # Размер диффа — из плана вызовов (--dry-run: только gh, без GLM): цена = ставка на 1000 символов × размер.
   size="$(review glm "" --dry-run "$@" 2>/dev/null | sed -n 's/.*дифф \([0-9][0-9]*\) симв.*/\1/p')"
   size="${size%%$'\n'*}"
-  if ! python3 -I "$quota" can --kind pr --peak-ok ${size:+--size "$size"}; then
-    echo "review_chain: кредитов GLM не хватит на PR — ревью не начато, кредиты не потрачены" >&2
+  # run: одно ревью GLM на Mac за раз (замок), проверка кредитов на свежих числах уже под замком, журнал start/end.
+  python3 -I "$quota" run --kind pr --peak-ok --label "$job" ${size:+--size "$size"} -- \
+    python3 "$here/glm_pr_review.py" "$pr" "$out" "" ${lenses[@]+"${lenses[@]}"} --backend glm \
+    ${resume[@]+"${resume[@]}"} "$@"
+  rc=$?
+  if [[ $rc -eq 3 && ! -s "$out" ]]; then
+    echo "review_chain: ревью GLM не начато (кредиты или занятый GLM) — кредиты не потрачены" >&2
     exit 3
   fi
-  python3 -I "$quota" quota --log "$job:start" ${size:+--size "$size"} >/dev/null 2>&1 || true
 else
   echo "review_chain: нет $quota — ревью без проверки кредитов GLM" >&2
-fi
-review glm "" ${resume[@]+"${resume[@]}"} "$@"
-rc=$?
-if [[ -f "$quota" ]]; then
-  python3 -I "$quota" quota --log "$job:end" >/dev/null 2>&1 || true
+  review glm "" ${resume[@]+"${resume[@]}"} "$@"
+  rc=$?
 fi
 if [[ $rc -ne 0 ]]; then
   echo "review_chain: GLM код $rc — непройденные части (_meta.not_passed в $out) берёт Claude: не больше 2 агентов-линз на PR" >&2
