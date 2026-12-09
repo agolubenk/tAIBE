@@ -27,7 +27,7 @@ async function keyId(forest: Forest) {
   const [key] = await db
     .select({ id: schema.apikeyTable.id })
     .from(schema.apikeyTable)
-    .where(eq(schema.apikeyTable.userId, forest.ownerId));
+    .where(eq(schema.apikeyTable.referenceId, forest.ownerId));
   if (!key) throw new Error("the forest has no key");
   return key.id;
 }

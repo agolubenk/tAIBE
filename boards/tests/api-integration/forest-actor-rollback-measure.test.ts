@@ -91,7 +91,7 @@ describe("API integration: rollback of one actor, measure (R-023 acceptance 11)"
     const [key] = await db
       .select({ id: schema.apikeyTable.id })
       .from(schema.apikeyTable)
-      .where(eq(schema.apikeyTable.userId, forest.ownerId));
+      .where(eq(schema.apikeyTable.referenceId, forest.ownerId));
     if (!key) throw new Error("no key");
     await seed(forest, (card) => `key:${key.id}:s${card % 3}`);
     await db
