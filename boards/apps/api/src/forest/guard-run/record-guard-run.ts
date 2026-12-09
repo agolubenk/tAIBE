@@ -244,8 +244,10 @@ async function writeRun(
 }
 
 // One run of one check card (TB-45 rule 7), shared by the card route and the
-// workspace route (S45-4b). The summary is stored redacted; the events go out
-// after the commit, and a failed publish does not undo the run.
+// workspace route (S45-4b). The link and the summary are redacted once, here:
+// the run row, the bug card, its comment and the events get the same text. A
+// repeat of a run gives the same redacted link, so it still finds its row.
+// The events go out after the commit; a failed publish does not undo the run.
 export async function recordGuardRun(input: {
   workspaceId: string;
   taskId: string;
@@ -255,7 +257,8 @@ export async function recordGuardRun(input: {
 }): Promise<GuardRunResult> {
   const summary =
     input.run.summary === null ? null : redact(input.run.summary).text;
-  const run = { ...input.run, summary };
+  const runUrl = redact(input.run.runUrl).text;
+  const run = { ...input.run, runUrl, summary };
   const events: Event[] = [];
   const result = await db.transaction((tx) =>
     writeRun(tx, { ...input, run }, events),

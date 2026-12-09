@@ -4776,7 +4776,8 @@
           "runUrl": {
             "type": "string",
             "maxLength": 2000,
-            "pattern": "^https?:\\/\\/\\S+$"
+            "pattern": "^https?:\\/\\/[^\\s/?#@]+(?:[/?#]\\S*)?$",
+            "description": "An http(s) link to the run, without user:password@ before the host; secrets in it are stored as [REDACTED:<kind>]."
           },
           "summary": {
             "type": "string",
