@@ -15764,9 +15764,17 @@
 										},
 										"invalid": {
 											"type": "string"
+										},
+										"permanent": {
+											"type": "string"
 										}
 									},
-									"required": ["ownerDecision", "finalStatus", "invalid"]
+									"required": [
+										"ownerDecision",
+										"finalStatus",
+										"invalid",
+										"permanent"
+									]
 								}
 							},
 							"required": [
@@ -16678,6 +16686,9 @@
 								"pulse": {
 									"type": "string"
 								},
+								"permanent": {
+									"type": "string"
+								},
 								"trees": {
 									"type": "string"
 								},
@@ -16711,6 +16722,7 @@
 							},
 							"required": [
 								"pulse",
+								"permanent",
 								"trees",
 								"sectors",
 								"graph",
@@ -16833,6 +16845,199 @@
 								"denied",
 								"deniedEmpty",
 								"toJournal"
+							]
+						},
+						"permanent": {
+							"type": "object",
+							"additionalProperties": false,
+							"properties": {
+								"lanes": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"check": {
+											"type": "string"
+										},
+										"periodic": {
+											"type": "string"
+										},
+										"focus": {
+											"type": "string"
+										},
+										"accepted": {
+											"type": "string"
+										}
+									},
+									"required": ["check", "periodic", "focus", "accepted"]
+								},
+								"empty": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"check": {
+											"type": "string"
+										},
+										"periodic": {
+											"type": "string"
+										},
+										"focus": {
+											"type": "string"
+										},
+										"accepted": {
+											"type": "string"
+										}
+									},
+									"required": ["check", "periodic", "focus", "accepted"]
+								},
+								"cut": {
+									"type": "string"
+								},
+								"urgency": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"red": {
+											"type": "string"
+										},
+										"overdue": {
+											"type": "string"
+										},
+										"review": {
+											"type": "string"
+										}
+									},
+									"required": ["red", "overdue", "review"]
+								},
+								"run": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"green": {
+											"type": "string"
+										},
+										"red": {
+											"type": "string"
+										},
+										"none": {
+											"type": "string"
+										}
+									},
+									"required": ["green", "red", "none"]
+								},
+								"streak_one": {
+									"type": "string"
+								},
+								"streak_zero": {
+									"type": "string"
+								},
+								"streak_two": {
+									"type": "string"
+								},
+								"streak_few": {
+									"type": "string"
+								},
+								"streak_many": {
+									"type": "string"
+								},
+								"streak_other": {
+									"type": "string"
+								},
+								"streakMax": {
+									"type": "string"
+								},
+								"streakMax_zero": {
+									"type": "string"
+								},
+								"streakMax_one": {
+									"type": "string"
+								},
+								"streakMax_two": {
+									"type": "string"
+								},
+								"streakMax_few": {
+									"type": "string"
+								},
+								"streakMax_many": {
+									"type": "string"
+								},
+								"streakMax_other": {
+									"type": "string"
+								},
+								"guard": {
+									"type": "string"
+								},
+								"nextDue": {
+									"type": "string"
+								},
+								"nextDueNone": {
+									"type": "string"
+								},
+								"everyDays_one": {
+									"type": "string"
+								},
+								"everyDays_zero": {
+									"type": "string"
+								},
+								"everyDays_two": {
+									"type": "string"
+								},
+								"everyDays_few": {
+									"type": "string"
+								},
+								"everyDays_many": {
+									"type": "string"
+								},
+								"everyDays_other": {
+									"type": "string"
+								},
+								"cron": {
+									"type": "string"
+								},
+								"focusState": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"dormant": {
+											"type": "string"
+										},
+										"focus": {
+											"type": "string"
+										}
+									},
+									"required": ["dormant", "focus"]
+								},
+								"goal": {
+									"type": "string"
+								},
+								"episodeDue": {
+									"type": "string"
+								},
+								"reason": {
+									"type": "string"
+								},
+								"boundary": {
+									"type": "string"
+								},
+								"reviewAt": {
+									"type": "string"
+								}
+							},
+							"required": [
+								"lanes",
+								"empty",
+								"cut",
+								"urgency",
+								"run",
+								"guard",
+								"nextDue",
+								"nextDueNone",
+								"cron",
+								"focusState",
+								"goal",
+								"episodeDue",
+								"reason",
+								"boundary",
+								"reviewAt"
 							]
 						},
 						"trees": {
@@ -17863,6 +18068,7 @@
 						"tabs",
 						"hints",
 						"pulse",
+						"permanent",
 						"trees",
 						"sectors",
 						"graph",

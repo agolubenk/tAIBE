@@ -9,6 +9,7 @@ import {
 import { useUpdateTaskStatus } from "@/hooks/mutations/task/use-update-task-status";
 import { useGetColumns } from "@/hooks/queries/column/use-get-columns";
 import { useWorkspacePermission } from "@/hooks/use-workspace-permission";
+import { refusalWords } from "@/lib/forest-refusal";
 import { toast } from "@/lib/toast";
 import type Task from "@/types/task";
 import { statusMenuOptions } from "./menus/status-menu-options";
@@ -39,10 +40,12 @@ export default function TaskStatusPopover({
     try {
       await updateTaskStatus({ ...task, status });
     } catch (error) {
+      // A permanent question refuses a status change (TB-45 rule 1).
       toast.error(
-        error instanceof Error
-          ? error.message
-          : t("tasks:popover.status.updateError"),
+        refusalWords(error, t) ??
+          (error instanceof Error
+            ? error.message
+            : t("tasks:popover.status.updateError")),
       );
     }
   };

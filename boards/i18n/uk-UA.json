@@ -3896,7 +3896,8 @@
 				"errors": {
 					"finalStatus": "A card in a final status cannot get a category: move it out of the final column first.",
 					"invalid": "The params do not fit the category: {{reason}}",
-					"ownerDecision": "This change is the owner's decision: removing the category, «accepted» and the schedule of a periodic card."
+					"ownerDecision": "This change is the owner's decision: removing the category, «accepted» and the schedule of a periodic card.",
+					"permanent": "A permanent question does not change status. Remove its category first; that is the owner's decision."
 				},
 				"fields": {
 					"boundary": "Boundary",
@@ -4308,7 +4309,8 @@
 				"trees": "Trees",
 				"mirror": "Notion mirror",
 				"queue": "Owner queue",
-				"graph": "Graph"
+				"graph": "Graph",
+				"permanent": "Permanent"
 			},
 			"trees": {
 				"allProjects": "All projects",
@@ -4453,6 +4455,53 @@
 					"parent": "Parent",
 					"related": "Related",
 					"subtask": "Subtask"
+				}
+			},
+			"permanent": {
+				"boundary": "Boundary: {{boundary}}",
+				"cron": "Schedule: {{cron}}",
+				"cut": "Showing {{shown}} of {{total}}: urgent ones first.",
+				"empty": {
+					"accepted": "No accepted problems. An accepted card records a known issue and when to look at it again.",
+					"check": "No checks. A check card keeps a guard: a test, a script, a query or a CI workflow.",
+					"focus": "No focuses. A focus wakes up when bugs pile up and sets a goal with a date.",
+					"periodic": "No periodic questions. A periodic card opens an episode on a schedule."
+				},
+				"episodeDue": "Episode due: {{when}}",
+				"everyDays_few": "Interval, days: {{count}}",
+				"everyDays_many": "Interval, days: {{count}}",
+				"everyDays_one": "Interval, days: {{count}}",
+				"everyDays_other": "Interval, days: {{count}}",
+				"focusState": {
+					"dormant": "Dormant",
+					"focus": "In focus"
+				},
+				"goal": "Goal: {{goal}}",
+				"guard": "Guard: {{ref}}",
+				"lanes": {
+					"accepted": "Accepted",
+					"check": "Checks",
+					"focus": "Focuses",
+					"periodic": "Periodic"
+				},
+				"nextDue": "Next due: {{when}}",
+				"nextDueNone": "No due date yet",
+				"reason": "Reason: {{reason}}",
+				"reviewAt": "Review on {{when}}",
+				"run": {
+					"green": "Green run {{when}}",
+					"none": "No runs yet",
+					"red": "Red run {{when}}"
+				},
+				"streak_few": "Green runs in a row: {{count}}",
+				"streak_many": "Green runs in a row: {{count}}",
+				"streak_one": "Green runs in a row: {{count}}",
+				"streak_other": "Green runs in a row: {{count}}",
+				"streakMax": "{{count}}+ green runs in a row",
+				"urgency": {
+					"overdue": "Overdue",
+					"red": "Red run",
+					"review": "Review due"
 				}
 			}
 		},
