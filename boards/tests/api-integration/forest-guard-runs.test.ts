@@ -364,6 +364,46 @@ describe("API integration: CI runs through the workspace route (TB-45 rule 7)", 
     expect(none.body).toEqual({ matched: 0 });
   });
 
+  // The Nerve sends at least once: a repeat after a timeout must not double
+  // a run or a bug; a rerun of the run comes with its own …/attempts/N url.
+  it("answers a repeat of a run with the same matched and no new row, takes a rerun", async () => {
+    const forest = await createForest();
+    const card = await checkCard(forest, {
+      kind: "ci",
+      ref: "ci.yml",
+      repo: "acme/app",
+    });
+    const first = ciRun(1);
+
+    for (let i = 0; i < 2; i += 1) {
+      const sent = await forest.owner("/guard-runs", first);
+      expect(sent.status).toBe(200);
+      expect(sent.body).toEqual({ matched: 1 });
+    }
+    expect(await runsOf(card.id)).toHaveLength(1);
+    expect(await bugsOf(card.id)).toHaveLength(1);
+
+    const rerun = await forest.owner("/guard-runs", {
+      ...first,
+      runUrl: `${String(first.runUrl)}/attempts/2`,
+      attempt: 2,
+      status: "green",
+      ranAt: new Date().toISOString(),
+    });
+    expect(rerun.status).toBe(200);
+    expect(rerun.body).toEqual({ matched: 1 });
+    const rows = await runsOf(card.id);
+    expect(
+      rows
+        .map((row) => [row.attempt, row.status])
+        .sort((a, b) => Number(a[0]) - Number(b[0])),
+    ).toEqual([
+      [1, "red"],
+      [2, "green"],
+    ]);
+    expect(await bugsOf(card.id)).toHaveLength(1);
+  });
+
   it("takes a guard-runs key only for its repos, on this route, in its workspace", async () => {
     const forest = await createForest();
     const card = await checkCard(forest, {

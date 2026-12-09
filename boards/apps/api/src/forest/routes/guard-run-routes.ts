@@ -82,7 +82,7 @@ const recordWorkspaceGuardRunRoute = createRoute({
   tags: ["Forest"],
   summary: "Record a CI run on the ci cards it guards",
   description:
-    "TB-45 rule 7. The owner's session or a guard-runs key (A2: metadata access guard-runs, guardRepos, one workspace). The run goes to every check card of the workspace with guard.kind ci, guard.repo equal to repo (no case) and guard.ref equal to path without «@…» or to its file name, each card under its own lock in ascending task id, by the rules of the card route. No match is 200 {matched: 0}.",
+    "TB-45 rule 7. The owner's session or a guard-runs key (A2: metadata access guard-runs, guardRepos, one workspace). The run goes to the check cards of the workspace with guard.kind ci, guard.repo equal to repo (no case) and guard.ref equal to path without «@…» or to its file name: at most 50 cards, the first by ascending task id, each card under its own lock, by the rules of the card route. No match is 200 {matched: 0}. A repeat of a run (same runUrl) writes nothing new and answers the same matched; a rerun sends its own runUrl (…/attempts/N).",
   middleware: [
     guardRunBodyLimit,
     workspaceAccess.fromParam(),

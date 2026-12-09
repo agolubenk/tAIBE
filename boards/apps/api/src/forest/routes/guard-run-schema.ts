@@ -80,7 +80,7 @@ export const workspaceGuardRunResultSchema = z
   .object({
     matched: z.number().int().openapi({
       description:
-        "The ci cards of the workspace the run was recorded on; 0 when none match.",
+        "The ci cards of the workspace the run went to, at most 50 (CI_MATCH_LIMIT): 50 can mean that more cards match. 0 when none match. A card that already had this runUrl counts too.",
     }),
   })
   .openapi("ForestWorkspaceGuardRunResult");
