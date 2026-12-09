@@ -162,12 +162,10 @@ export async function listFires({
     when ${overdue} then 2
     when ${review} then 3
     else 4 end`;
-  const since = sql`case ${rank}
-    when 2 then ${taskTable.dueDate}
-    when 3 then null
-    else ${taskTable.createdAt} end`;
-  const reviewSince = sql`case ${rank} when 3 then ${reviewAtText} end`;
-  const rows = await db
+  // The fires with their rank, computed once per row. The window function
+  // keeps PostgreSQL from folding this query into the outer one, so the order
+  // below reads the rank column and does not run the EXISTS checks again.
+  const fires = db
     .select({
       taskId: taskTable.id,
       number: taskTable.number,
@@ -176,15 +174,13 @@ export async function listFires({
       priority: taskTable.priority,
       kind: cardMetaTable.kind,
       severity: cardMetaTable.severity,
-      projectId: projectTable.id,
+      projectId: sql<string>`${projectTable.id}`.as("project_id"),
       projectName: projectTable.name,
       createdAt: taskTable.createdAt,
-      rank: rank.mapWith(Number),
+      rank: rank.as("rank"),
       dueDate: taskTable.dueDate,
-      reviewAt: sql<
-        string | null
-      >`${cardMetaTable.permanenceParams} ->> 'reviewAt'`,
-      total: sql<number>`count(*) over ()`.mapWith(Number),
+      reviewAt: sql<string | null>`${reviewAtText}`.as("review_at"),
+      total: sql<number>`count(*) over ()`.as("total"),
     })
     .from(taskTable)
     .innerJoin(projectTable, eq(taskTable.projectId, projectTable.id))
@@ -211,7 +207,31 @@ export async function listFires({
         projectAccessCondition(userId, projectTable.id),
       ),
     )
-    .orderBy(asc(rank), asc(since), asc(reviewSince), desc(taskTable.id))
+    .as("fires");
+  const since = sql`case ${fires.rank}
+    when 2 then ${fires.dueDate}
+    when 3 then null
+    else ${fires.createdAt} end`;
+  const reviewSince = sql`case ${fires.rank} when 3 then ${fires.reviewAt} end`;
+  const rows = await db
+    .select({
+      taskId: fires.taskId,
+      number: fires.number,
+      title: fires.title,
+      status: fires.status,
+      priority: fires.priority,
+      kind: fires.kind,
+      severity: fires.severity,
+      projectId: fires.projectId,
+      projectName: fires.projectName,
+      createdAt: fires.createdAt,
+      rank: sql<number>`${fires.rank}`.mapWith(Number),
+      dueDate: fires.dueDate,
+      reviewAt: fires.reviewAt,
+      total: sql<number>`${fires.total}`.mapWith(Number),
+    })
+    .from(fires)
+    .orderBy(asc(fires.rank), asc(since), asc(reviewSince), desc(fires.taskId))
     .limit(pageSize(take, 10));
 
   const roots = await episodeRoots(

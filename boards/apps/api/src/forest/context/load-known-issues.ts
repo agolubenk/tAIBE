@@ -5,11 +5,17 @@ import { chainToRoot } from "../tree/card-place";
 import { CONTEXT_LIMITS } from "./context-sections";
 import type { KnownIssueRow } from "./known-issues";
 
+// The depth of the walk up from an accepted card, as in chainToRoot.
+const DEPTH_MAX = 20;
+
 // Accepted cards (R-104) in the card's tree and in the other trees of the
 // active sectors that hold it (TB-45 rule 9): own tree first, then the
 // sooner review. Cards of other trees are not added: every pack carries the
 // section, and an accepted problem of another tree does not help the agent.
 // The card itself is left out; cards the caller may not open are left out.
+// The walk starts at the accepted cards of the workspace (a few) and goes up
+// their subtask links to a root of the set, so its cost does not grow with
+// the size of the trees and sectors.
 export async function loadKnownIssues(
   taskId: string,
   workspaceId: string,
@@ -29,16 +35,23 @@ export async function loadKnownIssues(
         AND s.workspace_id = ${workspaceId}
         AND s.status = 'active'
     ),
-    down(task_id, own) AS (
-      SELECT task_id, own FROM roots
+    up(card_id, task_id, depth) AS (
+      SELECT m.task_id, m.task_id, 0
+      FROM card_meta m
+      WHERE m.workspace_id = ${workspaceId}
+        AND m.permanence = 'accepted'
+        AND m.task_id <> ${taskId}
       UNION
-      SELECT r.target_task_id, down.own
-      FROM task_relation r
-      JOIN down ON r.source_task_id = down.task_id
-      WHERE r.relation_type = 'subtask'
+      SELECT up.card_id, r.source_task_id, up.depth + 1
+      FROM up
+      JOIN task_relation r
+        ON r.target_task_id = up.task_id AND r.relation_type = 'subtask'
+      WHERE up.depth < ${DEPTH_MAX}
     ),
     near AS (
-      SELECT task_id, bool_or(own) AS own FROM down GROUP BY task_id
+      SELECT up.card_id AS task_id, bool_or(roots.own) AS own
+      FROM up JOIN roots ON roots.task_id = up.task_id
+      GROUP BY up.card_id
     )
     SELECT p.slug, t.number, t.title, m.permanence_params AS params
     FROM near
