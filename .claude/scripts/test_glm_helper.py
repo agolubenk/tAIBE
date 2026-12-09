@@ -200,6 +200,13 @@ class RunLockedTest(unittest.TestCase):
         self.assertEqual([r["label"] for r in gq.ledger_rows(self.ledger)], ["pr-o/r#1:start", "pr-o/r#1:end"])
         self.assertEqual(gq.ledger_rows(self.ledger)[0]["size"], 1000)
 
+    def test_batch_in_peak_not_started(self):
+        rc = gq.run_locked(["job"], "pr", "pr-o/r#1", 1000, 0, False, lambda: quota(), lambda: TUE_PEAK,
+                           lock_path=self.lock, wait_s=5.0, ledger=self.ledger,
+                           call=lambda cmd: self.ran.append(cmd) or 0)
+        self.assertEqual(rc, 3)  # the lock was free, but the clock is in peak hours: a batch PR waits for 13:00
+        self.assertEqual(self.ran, [])
+
     def test_no_credits_not_started(self):
         self.assertEqual(self.run_job(quota(h5_left=100)), 3)
         self.assertEqual(self.ran, [])

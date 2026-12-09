@@ -55,9 +55,10 @@ def gh(args: list, text: str = "") -> tuple:
     return r.returncode, r.stdout, r.stderr
 
 
-def posted_lines(repo: str, pr: str) -> set:
+def posted_lines(repo: str, pr: str):
+    """First lines of the PR comments; None if gh failed (then nothing is posted: a rerun must not double verdicts)."""
     rc, out, _ = gh(["api", f"repos/{repo}/issues/{pr}/comments", "--paginate", "--jq", ".[].body | split(\"\\n\")[0]"])
-    return set(out.splitlines()) if rc == 0 else set()
+    return set(out.splitlines()) if rc == 0 else None
 
 
 def main(argv: list) -> int:
@@ -75,6 +76,10 @@ def main(argv: list) -> int:
         print(f"{repo}#{pr}: голова сменилась {head[:9]} -> {head2[:9]}, ничего не выложено")
         return 0
     run, have = f"{repo.split('/')[-1]}:pr-{pr}", posted_lines(repo, pr)
+    if have is None:
+        print(f"{repo}#{pr} {head[:9]}: partial - (комментарии PR не прочитаны — gh; ничего не выложено, "
+              f"отчёт: {path})")
+        return 0
     done, skipped, failed = [], [], 0
     for lens, v in report.items():
         if lens.startswith("_"):
@@ -91,7 +96,7 @@ def main(argv: list) -> int:
             failed += 1
         done.append(f"{lens}={word}({n_major}M/{n_minor}m)" + ("" if rc == 0 else f" НЕ ВЫЛОЖЕНО: {err.strip()[:80]}"))
     stop = (report.get("_meta") or {}).get("stopped") or ""
-    status = "posted" if done and not failed else "partial"
+    status = "posted" if done and not failed and not skipped else "partial"
     print(f"{repo}#{pr} {head[:9]}: {status} {', '.join(done) or '-'}; не прошли {', '.join(skipped) or '-'}"
           + (f"; остановка: {stop}" if stop else ""))
     return 0

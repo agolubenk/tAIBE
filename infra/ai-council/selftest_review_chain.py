@@ -240,7 +240,7 @@ def _host(check, tmp: Path) -> None:
         f"import sys\nopen({str(calls)!r}, 'a').write('review ' + ' '.join(sys.argv[1:]) + '\\n')\n"
         "print('план: 4 линз, 12 вызовов; дифф 41084 симв., файлов 11' if '--dry-run' in sys.argv else 'ok')\n")
 
-    def gated(can_rc):
+    def gated(can_rc, extra=None):
         calls.write_text("")
         gate.write_text(f"import subprocess, sys\nopen({str(calls)!r}, 'a').write('quota ' + ' '.join(sys.argv[1:]) + '\\n')\n"
                         f"if {can_rc}:\n    sys.exit({can_rc})\n"
@@ -249,7 +249,7 @@ def _host(check, tmp: Path) -> None:
                         f"open({str(calls)!r}, 'a').write('quota end\\n')\n"
                         "sys.exit(rc)\n")
         env = {k: v for k, v in os.environ.items() if k != "TAIBE_HOST_ROOT"}
-        env.update(REVIEW_CHAIN_FORCE="glm", GLM_QUOTA_PY=str(gate), TAIBE_HOST_ROOT="/env/host")
+        env.update(REVIEW_CHAIN_FORCE="glm", GLM_QUOTA_PY=str(gate), TAIBE_HOST_ROOT="/env/host", **(extra or {}))
         p = subprocess.run(["bash", str(root / "infra/ai-council/review_chain.sh"), "1", str(tmp / "rc.json")],
                            capture_output=True, text=True, env=env, cwd="/", timeout=30)
         seen = calls.read_text().splitlines()
@@ -279,6 +279,10 @@ def _host(check, tmp: Path) -> None:
     check("review_chain: кредиты есть — ревью GLM идёт внутри run (под замком и журналом), один вызов",
           code == 0 and len(real) == 1 and "--backend glm" in real[0] and len(runs) == 1
           and seen.index(runs[0]) < seen.index(real[0]) < seen.index("quota end"), f"{code} {seen}")
+    _code, seen, _real = gated(0, {"GLM_PEAK_OK": "0"})
+    runs_batch = [s for s in seen if s.startswith("quota run")]
+    check("review_chain: пакет (GLM_PEAK_OK=0) — run без --peak-ok, одиночное ревью — с ним",
+          len(runs_batch) == 1 and "--peak-ok" not in runs_batch[0] and "--peak-ok" in runs[0], f"{runs_batch} {runs}")
 
 
 def _timeouts(check, gr) -> None:

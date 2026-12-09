@@ -22,7 +22,7 @@ for pr in "$@"; do
     continue
   }
   start=$(date +%s)
-  (cd "$dir" && GH_REPO="$repo" REVIEW_CHAIN_FORCE=glm "$here/review_chain.sh" "$pr" "$out/$pr.json" \
+  (cd "$dir" && GH_REPO="$repo" REVIEW_CHAIN_FORCE=glm GLM_PEAK_OK=0 "$here/review_chain.sh" "$pr" "$out/$pr.json" \
     --chunk-chars 6000 > "$out/$pr.log" 2>&1)
   rc=$?
   if [[ $rc -eq 3 && ! -s "$out/$pr.json" ]]; then

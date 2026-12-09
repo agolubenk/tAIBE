@@ -47,7 +47,8 @@ PEAK_FACTOR = 3  # GLM-5.3 in peak hours
 RESERVE = 0.10  # share of the 5-hour credits that a batch leaves to the interactive helper
 TIMEOUT_S = 20
 LOCK = LEDGER.parent / "glm-job.lock"
-LOCK_WAIT_S = float(os.environ.get("GLM_LOCK_WAIT_S", 4 * 3600))  # a batch waits for the job ahead, not forever
+_WAIT = os.environ.get("GLM_LOCK_WAIT_S", "").strip()
+LOCK_WAIT_S = float(_WAIT) if _WAIT.isdigit() else 4 * 3600.0  # a batch waits for the job ahead; not a number -> 4 h
 KEY_NAMES = ("ZAI_CODING_API_KEY", "ZAI_API_KEY")
 
 

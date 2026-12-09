@@ -80,7 +80,10 @@ if [[ -f "$quota" ]]; then
   size="${size%%$'\n'*}"
   [[ -n "$size" ]] || echo "review_chain: размер диффа не получен из --dry-run — цена PR по медиане журнала" >&2
   # run: одно ревью GLM на Mac за раз (замок), проверка кредитов на свежих числах уже под замком, журнал start/end.
-  python3 -I "$quota" run --kind pr --peak-ok --label "$job" ${size:+--size "$size"} -- \
+  # GLM_PEAK_OK=0 (пакет review_batch.sh): в час пик не начинать, даже если ревью дождалось замка.
+  peak=(--peak-ok)
+  [[ "${GLM_PEAK_OK:-1}" == 0 ]] && peak=()
+  python3 -I "$quota" run --kind pr ${peak[@]+"${peak[@]}"} --label "$job" ${size:+--size "$size"} -- \
     python3 "$here/glm_pr_review.py" "$pr" "$out" "" ${lenses[@]+"${lenses[@]}"} --backend glm \
     ${resume[@]+"${resume[@]}"} "$@"
   rc=$?

@@ -35,7 +35,7 @@ class BodyTest(unittest.TestCase):
 class MainTest(unittest.TestCase):
     def run_main(self, report, head2, have=(), rc=0):
         calls = []
-        rp.posted_lines = lambda repo, pr: set(have)
+        rp.posted_lines = lambda repo, pr: None if have is None else set(have)
         rp.gh = lambda args, text="": (calls.append(args) or (rc, "", "boom"))
         with tempfile.TemporaryDirectory() as d:
             path = os.path.join(d, "r.json")
@@ -69,6 +69,18 @@ class MainTest(unittest.TestCase):
         line, _ = self.run_main({"l": LENS}, HEAD, rc=1)
         self.assertIn("partial", line)
         self.assertIn("НЕ ВЫЛОЖЕНО: boom", line)
+
+    def test_one_lens_not_passed_is_partial(self):
+        line, calls = self.run_main({"l": LENS, "m": {"status": "partial"}}, HEAD)
+        self.assertEqual(len(calls), 1)  # the passed lens is posted
+        self.assertTrue(line.split(": ", 1)[1].startswith("partial"))  # but the PR is rebuilt by the batch
+        self.assertIn("m=partial", line)
+
+    def test_comments_not_read_posts_nothing(self):
+        line, calls = self.run_main({"l": LENS}, HEAD, have=None)
+        self.assertEqual(calls, [])
+        self.assertIn("partial", line)
+        self.assertIn("не прочитаны", line)
 
     def test_no_lens_passed_is_partial(self):
         line, calls = self.run_main({"l": {"status": "partial"}}, HEAD)
