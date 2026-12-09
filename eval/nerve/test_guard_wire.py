@@ -87,6 +87,9 @@ class SettingsTest(unittest.TestCase):
     def test_no_block_is_dormant(self):
         self.assertIsNone(guard_wire.settings(_cfg("/repo")))
         self.assertIsNone(guard_wire.settings({}))
+        null = _cfg("/repo")
+        null["github"]["guard"] = None                  # "guard": null — тоже «блока нет»
+        self.assertIsNone(guard_wire.settings(null))
 
     def test_full_block(self):
         self.assertEqual(guard_wire.settings(_cfg("/repo", _guard())),
@@ -99,7 +102,7 @@ class SettingsTest(unittest.TestCase):
 
     def test_incomplete_block_is_an_error_not_a_sleep(self):
         bad = [_guard(workspace=""), _guard(branch="a b"), _guard(key=""), _guard(key="tb_guard_value_not_a_name"),
-               _guard(workspace="../x"), "T_BOARDS_GUARD_KEY_TEST"]
+               _guard(workspace="../x"), "T_BOARDS_GUARD_KEY_TEST", {}, ["x"], False, 0, ""]
         for block in bad:
             with self.subTest(block=block), self.assertRaises(ValueError):
                 guard_wire.settings(_cfg("/repo", block))
@@ -163,6 +166,9 @@ class PostTest(Base):
         self.assertEqual(cmd[-1], f"{URL}/api/forest/{WS}/guard-runs")
         self.assertEqual(cmd[cmd.index("-X") + 1], "POST")
         self.assertIn("@-", cmd)
+        # Зависшие доски не держат проход: curl ограничен по времени, и run ждёт его не дольше.
+        self.assertEqual(cmd[cmd.index("-m") + 1], str(guard_wire.POST_TIMEOUT))
+        self.assertLessEqual(guard_wire.POST_TIMEOUT, 30)
 
     def test_body_goes_as_a_private_file_and_is_removed(self):
         fake = Fake()
@@ -219,6 +225,12 @@ class PollGuardTest(Base):
         dump = json.dumps([self.ctx.state, self.ctx.events], ensure_ascii=False)
         self.assertNotIn(KEY, dump)
         self.assertEqual(os.listdir(self.dir), [])
+        self.assertEqual(self.ctx.state["guard"]["outbox"], [])
+        # Следующий проход видит тот же прогон у gh и не шлёт его второй раз.
+        self.ctx.now = T0 + timedelta(seconds=guard_source.GUARD_EVERY)
+        self.assertEqual(guard_wire.poll_guard(self.ctx), 0)
+        self.assertEqual(len(gh.calls), 2)
+        self.assertEqual(len(fake.bodies), 1)
 
     def test_denied_key_keeps_runs_in_the_outbox(self):
         gh = FakeGh([_run(11, "2026-11-15T00:28:00Z")])
