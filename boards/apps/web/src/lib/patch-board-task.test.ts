@@ -85,6 +85,34 @@ describe("bounded board cache updates", () => {
       patchBoardTask(moved, "a", { projectId: "other" })?.columns[1].tasks,
     ).toHaveLength(0);
   });
+
+  // TB-45 rule 4, lens boards B1 on #597: a live update must not bring a
+  // permanent question back to the board.
+  it("takes out a card that became permanent and never adds one", () => {
+    const left = patchBoardTask(board(), "a", {
+      projectId: "p",
+      status: "todo",
+      permanence: "periodic",
+    })!;
+    expect(left.columns.flatMap((column) => column.tasks)).toHaveLength(0);
+    const added = patchBoardTask(board(), "z", {
+      id: "z",
+      projectId: "p",
+      status: "todo",
+      permanence: "check",
+    })!;
+    expect(
+      added.columns.flatMap((column) => column.tasks).map((task) => task.id),
+    ).toEqual(["a"]);
+    // No category: the card goes to its column as before.
+    const plain = patchBoardTask(board(), "z", {
+      id: "z",
+      projectId: "p",
+      status: "todo",
+      permanence: null,
+    })!;
+    expect(plain.columns[0].tasks.map((task) => task.id)).toEqual(["a", "z"]);
+  });
 });
 
 it("rejects a late mutation response after a newer socket patch", () => {

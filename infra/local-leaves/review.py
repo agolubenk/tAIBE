@@ -1,9 +1,14 @@
-"""Adversarial review of a leaf diff by local models: 3 lenses, a different model for each lens.
+"""Adversarial review of a leaf diff by local models: 2 lenses (correctness, tests) on gpt-oss:20b.
 
-Spec: docs/specs/local-leaves.md (§Группа моделей). Canon: .claude/memory/chunks/process/adversarial-review.md (x >= 3
-independent participants, one lens each, a verdict line, "no data" is not "no findings"). The author model does not
-review itself. A lens sees the contract of the packet (no context files), the diff and the tail of the gate log; it
-does not write code.
+Spec: docs/specs/local-leaves.md (§Группа моделей, v0.8). Canon: .claude/memory/chunks/process/adversarial-review.md
+(x >= 3 independent participants, one lens each, a verdict line, "no data" is not "no findings"). In a leaf the
+participants are the 2 lenses, the docker probe of each blocking finding and the acceptance by Claude; the PR of the
+tree gets the lenses of the roles. The author model does not review itself. A lens sees the contract of the packet (no
+context files), the diff and the tail of the gate log; it does not write code.
+
+Owner decision taibe-d-leaves-lenses-0312 = a (03.12): correctness runs on gpt-oss:20b (it found 5 of 6 gate-passing
+bugs, devstral:24b found 0 of 6); simplicity is out of the leaf loop (Claude reads each leaf at acceptance; the
+500-line limit is a CONSTRAINT of the tree and a warning of infra/checks/hygiene.py). Both lenses on one model: no model reload between them.
 """
 import json
 import re
@@ -12,24 +17,18 @@ import packet
 
 SEVERITIES = ("critical", "major", "minor")
 MAX_FINDINGS = 8
-# "think" per model (pilot 02.12): devstral has no reasoning (think -> HTTP 400), gpt-oss loops in medium
-# reasoning until the answer limit, qwen3.5 answers fine without it. None = do not send the field.
+# "think" (pilot 02.12): gpt-oss loops in medium reasoning until the answer limit, "low" answers.
+GPT_OSS = {"model": "gpt-oss:20b", "think": "low",
+           "options": {"num_ctx": 32768, "num_predict": 10000, "temperature": 0.1, "repeat_penalty": 1.1}}
 LENSES = (
-    {"id": "correctness", "model": "devstral:24b", "think": None,
-     "options": {"num_ctx": 32768, "num_predict": 4000, "temperature": 0.1},
+    {"id": "correctness", **GPT_OSS,
      "focus": "Correctness and failures. Each rule of the contract docstrings is implemented exactly: messages, order, "
               "edge cases (empty input, None, duplicates, boundaries). No crash on valid input. A function does not "
               "change its arguments when the contract says so."},
-    {"id": "tests", "model": "gpt-oss:20b", "think": "low",
-     "options": {"num_ctx": 32768, "num_predict": 10000, "temperature": 0.1, "repeat_penalty": 1.1},
+    {"id": "tests", **GPT_OSS,
      "focus": "Tests and acceptance. Each ACCEPTANCE item has a test that compares the whole value. A wrong "
               "implementation makes a test fail: no test that always passes. No test uses time, network or files "
               "outside the tempfile module."},
-    {"id": "simplicity", "model": "qwen3.5:9b-q4_K_M", "think": False,
-     "options": {"num_ctx": 32768, "num_predict": 4000, "temperature": 0.1},
-     "focus": "Simplicity and resources. Only the Python standard library. No file over 500 lines, no function over 100 "
-              "lines. No repeated work in loops, no dead code, no change outside the allowed files. Docstrings and "
-              "comments in English."},
 )
 SYSTEM = ("You are a code reviewer with one lens. You get a task packet and a diff that another model wrote. You do not "
           "write code. Find only the defects that your lens covers. Use only the packet, the diff and the gate log. "
@@ -39,9 +38,12 @@ RETURN = ('Give exactly one fenced code block with the language tag `json` and n
           'object: {"verdict": "approve" or "changes", "findings": [{"severity": "critical" or "major" or "minor", '
           '"where": "<file>:<line>", "what": "<the defect and the fix, max 2 sentences>", "probe": "<Python code>"}]}. '
           'A critical or major finding needs a "probe": short Python code that imports the changed module by its name '
-          '(its folder is on sys.path, files are read relative to the repository root) and prints exactly DEFECT as '
-          'its last line if the defect is in the code, else OK. Catch exceptions in the probe and print DEFECT or OK. '
-          'A blocking finding without a probe, or with a probe that does not print DEFECT, becomes a note. "changes" '
+          '(its folder and the repository root are on sys.path, files are read relative to the repository root) and '
+          'prints exactly DEFECT as its last line if the defect is in the code, else OK. A crash of the probe is not a '
+          'defect: do not print DEFECT in a bare `except`, in `except Exception` or in `except ImportError`; such a '
+          'probe does not run. If the defect is an exception, catch only its type (`except KeyError:`) and print '
+          'DEFECT. A blocking finding without a probe, or with a probe that does not print DEFECT, becomes a note. '
+          '"changes" '
           'needs at least one critical or major finding. Max 8 findings. An empty findings list with "approve" is '
           'correct when you find no defect.')
 PROBE_MAX = 2000
@@ -101,7 +103,7 @@ def parse(text: str) -> dict:
     return {"verdict": "changes" if blocking else "approve", "findings": findings}
 
 
-def decide(verdicts: dict, quorum: int = 3) -> dict:
+def decide(verdicts: dict, quorum: int = len(LENSES)) -> dict:
     """Join the lens results. `verdicts` maps a lens id to a parse() result or None (no data).
 
     A critical or major finding blocks only if its probe confirmed the defect (`"confirmed": True`, set by the
@@ -109,7 +111,7 @@ def decide(verdicts: dict, quorum: int = 3) -> dict:
     real, and both had a reproducible check.
 
     Return {"step": "pass" | "changes" | "no_quorum", "blocking": [...], "notes": [...]}: "changes" if any finding
-    is confirmed; "no_quorum" if fewer than `quorum` lenses gave data; else "pass".
+    is confirmed; "no_quorum" if fewer lenses than the quorum gave data; else "pass".
     """
     got = {k: v for k, v in verdicts.items() if v}
     found = [dict(f, lens=k) for k, v in got.items() for f in v["findings"]]

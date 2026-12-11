@@ -183,6 +183,7 @@
     ]
   },
   "queue": {
+    "relay_beat": "hr-helper",
     "source_roles": [
       [
         "supertick|t-boards|aiBoards|d4dev|админ-хост",
