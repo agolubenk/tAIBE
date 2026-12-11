@@ -4,7 +4,9 @@
 
 Для владельца и сессий, которые дают помощнику задачи. Вторая рабочая сессия: тот же Claude Code, те же правила репозитория (`CLAUDE.md`, `.claude/rules/`, хуки, навыки,
 память), но модели — GLM из подписки владельца, а не лимит Claude. Задачи ему дают владелец (в его окне) и сессии
-Claude (SendMessage на имя `glm-helper`, Нерв). Карточка роли — `process/prompts/GLM-HELPER.md`.
+Claude (SendMessage на имя `glm-helper`, Нерв). Карточка роли — `process/prompts/GLM-HELPER.md`; рабочий цикл исполнителя — `process/prompts/WORK-LOOP.md`
+(владелец 12.12: GLM читал правила, но только докладывал — 0 правок в 4 сессиях 08–11.12). Запуск склеивает оба
+файла в `~/.claude-glm/system-prompt.md` и передаёт его в `--append-system-prompt-file`.
 
 ## Запуск
 

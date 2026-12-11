@@ -169,6 +169,22 @@ class ConfigDirTest(unittest.TestCase):
             self.assertEqual(oct(cfg.stat().st_mode & 0o777), "0o600")
             self.assertNotIn("oauthAccount", json.loads(cfg.read_text()))
 
+    def test_system_prompt_joins_card_and_loop(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            card, loop = d / "card.md", d / "loop.md"
+            card.write_text("# Card\n\nrole\n")
+            loop.write_text("# Loop\n\nwork\n")
+            out = h.system_prompt(d, (card, loop))
+            self.assertEqual(out.read_text(), "# Card\n\nrole\n\n# Loop\n\nwork\n")
+            self.assertEqual(oct(out.stat().st_mode & 0o777), "0o600")
+            loop.write_text("# Loop\n\nnew\n")
+            self.assertIn("new", h.system_prompt(d, (card, loop)).read_text())  # each launch takes the new text
+
+    def test_real_prompt_files_exist(self):
+        for part in (h.CARD, h.LOOP):
+            self.assertTrue(part.is_file(), part)
+
     def test_child_env(self):
         base = {"PATH": "/bin", "ZAI_API_KEY": "k1", "ANTHROPIC_API_KEY": "a", "CLAUDE_CODE_OAUTH_TOKEN": "o"}
         env = h.child_env("secret", base, Path("/g"))
