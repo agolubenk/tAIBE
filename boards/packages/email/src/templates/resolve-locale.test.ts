@@ -13,8 +13,8 @@ describe("resolveEmailLocale", () => {
     ["ru-RU", "ru"],
     ["ru", "ru"],
     ["RU", "ru"],
-    ["zh-TW", "zh-tw"],
-    ["de-AT", "de"],
+    ["zh-TW", "en"],
+    ["de-AT", "en"],
     ["uk-UA", "en"],
     [null, "en"],
   ] as const)("%s → %s", (locale, expected) => {

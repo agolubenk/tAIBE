@@ -13,10 +13,8 @@ describe("OtpEmail", () => {
 
   it.each([
     ["en-US", "This code expires in 5 minutes."],
-    ["de-DE", "Dieser Code läuft in 5 Minuten ab."],
-    ["vi-VN", "Mã này sẽ hết hạn sau 5 phút."],
-    ["ja-JP", "このコードの有効期限は5分です。"],
-    ["zh-TW", "此驗證碼將在 5 分鐘後失效。"],
+    ["ru-RU", "Код действует 5 мин."],
+    ["de-DE", "This code expires in 5 minutes."], // English and Russian only (owner, 12.12)
   ])("describes the server expiry in %s", async (locale, expiry) => {
     expect(OTP_EXPIRY_SECONDS).toBe(300);
     const html = await render(
@@ -25,12 +23,12 @@ describe("OtpEmail", () => {
     expect(html).toContain(expiry);
     expect(html).not.toContain("15 minute");
   });
-  it("renders Japanese copy for a Japanese locale", async () => {
+  it("renders Russian copy for a Russian locale", async () => {
     const html = await render(
-      createElement(OtpEmail, { otp: "123456", locale: "ja-JP" }),
+      createElement(OtpEmail, { otp: "123456", locale: "ru-RU" }),
     );
-    expect(html).toContain("確認コード");
-    expect(html).toContain("Kaneo セキュリティメール");
+    expect(html).toContain("Код для входа");
+    expect(html).toContain('lang="ru"');
   });
 
   it("renders the request details in the recipient's language", async () => {
@@ -47,10 +45,11 @@ describe("OtpEmail", () => {
     expect(english).toContain("Oct 11, 2026");
     expect(english).toContain("kaneo.example");
 
-    const german = await render(
-      createElement(OtpEmail, { ...context, locale: "de-DE" }),
+    const russian = await render(
+      createElement(OtpEmail, { ...context, locale: "ru-RU" }),
     );
-    expect(german).toContain("Safari auf iPhone");
+    expect(russian).toContain("Сведения о запросе");
+    expect(russian).toContain("Safari на iPhone");
   });
 
   it("hides the request details when nothing is known", async () => {

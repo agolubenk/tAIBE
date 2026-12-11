@@ -69,8 +69,7 @@ describe("EmailChangeConfirmEmail (TB-31 R-4)", () => {
   });
 
   it.each([
-    ["new", "de-DE", "Bestätige die neue E-Mail-Adresse deines Kaneo-Kontos"],
-    ["old", "ja", "Kaneo アカウントのメールアドレス変更を確認してください"],
+    ["new", "de-DE", "Confirm the new email for your Kaneo account"],
     ["new", "xx", "Confirm the new email for your Kaneo account"],
     ["old", "ru-RU", "Подтвердите смену email аккаунта Kaneo"],
   ] as const)("subject %s in %s", (step, locale, subject) => {
@@ -118,14 +117,15 @@ describe("EmailChangeNoticeEmail (TB-31 R-4)", () => {
   });
 
   it("subjects", () => {
-    expect(emailChangeNoticeSubject("changed", "vi")).toBe(
-      "Email của tài khoản Kaneo đã được thay đổi",
+    expect(emailChangeNoticeSubject("changed", "ru-RU")).toBe(
+      "Email аккаунта Kaneo изменён",
     );
+    expect(emailChangeNoticeSubject("not-me", "ru")).toBe(
+      "Смените пароль аккаунта Kaneo",
+    );
+    // English and Russian only (owner, 12.12): another language gets English
     expect(emailChangeNoticeSubject("admin-changed", "de")).toBe(
-      "Ein Administrator hat die E-Mail-Adresse deines Kaneo-Kontos geändert",
-    );
-    expect(emailChangeNoticeSubject("not-me", "zh-TW")).toBe(
-      "請變更你 Kaneo 帳號的密碼",
+      "An administrator changed the email of your Kaneo account",
     );
     expect(emailChangeNoticeSubject("admin-changed", "ru")).toBe(
       "Администратор изменил email аккаунта Kaneo",

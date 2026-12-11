@@ -199,7 +199,7 @@ Kaneo uses [i18next](https://www.i18next.com/) with [react-i18next](https://reac
 
 - Use translation keys for all user-facing strings instead of hardcoded copy
 - In React components, call `t("namespace:key.path")` from `useTranslation()`
-- Translation files live in [`i18n/`](./i18n) and use locale-style filenames such as `en-US.json` and `de-DE.json`
+- tAI-Boards ships two languages, English and Russian (owner, 2026-12-12): [`i18n/en-US.json`](./i18n/en-US.json) and [`i18n/ru-RU.json`](./i18n/ru-RU.json). Emails follow the same pair; any other saved locale falls back to English
 - [`i18n/en-US.json`](./i18n/en-US.json) is the source of truth for translation keys
 - Locale selection comes from the signed-in user's saved preference when available, otherwise from the browser locale
 
@@ -209,7 +209,7 @@ The root `package.json` includes scripts to keep locale files in sync:
 
 | Command | Description |
 | ------- | ----------- |
-| `pnpm i18n:check [locale]` | Compares `en-US.json` with the other locale files and reports missing or extra keys. You can filter by locale, for example `pnpm i18n:check de-DE`. It also fails when `i18n/schema.json` no longer matches `en-US.json`; run `pnpm i18n:schema` then. |
+| `pnpm i18n:check [locale]` | Compares `en-US.json` with the other locale files and reports missing or extra keys. You can filter by locale, for example `pnpm i18n:check ru-RU`. It also fails when `i18n/schema.json` no longer matches `en-US.json`; run `pnpm i18n:schema` then. |
 | `pnpm i18n:check:fix [locale]` | Adds missing keys to other locale files using the English source text from `en-US.json`. |
 | `pnpm i18n:report` | Scans `.ts` and `.tsx` files in the React app and reports missing keys, unused locale keys, and dynamic translation calls that static analysis cannot verify. |
 | `pnpm i18n:report:fix` | Removes unused keys from `en-US.json` and the other locale files. |
@@ -217,11 +217,7 @@ The root `package.json` includes scripts to keep locale files in sync:
 
 #### Adding a new locale
 
-1. Create a new file in [`i18n/`](./i18n) using a locale code filename such as `fr-FR.json`.
-2. Copy [`i18n/en-US.json`](./i18n/en-US.json) and translate the values.
-3. Register the locale in [`i18n/resources.ts`](./i18n/resources.ts) by updating `supportedLocales` and `resources`.
-4. If the locale should be selectable in the UI, add it to the language picker in [`apps/web/src/routes/_layout/_authenticated/dashboard/settings/account/preferences.tsx`](./apps/web/src/routes/_layout/_authenticated/dashboard/settings/account/preferences.tsx).
-5. Run `pnpm i18n:check`, `pnpm i18n:report`, and `pnpm i18n:schema` before opening your PR.
+tAI-Boards supports English and Russian only (owner, 2026-12-12). A new language is an owner decision, not a contributor PR: the web app, the emails (`packages/email/src/templates/resolve-locale.ts`) and the API email subjects (`apps/api/src/auth.ts`, `apps/api/src/utils/get-workspace-invitation-email-copy.ts`) all change with it.
 
 #### Adding translations
 
