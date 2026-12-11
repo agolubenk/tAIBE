@@ -1,4 +1,4 @@
-import { and, desc, eq, exists, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import type db from "../../../database";
 import { agentJournalTable } from "../../../database/forest-schema";
 import { taskRelationTable, taskTable } from "../../../database/schema";
@@ -18,7 +18,16 @@ export type Episode = {
   createdAt: Date;
   // Empty outside a final column (the task_completed_at trigger).
   completedAt: Date | null;
+  // The category the episode opened under; a root can change category, and
+  // an episode of the old one is not the new one's (Control #602).
+  category: "periodic" | "focus" | null;
 };
+
+// createEpisode writes «<category> episode of <root>» to the journal.
+export function episodeCategory(detail: string | null): Episode["category"] {
+  const word = detail?.split(" ", 1)[0];
+  return word === "periodic" || word === "focus" ? word : null;
+}
 
 // The current episode of each root: an open one if there is one, else the
 // newest. Episodes open only when none is open, so a root has at most one
@@ -33,25 +42,24 @@ export async function currentEpisodes(executor: Reader, rootIds: string[]) {
       title: taskTable.title,
       createdAt: taskTable.createdAt,
       completedAt: taskTable.completedAt,
+      detail: agentJournalTable.detail,
     })
     .from(taskRelationTable)
     .innerJoin(taskTable, eq(taskTable.id, taskRelationTable.targetTaskId))
+    // One journal row per episode (createEpisode); DISTINCT ON keeps one row
+    // per root even if a second row appears.
+    .innerJoin(
+      agentJournalTable,
+      and(
+        eq(agentJournalTable.targetType, "task"),
+        eq(agentJournalTable.targetId, taskTable.id),
+        eq(agentJournalTable.action, EPISODE_ACTION),
+      ),
+    )
     .where(
       and(
         inArray(taskRelationTable.sourceTaskId, rootIds),
         eq(taskRelationTable.relationType, "subtask"),
-        exists(
-          executor
-            .select({ one: sql`1` })
-            .from(agentJournalTable)
-            .where(
-              and(
-                eq(agentJournalTable.targetType, "task"),
-                eq(agentJournalTable.targetId, taskTable.id),
-                eq(agentJournalTable.action, EPISODE_ACTION),
-              ),
-            ),
-        ),
       ),
     )
     .orderBy(
@@ -59,7 +67,9 @@ export async function currentEpisodes(executor: Reader, rootIds: string[]) {
       sql`${taskTable.completedAt} IS NULL DESC`,
       desc(taskTable.createdAt),
     );
-  for (const { rootId, ...episode } of rows) episodes.set(rootId, episode);
+  for (const { rootId, detail, ...episode } of rows) {
+    episodes.set(rootId, { ...episode, category: episodeCategory(detail) });
+  }
   return episodes;
 }
 

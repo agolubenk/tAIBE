@@ -1,9 +1,10 @@
-import { inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import db, { schema } from "../../../apps/api/src/database";
+import type { Tx } from "../../../apps/api/src/forest/tx";
 
-// Another write holding these cards (FOR UPDATE) until release() — the batch
-// close meets them as «locked» after its lock wait.
-export async function holdTaskLocks(ids: string[]) {
+// Another write holding rows (FOR UPDATE) until release(): the code under
+// test meets them as «locked» after its lock wait.
+async function holdRows(lock: (tx: Tx) => Promise<unknown>) {
   let release = () => {};
   const held = new Promise<void>((resolve) => {
     release = resolve;
@@ -13,11 +14,7 @@ export async function holdTaskLocks(ids: string[]) {
     taken = resolve;
   });
   const holder = db.transaction(async (tx) => {
-    await tx
-      .select({ id: schema.taskTable.id })
-      .from(schema.taskTable)
-      .where(inArray(schema.taskTable.id, ids))
-      .for("update");
+    await lock(tx);
     taken();
     await held;
   });
@@ -26,4 +23,24 @@ export async function holdTaskLocks(ids: string[]) {
     release();
     await holder;
   };
+}
+
+export function holdTaskLocks(ids: string[]) {
+  return holdRows((tx) =>
+    tx
+      .select({ id: schema.taskTable.id })
+      .from(schema.taskTable)
+      .where(inArray(schema.taskTable.id, ids))
+      .for("update"),
+  );
+}
+
+export function holdCardMetaLock(taskId: string) {
+  return holdRows((tx) =>
+    tx
+      .select({ id: schema.cardMetaTable.taskId })
+      .from(schema.cardMetaTable)
+      .where(eq(schema.cardMetaTable.taskId, taskId))
+      .for("update"),
+  );
 }

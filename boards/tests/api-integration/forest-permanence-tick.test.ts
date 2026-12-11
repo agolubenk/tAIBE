@@ -13,6 +13,7 @@ import {
 } from "../../apps/api/src/forest/permanence/tick/permanence-tick";
 import { resetTestDatabase } from "./helpers/database";
 import { addTask, createForest, relate } from "./helpers/forest";
+import { holdCardMetaLock } from "./helpers/hold-locks";
 
 const publish = vi.hoisted(() =>
   vi.fn(async (_type: string, _data: unknown) => undefined),
@@ -175,6 +176,31 @@ describe("API integration: permanence-tick (TB-45 rule 6)", () => {
       new Date(closedAt.getTime() + 3 * DAY),
     );
     expect(await episodesOf(root.id)).toHaveLength(1);
+  });
+
+  // Control #602: a stuck write on one card_meta row must not hold the pass.
+  it("skips a card whose card_meta row another write holds and finishes the pass", async () => {
+    const forest = await createForest();
+    const held = await addTask(forest.project.id, "Занятый корень");
+    const free = await addTask(forest.project.id, "Свободный корень");
+    const weekly = { interval: { days: 7 }, from: "plan" };
+    await setCategory(forest, held.id, "periodic", weekly, ago(60_000));
+    await setCategory(forest, free.id, "periodic", weekly, ago(60_000));
+    const release = await holdCardMetaLock(held.id);
+
+    const started = Date.now();
+    const outcome = await permanencePass(new Date()).finally(release);
+    const took = Date.now() - started;
+
+    expect(outcome.degraded).toBe(true);
+    expect(outcome.episodes).toBe(1);
+    expect(took).toBeLessThan(10_000);
+    expect(await episodesOf(free.id)).toHaveLength(1);
+    expect(await episodesOf(held.id)).toHaveLength(0);
+
+    // The row is free again: the next pass opens the held card's episode.
+    expect((await permanencePass(new Date())).episodes).toBe(1);
+    expect(await episodesOf(held.id)).toHaveLength(1);
   });
 
   it("wakes a focus on N bugs in the window and writes the summary after the close (acceptance 8)", async () => {

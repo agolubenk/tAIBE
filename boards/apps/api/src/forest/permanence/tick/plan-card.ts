@@ -130,13 +130,16 @@ async function planFocus(
   now: Date,
 ): Promise<TickAction> {
   if (params.state === "focus") {
-    if (!episode?.completedAt || (await summarized(reader, episode.id))) {
+    // Only a focus episode ends the focus: a periodic one from before a
+    // change of category is not this topic's episode (Control #602).
+    const own = episode?.category === "focus" ? episode : undefined;
+    if (!own?.completedAt || (await summarized(reader, own.id))) {
       return NONE;
     }
     const { goal: _goal, dueAt: _dueAt, ...rest } = params;
     return {
       kind: "focus_end",
-      episode,
+      episode: own,
       params: { ...rest, state: "dormant" },
     };
   }

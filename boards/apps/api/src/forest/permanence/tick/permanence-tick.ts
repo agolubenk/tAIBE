@@ -1,4 +1,4 @@
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import db from "../../../database";
 import { cardMetaTable } from "../../../database/forest-schema";
 import { taskTable } from "../../../database/schema";
@@ -25,6 +25,11 @@ const CARD_FIELDS = {
 };
 
 type Event = [type: string, data: Record<string, unknown>];
+
+// A card_meta row held by a stuck transaction must not hold the whole pass:
+// the loop is sequential and the guard_run cleanup runs after it. 55P03 is
+// caught per card and marks the pass degraded (Control #602).
+export const CARD_LOCK_WAIT = "2s";
 
 export type TickOutcome = {
   degraded?: boolean;
@@ -88,6 +93,7 @@ export async function permanencePass(now: Date): Promise<TickOutcome> {
 export async function processCard(taskId: string, now: Date) {
   const events: Event[] = [];
   const done = await db.transaction(async (tx) => {
+    await tx.execute(sql.raw(`set local lock_timeout = '${CARD_LOCK_WAIT}'`));
     const [card] = await tx
       .select(CARD_FIELDS)
       .from(cardMetaTable)

@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { Episode } from "./episodes";
+import { type Episode, episodeCategory } from "./episodes";
 import { focusSummary } from "./focus-summary";
 import { SUMMARY_BUG_LIMIT } from "./linked-bugs";
 import {
+  type CardState,
   decidePeriodic,
   focusGoal,
   focusWindowStart,
@@ -14,11 +15,15 @@ const NOW = at("2026-12-03T12:00:00Z");
 const weekly = { interval: { days: 7 }, from: "plan" as const };
 const afterClose = { interval: { days: 7 }, from: "close" as const };
 
-const episode = (completedAt: string | null): Episode => ({
+const episode = (
+  completedAt: string | null,
+  category: Episode["category"] = "focus",
+): Episode => ({
   id: "ep1",
   title: "Аудит доступа — 2026-11-20",
   createdAt: at("2026-11-20T00:00:00Z"),
   completedAt: completedAt ? at(completedAt) : null,
+  category,
 });
 
 describe("decidePeriodic (rule 6)", () => {
@@ -221,5 +226,40 @@ describe("planCard", () => {
         NOW,
       ),
     ).toEqual({ kind: "none" });
+  });
+
+  it("does not end a focus on a closed episode of the old periodic category", async () => {
+    // The root was periodic; the owner moved it to focus. The last episode is
+    // the closed periodic one: no summary, the params stay (Control #602).
+    const focusCard: CardState = {
+      ...card,
+      permanence: "focus",
+      permanenceParams: { state: "focus", goal: "разобрать хвосты" },
+    };
+    expect(
+      await planCard(
+        reader,
+        focusCard,
+        episode("2026-12-01T00:00:00Z", "periodic"),
+        NOW,
+      ),
+    ).toEqual({ kind: "none" });
+    expect(
+      await planCard(
+        reader,
+        focusCard,
+        episode("2026-12-01T00:00:00Z", null),
+        NOW,
+      ),
+    ).toEqual({ kind: "none" });
+  });
+});
+
+describe("episodeCategory", () => {
+  it("reads the category that createEpisode writes to the journal", () => {
+    expect(episodeCategory("focus episode of t1")).toBe("focus");
+    expect(episodeCategory("periodic episode of t1")).toBe("periodic");
+    expect(episodeCategory("focused episode of t1")).toBeNull();
+    expect(episodeCategory(null)).toBeNull();
   });
 });
