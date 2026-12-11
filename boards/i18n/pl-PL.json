@@ -1084,7 +1084,9 @@
 					"reopenTask": "Reopen the card as «{{status}}»",
 					"createLabel": "Create label «{{name}}» on {{count}} cards",
 					"attachLabel": "Add label «{{name}}» to {{count}} cards",
-					"setAssignee": "Assign to {{name}}"
+					"setAssignee": "Assign to {{name}}",
+					"clearPermanence": "Take the permanent question category off",
+					"setPermanence": "Make it a permanent question: «{{category}}»"
 				},
 				"approve": "Approve",
 				"empty": "No requests here.",

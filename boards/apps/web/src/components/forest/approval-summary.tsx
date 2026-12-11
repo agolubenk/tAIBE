@@ -73,6 +73,22 @@ export function ApprovalSummary({ action, params }: ApprovalSummaryProps) {
           })}
         </>
       );
+    case "set_permanence":
+      // TB-45 rule 2: the owner allows a category; "" takes it off. The
+      // asked params are under the summary (ApprovalParams) and in the owner
+      // queue item.
+      return (
+        <>
+          {params?.permanence
+            ? t("workspace:forest.approvals.action.setPermanence", {
+                category: t(
+                  `tasks:card.permanence.category.${params.permanence}`,
+                  { defaultValue: params.permanence },
+                ),
+              })
+            : t("workspace:forest.approvals.action.clearPermanence")}
+        </>
+      );
     case "fell_tree":
       return <>{t("workspace:forest.approvals.action.fellTree")}</>;
     case "fell_sector":
