@@ -24,6 +24,7 @@ vi.mock("@/lib/i18n/domain", () => ({
 }));
 
 vi.mock("@/lib/format", () => ({
+  formatDate: (value: string) => value,
   formatDateTime: (value: string) => value,
   formatRelativeTime: () => "5 min ago",
 }));
@@ -122,6 +123,23 @@ describe("PulseTab", () => {
           priority: "urgent",
           hot: false,
         }),
+        // TB-45 rule 8: an overdue episode of a periodic card.
+        fire({
+          taskId: "t3",
+          title: "Проверка за неделю 48",
+          kind: "task",
+          severity: null,
+          priority: "medium",
+          hot: false,
+          reason: "episode_overdue",
+          dueAt: ago(5),
+          root: {
+            taskId: "r1",
+            number: 3,
+            title: "Еженедельная проверка",
+            projectId: "p1",
+          },
+        }),
       ],
     };
     state.denied = [
@@ -145,6 +163,9 @@ describe("PulseTab", () => {
       screen.getByText("workspace:forest.pulse.bugSeverity label:High"),
     ).toBeTruthy();
     expect(screen.getByText("workspace:forest.pulse.urgent")).toBeTruthy();
+    expect(
+      screen.getByText("workspace:forest.pulse.reason.episodeOverdue"),
+    ).toBeTruthy();
     expect(screen.getByText("3")).toBeTruthy();
     // Refusals: only the last day's.
     expect(screen.getByText("task.delete")).toBeTruthy();

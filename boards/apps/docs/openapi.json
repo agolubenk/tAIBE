@@ -4776,7 +4776,8 @@
           "runUrl": {
             "type": "string",
             "maxLength": 2000,
-            "pattern": "^https?:\\/\\/\\S+$"
+            "pattern": "^https?:\\/\\/[^\\s/?#@]+(?:[/?#]\\S*)?$",
+            "description": "An http(s) link to the run, without user:password@ before the host; secrets in it are stored as [REDACTED:<kind>]."
           },
           "summary": {
             "type": "string",
@@ -5445,6 +5446,48 @@
             },
             "description": "The latest edits, newest first, at most 10: which fields changed, not the values (those are in the card history)."
           },
+          "knownIssues": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "title": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "boundary": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "reviewAt": {
+                  "type": "string",
+                  "format": "date"
+                },
+                "doNotFix": {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ]
+                }
+              },
+              "required": [
+                "key",
+                "title",
+                "reason",
+                "boundary",
+                "reviewAt",
+                "doNotFix"
+              ]
+            },
+            "description": "Known issues, do not fix (R-104): accepted cards of this card's tree first, then of the other trees in its active sectors, at most 10 and 4 KB in all; long texts are cut with «…». Read the card for the full reason."
+          },
           "truncated": {
             "type": "array",
             "items": {
@@ -5453,10 +5496,11 @@
                 "approvals",
                 "relations",
                 "comments",
-                "history"
+                "history",
+                "knownIssues"
               ]
             },
-            "description": "Sections that had more than the pack holds; read them in full from their own endpoints."
+            "description": "Sections that had more than the pack holds; read them in full from their own endpoints. knownIssues: more accepted cards than the pack holds, or the section could not be read; the pack keeps the own tree first and the nearest reviews, the rest are cards with permanence accepted in the tree (GET /api/forest/{workspaceId}/trees/{rootId}) and in the trees of its sectors."
           }
         },
         "required": [
@@ -5482,6 +5526,7 @@
           "relations",
           "comments",
           "history",
+          "knownIssues",
           "truncated"
         ]
       },
@@ -7007,6 +7052,54 @@
                 },
                 "hot": {
                   "type": "boolean"
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "bug",
+                    "urgent",
+                    "episode_overdue",
+                    "review_due"
+                  ],
+                  "description": "Why the card is listed: bug, urgent, episode_overdue (an open episode of a periodic card past its due date) or review_due (the review date of an accepted card has come)."
+                },
+                "dueAt": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "date-time",
+                  "description": "The episode's due date or the review date (midnight UTC); null for bugs and urgent cards."
+                },
+                "root": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "taskId": {
+                      "type": "string"
+                    },
+                    "number": {
+                      "type": [
+                        "number",
+                        "null"
+                      ]
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "projectId": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "taskId",
+                    "number",
+                    "title",
+                    "projectId"
+                  ],
+                  "description": "The permanent card to link to: the periodic root of an overdue episode, the accepted card itself for a review; null otherwise, and null when the reader may not open the root."
                 }
               },
               "required": [
@@ -7028,6 +7121,180 @@
         "required": [
           "total",
           "items"
+        ]
+      },
+      "PermanentQuestions": {
+        "type": "object",
+        "properties": {
+          "total": {
+            "type": "number",
+            "description": "All cards with a category you may open; the lanes hold at most 200, urgent first."
+          },
+          "lanes": {
+            "type": "object",
+            "properties": {
+              "check": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PermanentCard"
+                }
+              },
+              "periodic": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PermanentCard"
+                }
+              },
+              "focus": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PermanentCard"
+                }
+              },
+              "accepted": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/PermanentCard"
+                }
+              }
+            },
+            "required": [
+              "check",
+              "periodic",
+              "focus",
+              "accepted"
+            ]
+          }
+        },
+        "required": [
+          "total",
+          "lanes"
+        ]
+      },
+      "PermanentCard": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string"
+          },
+          "number": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "priority": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "projectId": {
+            "type": "string"
+          },
+          "projectName": {
+            "type": "string"
+          },
+          "permanence": {
+            "type": "string",
+            "enum": [
+              "check",
+              "periodic",
+              "focus",
+              "accepted"
+            ]
+          },
+          "permanenceParams": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {},
+            "description": "The params of the category; for check the guard (kind, ref, repo). Masked for a caller with a token."
+          },
+          "nextDueAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "urgency": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "red",
+              "overdue",
+              "review",
+              null
+            ],
+            "description": "red — the newest guard run is red; overdue — a periodic due date or a focus episode date has passed; review — the review date of accepted has come."
+          },
+          "greenStreak": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "check: green runs since the newest red, counted up to 100 (show 100+); null for other categories."
+          },
+          "lastRun": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "green",
+                  "red"
+                ]
+              },
+              "ranAt": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "runUrl": {
+                "type": "string"
+              },
+              "bugTaskId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "status",
+              "ranAt",
+              "runUrl",
+              "bugTaskId"
+            ]
+          }
+        },
+        "required": [
+          "taskId",
+          "number",
+          "title",
+          "status",
+          "priority",
+          "projectId",
+          "projectName",
+          "permanence",
+          "permanenceParams",
+          "nextDueAt",
+          "urgency",
+          "greenStreak",
+          "lastRun"
         ]
       },
       "ForestGraph": {
@@ -30021,7 +30288,7 @@
           "Forest"
         ],
         "summary": "List what is on fire",
-        "description": "Open bugs and urgent cards you may open: critical and high bugs first, then urgent cards, then other bugs, oldest first in each group. `total` counts them all.",
+        "description": "Open bugs, urgent cards, overdue episodes of periodic cards and accepted cards due for review that you may open: critical and high bugs first, then urgent cards, overdue episodes, reviews, then other bugs; the one burning longest first in each group. Each item says its reason; a card is listed once. `total` counts them all.",
         "parameters": [
           {
             "schema": {
@@ -30049,6 +30316,61 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ForestFires"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing task:read permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/ApiKeyRateLimited"
+          }
+        }
+      }
+    },
+    "/forest/{workspaceId}/permanent": {
+      "get": {
+        "operationId": "listForestPermanent",
+        "tags": [
+          "Forest"
+        ],
+        "summary": "List permanent questions",
+        "description": "Cards with a category (TB-45), by lane, at most 200: a red guard run first, then overdue, then a review due, then the oldest. Cards of projects you may not open and of archived projects are left out.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "workspaceId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Permanent questions by lane",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PermanentQuestions"
                 }
               }
             }

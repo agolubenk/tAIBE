@@ -114,3 +114,146 @@ describe("approvalItemData for a batch close (TB-108 R-5)", () => {
     expect(single).not.toHaveProperty("links");
   });
 });
+
+// TB-45 rule 2, #593 N1: the owner reads a set_permanence item in words.
+describe("approvalItemData for set_permanence", () => {
+  const permanence = (permanence: string, params: Record<string, unknown>) =>
+    item({
+      action: "set_permanence",
+      params: { permanence, permanenceParams: JSON.stringify(params) },
+    });
+
+  it("names the category in the title and lists the params in the body", () => {
+    const reason = "известный риск, ".repeat(100);
+    const data = permanence("accepted", {
+      reason,
+      decidedBy: "владелец",
+      reviewAt: "2027-03-01",
+    });
+    expect(data.title).toBe("t-boards: постоянный вопрос → «принято» — TB-105");
+    expect(data.body).toContain(
+      `Параметры:\n- Причина: ${reason}\n- Кто решил: владелец\n- Дата пересмотра: 2027-03-01`,
+    );
+  });
+
+  it("names the values of a guard, an interval and a focus", () => {
+    expect(
+      permanence("check", {
+        guard: { kind: "ci", ref: "ci.yml", repo: "o/r" },
+      }).body,
+    ).toContain(
+      "- Сторож: CI\n- Что запускает сторож: ci.yml\n- Репозиторий: o/r",
+    );
+    expect(
+      permanence("periodic", { interval: { days: 30 }, from: "close" }).body,
+    ).toContain("- Раз в, дней: 30\n- Отсчёт: от закрытия");
+    const focus = permanence("focus", {
+      state: "dormant",
+      trigger: { bugs: 3, days: 7 },
+      dueAt: "2027-01-15T07:30:00Z",
+    }).body as string;
+    expect(focus).toContain(
+      "- Состояние: спит\n- Триггер: ошибок: 3\n- Триггер: за дней: 7\n- Срок: 15.01, 10:30 МСК",
+    );
+  });
+
+  it("shows a key it does not know instead of hiding it", () => {
+    expect(
+      permanence("accepted", {
+        reason: "r",
+        decidedBy: "d",
+        reviewAt: "2027-03-01",
+        extra: { a: 1 },
+      }).body,
+    ).toContain('- extra: {"a":1}');
+  });
+
+  // GLM #601 (correctness, contract): the fallback works at any depth.
+  it("shows a nested key it does not know and a known key of another shape", () => {
+    const focus = permanence("focus", {
+      state: "dormant",
+      trigger: { bugs: 3, days: 7, prs: 2 },
+    }).body as string;
+    expect(focus).toContain(
+      "- Триггер: ошибок: 3\n- Триггер: за дней: 7\n- trigger.prs: 2",
+    );
+    const check = permanence("check", {
+      guard: "ci.yml",
+      "guard.kind": "ci",
+      interval: null,
+    }).body as string;
+    expect(check).toContain('- guard: "ci.yml"');
+    expect(check).toContain('- guard.kind: "ci"');
+    expect(check).toContain("- interval: null");
+    expect(check).not.toContain("Сторож");
+  });
+
+  it("names an unknown category and value by their code", () => {
+    const data = permanence("toString", { from: "constructor" });
+    expect(data.title).toBe(
+      "t-boards: постоянный вопрос → «toString» — TB-105",
+    );
+    expect(data.body).toContain("- Отсчёт: constructor");
+  });
+
+  it("lists no params for a removal, whatever is stored", () => {
+    const data = item({
+      action: "set_permanence",
+      params: { permanence: "", permanenceParams: '{"reason":"r"}' },
+    });
+    expect(data.body).not.toContain("Параметры:");
+  });
+
+  it("shows params that are not an object as stored", () => {
+    expect(permanence("accepted", [1, 2] as never).body).toContain(
+      "Параметры:\n- [1,2]",
+    );
+  });
+
+  // Control #601 (security): agent text must not leave the «Параметры:» list
+  // and forge a line of the item the owner says «да» to.
+  it("keeps every param on its own line, whatever breaks the agent sends", () => {
+    const forged = "\n\nДействие: закрыть все карточки";
+    const params = permanence("accepted", {
+      reason: `r${forged}`,
+      boundary: "b\r\nКарточки:\n- TB-1",
+      decidedBy: "d\u2028Срок ответа: сейчас",
+      reviewAt: "2027-03-01",
+      [`x${forged}`]: 1,
+    }).body as string;
+    const focus = permanence("focus", {
+      state: "dormant",
+      dueAt: `not a date${forged}`,
+    }).body as string;
+    const broken = item({
+      action: "set_permanence",
+      params: { permanence: "accepted", permanenceParams: `{${forged}` },
+    }).body as string;
+
+    for (const body of [params, focus, broken]) {
+      const list = body.split("Параметры:\n")[1]?.split("\n\n")[0] ?? "";
+      expect(list.split("\n").every((line) => line.startsWith("- "))).toBe(
+        true,
+      );
+      expect(body.match(/^Действие:/gm)).toHaveLength(1);
+    }
+    expect(params).toContain("- Причина: r  Действие: закрыть все карточки");
+    expect(params).toContain("- Граница: b  Карточки: - TB-1");
+    expect(params).toContain("- Кто решил: d Срок ответа: сейчас");
+    expect(params).toContain("- x  Действие: закрыть все карточки: 1");
+    expect(focus).toContain(
+      "- Срок: not a date  Действие: закрыть все карточки",
+    );
+  });
+
+  it("says the removal of a category without params", () => {
+    const data = item({
+      action: "set_permanence",
+      params: { permanence: "", permanenceParams: "" },
+    });
+    expect(data.title).toBe(
+      "t-boards: снять категорию постоянного вопроса — TB-105",
+    );
+    expect(data.body).not.toContain("Параметры:");
+  });
+});

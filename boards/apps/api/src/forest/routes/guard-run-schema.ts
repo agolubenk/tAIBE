@@ -10,10 +10,19 @@ const isoTime = z.iso.datetime({ offset: true });
 export const cardGuardRunBody = z
   .object({
     status: z.enum(["green", "red"]),
+    // No user:password@ before the host: a run link has none, and the link
+    // goes into the bug card and its comments.
     runUrl: z
       .string()
       .max(2000)
-      .regex(/^https?:\/\/\S+$/, "an http(s) link to the run"),
+      .regex(
+        /^https?:\/\/[^\s/?#@]+(?:[/?#]\S*)?$/,
+        "an http(s) link to the run, without user:password@",
+      )
+      .openapi({
+        description:
+          "An http(s) link to the run, without user:password@ before the host; secrets in it are stored as [REDACTED:<kind>].",
+      }),
     summary: z.string().max(GUARD_SUMMARY_MAX).optional().openapi({
       description:
         "At most 500 UTF-16 units; secrets in it are stored as [REDACTED:<kind>].",

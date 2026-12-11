@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { keysByProject, projectCounts } from "../approval/batch-close-params";
+import { categoryName, permanenceLines } from "./permanence-text";
 import { itemIdPrefix } from "./queue-config";
 
 export type ItemApproval = {
@@ -55,8 +56,10 @@ function actionLine(approval: ItemApproval): string {
     case "set_priority":
       return `приоритет → «${p.priority ?? "?"}»`;
     case "set_permanence":
+      // The params go to the body (permanenceLines): a reason of 2 000
+      // characters does not fit the 300 of a title.
       return p.permanence
-        ? `постоянный вопрос → «${p.permanence}»: ${paramsText(p.permanenceParams)}`
+        ? `постоянный вопрос → «${categoryName(p.permanence)}»`
         : "снять категорию постоянного вопроса";
     case "set_assignee":
       return `исполнитель → ${p.userName ?? p.userId ?? "?"}`;
@@ -122,6 +125,16 @@ export function approvalItemData({
     `Действие: ${action}${card?.current ? ` (сейчас: «${card.current}»)` : ""}`,
     `Срок ответа: до ${moscowTime(approval.expiresAt)}. Просит: ${approval.requestedByName}.`,
   ];
+  // A removal ("" category) has no params to read, whatever is stored.
+  const permanence =
+    approval.action === "set_permanence" && approval.params?.permanence
+      ? permanenceLines(approval.params.permanenceParams, moscowTime)
+      : [];
+  if (permanence.length > 0) {
+    paragraphs.push(
+      `Параметры:\n${permanence.map((line) => `- ${line}`).join("\n")}`,
+    );
+  }
   if (batch.length === 0 && taskKeys.length > 0) {
     paragraphs.push(
       `Карточки:\n${taskKeys.map((key) => `- ${key}`).join("\n")}`,
@@ -155,22 +168,4 @@ export function approvalItemData({
     source: "t-boards",
     ...itemLinks(approval.doneRef),
   };
-}
-
-// The stored params of set_permanence are canonical JSON; the owner reads
-// them as «key: value» pairs. An empty string is a category without params.
-function paramsText(stored: string | undefined) {
-  if (!stored) return "без параметров";
-  try {
-    const params = JSON.parse(stored) as Record<string, unknown>;
-    return Object.entries(params)
-      .map(([key, value]) =>
-        typeof value === "object" && value !== null
-          ? `${key}: ${JSON.stringify(value)}`
-          : `${key}: ${String(value)}`,
-      )
-      .join("; ");
-  } catch {
-    return stored;
-  }
 }

@@ -230,7 +230,8 @@
         "Проектировщик|Аналитик|Архитектор|Исследователь|plan",
         "plan"
       ]
-    ]
+    ],
+    "relay_beat": "hr-helper"
   },
   "system": {
     "mem_critical": 10,

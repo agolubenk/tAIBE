@@ -198,6 +198,33 @@ describe("API integration: guard runs of a check card (TB-45 rule 7)", () => {
     expect(row?.summary).toContain(MARK);
     expect(row?.summary).not.toContain(SECRET);
   });
+
+  it("puts a secret of the link and the summary into the bug and its comment only redacted", async () => {
+    const forest = await createForest();
+    const card = await checkCard(forest);
+    const secretRun = (n: number, minutesAgo: number) =>
+      run("red", n, minutesAgo, {
+        runUrl: `${url(n)}?token=${SECRET}`,
+        summary: `лог: ${SECRET}`,
+      });
+    expect((await post(forest, card.id, secretRun(1, 5))).status).toBe(200);
+    expect((await post(forest, card.id, secretRun(2, 4))).status).toBe(200);
+    expect((await post(forest, card.id, secretRun(2, 4))).status).toBe(200);
+
+    const runs = await runsOf(card.id);
+    expect(runs.map((row) => row.runUrl).sort()).toEqual([
+      `${url(1)}?token=${MARK}`,
+      `${url(2)}?token=${MARK}`,
+    ]);
+    const [bug] = await bugsOf(card.id);
+    expect(bug?.description).toContain(`${url(1)}?token=${MARK}`);
+    expect(bug?.description).toContain(`лог: ${MARK}`);
+    expect(bug?.description).not.toContain(SECRET);
+    const comments = await commentsOf(bug?.id ?? "");
+    expect(comments).toHaveLength(1);
+    expect(comments[0]?.content).toContain(`${url(2)}?token=${MARK}`);
+    expect(comments[0]?.content).not.toContain(SECRET);
+  });
 });
 
 describe("API integration: guard run route refusals (TB-45 acceptance 9)", () => {
@@ -237,7 +264,7 @@ describe("API integration: guard run route refusals (TB-45 acceptance 9)", () =>
     expect(await runsOf(card.id)).toHaveLength(0);
   });
 
-  it("refuses a time from the future, a long summary and a body over 8 KB", async () => {
+  it("refuses a time from the future, a long summary, a body over 8 KB and a link with a password", async () => {
     const forest = await createForest();
     const card = await checkCard(forest);
     const future = new Date(Date.now() + 10 * MINUTE).toISOString();
@@ -273,6 +300,16 @@ describe("API integration: guard run route refusals (TB-45 acceptance 9)", () =>
       run("red", 5, 1, { pad: "x".repeat(9000) }),
     );
     expect(big.status).toBe(413);
+
+    const withUser = await post(
+      forest,
+      card.id,
+      run("red", 6, 1, {
+        runUrl: `https://ci:${SECRET}@ci.example.test/runs/6`,
+      }),
+    );
+    expect(withUser.status).toBe(400);
+    expect(JSON.stringify(withUser.body)).not.toContain(SECRET);
     expect(await runsOf(card.id)).toHaveLength(1);
   });
 });

@@ -69,8 +69,33 @@ resume=()
 if [[ -s "$out" ]]; then
   resume=(--resume "$out")
 fi
-review glm "" ${resume[@]+"${resume[@]}"} "$@"
-rc=$?
+# Кредиты Coding Plan — до первого вызова: PR, оборванный квотой посередине, тратит кредиты без вердикта (08.12:
+# 7 из 19 PR пакета). Квота неизвестна (сеть) или нет модуля кредитов (копия цепочки без слоя) — проверка
+# пропускает: она совещательная, остановка по квоте остаётся ошибкой 1308. Журнал start/end — цена PR для `can`.
+quota="${GLM_QUOTA_PY:-$here/../../.claude/scripts/glm_quota.py}"
+job="pr-${GH_REPO:-$(basename "$PWD")}#$pr"
+if [[ -f "$quota" ]]; then
+  # Размер диффа — из плана вызовов (--dry-run: только gh, без GLM): цена = ставка на 1000 символов × размер.
+  size="$(review glm "" --dry-run "$@" 2>/dev/null | sed -n 's/.*дифф \([0-9][0-9]*\) симв.*/\1/p')"
+  size="${size%%$'\n'*}"
+  [[ -n "$size" ]] || echo "review_chain: размер диффа не получен из --dry-run — цена PR по медиане журнала" >&2
+  # run: одно ревью GLM на Mac за раз (замок), проверка кредитов на свежих числах уже под замком, журнал start/end.
+  # GLM_PEAK_OK=0 (пакет review_batch.sh): в час пик не начинать, даже если ревью дождалось замка.
+  peak=(--peak-ok)
+  [[ "${GLM_PEAK_OK:-1}" == 0 ]] && peak=()
+  python3 -I "$quota" run --kind pr ${peak[@]+"${peak[@]}"} --label "$job" ${size:+--size "$size"} -- \
+    python3 "$here/glm_pr_review.py" "$pr" "$out" "" ${lenses[@]+"${lenses[@]}"} --backend glm \
+    ${resume[@]+"${resume[@]}"} "$@"
+  rc=$?
+  if [[ $rc -eq 3 && ! -s "$out" ]]; then
+    echo "review_chain: ревью GLM не начато (кредиты или занятый GLM) — кредиты не потрачены" >&2
+    exit 3
+  fi
+else
+  echo "review_chain: нет $quota — ревью без проверки кредитов GLM" >&2
+  review glm "" ${resume[@]+"${resume[@]}"} "$@"
+  rc=$?
+fi
 if [[ $rc -ne 0 ]]; then
   echo "review_chain: GLM код $rc — непройденные части (_meta.not_passed в $out) берёт Claude: не больше 2 агентов-линз на PR" >&2
 fi

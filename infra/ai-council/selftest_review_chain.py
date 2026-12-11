@@ -234,6 +234,56 @@ def _host(check, tmp: Path) -> None:
           got == [(0, "host=/instances/host"), (0, "host=/instances/host"), (0, "host=/env/host"), (1, "")],
           str(got))
 
+    # OPS-115: кредиты GLM — до первого вызова модели; размер диффа — из плана (--dry-run), цена PR — в журнал.
+    calls, gate = tmp / "chain-calls.txt", tmp / "glm_quota_stub.py"
+    (root / "infra/ai-council/glm_pr_review.py").write_text(
+        f"import sys\nopen({str(calls)!r}, 'a').write('review ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+        "print('план: 4 линз, 12 вызовов; дифф 41084 симв., файлов 11' if '--dry-run' in sys.argv else 'ok')\n")
+
+    def gated(can_rc, extra=None):
+        calls.write_text("")
+        gate.write_text(f"import subprocess, sys\nopen({str(calls)!r}, 'a').write('quota ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+                        f"if {can_rc}:\n    sys.exit({can_rc})\n"
+                        "a = sys.argv[1:]\n"
+                        "rc = subprocess.call(a[a.index('--') + 1:]) if a[0] == 'run' else 0\n"
+                        f"open({str(calls)!r}, 'a').write('quota end\\n')\n"
+                        "sys.exit(rc)\n")
+        env = {k: v for k, v in os.environ.items() if k != "TAIBE_HOST_ROOT"}
+        env.update(REVIEW_CHAIN_FORCE="glm", GLM_QUOTA_PY=str(gate), TAIBE_HOST_ROOT="/env/host", **(extra or {}))
+        p = subprocess.run(["bash", str(root / "infra/ai-council/review_chain.sh"), "1", str(tmp / "rc.json")],
+                           capture_output=True, text=True, env=env, cwd="/", timeout=30)
+        seen = calls.read_text().splitlines()
+        return p.returncode, seen, [s for s in seen if s.startswith("review ") and "--dry-run" not in s]
+
+    # Формат строки плана настоящего glm_pr_review.py — тот, что разбирает sed цепочки (размер диффа для цены PR).
+    import re
+    diff = tmp / "plan.diff"
+    diff.write_text("diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-a\n+b\n")
+    (tmp / "plan-body.txt").write_text("b")
+    real_plan = subprocess.run([sys.executable, str(Path(__file__).with_name("glm_pr_review.py")), "1",
+                                str(tmp / "plan.json"), "--dry-run", "--diff-file", str(diff),
+                                "--body-file", str(tmp / "plan-body.txt")],
+                               capture_output=True, text=True, timeout=60, env={**os.environ, "GH_REPO": "o/r"})
+    sed = r"дифф \([0-9][0-9]*\) симв" in (root / "infra/ai-council/review_chain.sh").read_text() or None
+    sizes = re.findall(r"дифф ([0-9]+) симв", real_plan.stdout)
+    check("review_chain: размер диффа разбирается из плана настоящего glm_pr_review.py --dry-run",
+          real_plan.returncode == 0 and sed is not None and len(sizes) == 1 and int(sizes[0]) > 0,
+          f"rc={real_plan.returncode} {sizes} {real_plan.stdout[-200:]} {real_plan.stderr[-200:]}")
+
+    code, seen, real = gated(3)
+    check("review_chain: кредитов GLM не хватит или GLM занят (run → 3) — код 3, модель не вызвана, размер — из плана",
+          code == 3 and not real and any(s.startswith("quota run --kind pr --peak-ok --label pr-") and
+                                         "--size 41084 -- python3" in s for s in seen), f"{code} {seen}")
+    code, seen, real = gated(0)
+    runs = [s for s in seen if s.startswith("quota run")]
+    check("review_chain: кредиты есть — ревью GLM идёт внутри run (под замком и журналом), один вызов",
+          code == 0 and len(real) == 1 and "--backend glm" in real[0] and len(runs) == 1
+          and seen.index(runs[0]) < seen.index(real[0]) < seen.index("quota end"), f"{code} {seen}")
+    _code, seen, _real = gated(0, {"GLM_PEAK_OK": "0"})
+    runs_batch = [s for s in seen if s.startswith("quota run")]
+    check("review_chain: пакет (GLM_PEAK_OK=0) — run без --peak-ok, одиночное ревью — с ним",
+          len(runs_batch) == 1 and "--peak-ok" not in runs_batch[0] and "--peak-ok" in runs[0], f"{runs_batch} {runs}")
+
 
 def _timeouts(check, gr) -> None:
     import opencode_client as oc

@@ -233,6 +233,7 @@ class PricesTest(unittest.TestCase):
         self.assertEqual(prices.price('claude-opus-5-20260101'), (5, 25, 0.5))
         self.assertEqual(prices.price('claude-fable-5-2'), (10, 50, 0.25))
         self.assertEqual(prices.price('кто-то'), prices.PRICES[prices.DEFAULT])
+        self.assertEqual(prices.price('glm-5.3'), (0, 0, 0))  # GLM-помощник не тратит лимит Claude
         self.assertEqual(prices.price(None), prices.PRICES[prices.DEFAULT])
 
     def test_call_usd_is_sum_of_parts_and_old_formula(self):

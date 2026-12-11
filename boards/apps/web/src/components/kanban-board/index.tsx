@@ -18,6 +18,7 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { useMutation } from "@tanstack/react-query";
 import reorderTasks, { type TaskReorder } from "@/fetchers/task/reorder-tasks";
+import { refusalWords } from "@/lib/forest-refusal";
 import { toast } from "@/lib/toast";
 import { useTranslation } from "react-i18next";
 import { rollbackBoardReorder } from "./apply-reorder";
@@ -84,7 +85,7 @@ function KanbanBoard({
       for (const task of variables.tasks)
         void queryClient.invalidateQueries({ queryKey: ["task", task.id] });
     },
-    onError: (_error, variables, context) => {
+    onError: (error, variables, context) => {
       const previous = context?.previousBoard;
       if (previous) {
         const current = queryClient.getQueryData<ProjectWithTasks>([
@@ -100,7 +101,8 @@ function KanbanBoard({
             setProject(restored);
         }
       }
-      toast.error(t("tasks:board.reorderFailed"));
+      // The drag is rolled back; a permanent question names why (TB-45 rule 1).
+      toast.error(refusalWords(error, t) ?? t("tasks:board.reorderFailed"));
       void queryClient.invalidateQueries({ queryKey: ["tasks", project.id] });
     },
   });
