@@ -132,10 +132,10 @@ def keep_bytes(path: Path, before) -> bool:
     return same
 
 
-def system_prompt(glm_dir: Path = GLM_DIR, parts: tuple = (CARD, LOOP)) -> Path:
+def system_prompt(glm_dir: Path | None = None, parts: tuple = (CARD, LOOP)) -> Path:
     """The role card and the work loop in one file: Claude Code takes one --append-system-prompt-file."""
     text = "\n\n".join(part.read_text(encoding="utf-8").rstrip() for part in parts) + "\n"
-    target = glm_dir / PROMPT
+    target = (glm_dir or GLM_DIR) / PROMPT
     write_private(target, text)
     return target
 
