@@ -22,7 +22,7 @@ TB-171 → lease → code → gates → PR → «Сделано: TB-171 → PR #
 ## 2. The loop
 
 1. Check the credits: `python3 -I .claude/scripts/glm_quota.py can --kind work --need 100 --peak-ok`. If it returns
-   3, write `work_state` and stop.
+   3 (not enough credits — a block, §3), write `work_state` and stop.
 2. Orient in max 5 tool calls: your `work_state` list, the open PRs of your product, the card you hold.
 3. Pick one task:
    1. Your open PR that needs an action: red CI, review findings, a conflict.
@@ -37,7 +37,7 @@ TB-171 → lease → code → gates → PR → «Сделано: TB-171 → PR #
 7. Change the code in a worktree of the sector. The limit and the reuse rule: `.claude/rules/07-worktrees.md`,
    «Предел и уборка».
 8. Prove the change with the narrowest gate that covers it: the package typecheck, lint of the changed files, the
-   focused tests. Integration tests: `boards/CLAUDE.md`. Keep each command and its result.
+   focused tests. Integration tests only through `boards/scripts/it-pg.sh` (`boards/CLAUDE.md`). Keep each command and its result.
 9. Ship: commit `type(scope): CARD-ID — what`, push, open a PR with the acceptance list and the gate results. Move
    the card to «на ревью» with the PR link. Release the lease.
 10. Ask for lenses: `.claude/rules/00-task-ingress.md` (min 3 participants). Do not review your own PR.
@@ -69,8 +69,8 @@ TB-171 → lease → code → gates → PR → «Сделано: TB-171 → PR #
 | Who merges (a merge is a prod deploy) | `GLM-HELPER.md` «Do not»; the merge-guard hooks (`.claude/hooks/merge_guard_*.py`) enforce it |
 | How a card closes | root `CLAUDE.md` «Rules of the road», `.claude/rules/01-base.md` |
 | DB migrations, deploy steps | root `CLAUDE.md` «Rules of the road» |
-| Generated files (skill mirrors, `openapi.json`, `DONE.md`) | root `CLAUDE.md` «Rules of the road», `boards/AGENTS.md` «Public contracts», `docs/plans/DONE.md` |
-| Secrets and env values | `GLM-HELPER.md` «Do not» |
+| Generated files (skill mirrors, `openapi.json`, `DONE.md`) | root `CLAUDE.md` «Rules of the road», `boards/AGENTS.md` «Public contracts», `infra/scripts/misc/done-index.py` (`DONE.md`) |
+| Secrets, env values, `.env*` files | `GLM-HELPER.md` «Do not» |
 
 ## 6. Messages
 

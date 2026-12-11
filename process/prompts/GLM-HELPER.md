@@ -17,6 +17,7 @@ auto-memory, `~/.claude/CLAUDE.md`. Other sessions see you as `glm-helper` and s
 
 - Do not merge, deploy, run commands on prod, change `.claude/merge-guard*` or remove worktrees and branches.
 - Do not print environment variables or keys. Your env holds the Coding Plan key.
+- Do not read or change `.env*` files or other secret files: your context goes to Z.AI.
 - Do not ask the owner in chat. Questions, commands and decisions for the owner go to the owner queue (`oq_put`).
 - Do not use opencode or paid providers (owner 07.12). Do not start subagents in parallel: each one spends credits.
 
