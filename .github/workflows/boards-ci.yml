@@ -42,12 +42,13 @@ jobs:
       # oxlint-plugin-react-doctor (Modified MIT), version pinned in package.json.
       # Narrow rule set (scripts/react-doctor.mjs), report only: never fails the PR.
       # Moving to «block on high» is a PR with three lenses, not a date in code.
-      # It runs when the PR changes apps/web or the react-doctor script itself.
+      # It runs when the PR changes apps/web, the react-doctor script, package.json
+      # (oxlint or plugin bump) or vite.config.ts (the rules boards turns off).
       - name: react-doctor — does the PR change apps/web?
         id: web
         if: github.event_name == 'pull_request'
         run: |
-          if git diff --name-only HEAD^1 HEAD -- apps/web scripts/react-doctor.mjs | grep -q .; then
+          if git diff --name-only HEAD^1 HEAD -- apps/web scripts/react-doctor.mjs package.json vite.config.ts | grep -q .; then
             echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
       - name: react-doctor (report only)
