@@ -172,7 +172,12 @@
         "проектир",
         "plan"
       ]
-    ]
+    ],
+    "guard": {
+      "workspace": "lth89qy6f8j1greiy4c5cn23",
+      "branch": "board-agents",
+      "key": "T_BOARDS_GUARD_KEY_TAIBE"
+    }
   },
   "queue": {
     "source_roles": [

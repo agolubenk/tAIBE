@@ -18,6 +18,7 @@ import { checkProjectWebhookReminders } from "./project-webhook-reminders";
 import { reconcileWorkspaceSeats } from "./seat-reconciliation";
 import { checkTrialReminders } from "./trial-reminders";
 import { runNightlySsrPush } from "./ssr-nightly-push";
+import { runPermanenceTick } from "../forest/permanence/tick/permanence-tick";
 
 const jobs: Cron[] = [];
 
@@ -148,6 +149,15 @@ export function initializeScheduler(): void {
       "*/10 * * * *",
       { protect: true },
       withCheckIn("notebook-card-sync", syncNotebookCards),
+    ),
+  );
+  // TB-45 rule 6: periodic episodes, focus triggers and summaries, the
+  // guard_run cleanup (Д4); one instance at a time through the job lease.
+  jobs.push(
+    new Cron(
+      "*/15 * * * *",
+      { protect: true },
+      withCheckIn("permanence-tick", runPermanenceTick),
     ),
   );
   // Off unless the mirror is configured; the job itself re-reads the config so

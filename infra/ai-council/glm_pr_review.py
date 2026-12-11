@@ -427,6 +427,9 @@ def main(argv=None) -> int:
         repo = pr_repo.resolve_repo(args.repo, probe=not args.diff_file)
         diff, body = pr_repo.pr_inputs(args.pr, repo, diff_file=args.diff_file, body_file=args.body_file)
         calls, skipped, whole = plan_calls(lenses, diff, max(args.chunk_chars, 2000))
+        # Линзы одним вызовом — первыми: потолок --deadline-min обрывает хвост, и это хвост частей большой линзы, а
+        # не три линзы целиком (08.12 #617: 10 частей корректности съели 45 мин и ~1000 кредитов, вышла одна линза).
+        calls.sort(key=lambda c: c.part is not None)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         print(f"запуск: {exc}", file=sys.stderr)
         return EXIT_START

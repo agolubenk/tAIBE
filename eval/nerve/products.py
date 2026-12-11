@@ -32,7 +32,8 @@ NESTED = {
     "team": ("projects_root", "project_dir", "roles", "active_hours"),
     "github": ("repo", "min_lenses", "quorum_to", "path_roles", "lens_roles", "wt_sweep_minutes",  # OPS-81: 0 — выкл.
                "body_verdicts",   # false — вердикты только из комментариев PR (кворум tAIBE, #519)
-               "merge"),          # режим мёржа и owner_paths (SE-60 S60-2, release_route.merge_mode)
+               "merge",           # режим мёржа и owner_paths (SE-60 S60-2, release_route.merge_mode)
+               "guard"),          # читатель сторожей: workspace, branch, имя ключа (TB-45 S45-4b, guard_wire)
     "queue": ("url", "secret_cmd", "owner_items", "delta", "source_roles",
               "relay_beat"),      # SE-115: slug продукта — метка /relay, пока свеж tap его координатора (relay_beat.py)
     "boards": ("url", "product", "workspace", "note"),

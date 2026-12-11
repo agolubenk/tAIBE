@@ -25,6 +25,12 @@ import { TreesTab } from "./trees-tab";
 const GraphTab = lazy(() =>
   import("./graph/graph-tab").then((module) => ({ default: module.GraphTab })),
 );
+// TB-45 rule 5: the permanent questions load with their tab, like the graph.
+const PermanentTab = lazy(() =>
+  import("./permanent/permanent-tab").then((module) => ({
+    default: module.PermanentTab,
+  })),
+);
 // TB-156: the owner queue is the owner's alone; members never load its code.
 const OwnerQueueTab = lazy(() =>
   import("./owner-queue/owner-queue-tab").then((module) => ({
@@ -91,6 +97,11 @@ export function ForestPage({
       </div>
       <TabsPanel value="pulse">
         <PulseTab workspaceId={workspaceId} onTabChange={onTabChange} />
+      </TabsPanel>
+      <TabsPanel value="permanent">
+        <Suspense fallback={panelFallback}>
+          <PermanentTab workspaceId={workspaceId} />
+        </Suspense>
       </TabsPanel>
       <TabsPanel value="trees">
         <TreesTab workspaceId={workspaceId} />
