@@ -16851,6 +16851,84 @@
 								},
 								"toJournal": {
 									"type": "string"
+								},
+								"bugBalance": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"title": {
+											"type": "string"
+										},
+										"open_one": {
+											"type": "string"
+										},
+										"open_zero": {
+											"type": "string"
+										},
+										"open_two": {
+											"type": "string"
+										},
+										"open_few": {
+											"type": "string"
+										},
+										"open_many": {
+											"type": "string"
+										},
+										"open_other": {
+											"type": "string"
+										},
+										"week": {
+											"type": "string"
+										},
+										"limit": {
+											"type": "string"
+										},
+										"noLimit": {
+											"type": "string"
+										},
+										"over": {
+											"type": "string"
+										},
+										"edit": {
+											"type": "string"
+										},
+										"openLabel": {
+											"type": "string"
+										},
+										"growthLabel": {
+											"type": "string"
+										},
+										"hint": {
+											"type": "string"
+										},
+										"invalid": {
+											"type": "string"
+										},
+										"save": {
+											"type": "string"
+										},
+										"saved": {
+											"type": "string"
+										},
+										"saveError": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"title",
+										"week",
+										"limit",
+										"noLimit",
+										"over",
+										"edit",
+										"openLabel",
+										"growthLabel",
+										"hint",
+										"invalid",
+										"save",
+										"saved",
+										"saveError"
+									]
 								}
 							},
 							"required": [
@@ -16870,7 +16948,8 @@
 								"toApprovals",
 								"denied",
 								"deniedEmpty",
-								"toJournal"
+								"toJournal",
+								"bugBalance"
 							]
 						},
 						"permanent": {

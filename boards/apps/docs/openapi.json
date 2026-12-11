@@ -7050,6 +7050,106 @@
           "items"
         ]
       },
+      "ForestBugBalance": {
+        "type": "object",
+        "properties": {
+          "settings": {
+            "type": "object",
+            "properties": {
+              "openBugs": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 1,
+                "maximum": 100000,
+                "description": "Open bugs at which the product is over its limit; null — no limit."
+              },
+              "weeklyGrowth": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 1,
+                "maximum": 10000,
+                "description": "Net bug growth over 7 days (new bugs minus closed bugs) at which the product is over its limit; null — no limit."
+              }
+            },
+            "required": [
+              "openBugs",
+              "weeklyGrowth"
+            ],
+            "additionalProperties": false
+          },
+          "openBugs": {
+            "type": "number",
+            "description": "Open bugs in the projects you may open."
+          },
+          "newBugs": {
+            "type": "number",
+            "description": "Bugs created in the last 7 days."
+          },
+          "closedBugs": {
+            "type": "number",
+            "description": "Bugs closed in the last 7 days."
+          },
+          "weeklyGrowth": {
+            "type": "number",
+            "description": "newBugs minus closedBugs; negative when more bugs were closed than created."
+          },
+          "over": {
+            "type": "object",
+            "properties": {
+              "openBugs": {
+                "type": "boolean"
+              },
+              "weeklyGrowth": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "openBugs",
+              "weeklyGrowth"
+            ]
+          }
+        },
+        "required": [
+          "settings",
+          "openBugs",
+          "newBugs",
+          "closedBugs",
+          "weeklyGrowth",
+          "over"
+        ]
+      },
+      "ForestBugBalanceSettings": {
+        "type": "object",
+        "properties": {
+          "openBugs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 100000,
+            "description": "Open bugs at which the product is over its limit; null — no limit."
+          },
+          "weeklyGrowth": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 10000,
+            "description": "Net bug growth over 7 days (new bugs minus closed bugs) at which the product is over its limit; null — no limit."
+          }
+        },
+        "required": [
+          "openBugs",
+          "weeklyGrowth"
+        ],
+        "additionalProperties": false
+      },
       "PermanentQuestions": {
         "type": "object",
         "properties": {
@@ -30164,6 +30264,144 @@
           },
           "403": {
             "description": "Missing task:read permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/ApiKeyRateLimited"
+          }
+        }
+      }
+    },
+    "/forest/{workspaceId}/bug-balance": {
+      "get": {
+        "operationId": "getForestBugBalance",
+        "tags": [
+          "Forest"
+        ],
+        "summary": "Bug balance of the product",
+        "description": "Open bugs and the net bug growth over 7 days against the product's limits (R-073). Counted over the projects you may open, like the Pulse.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "workspaceId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The bug balance",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForestBugBalance"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing task:read permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/ApiKeyRateLimited"
+          }
+        }
+      },
+      "put": {
+        "operationId": "setForestBugBalance",
+        "tags": [
+          "Forest"
+        ],
+        "summary": "Set the product's bug limits",
+        "description": "The product's main admin sets the limits: people with the workspace's manage-settings permission only, not API keys or agents. Only this key of the workspace metadata changes.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "workspaceId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForestBugBalanceSettings"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The bug balance with the new limits",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForestBugBalance"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid limits",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission or not a user session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Workspace not found",
             "content": {
               "application/json": {
                 "schema": {

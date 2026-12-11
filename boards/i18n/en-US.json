@@ -4079,7 +4079,24 @@
 				"toApprovals": "All requests",
 				"denied": "Refused in the last day",
 				"deniedEmpty": "Nothing was refused in the last day.",
-				"toJournal": "Open the feed"
+				"toJournal": "Open the feed",
+				"bugBalance": {
+					"title": "Bug balance",
+					"open_one": "{{count}} open bug",
+					"open_other": "{{count}} open bugs",
+					"week": "{{growth}} in 7 days ({{created}} new, {{closed}} closed)",
+					"limit": "limit {{limit}}",
+					"noLimit": "no limit",
+					"over": "Over the limit: bugs go first in the plan",
+					"edit": "Change limits",
+					"openLabel": "Open bugs",
+					"growthLabel": "Growth in 7 days",
+					"hint": "An empty field means no limit. New features are not blocked.",
+					"invalid": "Enter a whole number from 1, or leave the field empty.",
+					"save": "Save",
+					"saved": "Bug limits saved",
+					"saveError": "Could not save the bug limits"
+				}
 			},
 			"permanent": {
 				"lanes": {
