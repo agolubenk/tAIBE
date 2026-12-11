@@ -1,8 +1,8 @@
 import { z } from "../../openapi";
 import { bugBalanceSettingsSchema } from "../bug-balance/bug-balance-settings";
 
-// TB-171 (R-073, F-23-3): over a limit, the Pulse shows a signal and bugs go
-// first in the plan; new features are not blocked.
+// TB-171 (R-073, F-23-3): over a limit, the Pulse shows a signal; new
+// features are not blocked and no order changes here.
 export const bugBalanceSchema = z
   .object({
     settings: bugBalanceSettingsSchema,

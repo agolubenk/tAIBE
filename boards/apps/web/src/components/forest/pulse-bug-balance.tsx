@@ -9,7 +9,8 @@ import { PulseBugLimitsForm } from "./pulse-bug-limits-form";
 import { PulseSection } from "./pulse-section";
 
 // TB-171 (R-073, F-23-3): bugs against the product's limits. Over a limit the
-// Pulse shows a signal and bugs go first in the plan; features are not blocked.
+// Pulse shows a signal; nothing is blocked. «Bugs before features» is the
+// agents' order of work (.claude/rules/01-base.md), not a reorder done here.
 export function PulseBugBalance({ workspaceId }: { workspaceId: string }) {
   const { t } = useTranslation();
   const balance = useBugBalance(workspaceId);

@@ -547,6 +547,9 @@ export const auth = betterAuth({
       organizationHooks: {
         // TB-171: the update replaces metadata as a whole; the bug limits key
         // belongs to its own route, so an update keeps the stored value.
+        // Known limit: better-auth writes outside this read, so a limits save
+        // that lands between the two is lost (the older limits stay, shown in
+        // the Pulse). Both are rare admin writes; a lock needs a migration.
         beforeUpdateOrganization: async ({ organization, member }) => {
           if (!organization.metadata) return;
           const [row] = await db

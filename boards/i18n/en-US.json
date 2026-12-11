@@ -4087,7 +4087,7 @@
 					"week": "{{growth}} in 7 days ({{created}} new, {{closed}} closed)",
 					"limit": "limit {{limit}}",
 					"noLimit": "no limit",
-					"over": "Over the limit: bugs go first in the plan",
+					"over": "Over the limit: take bugs before new features",
 					"edit": "Change limits",
 					"openLabel": "Open bugs",
 					"growthLabel": "Growth in 7 days",
