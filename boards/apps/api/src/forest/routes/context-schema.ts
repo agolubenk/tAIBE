@@ -121,7 +121,7 @@ export const cardContextSchema = z
       )
       .openapi({
         description:
-          "Sections that had more than the pack holds; read them in full from their own endpoints.",
+          "Sections that had more than the pack holds; read them in full from their own endpoints. knownIssues: more accepted cards than the pack holds, or the section could not be read; the pack keeps the own tree first and the nearest reviews, the rest are cards with permanence accepted in the tree (GET /api/forest/{workspaceId}/trees/{rootId}) and in the trees of its sectors.",
       }),
   })
   .openapi("ForestCardContext");

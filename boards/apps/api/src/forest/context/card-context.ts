@@ -49,7 +49,12 @@ export async function buildCardContext(
     getTaskRelations(taskId, workspaceId, userId),
     loadContextComments(taskId, CONTEXT_LIMITS.comments + 1),
     loadContextHistory(taskId, CONTEXT_LIMITS.history + 1),
-    loadKnownIssues(taskId, workspaceId, userId),
+    // An extra section (rule 9): its failure leaves it empty and marked cut,
+    // the rest of the pack still answers.
+    loadKnownIssues(taskId, workspaceId, userId).catch((error: unknown) => {
+      console.error("card context: known issues not read", error);
+      return null;
+    }),
   ]);
   if (!task) throw new HTTPException(404, { message: "Task not found" });
 
@@ -58,7 +63,9 @@ export async function buildCardContext(
     relations: capSection(toContextRelations(taskId, relations), "relations"),
     comments: capSection(comments, "comments"),
     history: capSection(history, "history"),
-    knownIssues: fitKnownIssues(knownIssues),
+    knownIssues: knownIssues
+      ? fitKnownIssues(knownIssues)
+      : { items: [], cut: true },
   };
   const truncated = (Object.keys(sections) as ContextSection[]).filter(
     (section) => sections[section].cut,

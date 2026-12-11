@@ -1,11 +1,24 @@
 import { eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import db, { schema } from "../../apps/api/src/database";
+import { loadKnownIssues } from "../../apps/api/src/forest/context/load-known-issues";
 import { EPISODE_ACTION } from "../../apps/api/src/forest/permanence/episode-action";
 import { resetTestDatabase } from "./helpers/database";
 import { createProjectFixture } from "./helpers/fixtures";
 import { addTask, createForest, relate } from "./helpers/forest";
 import { addRestrictedMember, asMember } from "./helpers/forest-members";
+
+// The real reader; one test makes it fail once.
+vi.mock(
+  "../../apps/api/src/forest/context/load-known-issues",
+  async (original) => {
+    const real =
+      await original<
+        typeof import("../../apps/api/src/forest/context/load-known-issues")
+      >();
+    return { ...real, loadKnownIssues: vi.fn(real.loadKnownIssues) };
+  },
+);
 
 // TB-45 rules 8–9, acceptance 10, 11, 14. Synthetic cards only.
 // Fake secret assembled at runtime, so this file holds no key-shaped literal.
@@ -201,6 +214,26 @@ describe("API integration: permanent questions in Pulse (TB-45 rule 8)", () => {
     expect(items.every((item) => item.hot === false)).toBe(true);
   });
 
+  it("keeps the list when a review date was edited past the schema", async () => {
+    const forest = await createForest();
+    const empty = await card(forest, "Принято: пустая дата");
+    await setPermanence(forest, empty.id, "accepted", accepted("—", ""));
+    const wrong = await card(forest, "Принято: 30 февраля");
+    await setPermanence(
+      forest,
+      wrong.id,
+      "accepted",
+      accepted("—", "2024-02-30"),
+    );
+
+    const fires = await forest.owner("/fires");
+    expect(fires.status).toBe(200);
+    const items = fires.body.items as Fire[];
+    expect(items.map((item) => [item.taskId, item.reason])).toEqual([
+      [wrong.id, "review_due"],
+    ]);
+  });
+
   it("hides the root of a moved episode from a member who may not open it", async () => {
     const forest = await createForest();
     const ws = forest.workspace.id;
@@ -315,6 +348,57 @@ describe("API integration: known issues in the context pack (TB-45 rule 9)", () 
       expect.objectContaining({ key: `${slug}-4`, boundary: null }),
     ]);
     expect(pack.body.truncated).not.toContain("knownIssues");
+  });
+
+  it("finds an accepted card deep in a sector tree, not under another root", async () => {
+    const forest = await createForest();
+    const ws = forest.workspace.id;
+    const rootA = await card(forest, "Дерево A", 1);
+    const work = await card(forest, "Рабочая карточка", 2);
+    await relate(rootA.id, work.id);
+    const rootB = await card(forest, "Дерево B", 3);
+    const mid = await card(forest, "Ветка B", 4);
+    await relate(rootB.id, mid.id);
+    const deep = await card(forest, "Принято глубоко в B", 5);
+    await relate(mid.id, deep.id);
+    await setPermanence(
+      forest,
+      deep.id,
+      "accepted",
+      accepted("глубоко", isoDay(3)),
+    );
+    await sector(ws, "Сектор", [rootA.id, rootB.id]);
+    const rootC = await card(forest, "Дерево C вне сектора", 6);
+    const underC = await card(forest, "Принято в C", 7);
+    await relate(rootC.id, underC.id);
+    await setPermanence(
+      forest,
+      underC.id,
+      "accepted",
+      accepted("в C", isoDay(1)),
+    );
+
+    const pack = await forest.owner(`/cards/${work.id}/context`);
+    expect(pack.status).toBe(200);
+    expect(pack.body.knownIssues.map((i: { key: string }) => i.key)).toEqual([
+      `${forest.project.slug}-5`,
+    ]);
+  });
+
+  it("answers the pack without known issues when their read fails", async () => {
+    const forest = await createForest();
+    const root = await card(forest, "Дерево");
+    const work = await card(forest, "Рабочая карточка");
+    await relate(root.id, work.id);
+    vi.mocked(loadKnownIssues).mockRejectedValueOnce(new Error("timeout"));
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const pack = await forest.owner(`/cards/${work.id}/context`);
+    error.mockRestore();
+    expect(pack.status).toBe(200);
+    expect(pack.body.id).toBe(work.id);
+    expect(pack.body.knownIssues).toEqual([]);
+    expect(pack.body.truncated).toContain("knownIssues");
   });
 
   it("holds at most 10 and grows the pack by at most 4 KB", async () => {

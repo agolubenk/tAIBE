@@ -31,7 +31,8 @@ export function fireDueAt(
 ): Date | null {
   if (reason === "episode_overdue") return dueDate;
   if (reason === "review_due" && reviewAt) {
-    return new Date(`${reviewAt}T00:00:00.000Z`);
+    const day = new Date(`${reviewAt}T00:00:00.000Z`);
+    return Number.isNaN(day.getTime()) ? null : day;
   }
   return null;
 }
