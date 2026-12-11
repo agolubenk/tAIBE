@@ -37,6 +37,12 @@ const FIELDS: [string[], string][] = [
   [["returnWhen"], "Вернуться, когда"],
 ];
 
+// The params are agent text inside the item the owner says «да» to. A line
+// break would leave the «Параметры:» list and forge a line such as
+// «Действие: …» (Control #601), so every shown text is one line.
+const BREAKS = /[\p{Cc}\u2028\u2029]/gu;
+const oneLine = (text: string) => text.replace(BREAKS, " ");
+
 // Own keys only: a value "toString" names nothing (GLM #601).
 const name = (names: Record<string, string> | undefined, value: string) =>
   names && Object.hasOwn(names, value) ? names[value] : undefined;
@@ -66,7 +72,8 @@ function unshown(value: unknown, path: string[]): string[] {
       unshown(inner, [...path, key]),
     );
   }
-  return [`${path.join(".")}: ${JSON.stringify(value)}`];
+  // JSON escapes breaks in a value, not in a key: the key is data too.
+  return [`${oneLine(path.join("."))}: ${JSON.stringify(value)}`];
 }
 
 function at(params: Record<string, unknown>, path: string[]): unknown {
@@ -82,11 +89,11 @@ function shown(path: string[], value: unknown, time: (d: Date) => string) {
   const key = path[path.length - 1] ?? "";
   if (key === "dueAt" && typeof value === "string") {
     const date = new Date(value);
-    return Number.isNaN(date.getTime()) ? value : time(date);
+    return Number.isNaN(date.getTime()) ? oneLine(value) : time(date);
   }
   if (typeof value === "string") {
     // key is a FIELDS path, not params data; the value is data.
-    return name(VALUE[key], value) ?? value;
+    return name(VALUE[key], value) ?? oneLine(value);
   }
   return typeof value === "object" ? JSON.stringify(value) : String(value);
 }
@@ -101,9 +108,9 @@ export function permanenceLines(
   try {
     parsed = JSON.parse(stored);
   } catch {
-    return [stored];
+    return [oneLine(stored)];
   }
-  if (!isRecord(parsed)) return [stored];
+  if (!isRecord(parsed)) return [oneLine(stored)];
   const params = parsed;
   const lines = FIELDS.flatMap(([path, label]) => {
     const value = at(params, path);
