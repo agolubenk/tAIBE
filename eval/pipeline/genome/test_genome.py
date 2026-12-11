@@ -194,24 +194,42 @@ class ProductDefaultModeTest(unittest.TestCase):
             self.assertEqual(mode, 'bypassPermissions')
             for role in NEEDED:
                 with open(os.path.join(out, f'{role}.json'), encoding='utf-8') as f:
-                    self.assertEqual(json.load(f)['permissions'].get('defaultMode'), 'bypassPermissions')
+                    g = json.load(f)
+                with self.subTest(role=role):
+                    self.assertEqual(g['permissions'].get('defaultMode'), 'bypassPermissions')
+                    # bypass не срезает ограждения: deny остаётся, PreToolUse-хуки остаются (линза 11.12, major).
+                    self.assertTrue(g['permissions'].get('deny'), 'deny-список пуст')
+                    self.assertIn('PreToolUse', g['hooks'])
             return
         self.fail('instances/ has no taibe')
 
     def test_default_product_unchanged(self):
-        _slug, out, _root, _reflex, _off, mode = build.products()[0]
+        first = build.products()[0]
+        slug, out, _root, _reflex, _off, mode = first
+        shared = os.path.join(build.HERE, '..', '..', '..', 'instances', '_shared.json')
+        if os.path.exists(shared):
+            with open(shared, encoding='utf-8') as f:  # инвариант: первый продукт — дефолтный
+                self.assertEqual(json.load(f)['default_product'], slug)
         self.assertIsNone(mode)
         for role in NEEDED:
             with open(os.path.join(out, f'{role}.json'), encoding='utf-8') as f:
                 self.assertNotIn('defaultMode', json.load(f)['permissions'])
 
     def test_mode_is_validated(self):
+        for mode in build.PERMISSION_MODES:
+            self.assertEqual(build.product_mode({'genome': {'defaultMode': mode}}, 's'), mode)
         self.assertIsNone(build.product_mode({}, 's'))
         self.assertIsNone(build.product_mode({'genome': {'disabledMcpjsonServers': ['x']}}, 's'))
-        self.assertEqual(build.product_mode({'genome': {'defaultMode': 'acceptEdits'}}, 's'), 'acceptEdits')
-        for bad in ('yolo', 1, 'BYPASS', ''):
-            with self.subTest(bad=bad), self.assertRaises(SystemExit):
+        self.assertIsNone(build.product_mode({'genome': {'defaultMode': None}}, 's'))  # откат без удаления ключа
+        for bad in ('yolo', 1, 'BYPASS', '', ['bypassPermissions']):
+            with self.subTest(bad=bad), self.assertRaises(SystemExit) as cm:
                 build.product_mode({'genome': {'defaultMode': bad}}, 's')
+            self.assertNotIn(cm.exception.code, (None, 0))
+            self.assertIn('instances/s.json', str(cm.exception))
+            self.assertIn('defaultMode', str(cm.exception))
+        with self.assertRaises(SystemExit) as cm:
+            build.product_mode({'genome': 'off'}, 's')
+        self.assertIn('genome', str(cm.exception))
 
 
 if __name__ == '__main__':

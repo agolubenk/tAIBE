@@ -132,13 +132,19 @@ def product_off(cfg, slug):
     return tuple(off)
 
 
-PERMISSION_MODES = ('default', 'acceptEdits', 'plan', 'dontAsk', 'bypassPermissions')
+PERMISSION_MODES = ('default', 'acceptEdits', 'plan', 'bypassPermissions')
 
 
 def product_mode(cfg, slug):
     """genome.defaultMode of the product: permissions.defaultMode of every role genome of the product (SE-229).
-    tAIBE sets bypassPermissions: harness roles run unattended; the deny list and PreToolUse hooks stay the rails."""
-    mode = (cfg.get('genome') or {}).get('defaultMode')
+    tAIBE sets bypassPermissions: harness roles run unattended; the deny list and PreToolUse hooks stay the rails.
+    The allowlist mirrors the permission modes of the harness settings — on a Claude Code update, re-check it."""
+    g = cfg.get('genome')
+    if g is None:
+        return None
+    if not isinstance(g, dict):
+        raise SystemExit(f'instances/{slug}.json: genome — объект, got {g!r}')
+    mode = g.get('defaultMode')
     if mode is None:
         return None
     if mode not in PERMISSION_MODES:
