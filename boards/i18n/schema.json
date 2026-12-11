@@ -16809,6 +16809,28 @@
 								"urgent": {
 									"type": "string"
 								},
+								"reason": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"episodeOverdue": {
+											"type": "string"
+										},
+										"reviewDue": {
+											"type": "string"
+										}
+									},
+									"required": ["episodeOverdue", "reviewDue"]
+								},
+								"root": {
+									"type": "string"
+								},
+								"overdue": {
+									"type": "string"
+								},
+								"reviewFrom": {
+									"type": "string"
+								},
 								"since": {
 									"type": "string"
 								},
@@ -16838,6 +16860,10 @@
 								"bug",
 								"bugSeverity",
 								"urgent",
+								"reason",
+								"root",
+								"overdue",
+								"reviewFrom",
 								"since",
 								"waiting",
 								"waitingEmpty",

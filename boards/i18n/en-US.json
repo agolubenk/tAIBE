@@ -4061,11 +4061,18 @@
 			},
 			"pulse": {
 				"fires": "What is on fire",
-				"firesEmpty": "No open bugs or urgent cards.",
+				"firesEmpty": "No open bugs, urgent cards, overdue episodes or reviews due.",
 				"hot": "Hot",
 				"bug": "Bug",
 				"bugSeverity": "Bug: {{severity}}",
 				"urgent": "Urgent",
+				"reason": {
+					"episodeOverdue": "Episode overdue",
+					"reviewDue": "Review due"
+				},
+				"root": "Root:",
+				"overdue": "due {{when}}",
+				"reviewFrom": "review since {{date}}",
 				"since": "open since {{when}}",
 				"waiting": "Waiting for you",
 				"waitingEmpty": "Nothing waits for an answer.",
