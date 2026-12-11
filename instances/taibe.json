@@ -221,6 +221,7 @@
     "match": "-taibe(-|\\d|$)"
   },
   "genome": {
+    "defaultMode": "bypassPermissions",
     "disabledMcpjsonServers": [
       "ai-council"
     ]

@@ -151,7 +151,7 @@ class McpServersOffTest(unittest.TestCase):
 
     def test_taibe_turns_the_council_off_in_every_role(self):
         """Until OPS-23 Ф3 the tAIBE host has no council data (CouncilDbMissing): no role starts it there."""
-        for slug, out, _root, _reflex, off in build.products():
+        for slug, out, _root, _reflex, off, _mode in build.products():
             if slug != 'taibe':
                 continue
             self.assertEqual(off, ('ai-council',))
@@ -166,7 +166,7 @@ class ProductGenomeTest(unittest.TestCase):
     """OPS-25 Ф3: геном каждого продукта несёт TAIBE_PRODUCT и пути своего checkout."""
 
     def test_every_product_has_six_roles_with_its_env_and_root(self):
-        for slug, out, root, _reflex, _off in build.products():
+        for slug, out, root, _reflex, _off, _mode in build.products():
             with self.subTest(product=slug):
                 for role in NEEDED:
                     with open(os.path.join(out, f'{role}.json'), encoding='utf-8') as f:
@@ -178,8 +178,40 @@ class ProductGenomeTest(unittest.TestCase):
     def test_non_default_products_live_in_their_subfolder(self):
         rest = build.products()[1:]
         self.assertTrue(rest, 'instances/ has a second product')
-        for slug, out, _root, _reflex, _off in rest:
+        for slug, out, _root, _reflex, _off, _mode in rest:
             self.assertEqual(out, os.path.join(build.HERE, slug))
+
+
+class ProductDefaultModeTest(unittest.TestCase):
+    """SE-229: genome.defaultMode of a product lands in permissions.defaultMode of its role genomes.
+    tAIBE sets bypassPermissions (non-stop harness, owner order 11.12): roles ask no tool confirmations;
+    the deny list and PreToolUse hooks stay the rails, merges stay with Control and the owner."""
+
+    def test_taibe_genomes_carry_bypass(self):
+        for slug, out, _root, _reflex, _off, mode in build.products():
+            if slug != 'taibe':
+                continue
+            self.assertEqual(mode, 'bypassPermissions')
+            for role in NEEDED:
+                with open(os.path.join(out, f'{role}.json'), encoding='utf-8') as f:
+                    self.assertEqual(json.load(f)['permissions'].get('defaultMode'), 'bypassPermissions')
+            return
+        self.fail('instances/ has no taibe')
+
+    def test_default_product_unchanged(self):
+        _slug, out, _root, _reflex, _off, mode = build.products()[0]
+        self.assertIsNone(mode)
+        for role in NEEDED:
+            with open(os.path.join(out, f'{role}.json'), encoding='utf-8') as f:
+                self.assertNotIn('defaultMode', json.load(f)['permissions'])
+
+    def test_mode_is_validated(self):
+        self.assertIsNone(build.product_mode({}, 's'))
+        self.assertIsNone(build.product_mode({'genome': {'disabledMcpjsonServers': ['x']}}, 's'))
+        self.assertEqual(build.product_mode({'genome': {'defaultMode': 'acceptEdits'}}, 's'), 'acceptEdits')
+        for bad in ('yolo', 1, 'BYPASS', ''):
+            with self.subTest(bad=bad), self.assertRaises(SystemExit):
+                build.product_mode({'genome': {'defaultMode': bad}}, 's')
 
 
 if __name__ == '__main__':
