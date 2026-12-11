@@ -1,5 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { EventEmitter } from "node:events";
+import { trackHandler } from "./in-flight";
+
+export { settleEventHandlers } from "./in-flight";
 
 const EVENTS = new EventEmitter();
 EVENTS.setMaxListeners(100);
@@ -47,31 +50,21 @@ export async function publishEvent(
   }
 }
 
-// Handlers outlive the producer: emit() does not wait for them. A test that
-// truncates the database while one still holds a table lock deadlocks (40P01).
-const inFlight = new Set<Promise<void>>();
-
-export async function settleEventHandlers(): Promise<void> {
-  // A handler can publish again, so wait until no new handler started.
-  while (inFlight.size > 0) await Promise.allSettled([...inFlight]);
-}
-
 export async function subscribeToEvent<T>(
   eventType: string,
   handler: (data: T) => Promise<void>,
 ): Promise<void> {
   try {
     EVENTS.on(eventType, (payload: EventPayload<T>) => {
-      const run = (async () => {
-        try {
-          await handler(payload.data);
-        } catch (error) {
-          console.error(`Error processing event ${eventType}:`, error);
-        }
-      })();
-      inFlight.add(run);
-      void run.finally(() => inFlight.delete(run));
-      return run;
+      return trackHandler(
+        (async () => {
+          try {
+            await handler(payload.data);
+          } catch (error) {
+            console.error(`Error processing event ${eventType}:`, error);
+          }
+        })(),
+      );
     });
   } catch (error) {
     console.error("Failed to subscribe to event:", error);
