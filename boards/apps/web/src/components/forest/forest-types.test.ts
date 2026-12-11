@@ -11,6 +11,11 @@ describe("visibleForestTabs (TB-156)", () => {
     expect(visibleForestTabs(false)).not.toContain("queue");
     expect(visibleForestTabs(false)).toHaveLength(FOREST_TABS.length - 1);
   });
+
+  // TB-45 rule 5: every member with task:read sees the permanent questions.
+  it("shows the permanent questions to every member", () => {
+    expect(visibleForestTabs(false)).toContain("permanent");
+  });
 });
 
 describe("isForestOwnerRole (TB-156)", () => {

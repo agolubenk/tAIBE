@@ -1,0 +1,53 @@
+{
+  "key": "OPS-114",
+  "branch": "fix/local-leaves-honest-probe",
+  "model": "hf.co/peculiar-ragdoll/Tiel-Coder-35B-A3B-GGUF:UD-IQ3_S",
+  "defaults": {
+    "max_answer_tokens": 12000,
+    "timeout_min": 15
+  },
+  "notify": "boards",
+  "product": "taibe",
+  "common": {
+    "constraints": [
+      "Use only the Python standard library. Python 3.10 or later.",
+      "Keep the names, the arguments, the constants and the docstrings of the contract file. Replace each `raise NotImplementedError` with code. You can add private helper functions with a leading underscore.",
+      "Remove the mark `# noqa: F401 — leaf …` of an import that the code now uses. Do not add other imports to the contract file, except from the standard library.",
+      "A file has max 500 lines. A function has max 100 lines. A line has max 120 characters.",
+      "Write new comments in English."
+    ]
+  },
+  "leaves": [
+    {
+      "id": "L1",
+      "card": "OPS-114",
+      "after": [],
+      "goal": "Write the code of the functions in the contract file `infra/local-leaves/probe_rules.py`: the dispatcher refuses a lens probe whose broad `except` handler prints DEFECT, because a crash of the probe is not a defect of the code.",
+      "context": [
+        {
+          "title": "The contract file `infra/local-leaves/probe_rules.py` at base_sha",
+          "path": "infra/local-leaves/probe_rules.py",
+          "lang": "python"
+        }
+      ],
+      "files": [
+        "infra/local-leaves/probe_rules.py"
+      ],
+      "tests": [
+        "infra/local-leaves/test_probe_rules.py"
+      ],
+      "exact": [
+        "return handler.type is None or any(name in BROAD for name in handler_names(handler))",
+        "except (SyntaxError, ValueError):"
+      ],
+      "constraints": [
+        "Walk the trees with `ast.walk`. A dotted type such as `builtins.Exception` is an `ast.Attribute`: use its `attr`.",
+        "prints_mark() counts only `ast.Constant` nodes whose value is a `str`; a name such as `DEFECT` without quotes does not count."
+      ],
+      "gate": "python3 -I infra/local-leaves/test_probe_rules.py",
+      "acceptance": [
+        "The gate prints OK (10 tests)."
+      ]
+    }
+  ]
+}

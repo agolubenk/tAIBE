@@ -82,7 +82,8 @@ Python-сервис вне npm workspaces: `supervisor.py` (оркестраци
 `infra/ai-council/review_chain.sh <PR> <out.json>` из любой папки (хост с базой консилиума — `TAIBE_HOST_ROOT`, без неё
 repo_root продукта по умолчанию из `instances/`); одно звено — `glm_pr_review.py <PR> <out.json>
 [--backend opencode] [--resume <прошлый out.json>]` (`--dry-run` — план вызовов; спека §17.7). Репозиторий PR —
-`--repo owner/name`, `GH_REPO` или папка вызывающего (`pr_repo.py`); `run_id` в расходе — `<продукт>:pr-<N>`.
+`--repo owner/name`, `GH_REPO` или папка вызывающего (`pr_repo.py`); `run_id` в расходе — `<продукт>:pr-<N>`. Пакет PR на GLM с публикацией вердиктов — `review_batch.sh <папка> <owner/repo> <out> <PR>...`;
+перед GLM цепочка проверяет кредиты Coding Plan (`.claude/scripts/glm_quota.py can`, код 3 — не начато; `docs/ai/glm-helper.md`).
 
 ## Гейт
 

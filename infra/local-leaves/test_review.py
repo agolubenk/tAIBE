@@ -15,9 +15,12 @@ MAJOR = ('```json\n{"verdict": "changes", "findings": [{"severity": "major", "wh
 
 
 class ReviewTest(unittest.TestCase):
-    def test_three_lenses_three_models(self):
-        self.assertEqual(len({lens["model"] for lens in review.LENSES}), 3)
-        self.assertEqual([lens["id"] for lens in review.LENSES], ["correctness", "tests", "simplicity"])
+    def test_two_lenses_on_gpt_oss(self):
+        """Owner decision taibe-d-leaves-lenses-0312 = a: correctness and tests on gpt-oss:20b, no simplicity lens."""
+        self.assertEqual([(lens["id"], lens["model"], lens["think"]) for lens in review.LENSES],
+                         [("correctness", "gpt-oss:20b", "low"), ("tests", "gpt-oss:20b", "low")])
+        self.assertEqual(review.LENSES[0]["options"], review.LENSES[1]["options"])
+        self.assertNotIn("blocks", review.LENSES[0])
 
     def test_prompt_has_lens_packet_diff_and_log_tail(self):
         msgs = review.prompt(review.LENSES[0], "GOAL: x", "+a\n", "\n".join(f"l{i}" for i in range(100)))
@@ -63,16 +66,25 @@ class ReviewTest(unittest.TestCase):
 
     def test_decide_blocks_only_confirmed(self):
         ok = review.parse(APPROVE)
-        self.assertEqual(review.decide({"a": ok, "b": ok, "c": ok})["step"], "pass")
+        self.assertEqual(review.decide({"correctness": ok, "tests": ok})["step"], "pass")
         unconfirmed = review.parse(MAJOR)
-        d = review.decide({"a": ok, "b": unconfirmed, "c": ok})
+        d = review.decide({"correctness": ok, "tests": unconfirmed})
         self.assertEqual((d["step"], len(d["notes"])), ("pass", 2))
         confirmed = review.parse(MAJOR)
         confirmed["findings"][0]["confirmed"] = True
-        d = review.decide({"a": ok, "b": confirmed, "c": ok})
-        self.assertEqual((d["step"], d["blocking"][0]["lens"], d["notes"][0]["severity"]), ("changes", "b", "minor"))
-        d = review.decide({"a": ok, "b": None, "c": ok})
-        self.assertEqual((d["step"], d["missing"]), ("no_quorum", ["b"]))
+        d = review.decide({"correctness": ok, "tests": confirmed})
+        self.assertEqual((d["step"], d["blocking"][0]["lens"], d["notes"][0]["severity"]),
+                         ("changes", "tests", "minor"))
+        d = review.decide({"correctness": confirmed, "tests": None})
+        self.assertEqual((d["step"], d["blocking"][0]["lens"]), ("changes", "correctness"))
+
+    def test_quorum_is_both_lenses(self):
+        """Spec v0.8: a leaf without a verdict of one of the 2 lenses goes to Claude as no_quorum."""
+        ok = review.parse(APPROVE)
+        d = review.decide({"correctness": ok, "tests": None})
+        self.assertEqual((d["step"], d["missing"]), ("no_quorum", ["tests"]))
+        d = review.decide({"correctness": None, "tests": None})
+        self.assertEqual((d["step"], d["missing"]), ("no_quorum", ["correctness", "tests"]))
 
     def test_parse_keeps_the_probe(self):
         text = MAJOR.replace('"what": "Empty input crashes."', '"what": "Empty input crashes.", "probe": "print(1)"')

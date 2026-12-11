@@ -30,12 +30,8 @@ STARTED = time.time()     # SE-70: код старше этого — загру
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
-import actions  # noqa: E402
 import budget  # noqa: E402
-import gh_source  # noqa: E402
-import mem_health  # noqa: E402
 import release  # noqa: E402
-import role_watch  # noqa: E402
 import digest  # noqa: E402
 import sources  # noqa: E402
 from journal import ALL, DIGEST, NERVOUS, Journal, addressed, now_iso, read_from  # noqa: E402
@@ -147,9 +143,7 @@ def peer_emit(peer, write):
         return False
 
 
-POLLS = [("github", gh_source.poll_github), ("release", release.poll_release), ("queue", sources.poll_queue),
-         ("system", sources.poll_system), ("budget", actions.poll_budget), ("role_watch", role_watch.poll),
-         ("mem", mem_health.poll_mem_health)]
+from polls import POLLS, PRODUCT_POLLS  # noqa: E402  источники прохода (S45-4b: + guard)
 
 
 def one_pass(ctx, polls=None, finish=True):
@@ -168,9 +162,7 @@ def one_pass(ctx, polls=None, finish=True):
     close_pass(ctx)
 
 
-# ---------- Продукты (OPS-25) ----------
-# Свой репо продукта. Очередь и бюджет аккаунта общие — их обходит проход по умолчанию и раздаёт продуктам (Ф2b).
-PRODUCT_POLLS = [("github", gh_source.poll_github), ("release", release.poll_release)]   # S60-2
+# ---------- Продукты (OPS-25): PRODUCT_POLLS — polls.py ----------
 
 
 def load_products():

@@ -22,7 +22,10 @@ export function patchBoardTask(
     ...board.plannedTasks,
     ...board.archivedTasks,
   ].find((task) => task.id === taskId);
-  const belongs = patch && patch.projectId === board.id;
+  // A permanent question is not on the board (TB-45 rule 4): an update that
+  // says so takes the card out instead of putting it in a column.
+  const permanent = patch?.permanence != null;
+  const belongs = patch && patch.projectId === board.id && !permanent;
   const task =
     belongs && patch
       ? ({

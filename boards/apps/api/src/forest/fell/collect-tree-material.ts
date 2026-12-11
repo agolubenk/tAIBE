@@ -1,7 +1,17 @@
-import { and, eq, gt, inArray, ne, or, type SQL, sql } from "drizzle-orm";
+import {
+  and,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  ne,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import type { Tx } from "../tx";
-import { taskLeaseTable } from "../../database/forest-schema";
+import { cardMetaTable, taskLeaseTable } from "../../database/forest-schema";
 import {
   activityTable,
   assetTable,
@@ -38,14 +48,21 @@ async function descendantsByRoot(tx: Tx, rootIds: string[]) {
   return result.rows;
 }
 
+// TB-45 rule 10: an episode under a permanent question is felled on its own
+// once it is final; felling drops its link to the parent (fellInTx).
 async function assertRootsAreTrees(tx: Tx, rootIds: string[]) {
   const [parented] = await tx
     .select({ childId: taskRelationTable.targetTaskId })
     .from(taskRelationTable)
+    .leftJoin(
+      cardMetaTable,
+      eq(cardMetaTable.taskId, taskRelationTable.sourceTaskId),
+    )
     .where(
       and(
         inArray(taskRelationTable.targetTaskId, rootIds),
         eq(taskRelationTable.relationType, "subtask"),
+        isNull(cardMetaTable.permanence),
       ),
     )
     .limit(1);
