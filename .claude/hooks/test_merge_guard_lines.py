@@ -142,6 +142,11 @@ for form in ("gh zzalias 1\n<<<", "gh zzalias 1 &&\n<<<", "bash -c 'gh zzalias 1
     bash(f"SE-83: `<<<` без слова в конце не теряет находки: {form!r}", form, True)
 check("SE-83 split_commands: `⏎<<<` без слова — команда с уровнем",
       None if [m for *_, m in split_commands(tokenize("echo a\n<<<"))] == [(0, 0), (0, 0)] else "нет", False)
+for form in ("gh zzalias 1\n<&", "gh zzalias 1 &&\n<&", "bash -c 'gh zzalias 1\n<&'",
+             "gh zzalias 1\n<& | echo safe", "gh zzalias 1\n<& & echo safe"):
+    bash(f"SE-151: `<&` без слова не теряет находки: {form!r}", form, True)
+check("SE-151 split_commands: `⏎<&` без слова — команда с уровнем",
+      None if [m for *_, m in split_commands(tokenize("echo a\n<&"))] == [(0, 0), (0, 0)] else "нет", False)
 
 if __name__ == "__main__":
     finish(" — склейка строк")
