@@ -1,5 +1,8 @@
 # react-doctor — разбор встраивания
 
+> **Статус (2026-12-11):** ✅ встроен — шаг `boards-ci` (задача `lint`), только отчёт, TB-168 (S23-2):
+> `boards/scripts/react-doctor.mjs`, 426 правил (ошибки 368, доступность 57, `use-lazy-motion`), на `board-agents`
+> 11.12 — 326 находок по 27 правилам за 3 с. Вторая выборка 20 — через неделю отчёта.
 > **Статус (2026-11-14):** ✅ берём (вариант A, узкий набор правил) — замер release на `board-agents` (прогон
 > [43601268170](https://github.com/agolubenk/tAIBE/actions/runs/43601268170)) прошёл порог, разметка выборки — §«Замер».
 > Источник — [millionco/react-doctor](https://github.com/millionco/react-doctor),
