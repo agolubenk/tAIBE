@@ -15,7 +15,7 @@ from pathlib import Path
 import config as config_mod
 import knowledge_external as kx
 import knowledge_sources as ks
-from context_service import _split_markdown, index_project_knowledge, upsert_doc
+from context_service import _split_markdown, index_cards, index_project_knowledge, upsert_doc
 from retrieval import (EXPERIENCE_KINDS, KNOWLEDGE_KINDS, KNOWLEDGE_PER_KIND,
                        KNOWLEDGE_PRIORITY, Retriever)
 from store import Store
@@ -278,3 +278,18 @@ def graph_links(check) -> None:
         out = r.graph_evidence(["alpha"])
         check(f"знания: граф-улики находят соседей по ключу `{key}`",
               any("beta_mod" in repr(e) for e in out), out)
+
+
+def n005_corpus(tmp: Path, check) -> None:
+    """N-005 / AC-015 (TB-170): a react-doctor finding card stays out of the agents' corpus, others go in."""
+    barred = Store(tmp / "n005.db")
+    base = {"db": "bugs", "status": "to-do", "origin": "tboards", "is_final": 0, "body": "key={index}",
+            "modules": "[]", "tags": "[]", "subtask_ids": "[]", "comments": "[]", "content_hash": "h",
+            "half_baked": 0, "fetched_at": 0}
+    barred.upsert_card({**base, "card_id": "rd-1", "title": "react-doctor: no-array-index-key",
+                        "source": "react-doctor"})
+    barred.upsert_card({**base, "card_id": "rv-1", "title": "Ревью: гонка", "source": "review-chain"})
+    upsert_doc(barred, "rd-1", "card", "старый документ", "до TB-170")
+    index_cards(barred)
+    docs = {r["doc_id"] for r in barred.q("SELECT doc_id FROM corpus_meta WHERE kind = 'card'")}
+    check("AC-015: находок react-doctor в корпусе агентов нет, находка ревью есть", docs == {"rv-1"}, docs)

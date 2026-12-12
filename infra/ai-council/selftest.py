@@ -2773,6 +2773,7 @@ def test_knowledge_sources(tmp: Path) -> None:
     selftest_knowledge.py (вынесены, чтобы не раздувать этот файл)."""
     import selftest_knowledge
     selftest_knowledge.run(tmp, check)
+    selftest_knowledge.n005_corpus(tmp, check)
     selftest_knowledge.graph_links(check)
 
 

@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""TB-170: находки CI и ревью → карточки. Отпечаток, базовая линия, предел и отчёт — без сети."""
+import contextlib
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import findings_to_cards as ftc  # noqa: E402
+
+
+def doctor(*items):
+    return {"source": "react-doctor", "findings": [
+        {"source": "react-doctor", "rule": rule, "severity": "warn", "file": path, "line": line, "message": msg}
+        for rule, path, line, msg in items]}
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.root / "a.tsx").write_text("const x = 1;\n  items.map((v, i) => <li key={i} />)\n", encoding="utf-8")
+        self.baseline = self.root / "baseline.json"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, name, data):
+        path = self.root / name
+        path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        return str(path)
+
+    def run_main(self, *argv, post=None):
+        out = io.StringIO()
+        factory = (lambda: post) if post else None
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            code = ftc.main(["--root", str(self.root), "--baseline", str(self.baseline), *argv],
+                            post_factory=factory)
+        text = out.getvalue().strip().splitlines()
+        return code, json.loads(text[-1]) if text else {}
+
+
+class Fingerprint(Base):
+    def test_line_shift_keeps_the_fingerprint(self):
+        before = ftc.from_react_doctor(doctor(("no-array-index-key", "a.tsx", 2, "m")), self.root)
+        (self.root / "a.tsx").write_text("// new\nconst x = 1;\n items.map((v, i) =>   <li key={i} />)\n",
+                                         encoding="utf-8")
+        after = ftc.from_react_doctor(doctor(("no-array-index-key", "a.tsx", 3, "m")), self.root)
+        self.assertEqual(before[0]["fingerprint"], after[0]["fingerprint"])
+        self.assertRegex(before[0]["fingerprint"], r"^[0-9a-f]{64}$")
+
+    def test_tool_rule_and_path_split_findings(self):
+        one = ftc.fingerprint("react-doctor", "r1", "a.tsx", "x")
+        self.assertNotEqual(one, ftc.fingerprint("review-chain", "r1", "a.tsx", "x"))
+        self.assertNotEqual(one, ftc.fingerprint("react-doctor", "r2", "a.tsx", "x"))
+        self.assertNotEqual(one, ftc.fingerprint("react-doctor", "r1", "b.tsx", "x"))
+
+    def test_path_outside_the_root_reads_no_file(self):
+        self.assertEqual(ftc.source_line(self.root, "../etc/passwd", 1), "")
+
+    def test_review_finding_uses_the_code_line_not_the_model_text(self):
+        report = {"_meta": {"repo": "o/r", "pr": 7},
+                  "Корректность": {"findings": [{"severity": "major", "where": "a.tsx:2", "scenario": "s1",
+                                                 "fix": "f"}]}}
+        again = {"_meta": {"repo": "o/r", "pr": 8},
+                 "Корректность": {"findings": [{"severity": "major", "where": "a.tsx:2", "scenario": "другой текст",
+                                                "fix": "f"}]}}
+        first, second = ftc.from_review(report, self.root), ftc.from_review(again, self.root)
+        self.assertEqual(first[0]["fingerprint"], second[0]["fingerprint"])
+        self.assertEqual(first[0]["runUrl"], "https://github.com/o/r/pull/7")
+        self.assertEqual(first[0]["severity"], "medium")
+        self.assertEqual(first[0]["tool"], "review-chain")
+
+
+class Baseline(Base):
+    def test_no_baseline_refuses_to_report(self):
+        path = self.write("rd.json", doctor(("r", "a.tsx", 2, "m")))
+        code, _ = self.run_main("--react-doctor", path, "--project", "p1")
+        self.assertEqual(code, 2)
+
+    def test_first_run_with_the_baseline_makes_no_cards_and_a_new_finding_one(self):
+        today = self.write("rd.json", doctor(("r", "a.tsx", 2, "m"), ("r", "a.tsx", 1, "m")))
+        self.assertEqual(self.run_main("--react-doctor", today, "--write-baseline")[0], 0)
+        calls = []
+        post = lambda body: calls.append(body) or (200, {"action": "created"})  # noqa: E731
+        code, summary = self.run_main("--react-doctor", today, "--project", "p1", post=post)
+        self.assertEqual((code, summary["new"], calls), (0, 0, []))
+
+        (self.root / "b.tsx").write_text("bad()\n", encoding="utf-8")
+        tomorrow = self.write("rd2.json", doctor(("r", "a.tsx", 2, "m"), ("r", "b.tsx", 1, "m")))
+        code, summary = self.run_main("--react-doctor", tomorrow, "--project", "p1", "--run-url",
+                                      "https://github.com/o/r/actions/runs/5", post=post)
+        self.assertEqual((code, summary["new"], summary["created"]), (0, 1, 1))
+        self.assertEqual(calls[0]["source"], "react-doctor")
+        self.assertEqual(calls[0]["files"], ["b.tsx:1"])
+        self.assertEqual(calls[0]["runUrl"], "https://github.com/o/r/actions/runs/5")
+
+    def test_prune_drops_fixed_findings_of_this_tool_only(self):
+        today = self.write("rd.json", doctor(("r", "a.tsx", 2, "m"), ("r", "a.tsx", 1, "m")))
+        self.run_main("--react-doctor", today, "--write-baseline")
+        review = self.write("rv.json", {"L": {"findings": [{"severity": "minor", "where": "a.tsx:1",
+                                                             "scenario": "s"}]}})
+        self.run_main("--review", review, "--write-baseline")
+        self.assertEqual(len(ftc.load_baseline(self.baseline)), 3)
+
+        fixed = self.write("rd2.json", doctor(("r", "a.tsx", 2, "m")))
+        code, summary = self.run_main("--react-doctor", fixed, "--prune", "--dry-run")
+        self.assertEqual((code, summary["new"]), (0, 0))
+        tools = sorted(v.split(" ", 1)[0] for v in ftc.load_baseline(self.baseline).values())
+        self.assertEqual(tools, ["react-doctor", "review-chain"])
+
+    def test_too_many_new_findings_are_refused(self):
+        self.baseline.write_text(json.dumps({"version": 1, "fingerprints": {}}), encoding="utf-8")
+        many = self.write("rd.json", doctor(*[(f"r{i}", "a.tsx", 1, "m") for i in range(3)]))
+        code, summary = self.run_main("--react-doctor", many, "--max", "2", "--project", "p1",
+                                      post=lambda _body: (200, {"action": "created"}))
+        self.assertEqual(code, 3)
+        self.assertIn("refused", summary)
+
+    def test_a_bad_baseline_fingerprint_stops_the_run(self):
+        self.baseline.write_text(json.dumps({"fingerprints": {"short": "x"}}), encoding="utf-8")
+        with self.assertRaises(ValueError):
+            ftc.load_baseline(self.baseline)
+
+
+class Report(Base):
+    def test_counts_actions_and_failures(self):
+        self.baseline.write_text(json.dumps({"version": 1, "fingerprints": {}}), encoding="utf-8")
+        rd = self.write("rd.json", doctor(("r1", "a.tsx", 1, "m"), ("r2", "a.tsx", 2, "m"), ("r3", "a.tsx", 1, "m")))
+        answers = iter([(200, {"action": "created"}), (200, {"action": "commented"}), (500, None)])
+        code, summary = self.run_main("--react-doctor", rd, "--project", "p1", post=lambda body: next(answers))
+        self.assertEqual(code, 1)
+        self.assertEqual((summary["created"], summary["commented"], summary["failed"]), (1, 1, 1))
+
+    def test_the_same_finding_twice_in_one_run_is_one_call(self):
+        self.baseline.write_text(json.dumps({"version": 1, "fingerprints": {}}), encoding="utf-8")
+        rd = self.write("rd.json", doctor(("r", "a.tsx", 1, "m"), ("r", "a.tsx", 1, "m")))
+        calls = []
+        self.run_main("--react-doctor", rd, "--project", "p1",
+                      post=lambda body: calls.append(body) or (200, {"action": "created"}))
+        self.assertEqual(len(calls), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
