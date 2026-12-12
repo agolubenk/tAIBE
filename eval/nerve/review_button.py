@@ -1,7 +1,7 @@
 """TB-23 S23-6 (TB-172): review «по кнопке» — what the Nerve does with the label `review-requested` on a PR.
 
 Contract for leaf L1 (`docs/specs/local-leaves.md`, v0.6). Tests: `eval/nerve/test_review_button.py`. Spec:
-`docs/specs/phase-c-stage2.md` §3 S23-6. Pure functions: no gh call, no file. `gh_source.py` (Claude) reads the
+`docs/specs/phase-c-stage2.md` §3 S23-6. Pure functions: no gh call, no file. `review_wire.py` reads the
 labels and the head repository of each open PR and does the actions of plan(): start the review chain on the Mac,
 remove the label of a fork PR with FORK_COMMENT, report a stale or unknown PR to the coordinator.
 
