@@ -573,6 +573,31 @@ class GithubPollTest(unittest.TestCase):
         self.assertEqual((p["checks"], p["head"]), (["SUCCESS"], "a" * 40))
         self.assertIn("author", p)
 
+    def test_latest_check_run_replaces_old_failure(self):
+        rollup = [
+            {"workflowName": "checks CI", "name": "dependency advisories (ratchet)",
+             "startedAt": "2026-12-04T13:28:30Z", "completedAt": "2026-12-04T13:28:47Z",
+             "conclusion": "FAILURE"},
+            {"workflowName": "checks CI", "name": "dependency advisories (ratchet)",
+             "startedAt": "2026-12-07T22:22:42Z", "completedAt": "2026-12-07T22:23:03Z",
+             "conclusion": "SUCCESS"},
+        ]
+        sources.run = lambda _cmd, stdin=None, timeout=30: (0, json.dumps({"statusCheckRollup": rollup}), "")
+        _, _, checks = gh_source._gh_pr(FakeGh.REPO, 600, "statusCheckRollup")
+        self.assertEqual(checks, ["SUCCESS"])
+        self.assertEqual(quorum.ci_state(checks), "ok")
+
+    def test_check_run_key_includes_workflow_name(self):
+        rollup = [
+            {"workflowName": "boards CI", "name": "lint", "startedAt": "2026-12-07T22:22:41Z",
+             "completedAt": "2026-12-07T22:23:18Z", "conclusion": "SUCCESS"},
+            {"workflowName": "checks CI", "name": "lint", "startedAt": "2026-12-07T22:22:42Z",
+             "completedAt": "2026-12-07T22:23:01Z", "conclusion": "FAILURE"},
+        ]
+        sources.run = lambda _cmd, stdin=None, timeout=30: (0, json.dumps({"statusCheckRollup": rollup}), "")
+        _, _, checks = gh_source._gh_pr(FakeGh.REPO, 600, "statusCheckRollup")
+        self.assertCountEqual(checks, ["SUCCESS", "FAILURE"])
+
     def test_lens_accepts_reach_quorum_and_author_line_is_not_changes(self):
         """TB-84, повтор HR #478: строка автора «Голова <sha> — … (CHANGES на <старая>)» раньше давала changes на голову."""
         head = "2bc2b66ff" + "0" * 31
