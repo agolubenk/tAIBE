@@ -60,6 +60,12 @@ class ReviewTest(unittest.TestCase):
             with self.assertRaises(review.BadVerdict):
                 review.parse(bad)
 
+    def test_parse_rejects_malformed_findings_in_approve(self):
+        for findings in ('null', '[null]', '[{"severity":"minor","what":"x"}]',
+                         '[{"severity":"major","where":"a.py:1","what":""}]'):
+            with self.subTest(findings=findings), self.assertRaises(review.BadVerdict):
+                review.parse(f'{{"verdict":"approve","findings":{findings}}}')
+
     def test_parse_approve_with_major_becomes_changes(self):
         text = MAJOR.replace('"changes"', '"approve"')
         self.assertEqual(review.parse(text)["verdict"], "changes")

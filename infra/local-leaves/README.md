@@ -48,3 +48,6 @@
 ```bash
 for t in infra/local-leaves/test_*.py; do python3 -I "$t" || exit 1; done
 ```
+
+Evaluation scripts save every case result before they exit. They return exit code 2 if a model call fails or a response
+has no valid verdict; do not score an incomplete run.
