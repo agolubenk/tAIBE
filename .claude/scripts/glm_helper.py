@@ -30,6 +30,10 @@ COMPACT_WINDOW = 128000
 GLM_DIR = Path(os.environ.get("GLM_CLAUDE_DIR", "~/.claude-glm")).expanduser()
 MAIN_DIR = Path("~/.claude").expanduser()
 CARD = LAYER / "process/prompts/GLM-HELPER.md"
+# The work loop (owner 12.12): how a working session acts. GLM read the rules but only reported: 0 edits in 4
+# sessions of 08-11.12. The loop goes into the system prompt, where the model follows it best.
+LOOP = LAYER / "process/prompts/WORK-LOOP.md"
+PROMPT = "system-prompt.md"
 SHARED = ("CLAUDE.md", "rules", "skills", "hooks", "plugins", "agents", "commands", "keybindings.json")
 COPIED = ("settings.json",)  # a copy on each launch: a write of the GLM session (permissions, hooks) stays in its dir
 KEEP_TOP = ("hasCompletedOnboarding", "lastOnboardingVersion", "mcpServers", "installMethod", "theme",
@@ -128,6 +132,14 @@ def keep_bytes(path: Path, before) -> bool:
     return same
 
 
+def system_prompt(glm_dir: Path | None = None, parts: tuple = (CARD, LOOP)) -> Path:
+    """The role card and the work loop in one file: Claude Code takes one --append-system-prompt-file."""
+    text = "\n\n".join(part.read_text(encoding="utf-8").rstrip() for part in parts) + "\n"
+    target = (glm_dir or GLM_DIR) / PROMPT
+    write_private(target, text)
+    return target
+
+
 def main(argv: list) -> int:
     if not argv or argv[0] != "launch":
         print(__doc__)
@@ -142,16 +154,18 @@ def main(argv: list) -> int:
         print(summary(q, now))
         if q["h5"]["left"] < 100:
             print("Внимание: кредитов окна почти нет — помощник встанет до сброса.")
-    if not CARD.exists():
-        print(f"glm_helper: нет карточки роли {CARD}", file=sys.stderr)
+    missing = [str(part) for part in (CARD, LOOP) if not part.exists()]
+    if missing:
+        print(f"glm_helper: нет файла промпта {', '.join(missing)}", file=sys.stderr)
         return 1
     cwd = Path.cwd()
     prepare(cwd)
+    prompt = system_prompt()
     settings = cwd / ".claude/settings.json"
     before = settings.read_bytes() if settings.is_file() else None
     try:
         rc = subprocess.call(["claude", "--model", MODEL, "--name", "glm-helper",
-                              "--append-system-prompt-file", str(CARD), *args], env=child_env(key))
+                              "--append-system-prompt-file", str(prompt), *args], env=child_env(key))
     except KeyboardInterrupt:
         rc = 130
     if keep_bytes(settings, before):

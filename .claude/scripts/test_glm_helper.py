@@ -169,6 +169,44 @@ class ConfigDirTest(unittest.TestCase):
             self.assertEqual(oct(cfg.stat().st_mode & 0o777), "0o600")
             self.assertNotIn("oauthAccount", json.loads(cfg.read_text()))
 
+    def test_system_prompt_joins_card_and_loop(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            card, loop = d / "card.md", d / "loop.md"
+            card.write_text("# Card\n\nrole\n")
+            loop.write_text("# Loop\n\nwork\n")
+            out = h.system_prompt(d, (card, loop))
+            self.assertEqual(out.read_text(), "# Card\n\nrole\n\n# Loop\n\nwork\n")
+            self.assertEqual(oct(out.stat().st_mode & 0o777), "0o600")
+            loop.write_text("# Loop\n\nnew\n")
+            self.assertIn("new", h.system_prompt(d, (card, loop)).read_text())  # each launch takes the new text
+
+    def test_real_prompt_files_exist(self):
+        for part in (h.CARD, h.LOOP):
+            self.assertTrue(part.is_file(), part)
+
+    def test_main_passes_joined_prompt(self):
+        calls = []
+        saved = (h.GLM_DIR, h.prepare, h.subprocess.call, h.gq.read_key, h.gq._quota_or_none)
+        with tempfile.TemporaryDirectory() as d:
+            try:
+                h.GLM_DIR = Path(d)
+                h.prepare = lambda cwd: None
+                h.subprocess.call = lambda cmd, env=None: calls.append(cmd) or 0
+                h.gq.read_key = lambda: "secret"
+                h.gq._quota_or_none = lambda key: None
+                self.assertEqual(h.main(["launch", "-c"]), 0)
+            finally:
+                h.GLM_DIR, h.prepare, h.subprocess.call, h.gq.read_key, h.gq._quota_or_none = saved
+            cmd = calls[0]
+            prompt = Path(cmd[cmd.index("--append-system-prompt-file") + 1])
+            self.assertEqual(prompt, Path(d) / h.PROMPT)
+            text = prompt.read_text()
+            self.assertIn(h.CARD.read_text(encoding="utf-8").splitlines()[0], text)
+            self.assertIn(h.LOOP.read_text(encoding="utf-8").splitlines()[0], text)
+            self.assertEqual(cmd[-1], "-c")  # the launch arguments go to claude
+            self.assertNotIn("secret", " ".join(cmd))  # the key is not in argv
+
     def test_child_env(self):
         base = {"PATH": "/bin", "ZAI_API_KEY": "k1", "ANTHROPIC_API_KEY": "a", "CLAUDE_CODE_OAUTH_TOKEN": "o"}
         env = h.child_env("secret", base, Path("/g"))
