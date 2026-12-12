@@ -30,10 +30,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import useCreateExternalLink from "@/hooks/mutations/external-link/use-create-external-link";
 import useDeleteExternalLink from "@/hooks/mutations/external-link/use-delete-external-link";
+import useAdminAccess from "@/hooks/queries/admin/use-admin-access";
 import { useWorkspacePermission } from "@/hooks/use-workspace-permission";
 import { cn } from "@/lib/cn";
+import { canRequestReview } from "@/lib/pull-request-review";
 import type { ExternalLink } from "@/types/external-link";
 import { linkHost } from "./link-host";
+import { PullRequestReview } from "./pull-request-review";
 
 interface ExternalLinksAccordionProps {
   taskId: string;
@@ -66,6 +69,9 @@ export function ExternalLinksAccordion({
   const { t } = useTranslation();
   const { canUpdateTasks } = useWorkspacePermission();
   const canAddResource = canUpdateTasks();
+  // S23-6: a run spends the review budget; the server lets only the owner's
+  // own session press it (403 for the rest), so the others do not see it.
+  const { data: isInstanceAdmin } = useAdminAccess();
   const [isOpen, setIsOpen] = useState(true);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [url, setUrl] = useState("");
@@ -259,6 +265,11 @@ export function ExternalLinksAccordion({
                         </span>
                         {getStatusBadge(link)}
                       </a>
+                      {canAddResource &&
+                        isInstanceAdmin === true &&
+                        canRequestReview(link) && (
+                          <PullRequestReview taskId={taskId} link={link} />
+                        )}
                       {removable && (
                         <button
                           type="button"
