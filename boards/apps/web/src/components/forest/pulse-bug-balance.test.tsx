@@ -97,7 +97,23 @@ describe("PulseBugBalance (TB-171)", () => {
     const [open] = screen.getAllByRole("spinbutton") as HTMLInputElement[];
     fireEvent.change(open as HTMLInputElement, { target: { value: "0" } });
     expect(
-      screen.getByText("workspace:forest.pulse.bugBalance.invalid"),
+      screen.getByText("workspace:forest.pulse.bugBalance.invalid 100000"),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByText("workspace:forest.pulse.bugBalance.save"));
+    expect(state.saved).toEqual([]);
+  });
+
+  it("names the growth bound, which is lower than the open-bugs bound", () => {
+    state.admin = true;
+    state.saved = [];
+    render(<PulseBugBalance workspaceId="w1" />);
+    fireEvent.click(screen.getByText("workspace:forest.pulse.bugBalance.edit"));
+    const [, growth] = screen.getAllByRole("spinbutton") as HTMLInputElement[];
+    fireEvent.change(growth as HTMLInputElement, {
+      target: { value: "10001" },
+    });
+    expect(
+      screen.getByText("workspace:forest.pulse.bugBalance.invalid 10000"),
     ).toBeTruthy();
     fireEvent.click(screen.getByText("workspace:forest.pulse.bugBalance.save"));
     expect(state.saved).toEqual([]);
@@ -106,13 +122,16 @@ describe("PulseBugBalance (TB-171)", () => {
 
 describe("bug limit helpers", () => {
   it("parses a limit field", () => {
-    expect(parseLimit("")).toBeNull();
-    expect(parseLimit("  ")).toBeNull();
-    expect(parseLimit("20")).toBe(20);
-    expect(parseLimit("0")).toBeUndefined();
-    expect(parseLimit("2.5")).toBeUndefined();
-    expect(parseLimit("-1")).toBeUndefined();
-    expect(parseLimit("100001")).toBeUndefined();
+    expect(parseLimit("", 100_000)).toBeNull();
+    expect(parseLimit("  ", 100_000)).toBeNull();
+    expect(parseLimit("20", 100_000)).toBe(20);
+    expect(parseLimit("0", 100_000)).toBeUndefined();
+    expect(parseLimit("2.5", 100_000)).toBeUndefined();
+    expect(parseLimit("-1", 100_000)).toBeUndefined();
+    expect(parseLimit("100001", 100_000)).toBeUndefined();
+    // Growth has its own server bound (bug-balance-settings.ts).
+    expect(parseLimit("10000", 10_000)).toBe(10_000);
+    expect(parseLimit("10001", 10_000)).toBeUndefined();
   });
 
   it("signs the weekly growth", () => {

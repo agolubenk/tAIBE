@@ -4092,7 +4092,7 @@
 					"openLabel": "Open bugs",
 					"growthLabel": "Growth in 7 days",
 					"hint": "An empty field means no limit. New features are not blocked.",
-					"invalid": "Enter a whole number from 1, or leave the field empty.",
+					"invalid": "Enter a whole number from 1 to {{max}}, or leave the field empty.",
 					"save": "Save",
 					"saved": "Bug limits saved",
 					"saveError": "Could not save the bug limits"

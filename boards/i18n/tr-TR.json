@@ -4132,7 +4132,7 @@
 					"edit": "Change limits",
 					"growthLabel": "Growth in 7 days",
 					"hint": "An empty field means no limit. New features are not blocked.",
-					"invalid": "Enter a whole number from 1, or leave the field empty.",
+					"invalid": "Enter a whole number from 1 to {{max}}, or leave the field empty.",
 					"limit": "limit {{limit}}",
 					"noLimit": "no limit",
 					"open_one": "{{count}} open bug",

@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { BugLimits } from "@/fetchers/forest/set-bug-balance";
 import useSetBugBalance from "@/hooks/mutations/forest/use-set-bug-balance";
-import { parseLimit } from "./pulse-bug-limit";
+import { LIMIT_MAX, parseLimit } from "./pulse-bug-limit";
 
 // TB-171: the product admin sets the bug limits; an empty field is no limit.
 export function PulseBugLimitsForm({
@@ -22,7 +22,13 @@ export function PulseBugLimitsForm({
   const [open, setOpen] = useState(limits.openBugs?.toString() ?? "");
   const [growth, setGrowth] = useState(limits.weeklyGrowth?.toString() ?? "");
   const save = useSetBugBalance(workspaceId);
-  const next = { openBugs: parseLimit(open), weeklyGrowth: parseLimit(growth) };
+  const next = {
+    openBugs: parseLimit(open, LIMIT_MAX.openBugs),
+    weeklyGrowth: parseLimit(growth, LIMIT_MAX.weeklyGrowth),
+  };
+  // The message names the bound of the first wrong field.
+  const max =
+    next.openBugs === undefined ? LIMIT_MAX.openBugs : LIMIT_MAX.weeklyGrowth;
   const valid = next.openBugs !== undefined && next.weeklyGrowth !== undefined;
 
   return (
@@ -87,7 +93,7 @@ export function PulseBugLimitsForm({
       <p className="basis-full text-muted-foreground text-xs">
         {valid
           ? t("workspace:forest.pulse.bugBalance.hint")
-          : t("workspace:forest.pulse.bugBalance.invalid")}
+          : t("workspace:forest.pulse.bugBalance.invalid", { max })}
       </p>
     </form>
   );
