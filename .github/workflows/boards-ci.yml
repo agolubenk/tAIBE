@@ -64,6 +64,8 @@ jobs:
           node scripts/react-doctor.mjs report "$RAW/oxlint.json" "$OUT/react-doctor.json" "$OUT/oxlintrc.json"
       - name: react-doctor artifact (14 days)
         if: steps.web.outputs.changed == 'true'
+        # S23-2: the report never fails a PR; a failed upload only loses the artifact.
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: react-doctor
