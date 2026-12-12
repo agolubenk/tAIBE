@@ -51,6 +51,53 @@ describe("forest card tools", () => {
     );
   });
 
+  it("reports a finding with POST to the workspace route (TB-170)", async () => {
+    const { client, call } = setup({
+      taskId: "t1",
+      action: "created",
+      regressionOf: null,
+    });
+    const fingerprint = "a".repeat(64);
+    const result = await call("forest_report_finding", {
+      workspaceId: "ws1",
+      projectId: "p1",
+      fingerprint,
+      source: "react-doctor",
+      title: "react-doctor: no-array-index-key",
+      description: "a.tsx:12",
+    });
+
+    expect(result.isError).toBe(false);
+    const [path, init] = client.json.mock.calls[0] as [
+      string,
+      { method: string; body: string },
+    ];
+    expect(path).toBe("/api/forest/ws1/findings");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body)).toEqual({
+      projectId: "p1",
+      fingerprint,
+      source: "react-doctor",
+      title: "react-doctor: no-array-index-key",
+      description: "a.tsx:12",
+    });
+  });
+
+  it("refuses a finding without a sha256 fingerprint before the call", async () => {
+    const { client, call } = setup();
+    await expect(
+      call("forest_report_finding", {
+        workspaceId: "ws1",
+        projectId: "p1",
+        fingerprint: "abc",
+        source: "review-chain",
+        title: "x",
+        description: "",
+      }),
+    ).resolves.toMatchObject({ isError: true });
+    expect(client.json).not.toHaveBeenCalled();
+  });
+
   it("sends expectedMetaRevision in the body, apart from the task's expectedRevision header (TB-142)", async () => {
     const { client, call } = setup();
 

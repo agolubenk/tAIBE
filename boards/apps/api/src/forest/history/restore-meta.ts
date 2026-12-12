@@ -11,6 +11,9 @@ import db from "../../database";
 const FIXED = {
   notionPageId: "mirror fields come from Notion; the next import sets them",
   notionStatus: "mirror fields come from Notion; the next import sets them",
+  fingerprint:
+    "the finding route sets it once; a rollback would split a finding",
+  findingSource: "the finding route sets it once with the fingerprint",
 };
 
 // A card without a row has the defaults, as the history trigger assumes.
