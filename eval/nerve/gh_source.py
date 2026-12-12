@@ -64,6 +64,25 @@ class StaleHead(Exception):
         self.got, self.listed = str(got), listed
 
 
+def _latest_check_runs(rollup):
+    latest = {}
+    selected = []
+    for index, check in enumerate(rollup):
+        workflow, name = check.get("workflowName"), check.get("name")
+        timestamp = check.get("startedAt") or check.get("completedAt")
+        if not workflow or not name or not timestamp:
+            selected.append((index, check))
+            continue
+        key = (workflow, name)
+        rank = (timestamp, check.get("completedAt") or "", index)
+        previous = latest.get(key)
+        if previous is None or rank > previous[0]:
+            latest[key] = (rank, (index, check))
+    selected.extend(entry for _, entry in latest.values())
+    selected.sort(key=lambda entry: entry[0])
+    return [check for _, check in selected]
+
+
 def _gh_pr(repo, n, fields, head=None):
     # --repo обязателен: без него gh берёт репозиторий из рабочей папки демона (tAIBE), а не из конфига (SE-40).
     code, out, err = sources.run(["gh", "pr", "view", str(n), "--repo", repo, "--json",
@@ -73,7 +92,8 @@ def _gh_pr(repo, n, fields, head=None):
     d = json.loads(out)
     if head and d.get("headRefOid") != head:
         raise StaleHead(n, d.get("headRefOid"), head)
-    checks = [c.get("conclusion") or c.get("status") or c.get("state") for c in d.get("statusCheckRollup") or []]
+    rollup = _latest_check_runs(d.get("statusCheckRollup") or [])
+    checks = [c.get("conclusion") or c.get("status") or c.get("state") for c in rollup]
     return d, [f["path"] for f in d.get("files") or []], checks
 
 
