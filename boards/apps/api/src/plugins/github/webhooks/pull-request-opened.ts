@@ -7,6 +7,8 @@ import {
   findAllIntegrationsByRepo,
   updateTaskStatus,
 } from "../services/task-service";
+import { isFromFork } from "../review/review-label";
+import { patchPullRequestLink } from "../review/patch-pull-request-link";
 import { resolveTargetStatus } from "../utils/resolve-column";
 
 type PROpenedPayload = {
@@ -21,7 +23,9 @@ type PROpenedPayload = {
     merged: boolean;
     head: {
       ref: string;
+      repo?: { id: number } | null;
     };
+    base?: { repo?: { id: number } | null };
     user: { login: string } | null;
   };
   installation?: { id: number };
@@ -34,6 +38,18 @@ type PROpenedPayload = {
 
 export async function handlePullRequestOpened(payload: PROpenedPayload) {
   const { pull_request, repository } = payload;
+  const fromFork = isFromFork(pull_request);
+
+  // A reopen finds its link: the pull request is open again (the button
+  // shows), and the review state of the closed one does not carry over.
+  if (payload.action === "reopened") {
+    await patchPullRequestLink(payload, pull_request.number, () => ({
+      state: "open",
+      merged: false,
+      fromFork,
+      reviewRequested: false,
+    }));
+  }
 
   const integrations = await findAllIntegrationsByRepo(payload);
 
@@ -104,6 +120,7 @@ export async function handlePullRequestOpened(payload: PROpenedPayload) {
             merged: pull_request.merged,
             branch: branchName,
             author: pull_request.user?.login,
+            fromFork,
           },
         },
         database,
