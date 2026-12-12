@@ -20,6 +20,7 @@ SHA — токен сразу за словом (между ними — «с у
 Ключ линзы — роль команды: N-я роль team.roles, если подпись называет «роль N» (нумерация spawn_session.sh), иначе
 роль по github.lens_roles, иначе имя линзы. Так «Линза корректности (роль 4)» и «Линза «корректность и отказы» (роль 4)»
 — одна линза backend. Предел: подпись без номера и без имени из lens_roles даёт отдельный ключ.
+Линзы пакета GLM получают ключ `glm:<имя>`: их changes остаются раздельными, а approve сводятся к одной роли release.
 Кворум: на текущую голову не меньше min_lenses разных линз с approve, ни одного changes, CI ok — каждая проверка
 SUCCESS, NEUTRAL или SKIPPED — или «CI: none» (ci_state). Висящий, упавший или неизвестный CI кворум не собирает:
 линзы собраны, а CI упал — автору pr.ci_failed (SE-86).
@@ -60,6 +61,8 @@ NOT_LENS_RE = re.compile(r"^(?:голова|новая\s+голова|head|new\s
                          r"|(?<!\w)(?:автор\w*|author\w*)", re.I)
 ROLE_RE = re.compile(r"(?<!\w)(?:(?:роль|роли|role)\s+|^(?:линза|lens)\s+)(\d{1,2})(?!\w)", re.I)
 NAMED_RE = re.compile(r"(?:линз\w*|lens)\s*«([^»]{1,60})»|«([^»]{1,60})»\s*(?:линз\w*|lens)", re.I)
+GLM_RE = re.compile(r"(?<!\w)glm(?:[-\s]*\d+(?:\.\d+)*)?(?!\w)", re.I)
+GLM_CHAIN_RUN_RE = re.compile(r"\s*\(цепочка\s+review_chain,\s*run\s+`[^`]*`\)\s*$", re.I)
 AUTHOR_LINE_RE = re.compile(r"(?<!\w)(?:роль|role)\s+(\d{1,2})\s*[—–-]\s*(?:автор|author)(?!\w)", re.I)
 RANK = {"changes": 0, "withdrawn": 1, "approve": 2}
 MAX_LINE = 500
@@ -68,6 +71,14 @@ _MD = " \t*_#>`"
 
 def _lens_key(label, lens_roles, team_roles):
     """Роль по «роль N» или по lens_roles; иначе имя в «…» рядом со словом «линза», иначе начало подписи."""
+    glm = GLM_RE.search(label)
+    if glm:
+        name = GLM_RE.sub(" ", label)
+        name = GLM_CHAIN_RUN_RE.sub("", name)
+        name = re.sub(r"^\s*(?:линза|lens)\b[\s:—–-]*", "", name, flags=re.I)
+        name = re.sub(r"\(\s*(?:роль|role)\s+\d+\s*\)", "", name, flags=re.I)
+        name = re.sub(r"\s+", " ", name).strip(_MD + "«».,:;—–-/|")
+        return f"glm:{name.casefold() or glm.group(0).casefold()}"
     role = _team_role(label, team_roles) or role_of_lens(label.lower(), lens_roles)
     if role:
         return role
@@ -229,17 +240,21 @@ def quorum(verdicts, head, checks, min_lenses=3, author=None):
 def tally(last, author=None):
     """{линза: последний вердикт на голову} → (одобрившие линзы по базовой роли, линзы с changes по точному ключу).
     Approve базовой роли автора выпадает (SE-121); changes автора остаётся. Один подсчёт для Нерва и
-    eval/tools/release_status.py."""
+    eval/tools/release_status.py. Линзы GLM остаются отдельными для changes, но дают одну роль release в approve."""
     own = products.base_role(author) if author else None
-    approved = sorted({products.base_role(k) for k, x in last.items() if x == "approve"} - {own})
+    approved = sorted({_quorum_role(k) for k, x in last.items() if x == "approve"} - {own})
     changes = sorted(k for k, x in last.items() if x == "changes")
     return approved, changes
+
+
+def _quorum_role(lens):
+    return "release" if lens.startswith("glm:") else products.base_role(lens)
 
 
 def author_approved(last, author):
     """Автор одобрил свой PR на этой голове — approve не засчитан: Нерв и release_status называют его (SE-121)."""
     own = products.base_role(author) if author else None
-    return bool(own) and any(x == "approve" and products.base_role(k) == own for k, x in last.items())
+    return bool(own) and any(x == "approve" and _quorum_role(k) == own for k, x in last.items())
 
 
 def role_of_lens(lens, lens_roles, team_roles=()):
