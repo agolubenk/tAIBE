@@ -93,7 +93,7 @@ def servers_off(deny, product_off=()):
     return sorted(whole | set(product_off))
 
 
-def genome(base, role, root=None, reflex=None, product=None, product_off=()):
+def genome(base, role, root=None, reflex=None, product=None, product_off=(), product_mode=None):
     root = root or ROOT
     on = set(role.get('skills_on', []))
     overrides = {name: 'off' for name in base['skills_off'] if name not in on}
@@ -101,12 +101,15 @@ def genome(base, role, root=None, reflex=None, product=None, product_off=()):
     # SE-62: model and window travel with the genome (`claude --settings`), not with a CLAUDE_BIN wrapper outside git.
     window = {key: role.get(key, base.get(key)) for key in ('model', 'autoCompactWindow') if key in role or key in base}
     deny = base['deny'] + [d for d in role.get('deny', []) if d not in base['deny']]
+    perms = {'deny': deny}
+    if product_mode:
+        perms['defaultMode'] = product_mode
     return {
         **window,
         'enabledPlugins': dict(base['enabledPlugins']),
         'skillOverrides': overrides,
         'disableBundledSkills': True,
-        'permissions': {'deny': deny},
+        'permissions': perms,
         'disabledMcpjsonServers': servers_off(deny, product_off),
         'env': {**base['env'], **role.get('env', {}), **({'TAIBE_PRODUCT': product} if product else {})},
         'claudeMdExcludes': [x.replace('{root}', root) for x in base['claudeMdExcludes']],
@@ -116,8 +119,8 @@ def genome(base, role, root=None, reflex=None, product=None, product_off=()):
     }
 
 
-def build(table, root=None, reflex=None, product=None, product_off=()):
-    return {name: genome(table['base'], role, root, reflex, product, product_off)
+def build(table, root=None, reflex=None, product=None, product_off=(), product_mode=None):
+    return {name: genome(table['base'], role, root, reflex, product, product_off, product_mode)
             for name, role in table['roles'].items()}
 
 
@@ -129,23 +132,45 @@ def product_off(cfg, slug):
     return tuple(off)
 
 
+PERMISSION_MODES = ('default', 'acceptEdits', 'plan', 'bypassPermissions')
+
+
+def product_mode(cfg, slug):
+    """genome.defaultMode of the product: permissions.defaultMode of every role genome of the product (SE-229).
+    tAIBE sets bypassPermissions: harness roles run unattended; the deny list and PreToolUse hooks stay the rails.
+    The allowlist mirrors the permission modes of the harness settings — on a Claude Code update, re-check it."""
+    g = cfg.get('genome')
+    if g is None:
+        return None
+    if not isinstance(g, dict):
+        raise SystemExit(f'instances/{slug}.json: genome — объект, got {g!r}')
+    mode = g.get('defaultMode')
+    if mode is None:
+        return None
+    if mode not in PERMISSION_MODES:
+        raise SystemExit(f'instances/{slug}.json: genome.defaultMode — one of {PERMISSION_MODES}, got {mode!r}')
+    return mode
+
+
 def products():
-    """[(slug, out_dir, repo_root, reflex, product_off)] from instances/: the default product first, in genome/;
-    others in genome/<slug>/. Without instances/ (a layer copy in a host) — one product from config.json, as before."""
+    """[(slug, out_dir, repo_root, reflex, product_off, product_mode)] from instances/: the default product first,
+    in genome/; others in genome/<slug>/. Without instances/ (a layer copy in a host) — one product from
+    config.json, as before."""
     sys.path.insert(0, os.path.join(HERE, '..', '..', 'nerve'))
     if not os.path.isdir(os.path.join(HERE, '..', '..', '..', 'instances')):
-        return [(None, HERE, ROOT, REFLEX, ())]   # a layer copy without instances/: the old single-product build
+        return [(None, HERE, ROOT, REFLEX, (), None)]   # a layer copy without instances/: the old single-product build
     import products as P                      # instances/ is there but broken — fail loudly, do not drop the env
     shared, items = P.load()
     default = shared['default_product']
-    out = [(default, HERE, ROOT, REFLEX, product_off(P.config_for(default, shared, items), default))]
+    cfg = P.config_for(default, shared, items)
+    out = [(default, HERE, ROOT, REFLEX, product_off(cfg, default), product_mode(cfg, default))]
     for slug in sorted(items):
         if slug == default:
             continue
         cfg = P.config_for(slug, shared, items)
         layer = cfg.get('layer_home') or os.path.join(cfg['repo_root'], cfg['product_tree'])
         out.append((slug, os.path.join(HERE, slug), cfg['repo_root'], os.path.join(layer, 'pipeline', 'reflex'),
-                    product_off(cfg, slug)))
+                    product_off(cfg, slug), product_mode(cfg, slug)))
     return out
 
 
@@ -161,8 +186,8 @@ def main(argv):
     if args.product and not todo:
         print(f'no product {args.product} in instances/', file=sys.stderr)
         return 2
-    built = [(out, name, data) for slug, out, root, reflex, off in todo
-             for name, data in build(table, root, reflex, slug, off).items()]
+    built = [(out, name, data) for slug, out, root, reflex, off, mode in todo
+             for name, data in build(table, root, reflex, slug, off, mode).items()]
     for out, name, data in built:
         os.makedirs(out, exist_ok=True)
         path = os.path.join(out, f'{name}.json')
