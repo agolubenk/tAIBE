@@ -46,6 +46,10 @@ import {
 import db, { schema } from "./database";
 import { authDatabaseAdapter } from "./database/auth-adapter";
 import { publishEvent } from "./events";
+import {
+  keepBugBalance,
+  parseMetadata,
+} from "./forest/bug-balance/bug-balance-settings";
 import { applyInvitationProjectAccess } from "./project-access/apply-invitation-project-access";
 import { resolveInvitationProjectAccess } from "./project-access/resolve-invitation-project-access";
 import { clearMemberProjectAccess } from "./project-access/clear-member-project-access";
@@ -541,6 +545,28 @@ export const auth = betterAuth({
       // that rather than on email verification.
       requireEmailVerificationOnInvitation: false,
       organizationHooks: {
+        // TB-171: the update replaces metadata as a whole; the bug limits key
+        // belongs to its own route, so an update keeps the stored value.
+        // Known limit: better-auth writes outside this read, so a limits save
+        // that lands between the two is lost (the older limits stay, shown in
+        // the Pulse). Both are rare admin writes; a lock needs a migration.
+        beforeUpdateOrganization: async ({ organization, member }) => {
+          if (!organization.metadata) return;
+          const [row] = await db
+            .select({ metadata: schema.workspaceTable.metadata })
+            .from(schema.workspaceTable)
+            .where(eq(schema.workspaceTable.id, member.organizationId))
+            .limit(1);
+          return {
+            data: {
+              ...organization,
+              metadata: keepBugBalance(
+                organization.metadata,
+                parseMetadata(row?.metadata ?? null),
+              ),
+            },
+          };
+        },
         beforeCreateOrganization: async ({ organization }) => {
           const check = checkWorkspaceName(organization.name ?? "");
           if (!check.ok) {

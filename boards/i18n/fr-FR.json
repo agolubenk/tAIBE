@@ -4192,7 +4192,25 @@
 					"reviewDue": "Review due"
 				},
 				"reviewFrom": "review since {{date}}",
-				"root": "Root:"
+				"root": "Root:",
+				"bugBalance": {
+					"edit": "Change limits",
+					"growthLabel": "Growth in 7 days",
+					"hint": "An empty field means no limit. New features are not blocked.",
+					"invalid": "Enter a whole number from 1 to {{max}}, or leave the field empty.",
+					"limit": "limit {{limit}}",
+					"noLimit": "no limit",
+					"open_many": "{{count}} open bugs",
+					"open_one": "{{count}} open bug",
+					"open_other": "{{count}} open bugs",
+					"openLabel": "Open bugs",
+					"over": "Over the limit: take bugs before new features",
+					"save": "Save",
+					"saved": "Bug limits saved",
+					"saveError": "Could not save the bug limits",
+					"title": "Bug balance",
+					"week": "{{growth}} in 7 days ({{created}} new, {{closed}} closed)"
+				}
 			},
 			"leases": {
 				"empty": "Nobody holds a card right now.",

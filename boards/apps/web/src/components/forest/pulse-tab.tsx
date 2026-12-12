@@ -1,5 +1,6 @@
 import { useTranslation } from "react-i18next";
 import type { ForestTab } from "./forest-types";
+import { PulseBugBalance } from "./pulse-bug-balance";
 import { PulseDenied } from "./pulse-denied";
 import { PulseFires } from "./pulse-fires";
 import { PulseWaiting } from "./pulse-waiting";
@@ -20,6 +21,7 @@ export function PulseTab({
         {t("workspace:forest.hints.pulse")}
       </p>
       <PulseWaiting workspaceId={workspaceId} onTabChange={onTabChange} />
+      <PulseBugBalance workspaceId={workspaceId} />
       <PulseFires workspaceId={workspaceId} />
       <PulseDenied workspaceId={workspaceId} onTabChange={onTabChange} />
     </div>

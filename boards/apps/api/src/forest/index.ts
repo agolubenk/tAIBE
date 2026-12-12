@@ -1,5 +1,6 @@
 import { apiRouter, type BaseVariables } from "../openapi";
 import { approvalRoutes } from "./routes/approval-routes";
+import { bugBalanceRoutes } from "./routes/bug-balance-routes";
 import { bugsRoutes } from "./routes/bugs-routes";
 import { cardRoutes } from "./routes/card-routes";
 import { contextRoutes } from "./routes/context-routes";
@@ -44,6 +45,7 @@ const forest = apiRouter<BaseVariables & { workspaceId: string }>()
   .route("/", workersRoutes)
   .route("/", bugsRoutes)
   .route("/", pulseRoutes)
+  .route("/", bugBalanceRoutes)
   .route("/", permanentRoutes)
   .route("/", graphRoutes);
 
