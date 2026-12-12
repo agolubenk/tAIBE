@@ -15,6 +15,7 @@ D, MUT, OUT = sys.argv[1], sys.argv[2], sys.argv[3]
 sys.path.insert(0, D)
 import owui  # noqa: E402
 import review  # noqa: E402
+from result_status import write_report  # noqa: E402
 
 STATE = os.path.expanduser("~/.local/state/taibe/local-leaves")
 # attempt, file, line, original text (stripped), mutated text, token the lens must name, what is wrong
@@ -90,8 +91,7 @@ def main():
                 row["findings"] = [[f["severity"], f.get("where"), f["what"][:150]] for f in v["findings"]]
             rows.append(row)
             print(json.dumps(row, ensure_ascii=False), flush=True)
-    with open(os.path.join(OUT, "lens-recall.json"), "w", encoding="utf-8") as fh:
-        json.dump(rows, fh, ensure_ascii=False, indent=1)
+    write_report(os.path.join(OUT, "lens-recall.json"), rows)
 
 
 if __name__ == "__main__":
