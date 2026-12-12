@@ -7,6 +7,7 @@ import { handleIssueOpened } from "./webhooks/issue-opened";
 import { handleIssueReopened } from "./webhooks/issue-reopened";
 import { handleLabelCreated } from "./webhooks/label-created";
 import { handlePullRequestClosed } from "./webhooks/pull-request-closed";
+import { handlePullRequestLabeled } from "./webhooks/pull-request-labeled";
 import { handlePullRequestOpened } from "./webhooks/pull-request-opened";
 import { handlePush } from "./webhooks/push";
 
@@ -181,6 +182,24 @@ export function setupWebhookHandlers() {
       throw error;
     }
   });
+
+  // TB-172: the review label on a pull request — the state of the review run.
+  githubApp.webhooks.on(
+    ["pull_request.labeled", "pull_request.unlabeled"],
+    async ({ payload }) => {
+      try {
+        await handlePullRequestLabeled(
+          payload as Parameters<typeof handlePullRequestLabeled>[0],
+        );
+      } catch (error) {
+        console.error(
+          `[GitHub Webhook] pull_request.${payload.action} handler error:`,
+          error,
+        );
+        throw error;
+      }
+    },
+  );
 
   githubApp.webhooks.on("pull_request.reopened", async ({ payload }) => {
     console.log("[GitHub Webhook] Handling pull_request.reopened");

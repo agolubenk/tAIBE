@@ -34450,6 +34450,119 @@
         }
       }
     },
+    "/external-link/task/{taskId}/{id}/review-request": {
+      "post": {
+        "operationId": "requestPullRequestReview",
+        "tags": [
+          "External Links"
+        ],
+        "summary": "Ask for an LLM review of a pull request",
+        "description": "TB-172 (S23-6). Sets the `review-requested` label on the linked GitHub pull request through the GitHub App; the Mac runs the review and removes the label. The live pull request decides; the link metadata keeps reviewRequested and fromFork, so the state survives a reload.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "taskId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The link with reviewRequested: true",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalLink"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "NOT_A_PULL_REQUEST: the link is not a pull request; GITHUB_APP_MISSING: no verified GitHub App integration",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No permission to update the task; OWNER_SESSION_REQUIRED: not the owner's browser session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Task or link not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "REVIEW_RUNNING: the label is already on; PR_CLOSED: the pull request is closed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "PR_FROM_FORK: the pull request comes from another repository; no label is set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/ApiKeyRateLimited"
+          },
+          "502": {
+            "description": "GITHUB_UNAVAILABLE: GitHub did not answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/workflow-rule/{projectId}": {
       "get": {
         "operationId": "getWorkflowRules",
