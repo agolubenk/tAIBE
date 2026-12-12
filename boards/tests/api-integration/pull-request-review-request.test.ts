@@ -105,8 +105,12 @@ async function fixture(resourceType = "pull_request") {
   return { member, task, link };
 }
 
-async function press(f: Awaited<ReturnType<typeof fixture>>) {
-  mockAuthenticatedSession(f.member.user);
+async function press(f: Awaited<ReturnType<typeof fixture>>, admin = true) {
+  // S23-6: the owner's own browser session = an instance admin, no token.
+  mockAuthenticatedSession({
+    ...f.member.user,
+    role: admin ? "admin" : "user",
+  } as never);
   const { app } = createApp();
   const response = await app.request(
     `/api/external-link/task/${f.task.id}/${f.link.id}/review-request`,
@@ -176,6 +180,14 @@ describe("API integration: review on a button (TB-172, S23-6)", () => {
     const notPr = await press(plain);
     expect(notPr.status).toBe(400);
     expect(notPr.body.code).toBe("NOT_A_PULL_REQUEST");
+  });
+
+  it("lets only the owner's browser session press the button", async () => {
+    const f = await fixture();
+    const member = await press(f, false);
+    expect(member.status).toBe(403);
+    expect(member.body.code).toBe("OWNER_SESSION_REQUIRED");
+    expect(github.added).toEqual([]);
   });
 
   it("says when the instance has no GitHub App", async () => {

@@ -34340,7 +34340,7 @@
             }
           },
           "403": {
-            "description": "No permission to update the task",
+            "description": "No permission to update the task; OWNER_SESSION_REQUIRED: not the owner's browser session",
             "content": {
               "application/json": {
                 "schema": {

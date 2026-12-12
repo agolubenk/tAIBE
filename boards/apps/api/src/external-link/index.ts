@@ -17,6 +17,8 @@ import { workspaceAccess } from "../utils/workspace-access-middleware";
 import createExternalLink from "./controllers/create-external-link";
 import deleteExternalLink from "./controllers/delete-external-link";
 import requestPullRequestReview from "./controllers/request-pull-request-review";
+import { ApiError } from "../errors/api-error";
+import { resolveForestActor } from "../forest/actor";
 import {
   createdExternalLinkSchema,
   deletedExternalLinkSchema,
@@ -110,7 +112,9 @@ const requestPullRequestReviewRoute = createRoute({
       "NOT_A_PULL_REQUEST: the link is not a pull request; GITHUB_APP_MISSING: no verified GitHub App integration",
     ),
     401: errorResponse("Unauthorized"),
-    403: errorResponse("No permission to update the task"),
+    403: errorResponse(
+      "No permission to update the task; OWNER_SESSION_REQUIRED: not the owner's browser session",
+    ),
     404: errorResponse("Task or link not found"),
     409: errorResponse(
       "REVIEW_RUNNING: the label is already on; PR_CLOSED: the pull request is closed",
@@ -179,6 +183,15 @@ const externalLink = apiRouter<BaseVariables & { workspaceId: string }>()
   })
   .openapi(requestPullRequestReviewRoute, async (c) => {
     const { taskId, id } = c.req.valid("param");
+    // S23-6: a run spends the review budget, so only the owner's own browser
+    // session presses the button; a key, a bearer token or a member gets 403.
+    if (resolveForestActor(c).kind !== "owner-ui") {
+      throw new ApiError(403, {
+        code: "OWNER_SESSION_REQUIRED",
+        message:
+          "Only the instance owner's browser session can ask for a review.",
+      });
+    }
     return c.json(
       maskForTokenCaller(
         c,
