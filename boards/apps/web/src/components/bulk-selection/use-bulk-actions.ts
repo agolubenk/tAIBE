@@ -17,6 +17,7 @@ import useGetLabelsByWorkspace from "@/hooks/queries/label/use-get-labels-by-wor
 import useActiveWorkspace from "@/hooks/queries/workspace/use-active-workspace";
 import useGetProjectMembers from "@/hooks/queries/workspace-users/use-get-project-members";
 import { useWorkspacePermission } from "@/hooks/use-workspace-permission";
+import { refusalWords } from "@/lib/forest-refusal";
 import { toast } from "@/lib/toast";
 import useProjectStore from "@/store/project";
 
@@ -64,8 +65,9 @@ export function useBulkActions(
       await action();
       toast.success(success, { icon });
       clearSelection();
-    } catch (_error) {
-      toast.error(error);
+    } catch (caught) {
+      // A permanent question refuses a status change (TB-45 rule 1).
+      toast.error(refusalWords(caught, t) ?? error);
     }
   };
 

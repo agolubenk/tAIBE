@@ -11,8 +11,9 @@ Spec: docs/specs/local-leaves.md. Card: OPS-99. Code, not a model, wakes and pol
     python3 -I infra/local-leaves/dispatch.py reject|claude-done <branch>:<tree path> <leaf>
     python3 -I infra/local-leaves/dispatch.py status | report <branch>:<tree path>
 
-One leaf: the author model writes whole files -> the gate runs in docker without network -> 3 lens models review the
-diff (a different model for each lens) -> confirmed findings go back to the author (max 3 attempts) -> Claude accepts.
+One leaf: the author model writes whole files -> the gate runs in docker without network -> 2 lenses review the diff
+(correctness, tests; one model, not the author model) -> confirmed findings go back to the author (max 3 attempts)
+-> Claude accepts.
 One model at a time on the GPU of the service (`owui.serial_call`). A tree is read from its branch (`git show`); a
 leaf is accepted with a commit on the branch, so a tree needs no worktree. State: `treestate.py`.
 
@@ -34,6 +35,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import egress  # noqa: E402
 import envelope  # noqa: E402
+import limits  # noqa: E402
 import owui  # noqa: E402
 import packet  # noqa: E402
 import report  # noqa: E402
@@ -44,9 +46,6 @@ import treestate  # noqa: E402
 from treestate import Run, ensure_dir, git  # noqa: E402,F401
 
 TOKEN_LIMIT = 26000          # spec §Критерии листа 1: min(40k, C/4), C = 105k measured 02.12
-CHARS_PER_TOKEN = 3          # measured on AC-0 packets (code + English): ~2.98 chars per token
-TOKEN_MARGIN = 1.1           # Cyrillic comments give more tokens per char than the measured English
-ANSWER_ROOM = 2 / 3          # spec §Критерии листа 2: the files of a leaf fit in 2/3 of the answer limit
 IDLE_WAIT_S = 15 * 60        # a model of another client: wait for its keep-alive, do not unload it
 IDLE_SLEEP_S = 60            # serve: no ready leaf in any tree
 DEFAULTS = {"max_answer_tokens": 12000, "timeout_min": 15}
@@ -59,12 +58,9 @@ class Busy(owui.Busy):
     """The GPU of the service is used by another client: try the leaf later, no attempt is spent."""
 
 
-def est_tokens(text: str) -> int:
-    return int(len(text) / CHARS_PER_TOKEN * TOKEN_MARGIN)
-
-
 def resolve(run: Run, leaf: dict, base: str) -> dict:
-    """The leaf for packet.build: context items get their text (file at base, or the common skeleton)."""
+    """The leaf for packet.build: context items get their text (file at base, or the common skeleton). Each test file
+    of the leaf (spec v0.6) that is not a context item is added at the end; a test file missing at base pauses it."""
     common = run.tree.get("common", {})
     ctx = []
     for item in leaf["context"]:
@@ -75,16 +71,22 @@ def resolve(run: Run, leaf: dict, base: str) -> dict:
         else:
             text = item["text"]
         ctx.append({"title": item["title"], "lang": item.get("lang", ""), "text": text})
+    for path in [t for t in leaf.get("tests", []) if t not in {i.get("path") for i in leaf["context"]}]:
+        ctx.append({"title": f"The tests that the gate runs (fixed): {path}",
+                    "lang": "python" if path.endswith(".py") else "", "text": git("show", f"{base}:{path}")})
     return {**DEFAULTS, **leaf, "context": ctx}
+
+
+def files_tokens(leaf: dict, base: str) -> tuple:
+    """(the estimated tokens of the leaf files at base, True if each leaf file is at base). A new file counts 0."""
+    rows = [ln.split() for ln in git("ls-tree", "-l", base, "--", *leaf["files"]).splitlines()]
+    return limits.chars_tokens(sum(int(r[3]) for r in rows if r[3].isdigit())), len(rows) == len(leaf["files"])
 
 
 def answer_room(leaf: dict, base: str) -> str:
     """Why the files of the leaf do not fit in the answer limit (whole files come back), or ""."""
-    out = git("ls-tree", "-l", base, "--", *leaf["files"])
-    size = sum(int(ln.split()[3]) for ln in out.splitlines() if ln.split()[3].isdigit())
-    room = int(int(leaf.get("max_answer_tokens", DEFAULTS["max_answer_tokens"])) * ANSWER_ROOM)
-    tokens = int(size / CHARS_PER_TOKEN * TOKEN_MARGIN)
-    return f"answer room: the files have ~{tokens} tokens > {room}; split the leaf" if tokens > room else ""
+    return limits.room_error(files_tokens(leaf, base)[0],
+                             int(leaf.get("max_answer_tokens", DEFAULTS["max_answer_tokens"])))
 
 
 def call(run: Run, model: str, messages: list, options: dict, timeout_s: int, title: str, out_dir: str,
@@ -130,7 +132,7 @@ def confirm(verdicts: dict, export: str, module_dir: str) -> None:
 def lens_verdict(run: Run, lid: str, lens: dict, msgs: list, out_dir: str):
     """Two tries of one lens. None = no data (no usable verdict, or the input was cut)."""
     opts = lens["options"]
-    if est_tokens(msgs[-1]["content"]) > opts["num_ctx"] - opts["num_predict"] - 2048:
+    if limits.est_tokens(msgs[-1]["content"]) > opts["num_ctx"] - opts["num_predict"] - 2048:
         print(f"{lid} lens {lens['id']}: the input does not fit num_ctx {opts['num_ctx']}", file=sys.stderr)
         return None
     for _ in range(2):
@@ -147,7 +149,7 @@ def lens_verdict(run: Run, lid: str, lens: dict, msgs: list, out_dir: str):
 
 
 def lenses(run: Run, lid: str, text: str, diff: str, gate_log: str, out_dir: str, key: str) -> dict:
-    """Run the 3 lens models one by one. A lens with a saved verdict for this packet is not called again.
+    """Run the lenses (review.LENSES) one by one. A lens with a saved verdict for this packet is not called again.
 
     The lens prompt holds the gate log: the output of code that nobody has read yet. If egress.scan finds data in it,
     no lens is called (the leaf goes to Claude as no_quorum with the reason).
@@ -217,7 +219,7 @@ def process(run: Run, lid: str) -> str:
         return hold(run, lid, rec, {**entry, "step": "not_sent", "why": f"packet: {e}"[:300]}, d)
     with open(os.path.join(d, "packet.txt"), "w", encoding="utf-8") as fh:
         fh.write(text)
-    tokens = est_tokens(text)
+    tokens = limits.est_tokens(text)
     found, stops = egress.scan(text), [s for s in run.stops(run.tree["model"]) if s in text]
     entry["tokens_est"] = tokens
     if found or stops or tokens > TOKEN_LIMIT or room:
@@ -248,12 +250,21 @@ def process(run: Run, lid: str) -> str:
     return new["state"]
 
 
+def author_limit(run: Run, lid: str, leaf: dict, base: str) -> int:
+    """`num_predict` of the author (OPS-114 improvement 4): `limits.leaf_limit` over the log of the leaf. A leaf file
+    that is not at base gives no size: the leaf gets the ceiling at once, as after a cut answer."""
+    cut = any(e.get("leaf") == lid and e.get("done_reason") == "length" for e in run.st["log"])
+    tokens, all_at_base = files_tokens(leaf, base)
+    ceiling = int(leaf.get("max_answer_tokens", DEFAULTS["max_answer_tokens"]))
+    return limits.leaf_limit(tokens, ceiling, cut or not all_at_base)
+
+
 def attempt(run: Run, lid: str, leaf: dict, text: str, tokens: int, base: str, d: str, n: int, entry: dict):
     """The author call (or its saved answer for this packet) and the judgement. Return (new record, log entry)."""
     key = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
     got = treestate.stage_get(d, "author", key)
     if got is None:
-        limit = int(leaf.get("max_answer_tokens", DEFAULTS["max_answer_tokens"]))
+        limit = author_limit(run, lid, leaf, base)
         ctx = min(65536, max(16384, -(-(tokens + limit + 2048) // 4096) * 4096))
         res = call(run, run.tree["model"], [{"role": "system", "content": AUTHOR_SYSTEM},
                                             {"role": "user", "content": text}],
@@ -276,16 +287,20 @@ def attempt(run: Run, lid: str, leaf: dict, text: str, tokens: int, base: str, d
 
 
 def judge(run: Run, lid: str, rec: dict, content: str, base: str, d: str, text: str, entry: dict, key: str):
-    """Files -> allowed list -> gate in docker -> lenses. Return (new record, log entry)."""
+    """Files -> allowed list -> precheck (tests, presence, compile) -> docker gate -> lenses. Return (record, entry)."""
     leaf = run.by_id[lid]
     try:
         files = envelope.extract_files(content)
-        extra = envelope.outside(list(files), leaf["files"])
+        extra = envelope.outside(list(files), leaf["files"] + leaf.get("tests", []))   # a test file: precheck
     except envelope.BadAnswer as e:
         run.st["retry"][lid] = {"reason": str(e), "diff": "", "log": ""}
         return state.step(rec, "bad_diff"), {**entry, "step": "bad_diff", "why": str(e)}
     if extra:
         return state.step(rec, "extra_file"), {**entry, "step": "extra_file", "extra": extra}
+    why = envelope.precheck(files, leaf["files"], leaf.get("tests", []))
+    if why:                                 # spec v0.6 item 3: seconds, not a docker gate
+        run.st["retry"][lid] = {"reason": why, "diff": "", "log": ""}
+        return state.step(rec, "bad_diff"), {**entry, "step": "precheck", "why": why}
     res = treestate.stage_get(d, "gate", key)
     if res is None or not os.path.isdir(os.path.join(d, "export")):
         res = sandbox.check_files(treestate.REPO, base, files, leaf["files"], leaf["gate"], d)

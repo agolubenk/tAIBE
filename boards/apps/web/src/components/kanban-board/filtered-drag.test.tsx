@@ -9,6 +9,8 @@ import {
 } from "vite-plus/test";
 import type { ReactNode } from "react";
 import type { TaskReorder } from "@/fetchers/task/reorder-tasks";
+import { HttpError } from "@/lib/http-error";
+import { toast } from "@/lib/toast";
 import type { ProjectWithTasks } from "@/types/project";
 import KanbanBoard from "./index";
 
@@ -24,7 +26,15 @@ const mocks = vi.hoisted(() => ({
         variables: TaskReorder & { previousBoard: ProjectWithTasks },
       ) => void)
     | undefined,
+  failure: undefined as
+    | ((
+        error: unknown,
+        variables: TaskReorder & { previousBoard: ProjectWithTasks },
+        context: { previousBoard: ProjectWithTasks } | undefined,
+      ) => void)
+    | undefined,
 }));
+vi.mock("@/lib/toast", () => ({ toast: { error: vi.fn(), message: vi.fn() } }));
 vi.mock("@tanstack/react-query", () => ({
   useQueryClient: () => ({
     setQueryData: mocks.setQueryData,
@@ -32,8 +42,15 @@ vi.mock("@tanstack/react-query", () => ({
     getQueryData: () => mocks.project,
     getQueryState: () => undefined,
   }),
-  useMutation: ({ onSuccess }: { onSuccess: typeof mocks.success }) => {
+  useMutation: ({
+    onSuccess,
+    onError,
+  }: {
+    onSuccess: typeof mocks.success;
+    onError: typeof mocks.failure;
+  }) => {
     mocks.success = onSuccess;
+    mocks.failure = onError;
     return { mutate: mocks.reorder, isPending: false };
   },
 }));
@@ -46,7 +63,10 @@ vi.mock("react-i18next", () => ({
   }),
 }));
 vi.mock("@/store/project", () => ({
-  default: () => ({ project: mocks.project, setProject: mocks.setProject }),
+  default: Object.assign(
+    () => ({ project: mocks.project, setProject: mocks.setProject }),
+    { getState: () => ({ project: mocks.project }) },
+  ),
 }));
 vi.mock("@/store/background", () => ({
   useBackgroundStore: () => ({ setBackground: vi.fn() }),
@@ -232,6 +252,72 @@ it("refreshes personal work after a cross-column status change", () => {
   expect(mocks.invalidateQueries).toHaveBeenCalledWith({
     queryKey: ["projects"],
   });
+});
+
+// TB-45 rule 1, acceptance 2: the drag rolls back and names the reason. The
+// body is the one the live API sends for a permanent question.
+it("names the reason when a permanent question refuses the drop", async () => {
+  const project = {
+    id: "p",
+    columns: [
+      {
+        id: "todo",
+        slug: "todo",
+        tasks: [{ id: "a", status: "todo", position: 0 }],
+      },
+      {
+        id: "done",
+        slug: "done",
+        tasks: [{ id: "b", status: "done", position: 0 }],
+      },
+    ],
+    plannedTasks: [],
+    archivedTasks: [],
+  } as unknown as ProjectWithTasks;
+  mocks.project = project;
+  const view = render(<KanbanBoard project={project} />);
+  fireEvent.click(view.getByText("drop"));
+  const variables = mocks.reorder.mock.calls[0]?.[0];
+  // Until the API answers, the cache and the store hold the moved board.
+  const moved = mocks.setQueryData.mock.calls.at(-1)?.[1] as ProjectWithTasks;
+  const statusOfA = (board: ProjectWithTasks) =>
+    board.columns
+      .flatMap((column) => column.tasks)
+      .find((task) => task.id === "a")?.status;
+  expect(statusOfA(moved)).toBe("done");
+  mocks.project = moved;
+  mocks.setQueryData.mockClear();
+  mocks.setProject.mockClear();
+  const conflict = async (message: string) =>
+    HttpError.fromResponse({
+      status: 409,
+      text: async () => JSON.stringify({ message, code: "CONFLICT" }),
+    });
+  mocks.failure?.(
+    await conflict(
+      "permanent: a permanent question does not change status: remove its category first",
+    ),
+    variables,
+    { previousBoard: project },
+  );
+  expect(toast.error).toHaveBeenCalledWith(
+    "tasks:card.permanence.errors.permanent",
+  );
+  // GLM #601: the card goes back to its column in the cache and the store.
+  expect(mocks.setQueryData).toHaveBeenCalledOnce();
+  const [key, restored] = mocks.setQueryData.mock.calls[0] ?? [];
+  expect(key).toEqual(["tasks", "p"]);
+  expect(statusOfA(restored as ProjectWithTasks)).toBe("todo");
+  expect(mocks.setProject).toHaveBeenCalledWith(restored);
+  // Another 409 of the API and any other failure keep the old words.
+  mocks.failure?.(
+    await conflict("stale: the board changed, reload it"),
+    variables,
+    { previousBoard: project },
+  );
+  expect(toast.error).toHaveBeenLastCalledWith("tasks:board.reorderFailed");
+  mocks.failure?.(new Error("offline"), variables, { previousBoard: project });
+  expect(toast.error).toHaveBeenLastCalledWith("tasks:board.reorderFailed");
 });
 
 function crossColumnBoard() {

@@ -17,6 +17,7 @@ import {
   type TaskBefore,
 } from "../../task/controllers/task-mutation-effects";
 import type { reviewSyncResume } from "./review-resume";
+import { statusFromSync } from "../../forest/permanence/permanent-status";
 
 export async function applySyncResume(
   review: Awaited<ReturnType<typeof reviewSyncResume>>,
@@ -58,6 +59,17 @@ export async function applySyncResume(
       );
       const target = columns.find((column) => column.slug === slug)!;
       status = { status: target.slug, columnId: target.id };
+    }
+    // Rule 1 (TB-45): the title and text apply, a permanent card's status
+    // stays.
+    const kept = await statusFromSync(tx, {
+      taskId: task.id,
+      from: task.status,
+      to: status.status,
+      source: `resume:${provider}`,
+    });
+    if (kept !== status.status) {
+      status = { status: task.status, columnId: task.columnId };
     }
     const [after] = await tx
       .update(taskTable)

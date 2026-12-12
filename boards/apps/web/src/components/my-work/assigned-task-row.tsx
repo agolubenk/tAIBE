@@ -1,4 +1,5 @@
 import { Link } from "@tanstack/react-router";
+import { useTranslation } from "react-i18next";
 import type { AssignedTask } from "@/fetchers/task/get-assigned-tasks";
 import { getColumnIcon } from "@/lib/column";
 import { getStatusDisplayLabel } from "@/lib/i18n/domain";
@@ -17,6 +18,7 @@ export function AssignedTaskRow({
   workspaceId,
   showLabels = false,
 }: AssignedTaskRowProps) {
+  const { t } = useTranslation();
   return (
     <Link
       to="/dashboard/workspace/$workspaceId/project/$projectId/task/$taskId"
@@ -40,6 +42,16 @@ export function AssignedTaskRow({
       <span className="min-w-0 flex-1 truncate text-foreground text-sm">
         {task.title}
       </span>
+      {/* A permanent question is not on any board (TB-45 rule 4); here it
+          says so with its category. */}
+      {task.permanence ? (
+        <span
+          className="shrink-0 rounded border border-border px-1.5 py-0.5 text-muted-foreground text-xs"
+          title={t("tasks:card.fields.permanence")}
+        >
+          {t(`tasks:card.permanence.category.${task.permanence}`)}
+        </span>
+      ) : null}
       {showLabels && task.labels.length > 0 && (
         <span className="hidden w-44 shrink-0 items-center gap-2.5 overflow-hidden lg:flex">
           {task.labels.slice(0, 2).map((label) => (

@@ -373,6 +373,12 @@ def poll_system(ctx):
         except Exception as e:  # noqa: BLE001 — снимок не должен останавливать остальной опрос системы
             ctx.emit(f"sys:sessions:{day}:{type(e).__name__}", "nerve.error", DIGEST, ["release"],
                      f"снимок сессий для /queue не отправлен: {type(e).__name__}: {e}"[:200], "system")
+        try:  # SE-115: метка /relay продукта (queue.relay_beat), пока свеж tap-coord.json его координатора; без launchd
+            import relay_beat
+            relay_beat.publish(ctx)
+        except Exception as e:  # noqa: BLE001 — метка не должна останавливать остальной опрос системы
+            ctx.emit(f"sys:relay:{day}:{type(e).__name__}", "nerve.error", DIGEST, ["release"],
+                     f"метка /relay не отправлена: {type(e).__name__}: {e}"[:200], "system")
 
 
 HUB_HINT = "в папке tAIBE: npm run mcp-hub:status"

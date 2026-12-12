@@ -26,6 +26,7 @@ import {
 import { notionMetaRows } from "./notion-meta-rows";
 import { type NotionSyncPlan, numberFreshTasks } from "./plan-notion-sync";
 import { writeNotionCardMeta } from "./write-notion-card-meta";
+import { statusFromSync } from "../../forest/permanence/permanent-status";
 
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -187,8 +188,18 @@ async function updateMirroredTask(
   // A card moved to another project keeps its place there: this project's
   // columns mean nothing on that board.
   const sameBoard = current?.projectId === board.projectId;
+  // Rule 1 (TB-45): a permanent card keeps its status; the rest applies.
+  const kept =
+    sameBoard &&
+    (await statusFromSync(tx, {
+      taskId: task.id,
+      from: current.status,
+      to: task.status,
+      source: "notion-mirror",
+    })) === task.status;
   const moved =
     sameBoard &&
+    kept &&
     (current.status !== task.status || current.columnId !== task.columnId);
   await tx
     .update(taskTable)

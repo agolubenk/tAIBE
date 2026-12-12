@@ -10,6 +10,7 @@ import { type GitHubConfig, hasVerifiedGitHubBinding } from "../config";
 import { extractTaskLinks } from "../utils/task-references";
 
 import type { IntegrationDatabase } from "./integration-task-scope";
+import { statusFromSync } from "../../../forest/permanence/permanent-status";
 
 export type TaskRow = InferSelectModel<typeof taskTable>;
 
@@ -68,6 +69,17 @@ export async function updateTaskStatus(
   });
 
   if (!task) {
+    return { applied: false };
+  }
+  // Rule 1 (TB-45): a permanent question keeps its status; the journal keeps
+  // the refusal, as nobody reads a 409 from a webhook.
+  const kept = await statusFromSync(database, {
+    taskId,
+    from: task.status,
+    to: newStatus,
+    source: "integration-webhook",
+  });
+  if (kept !== newStatus) {
     return { applied: false };
   }
 

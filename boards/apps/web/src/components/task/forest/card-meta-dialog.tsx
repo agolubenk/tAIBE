@@ -17,6 +17,8 @@ import { useResetOnOpen } from "@/hooks/use-reset-on-open";
 import type { CardMeta } from "./card-types";
 import { type MetaDraft, draftToPatch, toMetaDraft } from "./meta-draft";
 import { MetaTextField } from "./meta-text-field";
+import { permanenceToPatch, toPermanenceDraft } from "./permanence-draft";
+import { PermanenceFields } from "./permanence-fields";
 
 type CardMetaDialogProps = {
   workspaceId: string;
@@ -35,9 +37,19 @@ export function CardMetaDialog({
 }: CardMetaDialogProps) {
   const { t } = useTranslation();
   const [draft, setDraft] = useState<MetaDraft>(() => toMetaDraft(meta));
-  useResetOnOpen(open, () => setDraft(toMetaDraft(meta)));
+  const [permanenceDraft, setPermanenceDraft] = useState(() =>
+    toPermanenceDraft(meta),
+  );
+  useResetOnOpen(open, () => {
+    setDraft(toMetaDraft(meta));
+    setPermanenceDraft(toPermanenceDraft(meta));
+  });
   const update = useUpdateCardMeta(workspaceId, taskId);
-  const { patch, invalid } = draftToPatch(meta, draft);
+  const fields = draftToPatch(meta, draft);
+  const permanence = permanenceToPatch(meta, permanenceDraft);
+  const patch = { ...fields.patch, ...permanence.patch };
+  const invalid = fields.invalid;
+  const blocked = invalid.length > 0 || permanence.invalid.length > 0;
   const changed = Object.keys(patch).length > 0;
   // Notion's own fields come from there while the mirror runs for this
   // workspace (R-081); the API decides, as a Notion page id alone no longer
@@ -50,7 +62,7 @@ export function CardMetaDialog({
       setDraft((current) => ({ ...current, [key]: value }));
 
   const save = () => {
-    if (!changed || invalid.length) return;
+    if (!changed || blocked) return;
     update.mutate(
       { workspaceId, taskId, patch },
       { onSuccess: () => onOpenChange(false) },
@@ -211,6 +223,12 @@ export function CardMetaDialog({
                 onChange={set("contextPack")}
               />
             </fieldset>
+
+            <PermanenceFields
+              draft={permanenceDraft}
+              invalid={permanence.invalid}
+              onChange={setPermanenceDraft}
+            />
           </form>
         </DialogPanel>
         <DialogFooter>
@@ -220,7 +238,7 @@ export function CardMetaDialog({
           <Button
             type="submit"
             form="card-meta-form"
-            disabled={!changed || invalid.length > 0 || update.isPending}
+            disabled={!changed || blocked || update.isPending}
           >
             {t("tasks:card.edit.save")}
           </Button>

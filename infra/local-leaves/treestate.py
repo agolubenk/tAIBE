@@ -16,13 +16,32 @@ import os
 import subprocess
 import tempfile
 
+import limits
 import owui
 import state
 import tree as treemod
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE_ROOT = os.path.expanduser(os.environ.get("LOCAL_LEAVES_STATE", "~/.local/state/taibe/local-leaves"))
-REPO = os.environ.get("LOCAL_LEAVES_REPO") or os.path.realpath(os.path.join(HERE, "..", ".."))
+
+
+def repo_root(env=None, here=HERE) -> str:
+    """The repository of the trees: LOCAL_LEAVES_REPO; else the path in <snapshot>/.repo that install.sh writes (the
+    snapshot of ~/.local/share is not a git checkout: without it `dispatch.py status` failed, 03.12); else the
+    checkout of this file."""
+    env = os.environ if env is None else env
+    if env.get("LOCAL_LEAVES_REPO"):
+        return env["LOCAL_LEAVES_REPO"]
+    root = os.path.realpath(os.path.join(here, "..", ".."))
+    try:
+        with open(os.path.join(root, ".repo"), encoding="utf-8") as fh:
+            path = fh.read().strip()
+    except OSError:
+        return root
+    return path or root
+
+
+REPO = repo_root()
 MAX_RESTARTS = 2             # a dispatcher that dies again on the same leaf spends the attempt
 OWNED = ("retry", "gate_ok", "inflight", "restarts")      # per leaf: only the process that works on the leaf writes
 DISPATCHER_ID = {"GIT_AUTHOR_NAME": "local-leaves", "GIT_AUTHOR_EMAIL": "dispatcher@local",
@@ -39,6 +58,25 @@ def git(*args, repo=None, env=None) -> str:
 def ensure_dir(path: str) -> str:
     os.makedirs(path, mode=0o700, exist_ok=True)
     return path
+
+
+def strip_leaf_marks(export: str, files: list) -> None:
+    """Remove the `# noqa: F401 — leaf` marks of used imports from the .py files of a leaf (OPS-114 improvement 4):
+    the dispatcher does it at acceptance, so the packet needs no rule about the marks."""
+    for rel in files:
+        path = os.path.join(export, rel)
+        if not rel.endswith(".py") or not os.path.isfile(path):
+            continue
+        try:
+            with open(path, encoding="utf-8", newline="") as fh:
+                text = fh.read()
+        except UnicodeDecodeError:          # a PEP 263 cookie file: the marks stay, the leaf is accepted
+            continue
+        new = limits.strip_marks(text)
+        if new != text:                     # a crash between the writes keeps the gated file whole
+            with open(path + ".strip", "w", encoding="utf-8", newline="") as fh:
+                fh.write(new)
+            os.replace(path + ".strip", path)
 
 
 def empty() -> dict:
@@ -198,6 +236,7 @@ class Run:
         """Commit the checked files of a gate_ok leaf on the tree branch without a worktree (temporary index)."""
         info = self.st["gate_ok"][lid]
         leaf, export = self.by_id[lid], os.path.join(info["dir"], "export")
+        strip_leaf_marks(export, leaf["files"])
         subprocess.run(["git", "-C", export, "add", "-A", "--", *leaf["files"]], check=True)  # Claude may edit export
         patch = subprocess.run(["git", "-C", export, "diff", "--cached", "--binary", "HEAD", "--", *leaf["files"]],
                                capture_output=True, text=True, check=True).stdout

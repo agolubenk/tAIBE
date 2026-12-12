@@ -140,6 +140,19 @@ class ErrorsTest(unittest.TestCase):
         edit(self.d, "taibe.json", lambda d: d["queue"].update(match="-taibe(-|\\d|$)"))
         P.load(self.d)
 
+    def test_queue_relay_beat_is_the_own_slug(self):
+        """SE-115: метку /relay продукт шлёт по tap своего координатора — чужой slug или не строка — ошибка загрузки."""
+        for value in ("taibe", "", ["hr-helper"], True):
+            with self.subTest(value=value):
+                edit(self.d, "hr-helper.json", lambda d, v=value: d["queue"].update(relay_beat=v))
+                self.fails("queue.relay_beat")
+        edit(self.d, "hr-helper.json", lambda d: d["queue"].update(relay_beat="hr-helper"))
+        self.assertEqual(P.config_for("hr-helper", *P.load(self.d))["queue"]["relay_beat"], "hr-helper")
+        self.assertEqual(json.loads(P.render_text(*P.load(self.d)))["queue"]["relay_beat"], "hr-helper",
+                         "the default product reads its cfg from config.json")
+        edit(self.d, "hr-helper.json", lambda d: d["queue"].pop("relay_beat"))
+        self.assertNotIn("relay_beat", json.loads(P.render_text(*P.load(self.d)))["queue"])
+
     def test_queue_match_must_be_a_string(self):
         edit(self.d, "taibe.json", lambda d: d["queue"].update(match=["-taibe-"]))
         self.fails("queue.match")

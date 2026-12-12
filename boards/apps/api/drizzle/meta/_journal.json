@@ -625,6 +625,13 @@
       "when": 1795030218644,
       "tag": "0088_t_boards_profile_login",
       "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "7",
+      "when": 1796298124191,
+      "tag": "0089_t_boards_permanence",
+      "breakpoints": true
     }
   ]
 }

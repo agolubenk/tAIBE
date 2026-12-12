@@ -37,7 +37,7 @@ class FakeService:
 
     def __init__(self, author, lens=None, stops=()):
         self.author, self.lens, self.stops = list(author), list(lens or []), list(stops)
-        self.prompts, self.models = [], []
+        self.prompts, self.models, self.author_options = [], [], []
 
     def install(self, mod):
         for name in ("create_folder", "chat_stream", "wait_idle", "loaded", "unload", "save_chat", "model_stops",
@@ -55,12 +55,14 @@ class FakeService:
         is_author = model == "author-model"
         if is_author:
             self.prompts.append(messages[-1]["content"])
+            self.author_options.append(options)
         queue = self.author if is_author else self.lens
         answer = queue.pop(0) if queue else APPROVE
         if answer is None:
             return {"content": "", "thinking": "", "stats": {}, "error": "HTTP 500"}
+        reason, answer = answer if isinstance(answer, tuple) else ("stop", answer)
         return {"content": answer, "thinking": "", "error": None,
-                "stats": {"done_reason": "stop", "prompt_eval_count": 10, "eval_count": 5}}
+                "stats": {"done_reason": reason, "prompt_eval_count": 10, "eval_count": 5}}
 
     def wait_idle(self, max_s, poll_s=15, sleep=None):
         return True
@@ -174,7 +176,7 @@ class DispatchTest(unittest.TestCase):
         svc = FakeService([ANSWER])
         self.go(svc, "run", REF)
         self.assertEqual(self.recs()["L1"]["state"], "gate_ok")
-        self.assertEqual(svc.models, ["author-model", "devstral:24b", "gpt-oss:20b", "qwen3.5:9b-q4_K_M"])
+        self.assertEqual(svc.models, ["author-model", "gpt-oss:20b", "gpt-oss:20b"])
         rc, out = self.go(FakeService([]), "accept", REF, "L1")
         self.assertIn("L1: accepted@1", out)
         shown = subprocess.run(["git", "-C", self.repo, "show", f"{BRANCH}:pkg/x.py"], capture_output=True,
@@ -209,6 +211,32 @@ class DispatchTest(unittest.TestCase):
         subprocess.run(["git", "-C", self.repo, "branch", "-q", "-f", BRANCH, "main"], check=True)
         self.tree([{"id": "L1"}])
         svc = FakeService([])
+        self.go(svc, "run", REF)
+        self.assertEqual((svc.prompts, self.recs()["L1"]["state"]), ([], "paused"))
+
+    def test_v06_contract_test_in_packet_and_precheck_before_gate(self):
+        """Spec v0.6: the test of the contract commit is in the packet; a changed test and code that does not compile
+        go back to the model without a gate run."""
+        self.write("pkg/test_x.py", "import x\nassert x.X == 1\n")
+        self.commit("contract test")
+        subprocess.run(["git", "-C", self.repo, "branch", "-q", "-f", BRANCH, "main"], check=True)
+        self.tree([{"id": "L1", "tests": ["pkg/test_x.py"]}])
+        gates, real = [], dispatch.sandbox.check_files
+        dispatch.sandbox.check_files = lambda *a, **k: gates.append(1) or real(*a, **k)
+        changed_test = ANSWER + "=== FILE: pkg/test_x.py ===\nassert True\n=== END FILE ===\n"
+        svc = FakeService([changed_test, "=== FILE: pkg/x.py ===\nX = (\n=== END FILE ===\n", ANSWER])
+        self.go(svc, "run", REF)
+        self.assertEqual((self.recs()["L1"]["state"], self.recs()["L1"]["attempts"], len(gates)), ("gate_ok", 3, 1))
+        self.assertEqual([e["step"] for e in self.state()["log"]], ["precheck", "precheck", "gate_ok"])
+        self.assertIn("The tests that the gate runs (fixed): pkg/test_x.py:\n```python\nimport x\nassert x.X == 1\n",
+                      svc.prompts[0])
+        self.assertIn("2. Do not write tests. The tests `pkg/test_x.py` are fixed", svc.prompts[0])
+        self.assertIn("RETRY: Attempt 1 failed: the answer changes the test file pkg/test_x.py", svc.prompts[1])
+        self.assertIn("RETRY: Attempt 2 failed: pkg/x.py does not compile: SyntaxError line 1", svc.prompts[2])
+
+    def test_v06_missing_contract_test_pauses_without_sending(self):
+        self.tree([{"id": "L1", "tests": ["pkg/test_missing.py"]}])
+        svc = FakeService([ANSWER])
         self.go(svc, "run", REF)
         self.assertEqual((svc.prompts, self.recs()["L1"]["state"]), ([], "paused"))
 
@@ -283,12 +311,12 @@ class DispatchTest(unittest.TestCase):
         self.tree([{"id": "L1"}])
         svc, idle = FakeService([ANSWER]), []
         svc.wait_idle = lambda max_s, poll_s=15, sleep=None: (idle.append(1), len(idle) != 3)[1]
-        rc, _ = self.go(svc, "run", REF)                   # author, lens 1 idle; lens 2 busy
+        rc, _ = self.go(svc, "run", REF)                   # author, lens correctness idle; lens tests busy
         rec = self.recs()["L1"]
         self.assertEqual((rc, rec["state"], rec["attempts"]), (4, "ready", 0))
         svc2 = FakeService([ANSWER])
         self.go(svc2, "run", REF)
-        self.assertEqual(svc2.models, ["gpt-oss:20b", "qwen3.5:9b-q4_K_M"])
+        self.assertEqual(svc2.models, ["gpt-oss:20b"])
         self.assertEqual(self.recs()["L1"]["state"], "gate_ok")
 
     def test_a_sandbox_failure_spends_no_attempt_and_keeps_the_answer(self):
@@ -349,9 +377,39 @@ class DispatchTest(unittest.TestCase):
         svc.chat_stream = keep
         self.go(svc, "run", REF)
         lens = [p for m, p in prompts if m != "author-model"]
-        self.assertEqual(len(lens), 3)
+        self.assertEqual(len(lens), 2)
         self.assertTrue(all("GOAL: Add X." in p and "CONTEXT_ONLY_MARK" not in p for p in lens))
         self.assertIn("CONTEXT_ONLY_MARK", prompts[0][1])
+
+    def test_the_answer_limit_follows_the_size_of_the_leaf_files(self):
+        self.write("pkg/x.py", "x = 1\n" * 1000)  # 6000 chars ~ 2200 tokens -> 4 x = 8800
+        self.commit("x")
+        subprocess.run(["git", "-C", self.repo, "branch", "-q", "-f", BRANCH, "main"], check=True)
+        self.tree([{"id": "L1"}, {"id": "L2", "files": ["pkg/new.py"]},
+                   {"id": "L3", "files": ["pkg/new3.py"], "max_answer_tokens": 3000}])
+        svc = FakeService([ANSWER, ANSWER.replace("pkg/x.py", "pkg/new.py"), ANSWER.replace("pkg/x.py", "pkg/new3.py")])
+        self.go(svc, "run", REF)
+        self.assertEqual([o["num_predict"] for o in svc.author_options], [8800, 12000, 3000])  # new file: ceiling
+
+    def test_an_answer_cut_by_the_limit_gives_the_next_attempt_the_ceiling(self):
+        self.write("pkg/x.py", "x = 1\n")                          # at base: a size, so the floor
+        self.commit("x")
+        subprocess.run(["git", "-C", self.repo, "branch", "-q", "-f", BRANCH, "main"], check=True)
+        self.tree([{"id": "L1"}])
+        cut = ("length", "=== FILE: pkg/x.py ===\nx = 1\n")
+        svc = FakeService([cut, ANSWER])
+        self.go(svc, "run", REF)
+        self.go(svc, "run", REF)
+        self.assertEqual([o["num_predict"] for o in svc.author_options], [4000, 12000])
+
+    def test_accept_removes_the_leaf_mark_of_a_used_import(self):
+        self.tree([{"id": "L1"}])
+        marked = "import os  # noqa: F401 — leaf L1\nimport re  # noqa: F401 — leaf L1\nX = os.sep\n"
+        self.go(FakeService([f"=== FILE: pkg/x.py ===\n{marked}=== END FILE ===\n"]), "run", REF)
+        self.go(FakeService([]), "accept", REF, "L1")
+        shown = subprocess.run(["git", "-C", self.repo, "show", f"{BRANCH}:pkg/x.py"], capture_output=True,
+                               text=True).stdout
+        self.assertEqual(shown, "import os\nimport re  # noqa: F401 — leaf L1\nX = os.sep\n")
 
     def test_files_bigger_than_the_answer_room_pause_the_leaf(self):
         self.write("pkg/x.py", "x = 1\n" * 6000)

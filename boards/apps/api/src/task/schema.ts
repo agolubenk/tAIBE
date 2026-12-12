@@ -1,5 +1,6 @@
 import { pagingNumber, z } from "../openapi";
 import { MAX_TASK_POSITION } from "./controllers/next-task-position";
+import { PERMANENCE_FILTERS } from "./list-query";
 import { TICKET_ID_PATTERN } from "./ticket-id";
 import { VALID_PRIORITIES } from "./validate-task-fields";
 
@@ -54,6 +55,10 @@ export const listTasksQuery = z.object({
   sortOrder: z.enum(["asc", "desc"]).optional(),
   dueBefore: z.string().optional(),
   dueAfter: z.string().optional(),
+  permanence: z.enum(PERMANENCE_FILTERS).optional().openapi({
+    description:
+      "Permanent questions (TB-45): none — cards without a category, any — cards with one, or one category.",
+  }),
 });
 
 export const bulkUpdateBody = z.object({

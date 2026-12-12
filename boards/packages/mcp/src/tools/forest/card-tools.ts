@@ -4,6 +4,9 @@ import type { RegisterTool } from "../register-tool.js";
 import { run } from "../register-tool.js";
 import { forestCall, id } from "./request.js";
 
+// The categories of a permanent question (TB-45), as the API takes them.
+export const PERMANENCE = ["check", "periodic", "focus", "accepted"] as const;
+
 const text = (max: number) => z.string().trim().min(1).max(max);
 
 // D-018 (owner, d-0111-d18): actual provider numbers first, o200k_base only
@@ -45,6 +48,21 @@ const cardFields = {
     .describe(CARD_TOKENS_RULE),
   costUsd: z.number().min(0).max(1e8).nullable().optional(),
   contextPack: text(2000).nullable().optional(),
+  // The API checks the params against the category (TB-45 S45-1).
+  permanence: z
+    .enum(PERMANENCE)
+    .nullable()
+    .optional()
+    .describe(
+      "A permanent question: the card never closes. You set check and focus yourself; accepted, removing a category (null) and the schedule of periodic need the owner's «да» (403 approval_required).",
+    ),
+  permanenceParams: z
+    .record(z.string(), z.unknown())
+    .nullable()
+    .optional()
+    .describe(
+      "Params of the category. check: {guard: {kind: test|script|query|ci, ref, repo?}}; periodic: {interval: {days}|{cron}, from: plan|close}; focus: {state: dormant|focus, trigger?: {bugs, days}, goal?, dueAt?, episodeDays?}; accepted: {reason, boundary?, decidedBy, reviewAt, returnWhen?}.",
+    ),
 };
 
 const cardPath = (taskId: string, part = "meta") =>

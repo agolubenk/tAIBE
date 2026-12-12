@@ -9,7 +9,10 @@ export type ForestActorKind =
   | "owner-ui"
   | "member-ui"
   | "agent"
-  | "owner-queue";
+  | "owner-queue"
+  // The server's own writes: sync refusals and the scheduler (TB-45, Д1).
+  // No HTTP route and no token resolves to it either.
+  | "system";
 
 export type ForestActor = {
   kind: ForestActorKind;

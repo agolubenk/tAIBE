@@ -1,0 +1,55 @@
+{
+  "key": "OPS-114-4",
+  "branch": "fix/local-leaves-lens-set",
+  "model": "hf.co/peculiar-ragdoll/Tiel-Coder-35B-A3B-GGUF:UD-IQ3_S",
+  "defaults": {
+    "max_answer_tokens": 12000,
+    "timeout_min": 15
+  },
+  "product": "taibe",
+  "common": {
+    "constraints": [
+      "Use only the Python standard library. Python 3.10 or later.",
+      "Keep the names, the arguments, the constants and the docstrings of the contract file. Replace each `raise NotImplementedError` with code. You can add private helper functions with a leading underscore.",
+      "Remove the mark `# noqa: F401 — leaf …` of an import that the code now uses. Do not add other imports to the contract file, except from the standard library.",
+      "A file has max 500 lines. A function has max 100 lines. A line has max 120 characters.",
+      "Write new comments in English."
+    ]
+  },
+  "leaves": [
+    {
+      "id": "L1",
+      "card": "OPS-114",
+      "after": [],
+      "goal": "Write the code of the functions in the contract file `infra/local-leaves/limits.py`: the answer limit of the author model by the size of the leaf files, and the removal of the leaf mark `# noqa: F401 — leaf` from each import that the file now uses.",
+      "context": [
+        {
+          "title": "The contract file `infra/local-leaves/limits.py` at base_sha",
+          "path": "infra/local-leaves/limits.py",
+          "lang": "python"
+        }
+      ],
+      "files": [
+        "infra/local-leaves/limits.py"
+      ],
+      "tests": [
+        "infra/local-leaves/test_limits.py"
+      ],
+      "exact": [
+        "return min(ceiling, LIMIT_MAX, max(LIMIT_MIN, LIMIT_FACTOR * file_tokens))",
+        "except (SyntaxError, ValueError):",
+        "lines = text.splitlines(keepends=True)"
+      ],
+      "constraints": [
+        "Walk the module with `ast.walk`: an import inside a function counts too.",
+        "In bound_names, `import a.b` binds `a` (the part before the first dot). An alias (`as`) wins over the name.",
+        "The mark of an import statement is on line `node.lineno`. Change only that line.",
+        "Split the line ending off the changed line before you remove the mark, then add it back."
+      ],
+      "gate": "python3 -I infra/local-leaves/test_limits.py",
+      "acceptance": [
+        "The gate prints OK (22 tests)."
+      ]
+    }
+  ]
+}

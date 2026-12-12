@@ -3,6 +3,7 @@ import { FolderInputIcon } from "lucide-react";
 import { invalidateMyWork } from "@/lib/invalidate-my-work";
 import { useTranslation } from "react-i18next";
 import moveTask from "@/fetchers/task/move-task";
+import { refusalWords } from "@/lib/forest-refusal";
 import { toast } from "@/lib/toast";
 
 export function useMoveTask() {
@@ -37,8 +38,10 @@ export function useMoveTask() {
       });
     },
     onError: (error) => {
+      // A permanent question refuses a move that changes its status (rule 1).
       toast.error(
-        error instanceof Error ? error.message : t("tasks:move.error"),
+        refusalWords(error, t) ??
+          (error instanceof Error ? error.message : t("tasks:move.error")),
       );
     },
   });
