@@ -74,9 +74,22 @@ def upsert_doc(store: Store, doc_id: str, kind: str, title: str, content: str,
     return True
 
 
+# N-005 / AC-015 (TB-170): react-doctor findings are never model input — we have no permission from Million. Their
+# cards stay on the board for people and do not enter the corpus that agents read.
+MODEL_BARRED_SOURCES = frozenset({"react-doctor"})
+
+
+def drop_doc(store: Store, doc_id: str) -> None:
+    for table in ("corpus", "corpus_meta", "corpus_vec"):
+        store.x(f"DELETE FROM {table} WHERE doc_id = ?", (doc_id,))
+
+
 def index_cards(store: Store) -> int:
     changed = 0
     for card in store.open_cards():
+        if card.get("source") in MODEL_BARRED_SOURCES:
+            drop_doc(store, card["card_id"])
+            continue
         modules = json.loads(card.get("modules") or "[]")
         comments = json.loads(card.get("comments") or "[]")
         body = "\n".join(filter(None, [

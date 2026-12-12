@@ -46,6 +46,10 @@ make check-repo
   the line without spaces)`: a moved line stays known, an edited one is new. `python3 -I infra/checks/r074.py
   --write-baseline` accepts today's list; it is an edit a reviewer must see. The 5 Telegram findings send plain
   text (`toPlain`) on purpose: they are known, not debt. A rule is switched off by `false` in `r074-rules.json`.
+- `findings-baseline.json` (TB-170, not yet written) holds the react-doctor and review-chain findings of the day
+  `eval/tools/findings_to_cards.py` is switched on; they do not become bug cards. A fingerprint is `sha256(tool, rule,
+  path, the line without spaces)`. Without the file the tool sends nothing to the boards. `--write-baseline` replaces
+  the list of the tools in the run, an edit a reviewer must see; `--prune` drops fixed findings, so a return is new.
 
 ## Product toggles
 

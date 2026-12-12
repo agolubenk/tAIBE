@@ -359,7 +359,9 @@ def task_to_card(task: dict, meta: dict, labels: list, comments: list, project: 
         "db": "bugs" if meta.get("kind") == "bug" else "tasks",
         "title": str(task.get("title") or ""),
         "url": f"{client.url}/{client.slug}/task/{ticket}" if ticket and client.slug else client.url,
-        "status": status, "priority": priority, "severity": severity, "task_type": None, "source": None,
+        "status": status, "priority": priority, "severity": severity, "task_type": None,
+        # TB-170: the tool of a CI or review finding; react-doctor never goes to model input (N-005).
+        "source": str(meta.get("findingSource") or "") or None,
         "backlog_id": str(meta.get("backlogId") or "") or ticket or None,
         "modules": json.dumps(modules, ensure_ascii=False), "tags": "[]", "half_baked": half_baked,
         "parent_card_id": None, "subtask_ids": "[]", "report": report, "body": body,
