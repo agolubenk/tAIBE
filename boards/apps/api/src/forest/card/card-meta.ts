@@ -47,6 +47,8 @@ export function toCardMeta(taskId: string, row?: CardMetaRow): CardMeta {
       permanence: null,
       permanenceParams: null,
       nextDueAt: null,
+      fingerprint: null,
+      findingSource: null,
       updatedBy: null,
       updatedAt: null,
       revision: null,

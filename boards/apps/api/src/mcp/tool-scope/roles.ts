@@ -48,6 +48,7 @@ export const ROLE_TOOLS = {
     "list_project_columns",
     "forest_set_card_meta",
     "forest_request_approval",
+    "forest_report_finding",
     "get_form_responses",
   ],
   reviewer: [
@@ -59,6 +60,7 @@ export const ROLE_TOOLS = {
     "get_task_relations",
     "list_task_activity",
     "forest_request_approval",
+    "forest_report_finding",
     "get_form_responses",
   ],
   planner: [

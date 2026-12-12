@@ -398,6 +398,13 @@ export const cardMetaTable = pgTable(
     permanenceParams:
       jsonb("permanence_params").$type<Record<string, unknown>>(),
     nextDueAt: timestamp("next_due_at", { mode: "date" }),
+    // A finding of CI or a review (TB-170, S23-4): sha256 of the tool, the
+    // rule, the path and the normalised fragment, and the tool that found it
+    // (N-005: improver agents drop react-doctor findings). Set once, by the
+    // finding route; the index is not unique, as a closed finding that comes
+    // back is a new card (a regression).
+    fingerprint: text("fingerprint"),
+    findingSource: text("finding_source"),
     updatedBy: text("updated_by").notNull(),
     updatedAt: timestamp("updated_at", { mode: "date" })
       .default(utcNow)
@@ -410,6 +417,9 @@ export const cardMetaTable = pgTable(
     ),
     uniqueIndex("card_meta_notion_page_id_idx").on(table.notionPageId),
     index("card_meta_workspace_kind_idx").on(table.workspaceId, table.kind),
+    index("card_meta_workspace_fingerprint_idx")
+      .on(table.workspaceId, table.fingerprint)
+      .where(sql`${table.fingerprint} IS NOT NULL`),
     index("card_meta_permanence_due_idx")
       .on(table.workspaceId, table.nextDueAt)
       .where(sql`${table.permanence} IS NOT NULL`),
