@@ -1,4 +1,4 @@
-const supportedLocales = ["en", "de", "vi", "ja", "zh-tw", "ru"] as const;
+const supportedLocales = ["en", "ru"] as const;
 
 export type EmailLocale = (typeof supportedLocales)[number];
 
@@ -6,10 +6,6 @@ const defaultLocale: EmailLocale = "en";
 
 const htmlLangs: Record<EmailLocale, string> = {
   en: "en",
-  de: "de",
-  vi: "vi",
-  ja: "ja",
-  "zh-tw": "zh-TW",
   ru: "ru",
 };
 

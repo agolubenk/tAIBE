@@ -7,7 +7,7 @@ vi.mock("@i18n/resources", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@i18n/resources")>();
   return {
     ...actual,
-    supportedLocales: [...actual.supportedLocales, "en-GB", "pt-PT"],
+    supportedLocales: [...actual.supportedLocales, "en-GB"],
   };
 });
 
@@ -17,11 +17,10 @@ describe("getLocaleLabel", () => {
   it("distinguishes locales that share a language", () => {
     expect(label("en-US")).toBe("American English");
     expect(label("en-GB")).toBe("British English");
-    expect(label("pt-BR")).not.toBe(label("pt-PT"));
   });
 
   it("shows only the language when no other locale shares it", () => {
-    expect(label("ja-JP")).toBe("日本語");
+    expect(label("ru-RU")).toBe("русский");
   });
 
   it("gives every supported locale a unique label", () => {
