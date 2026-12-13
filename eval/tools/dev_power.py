@@ -207,8 +207,14 @@ def glm_desktop_text(down):
         return "\n".join([
             "#!/bin/zsh",
             "# Пишет eval/tools/dev_power.py install — правка руками перезапишется.",
-            "echo 'GLM Code: останавливаю сессию glm-taibe…'",
-            "tmux kill-session -t glm-taibe 2>/dev/null && echo 'Сессия остановлена.' || echo 'Сессии не было.'",
+            "# GLM Code ВЫКЛ — остановить процесс tAIBE на GLM (сессия tmux glm-taibe).",
+            "echo 'GLM Code: выключаю сессию glm-taibe…'",
+            "if tmux kill-session -t '=glm-taibe' 2>/dev/null; then",
+            "  echo 'Сессия glm-taibe закрыта. Веб-панель (glm-web) продолжает работать.'",
+            "else",
+            "  echo 'Сессии glm-taibe не было — уже выключено.'",
+            "fi",
+            "read -r -p \"Enter — закрыть окно. \" _",
             "",
         ])
     return "\n".join([
