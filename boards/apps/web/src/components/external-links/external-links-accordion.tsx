@@ -71,7 +71,10 @@ export function ExternalLinksAccordion({
   const canAddResource = canUpdateTasks();
   // S23-6: a run spends the review budget; the server lets only the owner's
   // own session press it (403 for the rest), so the others do not see it.
-  const { data: isInstanceAdmin } = useAdminAccess();
+  // The session query runs only when a link could ask for a review.
+  const mayRequestReview =
+    canAddResource && externalLinks.some(canRequestReview);
+  const { data: isInstanceAdmin } = useAdminAccess(mayRequestReview);
   const [isOpen, setIsOpen] = useState(true);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [url, setUrl] = useState("");

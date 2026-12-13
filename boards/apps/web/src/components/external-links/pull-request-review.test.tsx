@@ -40,6 +40,7 @@ vi.mock("react-i18next", () => ({
 
 const request = vi.mocked(requestPullRequestReview);
 const REQUEST = "settings:externalLinks.review.request";
+const RETRY = "settings:externalLinks.review.retryHint";
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -93,8 +94,8 @@ describe("review of a pull request on a button (TB-172)", () => {
     expect(button).toBeEnabled();
 
     fireEvent.click(button);
-    fireEvent.click(button);
     await waitFor(() => expect(button).toBeDisabled());
+    fireEvent.click(button);
     expect(request).toHaveBeenCalledTimes(1);
     expect(request.mock.calls[0]?.[0]).toEqual({
       taskId: "task-1",
@@ -110,27 +111,41 @@ describe("review of a pull request on a button (TB-172)", () => {
     );
   });
 
-  it("running: the button stays off and the state is shown", () => {
+  it("running: the state is shown and the button offers a retry", () => {
     renderReview(pr({ reviewRequested: true }));
-    expect(screen.getByRole("button", { name: REQUEST })).toBeDisabled();
     expect(screen.getByRole("status")).toHaveTextContent(
       "settings:externalLinks.review.running",
     );
+    expect(screen.getByRole("button", { name: RETRY })).toBeEnabled();
   });
 
-  it("done: links to the review comment and lets a new review start", () => {
+  it("running: a retry that meets a live run gets a 409, a toast and a refetch", async () => {
+    request.mockRejectedValue(
+      new HttpError(409, "running", { code: "REVIEW_RUNNING" }),
+    );
+    const { invalidate } = renderReview(pr({ reviewRequested: true }));
+    fireEvent.click(screen.getByRole("button", { name: RETRY }));
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "settings:externalLinks.review.errorRunning",
+      ),
+    );
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ["external-links", "task-1"],
+    });
+  });
+
+  it("done: links to the pull request, stays neutral, and lets a new review start", () => {
     renderReview(
       pr({
         reviewDoneAt: "2026-11-14T15:00:00.000Z",
-        reviewUrl: "https://github.com/acme/app/pull/42#issuecomment-1",
       }),
     );
-    expect(
-      screen.getByRole("link", { name: "settings:externalLinks.review.done" }),
-    ).toHaveAttribute(
-      "href",
-      "https://github.com/acme/app/pull/42#issuecomment-1",
-    );
+    const done = screen.getByRole("link", {
+      name: "settings:externalLinks.review.done",
+    });
+    expect(done).toHaveAttribute("href", "https://github.com/acme/app/pull/42");
+    expect(done).not.toHaveClass("text-success-foreground");
     expect(screen.getByRole("button", { name: REQUEST })).toBeEnabled();
   });
 

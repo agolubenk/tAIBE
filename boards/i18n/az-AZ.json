@@ -1627,8 +1627,9 @@
 			"review": {
 				"request": "{{title}} üçün Sİ rəyi istə",
 				"requestHint": "Sİ rəyi istə",
+				"retryHint": "Sİ rəyini yenidən istə",
 				"running": "Sİ rəyi gedir",
-				"done": "Sİ rəyi hazırdır {{time}}",
+				"done": "Sİ rəyi tamamlandı {{time}}",
 				"forkOnly": "Yalnız repozitoriyadan olan PR-lar",
 				"errorRunning": "Sİ rəyi artıq gedir.",
 				"errorFork": "Sİ rəyi yalnız repozitoriyadan olan PR-lar üçün işləyir.",

@@ -30,13 +30,10 @@ export function getPullRequestReviewState(
   return "idle";
 }
 
-// The review comment, else the pull request itself.
+// The pull request itself: the run posts its review comment there, and no
+// caller ever stored a separate review URL.
 export function getReviewHref(link: ExternalLink): string | null {
-  const reviewUrl = link.metadata?.reviewUrl;
-  return (
-    (reviewUrl ? getExternalWebUrl(reviewUrl) : null) ??
-    getExternalWebUrl(link.url)
-  );
+  return getExternalWebUrl(link.url);
 }
 
 const ERROR_KEYS: Record<string, string> = {

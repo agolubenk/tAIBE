@@ -1617,6 +1617,7 @@
 			"review": {
 				"request": "要求 AI 審查 {{title}}",
 				"requestHint": "要求 AI 審查",
+				"retryHint": "再次要求 AI 審查",
 				"running": "AI 審查進行中",
 				"done": "AI 審查已完成 {{time}}",
 				"forkOnly": "僅限儲存庫內的 PR",

@@ -1618,6 +1618,7 @@
 			"review": {
 				"request": "请求 AI 审查 {{title}}",
 				"requestHint": "请求 AI 审查",
+				"retryHint": "再次请求 AI 审查",
 				"running": "AI 审查进行中",
 				"done": "AI 审查已完成 {{time}}",
 				"forkOnly": "仅限仓库内的 PR",
