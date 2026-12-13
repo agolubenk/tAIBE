@@ -29,6 +29,14 @@ GC="${GLM_TMUX_GC:-$HOME/.local/bin/glm-code}"
 command -v tmux >/dev/null 2>&1 || { echo 'glm-tmux: tmux не установлен (brew install tmux)' >&2; exit 1; }
 export PATH="$HOME/.local/bin:/opt/homebrew/bin:$PATH"
 
+# Свежий tmux-сервер на Linux берёт default-shell из SHELL клиента (macOS — из getpwuid):
+# в CI-окружении SHELL=/bin/false — панельные команды умирают сразу, сессия гаснет.
+# Заменяем заведомо неисполняемый SHELL до первого вызова tmux.
+case "${SHELL:-}" in
+  */bash|*/zsh|*/dash|*/sh|"") : ;;
+  *) export SHELL="$(command -v bash || command -v zsh || echo /bin/sh)" ;;
+esac
+
 # GLM_TMUX_ARGS — флаги claude для каждой панели (например, системный промпт роли);
 # GLM_TMUX_PROMPT — стартовое сообщение первой панели (воркер).
 ARGS="${GLM_TMUX_ARGS:-}"
