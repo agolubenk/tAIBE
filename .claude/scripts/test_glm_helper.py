@@ -208,15 +208,34 @@ class ConfigDirTest(unittest.TestCase):
             self.assertNotIn("secret", " ".join(cmd))  # the key is not in argv
 
     def test_child_env(self):
-        base = {"PATH": "/bin", "ZAI_API_KEY": "k1", "ANTHROPIC_API_KEY": "a", "CLAUDE_CODE_OAUTH_TOKEN": "o"}
+        base = {"PATH": "/bin", "ZAI_API_KEY": "k1", "ANTHROPIC_API_KEY": "a", "CLAUDE_CODE_OAUTH_TOKEN": "o",
+                "GLM_CODE_BASE_URL": "http://127.0.0.1:9"}
         env = h.child_env("secret", base, Path("/g"))
         self.assertEqual(env["ANTHROPIC_AUTH_TOKEN"], "secret")
         self.assertEqual(env["CLAUDE_CONFIG_DIR"], "/g")
+        self.assertEqual(env["ANTHROPIC_BASE_URL"], "http://127.0.0.1:9")  # SE-233: override wins
         self.assertEqual(env["ANTHROPIC_DEFAULT_HAIKU_MODEL"], h.FAST_MODEL)
         self.assertEqual(env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "200000")
         self.assertEqual(env["GLM_CODE_MAX_CONTEXT_TOKENS"], "256000")
         for k in ("ZAI_API_KEY", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"):
             self.assertNotIn(k, env)
+
+    def test_base_url_dead_proxy_falls_back_direct(self):
+        """SE-233: no override, dead probe port -> direct Z.AI with a warning, not an exception."""
+        saved = h.PROXY_URL
+        h.PROXY_URL = "http://127.0.0.1:1"  # a port nothing listens on: skips the live probe deterministically
+        saved_env = os.environ.pop("GLM_CODE_BASE_URL", None)
+        try:
+            import contextlib, io  # noqa: E401
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                url = h.base_url()
+            self.assertEqual(url, h.DIRECT_URL)
+            self.assertIn("SE-233", err.getvalue())
+        finally:
+            h.PROXY_URL = saved
+            if saved_env is not None:
+                os.environ["GLM_CODE_BASE_URL"] = saved_env
 
 
 class RunLockedTest(unittest.TestCase):

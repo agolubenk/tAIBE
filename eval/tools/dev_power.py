@@ -234,6 +234,26 @@ def glm_desktop_text(down):
         "",
         "python3 -I .claude/scripts/glm_quota.py quota 2>/dev/null || true",
         "",
+        "# SE-233: Z.AI отвергает блоки tool_reference в истории сообщений (400 [1210]);",
+        "# рерайт-прокси :8790 конвертирует их в text. GLM-контур идёт через него,",
+        "# основной Claude Code и его headroom-прокси (:8787) не затронуты.",
+        "if curl -fsS -m 2 http://127.0.0.1:8790/healthz >/dev/null 2>&1; then",
+        "  export GLM_CODE_BASE_URL=http://127.0.0.1:8790",
+        "else",
+        '  nohup node "$HOME/.local/bin/glm-proxy.mjs" >>"$HOME/.glm-proxy.log" 2>&1 &',
+        "  _ok=0",
+        "  for _ in 1 2 3 4 5 6 7 8 9 10; do",
+        "    sleep 0.5",
+        "    curl -fsS -m 1 http://127.0.0.1:8790/healthz >/dev/null 2>&1 && { _ok=1; break; }",
+        "  done",
+        '  if [ "$_ok" = 1 ]; then',
+        "    export GLM_CODE_BASE_URL=http://127.0.0.1:8790",
+        "    echo 'GLM Code: рерайт-прокси :8790 поднят (SE-233, tool_reference -> text).'",
+        "  else",
+        "    echo 'GLM Code: ВНИМАНИЕ — прокси :8790 не поднялся; иду в Z.AI напрямую, возможны 400 [1210] (SE-233).'",
+        "  fi",
+        "fi",
+        "",
         "export GLM_CODE_MODEL=glm-5.3 GLM_CODE_SMALL_FAST_MODEL=glm-5.3-flash",
         "export GLM_CODE_MAX_CONTEXT_TOKENS=256000 CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000",
         "# Контекст 256k, автокомпакт 200k (модель держит 1M; минимум харнесса — 100k). 13.12: окно 128k/100k",
@@ -306,7 +326,11 @@ def install(log=print):
     write(desk / GLM_OFF, glm_desktop_text(True), 0o755)
     glm_tmux = home() / ".local" / "bin" / "glm-tmux"
     write(glm_tmux, (Path(__file__).resolve().parent / "glm_tmux.sh").read_text(), 0o755)
-    log(f"ярлыки GLM: «{GLM_ON}», «{GLM_OFF}»; скрипт: {glm_tmux}")
+    # SE-233: рерайт-прокси ставится копией в ~/.local/bin — живой контур не зависит от checkout'а/ворктри.
+    glm_proxy = home() / ".local" / "bin" / "glm-proxy.mjs"
+    repo_root = Path(__file__).resolve().parents[2]
+    write(glm_proxy, (repo_root / "infra" / "glm-proxy" / "server.mjs").read_text(), 0o755)
+    log(f"ярлыки GLM: «{GLM_ON}», «{GLM_OFF}»; скрипт: {glm_tmux}; прокси: {glm_proxy}")
     rc = 0
     for label, data, what in ((LABEL_KEEPER, keeper_plist(), "сторож команды: раз в 10 мин"),
                               (LABEL_UP, up_plist(), "автозагрузка: при каждом входе (и сейчас)")):
@@ -331,6 +355,12 @@ def uninstall(log=print):
     try:
         if glm_tmux.read_text() == (Path(__file__).resolve().parent / "glm_tmux.sh").read_text():
             glm_tmux.unlink()
+    except OSError:
+        pass
+    glm_proxy = home() / ".local" / "bin" / "glm-proxy.mjs"
+    try:
+        if glm_proxy.read_text() == (Path(__file__).resolve().parents[2] / "infra" / "glm-proxy" / "server.mjs").read_text():
+            glm_proxy.unlink()
     except OSError:
         pass
     log("ярлыки и автозагрузка убраны; службы не тронуты")

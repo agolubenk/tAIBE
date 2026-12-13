@@ -13,6 +13,7 @@ MCP-хаб, шлюз моделей, сжатие контекста, ops-кон
 | `ops-console/` | Ops-консоль: страница `/queue`, мониторинг, алерты, перезапуски, отчёты консилиуму. Роль — `ops-console/CLAUDE.md` | свой `package-lock.json` · `npm ci && npm run typecheck && npm test` |
 | `mcp-hub/` | Общий MCP-хаб (1mcp, `:3050`) для всех ИИ-клиентов: Serena, DAMS-RAG, консилиум, headroom, доски через туннель | bash + node · `npm run mcp-hub:status` |
 | `llm-gateway/` | OpenAI-совместимый шлюз `:8789` — ротация ключей и моделей OpenRouter / GLM Z.AI / Ollama для Continue, роя и консилиума | node, без зависимостей · `npm run llm-gateway:test` |
+| `glm-proxy/` | Рерайт-прокси GLM-сессий `:8790` — блоки `tool_reference` → `text` перед Z.AI (SE-233: валидатор Z.AI даёт 400 [1210]); ставит «GLM Code ВКЛ», `GLM_PROXY_UPSTREAM` — слот под headroom-хоп | node, без зависимостей · `node --test infra/glm-proxy/test/*.test.mjs` |
 | `headroom/` | Сжатие контекста на входе/handoff задачи (`headroom_compress`/`headroom_retrieve`), проверка контракта | python · `runtime/contract_check.py` |
 | `scripts/dev-ai/` | Запуск и обслуживание контура: хаб, секреты (`mcp-secret.sh`: env → Keychain), MCP досок (`mcp-t-boards.sh`), Ollama, Open WebUI | bash (macOS — хозяйская машина) |
 | `scripts/split/` | Разделение HR / tAIBE на Mac владельца: шаги `1-preflight` … `6-verify`, `rollback`, снимок и перенос коммитов вложенных репозиториев. Инструкция — `docs/ops/split-hr-taibe.md` | bash 3.2 · `shellcheck -x` |

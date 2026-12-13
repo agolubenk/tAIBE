@@ -98,6 +98,7 @@ check-layer:
 
 check-infra:
 	node --test infra/llm-gateway/test/*.test.mjs
+	node --test infra/glm-proxy/test/*.test.mjs
 	node --test infra/owner-queue-mcp/test/*.test.mjs
 	cd infra/owner-queue-bot && node --test test/*.test.mjs
 	cd infra/ai-council && python3 selftest.py

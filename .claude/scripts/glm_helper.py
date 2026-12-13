@@ -21,7 +21,8 @@ import glm_quota as gq  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 LAYER = HERE.parent.parent
-BASE_URL = "https://api.z.ai/api/anthropic"
+DIRECT_URL = "https://api.z.ai/api/anthropic"
+PROXY_URL = "http://127.0.0.1:8790"  # glm-proxy (SE-233): rewrites tool_reference blocks -> text
 KEY_NAMES = gq.KEY_NAMES
 MODEL, FAST_MODEL = "glm-5.3", "glm-5.3-flash"
 # Claude Code does not know glm-5.3 and assumes a 1M window: the context would not compact and every turn would resend
@@ -107,10 +108,30 @@ def write_private(target: Path, text: str) -> None:
     os.replace(tmp, target)
 
 
+def base_url(base=os.environ) -> str:
+    """Where the GLM session sends traffic. SE-233: Z.AI rejects tool_reference blocks in message
+    history with 400 [1210]; glm-proxy (:8790, infra/glm-proxy) rewrites them to text. Prefer the
+    explicit override, then a live proxy, and only then direct — with a warning, because direct
+    reproduces the 400s."""
+    override = base.get("GLM_CODE_BASE_URL") if hasattr(base, "get") else None
+    if override:
+        return override
+    import urllib.request
+    try:
+        with urllib.request.urlopen(f"{PROXY_URL}/healthz", timeout=1) as r:
+            if r.status == 200:
+                return PROXY_URL
+    except OSError:
+        pass
+    print(f"glm-helper: glm-proxy {PROXY_URL} is down — going to Z.AI directly; "
+          "400 [1210] errors are possible (SE-233; start: GLM Code ВКЛ.command).", file=sys.stderr)
+    return DIRECT_URL
+
+
 def child_env(key: str, base=os.environ, glm_dir: Path = GLM_DIR) -> dict:
     env = {k: v for k, v in base.items()
            if not k.startswith("ANTHROPIC_") and k not in KEY_NAMES + ("CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR")}
-    env.update(CLAUDE_CONFIG_DIR=str(glm_dir), ANTHROPIC_BASE_URL=BASE_URL, ANTHROPIC_AUTH_TOKEN=key,
+    env.update(CLAUDE_CONFIG_DIR=str(glm_dir), ANTHROPIC_BASE_URL=base_url(base), ANTHROPIC_AUTH_TOKEN=key,
                ANTHROPIC_MODEL=MODEL, ANTHROPIC_DEFAULT_OPUS_MODEL=MODEL, ANTHROPIC_DEFAULT_SONNET_MODEL=MODEL,
                ANTHROPIC_DEFAULT_HAIKU_MODEL=FAST_MODEL, API_TIMEOUT_MS="3000000",
                CLAUDE_CODE_AUTO_COMPACT_WINDOW=str(COMPACT_WINDOW), GLM_CODE_MAX_CONTEXT_TOKENS=str(MAX_CONTEXT_TOKENS),
