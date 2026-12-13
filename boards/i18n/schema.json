@@ -9680,6 +9680,9 @@
 								"requestHint": {
 									"type": "string"
 								},
+								"retryHint": {
+									"type": "string"
+								},
 								"running": {
 									"type": "string"
 								},
@@ -9717,6 +9720,7 @@
 							"required": [
 								"request",
 								"requestHint",
+								"retryHint",
 								"running",
 								"done",
 								"forkOnly",

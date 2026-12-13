@@ -1600,6 +1600,7 @@
 			"review": {
 				"request": "{{title}} の AI レビューを依頼",
 				"requestHint": "AI レビューを依頼",
+				"retryHint": "AI レビューを再依頼",
 				"running": "AI レビュー実行中",
 				"done": "AI レビュー完了 {{time}}",
 				"forkOnly": "リポジトリ内の PR のみ",

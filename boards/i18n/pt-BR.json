@@ -1618,6 +1618,7 @@
 			"review": {
 				"request": "Solicitar revisão por IA de {{title}}",
 				"requestHint": "Solicitar revisão por IA",
+				"retryHint": "Solicitar a revisão por IA novamente",
 				"running": "Revisão por IA em andamento",
 				"done": "Revisão por IA concluída {{time}}",
 				"forkOnly": "Apenas PRs do repositório",

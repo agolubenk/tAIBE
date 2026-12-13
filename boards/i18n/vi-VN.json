@@ -1600,6 +1600,7 @@
 			"review": {
 				"request": "Yêu cầu AI đánh giá {{title}}",
 				"requestHint": "Yêu cầu AI đánh giá",
+				"retryHint": "Yêu cầu AI đánh giá lại",
 				"running": "AI đang đánh giá",
 				"done": "AI đã đánh giá xong {{time}}",
 				"forkOnly": "Chỉ PR từ kho mã",

@@ -1356,6 +1356,7 @@
 			"review": {
 				"request": "{{title}} AI 리뷰 요청",
 				"requestHint": "AI 리뷰 요청",
+				"retryHint": "AI 리뷰 다시 요청",
 				"running": "AI 리뷰 진행 중",
 				"done": "AI 리뷰 완료 {{time}}",
 				"forkOnly": "저장소 내 PR만",

@@ -1180,8 +1180,9 @@
 			"review": {
 				"request": "AI-review aanvragen voor {{title}}",
 				"requestHint": "AI-review aanvragen",
+				"retryHint": "AI-review opnieuw aanvragen",
 				"running": "AI-review loopt",
-				"done": "AI-review klaar {{time}}",
+				"done": "AI-review afgerond {{time}}",
 				"forkOnly": "Alleen PR's uit de repository",
 				"errorRunning": "Er loopt al een AI-review.",
 				"errorFork": "AI-reviews draaien alleen voor PR's uit de repository.",

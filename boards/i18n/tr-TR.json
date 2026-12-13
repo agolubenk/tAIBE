@@ -1364,6 +1364,7 @@
 			"review": {
 				"request": "{{title}} için yapay zekâ incelemesi iste",
 				"requestHint": "Yapay zekâ incelemesi iste",
+				"retryHint": "Yapay zekâ incelemesini yeniden iste",
 				"running": "Yapay zekâ incelemesi sürüyor",
 				"done": "Yapay zekâ incelemesi tamamlandı {{time}}",
 				"forkOnly": "Yalnızca depodaki PR'ler",

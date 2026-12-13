@@ -1443,8 +1443,9 @@
 			"review": {
 				"request": "KI-Review für {{title}} anfordern",
 				"requestHint": "KI-Review anfordern",
+				"retryHint": "KI-Review erneut anfordern",
 				"running": "KI-Review läuft",
-				"done": "KI-Review fertig {{time}}",
+				"done": "KI-Review abgeschlossen {{time}}",
 				"forkOnly": "Nur PRs aus dem Repository",
 				"errorRunning": "Ein KI-Review läuft bereits.",
 				"errorFork": "KI-Reviews laufen nur für PRs aus dem Repository.",

@@ -1,5 +1,4 @@
 import { Loader2, ScanSearch } from "lucide-react";
-import { useRef } from "react";
 import { useTranslation } from "react-i18next";
 import useRequestPullRequestReview from "@/hooks/mutations/external-link/use-request-pull-request-review";
 import { formatDateTime, formatRelativeTime } from "@/lib/format";
@@ -15,34 +14,33 @@ interface PullRequestReviewProps {
 }
 
 // TB-172: a sibling of the row's link, never inside it. The state comes from
-// the server (metadata), so a running review keeps the button off after a
-// reload; while the request is in flight the button is off too. On touch the
-// target is 44 px and keeps a gap from the PR link: a stray tap costs a run.
+// the server (metadata), so a running review keeps the status after a reload.
+// The button stays pressable while running: a lost webhook self-heals, a
+// really running pull request answers 409. While the request is in flight the
+// button is off. On touch the target is 44 px and keeps a gap from the PR
+// link: a stray tap costs a run.
 export function PullRequestReview({ taskId, link }: PullRequestReviewProps) {
   const { t } = useTranslation();
   const request = useRequestPullRequestReview();
   const state = getPullRequestReviewState(link);
   const doneAt = link.metadata?.reviewDoneAt;
+  // One bit of state: the label cannot say why the run ended, so the link
+  // reads as neutral, never as a success.
   const doneHref = state === "done" ? getReviewHref(link) : null;
-  const disabled = request.isPending || state === "running" || state === "fork";
-  // Two quick presses land before the disabled button renders: one request.
-  const inFlight = useRef(false);
+  const disabled = request.isPending || state === "fork";
+  const isRunning = state === "running";
+  const name = isRunning
+    ? t("settings:externalLinks.review.retryHint")
+    : t("settings:externalLinks.review.request", {
+        title: link.title || `#${link.externalId}`,
+      });
   const press = () => {
-    if (inFlight.current) return;
-    inFlight.current = true;
-    request.mutate(
-      { taskId, id: link.id },
-      {
-        onSettled: () => {
-          inFlight.current = false;
-        },
-      },
-    );
+    request.mutate({ taskId, id: link.id });
   };
 
   return (
     <div className="flex shrink-0 items-center gap-1">
-      {state === "running" && (
+      {isRunning && (
         <span
           role="status"
           className="flex items-center gap-1 text-muted-foreground text-xs"
@@ -68,7 +66,7 @@ export function PullRequestReview({ taskId, link }: PullRequestReviewProps) {
           target="_blank"
           rel="noopener noreferrer"
           title={formatDateTime(doneAt)}
-          className="truncate text-success-foreground text-xs outline-none hover:underline focus-visible:underline"
+          className="truncate text-muted-foreground text-xs outline-none hover:underline focus-visible:underline"
         >
           {t("settings:externalLinks.review.done", {
             time: formatRelativeTime(doneAt),
@@ -77,10 +75,12 @@ export function PullRequestReview({ taskId, link }: PullRequestReviewProps) {
       )}
       <button
         type="button"
-        aria-label={t("settings:externalLinks.review.request", {
-          title: link.title || `#${link.externalId}`,
-        })}
-        title={t("settings:externalLinks.review.requestHint")}
+        aria-label={name}
+        title={t(
+          isRunning
+            ? "settings:externalLinks.review.retryHint"
+            : "settings:externalLinks.review.requestHint",
+        )}
         disabled={disabled}
         onClick={press}
         className="flex size-6 shrink-0 items-center justify-center rounded-md pointer-coarse:ml-2 pointer-coarse:size-11 text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50"

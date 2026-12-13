@@ -1185,8 +1185,9 @@
 			"review": {
 				"request": "Solicitar una revisión con IA de {{title}}",
 				"requestHint": "Solicitar una revisión con IA",
+				"retryHint": "Volver a solicitar una revisión con IA",
 				"running": "Revisión con IA en curso",
-				"done": "Revisión con IA lista {{time}}",
+				"done": "Revisión con IA terminada {{time}}",
 				"forkOnly": "Solo PR del repositorio",
 				"errorRunning": "Ya hay una revisión con IA en curso.",
 				"errorFork": "Las revisiones con IA solo se ejecutan para PR del repositorio.",

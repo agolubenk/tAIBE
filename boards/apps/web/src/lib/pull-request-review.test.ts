@@ -61,18 +61,16 @@ describe("pull request review state (TB-172)", () => {
     expect(canRequestReview(link(null, { resourceType: "issue" }))).toBe(false);
   });
 
-  it("links to the review comment, else to the pull request; never to a script URL", () => {
-    expect(
-      getReviewHref(
-        link({ reviewUrl: "https://github.com/acme/app/pull/7#c" }),
-      ),
-    ).toBe("https://github.com/acme/app/pull/7#c");
-    expect(getReviewHref(link({ reviewUrl: "javascript:alert(1)" }))).toBe(
+  it("links to the pull request; never to a script URL", () => {
+    expect(getReviewHref(link({ reviewDoneAt: "2026-11-14T15:00:00Z" }))).toBe(
       "https://github.com/acme/app/pull/7",
     );
     expect(getReviewHref(link(null))).toBe(
       "https://github.com/acme/app/pull/7",
     );
+    expect(
+      getReviewHref(link(null, { url: "javascript:alert(1)" })),
+    ).toBeNull();
   });
 
   it("names the reason from the error code; refetches after 409 and 422", () => {

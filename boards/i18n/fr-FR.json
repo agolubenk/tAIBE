@@ -1372,6 +1372,7 @@
 			"review": {
 				"request": "Demander une revue IA de {{title}}",
 				"requestHint": "Demander une revue IA",
+				"retryHint": "Redemander une revue IA",
 				"running": "Revue IA en cours",
 				"done": "Revue IA terminée {{time}}",
 				"forkOnly": "Uniquement les PR du dépôt",

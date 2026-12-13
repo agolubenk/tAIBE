@@ -2015,8 +2015,9 @@
 			"review": {
 				"request": "Poproś o przegląd AI: {{title}}",
 				"requestHint": "Poproś o przegląd AI",
+				"retryHint": "Poproś ponownie o przegląd AI",
 				"running": "Przegląd AI trwa",
-				"done": "Przegląd AI gotowy {{time}}",
+				"done": "Przegląd AI zakończony {{time}}",
 				"forkOnly": "Tylko PR z repozytorium",
 				"errorRunning": "Przegląd AI już trwa.",
 				"errorFork": "Przeglądy AI działają tylko dla PR z repozytorium.",
