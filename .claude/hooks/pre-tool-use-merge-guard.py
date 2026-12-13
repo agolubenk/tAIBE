@@ -28,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from merge_guard_git import classify_git, reviewed_test, start_budget  # noqa: E402
 from merge_guard_dirs import DIR_CMDS, copy_state, dir_step, dir_steps, new_state, resolve_dirs  # noqa: E402
 from merge_guard_files import BLIND_RUN, Disk, command_writes, link_findings, opaque, rewritten, write_targets  # noqa: E402
+from merge_guard_targets import write_target_findings  # noqa: E402
 from merge_guard_gh import VISIBILITY, classify_gh, classify_http, classify_interp, hooks_off  # noqa: E402
 from merge_guard_launch import (awk_programs, implied_commands, make_files, package_scripts,  # noqa: E402
                                 read_names)
@@ -345,7 +346,7 @@ def classify_argv(a, cwd, roots, depth, git_env, whole=("", "", False, None, (""
         found.append((kind, " ".join(a)[:120]))
     if a[0] == "claude" and hooks_off(a):
         found.append(("file", "claude без хуков проекта (disableAllHooks, --setting-sources без project)"))
-    found += [("file", p) for t in write_targets(a) if (p := protected_path(t, cwd, roots))]  # файл ≤ 500 строк (01-base)
+    found += write_target_findings(write_targets(a), cwd, roots, protected_path, whole[4][1], whole[0])
     return found + link_findings(a, cwd, roots, protected_path, HOME_CLAUDE, whole, (procs or {}).get(SUBS, ()), hid)  # IS-249
 
 
@@ -387,10 +388,7 @@ def classify_bash(cmd, cwd, roots, depth=0, git_env=False, disk=False, written=N
             (st, env), cwd = saved[floor], saved[floor][0]["ds"][0]
             del saved[floor:]
         saved += [(copy_state(st), dict(env)) for _ in range(level - len(saved))]
-        for t in targets:
-            p = protected_path(t, cwd, roots)
-            if p:
-                found.append(("file", p))
+        found += write_target_findings(targets, cwd, roots, protected_path, whole[4][1], whole[0])
         note_vars(argv, env)
         expanded, overflow = expand_vars(argv, env)
         braced, head = brace_argv(argv), strip_prefix(argv)  # скобки shell раскрывает до запуска: `{gh,pr,merge,1}`
