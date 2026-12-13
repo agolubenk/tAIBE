@@ -25,8 +25,12 @@ BASE_URL = "https://api.z.ai/api/anthropic"
 KEY_NAMES = gq.KEY_NAMES
 MODEL, FAST_MODEL = "glm-5.3", "glm-5.3-flash"
 # Claude Code does not know glm-5.3 and assumes a 1M window: the context would not compact and every turn would resend
-# all of it. A turn costs credits by its input size, so the small window is also the cheap one.
-COMPACT_WINDOW = 128000
+# all of it. A turn costs credits by its input size, so a bounded window is also the cheap one.
+# 13.12: 128k thrashed — after each compact the harness re-injects ~40k tokens of fixed attachments (skill_listing
+# 61kB, tool/agent listings, claude-mem), leaving ~50k of work room; 3 turns refilled it (transcript 8b4ebb61:
+# 3 compacts, 1.5MB of attachments). 200k compact + 256k cap: overhead + a work unit + one large tool result fit.
+COMPACT_WINDOW = 200000
+MAX_CONTEXT_TOKENS = 256000
 GLM_DIR = Path(os.environ.get("GLM_CLAUDE_DIR", "~/.claude-glm")).expanduser()
 MAIN_DIR = Path("~/.claude").expanduser()
 CARD = LAYER / "process/prompts/GLM-HELPER.md"
@@ -109,7 +113,7 @@ def child_env(key: str, base=os.environ, glm_dir: Path = GLM_DIR) -> dict:
     env.update(CLAUDE_CONFIG_DIR=str(glm_dir), ANTHROPIC_BASE_URL=BASE_URL, ANTHROPIC_AUTH_TOKEN=key,
                ANTHROPIC_MODEL=MODEL, ANTHROPIC_DEFAULT_OPUS_MODEL=MODEL, ANTHROPIC_DEFAULT_SONNET_MODEL=MODEL,
                ANTHROPIC_DEFAULT_HAIKU_MODEL=FAST_MODEL, API_TIMEOUT_MS="3000000",
-               CLAUDE_CODE_AUTO_COMPACT_WINDOW=str(COMPACT_WINDOW),
+               CLAUDE_CODE_AUTO_COMPACT_WINDOW=str(COMPACT_WINDOW), GLM_CODE_MAX_CONTEXT_TOKENS=str(MAX_CONTEXT_TOKENS),
                CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", GLM_HELPER="1")
     return env
 

@@ -213,7 +213,8 @@ class ConfigDirTest(unittest.TestCase):
         self.assertEqual(env["ANTHROPIC_AUTH_TOKEN"], "secret")
         self.assertEqual(env["CLAUDE_CONFIG_DIR"], "/g")
         self.assertEqual(env["ANTHROPIC_DEFAULT_HAIKU_MODEL"], h.FAST_MODEL)
-        self.assertEqual(env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "128000")
+        self.assertEqual(env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "200000")
+        self.assertEqual(env["GLM_CODE_MAX_CONTEXT_TOKENS"], "256000")
         for k in ("ZAI_API_KEY", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"):
             self.assertNotIn(k, env)
 
