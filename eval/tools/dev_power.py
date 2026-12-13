@@ -33,6 +33,7 @@ import tmux_host as T  # noqa: E402
 LABEL_UP = "space.hrhelper.dev-up"
 LABEL_KEEPER = "space.hrhelper.team-keeper"  # в system.dev.agents: «ВЫКЛ» снимает его, «ВКЛ» возвращает
 DESKTOP_ON, DESKTOP_OFF = "Разработка ВКЛ.command", "Разработка ВЫКЛ.command"
+GLM_ON, GLM_OFF = "GLM Code ВКЛ.command", "GLM Code ВЫКЛ.command"
 FIRST = "space.hrhelper.headroom"  # включение: сначала API сессий; выключение — он последним
 LABEL_RE = re.compile(r"space\.hrhelper\.[a-z0-9-]+")
 APPS = {"com.electron.ollama": "Ollama", "com.docker.docker": "Docker"}  # config только выбирает из них
@@ -195,6 +196,58 @@ def desktop_text(down):
     ])
 
 
+def glm_desktop_text(down):
+    """Ярлыки GLM Code: как «Разработка ВКЛ/ВЫКЛ», но поднимают glm-tmux (eval/tools/glm_tmux.sh).
+
+    ВКЛ: glm-sync → карточка роли в системном промпте → квота → tmux glm-taibe с нонстоп-воркером
+    (панель 0 — цикл --resume, панель 1 — консоль, + статус-панель квоты). ВЫКЛ: погасить сессию.
+    """
+    repo = Path(__file__).resolve().parents[2]
+    if down:
+        return "\n".join([
+            "#!/bin/zsh",
+            "# Пишет eval/tools/dev_power.py install — правка руками перезапишется.",
+            "echo 'GLM Code: останавливаю сессию glm-taibe…'",
+            "tmux kill-session -t glm-taibe 2>/dev/null && echo 'Сессия остановлена.' || echo 'Сессии не было.'",
+            "",
+        ])
+    return "\n".join([
+        "#!/bin/zsh",
+        "# Пишет eval/tools/dev_power.py install — правка руками перезапишется.",
+        "# GLM Code ВКЛ — полный процесс tAIBE на GLM; панель 0 — нонстоп-воркер (цикл --resume,",
+        "# отравленную 400 [1210] сессию меняет на новую), панель 1 — консоль, + статус-панель квоты.",
+        f"R={shlex.quote(str(repo))}",
+        'cd "$R" || { echo "Нет папки $R"; read -r -p "Enter — закрыть окно. " _; exit 1; }',
+        "",
+        "echo 'GLM Code: переношу данные из Claude Code (правила, память, MCP, доверение)…'",
+        "~/.local/bin/glm-sync",
+        "",
+        'cat process/prompts/GLM-HELPER.md process/prompts/WORK-LOOP.md > "$HOME/.glm-code/system-prompt.md" 2>/dev/null \\',
+        "  && echo 'GLM Code: карточка роли и рабочий цикл — в системном промпте.' \\",
+        "  || echo 'GLM Code: ВНИМАНИЕ — нет process/prompts/GLM-HELPER.md или WORK-LOOP.md.'",
+        "",
+        "python3 -I .claude/scripts/glm_quota.py quota 2>/dev/null || true",
+        "",
+        "export GLM_CODE_MODEL=glm-5.3 GLM_CODE_SMALL_FAST_MODEL=glm-5.3-flash",
+        "export GLM_CODE_MAX_CONTEXT_TOKENS=128000 CLAUDE_CODE_AUTO_COMPACT_WINDOW=96000",
+        "# Контекст 128k: без лимита один ответ hub (oq_list/forest_*) — до ~25k токенов; ориентация на 5–6",
+        "# таких вызовов заполняет окно за 3 хода — autocompact «thrashing» (12.12). Лимит режет выдачи MCP;",
+        "# крупные списки воркер берёт с brief/budget/limit (WORK-LOOP §2).",
+        "export MAX_MCP_OUTPUT_TOKENS=12000 CLAUDE_CODE_MAX_MCP_OUTPUT_TOKENS=12000",
+        "export GLM_TMUX_SESSION=glm-taibe",
+        "export GLM_TMUX_LOOP=1",
+        'export GLM_TMUX_ARGS="--append-system-prompt-file $HOME/.glm-code/system-prompt.md --name glm-helper"',
+        'export GLM_TMUX_PROMPT="Продолжи работу по WORK-LOOP: проверь кредиты, сориентируйся (до 5 вызовов; MCP — только с brief/budget/limit), возьми одну задачу и доведи до артефакта."',
+        'export GLM_TMUX_STATUS_CMD="python3 -I .claude/scripts/glm_quota.py quota"',
+        "export GLM_TMUX_STATUS_PERIOD=300",
+        "",
+        "echo 'GLM Code: поднимаю tmux-сессию glm-taibe (панель 0 — нонстоп-воркер, панель 1 — консоль, + статус)…'",
+        "~/.local/bin/glm-tmux 2",
+        "echo; echo 'Окно можно закрыть — воркер продолжает сам (attach: этот же ярлык или tmux attach -t glm-taibe).'",
+        "",
+    ])
+
+
 def agent_plist(label, script, args, log_name, **when):
     path = ":".join(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin",
                      str(home() / ".local" / "bin")])
@@ -241,6 +294,11 @@ def install(log=print):
     write(desk / DESKTOP_ON, desktop_text(False), 0o755)
     write(desk / DESKTOP_OFF, desktop_text(True), 0o755)
     log(f"ярлыки: «{DESKTOP_ON}», «{DESKTOP_OFF}» на рабочем столе")
+    write(desk / GLM_ON, glm_desktop_text(False), 0o755)
+    write(desk / GLM_OFF, glm_desktop_text(True), 0o755)
+    glm_tmux = home() / ".local" / "bin" / "glm-tmux"
+    write(glm_tmux, (Path(__file__).resolve().parent / "glm_tmux.sh").read_text(), 0o755)
+    log(f"ярлыки GLM: «{GLM_ON}», «{GLM_OFF}»; скрипт: {glm_tmux}")
     rc = 0
     for label, data, what in ((LABEL_KEEPER, keeper_plist(), "сторож команды: раз в 10 мин"),
                               (LABEL_UP, up_plist(), "автозагрузка: при каждом входе (и сейчас)")):
@@ -256,8 +314,17 @@ def install(log=print):
 def uninstall(log=print):
     for label in (LABEL_UP, LABEL_KEEPER):
         run("launchctl", "bootout", f"{domain()}/{label}")
-    for p in (plist(LABEL_UP), plist(LABEL_KEEPER), home() / "Desktop" / DESKTOP_ON, home() / "Desktop" / DESKTOP_OFF):
+    for p in (plist(LABEL_UP), plist(LABEL_KEEPER),
+              home() / "Desktop" / DESKTOP_ON, home() / "Desktop" / DESKTOP_OFF,
+              home() / "Desktop" / GLM_ON, home() / "Desktop" / GLM_OFF):
         p.unlink(missing_ok=True)
+    # ~/.local/bin/glm-tmux убираем, только если он не правлен руками (совпадает с копией слоя).
+    glm_tmux = home() / ".local" / "bin" / "glm-tmux"
+    try:
+        if glm_tmux.read_text() == (Path(__file__).resolve().parent / "glm_tmux.sh").read_text():
+            glm_tmux.unlink()
+    except OSError:
+        pass
     log("ярлыки и автозагрузка убраны; службы не тронуты")
     return 0
 
