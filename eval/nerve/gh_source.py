@@ -18,7 +18,9 @@ from journal import DIGEST, NERVOUS
 
 GH_LIMIT = 1000        # не больше 1000 открытых PR за проход
 # headRefName, baseRefName, isCrossRepository — уборка worktree после мёржа (OPS-52): ветка и база PR из этого репозитория.
-GH_FIELDS = "number,headRefOid,updatedAt,createdAt,title,headRefName,baseRefName,isCrossRepository"
+# labels, headRepository, headRepositoryOwner — источник review (TB-172): метка и голова PR из этого же списка,
+# без своего gh pr list за проход (линза «ресурсы»: −1 запрос gh каждому продукту).
+GH_FIELDS = "number,headRefOid,updatedAt,createdAt,title,headRefName,baseRefName,isCrossRepository,labels,headRepository,headRepositoryOwner"
 GH_NEW_PER_PASS = 20   # новых для Нерва PR за проход: догон не задерживает очередь владельца на минуты
 NO_CHECKS_AFTER = 1800  # с после головы без единой проверки — событие координатору (SE-126)
 NO_CHECKS_EVERY = 900   # с: дальше такой PR перечитывается раз в 15 мин, а не каждый проход
@@ -45,7 +47,21 @@ def _gh_list(repo):
     return [{"number": d["number"], "title": d.get("title") or "", "updated_at": d["updatedAt"],
              "created_at": d.get("createdAt") or "", "head": {"sha": d["headRefOid"]},
              "branch": "" if d.get("isCrossRepository") else (d.get("headRefName") or ""),
-             "base": d.get("baseRefName") or ""} for d in json.loads(out)]
+             "base": d.get("baseRefName") or "",
+             # TB-172: источник review берёт метку и голову PR из этого списка (все ключи факультативны)
+             "labels": d.get("labels"), "isCrossRepository": d.get("isCrossRepository"),
+             "headRepository": d.get("headRepository"), "headRepositoryOwner": d.get("headRepositoryOwner")}
+            for d in json.loads(out)]
+
+
+_PASS_PRS = {}     # repo → открытые PR последнего удачного списка: источник review читает метки из него (TB-172)
+
+
+def pass_prs(repo):
+    """Открытые PR последнего удачного прохода `github`. Источник `review` ищет метку ревью в них — своего gh pr list
+    нет (TB-172: −1 запрос gh за проход на продукт). Списка нет (проход GitHub не состоялся или ещё не было) — пусто:
+    ревью без дел, следующий проход возьмёт."""
+    return _PASS_PRS.get(repo) or []
 
 
 def _gh_comments(repo, n):
@@ -261,6 +277,7 @@ def poll_github(ctx):
         st["backfill"] = _backfill_since(st["prs"])
     st.pop("etag", None)   # etag REST-страницы (rev 1–3); у gh pr list его нет — SE-119
     prs = _gh_list(g["repo"])
+    _PASS_PRS[g["repo"]] = prs   # после удачного чтения: источник review берёт метки из этого списка (TB-172)
     branches = {pr["branch"]: pr["number"] for pr in prs if pr.get("branch")}   # стопка PR (S60-1)
     known = st["prs"]
     fails = []

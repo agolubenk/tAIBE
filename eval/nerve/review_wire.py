@@ -1,35 +1,37 @@
 # -*- coding: utf-8 -*-
 """TB-172 (S23-6): ИИ-ревью по кнопке — источник `review` прохода Нерва.
 
-Доски ставят на PR метку `review-requested` через GitHub App (#630). Проход читает открытые PR с меткой и делает
-действия review_button.plan(): PR из форка — снять метку с комментарием FORK_COMMENT; новый PR — запустить
-review_run.sh (review_batch.sh: цепочка линз GLM, вердикты — комментариями PR; в конце метка снимается, доски по
-вебхуку пишут «ревью готово»); метка дольше RUN_MAX_S — событие координатору, второго прогона нет.
+Доски ставят на PR метку `review-requested` через GitHub App (#630). Проход фильтрует открытые PR с меткой из списка
+прохода GitHub (gh_source.pass_prs: своего gh pr list нет) и делает действия review_button.plan(): PR из форка — снять
+метку, затем комментарий FORK_COMMENT (не снялась — без комментария, тихий повтор следующим проходом); новый PR —
+запустить review_run.sh (review_batch.sh: цепочка линз GLM, вердикты — комментариями PR; в конце метка снимается, доски
+по вебхуку пишут «ревью готово»); прогон дольше RUN_MAX_S — его группа процессов убита, событие координатору, второго
+прогона нет.
 
 Один прогон на продукт за раз: остальные PR ждут следующего прохода (их отметка не ставится). Отметки и pid прогона —
 в state.json продукта (переживают рестарт демона). Выключить источник — `sources.review: false` в config.json.
 """
-import json
 import os
+import signal
 import subprocess
+import time
 
+import gh_source
 import review_button
 import sources
 from journal import NERVOUS
 
-FIELDS = "number,labels,isCrossRepository,headRepository,headRepositoryOwner"
-LIST_LIMIT = 50
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUNNER = os.path.join(HERE, "review_run.sh")
+KILL_GRACE_S = 10    # сколько ждать после SIGTERM группы прогона до SIGKILL
 _PROCS = {}                                     # pid → Popen этого процесса демона (poll() убирает зомби)
 
 
 def _labeled(repo):
-    code, out, err = sources.run(["gh", "pr", "list", "--repo", repo, "--state", "open", "--label",
-                                  review_button.LABEL, "--limit", str(LIST_LIMIT), "--json", FIELDS])
-    if code != 0:
-        raise RuntimeError(f"gh pr list --label {review_button.LABEL} {repo}: {err.strip()[:200]}")
-    return json.loads(out)
+    """Открытые PR с меткой ревью — фильтр списка прохода GitHub (TB-172, линза «ресурсы»: −1 запрос gh за проход).
+    Ревью — только у открытого PR, список открытых его покрывает; совпадение имени метки — то же, что решает
+    review_button.has_label."""
+    return [p for p in gh_source.pass_prs(repo) if review_button.has_label(p)]
 
 
 def _alive(pid):
@@ -47,11 +49,52 @@ def _alive(pid):
 
 
 def _drop_fork(repo, number):
-    sources.run(["gh", "pr", "comment", str(number), "--repo", repo, "--body", review_button.FORK_COMMENT])
+    """Метку снять до комментария (TB-172, линза «ресурсы»): не снялась — raise без комментария, тихий повтор
+    следующим проходом; комментарий раньше метки спамил бы PR раз в проход, пока снятие падает."""
     code, _, err = sources.run(["gh", "pr", "edit", str(number), "--repo", repo, "--remove-label",
                                 review_button.LABEL])
     if code != 0:
         raise RuntimeError(f"gh pr edit {repo}#{number} --remove-label: {err.strip()[:200]}")
+    sources.run(["gh", "pr", "comment", str(number), "--repo", repo, "--body", review_button.FORK_COMMENT])
+
+
+def _stop_run(run):
+    """Убить группу процессов зависшего прогона (start_new_session=True: группа — сам pid) и забыть его. Сигнал —
+    только pid этого процесса демона: после рестарта сохранённый pid может быть чужим, возраст тут не причина
+    убивать посторонний процесс. SIGTERM, KILL_GRACE_S на выход, затем SIGKILL."""
+    pid = run.get("pid")
+    proc = _PROCS.pop(pid, None)
+    if proc is None:
+        return
+    try:
+        os.killpg(pid, signal.SIGTERM)
+    except OSError:
+        return                                  # группы уже нет
+    end = time.monotonic() + KILL_GRACE_S
+    while proc.poll() is None and time.monotonic() < end:
+        time.sleep(0.1)
+    if proc.poll() is None:
+        try:
+            os.killpg(pid, signal.SIGKILL)
+        except OSError:
+            pass
+
+
+def _busy(st, run, now):
+    """Жив ли прогон. Возраст записи больше RUN_MAX_S — мёртв без проверки pid (перезапуск демона: сохранённый pid
+    мог быть переиспользован, а поле «at» раньше не смотрели): прогон убит, слот свободен. Свежий прогон — жив,
+    пока жив его pid. Мёртвый прогон стирается из state."""
+    if not run.get("pid"):
+        st.pop("run", None)
+        return False
+    if now - run.get("at", 0) > review_button.RUN_MAX_S:
+        _stop_run(run)
+        st.pop("run", None)
+        return False
+    if _alive(run["pid"]):
+        return True
+    st.pop("run", None)
+    return False
 
 
 def _start(ctx, repo, number):
@@ -73,10 +116,7 @@ def poll_review(ctx):
     prs = _labeled(repo)
     now = ctx.now.timestamp()
     plan = review_button.plan(prs, repo, marks, now)
-    run = st.get("run") or {}
-    busy = bool(run.get("pid")) and _alive(run["pid"])
-    if not busy:
-        st.pop("run", None)
+    busy = _busy(st, st.get("run") or {}, now)
     done = 0
     for number in plan["start"]:
         if busy:                                # один прогон за раз: этот PR — в следующем проходе
@@ -92,7 +132,7 @@ def poll_review(ctx):
     for number in plan["stale"]:
         ctx.emit(f"review:stale:{repo}#{number}:{marks.get(str(number))}", "review.stale", NERVOUS, ["coord"],
                  f"ИИ-ревью по кнопке {repo}#{number}: метка {review_button.LABEL} стоит дольше "
-                 f"{review_button.RUN_MAX_S // 3600} ч — прогон не завершился; второго нет. Проверьте "
+                 f"{review_button.RUN_MAX_S // 3600} ч — прогон не завершился и убит; второго нет. Проверьте "
                  f"{ctx.state_dir}/review и снимите метку", "review")
     for index in plan["unknown"]:
         number = prs[index].get("number") if isinstance(prs[index], dict) else None

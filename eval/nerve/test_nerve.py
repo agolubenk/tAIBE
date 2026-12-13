@@ -806,8 +806,10 @@ class GithubPollTest(unittest.TestCase):
         lists = [c for c in fake.calls if c[:3] == ["gh", "pr", "list"]]
         self.assertEqual(lists, [["gh", "pr", "list", "--repo", FakeGh.REPO, "--state", "open", "--limit", "1000",
                                   "--json", gh_source.GH_FIELDS]])
-        # Поля списка: прежние + ветка, база и форк для уборки worktree после мёржа (OPS-52).
-        self.assertEqual(gh_source.GH_FIELDS, "number,headRefOid,updatedAt,createdAt,title,headRefName,baseRefName,isCrossRepository")
+        # Поля списка: прежние + ветка, база и форк для уборки worktree после мёржа (OPS-52); метки и голова —
+        # источник review из этого же списка, без своего gh pr list (TB-172).
+        self.assertEqual(gh_source.GH_FIELDS, "number,headRefOid,updatedAt,createdAt,title,headRefName,"
+                         "baseRefName,isCrossRepository,labels,headRepository,headRepositoryOwner")
         self.assertFalse([c for c in fake.calls if c[:2] == ["gh", "api"]], "PR не менялись: ни списка REST, "
                          "ни комментариев")
         self.assertNotIn("etag", self.ctx.state["github"])
