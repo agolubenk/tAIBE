@@ -20,6 +20,7 @@
 """
 import glob
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -46,6 +47,7 @@ SUB_FRESH_S = 120
 HEARTBEAT_S = 240
 END_KEEP_S = 12 * 3600
 JOURNAL_TAIL = 512 * 1024    # первый проход читает только хвост журнала
+WT_GC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "wt_gc.py")
 MAX_CHAIN, MAX_OTHER, MAX_ROLES = 3, 12, 12
 
 
@@ -276,6 +278,44 @@ def put(ctx, snap):
         raise RuntimeError(f"PUT {FEED_API}: консоль не приняла {','.join(want)} — токен продукта их не видит")
 
 
+_WT = []  # модуль wt_gc, загруженный один раз за жизнь демона
+WT_TTL_S = 300   # счёт worktree живёт 5 мин: git — не каждый проход, зависший git держит ленту не чаще раза в 5 мин
+STAT_AT_S = 300  # время счёта PR — с точностью 5 мин: иначе оно меняет хэш среза каждый проход GitHub (PUT раз в 60 с)
+_WT_CACHE = {}   # repo_root → (время счёта, (wt, предел))
+
+
+def _wt_gc():
+    if not _WT:
+        spec = importlib.util.spec_from_file_location("wt_gc", WT_GC)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _WT.append(mod)
+    return _WT[0]
+
+
+def _wt_count(repo, now):
+    hit = _WT_CACHE.get(repo)
+    if hit and now - hit[0] < WT_TTL_S:
+        return hit[1]
+    try:
+        val = (_wt_gc().count(repo), _wt_gc().LIMIT)
+    except Exception:  # noqa: BLE001 — счёт необязателен: лента сессий уходит и без него
+        val = (None, 10)
+    _WT_CACHE[repo] = (now, val)
+    return val
+
+
+def dev_stats(ctx, now=None):
+    """OPS-129: открытые worktree и PR продукта — плитки «Хода работ» на /queue. worktree — wt_gc.count копии продукта
+    (без основного checkout и prunable), PR — счёт последнего прохода GitHub этого продукта (gh_source: state
+    github.open), без нового вызова gh. Не прочиталось — null, плитка покажет «—»."""
+    wt, limit = _wt_count(ctx.cfg["repo_root"], time.time() if now is None else now)
+    gh = (ctx.state.get("github") or {}).get("open") or {}
+    prs = gh.get("n") if isinstance(gh.get("n"), int) else None
+    at = gh.get("at") // STAT_AT_S * STAT_AT_S if prs is not None and isinstance(gh.get("at"), int) else None
+    return {"wt": wt, "wtLimit": limit, "prs": prs, "prsAt": at}
+
+
 def publish(ctx, scan=None, now=None):
     """Проход Нерва по умолчанию: снимок всех продуктов один раз, PUT среза каждого продукта его токеном (токен продукта
     видит только свой продукт), если срез изменился или пора отметиться. Продукт без сессий — пустой срез: консоль
@@ -294,7 +334,8 @@ def publish(ctx, scan=None, now=None):
     parts = {p["slug"]: p for p in snap["products"]}
     sent, errors, marks = [], [], st.setdefault("sent", {})
     for slug, c in ctxs.items():
-        part = {"v": 1, "products": [parts.get(slug) or {"slug": slug, "roles": [], "other": []}]}
+        prod = dict(parts.get(slug) or {"slug": slug, "roles": [], "other": []}, stats=dev_stats(c, now))
+        part = {"v": 1, "products": [prod]}
         mark = marks.setdefault(slug, {})
         h = due(mark, part, now)
         if not h:
