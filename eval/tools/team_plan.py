@@ -337,7 +337,7 @@ def glm_wake(log):
         return
     try:
         import glm_wake as GW
-        GW.wake(log=log)
+        GW.wake(log=log, note=lambda title, body: owner_note("glm-week", title, body, log))
     except Exception as e:  # noqa: BLE001 — сторож команды важнее побудки
         log(f"glm-wake: сбой {type(e).__name__}: {e}")
 

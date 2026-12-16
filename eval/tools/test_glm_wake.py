@@ -107,6 +107,18 @@ class Wake(unittest.TestCase):
             self.assertEqual(self.run_at(10 ** 10 + 600)[0]["woke"], True)  # следующий проход — следующая роль
         self.assertEqual(self.woken, ["%1", "%2"])
 
+    def test_weekly_limit_notes_owner_once_per_reset(self):
+        self.shown = screen(LIMIT.replace("[1308][Usage limit reached for 5 hour.", "[1310][Weekly limit reached."))
+        notes, sx = [], mock.Mock(procs=lambda: {})
+        reset = datetime(2026, 12, 13, 16, 48, tzinfo=timezone.utc).timestamp()
+        for t in (reset - 3 * 24 * 3600, reset - 600):  # дольше KEEP — всё равно один пункт
+            GW.wake(sx=sx, sleep=lambda s: None, now=t, log=lambda m: None, note=lambda *a: notes.append(a))
+        self.assertEqual(len(notes), 1)
+        self.assertIn("13.12 19:48 МСК", notes[0][0])
+        self.shown = screen(LIMIT)  # 5-часовой лимит — без пункта
+        GW.wake(sx=sx, sleep=lambda s: None, now=reset, log=lambda m: None, note=lambda *a: notes.append(a))
+        self.assertEqual(len(notes), 1)
+
     def test_claude_session_untouched(self):
         self.sess = {"pid": 78, "status": "idle", "entrypoint": "cli"}
         self.assertEqual(self.run_at(10 ** 10), [])
