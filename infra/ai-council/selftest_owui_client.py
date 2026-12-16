@@ -4,6 +4,7 @@ Run: python3 -I infra/ai-council/selftest_owui_client.py"""
 import os
 import sys
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -43,16 +44,23 @@ class OwuiClientTest(unittest.TestCase):
 
     def test_kimi_thinking_is_cut_from_the_answer(self):
         self.fake({"content": '◁think▷проверяю add◁/think▷{"verdict": "fail"}', "thinking": "", "stats": {}, "error": None})
-        res = oc.OwuiClient().chat("s", "pr_review.продукт и простота", "lensmap", [])
+        res = oc.OwuiClient().chat("s", "pr_review.x", oc.KIMI, [])
         self.assertEqual(res.text, '{"verdict": "fail"}')
         self.assertEqual(self.calls[-1][2]["num_predict"], 12000)
         self.fake({"content": "◁think▷долго думаю", "thinking": "", "stats": {}, "error": None})
-        self.assertIn("не закончено", oc.OwuiClient().chat("s", "pr_review.продукт и простота", "lensmap", []).error)
+        self.assertIn("не закончено", oc.OwuiClient().chat("s", "pr_review.x", oc.KIMI, []).error)
         self.fake({"content": '{"verdict": "fail", "findings": [{"sev', "thinking": "", "stats": {"done_reason": "length"},
                    "error": None})
         self.assertIn("срезан по num_predict", oc.OwuiClient().chat("s", "pr_review.ресурсы", "lensmap", []).error)
         self.fake({"content": "◁think▷думаю◁/think▷  ", "thinking": "", "stats": {}, "error": None})
-        self.assertIn("ответа нет", oc.OwuiClient().chat("s", "pr_review.продукт и простота", "lensmap", []).error)
+        self.assertIn("ответа нет", oc.OwuiClient().chat("s", "pr_review.x", oc.KIMI, []).error)
+
+    def test_find_model_on_the_service(self):
+        tags = {"models": [{"name": "devstral:24b"}, {"name": "hf.co/lmstudio-community/Inkling-2-Mini-GGUF:Q4_K_M"}]}
+        with mock.patch.object(oc.owui, "_ok", lambda method, path: tags):
+            self.assertEqual(oc.find_model("inkling"), "hf.co/lmstudio-community/Inkling-2-Mini-GGUF:Q4_K_M")
+            self.assertEqual(oc.find_model("devstral:24b"), "devstral:24b")
+            self.assertIsNone(oc.find_model("nomic"))
 
     def test_errors_become_failed_results(self):
         self.fake({"content": "", "thinking": "x" * 50, "stats": {"done_reason": "length"}, "error": None})
@@ -70,7 +78,7 @@ class OwuiClientTest(unittest.TestCase):
         res = oc.OwuiClient().chat("s", "pr_review.ресурсы", "lensmap", [], max_tokens=4000)  # ресурсы — devstral (16.12)
         self.assertEqual((res.ok, self.calls[0][2]["num_ctx"]), (False, 16384))
         self.assertIn("срезан", res.error)
-        self.assertEqual(oc.model_for("pr_review.продукт и простота", "lensmap"), oc.KIMI)
+        self.assertEqual(oc.model_for("pr_review.продукт и простота", "lensmap"), (oc.HUIHUI, oc.KIMI, "devstral:24b"))
         self.assertEqual(oc.model_for("pr_review.безопасность и контракт", "lensmap"), oc.HUIHUI)
 
 

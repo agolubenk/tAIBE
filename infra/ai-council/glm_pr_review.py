@@ -407,15 +407,15 @@ def _parse_args(argv):
     ap.add_argument("--body-file", default="")
     ap.add_argument("--repo", default="", help="репозиторий PR owner/name; иначе GH_REPO или папка вызывающего")
     ap.add_argument("--dry-run", action="store_true", help="только план вызовов, без сети и базы")
-    ap.add_argument("--backend", choices=("glm", "opencode", "owui", "lmstudio"), default="glm",
+    ap.add_argument("--backend", choices=("glm", "opencode", "owui"), default="glm",
                     help="кто рецензирует; цепочка owui → opencode → glm → Claude — review_chain.sh")
     ap.add_argument("--resume", default="", help="отчёт прошлого рецензента: прошедшие части не повторяются")
     args = ap.parse_args(argv)
-    args.model = args.model or {"glm": "glm-5", "owui": "lensmap", "lmstudio": "lensmap"}.get(  # owui: у линзы своя модель (owui_client)
+    args.model = args.model or {"glm": "glm-5", "owui": "lensmap"}.get(  # owui: у линзы своя модель (owui_client)
         args.backend, os.environ.get("OPENCODE_REVIEW_MODEL", "opencode-go/glm-5.3"))
     if args.attempt_timeout <= 0:  # 330 — под обрыв Z.AI; opencode отвечает дольше (OPS-53); owui — 600
         from opencode_client import ATTEMPT_TIMEOUT
-        args.attempt_timeout = {"glm": GLM_ATTEMPT_TIMEOUT, "owui": 600, "lmstudio": 900}.get(args.backend, ATTEMPT_TIMEOUT)
+        args.attempt_timeout = {"glm": GLM_ATTEMPT_TIMEOUT, "owui": 600}.get(args.backend, ATTEMPT_TIMEOUT)
     return args
 
 
@@ -423,7 +423,7 @@ def main(argv=None) -> int:
     args = _parse_args(argv)
     try:
         lenses = json.loads(Path(args.lenses).read_text()) if args.lenses else DEFAULT_LENSES
-        lenses = {k: {**v, "split": True} for k, v in normalize_lenses(lenses).items()} if args.backend in ("owui", "lmstudio") else lenses
+        lenses = {k: {**v, "split": True} for k, v in normalize_lenses(lenses).items()} if args.backend == "owui" else lenses
         repo = pr_repo.resolve_repo(args.repo, probe=not args.diff_file)
         diff, body = pr_repo.pr_inputs(args.pr, repo, diff_file=args.diff_file, body_file=args.body_file)
         calls, skipped, whole = plan_calls(lenses, diff, max(args.chunk_chars, 2000))
@@ -476,8 +476,6 @@ def main(argv=None) -> int:
         report, code = review(OpencodeClient(timeout=args.attempt_timeout))
     elif args.backend == "owui":  # модели ai.hrhrm-v2.com, по одной, чат сайта главнее (owui_client.py)
         report, code = review(__import__("owui_client").OwuiClient(timeout=args.attempt_timeout, log=print))
-    elif args.backend == "lmstudio":  # Inkling-2-Mini в LM Studio Mac — доп. участник цикла (lmstudio_client.py, 16.12)
-        report, code = review(__import__("lmstudio_client").LmStudioClient(timeout=args.attempt_timeout, log=print))
     else:
         import cloud
         import config as cfg_mod

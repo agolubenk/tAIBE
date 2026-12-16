@@ -35,7 +35,7 @@
 | Линза «корректность и отказы» | `devstral:24b` | `gpt-oss:20b` (think low) | замер 03.12: devstral 0 из 6 ошибок, gpt-oss 5 из 6 ([local-leaves-eval-2026-12-03.md](local-leaves-eval-2026-12-03.md), опыт 4) |
 | Линза «безопасность и контракт» | `gpt-oss:20b` | Huihui-Qwen3.8-27B | сильнейшая плотная модель сервиса; проба 16.12 — верный JSON за 27 с |
 | Линза «ресурсы» | `glm4:latest` | `devstral:24b` | код-модель; на верном коде не блокирует (5 из 5, опыт 4) |
-| Линза «продукт и простота» | `qwen3.5:9b-q4_K_M` | Kimi-VL-A3B-Thinking | владелец; рассуждение `◁think▷…◁/think▷` клиент отрезает (`owui_client.THINK_END`), проба 16.12 — 38 с |
+| Линза «продукт и простота» | `qwen3.5:9b-q4_K_M` | **цикл согласования** Huihui → Kimi → devstral (`infra/ai-council/lens_cycle.py`) | владелец 16.12: Kimi одна ответила в 1 части из 7 (замер 16.12, PR #640). Модели по очереди голосуют по журналу находок, вето — у каждой, каждый ход получает исходную задачу целиком и прежние неудачи; контекст хода постоянный (~11 тыс. токенов), не растёт с числом кругов |
 | fast: arbiter | `qwen3.5:9b` (= proposer.code — судил своё) | `devstral:24b` | владелец; правило «fast — только S-модели» теперь только для локального Ollama (`config.py`) |
 | deep: extractor | Kimi-VL-A3B | без изменений | владелец |
 | hybrid и cloud: embed | `nomic-embed-text` | `qwen3-embedding:0.6b` | индекс корпуса построен qwen3-embedding |
@@ -45,11 +45,12 @@
 proposer.arch — `gpt-oss:20b`, skeptic — `glm4`, arbiter — `devstral:24b`, extractor — Kimi-VL.
 
 Состав проверки по исполнителю (Claude — 3 линзы GLM с девиантом; GLM — воронка 3 → 2 → 1; с 18.12 — +Inkling-2-Mini
-в LM Studio) — `.claude/memory/chunks/process/adversarial-review.md`, линзы — `infra/ai-council/lenses/`.
+с сервиса ai.hrhrm-v2.com, тег находит `owui_client.py find inkling`) — `.claude/memory/chunks/process/adversarial-review.md`,
+линзы — `infra/ai-council/lenses/`.
 
 > **Статус (2026-12-12):** не-эмбеддинговые модели удалены с Mac (чистка диска, ~65 ГБ): tiel-coder, tiel-coder-fim,
 > qwen3.5:9b, qwen3.8:27b, glm4, Kimi-VL, hf.co Tiel-Coder. Остались `qwen3-embedding:0.6b` и `nomic-embed-text:latest`
-> (эмбеддинги консилиума, `embed_url`) и Inkling-2-Mini в LM Studio (решение владельца). Консилиум и ревью — на моделях
+> (эмбеддинги консилиума, `embed_url`). Inkling-2-Mini — на сервисе, не на Mac (решение владельца 16.12). Консилиум и ревью — на моделях
 > сервиса `ai.hrhrm-v2.com` (решение 02.12, `owui_transport.py`); LM Studio `ollama-shared` — симлинки на блобы Ollama,
 > удалённые вместе с ними. Продолжает действовать: Continue FIM (`tiel-coder-fim`) и маршруты шлюза `local/glm46v:24k`,
 > `local/glm4:latest` сломаны — ждут решения владельца (облачного FIM-эндпоинта у Z.AI нет).

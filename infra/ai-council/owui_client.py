@@ -43,13 +43,16 @@ LENS_MODELS = {
     "корректность и отказы": "gpt-oss:20b",
     "безопасность и контракт": HUIHUI,
     "ресурсы": "devstral:24b",
-    "продукт и простота": KIMI,
+    # Владелец 16.12: линза продукта — цикл согласования трёх моделей с вето у каждой (lens_cycle.py). Порядок —
+    # по замеру 16.12: Huihui дала единственную принятую находку и задаёт журнал, Kimi и devstral проверяют.
+    "продукт и простота": (HUIHUI, KIMI, "devstral:24b"),
 }
 ROTATION = ("devstral:24b", "gpt-oss:20b", TIEL, HUIHUI, KIMI, "qwen3.5:9b-q4_K_M", "glm4:latest")
 
 
-def model_for(purpose: str, model: str) -> str:
-    """The service model for a lens. A concrete `model` (not "lensmap") wins."""
+def model_for(purpose: str, model: str):
+    """The service model for a lens, or a tuple of models for a negotiation cycle (lens_cycle.py). A concrete `model`
+    (not "lensmap") wins."""
     if model and model != "lensmap":
         return model
     lens = purpose.split(".", 1)[1] if purpose.startswith("pr_review.") else purpose
@@ -62,9 +65,17 @@ class OwuiClient:
     def __init__(self, timeout: int = ATTEMPT_TIMEOUT, num_ctx: int = 32768, log=None):
         self.timeout, self.num_ctx, self.log = timeout, num_ctx, log
 
+    def room(self, model: str, max_tokens: int) -> int:
+        """Tokens of input that fit the window of `model` next to its answer (the cut check of chat)."""
+        _think, extra = MODELS.get(model, (None, {}))
+        return (extra.get("num_ctx") or self.num_ctx) - (extra.get("num_predict") or max(int(max_tokens or 4000), 2000))
+
     def chat(self, scope: str, purpose: str, model: str, messages: list, temperature: float = 0.2,
              max_tokens: int = 4000) -> Result:
         name = model_for(purpose, model)
+        if isinstance(name, tuple):
+            import lens_cycle
+            return lens_cycle.run(self, scope, purpose, name, messages, temperature)
         think, extra = MODELS.get(name, (None, {}))
         options = {"num_ctx": self.num_ctx, "num_predict": max(int(max_tokens or 4000), 2000),
                    "temperature": temperature, **extra}
@@ -92,3 +103,29 @@ class OwuiClient:
             if not text:  # находка Huihui 16.12: иначе — успех с пустым текстом
                 return Result(False, error=f"{name}: после рассуждения ответа нет")
         return Result(True, text=text, data=None)
+
+
+def find_model(match: str):
+    """The Ollama tag of the service for `match`: the tag itself if present, else the first tag that contains it
+    (case ignored). Inkling-2-Mini joins each review cycle from 18.12 by the name it gets on the service (owner 16.12:
+    the same API as the other models, not the hardware of this Mac). None — no such model."""
+    tags = [m.get("name") or m.get("model") for m in owui._ok("GET", "/ollama/api/tags").get("models") or []]
+    if match in tags:
+        return match
+    return next((t for t in tags if t and match.lower() in t.lower()), None)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) == 3 and sys.argv[1] == "find":
+        try:
+            tag = find_model(sys.argv[2])
+        except owui.ServiceError as e:
+            print(f"owui_client: ai.hrhrm-v2.com: {e}", file=sys.stderr)
+            sys.exit(2)
+        if not tag:
+            print(f"owui_client: на ai.hrhrm-v2.com нет модели «{sys.argv[2]}»", file=sys.stderr)
+            sys.exit(1)
+        print(tag)
+        sys.exit(0)
+    print("usage: owui_client.py find <tag or part of it>", file=sys.stderr)
+    sys.exit(2)

@@ -13,7 +13,7 @@
 # Квота и бюджет GLM живут в .claude/council/council.db хоста. Хост — TAIBE_HOST_ROOT; без неё — repo_root
 # продукта по умолчанию из instances/ (эту же базу ведёт ai-council хаба). Скрипт запускается из любой папки.
 # REVIEW_CHAIN_FORCE=opencode — начать с opencode (сервис недоступен); =glm — сразу с GLM (проверка Claude: три линзы
-# GLM, одна — девиант: lenses/claude-glm3.json, владелец 16.12). Inkling в LM Studio — +1 участник с 18.12 (REVIEW_INKLING=0 — без него).
+# GLM, одна — девиант: lenses/claude-glm3.json, владелец 16.12). Inkling с сервиса — +1 участник с 18.12 (REVIEW_INKLING=0 — без него).
 # OPENCODE_REVIEW_MODEL — модель opencode (умолчание в glm_pr_review.py).
 # Коды: 0 — все линзы прошли; 1 — запуск; 2 — часть не прошла; 3 — квота или бюджет GLM.
 set -uo pipefail
@@ -45,20 +45,25 @@ review() { # backend model [флаги]
 # Отчёт прошлого прогона не продолжается: следующее звено берёт только то, что не прошло в этом прогоне.
 rm -f "$out"
 
-# Владелец 16.12: ещё один участник каждого цикла — Inkling-2-Mini в LM Studio Mac (lmstudio_client.py), линза
-# «целостность и цель» (lenses/inkling.json). Совещательный: свой отчёт <out>.inkling.json, код выхода цепочки не
-# меняет. Мало памяти Mac — пропуск с причиной в отчёте.
+# Владелец 16.12: ещё один участник каждого цикла — Inkling-2-Mini с сервиса ai.hrhrm-v2.com (тот же API, что у
+# других моделей, не железо Mac), линза «целостность и цель» (lenses/inkling.json). Тег на сервисе находит
+# `owui_client.py find inkling` (INKLING_MODEL — другой тег); модели нет — ход пропущен с причиной. Совещательный:
+# свой отчёт <out>.inkling.json, код выхода цепочки не меняет.
 extra=("$@")
 ink_out="${out%.json}.inkling.json"
 rm -f "$ink_out"
 # По умолчанию — с 18.12 21:00 МСК (сброс недели GLM 20:56; решение владельца 16.12), REVIEW_INKLING=0|1 — вручную.
 INKLING_FROM=1797616800
 inkling() {
-  [[ -z "${interrupted:-}" ]] || return 0  # Ctrl+C — не начинать 17-гигабайтную модель
-  local on="${REVIEW_INKLING:-}"
+  [[ -z "${interrupted:-}" ]] || return 0  # Ctrl+C — не начинать ещё одно ревью
+  local on="${REVIEW_INKLING:-}" tag
   if [[ -z "$on" ]]; then on=0; [[ "$(date +%s)" -lt "$INKLING_FROM" ]] || on=1; fi
   [[ "$on" == 1 ]] || return 0
-  python3 "$here/glm_pr_review.py" "$pr" "$ink_out" lensmap "$here/lenses/inkling.json" --backend lmstudio \
+  if ! tag="$(python3 "$here/owui_client.py" find "${INKLING_MODEL:-inkling}")"; then
+    echo "review_chain: Inkling — ход пропущен (см. строку выше)" >&2
+    return 0
+  fi
+  python3 "$here/glm_pr_review.py" "$pr" "$ink_out" "$tag" "$here/lenses/inkling.json" --backend owui \
     ${extra[@]+"${extra[@]}"} >&2 || echo "review_chain: Inkling — см. $ink_out" >&2
 }
 trap 'interrupted=1; exit 130' INT TERM
