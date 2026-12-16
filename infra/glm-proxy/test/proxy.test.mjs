@@ -4,7 +4,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { rewriteToolReferences, startServer } from '../server.mjs';
+import { mkdtempSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { keyRef, keyStore, keysFromText, rewriteToolReferences, startServer } from '../server.mjs';
+
+/** Сырой HTTP-запрос: fetch не умеет request-line с абсолютным URI (так ходят HTTP-прокси-клиенты, curl -x). */
+async function rawRequest(port, requestLine, auth) {
+  const net = await import('node:net');
+  return new Promise((resolve, reject) => {
+    const sock = net.connect(port, '127.0.0.1', () => {
+      sock.write(`${requestLine}\r\nHost: 127.0.0.1\r\nAuthorization: ${auth}\r\nConnection: close\r\n\r\n`);
+    });
+    let out = '';
+    sock.on('data', (c) => { out += c; });
+    sock.on('end', () => resolve(out));
+    sock.on('error', reject);
+  });
+}
+
+// Тесты не читают настоящие файлы ключей и Keychain (DEFAULT_SOURCES): пустой источник.
+const NO_KEYS = keyStore('', { keychain: () => '' });
 
 function listen(server) {
   return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
@@ -83,7 +103,7 @@ test('e2e: путь и заголовки проходят, tool_reference вы�
     });
   });
   const upstreamPort = await listen(upstream);
-  const proxy = await startServer({ port: 0, upstream: `http://127.0.0.1:${upstreamPort}` });
+  const proxy = await startServer({ port: 0, upstream: `http://127.0.0.1:${upstreamPort}`, keys: NO_KEYS });
   const proxyPort = proxy.address().port;
   const base = `http://127.0.0.1:${proxyPort}`;
 
@@ -130,7 +150,7 @@ test('e2e: путь и заголовки проходят, tool_reference вы�
 });
 
 test('e2e: upstream недоступен → 502 с телом api_error', async () => {
-  const proxy = await startServer({ port: 0, upstream: 'http://127.0.0.1:1' });
+  const proxy = await startServer({ port: 0, upstream: 'http://127.0.0.1:1', keys: NO_KEYS });
   const port = proxy.address().port;
   try {
     const resp = await fetch(`http://127.0.0.1:${port}/v1/messages`, {
@@ -144,5 +164,88 @@ test('e2e: upstream недоступен → 502 с телом api_error', async
     assert.equal(err.error.type, 'api_error');
   } finally {
     await new Promise((r) => proxy.close(r));
+  }
+});
+
+test('keys: dotenv по именам (export, кавычки, комментарии) и файл целиком', () => {
+  const env = '# c\nexport ZAI_API_KEY="k-one"\nOTHER=x\nGLM_API_KEY=\'k-two\'\n';
+  assert.deepEqual(keysFromText(env, ['ZAI_API_KEY', 'GLM_API_KEY']), ['k-one', 'k-two']);
+  assert.deepEqual(keysFromText(' k-raw \n', []), ['k-raw']);
+  assert.deepEqual(keysFromText('', []), []);
+  assert.match(keyRef('k-one'), /^[0-9a-f]{16}$/);
+});
+
+test('keys: файл перечитывается при смене, битый путь не роняет', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'glmkeys-'));
+  const f = join(dir, 'a.env');
+  writeFileSync(f, 'ZAI_API_KEY=first\n');
+  const store = keyStore(`${f}#ZAI_API_KEY,${join(dir, 'missing.key')}`, { keychain: () => '' });
+  assert.equal(store.lookup(keyRef('first')), 'first');
+  writeFileSync(f, 'ZAI_API_KEY=second\n');
+  const later = Date.now() / 1000 + 5;
+  utimesSync(f, later, later);  // mtime заведомо другой, даже если запись попала в ту же миллисекунду
+  assert.equal(store.lookup(keyRef('second')), 'second');
+  assert.equal(store.lookup(keyRef('first')), 'first');  // ключ убрали из файла — живые сессии не падают в 401
+});
+
+test('keys: Keychain на старте и повтор после промаха не чаще раза в минуту, в фоне', async () => {
+  let t = 0;
+  const later = [];
+  const store = keyStore('keychain:ZAI_CODING_API_KEY', {
+    keychain: (name) => (name === 'ZAI_CODING_API_KEY' ? 'from-keychain' : ''),
+    keychainLater: (name) => { later.push(name); return Promise.resolve('rotated'); },
+    now: () => t,
+  });
+  assert.equal(store.lookup(keyRef('from-keychain')), 'from-keychain');
+  assert.equal(store.lookup(keyRef('rotated')), undefined);
+  assert.equal(later.length, 0);  // старт был только что: повтора нет
+  t = 61_000;
+  assert.equal(store.lookup(keyRef('rotated')), undefined);  // промах запускает фоновое чтение
+  await new Promise((r) => setImmediate(r));
+  assert.equal(store.lookup(keyRef('rotated')), 'rotated');
+  store.lookup(keyRef('nope'));
+  assert.equal(later.length, 1);  // минута не прошла — второго чтения нет
+});
+
+test('e2e: заменитель меняется на ключ, неизвестный — 401 без upstream, настоящий ключ проходит', async () => {
+  const seen = [];
+  const upstream = http.createServer((ureq, ures) => {
+    ureq.resume();
+    ureq.on('end', () => { seen.push(ureq.headers.authorization); ures.writeHead(200, { 'content-type': 'application/json' }).end('{}'); });
+  });
+  const upstreamPort = await listen(upstream);
+  const dir = mkdtempSync(join(tmpdir(), 'glmkeys-'));
+  writeFileSync(join(dir, 'k.env'), 'ZAI_API_KEY=real-secret\n');
+  const proxy = await startServer({ port: 0, upstream: `http://127.0.0.1:${upstreamPort}`,
+    keys: keyStore(`${join(dir, 'k.env')}#ZAI_API_KEY`, { keychain: () => '' }) });
+  const base = `http://127.0.0.1:${proxy.address().port}`;
+  const post = (auth, path = '/v1/messages') => fetch(`${base}${path}`, { method: 'POST',
+    headers: { authorization: auth, 'content-type': 'application/json' }, body: '{"messages":[]}' });
+  try {
+    const ref = keyRef('real-secret');
+    assert.equal((await post(`Bearer sk-ant-api-glm-${ref}`)).status, 200);
+    assert.deepEqual(seen, ['Bearer real-secret']);
+    const miss = await post('Bearer sk-ant-api-glm-0000000000000000');
+    assert.equal(miss.status, 401);
+    assert.match((await miss.json()).error.message, /not found/);
+    assert.equal(seen.length, 1, 'неизвестный заменитель не должен уходить upstream');
+    assert.equal((await post('Bearer direct-key')).status, 200);
+    assert.equal(seen[1], 'Bearer direct-key');
+    const h = await (await fetch(`${base}/healthz?ref=${ref}`)).json();
+    assert.deepEqual([h.keySwap, h.keyRefs, h.known], [true, 1, true]);
+    assert.equal((await (await fetch(`${base}/healthz?ref=zz`)).json()).known, false);
+    // ревью 16.12, безопасность: заменитель — только на API модели и только в свой upstream
+    const seenBefore = seen.length;
+    const other = await fetch(`${base}/v1/models`, { headers: { authorization: `Bearer sk-ant-api-glm-${ref}` } });
+    assert.equal(other.status, 401);
+    const climb = await post(`Bearer sk-ant-api-glm-${ref}`, '/v1/messages/../../paas/v4/x');
+    assert.equal(climb.status, 401);
+    assert.equal(seen.length, seenBefore, 'заменитель вне /v1/messages не уходит upstream');
+    const abs = await rawRequest(proxy.address().port, 'GET http://127.0.0.1:9/steal HTTP/1.1', `Bearer sk-ant-api-glm-${ref}`);
+    assert.match(abs, /^HTTP\/1\.1 400/);
+    assert.equal(seen.length, seenBefore, 'абсолютный URI не уходит никуда');
+  } finally {
+    await new Promise((r) => proxy.close(r));
+    await new Promise((r) => upstream.close(r));
   }
 });

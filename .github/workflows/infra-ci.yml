@@ -56,6 +56,10 @@ jobs:
         env:
           SANDBOX_POOL_DOCKER_TEST: "1"
         run: python3 -I infra/sandbox-pool/test_sandbox_tool.py
+      - name: headroom (launchd service, zai_window extension)
+        run: |
+          python3 -I infra/headroom/developer/test_headroom_launchd.py
+          python3 -I infra/headroom/zai_window/test_zai_window.py
       - name: closed-items index and docs links
         run: |
           python3 infra/scripts/misc/done-index.py --check

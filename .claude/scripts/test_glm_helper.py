@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -45,6 +46,23 @@ class QuotaTest(unittest.TestCase):
         q = gq.parse_quota(json.dumps(fresh))
         self.assertIsNone(q["h5"]["reset"])
         self.assertIn("окно не начато", gq.summary(q, TUE_NIGHT))
+
+    def test_quota_json_line(self):
+        """16.12: панель z.ai в дашборде headroom читает `quota --json`; ключ в вывод не попадает."""
+        import contextlib, io
+        out = io.StringIO()
+        with mock.patch.object(gq, "read_key", return_value="secret-key"), \
+                mock.patch.object(gq, "_quota_or_none", return_value=quota()), contextlib.redirect_stdout(out):
+            self.assertEqual(gq.main(["quota", "--json"]), 0)
+        d = json.loads(out.getvalue())
+        self.assertEqual((d["h5"]["used"], d["week"]["total"], d["level"]), (765, 10000, "lite"))
+        self.assertIn("peak", d)
+        self.assertNotIn("secret-key", out.getvalue())
+        out = io.StringIO()
+        with mock.patch.object(gq, "read_key", return_value=""), \
+                mock.patch.object(gq, "_quota_or_none", return_value=None), contextlib.redirect_stdout(out):
+            self.assertEqual(gq.main(["quota", "--json"]), 1)
+        self.assertEqual(json.loads(out.getvalue()), {"error": "quota unknown"})
 
     def test_parse_errors(self):
         with self.assertRaises(ValueError):
@@ -205,7 +223,8 @@ class ConfigDirTest(unittest.TestCase):
                 h.subprocess.call = lambda cmd, env=None: calls.append(cmd) or 0
                 h.gq.read_key = lambda: "secret"
                 h.gq._quota_or_none = lambda key: None
-                self.assertEqual(h.main(["launch", "-c"]), 0)
+                with mock.patch.object(h.glm_route, "get_json", lambda url: None):  # no live :8792/:8787 probes
+                    self.assertEqual(h.main(["launch", "-c"]), 0)
             finally:
                 h.GLM_DIR, h.prepare, h.subprocess.call, h.gq.read_key, h.gq._quota_or_none = saved
             cmd = calls[0]
@@ -230,22 +249,26 @@ class ConfigDirTest(unittest.TestCase):
         for k in ("ZAI_API_KEY", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"):
             self.assertNotIn(k, env)
 
-    def test_base_url_dead_proxy_falls_back_direct(self):
-        """SE-233: no override, dead probe port -> direct Z.AI with a warning, not an exception."""
-        saved = h.PROXY_URL
-        h.PROXY_URL = "http://127.0.0.1:1"  # a port nothing listens on: skips the live probe deterministically
-        saved_env = os.environ.pop("GLM_CODE_BASE_URL", None)
-        try:
-            import contextlib, io  # noqa: E401
-            err = io.StringIO()
-            with contextlib.redirect_stderr(err):
-                url = h.base_url()
-            self.assertEqual(url, h.DIRECT_URL)
-            self.assertIn("SE-233", err.getvalue())
-        finally:
-            h.PROXY_URL = saved
-            if saved_env is not None:
-                os.environ["GLM_CODE_BASE_URL"] = saved_env
+    def test_dead_proxy_falls_back_direct_with_warning(self):
+        """SE-233: no override, glm-proxy down -> direct Z.AI with a warning, not an exception."""
+        import contextlib, io  # noqa: E401
+        err = io.StringIO()
+        with mock.patch.object(h.glm_route, "get_json", lambda url: None), contextlib.redirect_stderr(err):
+            env = h.child_env("secret", {"PATH": "/bin"}, Path("/g"))
+        self.assertEqual((env["ANTHROPIC_BASE_URL"], env["ANTHROPIC_AUTH_TOKEN"]), (h.glm_route.DIRECT_URL, "secret"))
+        self.assertNotIn("ANTHROPIC_CUSTOM_HEADERS", env)
+        self.assertIn("SE-233", err.getvalue())
+
+    def test_headroom_route_sends_placeholder_not_key(self):
+        """16.12, variant A: via headroom the session holds only the placeholder; the headers point headroom at glm-proxy."""
+        answers = {h.glm_route.HEADROOM_URL + h.glm_route.ROUTE_PATH: {"allowed_base_urls": h.glm_route.PROXY_URL}}
+        get = lambda url: answers.get(url) or ({"ok": True, "known": True} if url.startswith(h.glm_route.PROXY_URL) else None)  # noqa: E731
+        with mock.patch.object(h.glm_route, "get_json", get):
+            env = h.child_env("secret", {"PATH": "/bin", "ANTHROPIC_CUSTOM_HEADERS": "x: parent"}, Path("/g"))
+        self.assertEqual(env["ANTHROPIC_BASE_URL"], h.glm_route.HEADROOM_URL)
+        self.assertEqual(env["ANTHROPIC_AUTH_TOKEN"], h.glm_route.placeholder("secret"))
+        self.assertEqual(env["ANTHROPIC_CUSTOM_HEADERS"], h.glm_route.HEADERS)
+        self.assertNotIn("secret", "".join(env.values()))
 
 
 class RunLockedTest(unittest.TestCase):

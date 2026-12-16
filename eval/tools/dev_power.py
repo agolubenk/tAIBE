@@ -262,6 +262,14 @@ def write(path, data, mode):
     os.replace(tmp, path)
 
 
+def host_copies():
+    """(копия в ~/.local/bin, исходник слоя): живой контур GLM не зависит от checkout'а и worktree (SE-233).
+    glm-route.py — маршрут сессии GLM Code (16.12, вариант А: один headroom :8787), его зовёт ~/.local/bin/glm-code."""
+    here, root, dst = Path(__file__).resolve().parent, Path(__file__).resolve().parents[2], home() / ".local" / "bin"
+    return [(dst / "glm-tmux", here / "glm_tmux.sh"), (dst / "glm-proxy.mjs", root / "infra/glm-proxy/server.mjs"),
+            (dst / "glm-route.py", root / ".claude/scripts/glm_route.py")]
+
+
 def install(log=print):
     desk = home() / "Desktop"
     write(desk / DESKTOP_ON, desktop_text(False), 0o755)
@@ -276,13 +284,9 @@ def install(log=print):
                 log(f"прежний ярлык «{name}» убран: исполнитель выбирается в «{DESKTOP_ON}»")
         except OSError:
             pass
-    glm_tmux = home() / ".local" / "bin" / "glm-tmux"
-    write(glm_tmux, (Path(__file__).resolve().parent / "glm_tmux.sh").read_text(), 0o755)
-    # SE-233: рерайт-прокси ставится копией в ~/.local/bin — живой контур не зависит от checkout'а/ворктри.
-    glm_proxy = home() / ".local" / "bin" / "glm-proxy.mjs"
-    repo_root = Path(__file__).resolve().parents[2]
-    write(glm_proxy, (repo_root / "infra" / "glm-proxy" / "server.mjs").read_text(), 0o755)
-    log(f"ярлык «{DESKTOP_GLM}»; скрипт: {glm_tmux}; прокси: {glm_proxy}")
+    for dst, src in host_copies():
+        write(dst, src.read_text(), 0o755)
+    log(f"ярлык «{DESKTOP_GLM}»; в ~/.local/bin: {', '.join(d.name for d, _ in host_copies())}")
     rc = 0
     for label, data, what in ((LABEL_KEEPER, keeper_plist(), "сторож команды: раз в 10 мин"),
                               (LABEL_UP, up_plist(), "автозагрузка: при каждом входе (и сейчас)")):
@@ -307,19 +311,12 @@ def uninstall(log=print):
             helper.unlink()
     except OSError:
         pass
-    # ~/.local/bin/glm-tmux убираем, только если он не правлен руками (совпадает с копией слоя).
-    glm_tmux = home() / ".local" / "bin" / "glm-tmux"
-    try:
-        if glm_tmux.read_text() == (Path(__file__).resolve().parent / "glm_tmux.sh").read_text():
-            glm_tmux.unlink()
-    except OSError:
-        pass
-    glm_proxy = home() / ".local" / "bin" / "glm-proxy.mjs"
-    try:
-        if glm_proxy.read_text() == (Path(__file__).resolve().parents[2] / "infra" / "glm-proxy" / "server.mjs").read_text():
-            glm_proxy.unlink()
-    except OSError:
-        pass
+    for dst, src in host_copies():  # копию убираем, только если она не правлена руками (совпадает с копией слоя)
+        try:
+            if dst.read_text() == src.read_text():
+                dst.unlink()
+        except OSError:
+            pass
     log("ярлыки и автозагрузка убраны; службы не тронуты")
     return 0
 
