@@ -51,6 +51,8 @@ class OwuiClientTest(unittest.TestCase):
         self.fake({"content": '{"verdict": "fail", "findings": [{"sev', "thinking": "", "stats": {"done_reason": "length"},
                    "error": None})
         self.assertIn("срезан по num_predict", oc.OwuiClient().chat("s", "pr_review.ресурсы", "lensmap", []).error)
+        self.fake({"content": "◁think▷думаю◁/think▷  ", "thinking": "", "stats": {}, "error": None})
+        self.assertIn("ответа нет", oc.OwuiClient().chat("s", "pr_review.продукт и простота", "lensmap", []).error)
 
     def test_errors_become_failed_results(self):
         self.fake({"content": "", "thinking": "x" * 50, "stats": {"done_reason": "length"}, "error": None})

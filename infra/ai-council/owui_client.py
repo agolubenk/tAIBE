@@ -89,4 +89,6 @@ class OwuiClient:
             return Result(False, error=f"{name}: рассуждение не закончено (num_predict {options['num_predict']})")
         if THINK_END in text:  # Kimi-VL-Thinking пишет рассуждение в ответ: ◁think▷ … ◁/think▷ JSON (замер 16.12)
             text = text.rsplit(THINK_END, 1)[1].strip()
+            if not text:  # находка Huihui 16.12: иначе — успех с пустым текстом
+                return Result(False, error=f"{name}: после рассуждения ответа нет")
         return Result(True, text=text, data=None)
