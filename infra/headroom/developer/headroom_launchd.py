@@ -19,6 +19,11 @@ install: сначала проверяет манифест и бинарь (д�
 launchd). Сервис не ответил на /readyz за READY_WAIT с — запасной процесс с теми же флагами, код 3: API есть, но не
 под launchd. Журнал запросов — ~/.headroom/logs/proxy-8787.log (headroom ротирует его сам); stdout и stderr сервиса
 не пишутся (те же строки без ротации), причина сбоя — `status` (код выхода из launchd) и журнал запасного процесса.
+Слой tAIBE поверх канона (владелец 16.12, вариант А: один headroom на Claude и GLM): если в окружении uv стоит
+расширение zai_window (infra/headroom/zai_window, README там же), сервис получает HEADROOM_PROXY_EXTENSIONS=zai_window,
+HEADROOM_ZAI_QUOTA_SCRIPT (glm_quota.py основного checkout: worktree убирается после мёржа) и
+HEADROOM_ALLOWED_BASE_URLS=http://127.0.0.1:8792 (glm-proxy — единственный адрес, куда сессия GLM может перенаправить
+запрос заголовком x-headroom-base-url). В манифест канона не пишется: его переписывает `headroom install`.
 Тесты: test_headroom_launchd.py (launchctl, порт и процессы подменены).
 """
 import json
@@ -46,6 +51,9 @@ FLAGS = {"--no-telemetry", "--no-http2", "--http2", "--no-cache", "--no-rate-lim
          "--no-learn", "--no-subscription-tracking", "--no-read-lifecycle", "--no-memory-tools", "--no-memory-context",
          "--code-aware", "--no-code-aware", "--no-ccr-proactive-expansion"}
 ENV_KEY = re.compile(r"(HEADROOM|OLLAMA)_[A-Z0-9_]+|OPENAI_TARGET_API_URL|ANTHROPIC_TARGET_API_URL|TIKTOKEN_CACHE_DIR")
+EXTENSION = "zai_window"
+EXTENSION_DIST = "headroom_zai_window-*.dist-info"
+GLM_PROXY_ORIGIN = "http://127.0.0.1:8792"
 HEADROOM_CMD = re.compile(r"(^|/)headroom proxy( |$)|-m headroom\.cli proxy( |$)")
 
 
@@ -127,8 +135,35 @@ def base_env():
     return {"PATH": path, "HOME": str(home()), "LANG": "en_US.UTF-8"}
 
 
+def main_checkout():
+    """Основной checkout этого репозитория (родитель общего .git): из worktree — тоже он."""
+    here = Path(__file__).resolve().parent
+    try:
+        r = subprocess.run(["git", "-C", str(here), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                           capture_output=True, text=True, timeout=10)
+        if r.returncode == 0 and r.stdout.strip():
+            return Path(r.stdout.strip()).parent
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return here.parents[2]
+
+
+def extension_installed():
+    venv = Path(os.path.realpath(headroom_bin())).parent.parent
+    return any(venv.glob(f"lib/python*/site-packages/{EXTENSION_DIST}"))
+
+
+def layer_env():
+    """Окружение слоя tAIBE: только при установленном расширении (иначе сервис как по канону)."""
+    if not extension_installed():
+        return {}
+    return {"HEADROOM_PROXY_EXTENSIONS": EXTENSION, "HEADROOM_ALLOWED_BASE_URLS": GLM_PROXY_ORIGIN,
+            "HEADROOM_ZAI_QUOTA_SCRIPT": str(main_checkout() / ".claude/scripts/glm_quota.py")}
+
+
 def plist_bytes():
     args, env = canon()
+    env = {**env, **layer_env()}
     return plistlib.dumps({
         "Label": LABEL,
         "ProgramArguments": [headroom_bin(), "proxy", *args],
@@ -331,6 +366,12 @@ def status():
         return 1
     off = drift(cmd, args) if pid else []
     print("флаги: " + (f"расходятся с каноном: {' '.join(off)} — install" if off else "как в каноне"))
+    try:
+        layer = layer_env()
+    except Refused:
+        layer = {}
+    print(f"расширение {EXTENSION}: " + (f"стоит, панель z.ai из {layer['HEADROOM_ZAI_QUOTA_SCRIPT']}" if layer
+                                         else "не стоит (infra/headroom/zai_window/README.md)"))
     return 0 if pid and pid == spid and not off else 1
 
 

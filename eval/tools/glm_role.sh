@@ -1,6 +1,6 @@
 #!/bin/bash
 # glm_role.sh — `claude` для сессии на GLM (владелец 16.12, eval/tools/harness.py): то же, что claude, но через
-# ~/.local/bin/glm-code (Claude Code с CLAUDE_CONFIG_DIR=~/.glm-code, ключ Coding Plan, прокси-контур :8788 → :8792).
+# ~/.local/bin/glm-code (Claude Code с CLAUDE_CONFIG_DIR=~/.glm-code, ключ Coding Plan, маршрут glm_route.py: :8787 → :8792 или :8792).
 #
 #   eval/tools/glm_role.sh [аргументы claude]            роль команды: spawn_session.sh ставит его в CLAUDE_BIN
 #   eval/tools/glm_role.sh --helper [аргументы claude]   GLM-помощник, один запуск

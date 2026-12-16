@@ -34,8 +34,9 @@ import team_plan as TP  # noqa: E402
 
 OPS = "ops"
 CANCEL = 3  # окно выбора исполнителя закрыто «Отмена»: ничего не включено (ярлык печатает это, а не «роли работают»)
-GLM_PORTS = {8792: "glm-proxy", 8788: "headroom"}  # прокси-контур GLM (~/.local/bin/glm-headroom): рерайт, headroom
-GLM_OLD_PORTS = {8790: "glm-proxy до 16.12"}  # прежний порт рерайта (занят UI консилиума): «ВЫКЛ» снимает и его
+GLM_PORTS = {8792: "glm-proxy"}  # прокси GLM (~/.local/bin/glm-headroom): рерайт и подмена ключа; headroom — общий :8787
+# «ВЫКЛ» снимает и прежние: 8790 — рерайт до 16.12 (порт занят UI консилиума), 8788 — свой headroom GLM до варианта А
+GLM_OLD_PORTS = {8790: "glm-proxy до 16.12", 8788: "headroom GLM до 16.12"}
 GLM_TMUX = ("glm-taibe", "glm")  # сессии сервера tmux по умолчанию от прежних ярлыков «GLM Code ВКЛ» и glm-tmux
 
 
@@ -201,7 +202,7 @@ def glm_on(log):
     if not os.access(tool, os.X_OK):
         log(f"  ✗ нет {tool} — роли GLM пойдут в Z.AI напрямую, возможны 400 [1210] (SE-233)")
         return
-    r = D.run(str(tool), timeout=60)  # 0 — через headroom :8788, 1 — только рерайт :8792, 2 — прямо в Z.AI
+    r = D.run(str(tool), timeout=60)  # 1 — glm-proxy :8792 жив (маршрут через :8787 решает glm-code), 2 — прямо в Z.AI
     if r.returncode > 2:
         log(f"  ✗ прокси GLM не поднялся ({r.returncode}) — glm-code поднимет его сам при старте роли")
         return

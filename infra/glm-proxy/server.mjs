@@ -7,20 +7,83 @@
 // блоки в `text` до отправки upstream. Основной Claude Code и его headroom-прокси (:8787)
 // не затронуты — GLM-сессии направляет сюда GLM_CODE_BASE_URL / glm_helper.py.
 //
-// Слот под сжатие: GLM_PROXY_UPSTREAM (по умолчанию https://api.z.ai/api/anthropic) — когда
-// headroom сможет нести чужой anthropic-upstream, цепочка станет glm-proxy → headroom → Z.AI
-// одной переменной.
+// Один headroom на Claude и GLM (владелец 16.12, вариант А): GLM Code → headroom :8787 (заголовки
+// x-headroom-base-url = этот прокси, x-headroom-mode: passthrough) → glm-proxy → Z.AI. Настоящий ключ
+// Z.AI в headroom не входит: count_tokens headroom всегда шлёт в api.anthropic.com, а Bearer-токен
+// он запоминает для опроса подписки Anthropic. Сессия шлёт заменитель `sk-ant-api-glm-<16 hex>`
+// (sha256 ключа; префикс sk-ant-api headroom не опрашивает), прокси меняет его на ключ из файлов
+// GLM_PROXY_KEY_SOURCES. Неизвестный заменитель — 401 здесь, в Z.AI не уходит. Настоящий ключ
+// (прямой путь сюда, без headroom) проходит как есть.
 //
-// Запуск: node infra/glm-proxy/server.mjs   (env: GLM_PROXY_PORT=8792, GLM_PROXY_UPSTREAM)
-// Проверка: curl -fsS http://127.0.0.1:8792/healthz
+// Запуск: node infra/glm-proxy/server.mjs
+//   env: GLM_PROXY_PORT=8792, GLM_PROXY_UPSTREAM, GLM_PROXY_KEY_SOURCES="файл[#ИМЯ[|ИМЯ]],…"
+//   (dotenv-файл и имена переменных; без #ИМЯ — ключ = весь файл без пробелов)
+// Проверка: curl -fsS http://127.0.0.1:8792/healthz   (?ref=<16 hex> — known: прокси знает ключ)
 
+import { createHash } from 'node:crypto';
+import { readFileSync, statSync } from 'node:fs';
 import http from 'node:http';
+import { homedir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 
 const PORT = Number(process.env.GLM_PROXY_PORT || 8792)  // 16.12: 8790 — UI консилиума (infra/ai-council config.toml gateway.port);
 const HOST = '127.0.0.1';
 const UPSTREAM = process.env.GLM_PROXY_UPSTREAM || 'https://api.z.ai/api/anthropic';
 const MAX_BODY = 64 * 1024 * 1024; // 1M-контекст может дать большое тело
+const REF_RE = /^Bearer sk-ant-api-glm-([0-9a-f]{16})$/;
+
+/** Заменитель ключа: первые 16 hex sha256. Не обратим; в логах и у Anthropic (count_tokens) — только он. */
+export function keyRef(key) {
+  return createHash('sha256').update(key, 'utf8').digest('hex').slice(0, 16);
+}
+
+/** "a.env#ZAI_API_KEY|GLM_API_KEY,b.key" → [{path, names}] (~ раскрывается). */
+export function parseSources(spec) {
+  return String(spec || '').split(',').map((x) => x.trim()).filter(Boolean).map((item) => {
+    const [path, names = ''] = item.split('#');
+    return { path: path.replace(/^~(?=\/|$)/, homedir()), names: names.split('|').filter(Boolean) };
+  });
+}
+
+/** Ключи из одного файла: dotenv (`export X="v"`, кавычки, комментарии) по именам или весь файл. */
+export function keysFromText(text, names) {
+  if (!names.length) {
+    const k = text.replace(/\s+/g, '');
+    return k ? [k] : [];
+  }
+  const out = [];
+  for (const line of text.split(/\r?\n/)) {
+    const m = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/);
+    if (!m || !names.includes(m[1])) continue;
+    const v = m[2].replace(/^(['"])(.*)\1$/, '$2');
+    if (v) out.push(v);
+  }
+  return out;
+}
+
+/** Карта заменитель → ключ; файлы перечитываются, только если сменился mtime. Ошибка файла — без его ключей. */
+export function keyStore(spec = process.env.GLM_PROXY_KEY_SOURCES) {
+  const sources = parseSources(spec);
+  let stamp = '';
+  let map = new Map();
+  return {
+    lookup(ref) {
+      const now = sources.map((s) => { try { return `${s.path}:${statSync(s.path).mtimeMs}`; } catch { return `${s.path}:-`; } }).join(';');
+      if (now !== stamp) {
+        const next = new Map();
+        for (const s of sources) {
+          let text = '';
+          try { text = readFileSync(s.path, 'utf8'); } catch { continue; }
+          for (const k of keysFromText(text, s.names)) next.set(keyRef(k), k);
+        }
+        map = next;
+        stamp = now;
+      }
+      return map.get(ref);
+    },
+    get size() { this.lookup(''); return map.size; },
+  };
+}
 
 /** Рекурсивно заменяет блоки {type:"tool_reference"} на {type:"text"} с именем инструмента.
  * Возвращает {count} — сколько блоков заменено. Тело мутирует на месте. */
@@ -58,14 +121,28 @@ function log(line) {
   process.stdout.write(`${new Date().toISOString()} ${line}\n`);
 }
 
-export function startServer({ port = PORT, upstream = UPSTREAM } = {}) {
+export function startServer({ port = PORT, upstream = UPSTREAM, keys = keyStore() } = {}) {
   const server = http.createServer(async (req, res) => {
     try {
       const url = req.url || '/';
-      if (url === '/healthz') {
+      if (url === '/healthz' || url.startsWith('/healthz?')) {
+        const ref = new URL(url, 'http://x').searchParams.get('ref');
         res.writeHead(200, { 'content-type': 'application/json' });
-        res.end(JSON.stringify({ ok: true, upstream }));
+        res.end(JSON.stringify({ ok: true, upstream, keySwap: true, keyRefs: keys.size,
+          ...(ref ? { known: /^[0-9a-f]{16}$/.test(ref) && Boolean(keys.lookup(ref)) } : {}) }));
         return;
+      }
+      const ref = String(req.headers.authorization || '').match(REF_RE);
+      if (ref) {
+        const key = keys.lookup(ref[1]);
+        if (!key) {  // заменитель без ключа в Z.AI не уходит: там он бесполезен, а здесь виден сбой
+          log(`${req.method} ${url} -> 401 unknown key ref ${ref[1]}`);
+          res.writeHead(401, { 'content-type': 'application/json' });
+          res.end(JSON.stringify({ type: 'error', error: { type: 'authentication_error',
+            message: `glm-proxy: key ref ${ref[1]} not found in GLM_PROXY_KEY_SOURCES` } }));
+          return;
+        }
+        req.headers.authorization = `Bearer ${key}`;
       }
       let body = null;
       let rewritten = 0;

@@ -14,6 +14,10 @@
 > `install` (сервис загрузится заново). Пока сервис загружен, `ai-pipeline:start|stop|restart|headroom-apply`
 > отказываются (Docker занял бы тот же порт); таблица «Контейнер» ниже описывает путь через Docker — для тестов.
 > Архив `savings_events.jsonl` (`headroom_archive_events`) запускает `ai-pipeline:status` — раз в 30 дней нужен.
+>
+> **С 2026-12-16 через `:8787` идёт и GLM Code** (вариант А владельца): заменитель ключа и заголовки `x-headroom-*`,
+> тело без изменений (passthrough) уходит в glm-proxy `:8792` (`infra/glm-proxy/README.md`). Панель квоты z.ai и
+> окружение слоя — расширение `../zai_window/` (README там же); `install` добавляет его окружение, если оно стоит.
 
 ## Что это
 

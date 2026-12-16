@@ -134,6 +134,8 @@ class InstallTest(Base):
         self.assertEqual(self.acts("bootstrap"), [D.LABEL_KEEPER, D.LABEL_UP])
         keeper = plistlib.loads(D.plist(D.LABEL_KEEPER).read_bytes())
         self.assertEqual((keeper["StartInterval"], keeper["ProgramArguments"][-2:]), (600, ["up", "4"]))
+        for name in ("glm-tmux", "glm-proxy.mjs", "glm-route.py"):  # копии слоя: живой контур без checkout'а
+            self.assertEqual(os.stat(self.home / ".local/bin" / name).st_mode & 0o777, 0o755, name)
 
     def test_install_removes_only_own_legacy_glm_shortcuts(self):
         desk = self.home / "Desktop"
@@ -150,6 +152,7 @@ class InstallTest(Base):
         self.assertFalse((self.home / "Desktop" / D.DESKTOP_ON).exists())
         self.assertFalse(D.plist(D.LABEL_UP).exists())
         self.assertFalse(D.plist(D.LABEL_KEEPER).exists())
+        self.assertFalse((self.home / ".local/bin/glm-route.py").exists())
 
     def test_dev_home_only_in_tests(self):
         with mock.patch.dict(os.environ, {"TAIBE_DEV_TEST": ""}):

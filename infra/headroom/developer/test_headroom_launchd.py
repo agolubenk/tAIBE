@@ -86,6 +86,24 @@ class CanonTest(Base):
         self.assertEqual((d["StandardOutPath"], d["StandardErrorPath"]), ("/dev/null", "/dev/null"))
         self.assertEqual(set(d["EnvironmentVariables"]) - set(MANIFEST["base_env"]), {"PATH", "HOME", "LANG"})
 
+    def test_layer_env_only_with_extension(self):
+        """16.12, вариант А: окружение zai_window — только когда расширение стоит в окружении uv."""
+        env = plistlib.loads(H.plist_bytes())["EnvironmentVariables"]
+        self.assertNotIn("HEADROOM_PROXY_EXTENSIONS", env)
+        site = self.home / ".local/share/uv/tools/headroom-ai/lib/python3.13/site-packages"
+        (site / "headroom_zai_window-0.1.0.dist-info").mkdir(parents=True)
+        with mock.patch.object(H, "main_checkout", lambda: Path("/repo")):
+            env = plistlib.loads(H.plist_bytes())["EnvironmentVariables"]
+        self.assertEqual(env["HEADROOM_PROXY_EXTENSIONS"], "zai_window")
+        self.assertEqual(env["HEADROOM_ALLOWED_BASE_URLS"], "http://127.0.0.1:8792")
+        self.assertEqual(env["HEADROOM_ZAI_QUOTA_SCRIPT"], "/repo/.claude/scripts/glm_quota.py")
+
+    def test_main_checkout_from_worktree(self):
+        """Из worktree — основной checkout: worktree убирается после мёржа, путь к скрипту остался бы висеть."""
+        root = H.main_checkout()
+        self.assertTrue((root / ".git").is_dir(), root)  # у worktree .git — файл, у основного checkout — каталог
+        self.assertTrue((root / "infra").is_dir())
+
     def test_manifest_is_checked(self):
         """Манифест не защищён хуком: адрес, флаги и переменные — по спискам (launchd запускает это при входе)."""
         bad = [

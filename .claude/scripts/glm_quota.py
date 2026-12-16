@@ -2,9 +2,11 @@
 """Credits of the owner's GLM Coding Plan (owner 08.12): quota, gate before a job, cost ledger.
 
 Commands:
-  quota [--log LABEL [--size N]]
+  quota [--json] [--log LABEL [--size N]]
                                5-hour and weekly credits, reset times (MSK), peak flag. --log also writes the
                                snapshot (and the job size, e.g. diff chars) to ~/.local/state/taibe/glm/quota.jsonl.
+                               --json: one JSON line {level, h5, week, peak, at} — the z.ai panel of the headroom
+                               dashboard reads it (infra/headroom/zai_window); quota unknown — {"error": …}, exit 1.
   can [--kind pr] [--need N | --size CHARS] [--peak-ok]
                                exit 0 if the plan has the credits for one job, 3 if not (the reason and the reset time
                                go to stderr). Need: N; with --size: credits per 1000 chars learned from the ledger
@@ -326,6 +328,9 @@ def main(argv: list) -> int:
     key = read_key()
     q = _quota_or_none(key)
     if cmd == "quota":
+        if "--json" in args:
+            print(json.dumps({**q, "peak": peak(now), "at": now.timestamp()} if q else {"error": "quota unknown"}))
+            return 0 if q else 1
         if q is None:
             return 1
         if opt("--log"):
