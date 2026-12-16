@@ -177,7 +177,7 @@ export function loadConfig({ envFile = join(PKG_DIR, '.env'), env = process.env 
     maxOutputTokens: int(e.GW_MAX_OUTPUT_TOKENS, 32_768),
     // Локальные роли ассистента Continue — напрямую в Ollama, мимо шлюза: автокомплит FIM и эмбеддинги.
     continueAutocomplete: e.GW_CONTINUE_AUTOCOMPLETE ?? 'tiel-coder-fim:latest',
-    continueEmbed: e.GW_CONTINUE_EMBED ?? 'nomic-embed-text:latest',
+    continueEmbed: e.GW_CONTINUE_EMBED ?? 'qwen3-embedding:0.6b',  // 16.12: nomic удалена, эмбеддинги — модель Mac
     strategy: e.GW_STRATEGY === 'priority' ? 'priority' : 'roundrobin',
     autoFreeCount: int(e.GW_AUTO_FREE_COUNT, 8),
     localMaxWaitMs: int(e.GW_LOCAL_MAX_WAIT_MS, 180_000),

@@ -11,16 +11,11 @@ LOCK_WAIT="${OLLAMA_WARMUP_LOCK_WAIT:-300}"
 LOCK_BUSY=75
 
 models=(
-  "glm4:latest"
-  "qwen2.5:7b"
-  "nomic-embed-text:latest"
-  "hr-helper-agent:latest"
-  "hr-helper-vision:latest"
-  "tiel-coder:35b-a3b-iq3s"
+  "qwen3-embedding:0.6b"
 )
-# Ростер 2026-10-28: после d-mac-models = drop-4 (2026-10-23) на Mac остались glm4/qwen2.5/
-# nomic-embed + вернувшийся Tiel-Coder (L-tier). Прежний список с qwen3.6/mistral/qwen3-coder
-# и hr-helper-алиасами удалённых моделей падал на первом же 404.
+# Ростер 2026-12-16: на Mac — только эмбеддинги (qwen3-embedding:0.6b); чат-модели консилиума, ревью и листьев —
+# на сервисе ai.hrhrm-v2.com (решение 02.12, чистка 12.12; nomic-embed-text и Qwen4 удалены 16.12). Прежний список
+# (glm4, qwen2.5, nomic-embed, hr-helper-*, tiel-coder) падал на первом же 404.
 # DeepSeek-R1 выведен из dev-стека 2026-08-13: роль независимого аналитика забрал
 # glm4:latest (другая линейка, вдвое легче), см. .continue/rules/02-context-routing.md.
 
@@ -74,7 +69,7 @@ warm_embed() {
 
 for model in "${models[@]}"; do
   case "$model" in
-    *embed*|nomic-embed-text:latest)
+    *embed*)
       warm_embed "$model"
       ;;
     *)

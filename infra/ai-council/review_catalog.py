@@ -373,24 +373,24 @@ DEFAULT_PROFILES: list[dict] = [
         "description": "Парное ревью на S-моделях: минуты на карточку. Для разбора завала.",
         "method": "PAIR", "participant_mode": "MANUAL",
         "agents": ["code_reviewer", "dod_auditor"], "judge": "judge",
-        "default_model": "qwen2.5:7b", "judge_model": "glm4:latest", "max_agents": 2}},
+        "default_model": "qwen3.5:9b-q4_K_M", "judge_model": "glm4:latest", "max_agents": 2}},
     {"name": "Баг — строгое", "is_default": False, "spec": {
         "description": "Адверсариальное: воспроизведение + QA + code review, оппонент атакует.",
         "method": "ADVERSARIAL", "participant_mode": "HYBRID",
         "agents": ["bug_reproducer", "code_reviewer"], "judge": "judge",
         "adversary": "devils_advocate", "max_agents": 4,
-        "default_model": "qwen2.5:7b", "judge_model": "glm4:latest"}},
+        "default_model": "qwen3.5:9b-q4_K_M", "judge_model": "glm4:latest"}},
     {"name": "Автоподбор по задаче", "is_default": False, "spec": {
         "description": "Состав подбирается по сигналам карточки; причины видны в прогоне.",
         "method": "ADVERSARIAL", "participant_mode": "AUTO", "auto_strategy": "rules",
         "agents": [], "judge": "judge", "adversary": "devils_advocate", "max_agents": 4,
-        "default_model": "qwen2.5:7b", "judge_model": "glm4:latest"}},
+        "default_model": "qwen3.5:9b-q4_K_M", "judge_model": "glm4:latest"}},
     {"name": "Security + архитектура (блокирующее)", "is_default": False, "spec": {
         "description": "Вето security-ревьюера; для auth/PII/миграций/интеграций.",
         "method": "BLOCKING", "participant_mode": "MANUAL",
         "agents": ["security_reviewer", "architecture_reviewer", "code_reviewer"],
         "judge": "judge", "max_agents": 3,
-        "default_model": "glm4:latest", "judge_model": "qwen2.5:7b"}},
+        "default_model": "glm4:latest", "judge_model": "qwen3.5:9b-q4_K_M"}},
     {"name": "Высокий риск — команда с перепиской", "is_default": False, "spec": {
         "description": "Профильные специалисты по сигналам карточки + вопросы друг другу → "
                        "оппонент → когнитивный аудит выводов → встречная проверка → судья.",
@@ -428,7 +428,7 @@ KNOWN_STATUSES = {
 }
 
 DEFAULT_SETTINGS = {
-    "default_model": "qwen2.5:7b",     # если ни агент, ни профиль модель не задали
+    "default_model": "qwen3.5:9b-q4_K_M",  # если ни агент, ни профиль модель не задали
     "judge_model": "glm4:latest",
     "max_num_ctx": 32768,              # потолок «до максимума модели»: 24 GB, L-модель + KV-кэш
     "max_wall_seconds": 2400,          # бюджет одного прогона ревью
