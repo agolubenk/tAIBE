@@ -142,7 +142,7 @@
 #   # не работают, остальной конфиг работает.
 #   - name: Nomic Embed Text — Codebase
 #     provider: ollama
-#     model: nomic-embed-text:latest
+#     model: qwen3-embedding:0.6b
 #     roles:
 #       - embed
 #     embedOptions:

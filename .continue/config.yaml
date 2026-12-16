@@ -168,9 +168,9 @@ models:
   # ── Локальное, не облачное: см. шапку ──────────────────────────────────────
   # Эти две роли облаку не отдаются никогда. Если Ollama не поднята — блоки просто
   # не работают, остальной конфиг работает.
-  - name: Nomic Embed Text — Codebase
+  - name: Qwen3 Embedding 0.6B — Codebase
     provider: ollama
-    model: nomic-embed-text:latest
+    model: qwen3-embedding:0.6b
     roles:
       - embed
     embedOptions:
