@@ -34,6 +34,14 @@ class LmStudioClientTest(unittest.TestCase):
         self.assertEqual((res.ok, res.text), (True, '{"verdict": "accept"}'))
         self.assertEqual((self.calls[0]["model"], self.calls[0]["ttl"]), (lm.MODEL, lm.TTL))  # модель выгрузится сама
 
+    def test_loaded_model_skips_the_memory_gate(self):
+        ans = {"choices": [{"message": {"content": '{"verdict": "accept"}'}}]}
+        client = self.client(ans, avail=30.0)
+        self.assertTrue(client.chat("s", "p", "", []).ok)
+        client._snapshot = {"avail_gb": 5.0}  # 17 ГБ уже заняла сама модель
+        self.assertTrue(client.chat("s", "p", "", []).ok)
+        self.assertEqual(len(self.calls), 2)
+
     def test_failures(self):
         self.assertIn("LM Studio", self.client(exc=urllib.error.URLError("refused")).chat("s", "p", "", []).error)
         self.assertIn("без choices", self.client({"error": "no model"}).chat("s", "p", "", []).error)
