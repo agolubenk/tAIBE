@@ -110,9 +110,8 @@ def write_private(target: Path, text: str) -> None:
 def route(key: str, base=os.environ) -> dict:
     """Route of the session: glm_route.py (16.12: headroom :8787 -> glm-proxy -> Z.AI, else glm-proxy, else direct)."""
     r = glm_route.route(key, base)
-    if r["route"] == "direct":
-        print(f"glm-helper: glm-proxy {glm_route.PROXY_URL} is down — going to Z.AI directly; "
-              "400 [1210] errors are possible (SE-233; start: GLM Code ВКЛ.command).", file=sys.stderr)
+    if r["route"] != "headroom" and r["why"]:  # мимо общего headroom — с причиной, не молча (ревью 16.12)
+        print(f"glm-helper: API через {r['base']} — {r['why']}", file=sys.stderr)
     return r
 
 

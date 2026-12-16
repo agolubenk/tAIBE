@@ -14,12 +14,18 @@
 // (sha256 ключа; префикс sk-ant-api headroom не опрашивает), прокси меняет его на ключ из файлов
 // GLM_PROXY_KEY_SOURCES. Неизвестный заменитель — 401 здесь, в Z.AI не уходит. Настоящий ключ
 // (прямой путь сюда, без headroom) проходит как есть.
+// Заменитель работает только на POST /v1/messages и /v1/messages/count_tokens; запрос с абсолютным
+// URI (`GET http://host/…`) — 400: прокси ходит только в свой upstream (ревью 16.12, линза безопасности:
+// иначе заменитель + абсолютный URI отдавали ключ любому хосту).
 //
 // Запуск: node infra/glm-proxy/server.mjs
-//   env: GLM_PROXY_PORT=8792, GLM_PROXY_UPSTREAM, GLM_PROXY_KEY_SOURCES="файл[#ИМЯ[|ИМЯ]],…"
-//   (dotenv-файл и имена переменных; без #ИМЯ — ключ = весь файл без пробелов)
+//   env: GLM_PROXY_PORT=8792, GLM_PROXY_UPSTREAM, GLM_PROXY_KEY_SOURCES="источник,…" (по умолчанию —
+//   DEFAULT_SOURCES: цепочка ключей ~/.local/bin/glm-code и Keychain). Источник: `файл#ИМЯ|ИМЯ` (dotenv по
+//   именам), `файл` (весь файл без пробелов), `keychain:ИМЯ` (Keychain, service hr-helper-mcp —
+//   infra/scripts/dev-ai/mcp-secret.sh).
 // Проверка: curl -fsS http://127.0.0.1:8792/healthz   (?ref=<16 hex> — known: прокси знает ключ)
 
+import { execFile, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, statSync } from 'node:fs';
 import http from 'node:http';
@@ -31,15 +37,28 @@ const HOST = '127.0.0.1';
 const UPSTREAM = process.env.GLM_PROXY_UPSTREAM || 'https://api.z.ai/api/anthropic';
 const MAX_BODY = 64 * 1024 * 1024; // 1M-контекст может дать большое тело
 const REF_RE = /^Bearer sk-ant-api-glm-([0-9a-f]{16})$/;
+const SWAP_PATH_RE = /^\/v1\/messages(\/count_tokens)?(\?|$)/;  // только API модели: не /v1/models, не /../
+const KEYCHAIN_SERVICE = 'hr-helper-mcp';
+const KEYCHAIN_RETRY_MS = 60_000;
+// Те же источники, что цепочка ключей ~/.local/bin/glm-code (+ Keychain glm_quota.py): без env прокси знает их сам.
+export const DEFAULT_SOURCES = [
+  '~/.glm-code/secrets.env#ANTHROPIC_AUTH_TOKEN|ZAI_API_KEY|GLM_API_KEY',
+  '~/Desktop/Development/HR_Helper-v2/.continue/.env#ZAI_API_KEY',
+  '~/.continue/.env#ZAI_API_KEY',
+  'keychain:ZAI_CODING_API_KEY',
+  'keychain:ZAI_API_KEY',
+  '~/Desktop/Development/HR_Helper-v2/.claude/rag/.glm-key',
+].join(',');
 
 /** Заменитель ключа: первые 16 hex sha256. Не обратим; в логах и у Anthropic (count_tokens) — только он. */
 export function keyRef(key) {
   return createHash('sha256').update(key, 'utf8').digest('hex').slice(0, 16);
 }
 
-/** "a.env#ZAI_API_KEY|GLM_API_KEY,b.key" → [{path, names}] (~ раскрывается). */
+/** "a.env#ZAI_API_KEY|GLM_API_KEY,b.key,keychain:X" → [{path, names} | {keychain}] (~ раскрывается). */
 export function parseSources(spec) {
   return String(spec || '').split(',').map((x) => x.trim()).filter(Boolean).map((item) => {
+    if (item.startsWith('keychain:')) return { keychain: item.slice('keychain:'.length) };
     const [path, names = ''] = item.split('#');
     return { path: path.replace(/^~(?=\/|$)/, homedir()), names: names.split('|').filter(Boolean) };
   });
@@ -61,27 +80,56 @@ export function keysFromText(text, names) {
   return out;
 }
 
-/** Карта заменитель → ключ; файлы перечитываются, только если сменился mtime. Ошибка файла — без его ключей. */
-export function keyStore(spec = process.env.GLM_PROXY_KEY_SOURCES) {
+/** Ключ из Keychain (`security`, service hr-helper-mcp) или '' — нет записи, нет `security`, таймаут. */
+function keychainSync(name) {
+  try {
+    return execFileSync('security', ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', name, '-w'],
+      { timeout: 5000, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+  } catch { return ''; }
+}
+
+function keychainAsync(name) {
+  return new Promise((resolve) => {
+    execFile('security', ['find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', name, '-w'],
+      { timeout: 5000 }, (err, out) => resolve(err ? '' : String(out).trim()));
+  });
+}
+
+/** Карта заменитель → ключ. Файлы перечитываются при смене mtime; Keychain — на старте и после промаха (не чаще
+ * раза в минуту, в фоне: цикл событий не ждёт `security`). Ключ, однажды найденный, остаётся до конца процесса:
+ * убрали его из файла — живые сессии с его заменителем не падают в 401 (ревью 16.12, линза отказов). */
+export function keyStore(spec = process.env.GLM_PROXY_KEY_SOURCES || DEFAULT_SOURCES,
+  { keychain = keychainSync, keychainLater = keychainAsync, now = Date.now } = {}) {
   const sources = parseSources(spec);
-  let stamp = '';
-  let map = new Map();
+  const files = sources.filter((s) => s.path);
+  const chains = sources.filter((s) => s.keychain);
+  const map = new Map();
+  let stamp = null;
+  let chainTried = 0;
+  const add = (k) => { if (k) map.set(keyRef(k), k); };
+  for (const s of chains) add(keychain(s.keychain));
+  chainTried = chains.length ? now() : 0;
+  const refreshFiles = () => {
+    const cur = files.map((s) => { try { return `${s.path}:${statSync(s.path).mtimeMs}`; } catch { return `${s.path}:-`; } }).join(';');
+    if (cur === stamp) return;
+    stamp = cur;
+    for (const s of files) {
+      let text = '';
+      try { text = readFileSync(s.path, 'utf8'); } catch { continue; }
+      keysFromText(text, s.names).forEach(add);
+    }
+  };
   return {
     lookup(ref) {
-      const now = sources.map((s) => { try { return `${s.path}:${statSync(s.path).mtimeMs}`; } catch { return `${s.path}:-`; } }).join(';');
-      if (now !== stamp) {
-        const next = new Map();
-        for (const s of sources) {
-          let text = '';
-          try { text = readFileSync(s.path, 'utf8'); } catch { continue; }
-          for (const k of keysFromText(text, s.names)) next.set(keyRef(k), k);
-        }
-        map = next;
-        stamp = now;
+      refreshFiles();
+      const hit = map.get(ref);
+      if (!hit && ref && chains.length && now() - chainTried >= KEYCHAIN_RETRY_MS) {
+        chainTried = now();
+        Promise.all(chains.map((s) => keychainLater(s.keychain))).then((ks) => ks.forEach(add));
       }
-      return map.get(ref);
+      return hit;
     },
-    get size() { this.lookup(''); return map.size; },
+    get size() { refreshFiles(); return map.size; },
   };
 }
 
@@ -132,14 +180,22 @@ export function startServer({ port = PORT, upstream = UPSTREAM, keys = keyStore(
           ...(ref ? { known: /^[0-9a-f]{16}$/.test(ref) && Boolean(keys.lookup(ref)) } : {}) }));
         return;
       }
+      if (!url.startsWith('/')) {  // абсолютный URI (`GET http://host/…`): прокси ходит только в свой upstream
+        log(`${req.method} -> 400 absolute-form request refused`);
+        res.writeHead(400, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error',
+          message: 'glm-proxy: only origin-form paths (/v1/...) are accepted' } }));
+        return;
+      }
       const ref = String(req.headers.authorization || '').match(REF_RE);
       if (ref) {
-        const key = keys.lookup(ref[1]);
-        if (!key) {  // заменитель без ключа в Z.AI не уходит: там он бесполезен, а здесь виден сбой
-          log(`${req.method} ${url} -> 401 unknown key ref ${ref[1]}`);
+        const key = SWAP_PATH_RE.test(url) ? keys.lookup(ref[1]) : undefined;
+        if (!key) {  // заменитель без ключа (или не на API модели) в Z.AI не уходит: здесь виден сбой
+          log(`${req.method} ${url.split('?')[0]} -> 401 key ref ${ref[1]} ${SWAP_PATH_RE.test(url) ? 'unknown' : 'not allowed on this path'}`);
           res.writeHead(401, { 'content-type': 'application/json' });
           res.end(JSON.stringify({ type: 'error', error: { type: 'authentication_error',
-            message: `glm-proxy: key ref ${ref[1]} not found in GLM_PROXY_KEY_SOURCES` } }));
+            message: SWAP_PATH_RE.test(url) ? `glm-proxy: key ref ${ref[1]} not found in GLM_PROXY_KEY_SOURCES`
+              : `glm-proxy: the key placeholder works only on /v1/messages` } }));
           return;
         }
         req.headers.authorization = `Bearer ${key}`;
@@ -183,8 +239,10 @@ async function forwardTo(upstreamBase, req, res, url, body, rewritten) {
   const started = Date.now();
   let upstream;
   try {
-    // строкой, не new URL(): абсолютный путь '/…' в URL-резолве затирает pathname базы
-    const target = url.startsWith('/') ? `${upstreamBase.replace(/\/+$/, '')}${url}` : new URL(url, upstreamBase).href;
+    // строкой, не new URL(): абсолютный путь '/…' в URL-резолве затирает pathname базы; абсолютный URI отбит выше,
+    // а origin цели сверяется с upstream: `//host`, `/@host` и подобное не уводят ключ на чужой хост
+    const target = `${upstreamBase.replace(/\/+$/, '')}${url}`;
+    if (new URL(target).origin !== new URL(upstreamBase).origin) throw new Error('target origin differs from upstream');
     upstream = await fetch(target, {
       method: req.method,
       headers,

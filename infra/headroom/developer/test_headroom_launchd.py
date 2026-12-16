@@ -84,19 +84,54 @@ class CanonTest(Base):
         self.assertEqual(d["ProgramArguments"][1:3], ["proxy", "--host"])
         self.assertIn("--no-cache", d["ProgramArguments"])
         self.assertEqual((d["StandardOutPath"], d["StandardErrorPath"]), ("/dev/null", "/dev/null"))
-        self.assertEqual(set(d["EnvironmentVariables"]) - set(MANIFEST["base_env"]), {"PATH", "HOME", "LANG"})
+        self.assertEqual(set(d["EnvironmentVariables"]) - set(MANIFEST["base_env"]),
+                         {"PATH", "HOME", "LANG", "HEADROOM_ALLOWED_BASE_URLS"})
 
     def test_layer_env_only_with_extension(self):
         """16.12, вариант А: окружение zai_window — только когда расширение стоит в окружении uv."""
         env = plistlib.loads(H.plist_bytes())["EnvironmentVariables"]
         self.assertNotIn("HEADROOM_PROXY_EXTENSIONS", env)
+        self.assertEqual(env["HEADROOM_ALLOWED_BASE_URLS"], H.ALLOWED_BASE_URLS)  # список — и без расширения
         site = self.home / ".local/share/uv/tools/headroom-ai/lib/python3.13/site-packages"
         (site / "headroom_zai_window-0.1.0.dist-info").mkdir(parents=True)
         with mock.patch.object(H, "main_checkout", lambda: Path("/repo")):
             env = plistlib.loads(H.plist_bytes())["EnvironmentVariables"]
         self.assertEqual(env["HEADROOM_PROXY_EXTENSIONS"], "zai_window")
-        self.assertEqual(env["HEADROOM_ALLOWED_BASE_URLS"], "http://127.0.0.1:8792")
+        self.assertEqual(env["HEADROOM_ALLOWED_BASE_URLS"], "http://127.0.0.1:8792,api.z.ai")
         self.assertEqual(env["HEADROOM_ZAI_QUOTA_SCRIPT"], "/repo/.claude/scripts/glm_quota.py")
+
+    def test_fallback_env_equals_plist_env(self):
+        """Ревью 16.12: запасной процесс терял список адресов — сессии GLM через :8787 получали 400."""
+        captured = {}
+
+        class P:
+            pid = 77
+
+        def popen(cmd, env=None, **kw):
+            captured["env"] = env
+            return P()
+        with mock.patch.object(H.subprocess, "Popen", popen), mock.patch.object(H, "bootout", lambda log: True), \
+                mock.patch.object(H, "wait", lambda *a: True), mock.patch.object(H, "listener", lambda: (77, "")):
+            self.assertTrue(H.fallback(lambda m: None))
+        self.assertEqual(captured["env"], plistlib.loads(H.plist_bytes())["EnvironmentVariables"])
+
+    def test_allowed_covers_layer_clients(self):
+        """Со списком headroom пускает только его адреса: каждый клиент слоя с x-headroom-base-url — в списке."""
+        import re
+        from urllib.parse import urlsplit
+        root = Path(__file__).resolve().parents[3]
+        allowed = H.ALLOWED_BASE_URLS.split(",")
+        dams = re.search(r'DEFAULT_ENDPOINT = "([^"]+)"', (root / ".claude/scripts/glm_client.py").read_text()).group(1)
+        toml = (root / "infra/ai-council/config.toml").read_text()
+        via = re.search(r"\[models\.cloud\.headroom\][^\[]*?providers = \[([^\]]*)\]", toml).group(1)
+        urls = [dams]
+        for name in re.findall(r'"([^"]+)"', via):
+            sect = toml.split(f"[models.cloud.providers.{name}]", 1)[1]
+            urls.append(re.search(r'base_url = "([^"]+)"', sect).group(1))
+        for url in urls:
+            u = urlsplit(url)
+            self.assertTrue(u.hostname in allowed or f"{u.scheme}://{u.netloc}" in allowed, url)
+        self.assertIn("http://127.0.0.1:8792", allowed)
 
     def test_main_checkout_from_worktree(self):
         """Из worktree — основной checkout: worktree убирается после мёржа, путь к скрипту остался бы висеть."""

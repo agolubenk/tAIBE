@@ -58,6 +58,22 @@ class RouteTest(unittest.TestCase):
         out = r.route(KEY, {"GLM_CODE_BASE_URL": "http://127.0.0.1:9"}, probes())
         self.assertEqual((out["route"], out["base"], out["token"]), ("override", "http://127.0.0.1:9", KEY))
 
+    def test_override_to_headroom_never_carries_the_key(self):
+        """Review 16.12, security: GLM_CODE_BASE_URL=:8787 with the real key = OPS-126 again. It is ignored."""
+        for url in ("http://127.0.0.1:8787", "http://localhost:8787/", "http://127.0.0.1:8787/p/glm"):
+            out = r.route(KEY, {"GLM_CODE_BASE_URL": url}, probes(PROXY_KNOWS, HR_OK))
+            self.assertEqual((out["route"], out["token"]), ("headroom", r.placeholder(KEY)), url)
+            out = r.route(KEY, {"GLM_CODE_BASE_URL": url}, probes(PROXY_KNOWS, None))
+            self.assertEqual((out["route"], out["base"]), ("proxy", r.PROXY_URL), url)
+            self.assertIn("ignored", out["why"])
+
+    def test_why_names_the_missing_part(self):
+        cases = [((PROXY_KNOWS, None), "no zai_window"), ((PROXY_KNOWS, {"allowed_base_urls": ""}), "does not allow"),
+                 (({"ok": True, "keySwap": True, "known": False}, HR_OK), "does not know"),
+                 (({"ok": True}, HR_OK), "old build"), ((None, None), "is down")]
+        for (proxy, hr), text in cases:
+            self.assertIn(text, r.route(KEY, {}, probes(proxy, hr))["why"])
+
     def test_cli_prints_no_key(self):
         for proxy, hr in ((PROXY_KNOWS, HR_OK), (None, None)):
             out = io.StringIO()
@@ -66,8 +82,11 @@ class RouteTest(unittest.TestCase):
                 self.assertEqual(r.main(), 0)
             self.assertNotIn(KEY, out.getvalue())
             want = "headroom" if proxy else "direct"
-            self.assertIn(f"GLM_ROUTE={want}\n", out.getvalue())
-            self.assertEqual("GLM_TOKEN=''" in out.getvalue(), want != "headroom")  # off headroom: launcher keeps key
+            lines = dict(line.split("=", 1) for line in out.getvalue().splitlines())
+            self.assertEqual(lines["GLM_ROUTE"], want)
+            self.assertEqual(lines["GLM_TOKEN"] == "", want != "headroom")  # off headroom: the launcher keeps the key
+            if want == "headroom":
+                self.assertEqual(lines["GLM_HEADERS"].replace("\\n", "\n"), r.HEADERS)
 
 
 if __name__ == "__main__":

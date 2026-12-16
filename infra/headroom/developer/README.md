@@ -16,8 +16,10 @@
 > Архив `savings_events.jsonl` (`headroom_archive_events`) запускает `ai-pipeline:status` — раз в 30 дней нужен.
 >
 > **С 2026-12-16 через `:8787` идёт и GLM Code** (вариант А владельца): заменитель ключа и заголовки `x-headroom-*`,
-> тело без изменений (passthrough) уходит в glm-proxy `:8792` (`infra/glm-proxy/README.md`). Панель квоты z.ai и
-> окружение слоя — расширение `../zai_window/` (README там же); `install` добавляет его окружение, если оно стоит.
+> тело без изменений (passthrough) уходит в glm-proxy `:8792` (`infra/glm-proxy/README.md`). `install` всегда пишет
+> `HEADROOM_ALLOWED_BASE_URLS=http://127.0.0.1:8792,api.z.ai` (со списком headroom пускает в `x-headroom-base-url`
+> только эти адреса — новый клиент с этим заголовком добавляет свой хост в `ALLOWED_BASE_URLS`), окружение
+> расширения `../zai_window/` (панель квоты z.ai) — если колесо стоит. Включение и откат — README расширения.
 
 ## Что это
 
