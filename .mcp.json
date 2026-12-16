@@ -1,10 +1,5 @@
 {
   "mcpServers": {
-    "github": {
-      "type": "http",
-      "url": "https://api.githubcopilot.com/mcp/",
-      "headersHelper": "bash infra/scripts/dev-ai/mcp-auth-headers.sh GITHUB_PAT"
-    },
     "notion": {
       "type": "http",
       "url": "https://mcp.notion.com/mcp"
