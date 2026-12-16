@@ -47,7 +47,7 @@ PROTOCOL = """Цикл согласования. Вы — участник «{me
 {ledger}
 
 Ваш ход:
-1. Проверьте КАЖДУЮ находку журнала как оппонент: сначала ищите, почему она ложна, не по линзе или мелочь. Голос: veto — находка ложная или не по линзе (улика — файл и строка, можно вне диффа, или цитата из диффа); agree — дефект виден в диффе (улика — точная цитата строки диффа, где он виден; без цитаты голос не считается); keep — только для снятой находки, если не согласны со снятием (улика — цитата из диффа). Согласие с ложной находкой — ошибка рецензента.
+1. Проверьте КАЖДУЮ находку журнала как оппонент: сначала ищите, почему она ложна, не по линзе или мелочь. Голос: veto — находка ложная или не по линзе (улика — файл и строка, можно вне диффа, или цитата из диффа); agree — дефект виден в диффе (улика — точная цитата строки из диффа того же файла, где он виден; без цитаты голос не считается); keep — только для снятой находки, если не согласны со снятием (улика — цитата из диффа). Согласие с ложной находкой — ошибка рецензента.
 2. Добавьте не больше {max_new} новых находок, которых нет в журнале и в прежних неудачах. Не повторяйте снятое.
 3. Ответ — строго JSON, без рассуждений вокруг:
 {{"votes":[{{"id":"F1","vote":"agree|veto|keep","reason":"...","evidence":"файл:строка или цитата"}}],"new":[{{"severity":"critical|major|minor","where":"файл:строка","scenario":"...","fix":"..."}}]}}
@@ -63,6 +63,18 @@ def diff_paths(task: str) -> set:
     return paths | {p.rsplit("/", 1)[-1] for p in paths}
 
 
+def section(task: str, where: str) -> str:
+    """Часть диффа файла находки: цитата согласия берётся из неё (линза-девиант 16.12: цитата любой строки диффа
+    доказывает, что строка есть, а не дефект). Файла нет в диффе — вся задача."""
+    path = str(where or "").split(":")[0].strip().strip("`")
+    if not path:
+        return task
+    for m in re.finditer(r'^diff --git "?a/(\S+?)"? .*?(?=^diff --git |\Z)', task, re.M | re.S):
+        if m.group(1) == path or m.group(1).endswith("/" + path):
+            return m.group(0)
+    return task
+
+
 def quoted(text: str, task: str) -> bool:
     """Есть цитата из задачи от 12 символов: в кавычках или поле evidence целиком."""
     text = (text or "").strip()
@@ -70,17 +82,23 @@ def quoted(text: str, task: str) -> bool:
     return any(q.strip() in task for q in quotes)
 
 
-def evidence_ok(text: str, task: str, paths: set, vote: str = "veto") -> bool:
+def evidence_ok(text: str, task: str, paths: set, vote: str = "veto", where: str = "") -> bool:
     """Улика голоса. agree и keep — цитата строки диффа, где дефект виден: находки — только по строкам диффа (SYSTEM),
     а согласие без проверки — шум (живой прогон 16.12 на #641: 7 подтверждённых находок, все — шум, вето 0).
-    veto — ещё и путь из диффа: снять находку можно ссылкой на код вне диффа («функция есть в модуле, стр. 69»).
+    veto — ещё и «файл:строка» из диффа, но не та же строка, что у находки: снять находку можно ссылкой на код вне
+    диффа («функция есть в модуле, стр. 69»), а повтор её же адреса — не улика (линза корректности 16.12).
     Ложную улику перепроверяет следующее звено цепочки."""
     text = (text or "").strip()
     if len(text) < 8:
         return False
-    if vote == "veto" and any(p and p in text for p in paths):
-        return True
-    return quoted(text, task)
+    if vote == "veto":
+        own = where_key(where)
+        for p in paths:
+            for m in re.finditer(re.escape(p) + r":(\d+)", text) if p else ():
+                if where_key(m.group(0)) not in own:
+                    return True
+        return quoted(text, task)
+    return quoted(text, section(task, where))
 
 
 def where_key(where: str) -> str:
@@ -88,14 +106,16 @@ def where_key(where: str) -> str:
 
 
 def state(item: dict) -> str:
-    """Подтверждена — автор и ещё один голос agree/keep с цитатой; голос без цитаты виден в журнале, но не считается."""
+    """Подтверждена — 2 голоса agree/keep с цитатой (автор — с цитатой по определению), вето нет. Вето с уликой снимает
+    находку, если у неё меньше 2 таких сторонников; при 2 и больше — спорная: решает следующее звено цепочки. Голос
+    без улики виден в журнале, но не считается."""
     votes = item["votes"].values()
-    if any(v["vote"] == "veto" and v["evidence"] for v in votes) and not any(
-            v["vote"] == "keep" and v["evidence"] for v in votes):
+    support = sum(v["vote"] in ("agree", "keep") and v["evidence"] for v in votes)
+    if any(v["vote"] == "veto" and v["evidence"] for v in votes) and support < 2:
         return "struck"
     if any(v["vote"] == "veto" for v in votes):
         return "disputed"
-    return "confirmed" if sum(v["vote"] in ("agree", "keep") and v["evidence"] for v in votes) >= 2 else "open"
+    return "confirmed" if support >= 2 else "open"
 
 
 STATE_RU = {"struck": "снята", "disputed": "спорная", "confirmed": "подтверждена", "open": "открыта"}
@@ -130,8 +150,8 @@ class Store:
             pass
 
     def prior(self) -> tuple:
-        mine = [x["what"] for x in self._read(self.path)][-PR_KEEP:]
-        other = [x["what"] for x in self._read(self.glob) if x.get("scope") != self.scope][-GLOBAL_KEEP:]
+        mine = [x["what"] for x in self._read(self.path) if x.get("what")][-PR_KEEP:]
+        other = [x["what"] for x in self._read(self.glob) if x.get("what") and x.get("scope") != self.scope][-GLOBAL_KEEP:]
         return mine, other
 
     def save(self, struck: list, failed: list) -> None:
@@ -167,7 +187,8 @@ def render(items: list, fails: list, prior: tuple, cut: int = 0) -> str:
 def apply(items: list, me: str, parsed: dict, task: str, paths: set, fails: list) -> int:
     """Голоса и новые находки одного хода; возвращает число новых находок."""
     by_id = {it["id"]: it for it in items}
-    for v in parsed.get("votes") or []:
+    votes, new = parsed.get("votes"), parsed.get("new")  # модель может вернуть не список (линза корректности 16.12)
+    for v in votes if isinstance(votes, list) else []:
         if not isinstance(v, dict):
             continue
         it = by_id.get(str(v.get("id", "")).strip().upper())
@@ -175,17 +196,18 @@ def apply(items: list, me: str, parsed: dict, task: str, paths: set, fails: list
         if not it or vote not in ("agree", "veto", "keep"):
             continue
         reason = str(v.get("reason") or "").strip()
-        ev = (me == it["by"] and vote == "veto") or evidence_ok(str(v.get("evidence") or ""), task, paths, vote) \
-            or evidence_ok(reason, task, paths, vote)
+        ev = (me == it["by"] and vote == "veto") or any(
+            evidence_ok(str(t or ""), task, paths, vote, it["where"]) for t in (v.get("evidence"), reason))
         it["votes"][me] = {"vote": vote, "reason": reason[:200], "evidence": bool(ev)}
     added = 0
-    for f in (parsed.get("new") or [])[:MAX_NEW]:
+    for f in (new if isinstance(new, list) else [])[:MAX_NEW]:
         if not isinstance(f, dict) or not str(f.get("where", "")).strip() or not str(f.get("scenario", "")).strip():
             continue
         key = where_key(f["where"])
         dup = next((it for it in items if it["key"] == key), None)
-        if dup:
-            dup["votes"].setdefault(me, {"vote": "agree", "reason": "та же находка", "evidence": True})
+        if dup:  # та же строка — согласие, но засчитывается только с цитатой, как любое agree
+            dup["votes"].setdefault(me, {"vote": "agree", "reason": "та же находка", "evidence": any(
+                quoted(str(f.get(k) or ""), section(task, f["where"])) for k in ("scenario", "quote", "evidence"))})
             continue
         if len(items) >= MAX_ITEMS:
             fails.append(f"журнал полон ({MAX_ITEMS}): находка {me} в {str(f['where'])[:60]} не принята")
@@ -243,8 +265,13 @@ def run(client, scope: str, purpose: str, models: tuple, messages: list, tempera
             res = client.chat(scope, f"{purpose}.цикл", model, msgs, temperature=temperature, max_tokens=TURN_TOKENS)
             took.add(me)
             parsed = _parse(res.text) if res.ok else None
+            added, why = 0, res.error if not res.ok else "ответ не по протоколу (нужен JSON с votes и new)"
+            if parsed is not None:
+                try:
+                    added = apply(items, me, parsed, task, paths, fails)
+                except (TypeError, AttributeError, ValueError) as e:  # ответ не той формы — сорванный ход, не падение
+                    parsed, why = None, f"ответ не той формы ({type(e).__name__})"
             if parsed is None:
-                why = res.error if not res.ok else "ответ не по протоколу (нужен JSON с votes и new)"
                 ok_last[me], misses[me] = False, misses.get(me, 0) + 1
                 fails.append(f"ход {me} сорван: {str(why)[:160]} — отвечайте коротко и строго JSON")
                 if misses[me] >= 2:
@@ -254,7 +281,6 @@ def run(client, scope: str, purpose: str, models: tuple, messages: list, tempera
                 log(f"  цикл «{lens}» круг {cycle}: {me} — сорван ({str(why)[:100]})")
                 continue
             ok_last[me], misses[me] = True, 0
-            added = apply(items, me, parsed, task, paths, fails)
             for it in items:
                 if state(it) == "struck" and it["id"] not in struck_seen:
                     struck_seen.add(it["id"])
@@ -268,10 +294,13 @@ def run(client, scope: str, purpose: str, models: tuple, messages: list, tempera
                 break
         if consensus or stop or len(active) < 2:  # один участник не договаривается
             break
-    if not any(t["ok"] for t in turns):
-        return Result(False, error="цикл: ни один ход не удался — " + "; ".join(fails[-3:])[:300])
+    answered = {t["model"] for t in turns if t["ok"]}
+    if len(answered) < 2:  # одна модель не согласование: часть идёт следующему звену цепочки
+        return Result(False, error=f"цикл: ответили {len(answered)} из {len(names)} моделей — "
+                                   + "; ".join(fails[-3:])[:300])
     live = [it for it in items if state(it) != "struck"]
-    struck = [f for f in fails if " снята " in f]
+    struck = [f for f in fails if " снята " in f and any(  # в память — только снятые к концу
+        it["id"] == f.split(" ", 1)[0] and state(it) == "struck" for it in items)]
     store.save(struck, [f for f in fails if f.startswith("ход ")])
     counts = {s: sum(state(it) == s for it in items) for s in STATE_RU}
     summary = (f"цикл {'+'.join(names)}: кругов {cycles}, ходов {sum(t['ok'] for t in turns)}/{len(turns)}, "
@@ -296,6 +325,7 @@ def _parse(text: str):
             parsed = json.loads(cand, strict=False)
         except ValueError:
             continue
-        if isinstance(parsed, dict) and {"votes", "new"} & set(parsed):
+        if isinstance(parsed, dict) and {"votes", "new"} & set(parsed) and all(
+                isinstance(parsed.get(k, []), list) for k in ("votes", "new")):  # не список — ответ не по протоколу
             return parsed
     return None

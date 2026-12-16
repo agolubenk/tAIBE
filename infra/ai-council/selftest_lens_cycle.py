@@ -67,11 +67,36 @@ class LensCycleTest(unittest.TestCase):
         veto = {"id": "F1", "vote": "veto", "reason": "функция есть в модуле вне диффа",
                 "evidence": "eval/tools/glm_wake.py:69"}
         fake = Fake({"huihui": [turn(new=[F1])], "kimi": [turn([veto])],
-                     "devstral": [turn([{"id": "F1", "vote": "agree", "evidence": QUOTE}])]})
+                     "devstral": [turn([{"id": "F1", "vote": "agree", "reason": "да"}])]})  # без цитаты — не в счёт
         res, out = self.run_cycle(fake)
         self.assertEqual((out["verdict"], out["findings"]), ("accept", []))
         self.assertIn("снята kimi", fake.calls[2][1][2]["content"])  # следующий ход видит снятие и причину
         self.assertTrue(any("снята" in c for c in out["checked"]))
+        # Второй сторонник с цитатой: вето блокирует согласие, но не снимает — спорная, решает следующее звено.
+        fake = Fake({"huihui": [turn(new=[F1])], "kimi": [turn([veto])],
+                     "devstral": [turn([{"id": "F1", "vote": "agree", "evidence": QUOTE}])]})
+        out = self.run_cycle(fake, scope="taibe:pr-9")[1]
+        self.assertEqual((out["verdict"], out["findings"][0]["state"]), ("fail", "спорная"))
+        self.assertFalse(any("снята kimi" in c for c in out["checked"]))  # в память «не повторять» не попала
+
+    def test_veto_that_repeats_the_finding_address_is_not_evidence(self):
+        echo = {"id": "F1", "vote": "veto", "reason": "нет", "evidence": "eval/tools/glm_wake.py:2"}
+        fake = Fake({"huihui": [turn(new=[F1])], "kimi": [turn([echo])], "devstral": [turn([echo])]})
+        self.assertEqual(self.run_cycle(fake)[1]["findings"][0]["state"], "спорная")
+
+    def test_malformed_turn_is_a_missed_turn(self):
+        fake = Fake({"huihui": [turn(new=[F1])], "kimi": [Result(True, text=json.dumps({"votes": 5, "new": {"a": 1}}))] * 3,
+                     "devstral": [turn([{"id": "F1", "vote": "agree", "evidence": QUOTE}])]})
+        out = self.run_cycle(fake)[1]
+        self.assertEqual(out["findings"][0]["state"], "подтверждена")
+        self.assertIn("не по протоколу", fake.calls[2][1][2]["content"])
+
+    def test_one_model_answering_is_not_a_negotiation(self):
+        down = Result(False, error="503")
+        fake = Fake({"huihui": [turn(new=[F1])] * 3, "kimi": [down] * 3, "devstral": [down] * 3})
+        res = self.run_cycle(fake)[0]
+        self.assertFalse(res.ok)
+        self.assertIn("ответили 1 из 3", res.error)
 
     def test_bare_veto_is_disputed_and_keep_contests_a_strike(self):
         bare = {"id": "F1", "vote": "veto", "reason": "не верю"}
@@ -140,13 +165,16 @@ class LensCycleTest(unittest.TestCase):
         self.assertEqual(lc._parse('{"votes": [{"id": "F1", "vote": "agree", "reason": "строка\nдве"}], "new": []} хвост')
                          ["votes"][0]["id"], "F1")
         self.assertIsNone(lc._parse('{"verdict": "accept"}'))
+        self.assertIsNone(lc._parse('{"votes": 5, "new": []}'))
         self.assertIsNone(lc._parse("не JSON"))
 
     def test_evidence_rules(self):
         paths = lc.diff_paths(TASK)
         self.assertTrue(lc.evidence_ok("glm_wake.py:69", TASK, paths))
         self.assertFalse(lc.evidence_ok("glm_wake.py:69", TASK, paths, "agree"))  # согласие — только цитатой
-        self.assertTrue(lc.evidence_ok(QUOTE, TASK, paths, "agree"))
+        self.assertTrue(lc.evidence_ok(QUOTE, TASK, paths, "agree", "eval/tools/glm_wake.py:2"))
+        other = TASK + "diff --git a/x.py b/x.py\n+++ b/x.py\n+print('another file line')\n"
+        self.assertFalse(lc.evidence_ok("print('another file line')", other, paths, "agree", "eval/tools/glm_wake.py:2"))
         self.assertTrue(lc.evidence_ok("цитата «when = reset_at(text)»", TASK, paths))
         self.assertFalse(lc.evidence_ok("я думаю, что это не так", TASK, paths))
 
