@@ -10,6 +10,10 @@ Each decision or proposal (approach, contract, schema, UX, plan, PR) gets an adv
 checks GLM work with a funnel of three rounds. Canon: `.claude/memory/chunks/process/adversarial-review.md`. You are
 the author: you are not a participant and you are not the arbiter.
 
+0. Log each check for one week (owner 16.12). Before round 1, run
+   `id=$(python3 -I .claude/scripts/glm_funnel_log.py start --pr <PR or 0> --card <KEY>)`. After round 3, or if the
+   check stops, run `python3 -I .claude/scripts/glm_funnel_log.py end "$id" --verdict accept|changes|aborted --found <N>
+   --accepted <N> --rejected <N>`.
 1. Round 1 — 3 divergent participants. They do not see each other. Each has a different lens and a different method:
 
    | # | Lens | Method |
@@ -33,9 +37,9 @@ the author: you are not a participant and you are not the arbiter.
    - Our models at ai.hrhrm-v2.com: `python3 infra/ai-council/glm_pr_review.py <PR> <out.json> lensmap --backend owui`.
      If there is no PR yet, add `--diff-file <file> --body-file <file>` (`git diff origin/board-agents...HEAD > <file>`)
      and give `0` as `<PR>`. Do not run `review_chain.sh`: its next steps are opencode and Claude.
-   - From 18.12: Inkling-2-Mini in LM Studio on the Mac. Use the same command with
-     `infra/ai-council/lenses/inkling.json --backend lmstudio`. If the file is missing or it reports «мало памяти»,
-     continue without it.
+   - From 18.12: Inkling-2-Mini on the same service. Run `tag=$(python3 infra/ai-council/owui_client.py find inkling)`.
+     Then run the command above with `"$tag"` in place of `lensmap` and `infra/ai-council/lenses/inkling.json` after
+     it. If the command fails or the file is missing, continue without Inkling.
 6. Cost (assumed: 200–500 credits per haiku subagent, 13.12; the arbiter on the main model costs more): about
    1200–3500 credits per check, 3x in peak hours. Run checks outside peak hours if you can. If the 5-hour window has
    less, take work that needs no check, or wait for the reset. Do not cut the funnel.
