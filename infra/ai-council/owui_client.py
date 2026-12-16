@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "local-leaves"))
 import owui  # noqa: E402
 
 ATTEMPT_TIMEOUT = 600
-THINK_END = "◁/think▷"
+THINK_START, THINK_END = "◁think▷", "◁/think▷"
 TIEL = "hf.co/peculiar-ragdoll/Tiel-Coder-35B-A3B-GGUF:UD-IQ3_S"
 HUIHUI = "hf.co/huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF:UD-IQ3_S"  # qwen35 27B, на сервисе с 12.12
 KIMI = "hf.co/mradermacher/Kimi-VL-A3B-Thinking-2506-GGUF:Q4_K_M"  # deepseek2 16B MoE
@@ -34,7 +34,7 @@ MODELS = {
     "glm4:latest": (None, {}),
     TIEL: (False, {}),
     HUIHUI: (False, {}),
-    KIMI: (None, {}),
+    KIMI: (None, {"num_predict": 12000}),  # 16.12: при 6000 рассуждение не дошло до ответа
 }
 # default lenses of glm_pr_review.DEFAULT_LENSES -> a different model each; other lenses go round-robin
 # Решение владельца 16.12 (docs/ai/LOCAL_OLLAMA_MODELS.md): четыре семейства — gpt-oss, qwen35, mistral, deepseek2.
@@ -83,6 +83,8 @@ class OwuiClient:
             why = res["stats"].get("done_reason") or "empty"
             return Result(False, error=f"{name}: пустой ответ ({why}, рассуждение {len(res['thinking'])} симв.)")
         text = res["content"]
+        if text.lstrip().startswith(THINK_START) and THINK_END not in text:
+            return Result(False, error=f"{name}: рассуждение не закончено (num_predict {options['num_predict']})")
         if THINK_END in text:  # Kimi-VL-Thinking пишет рассуждение в ответ: ◁think▷ … ◁/think▷ JSON (замер 16.12)
             text = text.rsplit(THINK_END, 1)[1].strip()
         return Result(True, text=text, data=None)
