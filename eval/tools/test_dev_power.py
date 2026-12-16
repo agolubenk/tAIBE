@@ -178,12 +178,14 @@ class DownTest(Base):
             out = {"lsof": "501\n", "ps": "node /x/infra/glm-proxy/server.mjs"}.get(cmd[0], "")
             if cmd[0] == "lsof" and "-iTCP:8788" in cmd:
                 out = "502\n"
+            if cmd[0] == "lsof" and "-iTCP:8790" in cmd:  # прежний порт рерайта
+                out = "503\n"
             if cmd[0] == "ps" and cmd[-1] == "502":
                 out = "python3 some-other-server --port 8788"
             return subprocess.CompletedProcess(cmd, 0, out, "")
         with mock.patch.object(D, "run", run):
             A.glm_off(lambda m: None)
-        self.assertEqual([c for c in self.calls if c[0] == "kill"], [("kill", "501")])
+        self.assertEqual([c for c in self.calls if c[0] == "kill"], [("kill", "501"), ("kill", "503")])
         self.assertIn(("kill-session", "-t", "=glm-taibe"), [c[1:] for c in self.calls])
 
     def test_harness_cancel_starts_nothing(self):

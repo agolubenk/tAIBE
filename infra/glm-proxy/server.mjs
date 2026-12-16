@@ -11,13 +11,13 @@
 // headroom сможет нести чужой anthropic-upstream, цепочка станет glm-proxy → headroom → Z.AI
 // одной переменной.
 //
-// Запуск: node infra/glm-proxy/server.mjs   (env: GLM_PROXY_PORT=8790, GLM_PROXY_UPSTREAM)
-// Проверка: curl -fsS http://127.0.0.1:8790/healthz
+// Запуск: node infra/glm-proxy/server.mjs   (env: GLM_PROXY_PORT=8792, GLM_PROXY_UPSTREAM)
+// Проверка: curl -fsS http://127.0.0.1:8792/healthz
 
 import http from 'node:http';
 import { pathToFileURL } from 'node:url';
 
-const PORT = Number(process.env.GLM_PROXY_PORT || 8790);
+const PORT = Number(process.env.GLM_PROXY_PORT || 8792)  // 16.12: 8790 — UI консилиума (infra/ai-council config.toml gateway.port);
 const HOST = '127.0.0.1';
 const UPSTREAM = process.env.GLM_PROXY_UPSTREAM || 'https://api.z.ai/api/anthropic';
 const MAX_BODY = 64 * 1024 * 1024; // 1M-контекст может дать большое тело

@@ -22,7 +22,7 @@ import glm_quota as gq  # noqa: E402
 HERE = Path(__file__).resolve().parent
 LAYER = HERE.parent.parent
 DIRECT_URL = "https://api.z.ai/api/anthropic"
-PROXY_URL = "http://127.0.0.1:8790"  # glm-proxy (SE-233): rewrites tool_reference blocks -> text
+PROXY_URL = "http://127.0.0.1:8792"  # glm-proxy (SE-233): rewrites tool_reference blocks -> text
 KEY_NAMES = gq.KEY_NAMES
 MODEL, FAST_MODEL = "glm-5.3", "glm-5.3-flash"
 # Claude Code does not know glm-5.3 and assumes a 1M window: the context would not compact and every turn would resend
@@ -110,7 +110,7 @@ def write_private(target: Path, text: str) -> None:
 
 def base_url(base=os.environ) -> str:
     """Where the GLM session sends traffic. SE-233: Z.AI rejects tool_reference blocks in message
-    history with 400 [1210]; glm-proxy (:8790, infra/glm-proxy) rewrites them to text. Prefer the
+    history with 400 [1210]; glm-proxy (:8792, infra/glm-proxy) rewrites them to text. Prefer the
     explicit override, then a live proxy, and only then direct — with a warning, because direct
     reproduces the 400s."""
     override = base.get("GLM_CODE_BASE_URL") if hasattr(base, "get") else None

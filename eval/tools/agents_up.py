@@ -13,7 +13,7 @@
 в одном окне (`tmux -L agents attach`, `Ctrl-b s` — сессии продуктов и ops), в том числе с телефона по SSH.
 Роли не открываются и не снимаются: это spawn_session.sh. Повторный запуск ничего не дублирует.
 Исполнитель (владелец 16.12): роли идут на claude или на glm-code одним процессом; «ВЫКЛ» гасит оба контура — сервер
-ролей, прокси GLM (:8788, :8790) и tmux-сессии прежних ярлыков GLM Code (glm, glm-taibe).
+ролей, прокси GLM (:8788, :8792) и tmux-сессии прежних ярлыков GLM Code (glm, glm-taibe).
 """
 import argparse
 import hashlib
@@ -33,7 +33,8 @@ import team_status as TS  # noqa: E402
 import team_plan as TP  # noqa: E402
 
 OPS = "ops"
-GLM_PORTS = {8790: "glm-proxy", 8788: "headroom"}  # прокси-контур GLM (~/.local/bin/glm-headroom): рерайт, headroom
+GLM_PORTS = {8792: "glm-proxy", 8788: "headroom"}  # прокси-контур GLM (~/.local/bin/glm-headroom): рерайт, headroom
+GLM_OLD_PORTS = {8790: "glm-proxy до 16.12"}  # прежний порт рерайта (занят UI консилиума): «ВЫКЛ» снимает и его
 GLM_TMUX = ("glm-taibe", "glm")  # сессии сервера tmux по умолчанию от прежних ярлыков «GLM Code ВКЛ» и glm-tmux
 
 
@@ -177,12 +178,12 @@ def down(yes):
 
 
 def glm_off(log):
-    """Контур GLM — при любом исполнителе: tmux-сессии прежних ярлыков (сервер по умолчанию) и прокси :8790/:8788.
+    """Контур GLM — при любом исполнителе: tmux-сессии прежних ярлыков (сервер по умолчанию) и прокси :8792/:8788 (и прежний :8790).
     Процесс порта снимается, только если это наш прокси (команда glm-proxy/server.mjs или headroom proxy)."""
     for name in GLM_TMUX:
         if D.run(T.tmux_bin(), "kill-session", "-t", f"={name}").returncode == 0:
             log(f"  ✓ tmux-сессия {name} (GLM) закрыта")
-    for port, what in GLM_PORTS.items():
+    for port, what in {**GLM_PORTS, **GLM_OLD_PORTS}.items():
         for pid in D.run("lsof", "-nP", "-t", f"-iTCP:{port}", "-sTCP:LISTEN").stdout.split():
             cmd = D.run("ps", "-o", "command=", "-p", pid).stdout
             if pid.isdigit() and any(k in cmd for k in ("glm-proxy", "server.mjs", "headroom")):
@@ -196,7 +197,7 @@ def glm_on(log):
     if not os.access(tool, os.X_OK):
         log(f"  ✗ нет {tool} — роли GLM пойдут в Z.AI напрямую, возможны 400 [1210] (SE-233)")
         return
-    r = D.run(str(tool), timeout=60)  # 0 — через headroom :8788, 1 — только рерайт :8790, 2 — прямо в Z.AI
+    r = D.run(str(tool), timeout=60)  # 0 — через headroom :8788, 1 — только рерайт :8792, 2 — прямо в Z.AI
     if r.returncode > 2:
         log(f"  ✗ прокси GLM не поднялся ({r.returncode}) — glm-code поднимет его сам при старте роли")
         return

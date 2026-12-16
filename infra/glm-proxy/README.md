@@ -1,4 +1,4 @@
-# glm-proxy — рерайт-прокси GLM-сессий (`:8790`)
+# glm-proxy — рерайт-прокси GLM-сессий (`:8792`)
 
 Z.AI отвергает блоки `{"type":"tool_reference", …}` (перечень отложенных MCP-инструментов ToolSearch)
 в истории сообщений: Anthropic API их принимает, Z.AI отвечает `400 [1210]` детерминированно
@@ -8,7 +8,7 @@ Claude Code кладёт эти блоки в историю после кажд
 
 ## Что делает
 
-- Слушает `127.0.0.1:8790` (env `GLM_PROXY_PORT`), форвардит `GLM_PROXY_UPSTREAM`
+- Слушает `127.0.0.1:8792` (env `GLM_PROXY_PORT`), форвардит `GLM_PROXY_UPSTREAM`
   (по умолчанию `https://api.z.ai/api/anthropic`), путь — дословно.
 - POST с JSON: если в теле есть `tool_reference`, каждый блок рекурсивно (по всем массивам `content`)
   заменяется на `{"type":"text","text":"tool_reference: <имя>"}`. Без вхождения — тело уходит как есть
@@ -20,7 +20,7 @@ Claude Code кладёт эти блоки в историю после кажд
 ## Кто направляет
 
 - tmux-воркеры: «GLM Code ВКЛ.command» (генератор `eval/tools/dev_power.py`) поднимает прокси
-  идемпотентно и экспортирует `GLM_CODE_BASE_URL=http://127.0.0.1:8790` — его подхватывает
+  идемпотентно и экспортирует `GLM_CODE_BASE_URL=http://127.0.0.1:8792` — его подхватывает
   `~/.local/bin/glm-code` и `eval/tools/glm_tmux.sh`. Прокси не встал → ВКЛ честно предупреждает
   и пускает воркеров напрямую.
 - helper-сессии: `.claude/scripts/glm_helper.py` (`base_url()`) — override `GLM_CODE_BASE_URL`,
