@@ -34,9 +34,11 @@ the author: you are not a participant and you are not the arbiter.
      If there is no PR yet, add `--diff-file <file> --body-file <file>` (`git diff origin/board-agents...HEAD > <file>`)
      and give `0` as `<PR>`. Do not run `review_chain.sh`: its next steps are opencode and Claude.
    - From 18.12: Inkling-2-Mini in LM Studio on the Mac. Use the same command with
-     `infra/ai-council/lenses/inkling.json --backend lmstudio`. If it reports «мало памяти», continue without it.
-6. Cost (assumed from 200–500 credits per lens subagent, 13.12): about 1000–2500 credits per check. If the 5-hour
-   window has less than this, wait for the reset. Do not cut the funnel.
+     `infra/ai-council/lenses/inkling.json --backend lmstudio`. If the file is missing or it reports «мало памяти»,
+     continue without it.
+6. Cost (assumed: 200–500 credits per haiku subagent, 13.12; the arbiter on the main model costs more): about
+   1200–3500 credits per check, 3x in peak hours. Run checks outside peak hours if you can. If the 5-hour window has
+   less, take work that needs no check, or wait for the reset. Do not cut the funnel.
 7. Put the block «участники (линзы) → возражения → решение, отклонённые альтернативы, цифры» in the PR body or the
    card: round 1, round 2, the arbiter decisions.
 8. If a round is not complete, keep the card «в работе». Do not move it to «на ревью». Write the reason.

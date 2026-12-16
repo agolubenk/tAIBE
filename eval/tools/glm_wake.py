@@ -108,9 +108,11 @@ def week_note(st, text, now, note):
     if not (note and WEEK_RE.search(text)):
         return
     when = reset_at(text)
+    if when and when.timestamp() <= now:
+        return  # сброс прошёл: роли с этим экраном ещё будятся по одной, пункт не нужен (линза корректности 16.12)
+    if any(k.startswith("week:") and isinstance(v, dict) and v.get("until", 0) > now for k, v in st.items()):
+        return  # пункт на эту неделю уже есть, в том числе с экрана без времени сброса
     key = f"week:{when:%Y-%m-%dT%H:%M}" if when else "week:?"
-    if key in st:
-        return
     until = when.timestamp() if when else now + KEEP
     st[key] = {"seen": now, "until": until}
     at = f"{when.astimezone(MSK):%d.%m %H:%M} МСК" if when else "время сброса не указано"

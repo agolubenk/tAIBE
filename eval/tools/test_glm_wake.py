@@ -115,6 +115,9 @@ class Wake(unittest.TestCase):
             GW.wake(sx=sx, sleep=lambda s: None, now=t, log=lambda m: None, note=lambda *a: notes.append(a))
         self.assertEqual(len(notes), 1)
         self.assertIn("13.12 19:48 МСК", notes[0][0])
+        GW.wake(sx=sx, sleep=lambda s: None, now=reset + 3 * 24 * 3600, log=lambda m: None,
+                note=lambda *a: notes.append(a))  # запись снята, сброс прошёл, экран ещё старый — без пункта
+        self.assertEqual(len(notes), 1)
         self.shown = screen(LIMIT)  # 5-часовой лимит — без пункта
         GW.wake(sx=sx, sleep=lambda s: None, now=reset, log=lambda m: None, note=lambda *a: notes.append(a))
         self.assertEqual(len(notes), 1)
