@@ -33,7 +33,11 @@ import tmux_host as T  # noqa: E402
 LABEL_UP = "space.hrhelper.dev-up"
 LABEL_KEEPER = "space.hrhelper.team-keeper"  # в system.dev.agents: «ВЫКЛ» снимает его, «ВКЛ» возвращает
 DESKTOP_ON, DESKTOP_OFF = "Разработка ВКЛ.command", "Разработка ВЫКЛ.command"
-GLM_ON, GLM_OFF = "GLM Code ВКЛ.command", "GLM Code ВЫКЛ.command"
+DESKTOP_GLM = "GLM-помощник.command"  # GLM Code в отдельном окне; команда ролей на GLM — «ВКЛ» с выбором (harness.py)
+# Прежние ярлыки GLM Code (13.12): исполнитель выбирается в «Разработка ВКЛ», «ВЫКЛ» гасит и GLM. install убирает
+# их, только если их писал install (строка MARK) — ярлык владельца с тем же именем не трогается.
+LEGACY = ("GLM Code ВКЛ.command", "GLM Code ВЫКЛ.command")
+MARK = "# Пишет eval/tools/dev_power.py install"
 FIRST = "space.hrhelper.headroom"  # включение: сначала API сессий; выключение — он последним
 LABEL_RE = re.compile(r"space\.hrhelper\.[a-z0-9-]+")
 APPS = {"com.electron.ollama": "Ollama", "com.docker.docker": "Docker"}  # config только выбирает из них
@@ -188,90 +192,33 @@ def desktop_text(down):
     up = T.layer_tools() / "agents_up.py"
     return "\n".join([
         "#!/bin/zsh",
-        "# Пишет eval/tools/dev_power.py install — правка руками перезапишется.",
+        MARK + " — правка руками перезапишется.",
         f"echo 'Разработка: {'выключаю' if down else 'включаю — это окно станет окном ролей (tmux)'}…'",
-        f"{shlex.quote(python())} -I {shlex.quote(str(up))}" + (" --down" if down else " --attach"),
+        f"{shlex.quote(python())} -I {shlex.quote(str(up))}" + (" --down" if down else " --attach --harness ask"),
         "echo; echo " + ("'Готово — окно можно закрыть.'" if down else "'Окно можно закрыть — роли работают дальше.'"),
         "",
     ])
 
 
-def glm_desktop_text(down):
-    """Ярлыки GLM Code: как «Разработка ВКЛ/ВЫКЛ», но поднимают glm-tmux (eval/tools/glm_tmux.sh).
-
-    ВКЛ: glm-sync → карточка роли в системном промпте → квота → tmux glm-taibe с нонстоп-воркером
-    (панель 0 — цикл --resume, панель 1 — консоль, + статус-панель квоты). ВЫКЛ: погасить сессию.
-    """
-    repo = Path(__file__).resolve().parents[2]
-    if down:
-        return "\n".join([
-            "#!/bin/zsh",
-            "# Пишет eval/tools/dev_power.py install — правка руками перезапишется.",
-            "# GLM Code ВЫКЛ — остановить процесс tAIBE на GLM (сессия tmux glm-taibe).",
-            "echo 'GLM Code: выключаю сессию glm-taibe…'",
-            "if tmux kill-session -t '=glm-taibe' 2>/dev/null; then",
-            "  echo 'Сессия glm-taibe закрыта. Веб-панель (glm-web) продолжает работать.'",
-            "else",
-            "  echo 'Сессии glm-taibe не было — уже выключено.'",
-            "fi",
-            "read -r -p \"Enter — закрыть окно. \" _",
-            "",
-        ])
+def helper_text():
+    """«GLM-помощник» — GLM Code в отдельном окне Terminal (владелец 16.12): карточка GLM-HELPER.md, без подтверждений
+    (defaultMode bypassPermissions в ~/.glm-code), нонстоп: вышел (сбой, конец контекста) — через 10 с --resume того же
+    разговора; Ctrl+C в паузе закрывает окно. Команда ролей на GLM — «Разработка ВКЛ» с выбором GLM Code."""
+    tools = T.layer_tools()
+    role = shlex.quote(str(tools / "glm_role.sh"))
     return "\n".join([
         "#!/bin/zsh",
-        "# Пишет eval/tools/dev_power.py install — правка руками перезапишется.",
-        "# GLM Code ВКЛ — полный процесс tAIBE на GLM; панель 0 — нонстоп-воркер (цикл --resume,",
-        "# отравленную 400 [1210] сессию меняет на новую), панель 1 — консоль, + статус-панель квоты.",
-        f"R={shlex.quote(str(repo))}",
-        'cd "$R" || { echo "Нет папки $R"; read -r -p "Enter — закрыть окно. " _; exit 1; }',
-        "",
-        "echo 'GLM Code: переношу данные из Claude Code (правила, память, MCP, доверение)…'",
-        "~/.local/bin/glm-sync",
-        "",
-        'cat process/prompts/GLM-HELPER.md process/prompts/WORK-LOOP.md > "$HOME/.glm-code/system-prompt.md" 2>/dev/null \\',
-        "  && echo 'GLM Code: карточка роли и рабочий цикл — в системном промпте.' \\",
-        "  || echo 'GLM Code: ВНИМАНИЕ — нет process/prompts/GLM-HELPER.md или WORK-LOOP.md.'",
-        "",
-        "python3 -I .claude/scripts/glm_quota.py quota 2>/dev/null || true",
-        "",
-        "# SE-233: Z.AI отвергает блоки tool_reference в истории сообщений (400 [1210]);",
-        "# рерайт-прокси :8790 конвертирует их в text. GLM-контур идёт через него,",
-        "# основной Claude Code и его headroom-прокси (:8787) не затронуты.",
-        "if curl -fsS -m 2 http://127.0.0.1:8790/healthz >/dev/null 2>&1; then",
-        "  export GLM_CODE_BASE_URL=http://127.0.0.1:8790",
-        "else",
-        '  nohup node "$HOME/.local/bin/glm-proxy.mjs" >>"$HOME/.glm-proxy.log" 2>&1 &',
-        "  _ok=0",
-        "  for _ in 1 2 3 4 5 6 7 8 9 10; do",
-        "    sleep 0.5",
-        "    curl -fsS -m 1 http://127.0.0.1:8790/healthz >/dev/null 2>&1 && { _ok=1; break; }",
-        "  done",
-        '  if [ "$_ok" = 1 ]; then',
-        "    export GLM_CODE_BASE_URL=http://127.0.0.1:8790",
-        "    echo 'GLM Code: рерайт-прокси :8790 поднят (SE-233, tool_reference -> text).'",
-        "  else",
-        "    echo 'GLM Code: ВНИМАНИЕ — прокси :8790 не поднялся; иду в Z.AI напрямую, возможны 400 [1210] (SE-233).'",
-        "  fi",
-        "fi",
-        "",
-        "export GLM_CODE_MODEL=glm-5.3 GLM_CODE_SMALL_FAST_MODEL=glm-5.3-flash",
-        "export GLM_CODE_MAX_CONTEXT_TOKENS=256000 CLAUDE_CODE_AUTO_COMPACT_WINDOW=200000",
-        "# Контекст 256k, автокомпакт 200k (модель держит 1M; минимум харнесса — 100k). 13.12: окно 128k/100k",
-        "# трэшилось — после каждого компакта харнесс возвращает ~40k токенов служебных attachment'ов",
-        "# (skill_listing 61kB, списки инструментов/агентов, claude-mem), на работу оставалось ~50k — 3 хода",
-        "# и снова лимит. 200k даёт накладным + единице работы + одному крупному tool-результату запас.",
-        "# Лимит выдач MCP (12k) режет разовые дампы; крупные списки воркер берёт с brief/budget/limit (WORK-LOOP §2).",
-        "export MAX_MCP_OUTPUT_TOKENS=12000 CLAUDE_CODE_MAX_MCP_OUTPUT_TOKENS=12000",
-        "export GLM_TMUX_SESSION=glm-taibe",
-        "export GLM_TMUX_LOOP=1",
-        'export GLM_TMUX_ARGS="--append-system-prompt-file $HOME/.glm-code/system-prompt.md --name glm-helper"',
-        'export GLM_TMUX_PROMPT="Продолжи работу по WORK-LOOP: проверь кредиты, сориентируйся (до 5 вызовов; MCP — только с brief/budget/limit), возьми одну задачу и доведи до артефакта."',
-        'export GLM_TMUX_STATUS_CMD="python3 -I .claude/scripts/glm_quota.py quota"',
-        "export GLM_TMUX_STATUS_PERIOD=300",
-        "",
-        "echo 'GLM Code: поднимаю tmux-сессию glm-taibe (панель 0 — нонстоп-воркер, панель 1 — консоль, + статус)…'",
-        "~/.local/bin/glm-tmux 2",
-        "echo; echo 'Окно можно закрыть — воркер продолжает сам (attach: этот же ярлык или tmux attach -t glm-taibe).'",
+        MARK + " — правка руками перезапишется.",
+        f"cd {shlex.quote(str(tools.parents[1]))} || {{ echo 'Нет папки слоя'; read -r -p 'Enter — закрыть окно. ' _; exit 1; }}",
+        f"{shlex.quote(python())} -I .claude/scripts/glm_quota.py quota 2>/dev/null || true",
+        "sid=$(uuidgen | tr 'A-Z' 'a-z'); first=1",
+        "while :; do",
+        f"  if [ $first = 1 ]; then {role} --helper --name glm-helper --session-id $sid \"$@\"",
+        f"  else {role} --helper --name glm-helper --resume $sid; fi",
+        "  rc=$?; first=0",
+        "  echo; echo \"GLM-помощник вышел (код $rc). Продолжу тот же разговор через 10 с — Ctrl+C, чтобы закрыть.\"",
+        "  sleep 10 || break",
+        "done",
         "",
     ])
 
@@ -322,15 +269,22 @@ def install(log=print):
     write(desk / DESKTOP_ON, desktop_text(False), 0o755)
     write(desk / DESKTOP_OFF, desktop_text(True), 0o755)
     log(f"ярлыки: «{DESKTOP_ON}», «{DESKTOP_OFF}» на рабочем столе")
-    write(desk / GLM_ON, glm_desktop_text(False), 0o755)
-    write(desk / GLM_OFF, glm_desktop_text(True), 0o755)
+    write(desk / DESKTOP_GLM, helper_text(), 0o755)
+    for name in LEGACY:
+        old = desk / name
+        try:
+            if MARK in old.read_text(encoding="utf-8"):
+                old.unlink()
+                log(f"прежний ярлык «{name}» убран: исполнитель выбирается в «{DESKTOP_ON}»")
+        except OSError:
+            pass
     glm_tmux = home() / ".local" / "bin" / "glm-tmux"
     write(glm_tmux, (Path(__file__).resolve().parent / "glm_tmux.sh").read_text(), 0o755)
     # SE-233: рерайт-прокси ставится копией в ~/.local/bin — живой контур не зависит от checkout'а/ворктри.
     glm_proxy = home() / ".local" / "bin" / "glm-proxy.mjs"
     repo_root = Path(__file__).resolve().parents[2]
     write(glm_proxy, (repo_root / "infra" / "glm-proxy" / "server.mjs").read_text(), 0o755)
-    log(f"ярлыки GLM: «{GLM_ON}», «{GLM_OFF}»; скрипт: {glm_tmux}; прокси: {glm_proxy}")
+    log(f"ярлык «{DESKTOP_GLM}»; скрипт: {glm_tmux}; прокси: {glm_proxy}")
     rc = 0
     for label, data, what in ((LABEL_KEEPER, keeper_plist(), "сторож команды: раз в 10 мин"),
                               (LABEL_UP, up_plist(), "автозагрузка: при каждом входе (и сейчас)")):
@@ -348,7 +302,7 @@ def uninstall(log=print):
         run("launchctl", "bootout", f"{domain()}/{label}")
     for p in (plist(LABEL_UP), plist(LABEL_KEEPER),
               home() / "Desktop" / DESKTOP_ON, home() / "Desktop" / DESKTOP_OFF,
-              home() / "Desktop" / GLM_ON, home() / "Desktop" / GLM_OFF):
+              home() / "Desktop" / DESKTOP_GLM):
         p.unlink(missing_ok=True)
     # ~/.local/bin/glm-tmux убираем, только если он не правлен руками (совпадает с копией слоя).
     glm_tmux = home() / ".local" / "bin" / "glm-tmux"

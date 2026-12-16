@@ -123,7 +123,10 @@ class InstallTest(Base):
         self.assertEqual(os.stat(on).st_mode & 0o777, 0o755)
         self.assertIn("agents_up.py --down", off.read_text())
         self.assertNotIn("--down", on.read_text())
-        self.assertIn("agents_up.py --attach", on.read_text())  # окно ярлыка — окно ролей
+        self.assertIn("agents_up.py --attach --harness ask", on.read_text())  # окно выбора исполнителя, затем роли
+        helper = (self.home / "Desktop" / D.DESKTOP_GLM).read_text()
+        self.assertIn("glm_role.sh --helper --name glm-helper", helper)
+        self.assertIn("--resume $sid", helper)  # нонстоп: вышел — тот же разговор
         d = plistlib.loads(D.plist(D.LABEL_UP).read_bytes())
         self.assertTrue(d["RunAtLoad"])
         self.assertNotIn("KeepAlive", d)  # один раз при входе
@@ -131,6 +134,15 @@ class InstallTest(Base):
         self.assertEqual(self.acts("bootstrap"), [D.LABEL_KEEPER, D.LABEL_UP])
         keeper = plistlib.loads(D.plist(D.LABEL_KEEPER).read_bytes())
         self.assertEqual((keeper["StartInterval"], keeper["ProgramArguments"][-2:]), (600, ["up", "4"]))
+
+    def test_install_removes_only_own_legacy_glm_shortcuts(self):
+        desk = self.home / "Desktop"
+        desk.mkdir(parents=True, exist_ok=True)
+        (desk / "GLM Code ВКЛ.command").write_text(D.MARK + " — правка руками перезапишется.\n")
+        (desk / "GLM Code ВЫКЛ.command").write_text("#!/bin/zsh\necho свой ярлык владельца\n")
+        D.install(lambda m: None)
+        self.assertFalse((desk / "GLM Code ВКЛ.command").exists())
+        self.assertTrue((desk / "GLM Code ВЫКЛ.command").exists())
 
     def test_uninstall(self):
         D.install(lambda m: None)
@@ -159,6 +171,25 @@ class DownTest(Base):
     def test_answer_no_cancels(self):
         self.assertEqual(self.down(1, tty=True, answer="n"), 1)
         self.assertEqual(self.acts("bootout"), [])
+
+    def test_glm_off_kills_only_our_proxies(self):
+        def run(*cmd, timeout=60):
+            self.calls.append(cmd)
+            out = {"lsof": "501\n", "ps": "node /x/infra/glm-proxy/server.mjs"}.get(cmd[0], "")
+            if cmd[0] == "lsof" and "-iTCP:8788" in cmd:
+                out = "502\n"
+            if cmd[0] == "ps" and cmd[-1] == "502":
+                out = "python3 some-other-server --port 8788"
+            return subprocess.CompletedProcess(cmd, 0, out, "")
+        with mock.patch.object(D, "run", run):
+            A.glm_off(lambda m: None)
+        self.assertEqual([c for c in self.calls if c[0] == "kill"], [("kill", "501")])
+        self.assertIn(("kill-session", "-t", "=glm-taibe"), [c[1:] for c in self.calls])
+
+    def test_harness_cancel_starts_nothing(self):
+        with mock.patch.object(A.H, "ask", lambda: None), mock.patch("builtins.print"):
+            self.assertEqual(A.main(["--attach", "--harness", "ask"]), 1)
+        self.assertEqual(self.acts("bootstrap") + self.acts("kickstart"), [])
 
 
 class Attach(Base):

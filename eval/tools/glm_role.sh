@@ -1,0 +1,43 @@
+#!/bin/bash
+# glm_role.sh — `claude` для сессии на GLM (владелец 16.12, eval/tools/harness.py): то же, что claude, но через
+# ~/.local/bin/glm-code (Claude Code с CLAUDE_CONFIG_DIR=~/.glm-code, ключ Coding Plan, прокси-контур :8788 → :8790).
+#
+#   eval/tools/glm_role.sh [аргументы claude]            роль команды: spawn_session.sh ставит его в CLAUDE_BIN
+#   eval/tools/glm_role.sh --helper [аргументы claude]   GLM-помощник в отдельном окне (ярлык «GLM-помощник»)
+#
+# В системный промпт добавляется process/prompts/GLM-ROLE.md (адверсариальная проверка, кредиты, секреты) и
+# WORK-LOOP.md; у помощника первым — его карточка GLM-HELPER.md. Подтверждений нет: defaultMode bypassPermissions
+# в ~/.glm-code/settings.json, ограждения — хуки (guard.js, merge-guard геномов) и deny-список.
+# Окно модели: 256k, автосжатие 200k (13.12: 128k трэшилось — glm_helper.py COMPACT_WINDOW).
+set -uo pipefail
+
+TOOLS="$(cd "$(dirname "$0")" && pwd)"
+LAYER="$(cd "$TOOLS/../.." && pwd)"
+GC="${GLM_ROLE_GC:-$HOME/.local/bin/glm-code}"
+CFG="${CLAUDE_CONFIG_DIR:-${GLM_CODE_HOME:-$HOME/.glm-code}}"
+[ -x "$GC" ] || { echo "glm_role: нет $GC — GLM Code не установлен (~/.glm-code/README.md)" >&2; exit 127; }
+
+parts=("$LAYER/process/prompts/GLM-ROLE.md" "$LAYER/process/prompts/WORK-LOOP.md")
+name=role
+if [ "${1:-}" = "--helper" ]; then
+  shift
+  parts=("$LAYER/process/prompts/GLM-HELPER.md" "${parts[@]}")
+  name=helper
+fi
+for f in "${parts[@]}"; do
+  [ -f "$f" ] || { echo "glm_role: нет файла промпта $f" >&2; exit 1; }
+done
+mkdir -p "$CFG" && chmod 700 "$CFG"
+prompt="$CFG/system-prompt-$name.md"
+tmp="$(mktemp "$CFG/.system-prompt.XXXXXX")" || exit 1
+for f in "${parts[@]}"; do cat "$f"; printf '\n\n'; done > "$tmp"
+chmod 600 "$tmp" && mv -f "$tmp" "$prompt"
+
+export CLAUDE_CONFIG_DIR="$CFG"
+export GLM_CODE_MODEL="${GLM_CODE_MODEL:-glm-5.3}" GLM_CODE_SMALL_FAST_MODEL="${GLM_CODE_SMALL_FAST_MODEL:-glm-5.3-flash}"
+export GLM_CODE_MAX_CONTEXT_TOKENS="${GLM_CODE_MAX_CONTEXT_TOKENS:-256000}"
+export CLAUDE_CODE_AUTO_COMPACT_WINDOW="${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-200000}"
+# Разовые дампы MCP режет лимит выдачи; крупные списки — с brief/budget/limit (WORK-LOOP §2).
+export MAX_MCP_OUTPUT_TOKENS="${MAX_MCP_OUTPUT_TOKENS:-12000}"
+export GLM_ROLE=1
+exec "$GC" --append-system-prompt-file "$prompt" "$@"

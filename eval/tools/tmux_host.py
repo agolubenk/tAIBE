@@ -329,7 +329,7 @@ def open_window(product, name, cwd, launcher):
 
 
 def session_status(pid):
-    d = L.read_json(L.sessions_dir() / f"{pid}.json")
+    d = L.session_json(pid)
     return d.get("status") if isinstance(d, dict) else None
 
 

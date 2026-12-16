@@ -1,6 +1,16 @@
 # GLM-помощник — Claude Code на GLM Coding Plan (08.12)
 
-> **Статус (2026-12-08):** сверено с `.claude/scripts/glm_helper.py` (запуск), `glm_quota.py` (кредиты), `infra/ai-council/review_chain.sh`, `review_batch.sh`; тариф и цены — замер этой даты.
+> **Статус (2026-12-16):** сверено с `eval/tools/harness.py`, `glm_role.sh`, `glm_wake.py`, `dev_power.py` (ярлыки), `.claude/scripts/glm_quota.py` (кредиты), `infra/ai-council/review_chain.sh`; тариф и цены — замер 08.12.
+
+## Главный исполнитель — Claude или GLM Code (владелец 16.12)
+
+- «Разработка ВКЛ» открывает окно выбора (`agents_up.py --attach --harness ask`; прошлый выбор — по умолчанию, хранится в `~/.config/taibe-agents/harness`). Дальше процесс один: службы, Нерв, tmux `-L agents`, роли по плану команды, линии, merge-guard, очередь владельца.
+- GLM Code: `spawn_session.sh` запускает роль через `eval/tools/glm_role.sh` → `~/.local/bin/glm-code` (`CLAUDE_CONFIG_DIR=~/.glm-code`, прокси :8788 → :8790 → Z.AI). В системном промпте — `process/prompts/GLM-ROLE.md` (адверсариальная проверка ≥ 3 участников обязательна, кредиты, секреты) и `WORK-LOOP.md`.
+- Отличия GLM: до 4 ролей по приоритету плана (`harness.GLM_ROLE_CAP`, план Lite); роль вне первых четырёх наследника не открывает; после отказа Z.AI (429 [1308]/[1310], 5xx) сторож команды будит роль после сброса (`glm_wake.py`, раз в 10 мин); 400 [1210] — без клавиш.
+- Живые сессии, линии и сторожа видят оба дома (`~/.claude/sessions` и `~/.glm-code/sessions`, `lineage.session_files`). Счётчик лимита Нерва — только Claude (`~/.claude/projects`).
+- Смена исполнителя: «Разработка ВЫКЛ», затем «ВКЛ» с другим выбором. Без «ВЫКЛ» живые роли доработают на прежнем, новые и наследники — на новом.
+- «Разработка ВЫКЛ» гасит всё при любом исполнителе: сервер ролей, службы, прокси GLM (:8788, :8790), tmux-сессии прежних ярлыков GLM Code (`glm`, `glm-taibe`).
+- Без подтверждений: `~/.glm-code/settings.json` — `defaultMode: bypassPermissions`, `skipDangerousModePermissionPrompt`; ограждения — хуки (`~/.glm-code/hooks/guard.js`: секреты, push в `main`/`board-agents`, force, `reset --hard`, `clean`, рекурсивное удаление вне проекта; merge-guard геномов) и deny-список.
 
 Для владельца и сессий, которые дают помощнику задачи. Вторая рабочая сессия: тот же Claude Code, те же правила репозитория (`CLAUDE.md`, `.claude/rules/`, хуки, навыки,
 память), но модели — GLM из подписки владельца, а не лимит Claude. Задачи ему дают владелец (в его окне) и сессии
@@ -14,8 +24,11 @@ Claude (SendMessage на имя `glm-helper`, Нерв). Карточка рол
 
 ## Запуск
 
-- Ярлык на рабочем столе `GLM-помощник.command` — двойной клик открывает Терминал с сессией в `~/Desktop/Development/tAIBE`.
-- Вручную: `python3 -I .claude/scripts/glm_helper.py launch` из корня tAIBE (аргументы после `launch` уходят в `claude`).
+- Ярлык на рабочем столе `GLM-помощник.command` (пишет `dev_power.py install`) — отдельное окно Терминала в
+  `~/Desktop/Development/tAIBE`: `glm_role.sh --helper`, без подтверждений; вышла сессия — через 10 с `--resume`
+  того же разговора (Ctrl+C в паузе закрывает окно).
+- Вручную: `python3 -I .claude/scripts/glm_helper.py launch` из корня tAIBE (свой дом `~/.claude-glm`, аргументы после
+  `launch` уходят в `claude`).
 - Перед запуском печатается остаток кредитов и время сброса. Выход — `/exit`.
 
 Что делает запуск (`.claude/scripts/glm_helper.py`):

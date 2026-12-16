@@ -56,6 +56,11 @@
 set -euo pipefail
 
 TOOLS="$(cd "$(dirname "$0")" && pwd)"
+# Главный исполнитель (владелец 16.12, harness.py): claude или glm-code — роль на GLM запускает glm_role.sh.
+# Свой CLAUDE_BIN вызывающего главнее (обёртка с --settings для сессии без генома).
+if [ -z "${CLAUDE_BIN:-}" ] && [ -f "$TOOLS/harness.py" ]; then
+  CLAUDE_BIN="$(python3 -I "$TOOLS/harness.py" bin 2>/dev/null || true)"
+fi
 CWD="$PWD"
 TERMINAL="${SPAWN_TERMINAL:-}"
 PROMPT_DIR=""
