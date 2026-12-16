@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import os
+import urllib.parse
 import sys
 import tomllib
 from pathlib import Path
@@ -424,7 +425,10 @@ def _validate(cfg: Config) -> list[str]:
                 f"models.roles.{prof}: одна модель на нескольких ролях proposer.* "
                 f"({proposers}) — независимых мнений это не даёт"
             )
-        if prof == "fast":
+        # Память Mac: только для локального Ollama. Модели сервиса ai.hrhrm-v2.com грузятся по одной (keep_alive 0,
+        # L-лок), тяжёлый арбитр fast — решение владельца 16.12 (devstral:24b).
+        local = urllib.parse.urlparse(str(cfg.get("models.ollama_url", "") or "")).hostname in ("127.0.0.1", "localhost", "::1")
+        if prof == "fast" and local:
             heavy = [m for m in roles.values() if cfg.is_large(m)]
             if heavy:
                 problems.append(

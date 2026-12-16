@@ -5,9 +5,9 @@
 > владельца): `huihui_ai/Qwen4-abliterated` с алиасом `qwen4-uncensored-367k` и `nomic-embed-text` (диск 42 → 76 ГБ
 > свободно). Чат-модели консилиума, ревью и листьев — сервис `ai.hrhrm-v2.com` (таблица и предложение ниже). Блокнот
 > t-boards (`boards/apps/api/src/notebook/notebook-config.ts`, воркер Mac) ещё называет `nomic-embed-text` — смена
-> модели блокнота переэмбеддит корпус и идёт в прод, ждёт решения владельца.
+> модели блокнота переэмбеддит корпус; решение владельца 16.12 — переключить (без миграции).
 
-## Модели сервиса ai.hrhrm-v2.com и роли — сверено 16.12
+## Модели сервиса ai.hrhrm-v2.com и роли — сверено 16.12 (после решения владельца)
 
 Источник: `GET /ollama/api/tags` сервиса (`infra/local-leaves/owui.py`), роли — `infra/ai-council/config.toml`
 (`[models.roles.*]`), линзы ревью — `infra/ai-council/owui_client.py` (`LENS_MODELS`). Сервис держит одну тяжёлую
@@ -15,35 +15,37 @@
 
 | Модель (тег сервиса) | ГБ | Семейство · параметры | Роли сейчас |
 |---|---|---|---|
-| `qwen3.5:9b-q4_K_M` | 6,6 | qwen35 · 9B | fast: proposer.code, arbiter; линза «продукт и простота»; ревью по умолчанию (`review_catalog.py`) |
-| `glm4:latest` | 5,5 | chatglm · 9,4B | fast: proposer.arch, extractor; deep: skeptic; hybrid: proposer.arch; линза «ресурсы»; судья ревью |
-| `gpt-oss:20b` | 13,8 | gpt-oss · 20,9B MoE (MXFP4) | deep: proposer.arch; линза «безопасность и контракт» |
-| `devstral:24b` | 14,3 | mistral · 23,6B | deep: arbiter; линза «корректность и отказы» |
+| `qwen3.5:9b-q4_K_M` | 6,6 | qwen35 · 9B | fast: proposer.code; ревью по умолчанию (`review_catalog.py`) |
+| `glm4:latest` | 5,5 | chatglm · 9,4B | fast: proposer.arch, extractor; deep: skeptic; hybrid: proposer.arch; судья ревью |
+| `gpt-oss:20b` | 13,8 | gpt-oss · 20,9B MoE (MXFP4) | deep: proposer.arch; линза «корректность и отказы» |
+| `devstral:24b` | 14,3 | mistral · 23,6B | fast и deep: arbiter; линза «ресурсы» |
 | `hf.co/peculiar-ragdoll/Tiel-Coder-35B-A3B-GGUF:UD-IQ3_S` | 14,6 | qwen35moe · 34,7B MoE | deep и hybrid: proposer.code |
-| `hf.co/mradermacher/Kimi-VL-A3B-Thinking-2506-GGUF:Q4_K_M` | 11,2 | deepseek2 · 16B MoE | deep: extractor |
-| `hf.co/huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF:UD-IQ3_S` | 12,9 | qwen35 · 27,3B | не используется (новая) |
+| `hf.co/mradermacher/Kimi-VL-A3B-Thinking-2506-GGUF:Q4_K_M` | 11,2 | deepseek2 · 16B MoE | deep: extractor; линза «продукт и простота» |
+| `hf.co/huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF:UD-IQ3_S` | 12,9 | qwen35 · 27,3B | линза «безопасность и контракт» |
 | `lfm3-audio:latest` | 1,7 | lfm3 · 1,7B | не для текста |
 | `nomic-embed-text:latest` | 0,3 | nomic-bert | не используется: эмбеддинги — `qwen3-embedding:0.6b` на Mac |
 
-## Предложение 16.12 — ждёт решения владельца
+## Решение владельца 16.12 — применено
 
 Консилиум остаётся для ревью и проработки простых задач; помощник для задач-листьев — позже. Правило: у каждой
 линзы и роли одного прохода — своё семейство (две роли на одной модели — не два мнения, `config.toml`).
 
-| Где | Сейчас | Предлагаю | Основание |
+| Где | Было | Стало | Основание |
 |---|---|---|---|
-| Линза «корректность и отказы» | `devstral:24b` | `gpt-oss:20b` (think low) | замер 03.12: devstral 0 из 6 ошибок, gpt-oss 5 из 6, 1 ложная блокировка из 5 ([local-leaves-eval-2026-12-03.md](local-leaves-eval-2026-12-03.md), опыт 4) |
-| Линза «безопасность и контракт» | `gpt-oss:20b` | Huihui-Qwen3.8-27B | сильнейшая плотная модель сервиса; abliterated не отказывает на теме уязвимостей. **Сначала замер**: 03.12 тег не отвечал |
-| Линза «ресурсы» | `glm4:latest` | `devstral:24b` | код-модель: циклы, N+1, пачки; на верном коде не блокирует (5 из 5, опыт 4) |
-| Линза «продукт и простота» | `qwen3.5:9b-q4_K_M` | `glm4:latest` | другое семейство, чем qwen у безопасности; лёгкая |
-| fast: arbiter | `qwen3.5:9b` (= proposer.code — судит своё) | `gpt-oss:20b` | арбитр не оценивает своё предложение; MoE 3,6B активных — быстрый |
-| deep: extractor | Kimi-VL-A3B (11,2 ГБ) | `qwen3.5:9b-q4_K_M` | извлечение JSON не требует 11 ГБ и мультимодальности |
-| hybrid и cloud: embed | `nomic-embed-text` | `qwen3-embedding:0.6b` | сделано в этом PR: индекс корпуса построен qwen3-embedding |
-| Эмбеддинги блокнота t-boards | `nomic-embed-text` | `qwen3-embedding:0.6b` | прод: переэмбеддинг корпуса; решение владельца |
+| Линза «корректность и отказы» | `devstral:24b` | `gpt-oss:20b` (think low) | замер 03.12: devstral 0 из 6 ошибок, gpt-oss 5 из 6 ([local-leaves-eval-2026-12-03.md](local-leaves-eval-2026-12-03.md), опыт 4) |
+| Линза «безопасность и контракт» | `gpt-oss:20b` | Huihui-Qwen3.8-27B | сильнейшая плотная модель сервиса; проба 16.12 — верный JSON за 27 с |
+| Линза «ресурсы» | `glm4:latest` | `devstral:24b` | код-модель; на верном коде не блокирует (5 из 5, опыт 4) |
+| Линза «продукт и простота» | `qwen3.5:9b-q4_K_M` | Kimi-VL-A3B-Thinking | владелец; рассуждение `◁think▷…◁/think▷` клиент отрезает (`owui_client.THINK_END`), проба 16.12 — 38 с |
+| fast: arbiter | `qwen3.5:9b` (= proposer.code — судил своё) | `devstral:24b` | владелец; правило «fast — только S-модели» теперь только для локального Ollama (`config.py`) |
+| deep: extractor | Kimi-VL-A3B | без изменений | владелец |
+| hybrid и cloud: embed | `nomic-embed-text` | `qwen3-embedding:0.6b` | индекс корпуса построен qwen3-embedding |
+| Эмбеддинги блокнота t-boards | `nomic-embed-text` | `qwen3-embedding:0.6b` | владелец 16.12; сервер переэмбеддит корпус сам, миграции нет (векторы — `bytea` любой ширины) |
 
-Остаются: deep proposer.code — Tiel-Coder-35B-A3B, proposer.arch — `gpt-oss:20b`, skeptic — `glm4`, arbiter —
-`devstral:24b` (четыре семейства). Замер до правки `LENS_MODELS` — опыт 4 из отчёта 03.12 на тех же 6 ошибках для
-Huihui-Qwen3.8-27B.
+Семейства линз: gpt-oss · qwen35 · mistral · deepseek2. Deep без изменений: proposer.code — Tiel-Coder-35B-A3B,
+proposer.arch — `gpt-oss:20b`, skeptic — `glm4`, arbiter — `devstral:24b`, extractor — Kimi-VL.
+
+Состав проверки по исполнителю (Claude — 3 линзы GLM с девиантом; GLM — воронка 3 → 2 → 1; с 18.12 — +Inkling-2-Mini
+в LM Studio) — `.claude/memory/chunks/process/adversarial-review.md`, линзы — `infra/ai-council/lenses/`.
 
 > **Статус (2026-12-12):** не-эмбеддинговые модели удалены с Mac (чистка диска, ~65 ГБ): tiel-coder, tiel-coder-fim,
 > qwen3.5:9b, qwen3.8:27b, glm4, Kimi-VL, hf.co Tiel-Coder. Остались `qwen3-embedding:0.6b` и `nomic-embed-text:latest`

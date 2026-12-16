@@ -203,7 +203,7 @@ large_threshold_gb = 9.0
 [models.roles.fast]
 "proposer.code" = "qwen3.5:9b-q4_K_M"
 "proposer.arch" = "glm4:latest"
-arbiter = "qwen3.5:9b-q4_K_M"
+arbiter = "devstral:24b"          # владелец 16.12: арбитр — третье семейство, своё предложение не судит (L-модель)
 extractor = "glm4:latest"
 embed = "qwen3-embedding:0.6b"
 

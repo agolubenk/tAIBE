@@ -43,6 +43,8 @@ jobs:
           python3 selftest.py
           python3 selftest_host_root.py
           python3 selftest_product.py
+          python3 selftest_owui_client.py
+          python3 selftest_lmstudio_client.py
           python3 -I test_review_post.py
       - name: local-leaves dispatcher
         env:

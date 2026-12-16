@@ -22,7 +22,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "local-leaves"))
 import owui  # noqa: E402
 
 ATTEMPT_TIMEOUT = 600
+THINK_END = "◁/think▷"
 TIEL = "hf.co/peculiar-ragdoll/Tiel-Coder-35B-A3B-GGUF:UD-IQ3_S"
+HUIHUI = "hf.co/huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF:UD-IQ3_S"  # qwen35 27B, на сервисе с 12.12
+KIMI = "hf.co/mradermacher/Kimi-VL-A3B-Thinking-2506-GGUF:Q4_K_M"  # deepseek2 16B MoE
 # model -> (think, extra options). devstral and glm4 have no reasoning (think -> HTTP 400): field not sent.
 MODELS = {
     "devstral:24b": (None, {"num_ctx": 16384}),
@@ -30,15 +33,19 @@ MODELS = {
     "qwen3.5:9b-q4_K_M": (False, {}),
     "glm4:latest": (None, {}),
     TIEL: (False, {}),
+    HUIHUI: (False, {}),
+    KIMI: (None, {}),
 }
 # default lenses of glm_pr_review.DEFAULT_LENSES -> a different model each; other lenses go round-robin
+# Решение владельца 16.12 (docs/ai/LOCAL_OLLAMA_MODELS.md): четыре семейства — gpt-oss, qwen35, mistral, deepseek2.
+# Корректность — gpt-oss: замер 03.12 нашёл 5 из 6 ошибок против 0 из 6 у devstral (local-leaves-eval-2026-12-03.md).
 LENS_MODELS = {
-    "корректность и отказы": "devstral:24b",
-    "безопасность и контракт": "gpt-oss:20b",
-    "ресурсы": "glm4:latest",
-    "продукт и простота": "qwen3.5:9b-q4_K_M",
+    "корректность и отказы": "gpt-oss:20b",
+    "безопасность и контракт": HUIHUI,
+    "ресурсы": "devstral:24b",
+    "продукт и простота": KIMI,
 }
-ROTATION = ("devstral:24b", "gpt-oss:20b", TIEL, "qwen3.5:9b-q4_K_M", "glm4:latest")
+ROTATION = ("devstral:24b", "gpt-oss:20b", TIEL, HUIHUI, KIMI, "qwen3.5:9b-q4_K_M", "glm4:latest")
 
 
 def model_for(purpose: str, model: str) -> str:
@@ -75,4 +82,7 @@ class OwuiClient:
         if not res["content"].strip():
             why = res["stats"].get("done_reason") or "empty"
             return Result(False, error=f"{name}: пустой ответ ({why}, рассуждение {len(res['thinking'])} симв.)")
-        return Result(True, text=res["content"], data=None)
+        text = res["content"]
+        if THINK_END in text:  # Kimi-VL-Thinking пишет рассуждение в ответ: ◁think▷ … ◁/think▷ JSON (замер 16.12)
+            text = text.rsplit(THINK_END, 1)[1].strip()
+        return Result(True, text=text, data=None)

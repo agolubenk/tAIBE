@@ -12,7 +12,8 @@
 #
 # Квота и бюджет GLM живут в .claude/council/council.db хоста. Хост — TAIBE_HOST_ROOT; без неё — repo_root
 # продукта по умолчанию из instances/ (эту же базу ведёт ai-council хаба). Скрипт запускается из любой папки.
-# REVIEW_CHAIN_FORCE=opencode — начать с opencode (сервис недоступен); =glm — сразу с GLM.
+# REVIEW_CHAIN_FORCE=opencode — начать с opencode (сервис недоступен); =glm — сразу с GLM (проверка Claude: три линзы
+# GLM, одна — девиант: lenses/claude-glm3.json, владелец 16.12). REVIEW_INKLING=1 — +1 участник: Inkling в LM Studio.
 # OPENCODE_REVIEW_MODEL — модель opencode (умолчание в glm_pr_review.py).
 # Коды: 0 — все линзы прошли; 1 — запуск; 2 — часть не прошла; 3 — квота или бюджет GLM.
 set -uo pipefail
@@ -43,6 +44,19 @@ review() { # backend model [флаги]
 
 # Отчёт прошлого прогона не продолжается: следующее звено берёт только то, что не прошло в этом прогоне.
 rm -f "$out"
+
+# Владелец 16.12: ещё один участник каждого цикла — Inkling-2-Mini в LM Studio Mac (lmstudio_client.py), линза
+# «целостность и цель» (lenses/inkling.json). Совещательный: свой отчёт <out>.inkling.json, код выхода цепочки не
+# меняет. Включение — REVIEW_INKLING=1 (после сброса лимитов GLM); мало памяти Mac — пропуск с причиной в отчёте.
+extra=("$@")
+ink_out="${out%.json}.inkling.json"
+rm -f "$ink_out"
+inkling() {
+  [[ "${REVIEW_INKLING:-0}" == 1 ]] || return 0
+  python3 "$here/glm_pr_review.py" "$pr" "$ink_out" lensmap "$here/lenses/inkling.json" --backend lmstudio \
+    ${extra[@]+"${extra[@]}"} >&2 || echo "review_chain: Inkling — см. $ink_out" >&2
+}
+trap 'rc=$?; inkling; exit $rc' EXIT
 if [[ -z "${REVIEW_CHAIN_FORCE:-}" ]]; then
   review owui "lensmap" "$@"
   rc=$?
