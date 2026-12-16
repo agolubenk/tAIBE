@@ -218,6 +218,53 @@ class QuorumTest(unittest.TestCase):
         ok, approved, _, _ = quorum.quorum(vs, head, ["SUCCESS"])
         self.assertEqual((ok, approved), (False, ["backend", "plan"]))
 
+    def test_glm_lenses_keep_changes_separate_but_count_as_one_approval(self):
+        """SE-227: поздний accept одной GLM-линзы не скрывает changes другой."""
+        head = "76183ab0d" + "0" * 31
+        comments = [
+            "Линза GLM корректность и отказы (цепочка review_chain, run `tAIBE:pr-1`): accept на 76183ab0d",
+            "Линза GLM ресурсы (цепочка review_chain, run `tAIBE:pr-1`): changes на 76183ab0d",
+            "Линза GLM продукт и простота (цепочка review_chain, run `tAIBE:pr-1`): accept на 76183ab0d",
+            "Линза GLM безопасность и контракт (цепочка review_chain, run `tAIBE:pr-1`): accept на 76183ab0d",
+        ]
+        verdicts = [pv(comment) for comment in comments]
+
+        self.assertEqual(
+            [verdict["lens"] for verdict in verdicts],
+            ["glm:корректность и отказы", "glm:ресурсы", "glm:продукт и простота",
+             "glm:безопасность и контракт"],
+        )
+        self.assertEqual(
+            quorum.quorum(verdicts, head, ["SUCCESS"])[1:3],
+            (["release"], ["glm:ресурсы"]),
+        )
+
+        accepts_only = [pv(comment.replace("changes", "accept")) for comment in comments]
+        self.assertEqual(
+            quorum.quorum(accepts_only, head, ["SUCCESS"])[:2],
+            (False, ["release"]),
+        )
+        self.assertEqual(
+            quorum.quorum(accepts_only, head, ["SUCCESS"], author="release")[:2],
+            (False, []),
+        )
+        self.assertTrue(quorum.author_approved({"glm:ресурсы": "approve"}, "release"))
+
+        first_run = pv("Линза GLM ресурсы (цепочка review_chain, run `tAIBE:pr-1`): changes на 76183ab0d")
+        second_run = pv("Линза GLM ресурсы (цепочка review_chain, run `tAIBE:pr-2`): accept на 76183ab0d")
+        self.assertEqual(first_run["lens"], second_run["lens"])
+        self.assertEqual(
+            quorum.quorum([first_run, second_run], head, ["SUCCESS"])[1:3],
+            (["release"], []),
+        )
+        self.assertEqual(
+            pv("Линза GLM resources (fast path): accept на 76183ab0d")["lens"],
+            "glm:resources (fast path)",
+        )
+
+        glm5 = pv("Линза GLM-5 корректность и отказы: accept на 76183ab0d")
+        self.assertEqual(glm5["lens"], "glm:корректность и отказы")
+
     def test_odd_unicode_does_not_raise(self):
         self.assertEqual(pv("Линза QA: changeſ на 76183ab0d")["verdict"], "changes")
         self.assertIsNone(pv("Линза QA: approve на " + " *_`" * 20000 + "76183ab0d"), "строка режется до 500 знаков")
@@ -572,6 +619,31 @@ class GithubPollTest(unittest.TestCase):
         p = self.ctx.state["github"]["prs"]["458"]
         self.assertEqual((p["checks"], p["head"]), (["SUCCESS"], "a" * 40))
         self.assertIn("author", p)
+
+    def test_latest_check_run_replaces_old_failure(self):
+        rollup = [
+            {"workflowName": "checks CI", "name": "dependency advisories (ratchet)",
+             "startedAt": "2026-12-04T13:28:30Z", "completedAt": "2026-12-04T13:28:47Z",
+             "conclusion": "FAILURE"},
+            {"workflowName": "checks CI", "name": "dependency advisories (ratchet)",
+             "startedAt": "2026-12-07T22:22:42Z", "completedAt": "2026-12-07T22:23:03Z",
+             "conclusion": "SUCCESS"},
+        ]
+        sources.run = lambda _cmd, stdin=None, timeout=30: (0, json.dumps({"statusCheckRollup": rollup}), "")
+        _, _, checks = gh_source._gh_pr(FakeGh.REPO, 600, "statusCheckRollup")
+        self.assertEqual(checks, ["SUCCESS"])
+        self.assertEqual(quorum.ci_state(checks), "ok")
+
+    def test_check_run_key_includes_workflow_name(self):
+        rollup = [
+            {"workflowName": "boards CI", "name": "lint", "startedAt": "2026-12-07T22:22:41Z",
+             "completedAt": "2026-12-07T22:23:18Z", "conclusion": "SUCCESS"},
+            {"workflowName": "checks CI", "name": "lint", "startedAt": "2026-12-07T22:22:42Z",
+             "completedAt": "2026-12-07T22:23:01Z", "conclusion": "FAILURE"},
+        ]
+        sources.run = lambda _cmd, stdin=None, timeout=30: (0, json.dumps({"statusCheckRollup": rollup}), "")
+        _, _, checks = gh_source._gh_pr(FakeGh.REPO, 600, "statusCheckRollup")
+        self.assertCountEqual(checks, ["SUCCESS", "FAILURE"])
 
     def test_lens_accepts_reach_quorum_and_author_line_is_not_changes(self):
         """TB-84, повтор HR #478: строка автора «Голова <sha> — … (CHANGES на <старая>)» раньше давала changes на голову."""
