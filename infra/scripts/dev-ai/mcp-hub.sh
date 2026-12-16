@@ -308,21 +308,16 @@ ensure_runtime() {
 }
 
 spawn_hub() {
-  local github_pat
   if [ ! -f "$CONFIG_DIR/mcp.json" ]; then
     echo "✗ хаб: нет $CONFIG_DIR/mcp.json — npm run mcp-hub:sync" >&2
     return 1
   fi
   ensure_runtime || { echo "✗ хаб: не удалось поставить @1mcp/agent@$ONE_MCP_VERSION" >&2; return 1; }
   patch_admin || echo "⚠ ссылки хаба в админку не встроены" >&2
-  # Тот же порядок, что у mcp-auth-headers.sh: env → Keychain → gh auth token.
-  github_pat="$(bash "$SCRIPT_DIR/mcp-secret.sh" GITHUB_PAT 2>/dev/null || gh auth token 2>/dev/null || true)"
-  [ -n "$github_pat" ] || echo "⚠ GITHUB_PAT не найден (env / Keychain hr-helper-mcp / gh auth) — github ответит 401" >&2
   rotate_log "$HUB_LOG"
   # Рабочий каталог хаба — обслуживаемая копия: по нему status и check видят, чей код у stdio-серверов.
   cd "$SERVE_ROOT"
-  # Секрет — через окружение процесса, не аргументом: аргументы видны всем в ps.
-  HR_HELPER_ROOT="$SERVE_ROOT" SERENA_HTTP_PORT="$SERENA_PORT" GITHUB_PAT="$github_pat" \
+  HR_HELPER_ROOT="$SERVE_ROOT" SERENA_HTTP_PORT="$SERENA_PORT" \
     spawn_detached "$HUB_LOG" "$ONE_MCP_BIN" serve \
     --config "$CONFIG_DIR/mcp.json" \
     --transport http --host 127.0.0.1 --port "$HUB_PORT" \
