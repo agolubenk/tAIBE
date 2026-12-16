@@ -83,6 +83,8 @@ class OwuiClient:
             why = res["stats"].get("done_reason") or "empty"
             return Result(False, error=f"{name}: пустой ответ ({why}, рассуждение {len(res['thinking'])} симв.)")
         text = res["content"]
+        if res["stats"].get("done_reason") == "length":  # 16.12: «не JSON» у Huihui — срез или формат? видно сразу
+            return Result(False, error=f"{name}: ответ срезан по num_predict {options['num_predict']}")
         if text.lstrip().startswith(THINK_START) and THINK_END not in text:
             return Result(False, error=f"{name}: рассуждение не закончено (num_predict {options['num_predict']})")
         if THINK_END in text:  # Kimi-VL-Thinking пишет рассуждение в ответ: ◁think▷ … ◁/think▷ JSON (замер 16.12)
