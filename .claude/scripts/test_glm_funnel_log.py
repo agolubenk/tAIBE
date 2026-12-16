@@ -75,6 +75,18 @@ class FunnelLogTest(unittest.TestCase):
         self.assertIn("прервано 1", F.report(path=self.log, now=lambda: 200.0))
         self.assertIn("проверок нет", F.report(path=Path(self.tmp.name) / "none.jsonl", now=lambda: 200.0))
 
+    def test_check_without_end_still_counts_tokens(self):
+        t0 = 1797674400.0
+        F.start("642", "", quota=quota(1000), now=lambda: t0, path=self.log)  # роль не вызвала end
+        text = F.report(path=self.log, now=lambda: t0 + 7200)
+        self.assertIn("без конца 1", text)
+        self.assertIn("Без end: 1 (PR 642); выход токенов за их окна (до 3 ч) — 450", text)
+
+    def test_flag_is_not_a_value(self):
+        with mock.patch.object(F, "start", return_value="x") as st, mock.patch("builtins.print"):
+            F.main(["start", "--pr", "--card", "TB-1"])
+        st.assert_called_once_with("", "TB-1")
+
 
 if __name__ == "__main__":
     unittest.main()

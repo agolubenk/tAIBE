@@ -161,7 +161,10 @@ def _p90(xs):
     return round(sorted(xs)[max(0, int(len(xs) * 0.9 + 0.5) - 1)]) if xs else "—"
 
 
-def report(days: int = 7, path: Path = LOG, now=time.time) -> str:
+OPEN_WINDOW = 3 * 3600  # проверка без end: токены — от start до следующего start сессии, не дольше 3 ч
+
+
+def report(days: int = 7, path: Path = LOG, now=time.time, home: Path | None = None) -> str:
     since = now() - days * 86400
     rs = [r for r in rows(path) if r.get("at", 0) >= since]
     starts = {r["id"]: r for r in rs if r.get("ev") == "start"}
@@ -190,6 +193,17 @@ def report(days: int = 7, path: Path = LOG, now=time.time) -> str:
         lines.append(f"Токены {m} на проверку (медиана): вход {_med([p['in'] for p in per])}, кэш "
                      f"{_med([p['cache'] for p in per])}, выход {_med([p['out'] for p in per])}, вызовов "
                      f"{_med([p['calls'] for p in per])} — по {len(per)} проверкам.")
+    lost = sorted((s for i, s in starts.items() if i not in ends), key=lambda s: s["at"])
+    if lost:  # роль не вызвала end (лимит, обрыв сессии): токены всё равно есть в транскриптах (линза-девиант 16.12)
+        nxt = {}
+        for s in sorted(starts.values(), key=lambda s: s["at"]):
+            for prev in [x for x in lost if x.get("session") == s.get("session") and x["at"] < s["at"]]:
+                nxt.setdefault(prev["id"], s["at"])
+        tok = [session_tokens(s.get("session", ""), s["at"], min(nxt.get(s["id"], 1e18), s["at"] + OPEN_WINDOW,
+                                                                 now()), home) for s in lost]
+        out = sum(v["out"] for t in tok for v in t.values())
+        lines.append(f"Без end: {len(lost)} (PR {', '.join(str(s.get('pr') or 0) for s in lost[:10])}); выход токенов "
+                     f"за их окна (до 3 ч) — {out}: проверки, которые роль не закрыла, в расчёт выше не вошли.")
     lines.append(f"Находки: {found}, принято {acc} ({round(100 * acc / found) if found else 0} %), отклонено "
                  f"{sum(int(e.get('rejected') or 0) for e in real)}; проверок с принятой находкой "
                  f"{sum(1 for e in real if int(e.get('accepted') or 0) > 0)} из {len(real)}; вердикт changes — "
@@ -199,8 +213,9 @@ def report(days: int = 7, path: Path = LOG, now=time.time) -> str:
 
 def main(argv: list) -> int:
     cmd, args = (argv[0] if argv else ""), argv[1:]
-    opt = lambda name, default="": args[args.index(name) + 1] if name in args and args.index(name) + 1 < len(args) \
-        else default  # noqa: E731
+    def opt(name: str, default: str = "") -> str:  # значение — следующее слово, если это не другой флаг
+        i = args.index(name) + 1 if name in args else len(args)
+        return args[i] if i < len(args) and not args[i].startswith("--") else default
     if cmd == "start":
         print(start(opt("--pr"), opt("--card")))
         return 0
