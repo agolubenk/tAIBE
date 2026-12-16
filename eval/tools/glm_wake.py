@@ -32,11 +32,15 @@ ERR_SCAN = 14            # нижних непустых строк экрана
 WAKE_GAP = 15 * 60       # с: сбой без времени сброса — будить не раньше
 RESET_PAD = 120          # с после времени сброса Z.AI
 KEEP = 2 * 24 * 3600     # с: записи старше — из состояния вон
+REWAKE = 3600            # с: та же ошибка после побудки (текст без id запроса) — будить снова не раньше
 ZAI_TZ = timezone(timedelta(hours=8))
-ERR_RE = re.compile(r"API Error\b")
+ERR_RE = re.compile(r"^\W*API Error\b")  # строка вывода claude («⎿ API Error: …»), не цитата в ответе модели
 LIMIT_RE = re.compile(r"\[(1308|1310)\]")
 POISON_RE = re.compile(r"\[1210\]")
+# Временный сбой — будить; прочие ошибки API (400, 401, …) клавишами не лечатся: владелец.
+RETRY_RE = re.compile(r"API Error:?\s*(5\d\d|529)\b|overloaded|Connection error|ECONNRESET|timed? ?out", re.I)
 RESET_RE = re.compile(r"reset at (\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)")
+RESET_TIGHT = re.compile(r"resetat(\d{4}-\d\d-\d\d)(\d\d:\d\d:\d\d)")  # перенос строки внутри времени (узкая панель)
 
 
 def state_path():
@@ -65,10 +69,13 @@ def error_block(shown):
 def reset_at(text):
     """Время сброса лимита Z.AI (UTC) из текста ошибки; None — нет или не разобрать."""
     m = RESET_RE.search(text)
-    if not m:
+    stamp = m.group(1) if m else None
+    if not stamp and (m := RESET_TIGHT.search(re.sub(r"\s+", "", text))):
+        stamp = f"{m.group(1)} {m.group(2)}"
+    if not stamp:
         return None
     try:
-        return datetime.strptime(m.group(1), "%Y-%m-%d %H:%M:%S").replace(tzinfo=ZAI_TZ).astimezone(timezone.utc)
+        return datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S").replace(tzinfo=ZAI_TZ).astimezone(timezone.utc)
     except ValueError:
         return None
 
@@ -83,7 +90,9 @@ def due(text, seen, now):
             return now - seen >= WAKE_GAP, "limit, no reset time"
         left = when.timestamp() + RESET_PAD - now
         return left <= 0, f"limit until {when:%H:%M} UTC" if left > 0 else "limit reset passed"
-    return now - seen >= WAKE_GAP, "api error"
+    if RETRY_RE.search(text):
+        return now - seen >= WAKE_GAP, "api error"
+    return False, "api error, not a limit: owner"
 
 
 def glm_session(sess):
@@ -92,9 +101,11 @@ def glm_session(sess):
 
 
 def wake(sx=None, sleep=time.sleep, now=None, log=print):
-    """Один проход по панелям ролей; [{line, role, pane, action, woke}] — панели с ошибкой API."""
+    """Один проход по панелям ролей; [{line, role, pane, action, woke}] — панели с ошибкой API. Будит не больше
+    одной роли за проход (сторож — раз в 10 мин): после сброса роли встают по очереди, а не съедают окно кредитов
+    разом холодным контекстом (линза ресурсов 16.12: ~165–196 кредитов на роль за первый вызов после паузы)."""
     sx, now = sx or L.Sys(), time.time() if now is None else now
-    st, out = load(), []
+    st, out, woken = load(), [], False
     panes = LU.role_panes()
     procs = sx.procs() if panes else None
     for line, role, pane, tty, _path in panes:
@@ -110,12 +121,14 @@ def wake(sx=None, sleep=time.sleep, now=None, log=print):
         prev = st.get(line)
         rec = prev if isinstance(prev, dict) and prev.get("sha") == sha else {"sha": sha, "seen": now}
         st[line] = rec
-        if rec.get("woke"):
+        if rec.get("woke") and now - rec["woke"] < REWAKE:
             continue
         go, why = due(text, rec["seen"], now)
+        if go and woken:
+            go, why = False, "one wake per pass"
         got = LU.wake_idle(pane, sleep, sessions[0]) if go else {"action": "no keys: " + why, "woke": False}
         if go:
-            rec["woke"] = now
+            rec["woke"], woken = now, True
         out.append({"line": line, "role": role, "pane": pane, "action": got["action"], "woke": got["woke"]})
         log(f"glm-wake: {role or line} — {got['action']}")
     st = {k: v for k, v in st.items() if isinstance(v, dict) and now - v.get("seen", 0) < KEEP}

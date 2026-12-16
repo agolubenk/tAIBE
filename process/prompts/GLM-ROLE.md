@@ -17,12 +17,13 @@ author: you are not a participant.
      `--diff-file <file> --body-file <file>` (`git diff origin/board-agents...HEAD > <file>`) and give `0` as `<PR>`.
      Do not run `review_chain.sh`: its next steps are opencode and Claude.
    - A lens of a peer session (SendMessage or the Nerve).
-   - A subagent with one explicit lens. Start subagents one at a time, never in parallel: each one spends credits.
+   - A subagent with one explicit lens. Give it `model: haiku` (glm-5.3-flash, 0.4x credits) and a short brief.
+     Start subagents one at a time, never in parallel. A lens subagent costs about 200–500 credits (13.12).
 3. Put the block «участники (линзы) → возражения → решение, отклонённые альтернативы, цифры» in the PR body or the card.
 4. If fewer than 3 participants answered, keep the card «в работе». Do not move it to «на ревью». Write the reason.
 5. Mechanics with no choice (a rename, a generated file) need no check. Write «механика — без проверки».
 
-## Credits (Lite plan: 2000 per 5 hours, 10000 per week)
+## Credits (Pro plan: 12000 per 5 hours, 60000 per week — `glm_quota.py quota`, 16.12)
 
 1. Before a job, run `python3 -I .claude/scripts/glm_quota.py quota`.
 2. In peak hours (Mon–Fri 09:00–13:00 MSK) GLM-5.3 costs 3x. Do short tasks only.

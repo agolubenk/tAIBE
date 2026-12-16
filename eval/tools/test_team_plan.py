@@ -120,7 +120,9 @@ class UpTest(Base):
             self.run_up()
         self.assertEqual(self.spawned, [("hr-helper", "coord"), ("taibe", "coord"), ("hr-helper", "release"),
                                         ("taibe", "release")])
-        self.assertTrue(any("потолок 4" in m for m in self.log))
+        self.assertTrue(any("GLM Code — до 4" in m for m in self.log))
+        self.assertEqual(self.notes, [])  # предел GLM — не «мало памяти»: записки владельцу нет
+        self.assertEqual(TP.load_state().get("cap"), 12)  # сохранённый потолок — памяти, не GLM: смена на Claude — сразу 12
         self.assertEqual(len(woke), 1)  # проход побудки GLM — после открытия ролей
 
     def test_glm_wake_skipped_for_claude_and_on_pause(self):

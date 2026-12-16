@@ -31,6 +31,15 @@ class Parse(unittest.TestCase):
         self.assertIsNone(GW.error_block(screen("⏺ Готово: PR #640")))
         old = screen(LIMIT, *[f"⏺ шаг {i}" for i in range(20)])  # ошибка давно, роль работала дальше
         self.assertIsNone(GW.error_block(old))
+        quoted = screen("⏺ В логе было «API Error: 529» — уже разобрался, PR #641 готов")  # цитата, не вывод claude
+        self.assertIsNone(GW.error_block(quoted))
+
+    def test_wrapped_reset_time(self):
+        wrapped = "API Error: 429 [1308] Your limit will reset at 2026-12-14 00:4 8:00]"  # перенос узкой панели
+        self.assertEqual(GW.reset_at(wrapped), datetime(2026, 12, 13, 16, 48, tzinfo=timezone.utc))
+
+    def test_other_api_error_needs_owner(self):
+        self.assertEqual(GW.due("API Error: 401 invalid token", 0, 10 ** 10)[0], False)
 
     def test_reset_time_is_beijing(self):
         when = GW.reset_at(LIMIT)
@@ -89,6 +98,14 @@ class Wake(unittest.TestCase):
         self.assertEqual(self.woken, ["%1"])
         st = json.loads(GW.state_path().read_text())
         self.assertNotIn("Usage", json.dumps(st))  # текст экрана не пишется
+
+    def test_one_wake_per_pass(self):
+        panes = [("L1", "coord", "%1", "/dev/ttys1", "/r"), ("L2", "plan", "%2", "/dev/ttys2", "/r")]
+        with mock.patch.object(GW.LU, "role_panes", lambda: panes):
+            got = self.run_at(10 ** 10)
+            self.assertEqual([g["woke"] for g in got], [True, False])
+            self.assertEqual(self.run_at(10 ** 10 + 600)[0]["woke"], True)  # следующий проход — следующая роль
+        self.assertEqual(self.woken, ["%1", "%2"])
 
     def test_claude_session_untouched(self):
         self.sess = {"pid": 78, "status": "idle", "entrypoint": "cli"}

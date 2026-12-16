@@ -57,10 +57,15 @@ set -euo pipefail
 
 TOOLS="$(cd "$(dirname "$0")" && pwd)"
 # Главный исполнитель (владелец 16.12, harness.py): claude или glm-code — роль на GLM запускает glm_role.sh.
-# Свой CLAUDE_BIN вызывающего главнее (обёртка с --settings для сессии без генома).
-if [ -z "${CLAUDE_BIN:-}" ] && [ -f "$TOOLS/harness.py" ]; then
-  CLAUDE_BIN="$(python3 -I "$TOOLS/harness.py" bin 2>/dev/null || true)"
-fi
+# CLAUDE_BIN, унаследованный от роли (glm_role.sh, сам claude: glm-code ставит путь claude), решает не он, а выбор
+# владельца — иначе наследник роли GLM открылся бы на Claude, а линия после смены исполнителя — на прежнем. Своя
+# обёртка вызывающего (другое имя файла: --settings для сессии без генома) главнее.
+case "${CLAUDE_BIN:-}" in
+  "" | claude | */claude | */glm_role.sh)
+    if [ -f "$TOOLS/harness.py" ]; then CLAUDE_BIN="$(python3 -I "$TOOLS/harness.py" bin 2>/dev/null || true)"; fi ;;
+esac
+# Старт GLM дольше (glm-sync, прокси, проба ключа до 20 с): ждать сессию роли дольше, иначе Контроль не сядет.
+case "${CLAUDE_BIN:-}" in */glm_role.sh) SPAWN_WAIT="${SPAWN_WAIT:-180}" ;; esac
 CWD="$PWD"
 TERMINAL="${SPAWN_TERMINAL:-}"
 PROMPT_DIR=""

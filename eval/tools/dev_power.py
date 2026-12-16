@@ -299,9 +299,14 @@ def uninstall(log=print):
     for label in (LABEL_UP, LABEL_KEEPER):
         run("launchctl", "bootout", f"{domain()}/{label}")
     for p in (plist(LABEL_UP), plist(LABEL_KEEPER),
-              home() / "Desktop" / DESKTOP_ON, home() / "Desktop" / DESKTOP_OFF,
-              home() / "Desktop" / DESKTOP_GLM):
+              home() / "Desktop" / DESKTOP_ON, home() / "Desktop" / DESKTOP_OFF):
         p.unlink(missing_ok=True)
+    helper = home() / "Desktop" / DESKTOP_GLM  # свой файл владельца (без MARK) не трогаем
+    try:
+        if MARK in helper.read_text(encoding="utf-8"):
+            helper.unlink()
+    except OSError:
+        pass
     # ~/.local/bin/glm-tmux убираем, только если он не правлен руками (совпадает с копией слоя).
     glm_tmux = home() / ".local" / "bin" / "glm-tmux"
     try:

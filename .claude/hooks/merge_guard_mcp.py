@@ -80,7 +80,7 @@ def oq_identity(tool, inp, sid, get_sessions, get_line=own_line):
     me = next((s for s in get_sessions() if s.get("sessionId") == sid), None)
     name = str(me.get("name", "")) if me else ""
     if not name:
-        return "в oq_agent_status session — только своё имя, а этой сессии нет в реестре ~/.claude/sessions"
+        return "в oq_agent_status session — только своё имя, а этой сессии нет в реестре (~/.claude, ~/.glm-code)"
     if value in (name, name.rsplit("-", 1)[-1]):
         return None
     if value.startswith("r.") and value == get_line(sid):

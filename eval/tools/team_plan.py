@@ -370,18 +370,21 @@ def _run(st, limit, log, team, warn, crit, roles, roots):
         log(f"команда: {why} — роли не открываю")
         return 0
     cap = ceiling(st["mem"], st.get("cap", total), warn, team)
-    hcap = H.role_cap(H.current())  # владелец 16.12: на glm-code — до 4 ролей по приоритету (план Lite)
-    if hcap:
-        cap = min(cap, hcap)
+    # Владелец 16.12: на glm-code — только первые hcap ролей плана по приоритету, как в keep(): роль дальше не
+    # открывается и наследника не получает. Потолок памяти (cap, его сохранение и записки владельцу) — отдельно.
+    hcap = H.role_cap(H.current())
+    todo = steps[:hcap] if hcap else steps
     log("команда: " + " · ".join(f"{s} {n}" for s, n in split.items()) + f" ({src}), открыто "
-        f"{len([x for x in steps if x in live])}, потолок {cap}")
+        f"{len([x for x in steps if x in live])}, потолок {cap}" + (f", GLM Code — до {hcap}" if hcap else ""))
     tries, now, blocked = st.setdefault("roles", {}), time.time(), []
     opened = 0
-    for s, r in steps:
+    for s, r in todo:
         key = f"{s}/{r}"
         if (s, r) in live or s in bad:
             tries.pop(key, None) if (s, r) in live else None
             continue
+        if hcap and len(live) >= hcap:  # живые роли прежнего исполнителя тоже в счёте: всего на Mac — не больше hcap
+            break
         free = TS.Sys().mem_free()
         cap = min(cap, ceiling(free, cap, warn, team))  # за запуск потолок только опускается
         if len(live) >= cap:  # и роли сверх доли: после смены доли они работают, всего — не больше потолка

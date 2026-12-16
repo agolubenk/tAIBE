@@ -21,12 +21,21 @@ CFG="${CLAUDE_CONFIG_DIR:-${GLM_CODE_HOME:-$HOME/.glm-code}}"
 
 if [ "${1:-}" = "--helper-loop" ]; then
   shift
-  sid="$(uuidgen | tr 'A-Z' 'a-z')"; first=1
+  # Быстрый выход (< 60 с: нет ключа, нет glm-code, разговор не создан — --resume ему некуда) — новый разговор;
+  # 3 быстрых подряд — стоп: иначе цикл раз в 10 с запускает glm-code с пробой ключа, пока окно открыто.
+  sid="$(uuidgen | tr 'A-Z' 'a-z')"; first=1; quick=0
   while :; do
+    t0=$SECONDS
     if [ "$first" = 1 ]; then "$0" --helper --name glm-helper --session-id "$sid" "$@"
     else "$0" --helper --name glm-helper --resume "$sid"; fi
-    rc=$?; first=0
-    echo; echo "GLM-помощник вышел (код $rc). Продолжу тот же разговор через 10 с — Ctrl+C, чтобы остановить."
+    rc=$?
+    if [ $((SECONDS - t0)) -lt 60 ]; then quick=$((quick + 1)); else quick=0; fi
+    if [ "$quick" -ge 3 ]; then
+      echo; echo "GLM-помощник 3 раза подряд вышел быстрее минуты (код $rc) — цикл остановлен. Проверь glm-code и ключ."
+      exit "$rc"
+    fi
+    if [ "$quick" -gt 0 ]; then sid="$(uuidgen | tr 'A-Z' 'a-z')"; first=1; else first=0; fi
+    echo; echo "GLM-помощник вышел (код $rc). Продолжу через 10 с — Ctrl+C, чтобы остановить."
     sleep 10 || break
   done
   exit 0
@@ -49,6 +58,7 @@ for f in "${parts[@]}"; do cat "$f"; printf '\n\n'; done > "$tmp"
 chmod 600 "$tmp" && mv -f "$tmp" "$prompt"
 
 export CLAUDE_CONFIG_DIR="$CFG"
+export GLM_CODE_PLAN_ONLY=1  # только ключ Coding Plan: на лимите (429) — ждать сброса, не платный General API (glm-code)
 export GLM_CODE_MODEL="${GLM_CODE_MODEL:-glm-5.3}" GLM_CODE_SMALL_FAST_MODEL="${GLM_CODE_SMALL_FAST_MODEL:-glm-5.3-flash}"
 export GLM_CODE_MAX_CONTEXT_TOKENS="${GLM_CODE_MAX_CONTEXT_TOKENS:-256000}"
 export CLAUDE_CODE_AUTO_COMPACT_WINDOW="${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-200000}"

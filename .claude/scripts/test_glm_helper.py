@@ -36,6 +36,16 @@ class QuotaTest(unittest.TestCase):
         self.assertEqual((q["h5"]["used"], q["h5"]["total"], q["h5"]["left"]), (765, 2000, 1234))
         self.assertEqual(q["week"]["total"], 10000)
 
+    def test_parse_unstarted_window(self):
+        """16.12: окно 5 ч не начато (0 потрачено) — Z.AI не шлёт nextResetTime; это не ошибка формы ответа."""
+        fresh = json.loads(json.dumps(ANSWER))
+        lim = fresh["data"]["limits"][0]
+        lim.update(currentValue=0, remaining=2000, percentage=0)
+        del lim["nextResetTime"]
+        q = gq.parse_quota(json.dumps(fresh))
+        self.assertIsNone(q["h5"]["reset"])
+        self.assertIn("окно не начато", gq.summary(q, TUE_NIGHT))
+
     def test_parse_errors(self):
         with self.assertRaises(ValueError):
             gq.parse_quota(json.dumps({"success": False, "msg": "token expired"}))

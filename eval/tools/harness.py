@@ -9,7 +9,7 @@
 Выбор делает ярлык «Разработка ВКЛ» (agents_up.py --harness ask) и хранит его в файле Mac (не в git): сторож команды,
 наследники по handoff и подъём после сбоя берут тот же исполнитель. Всё остальное — роли, геномы, Нерв, линии, tmux,
 merge-guard, очередь — общее: роль на GLM — тот же Claude Code с CLAUDE_CONFIG_DIR=~/.glm-code и моделями Z.AI
-(обёртка glm_role.sh). Отличия glm-code — три: потолок ролей (GLM_ROLE_CAP, план Lite), обязательная адверсариальная
+(обёртка glm_role.sh). Отличия glm-code — три: потолок ролей (GLM_ROLE_CAP, план Pro), обязательная адверсариальная
 проверка и правила кредитов в системном промпте (process/prompts/GLM-ROLE.md), подъём после 429 — glm_wake.py.
 """
 import os
@@ -24,7 +24,7 @@ TOOLS = Path(__file__).resolve().parent
 NAMES = ("claude", "glm-code")
 LABELS = {"claude": "Claude", "glm-code": "GLM Code"}
 DEFAULT = "claude"
-GLM_ROLE_CAP = 4  # владелец 16.12: на GLM Lite (2000 кредитов / 5 ч) — до 4 ролей по приоритету команды
+GLM_ROLE_CAP = 4  # владелец 16.12: на GLM — до 4 ролей по приоритету команды (Pro: 12000 кредитов / 5 ч, 60000 / нед.)
 ASK_WAIT = 120     # с: окно выбора без ответа — прошлый выбор
 
 

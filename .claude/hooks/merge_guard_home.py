@@ -6,7 +6,8 @@
 import os
 import re
 
-# ~/.claude/<папка>: реестр сессий (кто Контроль), снимок shell и окружение сессии (их shell выполняет до команды).
+# ~/.claude/<папка> и ~/.glm-code/<папка> (дом GLM Code, владелец 16.12): реестр сессий (кто Контроль), снимок shell и
+# окружение сессии (их shell выполняет до команды).
 GUARDED_HOME_DIRS = ("sessions", "shell-snapshots", "session-env")
 GUARDED_HOME_FILES = ("settings.json", "settings.local.json")
 # Файлы запуска shell (в ~ и в $ZDOTDIR): задают имена, функции и alias до текста команды — хук их не видит.
@@ -21,7 +22,7 @@ SHELL_INIT = {".zshenv", ".zshrc", ".zprofile", ".zlogin", ".zlogout", ".bashrc"
 MORE_WRITES = (r"""|['"]\s*(\+<|\+?>{1,2})|>{1,2}\s*['"$(/~]|\.open\(\s*(mode\s*=\s*)?['"][wax]|(?<!\w)(sys|f|bin)?write\b"""
                r"""|WriteStream|put_contents|O_(WRONLY|RDWR|APPEND|CREAT|TRUNC)"""
                r"""|\b(copy\w*|move|(sym)?link(Sync)?|truncate|cpSync)\s*\(|FileUtils""")
-HOME_WRITE = re.compile(r"\.claude/(sessions|shell-snapshots|session-env)\b"
+HOME_WRITE = re.compile(r"\.(?:claude|glm-code)/(sessions|shell-snapshots|session-env)\b"
                         rf"|(?<![\w.])({'|'.join(re.escape(n) for n in sorted(SHELL_INIT))})(?![\w.])", re.I)
 
 
