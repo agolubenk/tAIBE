@@ -33,6 +33,7 @@ import team_status as TS  # noqa: E402
 import team_plan as TP  # noqa: E402
 
 OPS = "ops"
+CANCEL = 3  # окно выбора исполнителя закрыто «Отмена»: ничего не включено (ярлык печатает это, а не «роли работают»)
 GLM_PORTS = {8792: "glm-proxy", 8788: "headroom"}  # прокси-контур GLM (~/.local/bin/glm-headroom): рерайт, headroom
 GLM_OLD_PORTS = {8790: "glm-proxy до 16.12"}  # прежний порт рерайта (занят UI консилиума): «ВЫКЛ» снимает и его
 GLM_TMUX = ("glm-taibe", "glm")  # сессии сервера tmux по умолчанию от прежних ярлыков «GLM Code ВКЛ» и glm-tmux
@@ -178,11 +179,14 @@ def down(yes):
 
 
 def glm_off(log):
-    """Контур GLM — при любом исполнителе: tmux-сессии прежних ярлыков (сервер по умолчанию) и прокси :8792/:8788 (и прежний :8790).
+    """Контур GLM — при любом исполнителе: tmux-сессии прежних ярлыков (сервер по умолчанию), GLM-помощник (`tmux -L
+    glm-helper`) и прокси :8792/:8788 (и прежний :8790).
     Процесс порта снимается, только если это наш прокси (команда glm-proxy/server.mjs или headroom proxy)."""
     for name in GLM_TMUX:
         if D.run(T.tmux_bin(), "kill-session", "-t", f"={name}").returncode == 0:
             log(f"  ✓ tmux-сессия {name} (GLM) закрыта")
+    if D.run(T.tmux_bin(), "-L", D.HELPER_TMUX, "kill-server").returncode == 0:  # ярлык «GLM-помощник»
+        log("  ✓ GLM-помощник остановлен")
     for port, what in {**GLM_PORTS, **GLM_OLD_PORTS}.items():
         for pid in D.run("lsof", "-nP", "-t", f"-iTCP:{port}", "-sTCP:LISTEN").stdout.split():
             cmd = D.run("ps", "-o", "command=", "-p", pid).stdout
@@ -204,13 +208,20 @@ def glm_on(log):
     log(f"  {'✓' if r.returncode <= 1 else '✗'} GLM API через {r.stdout.strip() or '?'}")
 
 
+def live_roles():
+    return [w for w in T.tmux("list-windows", "-a", "-F", "#{session_name}").stdout.split() if w != OPS]
+
+
 def pick(want):
     """Исполнитель на это включение: ask — окно выбора (прошлый выбор по умолчанию), имя — сразу. None — отмена.
-    Смена при живых ролях: они доработают на прежнем, новые роли и наследники — на новом."""
-    before = H.current()
+    Роли уже работают — ask не спрашивает (повторный «ВКЛ» только открывает окно ролей): команда не смешивает
+    исполнителей; сменить — «ВЫКЛ», затем «ВКЛ». Явное имя при живых ролях: они доработают на прежнем."""
+    before, roles = H.current(), live_roles()
+    if want == "ask" and roles:
+        print(f"исполнитель: {H.LABELS[before]} (роли работают: {len(roles)}) — сменить: «Разработка ВЫКЛ», затем «ВКЛ»")
+        return before
     got = H.ask() if want == "ask" else H.choose(want)
     if got and got != before:
-        roles = [w for w in T.tmux("list-windows", "-a", "-F", "#{session_name}").stdout.split() if w != OPS]
         print(f"исполнитель: {H.LABELS[before]} → {H.LABELS[got]}"
               + (f". Живые роли ({len(roles)}) доработают на {H.LABELS[before]}; сменить сразу — «Разработка ВЫКЛ», "
                  "затем «ВКЛ»" if roles else ""))
@@ -274,7 +285,7 @@ def main(argv=None):
         return down(a.yes)
     if a.harness and not a.status and not pick(a.harness):
         print("Разработка не включена — исполнитель не выбран.")
-        return 1
+        return CANCEL
     if not a.status:
         if a.attach:
             T.claim_attach()  # роль, открытая сторожем до подключения окна, не откроет второе окно Terminal

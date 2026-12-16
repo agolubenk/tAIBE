@@ -3,7 +3,9 @@
 # ~/.local/bin/glm-code (Claude Code с CLAUDE_CONFIG_DIR=~/.glm-code, ключ Coding Plan, прокси-контур :8788 → :8792).
 #
 #   eval/tools/glm_role.sh [аргументы claude]            роль команды: spawn_session.sh ставит его в CLAUDE_BIN
-#   eval/tools/glm_role.sh --helper [аргументы claude]   GLM-помощник в отдельном окне (ярлык «GLM-помощник»)
+#   eval/tools/glm_role.sh --helper [аргументы claude]   GLM-помощник, один запуск
+#   eval/tools/glm_role.sh --helper-loop                  нонстоп-помощник: вышел — через 10 с --resume того же
+#                                                         разговора (ярлык «GLM-помощник» — в tmux -L glm-helper)
 #
 # В системный промпт добавляется process/prompts/GLM-ROLE.md (адверсариальная проверка, кредиты, секреты) и
 # WORK-LOOP.md; у помощника первым — его карточка GLM-HELPER.md. Подтверждений нет: defaultMode bypassPermissions
@@ -16,6 +18,19 @@ LAYER="$(cd "$TOOLS/../.." && pwd)"
 GC="${GLM_ROLE_GC:-$HOME/.local/bin/glm-code}"
 CFG="${CLAUDE_CONFIG_DIR:-${GLM_CODE_HOME:-$HOME/.glm-code}}"
 [ -x "$GC" ] || { echo "glm_role: нет $GC — GLM Code не установлен (~/.glm-code/README.md)" >&2; exit 127; }
+
+if [ "${1:-}" = "--helper-loop" ]; then
+  shift
+  sid="$(uuidgen | tr 'A-Z' 'a-z')"; first=1
+  while :; do
+    if [ "$first" = 1 ]; then "$0" --helper --name glm-helper --session-id "$sid" "$@"
+    else "$0" --helper --name glm-helper --resume "$sid"; fi
+    rc=$?; first=0
+    echo; echo "GLM-помощник вышел (код $rc). Продолжу тот же разговор через 10 с — Ctrl+C, чтобы остановить."
+    sleep 10 || break
+  done
+  exit 0
+fi
 
 parts=("$LAYER/process/prompts/GLM-ROLE.md" "$LAYER/process/prompts/WORK-LOOP.md")
 name=role

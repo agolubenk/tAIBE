@@ -10,7 +10,10 @@
 - Живые сессии, линии и сторожа видят оба дома (`~/.claude/sessions` и `~/.glm-code/sessions`, `lineage.session_files`). Счётчик лимита Нерва — только Claude (`~/.claude/projects`).
 - Смена исполнителя: «Разработка ВЫКЛ», затем «ВКЛ» с другим выбором. Без «ВЫКЛ» живые роли доработают на прежнем, новые и наследники — на новом.
 - «Разработка ВЫКЛ» гасит всё при любом исполнителе: сервер ролей, службы, прокси GLM (:8788, :8792), tmux-сессии прежних ярлыков GLM Code (`glm`, `glm-taibe`).
-- Без подтверждений: `~/.glm-code/settings.json` — `defaultMode: bypassPermissions`, `skipDangerousModePermissionPrompt`; ограждения — хуки (`~/.glm-code/hooks/guard.js`: секреты, push в `main`/`board-agents`, force, `reset --hard`, `clean`, рекурсивное удаление вне проекта; merge-guard геномов) и deny-список.
+- Без подтверждений: `~/.glm-code/settings.json` — `defaultMode: bypassPermissions`, `skipDangerousModePermissionPrompt`; ограждения — хуки (`~/.glm-code/hooks/guard.js`: секреты, любой `git push`, `reset --hard`, `clean`, рекурсивное удаление вне проекта; merge-guard геномов) и deny-список.
+- **Открыто (16.12):** guard запрещает любой `git push` — роль GLM доводит работу до коммита в своей ветке, PR открывает сессия Claude или владелец. Разрешить push веток `<track>/<topic>` (без force и без `main`/`board-agents`) — решение владельца.
+- Строка состояния окна ролей начинается с исполнителя (`Claude · …` / `GLM Code · …`, `tmux_host.status_line`). Повторный «ВКЛ» при живых ролях не спрашивает: команда не смешивает исполнителей.
+- Своих моделей ревью GLM берёт только шаг ai.hrhrm-v2.com (`glm_pr_review.py --backend owui`): `review_chain.sh` дальше идёт в opencode и Claude.
 
 Для владельца и сессий, которые дают помощнику задачи. Вторая рабочая сессия: тот же Claude Code, те же правила репозитория (`CLAUDE.md`, `.claude/rules/`, хуки, навыки,
 память), но модели — GLM из подписки владельца, а не лимит Claude. Задачи ему дают владелец (в его окне) и сессии
@@ -24,9 +27,10 @@ Claude (SendMessage на имя `glm-helper`, Нерв). Карточка рол
 
 ## Запуск
 
-- Ярлык на рабочем столе `GLM-помощник.command` (пишет `dev_power.py install`) — отдельное окно Терминала в
-  `~/Desktop/Development/tAIBE`: `glm_role.sh --helper`, без подтверждений; вышла сессия — через 10 с `--resume`
-  того же разговора (Ctrl+C в паузе закрывает окно).
+- Ярлык на рабочем столе `GLM-помощник.command` (пишет `dev_power.py install`) — отдельное окно Терминала, внутри —
+  свой сервер tmux `-L glm-helper` в `~/Desktop/Development/tAIBE`: `glm_role.sh --helper-loop`, без подтверждений;
+  вышла сессия — через 10 с `--resume` того же разговора. Закрыл окно — помощник работает дальше; повторный клик или
+  `tmux -L glm-helper attach` (в том числе с телефона по SSH) — снова к нему. Останавливает «Разработка ВЫКЛ».
 - Вручную: `python3 -I .claude/scripts/glm_helper.py launch` из корня tAIBE (свой дом `~/.claude-glm`, аргументы после
   `launch` уходят в `claude`).
 - Перед запуском печатается остаток кредитов и время сброса. Выход — `/exit`.

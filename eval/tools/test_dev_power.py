@@ -125,8 +125,8 @@ class InstallTest(Base):
         self.assertNotIn("--down", on.read_text())
         self.assertIn("agents_up.py --attach --harness ask", on.read_text())  # окно выбора исполнителя, затем роли
         helper = (self.home / "Desktop" / D.DESKTOP_GLM).read_text()
-        self.assertIn("glm_role.sh --helper --name glm-helper", helper)
-        self.assertIn("--resume $sid", helper)  # нонстоп: вышел — тот же разговор
+        self.assertIn("-L glm-helper new-session -A -s glm-helper", helper)  # закрыл окно — помощник работает
+        self.assertIn("glm_role.sh --helper-loop", helper)  # нонстоп: вышел — тот же разговор
         d = plistlib.loads(D.plist(D.LABEL_UP).read_bytes())
         self.assertTrue(d["RunAtLoad"])
         self.assertNotIn("KeepAlive", d)  # один раз при входе
@@ -189,9 +189,25 @@ class DownTest(Base):
         self.assertIn(("kill-session", "-t", "=glm-taibe"), [c[1:] for c in self.calls])
 
     def test_harness_cancel_starts_nothing(self):
-        with mock.patch.object(A.H, "ask", lambda: None), mock.patch("builtins.print"):
-            self.assertEqual(A.main(["--attach", "--harness", "ask"]), 1)
+        with mock.patch.object(A.H, "ask", lambda: None), mock.patch.object(A, "live_roles", lambda: []), \
+                mock.patch("builtins.print"):
+            self.assertEqual(A.main(["--attach", "--harness", "ask"]), A.CANCEL)
         self.assertEqual(self.acts("bootstrap") + self.acts("kickstart"), [])
+
+    def test_ask_skipped_while_roles_live(self):
+        """Повторный «ВКЛ» при живых ролях только открывает окно: команда не смешивает исполнителей."""
+        asked = []
+        with mock.patch.object(A.H, "ask", lambda: asked.append(1) or "glm-code"), \
+                mock.patch.object(A.H, "current", lambda: "claude"), \
+                mock.patch.object(A, "live_roles", lambda: ["taibe-coord"]), mock.patch("builtins.print"):
+            self.assertEqual(A.pick("ask"), "claude")
+        self.assertEqual(asked, [])
+
+    def test_glm_off_stops_helper_server(self):
+        calls = []
+        with mock.patch.object(D, "run", lambda *c, timeout=60: calls.append(c) or subprocess.CompletedProcess(c, 1, "", "")):
+            A.glm_off(lambda m: None)
+        self.assertIn(("-L", "glm-helper", "kill-server"), [c[1:] for c in calls])
 
 
 class Attach(Base):

@@ -11,9 +11,13 @@ with different lenses before it ships. Canon: `.claude/memory/chunks/process/adv
 author: you are not a participant.
 
 1. Lenses: correctness and failures · resource cost (server, network, the user's device) · product fit and simplicity.
-2. Participants, cheapest first: the local consilium (`infra/ai-council/review_chain.sh <PR> <out.json>`, our models
-   at ai.hrhrm-v2.com, no GLM credits); a lens of a peer session (SendMessage or the Nerve); a subagent with one
-   explicit lens. Start subagents one at a time, never in parallel: each one spends credits.
+2. Participants, cheapest first:
+   - Our models at ai.hrhrm-v2.com, no GLM credits. Run only this step:
+     `python3 infra/ai-council/glm_pr_review.py <PR> <out.json> lensmap --backend owui`. If there is no PR yet, add
+     `--diff-file <file> --body-file <file>` (`git diff origin/board-agents...HEAD > <file>`) and give `0` as `<PR>`.
+     Do not run `review_chain.sh`: its next steps are opencode and Claude.
+   - A lens of a peer session (SendMessage or the Nerve).
+   - A subagent with one explicit lens. Start subagents one at a time, never in parallel: each one spends credits.
 3. Put the block «участники (линзы) → возражения → решение, отклонённые альтернативы, цифры» in the PR body or the card.
 4. If fewer than 3 participants answered, keep the card «в работе». Do not move it to «на ревью». Write the reason.
 5. Mechanics with no choice (a rename, a generated file) need no check. Write «механика — без проверки».
