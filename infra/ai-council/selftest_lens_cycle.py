@@ -135,6 +135,13 @@ class LensCycleTest(unittest.TestCase):
         down = Fake({m: [Result(False, error="524")] * 2 for m in ("huihui", "kimi", "devstral")})
         self.assertFalse(self.run_cycle(down, scope="taibe:pr-10")[0].ok)
 
+    def test_parse_turn(self):
+        self.assertEqual(lc._parse('Вот ответ:\n```json\n{"votes": [], "new": []}\n```')["new"], [])
+        self.assertEqual(lc._parse('{"votes": [{"id": "F1", "vote": "agree", "reason": "строка\nдве"}], "new": []} хвост')
+                         ["votes"][0]["id"], "F1")
+        self.assertIsNone(lc._parse('{"verdict": "accept"}'))
+        self.assertIsNone(lc._parse("не JSON"))
+
     def test_evidence_rules(self):
         paths = lc.diff_paths(TASK)
         self.assertTrue(lc.evidence_ok("glm_wake.py:69", TASK, paths))

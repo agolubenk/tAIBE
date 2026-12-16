@@ -287,8 +287,15 @@ def run(client, scope: str, purpose: str, models: tuple, messages: list, tempera
 
 
 def _parse(text: str):
-    import cloud
-    parsed = cloud._parse_json_loose(text or "")
-    if not isinstance(parsed, dict) or not ({"votes", "new"} & set(parsed)):
-        return None
-    return parsed
+    """JSON хода: целиком, внутри ```json или между первой { и последней }. strict=False — переводы строк внутри
+    строк (частая ошибка моделей). Без импорта cloud: его сбой на импорте ронял бы всё ревью."""
+    text = text or ""
+    fenced = re.search(r"```(?:json)?\s*(.+?)```", text, re.S)
+    for cand in (text, fenced.group(1) if fenced else "", text[text.find("{"):text.rfind("}") + 1]):
+        try:
+            parsed = json.loads(cand, strict=False)
+        except ValueError:
+            continue
+        if isinstance(parsed, dict) and {"votes", "new"} & set(parsed):
+            return parsed
+    return None
