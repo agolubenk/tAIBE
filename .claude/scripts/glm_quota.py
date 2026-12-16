@@ -106,7 +106,8 @@ def parse_quota(raw: str) -> dict:
             if name:
                 out[name] = {"used": int(lim["currentValue"]), "total": int(lim["usage"]),
                              "left": int(lim["remaining"]), "pct": int(lim["percentage"]),
-                             "reset": float(lim["nextResetTime"]) / 1000}
+                             # окно 5 ч ещё не начато (0 потрачено) — без nextResetTime: сброса нет (16.12)
+                             "reset": float(lim["nextResetTime"]) / 1000 if lim.get("nextResetTime") else None}
     except (KeyError, TypeError, AttributeError) as e:
         raise ValueError(f"unknown answer shape ({type(e).__name__}: {e})") from e
     if "h5" not in out or "week" not in out:
@@ -132,7 +133,9 @@ def peak(now: dt.datetime) -> bool:
     return u.weekday() < 5 and PEAK_UTC[0] <= u.hour < PEAK_UTC[1]
 
 
-def msk(ts: float, now: float) -> str:
+def msk(ts: "float | None", now: float) -> str:
+    if ts is None:
+        return "— (окно не начато)"
     t = dt.datetime.fromtimestamp(ts, MSK)
     return t.strftime("%H:%M") if ts - now < 20 * 3600 else t.strftime("%d.%m %H:%M")
 

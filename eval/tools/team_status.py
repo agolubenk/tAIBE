@@ -117,7 +117,7 @@ def find_line(sx, role, line, since):
     """Сессия роли с линией line, чей файл sessions/<pid>.json появился после since (с). Полный ps — только
     когда такой файл есть: ожидание не жжёт CPU на каждом опросе."""
     fresh = []
-    for f in L.sessions_dir().glob("*.json") if L.sessions_dir().is_dir() else []:
+    for f in L.session_files():
         d = L.read_json(f)
         if isinstance(d, dict) and isinstance(d.get("pid"), int) and (d.get("startedAt") or 0) / 1000.0 >= since:
             fresh.append(d)
@@ -327,7 +327,7 @@ def live_sessions(sx):
     ~/.claude-mem/observer-sessions) — не сессии людей и ролей: их держит сам claude-mem, память видна в mem_warn."""
     procs = sx.procs()
     n = 0
-    for f in L.sessions_dir().glob("*.json"):
+    for f in L.session_files():
         d = L.read_json(f)
         if not isinstance(d, dict) or not isinstance(d.get("pid"), int):
             continue

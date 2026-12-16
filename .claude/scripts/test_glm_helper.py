@@ -36,6 +36,16 @@ class QuotaTest(unittest.TestCase):
         self.assertEqual((q["h5"]["used"], q["h5"]["total"], q["h5"]["left"]), (765, 2000, 1234))
         self.assertEqual(q["week"]["total"], 10000)
 
+    def test_parse_unstarted_window(self):
+        """16.12: окно 5 ч не начато (0 потрачено) — Z.AI не шлёт nextResetTime; это не ошибка формы ответа."""
+        fresh = json.loads(json.dumps(ANSWER))
+        lim = fresh["data"]["limits"][0]
+        lim.update(currentValue=0, remaining=2000, percentage=0)
+        del lim["nextResetTime"]
+        q = gq.parse_quota(json.dumps(fresh))
+        self.assertIsNone(q["h5"]["reset"])
+        self.assertIn("окно не начато", gq.summary(q, TUE_NIGHT))
+
     def test_parse_errors(self):
         with self.assertRaises(ValueError):
             gq.parse_quota(json.dumps({"success": False, "msg": "token expired"}))
@@ -208,14 +218,34 @@ class ConfigDirTest(unittest.TestCase):
             self.assertNotIn("secret", " ".join(cmd))  # the key is not in argv
 
     def test_child_env(self):
-        base = {"PATH": "/bin", "ZAI_API_KEY": "k1", "ANTHROPIC_API_KEY": "a", "CLAUDE_CODE_OAUTH_TOKEN": "o"}
+        base = {"PATH": "/bin", "ZAI_API_KEY": "k1", "ANTHROPIC_API_KEY": "a", "CLAUDE_CODE_OAUTH_TOKEN": "o",
+                "GLM_CODE_BASE_URL": "http://127.0.0.1:9"}
         env = h.child_env("secret", base, Path("/g"))
         self.assertEqual(env["ANTHROPIC_AUTH_TOKEN"], "secret")
         self.assertEqual(env["CLAUDE_CONFIG_DIR"], "/g")
+        self.assertEqual(env["ANTHROPIC_BASE_URL"], "http://127.0.0.1:9")  # SE-233: override wins
         self.assertEqual(env["ANTHROPIC_DEFAULT_HAIKU_MODEL"], h.FAST_MODEL)
-        self.assertEqual(env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "128000")
+        self.assertEqual(env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "200000")
+        self.assertEqual(env["GLM_CODE_MAX_CONTEXT_TOKENS"], "256000")
         for k in ("ZAI_API_KEY", "ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"):
             self.assertNotIn(k, env)
+
+    def test_base_url_dead_proxy_falls_back_direct(self):
+        """SE-233: no override, dead probe port -> direct Z.AI with a warning, not an exception."""
+        saved = h.PROXY_URL
+        h.PROXY_URL = "http://127.0.0.1:1"  # a port nothing listens on: skips the live probe deterministically
+        saved_env = os.environ.pop("GLM_CODE_BASE_URL", None)
+        try:
+            import contextlib, io  # noqa: E401
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                url = h.base_url()
+            self.assertEqual(url, h.DIRECT_URL)
+            self.assertIn("SE-233", err.getvalue())
+        finally:
+            h.PROXY_URL = saved
+            if saved_env is not None:
+                os.environ["GLM_CODE_BASE_URL"] = saved_env
 
 
 class RunLockedTest(unittest.TestCase):

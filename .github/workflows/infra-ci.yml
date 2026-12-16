@@ -36,6 +36,8 @@ jobs:
         run: node --test test/*.test.mjs
       - name: llm-gateway
         run: node --test infra/llm-gateway/test/*.test.mjs
+      - name: glm-proxy
+        run: node --test infra/glm-proxy/test/*.test.mjs
       - name: ai-council selftest
         working-directory: infra/ai-council
         run: |

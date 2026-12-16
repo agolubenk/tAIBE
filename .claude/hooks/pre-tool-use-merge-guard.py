@@ -22,6 +22,7 @@ import sys
 from pathlib import Path
 
 HOME_CLAUDE = Path.home() / ".claude"
+HOME_GLM = Path.home() / ".glm-code"  # дом GLM Code (eval/tools/glm_role.sh): свой реестр, снимки shell и settings.json
 PROJECT_DIR = Path(__file__).resolve().parents[2]
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -78,7 +79,7 @@ def protected_path(path_str, cwd, roots):
         return f"{path_str} после cd в папку, которую разбор не видит (пишите по абсолютному пути),"
     p = os.path.realpath(p)
     f = p.casefold()  # APFS: `.CLAUDE/settings.json` — тот же файл (SE-94, HR IS-245); на Linux худшее — ложный отказ
-    if home_protected(f, HOME_CLAUDE):  # реестр сессий, снимки shell, файлы запуска shell (SE-98)
+    if home_protected(f, HOME_CLAUDE) or home_protected(f, HOME_GLM):  # реестр, снимки shell, запуск shell (SE-98)
         return p
     for root in roots:
         claude = os.path.join(os.path.realpath(root), ".claude").casefold()

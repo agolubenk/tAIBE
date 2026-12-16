@@ -1,5 +1,6 @@
 """
-Кто я для merge-guard (pre-tool-use-merge-guard.py): живые сессии из реестра `~/.claude/sessions`, список Контроля
+Кто я для merge-guard (pre-tool-use-merge-guard.py): живые сессии из реестров `~/.claude/sessions` и
+`~/.glm-code/sessions` (роли на GLM Code, eval/tools/harness.py — владелец 16.12), список Контроля
 из основной папки и вердикт «эта сессия — Контроль». Решений о командах не принимает.
 """
 import json
@@ -7,13 +8,17 @@ import os
 from pathlib import Path
 
 SESSIONS_DIR = Path.home() / ".claude" / "sessions"
+# Дом GLM Code — жёстко, не из окружения: путь реестра в хуке защиты не должен задаваться вызывающим. Запись в оба
+# реестра агентам закрыта одинаково (merge_guard_home, HOME_DIRS хука).
+SESSIONS_DIRS = (SESSIONS_DIR, Path.home() / ".glm-code" / "sessions")
 # Список Контроля — всегда из основной папки: сессия, запущенная в worktree, свою папку править может.
 MAIN_ROOT = Path(str(Path(__file__).resolve().parents[2]).split("/worktrees/", 1)[0])
 
 
-def live_sessions(sessions_dir=SESSIONS_DIR):
+def live_sessions(sessions_dir=None):
     out = []
-    for f in Path(sessions_dir).glob("*.json"):
+    files = [f for d in ((sessions_dir,) if sessions_dir else SESSIONS_DIRS) for f in Path(d).glob("*.json")]
+    for f in files:
         try:
             d = json.loads(f.read_text(encoding="utf-8"))
             os.kill(int(d["pid"]), 0)
@@ -59,7 +64,7 @@ def control_verdict(session_id, sessions, control):
     """None — Контроль; иначе причина отказа."""
     me = next((s for s in sessions if s.get("sessionId") == session_id), None)
     if me is None:
-        return "не нашёл эту сессию в реестре ~/.claude/sessions — личность не подтверждена"
+        return "не нашёл эту сессию в реестре (~/.claude/sessions, ~/.glm-code/sessions) — личность не подтверждена"
     sid, name = str(me.get("sessionId", "")), str(me.get("name", ""))
     if any(e == sid or (len(e) >= 8 and sid.startswith(e)) for e in control):
         return None
