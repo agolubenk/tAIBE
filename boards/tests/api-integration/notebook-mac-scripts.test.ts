@@ -18,7 +18,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { auth } from "../../apps/api/src/auth";
 import db, { schema } from "../../apps/api/src/database";
 import { createApp } from "../../apps/api/src/index";
-import { resetEmbedQueueForTests } from "../../apps/api/src/notebook/embed/embed-queue";
+import {
+  requestQueryEmbedding,
+  resetEmbedQueueForTests,
+} from "../../apps/api/src/notebook/embed/embed-queue";
 import {
   putSourceBody,
   SOURCE_BODY_BYTES,
@@ -379,21 +382,25 @@ describe("API integration: notebook Mac scripts", () => {
     expect(BODY_BYTES_MAX).toBe(SOURCE_BODY_BYTES);
   });
 
-  it("embeds the uploaded chunks with nomic task prefixes", async () => {
-    const { node, sources } = await setup();
+  it("embeds raw chunks and instructed queries with the default Qwen3 model", async () => {
+    const { node, sources, workspace } = await setup();
     await node("notebook-sync.mjs");
+    const query = requestQueryEmbedding(workspace.id, "аренда", 30_000);
 
     const round = await node("notebook-worker.mjs", "--once");
     expect(round.stdout).toContain(
-      "embedded 3 (0 queries), saved 3, rejected 0",
+      "embedded 4 (1 queries), saved 4, rejected 0",
     );
-    expect(embedInputs).toHaveLength(3);
-    expect(
-      embedInputs.every((text) => text.startsWith("search_document: ")),
-    ).toBe(true);
+    expect(await query).not.toBeNull();
+    expect(embedInputs).toHaveLength(4);
+    // Qwen3-Embedding: the instruction goes on the query only, documents raw.
     expect(embedInputs).toContain(
-      "search_document: Лес › Аренда\n\nАренда истекает через час.",
+      "Instruct: Given a search query, retrieve relevant passages from the team's documents\nQuery:аренда",
     );
+    expect(embedInputs).toContain(
+      "Лес › Аренда\n\nАренда истекает через час.",
+    );
+    expect(embedInputs.some((text) => text.startsWith("search_"))).toBe(false);
     const listed = await sources();
     expect(listed.sources.map((s) => [s.chunks, s.embedded])).toEqual([
       [1, 1],
