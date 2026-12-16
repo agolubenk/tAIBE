@@ -5,8 +5,9 @@ import { decodeEmbedding, dot, normalize } from "../embed/embedding-codec";
 
 // One normalized matrix per workspace, rebuilt when the embedded set changes:
 // 3k chunks of 768 dims are ~9 MB and a full scan is a few milliseconds.
-// Budgets are in bytes, not rows: a 4096-dim model is five times wider than
-// nomic's 768. One index holds up to ~10.9k chunks of 768 dims; the cache
+// Budgets are in bytes, not rows: a 4096-dim model is four times wider than
+// the default qwen3-embedding:0.6b (1024). One index holds up to ~8.2k chunks
+// of 1024 dims (~10.9k of 768); the cache
 // drops the least recently used workspaces past its total.
 export const VECTOR_BYTES_MAX = 32 * 1024 * 1024;
 export const CACHE_BYTES_MAX = 64 * 1024 * 1024;
