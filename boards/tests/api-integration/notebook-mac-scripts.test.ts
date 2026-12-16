@@ -397,9 +397,7 @@ describe("API integration: notebook Mac scripts", () => {
     expect(embedInputs).toContain(
       "Instruct: Given a search query, retrieve relevant passages from the team's documents\nQuery:аренда",
     );
-    expect(embedInputs).toContain(
-      "Лес › Аренда\n\nАренда истекает через час.",
-    );
+    expect(embedInputs).toContain("Лес › Аренда\n\nАренда истекает через час.");
     expect(embedInputs.some((text) => text.startsWith("search_"))).toBe(false);
     const listed = await sources();
     expect(listed.sources.map((s) => [s.chunks, s.embedded])).toEqual([
