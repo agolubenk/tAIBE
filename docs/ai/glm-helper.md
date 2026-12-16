@@ -10,8 +10,7 @@
 - Живые сессии, линии и сторожа видят оба дома (`~/.claude/sessions` и `~/.glm-code/sessions`, `lineage.session_files`). Счётчик лимита Нерва — только Claude (`~/.claude/projects`).
 - Смена исполнителя: «Разработка ВЫКЛ», затем «ВКЛ» с другим выбором. Без «ВЫКЛ» живые роли доработают на прежнем, новые и наследники — на новом.
 - «Разработка ВЫКЛ» гасит всё при любом исполнителе: сервер ролей, службы, прокси GLM (:8788, :8792), tmux-сессии прежних ярлыков GLM Code (`glm`, `glm-taibe`).
-- Без подтверждений: `~/.glm-code/settings.json` — `defaultMode: bypassPermissions`, `skipDangerousModePermissionPrompt`; ограждения — хуки (`~/.glm-code/hooks/guard.js`: секреты, любой `git push`, `reset --hard`, `clean`, рекурсивное удаление вне проекта; merge-guard геномов) и deny-список.
-- **Открыто (16.12):** guard запрещает любой `git push` — роль GLM доводит работу до коммита в своей ветке, PR открывает сессия Claude или владелец. Разрешить push веток `<track>/<topic>` (без force и без `main`/`board-agents`) — решение владельца.
+- Без подтверждений: `~/.glm-code/settings.json` — `defaultMode: bypassPermissions`, `skipDangerousModePermissionPrompt`; ограждения — хуки (`~/.glm-code/hooks/guard.js`: секреты; `git push` — только ветки `<track>/<topic>`, без force, удаления, `--mirror`/`--all`/`--tags`, не в `main`/`master`/`board-agents` и не с HEAD на них — владелец 16.12; `reset --hard`, `clean`, рекурсивное удаление вне проекта; merge-guard геномов) и deny-список. Роль GLM сама пушит ветку и открывает PR; вливает только Контроль.
 - Строка состояния окна ролей начинается с исполнителя (`Claude · …` / `GLM Code · …`, `tmux_host.status_line`). Повторный «ВКЛ» при живых ролях не спрашивает: команда не смешивает исполнителей.
 - Своих моделей ревью GLM берёт только шаг ai.hrhrm-v2.com (`glm_pr_review.py --backend owui`): `review_chain.sh` дальше идёт в opencode и Claude.
 
