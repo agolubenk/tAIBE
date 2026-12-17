@@ -45,6 +45,7 @@ HANDOFF_AT = 0.85            # ctx_budget.FLOOR
 FRESH_S = 120                # запись хука ctx_budget моложе транскрипта не больше чем на это — верна
 SUB_FRESH_S = 120
 HEARTBEAT_S = 240
+RETRY_MAX_S = 1800   # сбой PUT: повтор через 60 с, затем пауза удваивается до 30 мин (не стучать в консоль без маршрута)
 END_KEEP_S = 12 * 3600
 JOURNAL_TAIL = 512 * 1024    # первый проход читает только хвост журнала
 WT_GC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", "wt_gc.py")
@@ -337,15 +338,21 @@ def publish(ctx, scan=None, now=None):
         prod = dict(parts.get(slug) or {"slug": slug, "roles": [], "other": []}, stats=dev_stats(c, now))
         part = {"v": 1, "products": [prod]}
         mark = marks.setdefault(slug, {})
+        if now < (mark.get("retry_at") or 0):
+            continue
         h = due(mark, part, now)
         if not h:
             continue
         try:
             put(c, part)
         except Exception as e:  # noqa: BLE001 — сбой продукта не мешает отправить остальные
+            fails = min((mark.get("fails") or 0) + 1, 16)
+            mark.update(fails=fails, retry_at=int(now) + min(60 * 2 ** (fails - 1), RETRY_MAX_S))
             errors.append(f"{slug}: {e}")
             continue
         mark.update(hash=h, sent=int(now))
+        mark.pop("fails", None)
+        mark.pop("retry_at", None)
         sent.append(slug)
     if errors:
         raise RuntimeError("; ".join(errors))
