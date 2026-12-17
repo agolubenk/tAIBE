@@ -281,6 +281,7 @@ def poll_github(ctx):
         st["backfill"] = _backfill_since(st["prs"])
     st.pop("etag", None)   # etag REST-страницы (rev 1–3); у gh pr list его нет — SE-119
     prs = _gh_list(g["repo"])
+    st["open"] = {"n": len(prs), "at": int(ctx.now.timestamp())}   # OPS-129: плитка /queue (sessions_feed)
     branches = {pr["branch"]: pr["number"] for pr in prs if pr.get("branch")}   # стопка PR (S60-1)
     known = st["prs"]
     fails = []

@@ -228,6 +228,14 @@ class PublishTest(unittest.TestCase):
         peer.oq_token = lambda: "tok-tb"
         self.ctx.peers = {"taibe": peer}
         self.rows = [row(1, "boards", "r.zsc6", "busy", "taibe")]
+        self.wt = {"count": 3}
+        stub = mock.Mock(LIMIT=10)
+        stub.count.side_effect = lambda repo: self.wt["count"]
+        patcher = mock.patch.object(F, "_wt_gc", lambda: stub)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        F._WT_CACHE.clear()
+        self.addCleanup(F._WT_CACHE.clear)
 
     def scan(self):
         return list(self.rows), ROOTS, "hr-helper", ORDER
@@ -244,7 +252,9 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(tb_cmd[-1], "https://tb.example/api/oq/v1/sessions")
         self.assertEqual((hr_in, tb_in), ("Authorization: Bearer tok-hr\n", "Authorization: Bearer tok-tb\n"))
         self.assertNotIn("tok-", " ".join(hr_cmd + tb_cmd), "the token goes on stdin, not in argv")
-        self.assertEqual(hr["products"], [{"slug": "hr-helper", "roles": [], "other": []}], "empty: Mac is online")
+        self.assertEqual(hr["products"], [{"slug": "hr-helper", "roles": [], "other": [],
+                                           "stats": {"wt": 3, "wtLimit": 10, "prs": None, "prsAt": None}}],
+                         "empty: Mac is online")
         self.assertEqual([r["role"] for r in tb["products"][0]["roles"]], ["boards"])
         for c in (self.ctx, self.ctx.peers["taibe"]):
             self.assertNotIn("sessions-feed.json", os.listdir(c.state_dir), "the payload file is removed")
@@ -253,6 +263,29 @@ class PublishTest(unittest.TestCase):
         self.rows[0]["status"] = "idle"
         self.assertEqual(self.publish(curl, NOW + F.HEARTBEAT_S + 60), ["taibe"], "only the changed product")
         self.assertEqual(len(curl.calls), 5)
+
+    def test_open_worktrees_and_prs_per_product_go_with_the_slice(self):
+        """OPS-129: счёт worktree и открытых PR — у каждого продукта свой; смена числа — повод отметиться сразу."""
+        self.ctx.peers["taibe"].state["github"] = {"prs": {}, "open": {"n": 41, "at": NOW - 30}}
+        curl = FakeCurl()
+        self.publish(curl, NOW)
+        (_, _, hr), (_, _, tb) = curl.calls
+        self.assertEqual(hr["products"][0]["stats"], {"wt": 3, "wtLimit": 10, "prs": None, "prsAt": None})
+        at = (NOW - 30) // F.STAT_AT_S * F.STAT_AT_S
+        self.assertEqual(tb["products"][0]["stats"], {"wt": 3, "wtLimit": 10, "prs": 41, "prsAt": at})
+        self.ctx.peers["taibe"].state["github"]["open"]["at"] = NOW + 30   # следующий проход GitHub того же окна
+        self.wt["count"] = 4
+        self.assertEqual(self.publish(curl, NOW + 60), [], "the worktree count is cached, the PR time is rounded")
+        self.assertEqual(self.publish(curl, NOW + F.WT_TTL_S), ["hr-helper", "taibe"], "the new count after the cache")
+        self.assertEqual(curl.calls[-1][2]["products"][0]["stats"]["wt"], 4)
+
+    def test_stats_without_git_or_a_github_pass_are_null_and_the_feed_still_goes(self):
+        broken = mock.Mock(LIMIT=10)
+        broken.count.side_effect = RuntimeError("git worktree list failed")
+        with mock.patch.object(F, "_wt_gc", lambda: broken):
+            self.assertEqual(F.dev_stats(self.ctx, NOW), {"wt": None, "wtLimit": 10, "prs": None, "prsAt": None})
+        self.ctx.state["github"] = {"open": {"n": "41", "at": NOW}}
+        self.assertEqual(F.dev_stats(self.ctx, NOW)["prs"], None, "not an int: null, the strict schema would refuse it")
 
     def test_a_failed_put_raises_after_the_others_and_is_retried_next_pass(self):
         with self.assertRaisesRegex(RuntimeError, "hr-helper: PUT /api/oq/v1/sessions: curl: \\(22\\) 503"):
