@@ -1881,5 +1881,55 @@ class RoleNumberingTest(unittest.TestCase):
         self.assertEqual(numbered, expected)
 
 
+class QueueTokenTest(unittest.TestCase):
+    """Срез «Сессий» продукта уходит его токеном: токен основного продукта видит только свой продукт (17.12: PUT taibe
+    токеном HR — «консоль не приняла taibe»)."""
+
+    def ctx(self, secrets, token_name=None):
+        d = tempfile.mkdtemp()
+        c = nerve.Ctx(CFG, d)
+        if token_name:
+            c.token_name = token_name
+        asked = []
+
+        def fake(cmd, **kw):
+            asked.append(cmd[-1])
+            return mock.Mock(stdout=secrets.get(cmd[-1], "") + "\n", returncode=0)
+        return c, asked, fake
+
+    def test_default_product_reads_oq_token(self):
+        c, asked, fake = self.ctx({"OQ_TOKEN": "tok-hr"})
+        with mock.patch.object(nerve.subprocess, "run", side_effect=fake):
+            self.assertEqual(c.oq_token(), "tok-hr")
+            self.assertEqual(c.oq_token(), "tok-hr")
+        self.assertEqual(asked, ["OQ_TOKEN"])
+
+    def test_peer_reads_its_product_token(self):
+        c, asked, fake = self.ctx({"OQ_TOKEN": "tok-hr", "OQ_TOKEN_taibe": "tok-tb"}, "OQ_TOKEN_taibe")
+        with mock.patch.object(nerve.subprocess, "run", side_effect=fake):
+            self.assertEqual(c.oq_token(), "tok-tb")
+        self.assertEqual(asked, ["OQ_TOKEN_taibe"])
+
+    def test_peer_without_its_secret_falls_back_to_oq_token(self):
+        c, asked, fake = self.ctx({"OQ_TOKEN": "tok-hr"}, "OQ_TOKEN_taibe")
+        with mock.patch.object(nerve.subprocess, "run", side_effect=fake), redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(c.oq_token(), "tok-hr")
+        self.assertEqual(asked, ["OQ_TOKEN_taibe", "OQ_TOKEN"])
+        self.assertIn("нет OQ_TOKEN_taibe", err.getvalue())
+
+    def test_no_secret_at_all_raises(self):
+        c, _, fake = self.ctx({}, "OQ_TOKEN_taibe")
+        with mock.patch.object(nerve.subprocess, "run", side_effect=fake), redirect_stderr(io.StringIO()):
+            with self.assertRaises(RuntimeError):
+                c.oq_token()
+
+    def test_peer_contexts_name_the_product_token(self):
+        d = tempfile.mkdtemp()
+        tb = dict(CFG, active=True, slug="taibe")
+        with mock.patch.object(nerve, "product_state", return_value=d):
+            peers = nerve.peer_contexts(False, ("hr-helper", {"hr-helper": CFG, "taibe": tb}))
+        self.assertEqual(peers["taibe"].token_name, "OQ_TOKEN_taibe")
+
+
 if __name__ == "__main__":
     unittest.main()
