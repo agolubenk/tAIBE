@@ -295,6 +295,24 @@ class PublishTest(unittest.TestCase):
             self.publish(FakeCurl(refuse={"taibe"}), NOW + 60 + F.HEARTBEAT_S)
         self.assertEqual(self.publish(FakeCurl(), NOW + 120 + F.HEARTBEAT_S), ["taibe"], "the refused one again")
 
+    def test_repeated_failures_back_off_to_half_an_hour_and_a_success_resets(self):
+        """Консоль без маршрута (401 с 03.12): не PUT каждые 60 с, а пауза 60 → 120 → 240 … ≤ RETRY_MAX_S."""
+        down, t, gaps = FakeCurl(22), NOW, []
+        for _ in range(8):
+            with self.assertRaises(RuntimeError):
+                self.publish(down, t)
+            retry = self.ctx.state["sessions_feed"]["sent"]["hr-helper"]["retry_at"]
+            gaps.append(retry - t)
+            self.assertEqual(self.publish(down, retry - 1), [], "no PUT before the pause ends")
+            t = retry
+        self.assertEqual(gaps, [60, 120, 240, 480, 960, 1800, 1800, 1800])
+        self.assertEqual(len(down.calls), 16, "2 products x 8 attempts, none in the pauses")
+        self.assertEqual(self.publish(FakeCurl(), t), ["hr-helper", "taibe"])
+        with self.assertRaises(RuntimeError):
+            self.publish(FakeCurl(22), t + F.HEARTBEAT_S)
+        self.assertEqual(self.ctx.state["sessions_feed"]["sent"]["taibe"]["retry_at"], t + F.HEARTBEAT_S + 60,
+                         "a success resets the pause")
+
     def test_poll_system_reports_a_feed_failure_once_a_day_and_goes_on(self):
         self.ctx.deliver = True
         self.ctx.cfg["system"].update(hub_health="http://h/health", serena_mcp=[], launch_agents=[])
