@@ -1,0 +1,54 @@
+{
+  "key": "TB-172",
+  "branch": "feature/TB-172-tree",
+  "model": "hf.co/peculiar-ragdoll/Tiel-Coder-35B-A3B-GGUF:UD-IQ3_S",
+  "defaults": {
+    "max_answer_tokens": 12000,
+    "timeout_min": 15
+  },
+  "notify": "boards",
+  "product": "taibe",
+  "common": {
+    "constraints": [
+      "Use only the Python standard library. Python 3.10 or later.",
+      "Keep the names, the arguments, the constants and the docstrings of the contract file. Replace each `raise NotImplementedError` with code. You can add private helper functions with a leading underscore.",
+      "Remove the mark `# noqa: F401 — leaf …` of an import that the code now uses. Do not add other imports to the contract file, except from the standard library.",
+      "A file has max 500 lines. A function has max 100 lines. A line has max 120 characters.",
+      "Write new comments in English."
+    ]
+  },
+  "leaves": [
+    {
+      "id": "L1",
+      "card": "TB-301",
+      "after": [],
+      "goal": "Write the code of the functions in the contract file `eval/nerve/review_button.py`: the Nerve decides what to do with the label `review-requested` on each open PR (start one review run, remove the label of a fork PR, report a stale or unknown PR).",
+      "context": [
+        {
+          "title": "The contract file `eval/nerve/review_button.py` at base_sha",
+          "path": "eval/nerve/review_button.py",
+          "lang": "python"
+        }
+      ],
+      "files": [
+        "eval/nerve/review_button.py"
+      ],
+      "tests": [
+        "eval/nerve/test_review_button.py"
+      ],
+      "exact": [
+        "if not isinstance(number, int) or isinstance(number, bool):",
+        "return \"stale\" if now - marks[key] > RUN_MAX_S else \"busy\"",
+        "return full.lower() == repo.lower()"
+      ],
+      "constraints": [
+        "same_repo() tests `isCrossRepository` with `is True` and `is not False`: a value that is not a bool is unknown, not a fork.",
+        "plan() does not change `marks`: it builds a new dict."
+      ],
+      "gate": "python3 -I eval/nerve/test_review_button.py",
+      "acceptance": [
+        "The gate prints OK (9 tests)."
+      ]
+    }
+  ]
+}
