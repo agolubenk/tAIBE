@@ -16,10 +16,14 @@ import {
 import { workspaceAccess } from "../utils/workspace-access-middleware";
 import createExternalLink from "./controllers/create-external-link";
 import deleteExternalLink from "./controllers/delete-external-link";
+import requestPullRequestReview from "./controllers/request-pull-request-review";
+import { ApiError } from "../errors/api-error";
+import { resolveForestActor } from "../forest/actor";
 import {
   createdExternalLinkSchema,
   deletedExternalLinkSchema,
   externalLinkListSchema,
+  externalLinkSchema,
 } from "./response";
 import {
   createExternalLinkBody,
@@ -86,6 +90,42 @@ const deleteExternalLinkRoute = createRoute({
   },
 });
 
+const requestPullRequestReviewRoute = createRoute({
+  method: "post",
+  operationId: "requestPullRequestReview",
+  path: "/task/{taskId}/{id}/review-request",
+  tags: ["External Links"],
+  summary: "Ask for an LLM review of a pull request",
+  description:
+    "TB-172 (S23-6). Sets the `review-requested` label on the linked GitHub pull request through the GitHub App; the Mac runs the review and removes the label. The live pull request decides; the link metadata keeps reviewRequested and fromFork, so the state survives a reload.",
+  middleware: [
+    workspaceAccess.fromTaskId("taskId"),
+    requireWorkspacePermission({ task: ["update"] }),
+  ] as const,
+  request: { params: deleteExternalLinkParam },
+  responses: {
+    200: jsonResponse(
+      "The link with reviewRequested: true",
+      externalLinkSchema,
+    ),
+    400: errorResponse(
+      "NOT_A_PULL_REQUEST: the link is not a pull request; GITHUB_APP_MISSING: no verified GitHub App integration",
+    ),
+    401: errorResponse("Unauthorized"),
+    403: errorResponse(
+      "No permission to update the task; OWNER_SESSION_REQUIRED: not the owner's browser session",
+    ),
+    404: errorResponse("Task or link not found"),
+    409: errorResponse(
+      "REVIEW_RUNNING: the label is already on; PR_CLOSED: the pull request is closed",
+    ),
+    422: errorResponse(
+      "PR_FROM_FORK: the pull request comes from another repository; no label is set",
+    ),
+    502: errorResponse("GITHUB_UNAVAILABLE: GitHub did not answer"),
+  },
+});
+
 const getExternalLinksByTaskRoute = createRoute({
   method: "get",
   operationId: "getExternalLinksByTask",
@@ -137,6 +177,25 @@ const externalLink = apiRouter<BaseVariables & { workspaceId: string }>()
       maskForTokenCaller(
         c,
         await deleteExternalLink({ taskId, id, userId: c.get("userId") }),
+      ),
+      200,
+    );
+  })
+  .openapi(requestPullRequestReviewRoute, async (c) => {
+    const { taskId, id } = c.req.valid("param");
+    // S23-6: a run spends the review budget, so only the owner's own browser
+    // session presses the button; a key, a bearer token or a member gets 403.
+    if (resolveForestActor(c).kind !== "owner-ui") {
+      throw new ApiError(403, {
+        code: "OWNER_SESSION_REQUIRED",
+        message:
+          "Only the instance owner's browser session can ask for a review.",
+      });
+    }
+    return c.json(
+      maskForTokenCaller(
+        c,
+        await requestPullRequestReview({ taskId, id, userId: c.get("userId") }),
       ),
       200,
     );
