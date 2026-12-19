@@ -22,6 +22,8 @@
   python3 -I eval/tools/team_plan.py plan      что должно быть открыто и что открыто (ничего не запускает)
   python3 -I eval/tools/team_plan.py up [N]    открыть недостающие роли (не больше N за запуск; «ВКЛ», вход, сторож)
   python3 -I eval/tools/team_plan.py pause     сторож и «ВКЛ» не открывают роли (resume — снова открывают)
+  python3 -I eval/tools/team_plan.py focus SLUG[,SLUG]|off   на glm-code места потолка — только этим продуктам, по
+                                               рангу ролей (владелец 19.12: 4 места GLM — HR); файл Mac, не git
   python3 -I eval/tools/team_plan.py keep SLUG ROLE   код 0 — роль в доле, наследник открывается; 3 — роль сверх
                                                доли владельца: наследника нет (spawn_session.sh --handoff, решение
                                                d-team-surplus-1711); сбой и роль вне команды — 0
@@ -169,6 +171,29 @@ def plan(alloc, roles):
     for i in range(max(alloc.values() or [0])):
         out += [(s, roles[s][i]) for s in alloc if i < alloc[s]]
     return out
+
+
+def focus_path():
+    return T.conf_dir() / "glm-focus"
+
+
+def focus():
+    """Продукты фокуса glm-code (файл Mac: слаги через запятую или строки); нет файла или пусто — все продукты."""
+    try:
+        text = focus_path().read_text(encoding="utf-8")
+    except OSError:
+        return set()
+    return {x.strip() for x in text.replace(",", "\n").splitlines() if x.strip()}
+
+
+def capped(steps, hcap, roles):
+    """Что держать открытым у исполнителя с потолком hcap (glm-code): первые hcap шагов плана. При фокусе — роли
+    только продуктов фокуса по их рангу (coord, release, backend, frontend…), без учёта долей: иначе вперемешку 4 места
+    GLM уходят координаторам и Контролю двух продуктов, и исполнителей нет (19.12). Слаг не из команды не в счёт."""
+    if not hcap:
+        return steps
+    f = sorted(focus() & set(roles))
+    return (plan({s: len(roles[s]) for s in f}, roles) if f else steps)[:hcap]
 
 
 def live_set(roots, log=lambda m: None):
@@ -373,7 +398,7 @@ def _run(st, limit, log, team, warn, crit, roles, roots):
     # Владелец 16.12: на glm-code — только первые hcap ролей плана по приоритету, как в keep(): роль дальше не
     # открывается и наследника не получает. Потолок памяти (cap, его сохранение и записки владельцу) — отдельно.
     hcap = H.role_cap(H.current())
-    todo = steps[:hcap] if hcap else steps
+    todo = capped(steps, hcap, roles)
     log("команда: " + " · ".join(f"{s} {n}" for s, n in split.items()) + f" ({src}), открыто "
         f"{len([x for x in steps if x in live])}, потолок {cap}" + (f", GLM Code — до {hcap}" if hcap else ""))
     tries, now, blocked = st.setdefault("roles", {}), time.time(), []
@@ -443,6 +468,9 @@ def show():
     print("доли: " + " · ".join(f"{s} {n}" for s, n in split.items()) + f" ({src}); всего {team['total']}, при "
           f"свободной памяти < {warn}% — {team['floor']}, обратно от {warn + RAISE_GAP}%{paused}")
     tries = load_state().get("roles") or {}
+    f = sorted(focus() & set(roles)) if H.role_cap(H.current()) else []
+    if f:
+        print(f"фокус GLM Code: {', '.join(f)} — места потолка только их ролям (focus off — снять)")
     for s, r in plan(allocate(split, roles), roles):
         t = tries.get(f"{s}/{r}")
         retry = f"  (не поднялась {t['fails']} раз, повтор после {time.strftime('%H:%M', time.localtime(t['next']))})" \
@@ -462,7 +490,7 @@ def keep(slug, role, log=lambda m: None):
         split, _ = local_split(team, list(roles))
         alloc = allocate(split, roles)
         steps, hcap = plan(alloc, roles), H.role_cap(H.current())  # glm-code: роль вне первых hcap — без наследника
-        return (slug, role) in (steps[:hcap] if hcap else steps), " · ".join(f"{s} {n}" for s, n in alloc.items())
+        return (slug, role) in capped(steps, hcap, roles), " · ".join(f"{s} {n}" for s, n in alloc.items())
     except Exception as exc:  # noqa: BLE001 — сбой не должен оставить роль без наследника
         log(f"keep: {exc.__class__.__name__} — роль оставляю")
         return True, ""
@@ -478,6 +506,21 @@ def main(argv):
         return up(int(argv[2]) if len(argv) == 3 and argv[2].isdigit() else None)
     if cmd == "plan" and len(argv) == 2:
         return show()
+    if cmd == "focus" and len(argv) == 3:
+        T.conf_dir().mkdir(parents=True, exist_ok=True)
+        if argv[2] == "off":
+            focus_path().unlink(missing_ok=True)
+            print("фокус снят: места GLM Code — по доле, вперемешку по продуктам")
+            return 0
+        want = [x for x in argv[2].split(",") if x]
+        known = set(config()[4])
+        if not want or set(want) - known:
+            print(f"focus: продукты команды — {', '.join(sorted(known))}", file=sys.stderr)
+            return 2
+        T.write_private(focus_path(), "\n".join(want) + "\n")
+        print(f"фокус GLM Code: {', '.join(want)} — сторож откроет их роли в течение 10 мин; лишние роли "
+              "доделывают сессию без наследника")
+        return 0
     if cmd in ("pause", "resume") and len(argv) == 2:
         T.conf_dir().mkdir(parents=True, exist_ok=True)
         if cmd == "pause":
