@@ -5,12 +5,15 @@
   python3 -I eval/tools/agents_up.py --attach   то же, роли — в фоне, а это окно Terminal — окно ролей (ярлык «ВКЛ»)
   python3 -I eval/tools/agents_up.py --status   только сводка
   python3 -I eval/tools/agents_up.py --down     выключить разработку (спросит, если живы сессии Claude; --yes — нет)
+  … --harness ask|claude|glm-code               главный исполнитель ролей (harness.py; ярлык «ВКЛ» — окно выбора)
 Ярлыки «Разработка ВКЛ/ВЫКЛ» на рабочем столе и автозагрузка — dev_power.py install.
 
 Процессы держит launchd (подъём после сбоя), а не tmux: окна сессии `ops` в сервере `tmux -L agents` только
 показывают сервисы — журналы хаба, Нерва и memguard, проверку headroom раз в 15 с. Владелец видит роли и сервисы
 в одном окне (`tmux -L agents attach`, `Ctrl-b s` — сессии продуктов и ops), в том числе с телефона по SSH.
 Роли не открываются и не снимаются: это spawn_session.sh. Повторный запуск ничего не дублирует.
+Исполнитель (владелец 16.12): роли идут на claude или на glm-code одним процессом; «ВЫКЛ» гасит оба контура — сервер
+ролей, прокси GLM (:8788, :8792) и tmux-сессии прежних ярлыков GLM Code (glm, glm-taibe).
 """
 import argparse
 import hashlib
@@ -25,10 +28,16 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import tmux_host as T  # noqa: E402
 import dev_power as D  # noqa: E402
+import harness as H  # noqa: E402
 import team_status as TS  # noqa: E402
 import team_plan as TP  # noqa: E402
 
 OPS = "ops"
+CANCEL = 3  # окно выбора исполнителя закрыто «Отмена»: ничего не включено (ярлык печатает это, а не «роли работают»)
+GLM_PORTS = {8792: "glm-proxy"}  # прокси GLM (~/.local/bin/glm-headroom): рерайт и подмена ключа; headroom — общий :8787
+# «ВЫКЛ» снимает и прежние: 8790 — рерайт до 16.12 (порт занят UI консилиума), 8788 — свой headroom GLM до варианта А
+GLM_OLD_PORTS = {8790: "glm-proxy до 16.12", 8788: "headroom GLM до 16.12"}
+GLM_TMUX = ("glm-taibe", "glm")  # сессии сервера tmux по умолчанию от прежних ярлыков «GLM Code ВКЛ» и glm-tmux
 
 
 def hub_script():
@@ -100,6 +109,9 @@ def summary():
                                            "space.hrhelper.nerve")]
     rows += [(a.split(".")[-1], loaded(a), "launchctl print gui/$(id -u)/" + a) for a in rest]
     rows += [(D.APPS[b], D.app_running(b), f"open -b {b}") for b in apps_on]
+    if H.current() == "glm-code":
+        rows += [(f"GLM {what} :{port}", port_open(port), "~/.local/bin/glm-headroom") for port, what in GLM_PORTS.items()]
+    print(f"  · исполнитель ролей: {H.LABELS[H.current()]} — сменить: «Разработка ВЫКЛ», затем «ВКЛ»")
     for name, ok, hint in rows:
         print(f"  {'✓' if ok else '✗'} {name:<24} {hint}")
     print("  · Docker не запускается (тесты) — открыть вручную")
@@ -141,7 +153,7 @@ def down(yes):
     roles = [w for w in T.tmux("list-windows", "-a", "-F", "#{session_name}:#{window_name}").stdout.split()
              if not w.startswith(OPS + ":")]
     print("Будет закрыто: " + (f"роли в tmux ({', '.join(roles)}), " if roles else "")
-          + "headroom, хаб MCP и serena, Нерв, службы досок, Docker, Ollama.")
+          + "headroom, хаб MCP и serena, Нерв, службы досок, Docker, Ollama, контур GLM (прокси, tmux glm).")
     if n:
         print(f"Сессий Claude сейчас: {n}. Те, что вне tmux, не закроются: они держат память и до «ВКЛ» останутся "
               "без API (headroom) и MCP. Роли «ВКЛ» откроет снова по плану команды (12, доли — из очереди).")
@@ -153,6 +165,7 @@ def down(yes):
         return 1
     before = mem()
     D.agents_off(print)  # первым снимается сторож команды — он не откроет роли заново
+    glm_off(print)
     stopped = hub_cmd("stop", 120) and not port_open(3050)
     print(f"  {'✓' if stopped else '✗'} хаб MCP и serena " + ("остановлены" if stopped else "не остановились"))
     D.apps_off(print, ask)
@@ -164,6 +177,56 @@ def down(yes):
               + ". Для кино закройте их сами.")
     print("Остались службы: memguard, резервные копии, WireGuard. Включить — «Разработка ВКЛ» или вход в систему.")
     return 0
+
+
+def glm_off(log):
+    """Контур GLM — при любом исполнителе: tmux-сессии прежних ярлыков (сервер по умолчанию), GLM-помощник (`tmux -L
+    glm-helper`) и прокси :8792/:8788 (и прежний :8790).
+    Процесс порта снимается, только если это наш прокси (команда glm-proxy/server.mjs или headroom proxy)."""
+    for name in GLM_TMUX:
+        if D.run(T.tmux_bin(), "kill-session", "-t", f"={name}").returncode == 0:
+            log(f"  ✓ tmux-сессия {name} (GLM) закрыта")
+    if D.run(T.tmux_bin(), "-L", D.HELPER_TMUX, "kill-server").returncode == 0:  # ярлык «GLM-помощник»
+        log("  ✓ GLM-помощник остановлен")
+    for port, what in {**GLM_PORTS, **GLM_OLD_PORTS}.items():
+        for pid in D.run("lsof", "-nP", "-t", f"-iTCP:{port}", "-sTCP:LISTEN").stdout.split():
+            cmd = D.run("ps", "-o", "command=", "-p", pid).stdout
+            if pid.isdigit() and any(k in cmd for k in ("glm-proxy", "server.mjs", "headroom")):
+                D.run("kill", pid)
+                log(f"  ✓ GLM {what} :{port} остановлен (pid {pid})")
+
+
+def glm_on(log):
+    """Исполнитель glm-code: прокси-контур до ролей (glm-headroom идемпотентен: живой — не трогает)."""
+    tool = Path.home() / ".local" / "bin" / "glm-headroom"
+    if not os.access(tool, os.X_OK):
+        log(f"  ✗ нет {tool} — роли GLM пойдут в Z.AI напрямую, возможны 400 [1210] (SE-233)")
+        return
+    r = D.run(str(tool), timeout=60)  # 1 — glm-proxy :8792 жив (маршрут через :8787 решает glm-code), 2 — прямо в Z.AI
+    if r.returncode > 2:
+        log(f"  ✗ прокси GLM не поднялся ({r.returncode}) — glm-code поднимет его сам при старте роли")
+        return
+    log(f"  {'✓' if r.returncode <= 1 else '✗'} GLM API через {r.stdout.strip() or '?'}")
+
+
+def live_roles():
+    return [w for w in T.tmux("list-windows", "-a", "-F", "#{session_name}").stdout.split() if w != OPS]
+
+
+def pick(want):
+    """Исполнитель на это включение: ask — окно выбора (прошлый выбор по умолчанию), имя — сразу. None — отмена.
+    Роли уже работают — ask не спрашивает (повторный «ВКЛ» только открывает окно ролей): команда не смешивает
+    исполнителей; сменить — «ВЫКЛ», затем «ВКЛ». Явное имя при живых ролях: они доработают на прежнем."""
+    before, roles = H.current(), live_roles()
+    if want == "ask" and roles:
+        print(f"исполнитель: {H.LABELS[before]} (роли работают: {len(roles)}) — сменить: «Разработка ВЫКЛ», затем «ВКЛ»")
+        return before
+    got = H.ask() if want == "ask" else H.choose(want)
+    if got and got != before:
+        print(f"исполнитель: {H.LABELS[before]} → {H.LABELS[got]}"
+              + (f". Живые роли ({len(roles)}) доработают на {H.LABELS[before]}; сменить сразу — «Разработка ВЫКЛ», "
+                 "затем «ВКЛ»" if roles else ""))
+    return got
 
 
 def team_bg():
@@ -217,9 +280,13 @@ def main(argv=None):
     ap.add_argument("--yes", action="store_true", help="с --down: не спрашивать про живые сессии")
     ap.add_argument("--no-team", action="store_true", help="только службы, без команды ролей")
     ap.add_argument("--attach", action="store_true", help="роли в фоне, затем это окно — окно ролей tmux (ярлык «ВКЛ»)")
+    ap.add_argument("--harness", choices=("ask",) + H.NAMES, help="главный исполнитель ролей; ask — окно выбора")
     a = ap.parse_args(argv)
     if a.down:
         return down(a.yes)
+    if a.harness and not a.status and not pick(a.harness):
+        print("Разработка не включена — исполнитель не выбран.")
+        return CANCEL
     if not a.status:
         if a.attach:
             T.claim_attach()  # роль, открытая сторожем до подключения окна, не откроет второе окно Terminal
@@ -229,6 +296,8 @@ def main(argv=None):
         D.apps_on(print)
         if not port_open(3050):  # последним: старт хаба с serena — до минуты, остальное его не ждёт
             hub_cmd("start", 300)
+        if H.current() == "glm-code":
+            glm_on(print)
         D.trim_log("taibe-dev-up.log")
         D.trim_log("taibe-team.log")
         if a.attach and not a.no_team:

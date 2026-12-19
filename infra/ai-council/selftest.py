@@ -945,10 +945,15 @@ def test_config_guards(tmp: Path) -> None:
           any("max_resident_large" in p for p in problems_with(bad_mem)))
 
     # L-модель объявлена в самой фикстуре: проверяется правило, а не набор моделей на Mac.
-    bad_fast = re.sub(r'(\[models\.roles\.fast\]\n"proposer\.code" = )"[^"]+"', r'\1"heavy-test:30b"', base.replace(
+    # Правило — про память Mac: только при локальном Ollama (16.12: на сервисе модели грузятся по одной).
+    local_base = re.sub(r'(?m)^ollama_url = "[^"]*"', 'ollama_url = "http://127.0.0.1:11434"', base)
+    bad_fast = re.sub(r'(\[models\.roles\.fast\]\n"proposer\.code" = )"[^"]+"', r'\1"heavy-test:30b"', local_base.replace(
         '[models.large]\n', '[models.large]\n"heavy-test:30b" = 18.6\n', 1))
-    check("конфиг: тяжёлая модель в профиле fast ловится",
+    check("конфиг: тяжёлая модель в профиле fast ловится (локальный Ollama)",
           any("roles.fast" in p for p in problems_with(bad_fast)))
+    svc_fast = bad_fast.replace('ollama_url = "http://127.0.0.1:11434"', 'ollama_url = "https://ai.hrhrm-v2.com/ollama"')
+    check("конфиг: тяжёлая модель fast на сервисе — не ошибка",
+          not any("roles.fast" in p for p in problems_with(svc_fast)))
 
     bad_profile = re.sub(r'(?m)^profile = "[^"]+"', 'profile = "turbo"', base)
     check("конфиг: неизвестный профиль ловится",

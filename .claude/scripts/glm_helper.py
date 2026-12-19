@@ -18,18 +18,26 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import glm_quota as gq  # noqa: E402
+import glm_route  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 LAYER = HERE.parent.parent
-BASE_URL = "https://api.z.ai/api/anthropic"
 KEY_NAMES = gq.KEY_NAMES
 MODEL, FAST_MODEL = "glm-5.3", "glm-5.3-flash"
 # Claude Code does not know glm-5.3 and assumes a 1M window: the context would not compact and every turn would resend
-# all of it. A turn costs credits by its input size, so the small window is also the cheap one.
-COMPACT_WINDOW = 128000
+# all of it. A turn costs credits by its input size, so a bounded window is also the cheap one.
+# 13.12: 128k thrashed — after each compact the harness re-injects ~40k tokens of fixed attachments (skill_listing
+# 61kB, tool/agent listings, claude-mem), leaving ~50k of work room; 3 turns refilled it (transcript 8b4ebb61:
+# 3 compacts, 1.5MB of attachments). 200k compact + 256k cap: overhead + a work unit + one large tool result fit.
+COMPACT_WINDOW = 200000
+MAX_CONTEXT_TOKENS = 256000
 GLM_DIR = Path(os.environ.get("GLM_CLAUDE_DIR", "~/.claude-glm")).expanduser()
 MAIN_DIR = Path("~/.claude").expanduser()
 CARD = LAYER / "process/prompts/GLM-HELPER.md"
+# The work loop (owner 12.12): how a working session acts. GLM read the rules but only reported: 0 edits in 4
+# sessions of 08-11.12. The loop goes into the system prompt, where the model follows it best.
+LOOP = LAYER / "process/prompts/WORK-LOOP.md"
+PROMPT = "system-prompt.md"
 SHARED = ("CLAUDE.md", "rules", "skills", "hooks", "plugins", "agents", "commands", "keybindings.json")
 COPIED = ("settings.json",)  # a copy on each launch: a write of the GLM session (permissions, hooks) stays in its dir
 KEEP_TOP = ("hasCompletedOnboarding", "lastOnboardingVersion", "mcpServers", "installMethod", "theme",
@@ -99,13 +107,24 @@ def write_private(target: Path, text: str) -> None:
     os.replace(tmp, target)
 
 
+def route(key: str, base=os.environ) -> dict:
+    """Route of the session: glm_route.py (16.12: headroom :8787 -> glm-proxy -> Z.AI, else glm-proxy, else direct)."""
+    r = glm_route.route(key, base)
+    if r["route"] != "headroom" and r["why"]:  # мимо общего headroom — с причиной, не молча (ревью 16.12)
+        print(f"glm-helper: API через {r['base']} — {r['why']}", file=sys.stderr)
+    return r
+
+
 def child_env(key: str, base=os.environ, glm_dir: Path = GLM_DIR) -> dict:
     env = {k: v for k, v in base.items()
            if not k.startswith("ANTHROPIC_") and k not in KEY_NAMES + ("CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CONFIG_DIR")}
-    env.update(CLAUDE_CONFIG_DIR=str(glm_dir), ANTHROPIC_BASE_URL=BASE_URL, ANTHROPIC_AUTH_TOKEN=key,
+    r = route(key, base)
+    if r["headers"]:
+        env["ANTHROPIC_CUSTOM_HEADERS"] = r["headers"]
+    env.update(CLAUDE_CONFIG_DIR=str(glm_dir), ANTHROPIC_BASE_URL=r["base"], ANTHROPIC_AUTH_TOKEN=r["token"],
                ANTHROPIC_MODEL=MODEL, ANTHROPIC_DEFAULT_OPUS_MODEL=MODEL, ANTHROPIC_DEFAULT_SONNET_MODEL=MODEL,
                ANTHROPIC_DEFAULT_HAIKU_MODEL=FAST_MODEL, API_TIMEOUT_MS="3000000",
-               CLAUDE_CODE_AUTO_COMPACT_WINDOW=str(COMPACT_WINDOW),
+               CLAUDE_CODE_AUTO_COMPACT_WINDOW=str(COMPACT_WINDOW), GLM_CODE_MAX_CONTEXT_TOKENS=str(MAX_CONTEXT_TOKENS),
                CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", GLM_HELPER="1")
     return env
 
@@ -128,6 +147,14 @@ def keep_bytes(path: Path, before) -> bool:
     return same
 
 
+def system_prompt(glm_dir: Path | None = None, parts: tuple = (CARD, LOOP)) -> Path:
+    """The role card and the work loop in one file: Claude Code takes one --append-system-prompt-file."""
+    text = "\n\n".join(part.read_text(encoding="utf-8").rstrip() for part in parts) + "\n"
+    target = (glm_dir or GLM_DIR) / PROMPT
+    write_private(target, text)
+    return target
+
+
 def main(argv: list) -> int:
     if not argv or argv[0] != "launch":
         print(__doc__)
@@ -142,16 +169,18 @@ def main(argv: list) -> int:
         print(summary(q, now))
         if q["h5"]["left"] < 100:
             print("Внимание: кредитов окна почти нет — помощник встанет до сброса.")
-    if not CARD.exists():
-        print(f"glm_helper: нет карточки роли {CARD}", file=sys.stderr)
+    missing = [str(part) for part in (CARD, LOOP) if not part.exists()]
+    if missing:
+        print(f"glm_helper: нет файла промпта {', '.join(missing)}", file=sys.stderr)
         return 1
     cwd = Path.cwd()
     prepare(cwd)
+    prompt = system_prompt()
     settings = cwd / ".claude/settings.json"
     before = settings.read_bytes() if settings.is_file() else None
     try:
         rc = subprocess.call(["claude", "--model", MODEL, "--name", "glm-helper",
-                              "--append-system-prompt-file", str(CARD), *args], env=child_env(key))
+                              "--append-system-prompt-file", str(prompt), *args], env=child_env(key))
     except KeyboardInterrupt:
         rc = 130
     if keep_bytes(settings, before):

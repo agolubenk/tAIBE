@@ -57,6 +57,7 @@ type Pure = {
   targetFromHash: (hash: string) => string
   lineTail: (s: string, max: number) => string
   lineHtml: (s: string) => string
+  devTiles: (products: unknown, view: string, names: Record<string, string> | null, nowMs: number) => [string, string, boolean][]
 }
 type FakeDb = { doc: (path: string) => { set: (data: unknown, opts?: { ifVersion?: number }) => Promise<unknown>; get: () => Promise<unknown> } }
 type Row = { id: string; status?: string; planEnd?: string; basePlanEnd?: string; end?: string; eta?: string }
@@ -89,7 +90,7 @@ function pure(): Pure {
     ownerFieldsInto: fn('ownerFieldsInto'), markOwnAnswer: fn('markOwnAnswer'),
     tipHtml: fn('tipHtml'), roadmapLabelMode: fn('roadmapLabelMode'), rmWindowWeeks: fn('rmWindowWeeks'), roadmapMonthLabel: fn('roadmapMonthLabel'),
     placeRoadmapLabels: fn('placeRoadmapLabels'), roadmapBefore: fn('roadmapBefore'), targetFromHash: fn('targetFromHash'),
-    lineTail: fn('lineTail'), lineHtml: fn('lineHtml'),
+    lineTail: fn('lineTail'), lineHtml: fn('lineHtml'), devTiles: fn('devTiles'),
   }
 }
 
@@ -1064,6 +1065,42 @@ describe('шапка, Гант и справка (просьба владель�
     expect(html).toContain('<p class="sec-note" id="dash-split" hidden></p>')
     expect(html).toContain("try { paintScope(ws); } catch (e)")
     expect(html).toMatch(/var HR_ONLY = \{ 'card-pr': 1 \};/)
+  })
+})
+
+describe('«Ход работ»: открытые worktree и PR по продуктам (OPS-129)', () => {
+  const now = Date.parse('2026-12-17T01:00:00Z')
+  const at = (minAgo: number) => new Date(now - minAgo * 60000).toISOString()
+  const P = [
+    { slug: 'hr-helper', at: at(3), stats: { wt: 6, wtLimit: 10, prs: 12, prsAt: now / 1000 - 60 } },
+    { slug: 'taibe', at: at(3), stats: { wt: 9, wtLimit: 10, prs: 41, prsAt: now / 1000 - 60 } },
+    { slug: 'old-nerve', at: at(3) },
+  ]
+  const names = { 'hr-helper': 'HR Helper', taibe: 'tAIBE' }
+  it('плитка на продукт со stats; выбран продукт — только он; без stats — плитки нет', () => {
+    const { devTiles } = pure()
+    expect(devTiles(P, '', names, now)).toEqual([
+      ['worktree 6 из 10 · PR 12', 'HR Helper: открытые worktree (из предела) и PR · с Mac 3 мин назад', false],
+      ['worktree 9 из 10 · PR 41', 'tAIBE: открытые worktree (из предела) и PR · с Mac 3 мин назад', false],
+    ])
+    expect(devTiles(P, 'taibe', names, now).map((t) => t[0])).toEqual(['worktree 9 из 10 · PR 41'])
+    expect(devTiles(null, '', names, now)).toEqual([])
+  })
+  it('Mac молчит дольше 15 мин — бледная плитка с возрастом; null — «—»; у счёта PR свой возраст', () => {
+    const { devTiles } = pure()
+    const [t] = devTiles([{ slug: 'taibe', at: at(40), stats: { wt: null, wtLimit: 10, prs: 41, prsAt: now / 1000 - 1200 } }], '', null, now)
+    expect(t).toEqual(['worktree — · PR 41', 'taibe: открытые worktree (из предела) и PR · PR — счёт 20 мин назад · Mac молчит 40 мин', true])
+    // Mac на связи, а проход GitHub не идёт больше часа — плитка бледная из-за PR.
+    const [u] = devTiles([{ slug: 'taibe', at: at(2), stats: { wt: 9, wtLimit: 10, prs: 41, prsAt: now / 1000 - 4000 } }], '', null, now)
+    expect(u).toEqual(['worktree 9 из 10 · PR 41', 'taibe: открытые worktree (из предела) и PR · PR — счёт 67 мин назад · с Mac 2 мин назад', true])
+  })
+  it('плитки — в общем ряду, данные — GET /sessions раз в 4 мин с ETag', () => {
+    expect(html).toContain("devTiles(DEV, window.__oqViewOf ? window.__oqViewOf() : '', productNames(), Date.now())")
+    expect(html).toContain("fetch('/api/oq/v1/sessions', { credentials: 'same-origin', cache: 'no-store', headers: h })")
+    expect(html).toContain('setInterval(loadDev, 240000)')
+    // 304 (Mac молчит — ETag тот же) тоже перерисовывает: возраст растёт, плитка бледнеет.
+    expect(html).toContain('.then(function () { if (DEV) scheduleDash(); }, function () { if (DEV) scheduleDash(); });')
+    expect(html).toContain('.kpi.kpi-stale { opacity: .6; }')
   })
 })
 

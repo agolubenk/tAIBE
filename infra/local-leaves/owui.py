@@ -11,12 +11,15 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
 import tempfile
 
 BASE = os.environ.get("OWUI_BASE", "https://ai.hrhrm-v2.com")
 KEY_NAME = "OWUI_ADMIN_API_KEY"
 HELPER = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "scripts", "dev-ai", "mcp-secret.sh")
 CHILD_ENV = {"PATH": "/usr/bin:/bin:/usr/sbin:/sbin:/usr/local/bin:/opt/homebrew/bin"}
+
+_TASKS_WARNED = []         # active_chats: the broken /api/tasks is logged once per process, not on every call
 
 
 class ServiceError(RuntimeError):
@@ -118,8 +121,18 @@ def unload(model: str) -> None:
 
 
 def active_chats() -> list:
-    """Ids of the chat generations that run on the service now (`/api/tasks`). Our raw Ollama calls are not there."""
-    return list(_ok("GET", "/api/tasks").get("tasks") or [])
+    """Ids of the chat generations that run on the service now (`/api/tasks`). Our raw Ollama calls are not there.
+
+    OPS-124: the route can disappear from the service build (200 with the SPA page). Then we log this once per
+    process and answer no chats: preemption is off until the route returns (the owner accepted this, 12.12);
+    the call is retried every time, so a fixed service switches the priority back on by itself."""
+    try:
+        return list(_ok("GET", "/api/tasks").get("tasks") or [])
+    except ServiceError as e:
+        if not _TASKS_WARNED:
+            _TASKS_WARNED.append(1)
+            print(f"owui: chat priority is off until /api/tasks returns: {e}", file=sys.stderr)
+        return []
 
 
 def wait_idle(max_s: int, poll_s: int = 15, sleep=None) -> bool:

@@ -20,18 +20,13 @@ security delete-generic-password -s hr-helper-mcp -a <NAME>                    #
 `~/.claude/settings.json` → `env.MCP_TIMEOUT = "60000"`. Если сервер всё равно падает по
 таймауту на первом старте — прогреть кэш вручную (`uvx <пакет> --help`) и сделать `/mcp`.
 
-## github — официальный remote-сервер GitHub
+## GitHub — через `gh`, без MCP (владелец, 16.12)
 
-- Транспорт: HTTP, `https://api.githubcopilot.com/mcp/`
-- Auth: `headersHelper` → `infra/scripts/dev-ai/mcp-auth-headers.sh GITHUB_PAT` печатает
-  `{"Authorization":"Bearer …"}`. Токен: env `GITHUB_PAT` → Keychain → `gh auth token`
-  (т.е. достаточно `gh auth login`, если отдельный PAT не нужен). Нет токена → helper отдаёт
-  `{}` и сервер честно показывает 401 в `/mcp`
-- OAuth в Claude Code для этого сервера ограничен, поэтому PAT, не встроенный OAuth-флоу
-- Создать токен: GitHub → Settings → Developer settings → Personal access tokens
-  (fine-grained, права по факту: Issues + Pull requests read/write на этот репозиторий)
-- `security add-generic-password -U -s hr-helper-mcp -a GITHUB_PAT -w 'github_pat_...'`
-- Старый `@modelcontextprotocol/server-github` (npm) — deprecated с апреля 2025, не использовать
+- Issues, PR, CI, API — `gh` в терминале. Сервер `github` (remote, `api.githubcopilot.com/mcp/`) убран из
+  `.mcp.json` и хаба: за 30 дней 0 вызовов против ~23 тыс. команд `gh`, а его 46 инструментов — ~32,6 тыс. токенов
+  описаний в каждой сессии без среза тегов. Локальный `git` (только чтение) остаётся в хабе.
+- Клиент без терминала (Continue) GitHub не видит — так задумано: у него только чтение.
+- Возвращать сервер — решением владельца, с замером, кто и зачем его зовёт.
 
 ## sentry — официальный remote-сервер Sentry
 
@@ -135,9 +130,8 @@ security delete-generic-password -s hr-helper-mcp -a <NAME>                    #
 - **OpenAPI/Swagger MCP** — контракты уже покрыты `npm run contract:api-v1` +
   `docs/api/*-openapi-spec.*`; отдельный MCP добавлять только если появится конкретная
   нужда (лишний сервер = лишний шум в контексте)
-- **CLI вместо MCP где возможно** — `gh` (GitHub CLI) для разовых операций дешевле по
-  контексту, чем MCP-инструменты; GitHub MCP выше — для тех задач, где агенту нужен
-  многошаговый доступ к issues/PR в рамках одной сессии
+- **CLI вместо MCP где возможно** — `gh` (GitHub CLI) дешевле по контексту, чем MCP-инструменты;
+  GitHub MCP поэтому не подключён (раздел «GitHub» выше)
 
 ## Общий MCP-хаб для других ИИ-клиентов (`infra/mcp-hub/`)
 

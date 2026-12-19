@@ -9,7 +9,7 @@
 ```
 Mac: notebook-sync (раз в сутки, 04:17, и по запросу) ── PUT /notebook/{ws}/sources ──▶ API: разбивка по заголовкам → notebook_chunk
 Mac: notebook-worker (всегда) ◀── long-poll POST /embed/work ── очередь: чанки и запросы поиска
-                              ── Ollama nomic-embed-text, по одному ──▶ /embed/results → вектор в БД
+                              ── Ollama qwen3-embedding:0.6b, по одному ──▶ /embed/results → вектор в БД
 Читатель ── POST /search ──▶ ключевые слова (russian tsvector) + векторы (если воркер онлайн) → RRF
         ── POST /threads ──▶ поиск 6 источников → модель (OpenAI-совместимая) → ответ со ссылками [n]
 ```

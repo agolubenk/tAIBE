@@ -4,7 +4,7 @@ import { toModelFormValues, toModelPatch } from "./model-form-values";
 const current = toModelFormValues({
   baseUrl: "https://openrouter.ai/api/v1",
   model: null,
-  embedModel: "nomic-embed-text",
+  embedModel: "qwen3-embedding:0.6b",
   dailyMax: 500,
 });
 

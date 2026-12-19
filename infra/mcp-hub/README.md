@@ -10,7 +10,7 @@ Codex и Claude Code. Без хаба у каждого клиента своя 
                        ┌──────────────── 127.0.0.1:3050/mcp  (1mcp 0.39.3) ────────────────┐
 Copilot Chat ─┐        │ serena → :9121 · dams-rag · ai-council · headroom · git (чтение)   │
 Continue ─────┼──────► │ postgres-readonly (схема) · docker · markitdown · context7         │
-Roo · Kimi ───┤        │ github (gh-токен) · notion/sentry/cloudflare (OAuth)               │
+Roo · Kimi ───┤        │ sentry/cloudflare (OAuth) · GitHub — через `gh` в терминале        │
 Codex ────────┘        │ t-boards → d4dev через туннель (ключ API)                          │
                        └────────────────────────────────────────────────────────────────────┘
 Claude Code ──────────────► 127.0.0.1:9121/mcp  (serena хоста напрямую; остальное — из .mcp.json)
@@ -341,11 +341,11 @@ Code. context7 работает без авторизации (анонимны�
 `?tags=` отдаёт клиенту срез хаба. Это важно там, где схемы всех инструментов уходят в каждый запрос к
 модели (у Continue на GLM). Теги серверов: `code` (serena, dams-rag), `project` (ai-council,
 owner-queue, dams-rag), `context` (headroom), `docs` (markitdown, context7), `git` (git), `db`
-(postgres-readonly), `infra` (docker), `remote` (github, sentry, cloudflare, t-boards), `oauth` (sentry, cloudflare,
+(postgres-readonly), `infra` (docker), `remote` (sentry, cloudflare, t-boards), `oauth` (sentry, cloudflare,
 context7), `connector` (коннекторы, по умолчанию выключены), `boards` (t-boards), `memory` (mcp-search).
 
 Codex, Copilot Chat, Roo и Kimi Code берут срез как у Claude Code — `tags=oauth,connector,boards`: sentry, cloudflare,
-context7, t-boards и включённые коннекторы. Очереди владельца, github с токеном и записи в память в нём нет, а описаний
+context7, t-boards и включённые коннекторы. Очереди владельца и записи в память в нём нет, а описаний
 инструментов в каждой сессии меньше (без среза — 277 инструментов, около 855 КБ). Решение владельца 15.11
 (`taibe-d-ops21-1511` = a, OPS-21) для Codex, Copilot Chat и Roo; Kimi Code — по той же причине, решение координатора
 15.11. Клиент без `tags=` получает весь хаб.
@@ -367,7 +367,6 @@ context7, t-boards и включённые коннекторы. Очереди 
 | `mcp-search` | claude-mem: поиск по памяти сессий, `work_state_*`, `save_memory`, timeline | Обёртка `infra/mcp-hub/claude-mem-mcp.sh` находит `mcp-server.cjs` установленного плагина Claude Code: маркетплейс, затем `installPath` из `~/.claude/plugins/installed_plugins.json`, и только потом самая свежая копия в кэше по mtime (тест `test_claude_mem_mcp.py`, OPS-21). Перед запуском она поднимает воркер (`:37701`) командой `claude-mem start`, как хук SessionStart плагина: так воркер не становится потомком хаба, и `mcp-hub:stop` его не гасит. `cwd` — корень репо, по нему claude-mem определяет проект. Тег `memory`, его Continue по умолчанию не берёт: 19 инструментов — это около 14 КБ схем в каждом запросе к GLM. Нужна память в Continue — допишите `memory` в `tags=`. Claude Code берёт те же инструменты у плагина, поэтому `memory` в запись `hub` не добавлять, иначе они задвоятся. HTTP MCP на 37701 у claude-mem нет, там только dashboard |
 | `git` | status/diff/log/show/branch по репо | Только чтение: commit/add/reset/checkout/create_branch скрыты (`disabledTools`) |
 | `postgres-readonly` | Схема dev-БД | Роль `mcp_readonly` без SELECT на таблицы. Структура — через `execute_sql` по `pg_catalog`; `list_objects` пуст |
-| `github` | Issues/PR/код на GitHub | Токен `gh auth token` (или `GITHUB_PAT` в Keychain) |
 | `t-boards` | Доски t-boards на VPS (`https://d4dev.admin.hrhelper.space`; продукты HR Helper / Lavaeon, aiBoards&eval, Financial terminal): карточки, лес, журнал, блокнот — 56 инструментов | Stdio-обёртка `infra/scripts/dev-ai/mcp-t-boards.sh` → пакет `@kaneo/mcp` из `boards` → REST. Нужны ключ API в Keychain и туннель — «t-boards: ключ и туннель» ниже |
 | `docker` | Контейнеры dev-стека | Создание/запуск/пересоздание любое удаление (контейнер, образ, volume, сеть) и push образа в registry скрыты (`disabledTools`): у клиентов хаба бывает авто-подтверждение, а volume Postgres — это данные |
 | `markitdown`, `context7` | Документы → markdown; документация библиотек | — |
@@ -412,7 +411,7 @@ OAuth-приложение в кабинете разработчика серв
 
 1. Править `infra/mcp-hub/mcp.json`. Формат — 1mcp: `command`/`args`/`cwd`/`env`/`tags` или
    `type: http` + `url`/`headers`. Подстановки `${HR_HELPER_ROOT}` (код слоя — обслуживаемая копия),
-   `${SERENA_HTTP_PORT}` и `${GITHUB_PAT}` делает 1mcp на запуске из окружения хаба.
+   `${SERENA_HTTP_PORT}` делает 1mcp на запуске из окружения хаба.
    `${TAIBE_HOST_ROOT}` — корень продукта-хоста. Его на sync подставляет `infra/mcp-hub/render_config.py`:
    берёт `TAIBE_HOST_ROOT` из окружения, а без него — хост живого конфига, без живого конфига — обслуживаемую
    копию («Две serena» → «Хост»). В живом конфиге хост лежит литералом, поэтому `restart` без env его не сменит. Хост получают `git --repository`,
@@ -491,7 +490,7 @@ OAuth-приложение в кабинете разработчика серв
 - Хаб и serena слушают только `127.0.0.1`. Чужой `Host` отклоняется (1mcp → 403, serena → 421):
   страница в браузере не достучится до них через DNS rebinding.
 - Аутентификации клиентов нет: любой локальный процесс пользователя может звать инструменты хаба,
-  включая docker и github с правами `gh`-токена. Это та же модель доверия, что у stdio-серверов
+  включая docker. Это та же модель доверия, что у stdio-серверов
   каждого клиента. Хаб не открывать на `0.0.0.0`.
 - Serena общая: активация другого проекта переключила бы её для всех клиентов. В контексте
   `claude-code` инструмента `activate_project` нет. Обе serena — только на чтение (`read_only: true` в проекте). Для работы в worktree нужна своя serena
