@@ -15,6 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import owui  # noqa: E402
 import review  # noqa: E402
 from lens_recall import BUGS, mutant_diff, read  # noqa: E402
+from result_status import write_report  # noqa: E402
 
 STATE = os.path.expanduser("~/.local/state/taibe/local-leaves")
 CLEAN = ["SE-115/L1/a1", "TB-169/L1/a1", "TB-169/L2/a2", "TB-170/L1/a1", "TB-172/L1/a1"]
@@ -63,8 +64,7 @@ def main():
                 row["findings"] = [[f["severity"], f.get("where"), f["what"][:160]] for f in v["findings"]]
             rows.append(row)
             print(json.dumps(row, ensure_ascii=False), flush=True)
-    with open(os.path.join(OUT, "lens-swap.json"), "w", encoding="utf-8") as fh:
-        json.dump(rows, fh, ensure_ascii=False, indent=1)
+    write_report(os.path.join(OUT, "lens-swap.json"), rows)
 
 
 if __name__ == "__main__":

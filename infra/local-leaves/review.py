@@ -89,14 +89,22 @@ def parse(text: str) -> dict:
         raise BadVerdict(f"no JSON verdict: {e}") from None
     if not isinstance(data, dict) or data.get("verdict") not in ("approve", "changes"):
         raise BadVerdict("verdict is not approve or changes")
+    raw_findings = data.get("findings")
+    if not isinstance(raw_findings, list):
+        raise BadVerdict("findings is not a list")
+    if len(raw_findings) > MAX_FINDINGS:
+        raise BadVerdict(f"too many findings: {len(raw_findings)}")
     findings = []
-    for f in data.get("findings") or []:
-        if isinstance(f, dict) and f.get("severity") in SEVERITIES and str(f.get("what", "")).strip():
-            item = {"severity": f["severity"], "where": str(f.get("where", ""))[:120], "what": str(f["what"])[:400]}
-            if isinstance(f.get("probe"), str) and f["probe"].strip():
-                item["probe"] = f["probe"][:PROBE_MAX]
-            findings.append(item)
-    findings = findings[:MAX_FINDINGS]
+    for f in raw_findings:
+        if not isinstance(f, dict) or f.get("severity") not in SEVERITIES:
+            raise BadVerdict("finding has an invalid severity")
+        where, what = f.get("where"), f.get("what")
+        if not isinstance(where, str) or not where.strip() or not isinstance(what, str) or not what.strip():
+            raise BadVerdict("finding has no location or description")
+        item = {"severity": f["severity"], "where": where[:120], "what": what[:400]}
+        if isinstance(f.get("probe"), str) and f["probe"].strip():
+            item["probe"] = f["probe"][:PROBE_MAX]
+        findings.append(item)
     blocking = [f for f in findings if f["severity"] in ("critical", "major")]
     if data["verdict"] == "changes" and not blocking:
         raise BadVerdict("changes without a critical or major finding")
