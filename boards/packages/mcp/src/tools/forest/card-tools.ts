@@ -129,6 +129,35 @@ export function registerForestCardTools(
   );
 
   registerTool(
+    "forest_report_finding",
+    {
+      description:
+        "Report one CI or review finding (TB-170). fingerprint: sha256 hex of the tool, the rule, the path and the normalised fragment. The server locks the fingerprint: an open card with it gets a comment, once per runUrl; with no open card a new bug card is made in projectId, linked to the last closed one (a regression). Answers taskId and action created|commented|unchanged. No lease: the call only adds.",
+      inputSchema: z.strictObject({
+        workspaceId: id,
+        projectId: id,
+        fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+        source: z
+          .string()
+          .regex(/^[a-z0-9][a-z0-9._-]{0,39}$/)
+          .describe("The tool, e.g. react-doctor or review-chain."),
+        title: text(200),
+        description: z.string().max(20_000),
+        severity: text(32).optional(),
+        files: z.array(text(500)).max(20).optional(),
+        runUrl: text(500).optional(),
+      }),
+    },
+    ({ workspaceId, ...body }, callClient) =>
+      run(() =>
+        forestCall(callClient, workspaceId, "/findings", {
+          body,
+          method: "POST",
+        }),
+      ),
+  );
+
+  registerTool(
     "forest_set_card_meta",
     {
       description:

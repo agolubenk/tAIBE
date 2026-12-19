@@ -229,6 +229,13 @@ export function registerTools(
       .describe(
         "Permanent questions: none — cards without a category, any — with one, or one category.",
       ),
+    fingerprint: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional()
+      .describe(
+        "The cards of one CI or review finding: its sha256 fingerprint, closed cards included.",
+      ),
   });
 
   registerTool(
