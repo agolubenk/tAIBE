@@ -126,6 +126,12 @@ class Wake(unittest.TestCase):
         self.sess = {"pid": 78, "status": "idle", "entrypoint": "cli"}
         self.assertEqual(self.run_at(10 ** 10), [])
 
+    def test_session_with_background_shell_is_woken(self):
+        # 19.12: статус «shell» — ждёт ввода, в фоне shell (наблюдатель мёржей Контроля). Раньше роль не будилась.
+        self.sess = {"pid": 77, "status": "shell", "entrypoint": "cli"}
+        self.assertEqual(self.run_at(10 ** 10)[0]["woke"], True)
+        self.assertEqual(self.woken, ["%1"])
+
     def test_busy_session_untouched(self):
         self.sess = {"pid": 77, "status": "busy"}
         self.assertEqual(self.run_at(10 ** 10), [])
