@@ -55,6 +55,7 @@ type Pure = {
   placeRoadmapLabels: (items: { x: number; prio: number }[], laneW: number, labelW: number, gap: number) => ('up' | 'dn' | null)[]
   roadmapBefore: <T extends Row>(late: T[], ms: T[], a: Date) => T[]
   targetFromHash: (hash: string) => string
+  itemIdHtml: (id: string, origin: string) => string
   lineTail: (s: string, max: number) => string
   lineHtml: (s: string) => string
   devTiles: (products: unknown, view: string, names: Record<string, string> | null, nowMs: number) => [string, string, boolean][]
@@ -89,7 +90,7 @@ function pure(): Pure {
     itemState: fn('itemState'), isDone: fn('isDone'), orderItems: fn('orderItems'), listOfKind: fn('listOfKind'), layoutOf: fn('layoutOf'), relayItemState: fn('relayItemState'), holderState: fn('holderState'), agentFieldsInto: fn('agentFieldsInto'), ownerSnapshotApplies: fn('ownerSnapshotApplies'),
     ownerFieldsInto: fn('ownerFieldsInto'), markOwnAnswer: fn('markOwnAnswer'),
     tipHtml: fn('tipHtml'), roadmapLabelMode: fn('roadmapLabelMode'), rmWindowWeeks: fn('rmWindowWeeks'), roadmapMonthLabel: fn('roadmapMonthLabel'),
-    placeRoadmapLabels: fn('placeRoadmapLabels'), roadmapBefore: fn('roadmapBefore'), targetFromHash: fn('targetFromHash'),
+    placeRoadmapLabels: fn('placeRoadmapLabels'), roadmapBefore: fn('roadmapBefore'), targetFromHash: fn('targetFromHash'), itemIdHtml: fn('itemIdHtml'),
     lineTail: fn('lineTail'), lineHtml: fn('lineHtml'), devTiles: fn('devTiles'),
   }
 }
@@ -1005,6 +1006,21 @@ describe('роадмап по неделям: подписи не налезаю
 })
 
 describe('переход к пункту по ссылке «#item=<id>» (колонка «Связь» на /deploys)', () => {
+
+  it('id пункта на карточке: код, копия id и ссылка, которую открывает #item= (владелец 19.12)', () => {
+    const { itemIdHtml, targetFromHash } = pure()
+    const h = itemIdHtml('d-20261219-worktrees', 'https://ops.example')
+    expect(h).toContain('<code>d-20261219-worktrees</code>')
+    expect(h).toContain('data-copy="https://ops.example/queue#item=d-20261219-worktrees"')
+    expect(h.match(/class="copy"/g)).toHaveLength(2)
+    const odd = itemIdHtml('m-1:a@b+c', 'https://ops.example')
+    const link = /data-copy="([^"]+)"/.exec(odd)?.[1] ?? ''
+    expect(targetFromHash(new URL(link).hash)).toBe('m-1:a@b+c')
+    expect(itemIdHtml('<x>"', '')).not.toMatch(/<x>|"<|""/)
+    // Карточка рисует строку id после заголовка, вне .chips и .item-body (их читает бот); копия берёт data-copy
+    expect(html).toContain("esc(it.title) + '</h3>' + itemIdHtml(it.id, location.origin) +")
+    expect(html).toContain("var text = b.dataset.copy || (code ? code.textContent : '');")
+  })
   it('id из хэша — только по шаблону id документа: кавычки и скобки не попадут в селектор', () => {
     const { targetFromHash } = pure()
     expect(targetFromHash('#item=c-404-login')).toBe('c-404-login')
