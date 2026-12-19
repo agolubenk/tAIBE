@@ -125,6 +125,27 @@ class UpTest(Base):
         self.assertEqual(TP.load_state().get("cap"), 12)  # сохранённый потолок — памяти, не GLM: смена на Claude — сразу 12
         self.assertEqual(len(woke), 1)  # проход побудки GLM — после открытия ролей
 
+    def test_glm_code_focus_gives_all_four_seats_to_one_product(self):
+        # владелец 19.12: 4 места GLM — только HR, по рангу ролей (вперемешку исполнителей не было бы)
+        (Path(self.tmp.name) / "harness").write_text("glm-code\n")
+        (Path(self.tmp.name) / "glm-focus").write_text("hr-helper\n")
+        self.live = {("taibe", "coord")}  # живая роль вне фокуса доделывает сессию, но место занимает
+        with mock.patch.object(TP, "glm_wake", lambda log: None):
+            self.run_up()
+        self.assertEqual(self.spawned, [("hr-helper", "coord"), ("hr-helper", "release"), ("hr-helper", "backend")])
+
+    def test_focus_off_for_claude_and_unknown_slug(self):
+        (Path(self.tmp.name) / "glm-focus").write_text("hr-helper\n")
+        self.run_up()  # claude: потолка нет — фокус не действует
+        self.assertEqual(len(self.spawned), 12)
+        self.spawned, self.live = [], set()
+        (Path(self.tmp.name) / "harness").write_text("glm-code\n")
+        (Path(self.tmp.name) / "glm-focus").write_text("nope\n")  # слаг не из команды — как без фокуса
+        with mock.patch.object(TP, "glm_wake", lambda log: None):
+            self.run_up()
+        self.assertEqual(self.spawned, [("hr-helper", "coord"), ("taibe", "coord"), ("hr-helper", "release"),
+                                        ("taibe", "release")])
+
     def test_glm_wake_skipped_for_claude_and_on_pause(self):
         with mock.patch("glm_wake.wake") as gw:
             TP.glm_wake(self.log.append)  # исполнитель claude
@@ -371,6 +392,13 @@ class KeepTest(Base):
         (Path(self.tmp.name) / "harness").write_text("glm-code\n")
         self.assertTrue(self.keep("taibe", "release")[0])     # 4-я в порядке плана
         self.assertFalse(self.keep("taibe", "backend")[0])    # 6-я: сверх потолка GLM — наследника нет
+
+    def test_glm_code_focus_successors(self):
+        (Path(self.tmp.name) / "harness").write_text("glm-code\n")
+        (Path(self.tmp.name) / "glm-focus").write_text("hr-helper")
+        self.assertTrue(self.keep("hr-helper", "frontend")[0])  # 4-я роль HR — в фокусе
+        self.assertFalse(self.keep("hr-helper", "plan")[0])     # 5-я — сверх потолка
+        self.assertFalse(self.keep("taibe", "coord")[0])        # вне фокуса — наследника нет
 
     def test_pause_does_not_stop_a_successor(self):
         self.choice = "pause"
