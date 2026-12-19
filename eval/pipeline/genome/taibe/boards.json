@@ -62,7 +62,8 @@
       "mcp__hub__sentry*",
       "mcp__ai-council",
       "mcp__postgres-readonly"
-    ]
+    ],
+    "defaultMode": "bypassPermissions"
   },
   "disabledMcpjsonServers": [
     "ai-council",

@@ -53,7 +53,8 @@
       "mcp__hub__cloudflare*",
       "mcp__claude_ai_Claude_Docs",
       "mcp__notion"
-    ]
+    ],
+    "defaultMode": "bypassPermissions"
   },
   "disabledMcpjsonServers": [
     "ai-council",
