@@ -165,7 +165,7 @@ embed_url = "http://127.0.0.1:11434"
 max_resident_large = 1
 profile = "deep"        # adaptive | fast | deep   (решение D4)
 batch_by_role = true        # свопы O(ролей), а не O(карточки × роли)
-keep_alive_active = "10m"
+keep_alive_active = "0"   # 19.12 владелец (d-lavaeon-qwen27-1912): на ai-server память — под Inkling, модель выгружается сразу после запроса
 request_timeout_seconds = 3000
 # B-72 (2026-08-30): без явного num_ctx Ollama грузит модели с дефолтным потолком 4096
 # независимо от n_ctx_train — обрывало ~24% локальных прогонов на середине JSON-ответа.
