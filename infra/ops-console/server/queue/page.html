@@ -204,6 +204,10 @@ body.hide-done .item.is-melting .saved:empty::after { content: "Уберётся
 body.hide-done .item.is-target.is-done { display: grid; }
 .item.is-target.is-done .item-body { display: grid; }
 .item-head { display: grid; gap: 6px; }
+/* Id пункта (владелец 19.12): моноширинным, копия id и ссылки /queue#item=<id>. Вне .chips и .item-body — их читает бот. */
+.item-id { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.item-id code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; user-select: all; }
+.item-id .copy { padding: 1px 7px; }
 /* Вид пункта — только «одной очередью» (#sec-queue); в разделах его называет заголовок раздела. Метка — вне .chips:
    строку чипов читает бот очереди. «решение» среди чипов там повторяло бы метку. */
 .item-kind { display: none; }
@@ -1056,7 +1060,7 @@ work/memo-&lt;id&gt;  памятка владельцу (окно «Памятк
     // Вложения — вне .item-body: бот очереди переносит тело пункта в сообщение, список файлов ему не нужен.
     var filesHtml = it.kind === 'inbox' && FILES ? FILES.cardHtml(it) : '';
     var kindHtml = KIND_NAME[it.kind] ? '<span class="item-kind">' + KIND_NAME[it.kind] + '</span>' : '';
-    return '<article class="item" data-id="' + it.id + '" data-kind="' + esc(it.kind) + '"><div class="item-head">' + kindHtml + '<h3 class="item-title">' + esc(it.title) + '</h3>' +
+    return '<article class="item" data-id="' + it.id + '" data-kind="' + esc(it.kind) + '"><div class="item-head">' + kindHtml + '<h3 class="item-title">' + esc(it.title) + '</h3>' + itemIdHtml(it.id, location.origin) +
       '<div class="chips">' + chipsHtml + '</div></div>' + (body ? '<div class="item-body">' + body + '</div>' : '') + filesHtml + answer + '</article>';
   }
   // Метка «ждёт вас снова» — первым чипом (строку чипов читает и бот очереди), только пока пункт снова ждёт владельца.
@@ -1402,9 +1406,9 @@ work/memo-&lt;id&gt;  памятка владельцу (окно «Памятк
     var b = t.closest && t.closest('.copy');
     if (b) {
       var code = b.parentElement.querySelector('code');
-      var text = code ? code.textContent : '';
+      var text = b.dataset.copy || (code ? code.textContent : '');
       var ok = function () { b.classList.add('ok'); var old = b.textContent; b.textContent = 'Скопировано'; setTimeout(function () { b.classList.remove('ok'); b.textContent = old; }, 1400); };
-      var fallback = function () { if (!code) return; var rg = document.createRange(); rg.selectNodeContents(code); var s = window.getSelection(); s.removeAllRanges(); s.addRange(rg); };
+      var fallback = function () { if (b.dataset.copy) { window.prompt('Скопируйте ссылку', b.dataset.copy); return; } if (!code) return; var rg = document.createRange(); rg.selectNodeContents(code); var s = window.getSelection(); s.removeAllRanges(); s.addRange(rg); };
       try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok, fallback); else fallback(); } catch (err) { fallback(); }
     }
   });
@@ -2060,6 +2064,14 @@ work/memo-&lt;id&gt;  памятка владельцу (окно «Памятк
   }
   // Ссылка «#item=<id>» из колонки «Связь» на /deploys → id пункта или ''. Шаблон — DOC_ID сервера (store.ts): без
   // кавычек и скобок, поэтому id можно подставить в селектор [data-id="…"].
+  // Id пункта на карточке (владелец 19.12): «Копировать» берёт id из <code>, «Ссылка» — data-copy с /queue#item=<id>
+  // (её открывает targetFromHash). origin — location.origin страницы.
+  function itemIdHtml(id, origin) {
+    var link = origin + '/queue#item=' + encodeURIComponent(id);
+    return '<div class="item-id"><code>' + esc(id) + '</code>' +
+      '<button type="button" class="copy" aria-label="Копировать id ' + esc(id) + '">Копировать</button>' +
+      '<button type="button" class="copy" data-copy="' + esc(link) + '" aria-label="Копировать ссылку на пункт">Ссылка</button></div>';
+  }
   function targetFromHash(hash) {
     var m = /^#item=(.+)$/.exec(hash || '');
     if (!m) return '';
