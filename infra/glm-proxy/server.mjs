@@ -7,6 +7,12 @@
 // блоки в `text` до отправки upstream. Основной Claude Code и его headroom-прокси (:8787)
 // не затронуты — GLM-сессии направляет сюда GLM_CODE_BASE_URL / glm_helper.py.
 //
+// Второй рерайт (19.12): `pattern` в схемах инструментов с классами Unicode `\p{…}`/`\P{…}` (67 схем
+// MCP t-boards: `^[\p{L}\p{N} ._:/#-]{1,80}$`). С заголовком anthropic-beta и вызовом инструмента в
+// истории Z.AI отвечает на такую схему 400 [1210] (в потоке — event: error после 200): первый ход роли
+// проходит, второй падает, и так на каждом повторе. Без `pattern` — 200 (бисекция по одному инструменту
+// и по ключам его схемы, 19.12). Прокси убирает только такие `pattern`: значения проверяет сам сервер MCP.
+//
 // Один headroom на Claude и GLM (владелец 16.12, вариант А): GLM Code → headroom :8787 (заголовки
 // x-headroom-base-url = этот прокси, x-headroom-mode: passthrough) → glm-proxy → Z.AI. Настоящий ключ
 // Z.AI в headroom не входит: count_tokens headroom всегда шлёт в api.anthropic.com, а Bearer-токен
@@ -154,6 +160,29 @@ export function rewriteToolReferences(node, stats = { count: 0 }) {
   return stats;
 }
 
+const UNICODE_CLASS_RE = /\\[pP]\{/;  // \p{L}, \P{Lu} — Z.AI не принимает (см. шапку)
+
+/** Убирает строковые `pattern` с классами Unicode из input_schema инструментов (рекурсивно: properties, items,
+ * anyOf…). Свойство с именем `pattern` (значение — объект схемы) не трогает. Возвращает {count}; тело мутирует. */
+export function stripUnicodePatterns(tools, stats = { count: 0 }) {
+  const walk = (node) => {
+    if (Array.isArray(node)) {
+      for (const v of node) walk(v);
+    } else if (node && typeof node === 'object') {
+      for (const [k, v] of Object.entries(node)) {
+        if (k === 'pattern' && typeof v === 'string' && UNICODE_CLASS_RE.test(v)) {
+          delete node[k];
+          stats.count += 1;
+        } else if (v && typeof v === 'object') {
+          walk(v);
+        }
+      }
+    }
+  };
+  if (Array.isArray(tools)) for (const t of tools) if (t && typeof t === 'object') walk(t.input_schema);
+  return stats;
+}
+
 async function readBody(req) {
   const chunks = [];
   let size = 0;
@@ -202,18 +231,23 @@ export function startServer({ port = PORT, upstream = UPSTREAM, keys = keyStore(
       }
       let body = null;
       let rewritten = 0;
+      let patterns = 0;
       if (req.method === 'POST') {
         const raw = await readBody(req);
-        // быстрый путь: без tool_reference тело уходит как есть, без парсинга
-        if (raw.includes('tool_reference') && (req.headers['content-type'] || '').includes('json')) {
+        const refs = raw.includes('tool_reference');
+        // в JSON-строке `\p{` записано как `\\p{`: признак без парсинга
+        const unicode = raw.includes('\\\\p{') || raw.includes('\\\\P{');
+        // быстрый путь: без tool_reference и без `\p{` в теле — уходит как есть, без парсинга
+        if ((refs || unicode) && (req.headers['content-type'] || '').includes('json')) {
           const parsed = JSON.parse(raw.toString('utf8'));
-          rewritten = rewriteToolReferences(parsed).count;
-          body = Buffer.from(JSON.stringify(parsed), 'utf8');
+          if (refs) rewritten = rewriteToolReferences(parsed).count;
+          if (unicode) patterns = stripUnicodePatterns(parsed.tools).count;
+          body = rewritten || patterns ? Buffer.from(JSON.stringify(parsed), 'utf8') : raw;
         } else {
           body = raw;
         }
       }
-      await forwardTo(upstream, req, res, url, body, rewritten);
+      await forwardTo(upstream, req, res, url, body, rewritten, patterns);
     } catch (err) {
       log(`${req.method} ${req.url || '/'} -> 500 ${err.message}`);
       if (!res.headersSent) {
@@ -230,7 +264,7 @@ export function startServer({ port = PORT, upstream = UPSTREAM, keys = keyStore(
   return new Promise((resolve) => server.listen(port, HOST, () => resolve(server)));
 }
 
-async function forwardTo(upstreamBase, req, res, url, body, rewritten) {
+async function forwardTo(upstreamBase, req, res, url, body, rewritten, patterns = 0) {
   const headers = { ...req.headers };
   delete headers.host;
   delete headers['content-length'];
@@ -270,13 +304,13 @@ async function forwardTo(upstreamBase, req, res, url, body, rewritten) {
     }
   }
   res.end();
-  log(`${req.method} ${url} -> ${upstream.status} ${Date.now() - started}ms ${body ? `${body.length}B` : ''} rewrite=${rewritten}`);
+  log(`${req.method} ${url} -> ${upstream.status} ${Date.now() - started}ms ${body ? `${body.length}B` : ''} rewrite=${rewritten}${patterns ? ` patterns=${patterns}` : ''}`);
 }
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isMain) {
   startServer().then(() => {
-    log(`glm-proxy on http://${HOST}:${PORT} -> ${UPSTREAM} (rewrite: tool_reference -> text, SE-233)`);
+    log(`glm-proxy on http://${HOST}:${PORT} -> ${UPSTREAM} (rewrite: tool_reference -> text, SE-233; tool schema pattern \\p{…} -> dropped)`);
   }).catch((err) => {
     log(`fatal: ${err.message}`);
     process.exit(1);

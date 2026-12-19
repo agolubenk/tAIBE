@@ -7,7 +7,7 @@ import http from 'node:http';
 import { mkdtempSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { keyRef, keyStore, keysFromText, rewriteToolReferences, startServer } from '../server.mjs';
+import { keyRef, keyStore, keysFromText, rewriteToolReferences, startServer, stripUnicodePatterns } from '../server.mjs';
 
 /** Сырой HTTP-запрос: fetch не умеет request-line с абсолютным URI (так ходят HTTP-прокси-клиенты, curl -x). */
 async function rawRequest(port, requestLine, auth) {
@@ -82,6 +82,78 @@ test('rewrite: тело без tool_reference не меняется', () => {
   const { count } = rewriteToolReferences(body);
   assert.equal(count, 0);
   assert.equal(JSON.stringify(body), before);
+});
+
+// Схема из MCP t-boards (19.12): `pattern` с \p{L} — Z.AI 400 [1210] при anthropic-beta и вызове инструмента в истории.
+const boardsTool = () => ({
+  name: 'mcp__hub__t-boards_1mcp_attach_form',
+  description: 'Attach a form template',
+  input_schema: {
+    $schema: 'http://json-schema.org/draft-07/schema#',
+    type: 'object',
+    properties: {
+      session: { type: 'string', pattern: '^[\\p{L}\\p{N} ._:/#-]{1,80}$' },
+      code: { type: 'string', pattern: '^[A-Z]{2,5}$' },
+      neg: { type: 'string', pattern: '^\\P{Lu}+$' },
+      pattern: { type: 'string', description: 'аргумент с именем pattern — не ключ схемы' },
+      list: { type: 'array', items: { anyOf: [{ type: 'string', pattern: '\\p{Lu}' }, { type: 'integer' }] } },
+    },
+    required: ['session'],
+  },
+});
+
+test('patterns: \\p{…} и \\P{…} убираются на любой глубине, ASCII-pattern и свойство «pattern» остаются', () => {
+  const tools = [boardsTool(), { name: 'Read', input_schema: { type: 'object', properties: { file_path: { type: 'string' } } } }];
+  const { count } = stripUnicodePatterns(tools);
+  assert.equal(count, 3);
+  const props = tools[0].input_schema.properties;
+  assert.equal(props.session.pattern, undefined);
+  assert.equal(props.neg.pattern, undefined);
+  assert.equal(props.list.items.anyOf[0].pattern, undefined);
+  assert.equal(props.code.pattern, '^[A-Z]{2,5}$');
+  assert.deepEqual(props.pattern, { type: 'string', description: 'аргумент с именем pattern — не ключ схемы' });
+  assert.equal(props.session.type, 'string');
+  assert.equal(stripUnicodePatterns(tools).count, 0, 'второй проход без замен');
+});
+
+test('patterns: нет tools или не массив — без ошибки, 0', () => {
+  assert.equal(stripUnicodePatterns(undefined).count, 0);
+  assert.equal(stripUnicodePatterns({}).count, 0);
+  assert.equal(stripUnicodePatterns([null, 1, { name: 'x' }]).count, 0);
+});
+
+test('e2e: pattern с \\p{…} не уходит в upstream, тело без него — дословно', async () => {
+  const seen = [];
+  const upstream = http.createServer((ureq, ures) => {
+    const chunks = [];
+    ureq.on('data', (c) => chunks.push(c));
+    ureq.on('end', () => {
+      seen.push(Buffer.concat(chunks).toString('utf8'));
+      ures.writeHead(200, { 'content-type': 'application/json' }).end('{}');
+    });
+  });
+  const upstreamPort = await listen(upstream);
+  const proxy = await startServer({ port: 0, upstream: `http://127.0.0.1:${upstreamPort}`, keys: NO_KEYS });
+  const base = `http://127.0.0.1:${proxy.address().port}`;
+  const post = (body) => fetch(`${base}/v1/messages?beta=true`, {
+    method: 'POST', headers: { authorization: 'Bearer k', 'content-type': 'application/json' }, body,
+  });
+  try {
+    const req = { model: 'glm-5.3', tools: [boardsTool()], messages: [{ role: 'user', content: 'Кириллица и \\p{L} в тексте' }] };
+    assert.equal((await post(JSON.stringify(req))).status, 200);
+    const sent = JSON.parse(seen[0]);
+    assert.equal(sent.tools[0].input_schema.properties.session.pattern, undefined);
+    assert.equal(sent.tools[0].input_schema.properties.code.pattern, '^[A-Z]{2,5}$');
+    assert.equal(sent.messages[0].content, 'Кириллица и \\p{L} в тексте', 'текст сообщений не трогается');
+
+    // \\p{ только в тексте сообщения: парсинг был, замен нет — тело уходит байт в байт
+    const raw = JSON.stringify({ model: 'glm-5.3', messages: [{ role: 'user', content: 'regex \\p{L}' }] });
+    assert.equal((await post(raw)).status, 200);
+    assert.equal(seen[1], raw);
+  } finally {
+    await new Promise((r) => proxy.close(r));
+    await new Promise((r) => upstream.close(r));
+  }
 });
 
 test('e2e: путь и заголовки проходят, tool_reference выпадает, ответ и SSE стримятся', async () => {
