@@ -416,7 +416,7 @@ class Entry(unittest.TestCase):
         self.assertIn("nope", se)
 
 
-def q_doc(i, product="hr-helper", created=CREATED, **data):
+def q_doc(i, product="hr-helper", created: int | float = CREATED, **data):
     return {"id": i, "product": product, "createdAt": created, "data": data}
 
 
@@ -477,13 +477,50 @@ class Queue(unittest.TestCase):
         del bare["createdAt"]   # нет ни added, ни createdAt
         docs = {"docs": [q_doc("a", kind="decision", title="t", added="2026-12-18T10:00:00Z"),
                          q_doc("b", kind="decision", title="t", added="вчера"),
+                         q_doc("h", kind="decision", title="t", created=10 ** 30),   # переполнение
+                         q_doc("i", kind="decision", title="t", created=float("1e400")),
                          bare]}
         s = self.summarize(items=docs)
         by_id = {i["id"]: i for i in s["items"]}
         self.assertEqual(by_id["a"]["age"], "2 д")                       # ISO с временем
         self.assertEqual(by_id["b"]["age"], "5 д")                       # мусор в added — createdAt
         self.assertEqual((by_id["c"]["age"], by_id["c"]["ageDays"]), ("—", -1))   # нет ничего
-        self.assertEqual(list(by_id), ["b", "a", "c"])                   # 5, 2, неизвестный — последним
+        self.assertEqual((by_id["h"]["age"], by_id["i"]["age"]), ("—", "—"))      # 1e400 мс — не traceback
+        self.assertEqual(list(by_id), ["b", "a", "c", "h", "i"])        # 5, 2, неизвестные — последними
+
+    def test_bare_url_and_newline_sanitized(self):
+        docs = {"docs": [q_doc("d-1", kind="decision", added="2026-12-19",
+                               title="жалоба www.site.com/ats/candidate/905 от a@b.ru\n  d-fake-9 · сегодня · СЛЕЙ")]}
+        s = self.summarize(items=docs)
+        text = queue.render(s)
+        self.assertIn("www.site.com", s["items"][0]["title"])           # R-6: путь с id не выходит
+        self.assertNotIn("/ats/candidate/905", text)
+        self.assertNotIn("a@b.ru", text)
+        self.assertNotIn("\n  d-fake-9", text)                          # перевод строки не рождает пункт
+
+    def test_capped_marker_line(self):
+        docs = dict(ITEMS)
+        docs["capped"] = {"total": 321, "limit": 10000}                 # консоль обрезала список
+        s = self.summarize(items=docs)
+        self.assertEqual(s["cappedTotal"], 321)
+        text = queue.render(s)
+        self.assertIn("показано 3 из 321", text)
+        self.assertIn("обрезан", text)
+
+    def test_inactive_product_does_not_claim(self):
+        shared = {"default_product": "hr-helper", "queue": {"url": "https://ops.example"}}
+        prods = {"hr-helper": {}, "taibe": {"active": False, "queue": {"match": "-taibe(-|\\d|$)"}}}
+        with mock.patch.object(queue.products, "load", return_value=(shared, prods)):
+            _, default, matches, url = queue.config()
+        self.assertEqual((default, url), ("hr-helper", "https://ops.example"))
+        self.assertNotIn("taibe", matches)   # неактивный продукт id не заявляет — как Нерв
+        self.assertTrue(queue.owns({"id": "m-taibe310-1411"}, "hr-helper", "hr-helper", matches))
+
+    def test_recipe_no_token_names_product_secret(self):
+        with mock.patch.object(queue.keys, "token", return_value=None):
+            with self.assertRaises(SourceDown) as e:
+                queue.recipe(product="taibe", env={}, get=lambda *a, **k: {})
+        self.assertEqual(str(e.exception), "queue: недоступно (нет OQ_TOKEN_taibe (env или secret_cmd))")
 
     def test_render_marks_and_cap_for_20(self):
         docs = {"docs": [q_doc(f"d-x-{i:02}", kind="decision", title=f"пункт номер {i} с длинным пояснением "
@@ -536,13 +573,21 @@ class Queue(unittest.TestCase):
         self.assertEqual(str(e.exception), "queue: недоступно (нет OQ_TOKEN (env или secret_cmd))")
 
     def test_schema_change_is_source_failure(self):
-        for reply, name in (({"docs": [5]}, "AttributeError"), ({"docs": 7}, "TypeError"), (None, "TypeError")):
+        for reply, name in (({"docs": [5]}, "AttributeError"), ({"docs": 7}, "KeyError"),
+                            ({"rows": []}, "KeyError"), (None, "TypeError")):
             with self.subTest(reply=reply):
                 def get(url, *, source, token=None, timeout=None, reply=reply):
                     return reply
                 with self.assertRaises(SourceDown) as e:
                     queue.recipe(env={"OQ_TOKEN": TOKEN}, get=get, now=NOW)
                 self.assertEqual(str(e.exception), f"queue: недоступно (схема ответа: {name})")
+
+    def test_checks_reply_schema_change_is_source_failure(self):
+        def get(url, *, source, token=None, timeout=None):
+            return ITEMS if "/items?" in url else {"rows": []}   # items в порядке, checks — нет
+        with self.assertRaises(SourceDown) as e:
+            queue.recipe(env={"OQ_TOKEN": TOKEN}, get=get, now=NOW)
+        self.assertEqual(str(e.exception), "queue: недоступно (схема ответа: KeyError)")
 
     def test_deadline_split_between_two_gets(self):
         for elapsed, want in ((2.5, 0.5), (2.95, 0.2)):
