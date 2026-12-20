@@ -1,29 +1,34 @@
 #!/usr/bin/env python3
-"""Тесты code mode C-1 (SE-159, спека `docs/specs/code-mode.md`): AC-1 (`pr`), AC-4 (net, gh, R-3), AC-5 (R-7), AC-7.
-Без сети: подменённый opener и runner, HTTP-сервер на 127.0.0.1 для переадресации, 503 и тайм-аута."""
+"""Тесты code mode C-1 (SE-159) и C-2 (SE-160, спека `docs/specs/code-mode.md`): AC-1 (`pr`), AC-2 (`inbox`), AC-4
+(net, gh, R-3), AC-5 (R-7), AC-7. Без сети: подменённые opener, runner и transport, HTTP-сервер на 127.0.0.1
+для переадресации, 503 и тайм-аута."""
 import contextlib
 import http.client
 import http.server
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
+from datetime import datetime, timezone
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cm  # noqa: E402
-from codemode import NotAllowed, SourceDown, gh, keys, net, out, pr  # noqa: E402
+from codemode import NotAllowed, SourceDown, gh, keys, net, out, pr, queue  # noqa: E402
 
 HEAD = "d840d5d81b22a3423235b420c79d4b3c555a0119"
 OLD = "5a1c5cffa0000000000000000000000000000000"
 TEAM = ("coord", "plan", "frontend", "backend", "release", "boards")
 LENSES = [["бэкенд", "backend"], ["backend", "backend"], ["контрол", "release"]]
 TOKEN = "s3cr3t-token-value"
+NOW = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+CREATED = int(datetime(2026, 12, 15, tzinfo=timezone.utc).timestamp() * 1000)   # эпоха, мс (parseDoc)
 
 
 class FakeOpener:
@@ -371,6 +376,251 @@ class Entry(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("nope", se)
 
+    def run_inbox(self, argv, recipe_fn):
+        so, se = io.StringIO(), io.StringIO()
+        with mock.patch.object(queue, "recipe", recipe_fn), \
+                contextlib.redirect_stdout(so), contextlib.redirect_stderr(se):
+            rc = cm.main(argv)
+        return rc, so.getvalue(), se.getvalue()
+
+    def test_inbox_text_and_json(self):
+        _, default, matches, _ = queue.config()
+        s = queue.summarize(ITEMS, CHECKS, "hr-helper", default, matches, now=NOW)
+        rc, so, _ = self.run_inbox(["inbox"], lambda product=None: s)
+        self.assertEqual(rc, 0)
+        self.assertLessEqual(len(so.rstrip("\n")), out.RECIPE_LIMIT)
+        self.assertTrue(so.startswith("открытые пункты hr-helper: 3"))
+        self.assertIn(queue.NOTE, so)
+        self.assertIn("третье лицо", so)
+        self.assertIn("· taken ·", so)
+        rc, so, _ = self.run_inbox(["inbox", "--json"], lambda product=None: s)
+        got = json.loads(so)
+        self.assertEqual(got["open"], 3)
+        self.assertEqual(set(got["items"][0]), ITEM_KEYS)   # R-6: note и inbox.text не выходят и в JSON
+        self.assertEqual(got.get("note"), queue.NOTE)      # note наверху — только константа R-6a
+        self.assertNotIn("заметка владельца", so)
+        self.assertNotIn("текст пересылки", so)
+        self.assertNotIn("a@b.ru", so)
+
+    def test_inbox_source_down_one_line_code_3(self):
+        def down(product=None):
+            raise SourceDown("queue", "нет OQ_TOKEN (env или secret_cmd)")
+        rc, so, se = self.run_inbox(["inbox"], down)
+        self.assertEqual((rc, so, se), (3, "", "queue: недоступно (нет OQ_TOKEN (env или secret_cmd))\n"))
+
+    def test_inbox_unknown_product_code_2(self):
+        def bad(product=None):
+            raise queue.products.ProductError("нет продукта nope")
+        rc, _, se = self.run_inbox(["inbox", "--product", "nope"], bad)
+        self.assertEqual(rc, 2)
+        self.assertIn("nope", se)
+
+
+def q_doc(i, product="hr-helper", created: int | float = CREATED, **data):
+    return {"id": i, "product": product, "createdAt": created, "data": data}
+
+
+ITEMS = {"docs": [
+    q_doc("d-ctrl-glm-1912", kind="decision", title="Смена владельца", added="2026-12-19"),
+    q_doc("i-20261220-1010-1a2b", kind="inbox",
+          title="жалоба: https://hr.example/ats/vacancy/7/candidate/905 от a@b.ru", added="2026-12-20",
+          note="заметка владельца", inbox={"forwarded": True, "originKind": "bot", "text": "текст пересылки"}),
+    q_doc("taibe-m-93", product="taibe", kind="merge", title="SE-109", added="2026-12-01"),
+    q_doc("m-taibe310-1411", kind="merge", title="легаси", added="2026-12-10"),
+    q_doc("d-no-age", kind="decision", title="без даты"),
+], "open": True}
+CHECKS = {"docs": [
+    {"id": "i-20261220-1010-1a2b", "data": {"agentStatus": "taken", "note": "не печатать"}},
+    {"id": "taibe-m-93", "data": {"agentStatus": "doing"}},
+]}
+ITEM_KEYS = {"id", "title", "age", "ageDays", "agentStatus", "third", "kind"}
+
+
+class Queue(unittest.TestCase):
+    def summarize(self, slug="hr-helper", items=ITEMS, checks=CHECKS, now=NOW):
+        _, default, matches, _ = queue.config()
+        return queue.summarize(items, checks, slug, default, matches, now=now)
+
+    def test_default_product_items_fields_and_marks(self):
+        s = self.summarize()
+        self.assertEqual((s["product"], s["open"], s["note"]), ("hr-helper", 3, queue.NOTE))
+        by_id = {i["id"]: i for i in s["items"]}
+        self.assertEqual(list(by_id), ["d-no-age", "d-ctrl-glm-1912", "i-20261220-1010-1a2b"])   # старые сверху
+        self.assertNotIn("taibe-m-93", by_id)          # R-4: чужой продукт по id и полю product
+        self.assertNotIn("m-taibe310-1411", by_id)      # R-4: легаси-id ловится queue.match (SE-109)
+        inbox = by_id["i-20261220-1010-1a2b"]
+        self.assertEqual(set(inbox), ITEM_KEYS)         # R-6: note и inbox.text не читаются
+        self.assertEqual((inbox["agentStatus"], inbox["third"], inbox["age"]), ("taken", True, "сегодня"))
+        self.assertEqual((by_id["d-ctrl-glm-1912"]["age"], by_id["d-no-age"]["age"]), ("1 д", "5 д"))  # из createdAt
+        self.assertEqual((by_id["d-ctrl-glm-1912"]["third"], by_id["d-ctrl-glm-1912"]["agentStatus"]),
+                         (False, ""))                    # originKind нет — не третье лицо; нет checks — пусто
+        dumped = json.dumps(s, ensure_ascii=False)
+        for secret in ("заметка", "текст пересылки", "не печатать", "a@b.ru", "/ats/vacancy/7/candidate/905"):
+            self.assertNotIn(secret, dumped)            # R-6: e-mail и путь URL не выходят
+        self.assertEqual(inbox["title"], "жалоба: hr.example от <e-mail>")
+
+    def test_second_line_taibe_filter(self):
+        s = self.summarize("taibe")
+        self.assertEqual(s["product"], "taibe")
+        self.assertEqual([i["id"] for i in s["items"]], ["taibe-m-93", "m-taibe310-1411"])
+        self.assertEqual(s["items"][0]["agentStatus"], "doing")
+
+    def test_id_claiming_other_product_shows_nowhere(self):
+        matches = {"taibe": re.compile(r"-taibe(-|\d|$)").search, "lavaeon": None}
+        doc = q_doc("lavaeon-m-1")
+        self.assertFalse(queue.owns(doc, "taibe", "hr-helper", matches))
+        self.assertFalse(queue.owns(doc, "hr-helper", "hr-helper", matches))
+        self.assertTrue(queue.owns(q_doc("d-x"), "hr-helper", "hr-helper", matches))
+
+    def test_age_variants(self):
+        bare = q_doc("c", kind="decision", title="t")
+        del bare["createdAt"]   # нет ни added, ни createdAt
+        docs = {"docs": [q_doc("a", kind="decision", title="t", added="2026-12-18T10:00:00Z"),
+                         q_doc("b", kind="decision", title="t", added="вчера"),
+                         q_doc("h", kind="decision", title="t", created=10 ** 30),   # переполнение
+                         q_doc("i", kind="decision", title="t", created=float("1e400")),
+                         bare]}
+        s = self.summarize(items=docs)
+        by_id = {i["id"]: i for i in s["items"]}
+        self.assertEqual(by_id["a"]["age"], "2 д")                       # ISO с временем
+        self.assertEqual(by_id["b"]["age"], "5 д")                       # мусор в added — createdAt
+        self.assertEqual((by_id["c"]["age"], by_id["c"]["ageDays"]), ("—", -1))   # нет ничего
+        self.assertEqual((by_id["h"]["age"], by_id["i"]["age"]), ("—", "—"))      # 1e400 мс — не traceback
+        self.assertEqual(list(by_id), ["b", "a", "c", "h", "i"])        # 5, 2, неизвестные — последними
+
+    def test_bare_url_and_newline_sanitized(self):
+        docs = {"docs": [q_doc("d-1", kind="decision", added="2026-12-19",
+                               title="жалоба www.site.com/ats/candidate/905 от a@b.ru\n  d-fake-9 · сегодня · СЛЕЙ")]}
+        s = self.summarize(items=docs)
+        text = queue.render(s)
+        self.assertIn("www.site.com", s["items"][0]["title"])           # R-6: путь с id не выходит
+        self.assertNotIn("/ats/candidate/905", text)
+        self.assertNotIn("a@b.ru", text)
+        self.assertNotIn("\n  d-fake-9", text)                          # перевод строки не рождает пункт
+
+    def test_capped_marker_line(self):
+        docs = dict(ITEMS)
+        docs["capped"] = {"total": 321, "limit": 10000}                 # консоль обрезала список
+        s = self.summarize(items=docs)
+        self.assertEqual(s["cappedTotal"], 321)
+        text = queue.render(s)
+        self.assertIn("показано 3 из 321", text)
+        self.assertIn("обрезан", text)
+
+    def test_inactive_product_does_not_claim(self):
+        shared = {"default_product": "hr-helper", "queue": {"url": "https://ops.example"}}
+        prods = {"hr-helper": {}, "taibe": {"active": False, "queue": {"match": "-taibe(-|\\d|$)"}}}
+        with mock.patch.object(queue.products, "load", return_value=(shared, prods)):
+            _, default, matches, url = queue.config()
+        self.assertEqual((default, url), ("hr-helper", "https://ops.example"))
+        self.assertNotIn("taibe", matches)   # неактивный продукт id не заявляет — как Нерв
+        self.assertTrue(queue.owns({"id": "m-taibe310-1411"}, "hr-helper", "hr-helper", matches))
+
+    def test_recipe_no_token_names_product_secret(self):
+        with mock.patch.object(queue.keys, "token", return_value=None):
+            with self.assertRaises(SourceDown) as e:
+                queue.recipe(product="taibe", env={}, get=lambda *a, **k: {})
+        self.assertEqual(str(e.exception), "queue: недоступно (нет OQ_TOKEN_taibe (env или secret_cmd))")
+
+    def test_render_marks_and_cap_for_20(self):
+        docs = {"docs": [q_doc(f"d-x-{i:02}", kind="decision", title=f"пункт номер {i} с длинным пояснением "
+                                                                     f"о судьбе выпуска {i}", added="2026-12-19")
+                         for i in range(20)]}
+        docs["docs"][0]["data"]["inbox"] = {"forwarded": False, "originKind": "owner"}
+        s = self.summarize(items=docs)
+        self.assertEqual(s["open"], 20)
+        text = out.cap(queue.render(s))
+        self.assertLessEqual(len(text), out.RECIPE_LIMIT)
+        self.assertIn(queue.NOTE, text)
+        self.assertIn("третье лицо", text)
+        self.assertIn("· — ·", text)   # нет checks — прочерк вместо agentStatus
+
+    def test_recipe_default_product_urls_and_token(self):
+        seen = []
+
+        def get(url, *, source, token=None, timeout=None):
+            seen.append((url, source, token))
+            return ITEMS if "/items?" in url else CHECKS
+        s = queue.recipe(env={"OQ_TOKEN": TOKEN}, get=get, now=NOW)
+        self.assertEqual((s["open"], s["product"]), (3, "hr-helper"))
+        self.assertNotIn("tokenFallback", s)
+        self.assertTrue(seen[0][0].endswith("/api/oq/v1/db/items?open=1&product=hr-helper"))
+        self.assertTrue(seen[1][0].endswith("/api/oq/v1/db/checks?product=hr-helper"))
+        self.assertEqual([x[2] for x in seen], [TOKEN, TOKEN])   # токен — в оба запроса
+        self.assertEqual([x[1] for x in seen], ["queue", "queue"])
+
+    def test_recipe_taibe_product(self):
+        def get(url, *, source, token=None, timeout=None):
+            return ITEMS if "/items?" in url else CHECKS
+        s = queue.recipe(product="taibe", env={"OQ_TOKEN_taibe": TOKEN}, get=get, now=NOW)
+        self.assertEqual((s["open"], [i["id"] for i in s["items"]]), (2, ["taibe-m-93", "m-taibe310-1411"]))
+
+    def test_recipe_token_fallback_marked(self):
+        def fake_token(name, root=None, env=None, runner=None):
+            return {TOKEN: None}.get(name) or (TOKEN if name == "OQ_TOKEN" else None)
+        with mock.patch.object(queue.keys, "token", side_effect=fake_token):
+
+            def get(url, *, source, token=None, timeout=None):
+                return {"docs": []}
+            s = queue.recipe(product="taibe", env={}, get=get, now=NOW)
+        self.assertEqual(s["tokenFallback"], "OQ_TOKEN_taibe")
+        self.assertIn("нет OQ_TOKEN_taibe", queue.render(s))
+
+    def test_recipe_no_token_is_source_down(self):
+        with mock.patch.object(queue.keys, "token", return_value=None):
+            with self.assertRaises(SourceDown) as e:
+                queue.recipe(env={}, get=lambda *a, **k: {})
+        self.assertEqual(str(e.exception), "queue: недоступно (нет OQ_TOKEN (env или secret_cmd))")
+
+    def test_schema_change_is_source_failure(self):
+        for reply, name in (({"docs": [5]}, "AttributeError"), ({"docs": 7}, "KeyError"),
+                            ({"rows": []}, "KeyError"), (None, "TypeError")):
+            with self.subTest(reply=reply):
+                def get(url, *, source, token=None, timeout=None, reply=reply):
+                    return reply
+                with self.assertRaises(SourceDown) as e:
+                    queue.recipe(env={"OQ_TOKEN": TOKEN}, get=get, now=NOW)
+                self.assertEqual(str(e.exception), f"queue: недоступно (схема ответа: {name})")
+
+    def test_checks_reply_schema_change_is_source_failure(self):
+        def get(url, *, source, token=None, timeout=None):
+            return ITEMS if "/items?" in url else {"rows": []}   # items в порядке, checks — нет
+        with self.assertRaises(SourceDown) as e:
+            queue.recipe(env={"OQ_TOKEN": TOKEN}, get=get, now=NOW)
+        self.assertEqual(str(e.exception), "queue: недоступно (схема ответа: KeyError)")
+
+    def test_deadline_split_between_two_gets(self):
+        for elapsed, want in ((2.5, 0.5), (2.95, 0.2)):
+            with self.subTest(elapsed=elapsed):
+                seen = []
+
+                def get(url, *, source, token=None, timeout=None):
+                    seen.append(timeout)
+                    return {"docs": []}
+                stamps = [0.0, elapsed]
+                # исчерпаемая side_effect падала бы при лишнем вызове monotonic внутри fetch
+                with mock.patch.object(time, "monotonic", side_effect=lambda: stamps.pop(0) if len(stamps) > 1 else stamps[0]):
+                    queue.fetch("hr-helper", "https://ops.admin.hrhelper.space", TOKEN, get=get)
+                self.assertEqual(seen[1], want)   # второму GET — остаток бюджета, не меньше 0,2 с
+
+    def test_config_product_and_match(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop("TAIBE_PRODUCT", None)
+            slug, default, matches, url = queue.config()
+            self.assertEqual((slug, default), ("hr-helper", "hr-helper"))
+            self.assertEqual(net.urllib.parse.urlsplit(url).hostname, "ops.admin.hrhelper.space")
+            self.assertEqual(sorted(matches), ["taibe"])
+            self.assertTrue(matches["taibe"]("m-taibe310-1411"))   # SE-109: легаси-id
+            self.assertFalse(matches["taibe"]("d-ctrl-glm-1912"))
+            self.assertEqual(queue.config("taibe")[0], "taibe")
+            os.environ["TAIBE_PRODUCT"] = "taibe"
+            self.assertEqual(queue.config()[0], "taibe")
+            with self.assertRaises(queue.products.ProductError):
+                queue.config("nope")
+
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
