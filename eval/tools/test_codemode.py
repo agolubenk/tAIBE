@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Тесты code mode C-1 (SE-159) и C-2 (SE-160, спека `docs/specs/code-mode.md`): AC-1 (`pr`), AC-2 (`inbox`), AC-4
-(net, gh, R-3), AC-5 (R-7), AC-7. Без сети: подменённые opener, runner и transport, HTTP-сервер на 127.0.0.1
-для переадресации, 503 и тайм-аута."""
+"""Тесты code mode C-1 (SE-159), C-2 (SE-160) и C-3 (SE-161, спека `docs/specs/code-mode.md`): AC-1 (`pr`), AC-2
+(`inbox`), AC-3 (`brief`), AC-4 (net, gh, `mem` только чтение, R-3), AC-5 (R-7), AC-7. Без сети: подменённые opener,
+runner и transport, HTTP-сервер на 127.0.0.1 для переадресации, 503 и тайм-аута; `mem` — база-фикстура с FTS5."""
 import contextlib
 import http.client
 import http.server
@@ -9,6 +9,7 @@ import io
 import json
 import os
 import re
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -20,7 +21,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cm  # noqa: E402
-from codemode import NotAllowed, SourceDown, gh, keys, net, out, pr, queue  # noqa: E402
+from codemode import NotAllowed, SourceDown, board, brief, gh, keys, mem, net, out, pr, queue  # noqa: E402
 
 HEAD = "d840d5d81b22a3423235b420c79d4b3c555a0119"
 OLD = "5a1c5cffa0000000000000000000000000000000"
@@ -114,14 +115,21 @@ class Net(unittest.TestCase):
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
         path = self.path.split("?", 1)[0]
+        body, code = b'{"ok": 1}', 200
         if path == "/slow":
             time.sleep(0.6)
-        code = {"/redirect": 302, "/down": 503, "/auth": 401}.get(path, 200)
+        elif path.endswith("/work-state"):   # лес доски: список work state сессий
+            body = json.dumps([{"actorName": "r.8q28", "actorKind": "agent", "step": "SE-161 тесты", "branch": "",
+                                "waiting": "", "updatedAt": "2026-12-20T10:00:00Z",
+                                "taskId": "ca65jtqfzgnm9g9ocprvj2ju", "number": 161, "title": "code mode: brief",
+                                "projectId": "p", "projectName": "SE"}]).encode()
+        else:
+            code = {"/redirect": 302, "/down": 503, "/auth": 401}.get(path, 200)
         self.send_response(code)
         if code == 302:
             self.send_header("Location", "https://evil.example/")
         self.end_headers()
-        self.wfile.write(b'{"ok": 1}')
+        self.wfile.write(body)
 
     def log_message(self, *a):
         pass
@@ -163,6 +171,11 @@ class LocalServer(unittest.TestCase):
         with self.assertRaises(SourceDown) as e:
             net.get("http://127.0.0.1:9/", source="board", hosts=set(), timeout=0.5)   # порт discard: никто не слушает
         self.assertTrue(str(e.exception).startswith("board: недоступно (нет связи"), str(e.exception))
+
+    def test_board_work_state_over_http(self):
+        with mock.patch.dict(os.environ, {"T_BOARDS_URL": self.base}):
+            rows = board.work_state(session="r.8q28", token=TOKEN, workspace_id="ws")
+        self.assertEqual((rows[0]["actorName"], rows[0]["number"]), ("r.8q28", 161))
 
 
 class Gh(unittest.TestCase):
@@ -415,6 +428,38 @@ class Entry(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("nope", se)
 
+    def run_brief(self, argv, recipe_fn):
+        so, se = io.StringIO(), io.StringIO()
+        with mock.patch.object(brief, "recipe", recipe_fn), \
+                contextlib.redirect_stdout(so), contextlib.redirect_stderr(se):
+            rc = cm.main(argv)
+        return rc, so.getvalue(), se.getvalue()
+
+    def test_brief_text_and_exit_0_without_down(self):
+        s = {"label": "r.8q28", "product": "taibe", "note": queue.NOTE, "workState": [], "board": [], "plan": None,
+             "queue": [], "down": []}
+        rc, so, _ = self.run_brief(["brief", "r.8q28", "--product", "taibe"], lambda label, product=None: s)
+        self.assertEqual(rc, 0)
+        self.assertTrue(so.startswith("brief r.8q28 · продукт taibe"))
+        self.assertIn(queue.NOTE, so)
+        self.assertLessEqual(len(so.rstrip("\n")), brief.LIMIT)
+
+    def test_brief_exit_3_with_down_and_json(self):
+        s = {"label": "r.8q28", "product": "taibe", "note": queue.NOTE, "workState": [], "board": [], "plan": None,
+             "queue": [], "down": [{"source": "board", "reason": "HTTP 503"}]}
+        rc, so, se = self.run_brief(["brief", "r.8q28", "--product", "taibe"], lambda label, product=None: s)
+        self.assertEqual((rc, se), (3, ""))   # AC-5: итог печатается, код 3, traceback нет
+        self.assertIn("board: недоступно (HTTP 503)", so)
+        rc, so, _ = self.run_brief(["brief", "r.8q28", "--json", "--product", "taibe"], lambda label, product=None: s)
+        self.assertEqual((rc, json.loads(so)["down"][0]["reason"]), (3, "HTTP 503"))
+
+    def test_brief_bad_label_code_2(self):
+        def bad(label, product=None):
+            raise ValueError("brief: метка сессии не в форме доски: 'x\\ny'")
+        rc, _, se = self.run_brief(["brief", "x y"], bad)
+        self.assertEqual(rc, 2)
+        self.assertIn("метка сессии", se)
+
 
 def q_doc(i, product="hr-helper", created: int | float = CREATED, **data):
     return {"id": i, "product": product, "createdAt": created, "data": data}
@@ -617,6 +662,333 @@ class Queue(unittest.TestCase):
             self.assertEqual(queue.config()[0], "taibe")
             with self.assertRaises(queue.products.ProductError):
                 queue.config("nope")
+
+
+LABEL = "plan-sweep-2012-glm"
+
+FTS5 = False
+try:
+    with tempfile.TemporaryDirectory() as d:
+        _probe = sqlite3.connect(os.path.join(d, "probe.db"))
+        _probe.execute("CREATE VIRTUAL TABLE t USING fts5(a)")
+        _probe.close()
+    FTS5 = True
+except sqlite3.Error:
+    pass
+
+
+def build_mem_db(path):
+    """Мини-копия схемы claude-mem: observations + observations_fts (FTS5) + work_state_entries, журнал wal; писатель
+    остаётся открытым — ro-читатель `mem` видит его коммиты, как живой claude-mem."""
+    db = sqlite3.connect(path)
+    db.execute("PRAGMA journal_mode=wal")
+    db.execute("""CREATE TABLE observations (
+        id INTEGER PRIMARY KEY, session_id TEXT, project TEXT, platform_source TEXT, observation_type TEXT,
+        title TEXT, subtitle TEXT, narrative TEXT, text TEXT, facts TEXT, concepts TEXT,
+        created_at TEXT, created_at_epoch INTEGER)""")
+    db.execute("CREATE VIRTUAL TABLE observations_fts USING fts5(title, subtitle, narrative, text, facts, concepts)")
+    db.execute("""CREATE TABLE work_state_entries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT, list_name TEXT, fields TEXT,
+        created_at TEXT, created_at_epoch INTEGER, synced_at TEXT, origin_device_id TEXT,
+        origin_local_id TEXT, sync_rev TEXT)""")
+    rows = [
+        (1, "tAIBE", "SE-160: рецепт inbox", "очередь владельца", "2026-12-18T10:00:00Z", 1863559200),
+        (2, "tAIBE", "SE-161: рецепт brief по карточке ca65jtqfzgnm9g9ocprvj2ju", "code mode",
+         "2026-12-19T09:00:00Z", 1863645600),
+        (3, "tAIBE", "мёрж taibe-m-93 закрыт", "SE-109", "2026-12-17T08:00:00Z", 1863465600),
+        (4, "HR_Helper-v2", "без ключей", "заметка", "2026-12-16T08:00:00Z", 1863379200),
+    ] + [(100 + i, "tAIBE", f"OPS-67 пункт {i}", "бэкапы", "2026-12-15T08:00:00Z", 1863292800 + i)
+         for i in range(502)]   # 502 совпадения: окно 501 → счёт 500 и метка capped
+    for r in rows:
+        db.execute("INSERT INTO observations (id, project, title, text, created_at, created_at_epoch) "
+                   "VALUES (?,?,?,?,?,?)", r)
+        db.execute("INSERT INTO observations_fts (rowid, title, text) VALUES (?,?,?)", (r[0], r[2], r[3]))
+    for epoch, fields in ((1863722400, '{"task": "SE-161", "status": "doing"}'),
+                          (1863636000, '{"task": "SE-160", "status": "done"}')):
+        db.execute("INSERT INTO work_state_entries (project, list_name, fields, created_at, created_at_epoch) "
+                   "VALUES ('tAIBE', ?, ?, ?, ?)", (LABEL, fields, "2026-12-20T10:00:00Z", epoch))
+    db.commit()
+    return db
+
+
+@unittest.skipUnless(FTS5, "в sqlite этой сборки нет FTS5")
+class Mem(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = tempfile.TemporaryDirectory()
+        cls.path = os.path.join(cls.dir.name, "claude-mem.db")
+        cls.db = build_mem_db(cls.path)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.db.close()
+        cls.dir.cleanup()
+
+    def test_search_counts_latest_and_key_forms(self):
+        got = mem.search(["SE-161"], path=self.path)[0]
+        self.assertEqual((got["count"], got["capped"], got["matchedOn"]), (1, False, "key"))
+        self.assertIn("brief", got["latest"][0]["title"])
+        card = mem.search(["ca65jtqfzgnm9g9ocprvj2ju"], path=self.path)[0]
+        self.assertEqual(card["matchedOn"], "id")
+        item = mem.search(["taibe-m-93"], path=self.path)[0]
+        self.assertEqual((item["matchedOn"], item["count"]), ("queue", 1))
+        many = mem.search(["OPS-67"], path=self.path)[0]
+        self.assertEqual((many["count"], many["capped"], len(many["latest"])), (500, True, 5))
+        self.assertTrue(all(m["title"].startswith("OPS-67 пункт") for m in many["latest"]))  # новые сверху
+
+    def test_search_non_key_is_value_error(self):
+        for word in ("не ключ", "SE161", "se 161"):
+            with self.subTest(word=word), self.assertRaises(ValueError):
+                mem.search([word], path=self.path)
+
+    def test_key_form_rejects_trailing_newline(self):
+        self.assertIsNone(mem.key_form("a" * 24 + "\n"))             # $ пропускал один \n; fullmatch — нет
+        self.assertIsNone(mem.key_form("se-161\n"))
+        self.assertEqual(mem.key_form("a" * 24), "id")
+
+    def test_write_is_rejected_both_layers(self):
+        db = mem.connect(self.path)
+        try:
+            with self.assertRaises(sqlite3.OperationalError) as e:   # AC-4: mode=ro и query_only
+                db.execute("INSERT INTO work_state_entries (project, list_name, fields, created_at, "
+                           "created_at_epoch) VALUES ('x','x','{}','x',0)")
+            self.assertIn("readonly", str(e.exception))
+        finally:
+            db.close()
+
+    def test_missing_db_is_source_down(self):
+        with self.assertRaises(SourceDown) as e:
+            mem.work_state(LABEL, path=os.path.join(self.dir.name, "nope.db"))
+        self.assertEqual(str(e.exception), "mem: недоступно (нет базы claude-mem)")
+
+    def test_work_state_latest_first(self):
+        got = mem.work_state(LABEL, path=self.path)
+        self.assertEqual([e["fields"].get("task") for e in got], ["SE-161", "SE-160"])
+        self.assertEqual(got[0]["project"], "tAIBE")
+        self.assertEqual(mem.work_state("нет такого списка", path=self.path), [])
+
+    def test_schema_change_is_source_down(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "x.db")
+            db = sqlite3.connect(p)
+            db.execute("CREATE TABLE observations (id INTEGER PRIMARY KEY)")
+            db.commit()
+            db.close()
+            with self.assertRaises(SourceDown) as e:
+                mem.search(["SE-161"], path=p)
+            self.assertEqual(str(e.exception), "mem: недоступно (схема изменилась)")
+
+    def test_title_clip_whole_word(self):
+        got = mem._clip("слово " * 50)
+        self.assertLessEqual(len(got), mem.TITLE_MAX)
+        self.assertTrue(got.endswith("…"))
+
+
+class Board(unittest.TestCase):
+    REPLY = {"task": {"id": "ca65jtqfzgnm9g9ocprvj2ju", "title": "SE-161"}, "meta": {}, "comments": []}
+
+    def test_card_one_get_and_passthrough(self):
+        seen = []
+
+        def get(url, **kw):
+            seen.append((url, kw))
+            return Board.REPLY
+        got = board.card("ca65jtqfzgnm9g9ocprvj2ju", session="r.8q28", token=TOKEN, get=get, env={})
+        self.assertIs(got, Board.REPLY)
+        self.assertIn("/api/forest/lth89qy6f8j1greiy4c5cn23/cards/ca65jtqfzgnm9g9ocprvj2ju/context", seen[0][0])
+        self.assertEqual(seen[0][1], {"source": "board", "session": "r.8q28", "token": TOKEN, "timeout": 2.0})
+
+    def test_task_id_form_is_caller_error(self):
+        for bad in ("SE-161", "../etc/passwd", "", "a" * 41):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                board.card(bad, env={}, get=lambda url, **kw: Board.REPLY)
+
+    def test_reply_schema_is_source_down(self):
+        with self.assertRaises(SourceDown) as e:
+            board.card("a" * 24, env={}, token=TOKEN, get=lambda url, **kw: {"nope": 1})
+        self.assertEqual(str(e.exception), "board: недоступно (схема ответа)")
+        with self.assertRaises(SourceDown) as e:
+            board.work_state(env={}, token=TOKEN, get=lambda url, **kw: {"docs": []})
+        self.assertEqual(str(e.exception), "board: недоступно (схема ответа)")
+
+    def test_no_token_is_source_down(self):
+        runner = mock.Mock(return_value=subprocess.CompletedProcess([], 1, "", ""))
+        with self.assertRaises(SourceDown) as e:
+            board.card("a" * 24, env={}, runner=runner, get=lambda url, **kw: Board.REPLY)
+        self.assertEqual(str(e.exception), "board: недоступно (нет T_BOARDS_API_KEY (env или secret_cmd))")
+
+
+WORK = {"docs": [
+    {"id": "focus-taibe", "data": {"rows": ["w-taibe-x"]}},
+    {"id": "w-taibe-x", "data": {"status": "doing", "cards": [
+        {"key": "SE-161", "t": "code mode: brief", "st": "to-do", "k": "task", "s": "high"},
+        {"key": "SE-162", "t": "следующий срез", "st": "to-do", "k": "task", "s": "medium"}]}},
+    {"id": "w-n-ops-bugs", "data": {"status": "doing", "cards": [
+        {"key": "OPS-67", "t": "бэкапы", "st": "in-progress", "k": "task", "s": "high"}]}},
+], "next_offset": None}
+BOARD = [
+    {"actorName": LABEL, "actorKind": "agent", "step": "тесты brief", "branch": "feature/se161-brief", "waiting": "",
+     "updatedAt": "2026-12-20T11:00:00Z", "taskId": "ca65jtqfzgnm9g9ocprvj2ju", "number": 161,
+     "title": "code mode: brief", "projectId": "p1", "projectName": "SE"},
+    {"actorName": "taibe-release-s8nm", "actorKind": "agent", "step": "мёржи", "branch": "", "waiting": "PR #658",
+     "updatedAt": "2026-12-20T10:00:00Z", "taskId": "t2", "number": 100, "title": "выпуск", "projectId": "p1",
+     "projectName": "SE"},
+]
+BRIEF_ITEMS = {"docs": [
+    q_doc("taibe-d-1", product="taibe", kind="decision",
+          title="решение по brief https://ops.example/x от a@b.ru", added="2026-12-19", source=LABEL),
+    q_doc("taibe-d-2", product="taibe", kind="decision", title="второе", added="2026-12-19",
+          source=LABEL + ".child"),
+    q_doc("taibe-d-3", product="taibe", kind="decision", title="чужое", added="2026-12-19", source="other-session"),
+    q_doc("taibe-d-4", product="taibe", kind="decision", title="без source", added="2026-12-19"),
+]}
+
+
+def brief_get(board_reply=BOARD, work=WORK, items=BRIEF_ITEMS, board_exc=None):
+    def get(url, *, source, session=None, token=None, timeout=None):
+        if "/work-state" in url:
+            if board_exc is not None:
+                raise board_exc
+            return board_reply
+        if "/db/work" in url:
+            return work
+        if "/items?" in url:
+            return items
+        raise AssertionError(f"неожиданный URL: {url}")
+    return get
+
+
+@unittest.skipUnless(FTS5, "в sqlite этой сборки нет FTS5")
+class Brief(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = tempfile.TemporaryDirectory()
+        cls.path = os.path.join(cls.dir.name, "claude-mem.db")
+        cls.db = build_mem_db(cls.path)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.db.close()
+        cls.dir.cleanup()
+
+    def recipe(self, get=None, **kw):
+        return brief.recipe(LABEL, "taibe", get=get or brief_get(), env={"OQ_TOKEN_taibe": TOKEN,
+                                                                        "T_BOARDS_API_KEY": TOKEN},
+                            mem_path=self.path, now=NOW, **kw)
+
+    def test_all_sections_and_render(self):
+        s = self.recipe()
+        self.assertEqual((s["label"], s["product"], s["down"]), (LABEL, "taibe", []))
+        self.assertEqual(s["workState"][0]["fields"].get("task"), "SE-161")
+        self.assertEqual([i["key"] for i in s["plan"]["next"]], ["SE-161", "SE-162"])  # OPS-67 — чужая строка
+        self.assertEqual([i["id"] for i in s["queue"]], ["taibe-d-1", "taibe-d-2"])    # чужой source отсеян
+        text = brief.render(s)
+        self.assertIn(f"brief {LABEL} · продукт taibe", text)
+        self.assertIn(queue.NOTE, text)
+        self.assertIn(f"→ {LABEL}", text)                    # своя строка доски — стрелкой
+        self.assertNotIn(f"\n  taibe-release-s8nm", text.split("→")[0])  # чужие — не первыми
+        self.assertIn("SE-161", text)
+        self.assertIn("ops.example", text)                    # R-6: путь и e-mail из заголовка не выходят
+        self.assertIn("<e-mail>", text)
+        self.assertNotIn("/x/a@b.ru", text)
+        self.assertLessEqual(len(out.cap(text, limit=brief.LIMIT)), brief.LIMIT)
+
+    def test_bad_label_is_value_error(self):
+        with self.assertRaises(ValueError):
+            brief.recipe("роль\n6", "taibe", get=brief_get(), env={}, mem_path=self.path)
+
+    def test_board_down_other_sections_live(self):
+        s = self.recipe(get=brief_get(board_exc=SourceDown("board", "HTTP 503")))
+        self.assertEqual(s["down"], [{"source": "board", "reason": "HTTP 503"}])   # AC-5: один упал — итог есть
+        self.assertEqual(s["plan"]["next"][0]["key"], "SE-161")
+        self.assertEqual(len(s["queue"]), 2)
+        self.assertEqual(brief.render(s).rsplit("\n", 1)[1], "board: недоступно (HTTP 503)")  # отказ — последней строкой
+
+    def test_no_queue_token_marks_both_queue_sections(self):
+        with mock.patch.object(brief.queue, "queue_token", return_value=("", "OQ_TOKEN_taibe", False)):
+            s = self.recipe()
+        downs = {(d["source"], d["reason"]) for d in s["down"]}
+        self.assertIn(("queue", "нет OQ_TOKEN_taibe (env или secret_cmd)"), downs)
+        self.assertEqual((s["plan"], s["queue"]), (None, []))
+        self.assertEqual(s["board"][0]["actorName"], LABEL)   # доска жива без токена очереди
+
+    def test_deadline_with_sleeping_source(self):
+        def get(url, *, source, session=None, token=None, timeout=None):
+            time.sleep(timeout)   # спит весь свой тайм-аут, как /slow, и падает
+            raise SourceDown(source, f"тайм-аут {timeout:g} с")
+        t0 = time.monotonic()
+        s = self.recipe(get=get, deadline=0.6)
+        self.assertLess(time.monotonic() - t0, 1.5)          # AC-5: уложился в дедлайн с запасом на локальную базу
+        self.assertEqual(s["workState"][0]["fields"].get("task"), "SE-161")
+        downs = {d["source"]: d["reason"] for d in s["down"]}
+        self.assertTrue(str(downs.get("board")).startswith("тайм-аут 0."), downs)   # остаток бюджета ≤ 0,6
+        self.assertEqual(downs.get("queue"), "дедлайн 0.6 с")
+        self.assertEqual(brief.DEADLINE, 3.0)                # R-7: рецепту — 3 с
+
+    def test_missing_mem_is_down_not_crash(self):
+        s = brief.recipe(LABEL, "taibe", get=brief_get(), env={"OQ_TOKEN_taibe": TOKEN, "T_BOARDS_API_KEY": TOKEN},
+                         mem_path=os.path.join(self.dir.name, "nope.db"), now=NOW)
+        self.assertIn({"source": "mem", "reason": "нет базы claude-mem"}, s["down"])
+        self.assertEqual(s["plan"]["next"][0]["key"], "SE-161")
+
+    def test_work_drift_non_dict_is_source_failure(self):
+        s = self.recipe(get=brief_get(work={"docs": ["oops"], "next_offset": None}))
+        self.assertIn({"source": "queue", "reason": "схема ответа: AttributeError"}, s["down"])  # AC-5, не traceback
+        self.assertIsNone(s["plan"])
+
+    def test_items_drift_non_dict_data_is_source_failure(self):
+        items = {"docs": [{"id": "taibe-d-x", "product": "taibe", "createdAt": CREATED, "data": "not-a-dict"}]}
+        s = self.recipe(get=brief_get(items=items))
+        self.assertIn({"source": "queue", "reason": "схема ответа: AttributeError"}, s["down"])
+        self.assertEqual(s["queue"], [])
+        self.assertEqual(s["plan"]["next"][0]["key"], "SE-161")     # план жив — отказ одного вызова
+
+    def test_board_rows_non_dict_is_source_failure(self):
+        s = self.recipe(get=brief_get(board_reply=["oops"]))
+        self.assertIn({"source": "board", "reason": "схема ответа"}, s["down"])
+        self.assertEqual(s["board"], [])
+        self.assertEqual(s["plan"]["next"][0]["key"], "SE-161")
+
+    def test_non_ascii_label_is_value_error(self):
+        self.assertTrue(net.session_ok(LABEL))
+        self.assertFalse(net.session_ok("роль"))                    # заголовки latin-1: транспорт не отправит
+        with self.assertRaises(ValueError):
+            brief.recipe("роль", "taibe", get=brief_get(), env={}, mem_path=self.path)
+
+    def test_own_queue_marks_third_party(self):
+        items = {"docs": [{"id": "taibe-i-1", "product": "taibe", "createdAt": CREATED,
+                           "data": {"kind": "inbox", "title": "жалоба клиента", "source": LABEL},
+                           "inbox": {"forwarded": True}}]}
+        s = self.recipe(get=brief_get(items=items))
+        self.assertEqual([(i["id"], i["third"]) for i in s["queue"]], [("taibe-i-1", True)])  # R-6a
+        self.assertIn("третье лицо · жалоба клиента", brief.render(s))
+
+    def test_render_cleans_plan_fields(self):
+        s = {"label": LABEL, "product": "taibe", "note": queue.NOTE, "workState": [], "board": [],
+             "plan": {"next": [{"key": "https://x.evil/k", "why": "письмо a@b.ru", "status": "st1\nst2",
+                                "title": "карточка"}], "rows": 1},
+             "queue": [], "down": []}
+        text = brief.render(s)
+        plan_line = [ln for ln in text.split("\n") if "x.evil" in ln]
+        self.assertEqual(len(plan_line), 1)                          # R-6: одна строка, без переноса из status
+        self.assertIn("x.evil", plan_line[0])                        # URL → хост
+        self.assertNotIn("https://", plan_line[0])
+        self.assertIn("<e-mail>", plan_line[0])                      # e-mail замаскирован
+
+    def test_render_caps_ws_and_queue_rows(self):
+        s = {"label": LABEL, "product": "taibe", "note": queue.NOTE,
+             "workState": [{"createdAt": "2026-12-20T10:00:00", "fields": {"task": f"t{i}"}} for i in range(6)],
+             "board": [], "plan": None,
+             "queue": [{"id": f"taibe-d-{i:02d}", "age": "1 д", "ageDays": 1, "third": False, "title": f"п{i}"}
+                       for i in range(20)],
+             "down": [{"source": "mem", "reason": "нет базы claude-mem"}]}
+        text = brief.render(s)
+        self.assertIn("свой work state (4 последних):", text)        # число в заголовке = числу строк
+        self.assertEqual(len([ln for ln in text.split("\n") if "· t" in ln]), 4)
+        self.assertIn("свои открытые пункты (20):", text)            # потолок раздела — отказы переживут cap R-3
+        self.assertEqual(len([ln for ln in text.split("\n") if ln.startswith("  taibe-d-")]), brief.QUEUE_ROWS)
+        self.assertIn(f"… ещё {20 - brief.QUEUE_ROWS} (cm.py inbox)", text)
+        self.assertTrue(text.rstrip("\n").endswith("mem: недоступно (нет базы claude-mem)"))
 
 
 if __name__ == "__main__":
