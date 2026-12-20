@@ -397,7 +397,10 @@ class Entry(unittest.TestCase):
         got = json.loads(so)
         self.assertEqual(got["open"], 3)
         self.assertEqual(set(got["items"][0]), ITEM_KEYS)   # R-6: note и inbox.text не выходят и в JSON
+        self.assertEqual(got.get("note"), queue.NOTE)      # note наверху — только константа R-6a
         self.assertNotIn("заметка владельца", so)
+        self.assertNotIn("текст пересылки", so)
+        self.assertNotIn("a@b.ru", so)
 
     def test_inbox_source_down_one_line_code_3(self):
         def down(product=None):
@@ -549,7 +552,9 @@ class Queue(unittest.TestCase):
                 def get(url, *, source, token=None, timeout=None):
                     seen.append(timeout)
                     return {"docs": []}
-                with mock.patch.object(time, "monotonic", side_effect=[0.0, elapsed]):
+                stamps = [0.0, elapsed]
+                # исчерпаемая side_effect падала бы при лишнем вызове monotonic внутри fetch
+                with mock.patch.object(time, "monotonic", side_effect=lambda: stamps.pop(0) if len(stamps) > 1 else stamps[0]):
                     queue.fetch("hr-helper", "https://ops.admin.hrhelper.space", TOKEN, get=get)
                 self.assertEqual(seen[1], want)   # второму GET — остаток бюджета, не меньше 0,2 с
 
