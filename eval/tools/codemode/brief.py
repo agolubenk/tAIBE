@@ -25,6 +25,7 @@ LIMIT = 1500      # R-3: потолок вывода рецепта-сводки
 TOP = 3           # карточек из плана
 BOARD_ROWS = 8    # строк work state доски: свои первыми, затем свежие
 WS_ROWS = 4       # записей своего work state
+QUEUE_ROWS = 10   # строк своих пунктов: потолок раздела, чтобы отказы (последние строки) пережили cap R-3
 MAX_PAGES = 10    # страниц /db/work: страховка от вечной разбивки
 
 
@@ -75,9 +76,11 @@ def _own_queue(reply, label, slug, default, matches, now):
         src = str(data.get("source") or "")
         if src != label and not src.startswith(label + "."):
             continue
+        inbox = d.get("inbox") if isinstance(d.get("inbox"), dict) else {}
+        third = bool(inbox.get("forwarded")) or str(inbox.get("originKind") or "self") != "self"
         days, age = queue._age(data.get("added"), d.get("createdAt"), now)
         out.append({"id": str(d.get("id") or "?"), "title": queue.clean(str(data.get("title") or ""))[:queue.TITLE],
-                    "age": age, "ageDays": days})
+                    "age": age, "ageDays": days, "third": third})
     out.sort(key=lambda i: (-i["ageDays"], i["id"]))
     return out
 
@@ -122,7 +125,7 @@ def recipe(label, product=None, *, get=net.get, deadline=DEADLINE, env=None, mem
         try:
             docs = _work_docs(base, queue_value, get, budget)
             result["plan"] = qf.plan(slug, top=TOP, docs=docs)
-        except (SourceDown, TypeError, KeyError, ValueError) as e:
+        except (SourceDown, TypeError, KeyError, ValueError, AttributeError) as e:
             miss("queue", e.reason if isinstance(e, SourceDown) else f"схема ответа: {type(e).__name__}")
         t = budget.timeout()
         if t is None:
@@ -131,7 +134,7 @@ def recipe(label, product=None, *, get=net.get, deadline=DEADLINE, env=None, mem
             try:
                 reply = get(queue._url(base, "items", slug, True), source="queue", token=queue_value, timeout=t)
                 result["queue"] = _own_queue(reply, label, slug, default, matches, now)
-            except (SourceDown, TypeError, KeyError, ValueError) as e:
+            except (SourceDown, TypeError, KeyError, ValueError, AttributeError) as e:
                 miss("queue", e.reason if isinstance(e, SourceDown) else f"схема ответа: {type(e).__name__}")
     return result
 
@@ -142,7 +145,8 @@ def _is_own(row, label):
 
 
 def _ws_line(entry):
-    flat = " ".join(f"{k}={queue.clean(str(v))[:60]}" for k, v in (entry.get("fields") or {}).items())
+    flat = " ".join(f"{queue.clean(str(k))[:30]}={queue.clean(str(v))[:60]}"
+                    for k, v in (entry.get("fields") or {}).items())
     return f"  {str(entry.get('createdAt') or '')[:19]} · {flat}"[:200]
 
 
@@ -163,9 +167,9 @@ def render(s):
     """Одна сводка: разделы в порядке чтения (своё → доска → план → очередь), отказы — последними строками.
     Свободный текст — через `queue.clean`; потолок вывода накладывает `out.cap` с LIMIT рецепта."""
     lines = [f"brief {s['label']} · продукт {s['product']}", s["note"]]
-    ws = s.get("workState") or []
+    ws = (s.get("workState") or [])[:WS_ROWS]
     lines.append(f"свой work state ({len(ws)} последних):" if ws else "свой work state: нет записей")
-    lines += [_ws_line(e) for e in ws[:WS_ROWS]]
+    lines += [_ws_line(e) for e in ws]
     rows = s.get("board") or []
     lines.append("доска, свои первыми, затем свежие:" if rows else "доска: нет активных сессий")
     own = [r for r in rows if _is_own(r, s["label"])][:BOARD_ROWS]
@@ -175,12 +179,16 @@ def render(s):
     if p:
         if p.get("next"):
             lines.append(f"план ({p.get('rows')} строк) — следующее:")
-            lines += [f"  {i.get('key')} · {i.get('why')} · {i.get('status')} · "
+            lines += [f"  {queue.clean(str(i.get('key') or ''))[:14]} · {queue.clean(str(i.get('why') or ''))[:40]} · "
+                      f"{queue.clean(str(i.get('status') or ''))[:14]} · "
                       f"{queue.clean(str(i.get('title') or ''))[:60]}" for i in p["next"]]
         else:
             lines.append(f"план: свободных карточек нет ({p.get('rows')} строк)")
     q = s.get("queue") or []
     lines.append(f"свои открытые пункты ({len(q)}):" if q else "свои открытые пункты: нет")
-    lines += [f"  {re.sub(r'\s+', ' ', i['id'])} · {i['age']} · {i['title']}" for i in q]
+    lines += [f"  {re.sub(r'\s+', ' ', i['id'])} · {i['age']} · {'третье лицо · ' if i.get('third') else ''}{i['title']}"
+              for i in q[:QUEUE_ROWS]]
+    if len(q) > QUEUE_ROWS:
+        lines.append(f"  … ещё {len(q) - QUEUE_ROWS} (cm.py inbox)")
     lines += [f"{d['source']}: недоступно ({d['reason']})" for d in s.get("down") or []]
     return "\n".join(lines)

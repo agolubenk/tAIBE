@@ -81,6 +81,6 @@ def work_state(*, session=None, token=None, workspace_id=None, get=net.get, time
     token = _auth(token, root, env, runner)
     url = f"{base(root=root, env=env)}/api/forest/{workspace_id or workspace(root)}/work-state"
     reply = get(url, source="board", session=session, token=token, timeout=timeout)
-    if not isinstance(reply, list):
+    if not isinstance(reply, list) or not all(isinstance(r, dict) for r in reply):
         raise SourceDown("board", "схема ответа")
     return reply

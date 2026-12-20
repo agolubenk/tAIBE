@@ -35,7 +35,7 @@ KEY_FORMS = [
 def key_form(key):
     """Форма ключа TB-113 или None: другой текст не ищется — поиск не превращается в свободный по памяти."""
     for form, rx in KEY_FORMS:
-        if rx.match(key or ""):
+        if rx.fullmatch(key or ""):
             return form
     return None
 

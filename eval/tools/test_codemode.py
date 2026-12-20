@@ -741,6 +741,11 @@ class Mem(unittest.TestCase):
             with self.subTest(word=word), self.assertRaises(ValueError):
                 mem.search([word], path=self.path)
 
+    def test_key_form_rejects_trailing_newline(self):
+        self.assertIsNone(mem.key_form("a" * 24 + "\n"))             # $ пропускал один \n; fullmatch — нет
+        self.assertIsNone(mem.key_form("se-161\n"))
+        self.assertEqual(mem.key_form("a" * 24), "id")
+
     def test_write_is_rejected_both_layers(self):
         db = mem.connect(self.path)
         try:
@@ -925,6 +930,65 @@ class Brief(unittest.TestCase):
                          mem_path=os.path.join(self.dir.name, "nope.db"), now=NOW)
         self.assertIn({"source": "mem", "reason": "нет базы claude-mem"}, s["down"])
         self.assertEqual(s["plan"]["next"][0]["key"], "SE-161")
+
+    def test_work_drift_non_dict_is_source_failure(self):
+        s = self.recipe(get=brief_get(work={"docs": ["oops"], "next_offset": None}))
+        self.assertIn({"source": "queue", "reason": "схема ответа: AttributeError"}, s["down"])  # AC-5, не traceback
+        self.assertIsNone(s["plan"])
+
+    def test_items_drift_non_dict_data_is_source_failure(self):
+        items = {"docs": [{"id": "taibe-d-x", "product": "taibe", "createdAt": CREATED, "data": "not-a-dict"}]}
+        s = self.recipe(get=brief_get(items=items))
+        self.assertIn({"source": "queue", "reason": "схема ответа: AttributeError"}, s["down"])
+        self.assertEqual(s["queue"], [])
+        self.assertEqual(s["plan"]["next"][0]["key"], "SE-161")     # план жив — отказ одного вызова
+
+    def test_board_rows_non_dict_is_source_failure(self):
+        s = self.recipe(get=brief_get(board_reply=["oops"]))
+        self.assertIn({"source": "board", "reason": "схема ответа"}, s["down"])
+        self.assertEqual(s["board"], [])
+        self.assertEqual(s["plan"]["next"][0]["key"], "SE-161")
+
+    def test_non_ascii_label_is_value_error(self):
+        self.assertTrue(net.session_ok(LABEL))
+        self.assertFalse(net.session_ok("роль"))                    # заголовки latin-1: транспорт не отправит
+        with self.assertRaises(ValueError):
+            brief.recipe("роль", "taibe", get=brief_get(), env={}, mem_path=self.path)
+
+    def test_own_queue_marks_third_party(self):
+        items = {"docs": [{"id": "taibe-i-1", "product": "taibe", "createdAt": CREATED,
+                           "data": {"kind": "inbox", "title": "жалоба клиента", "source": LABEL},
+                           "inbox": {"forwarded": True}}]}
+        s = self.recipe(get=brief_get(items=items))
+        self.assertEqual([(i["id"], i["third"]) for i in s["queue"]], [("taibe-i-1", True)])  # R-6a
+        self.assertIn("третье лицо · жалоба клиента", brief.render(s))
+
+    def test_render_cleans_plan_fields(self):
+        s = {"label": LABEL, "product": "taibe", "note": queue.NOTE, "workState": [], "board": [],
+             "plan": {"next": [{"key": "https://x.evil/k", "why": "письмо a@b.ru", "status": "st1\nst2",
+                                "title": "карточка"}], "rows": 1},
+             "queue": [], "down": []}
+        text = brief.render(s)
+        plan_line = [ln for ln in text.split("\n") if "x.evil" in ln]
+        self.assertEqual(len(plan_line), 1)                          # R-6: одна строка, без переноса из status
+        self.assertIn("x.evil", plan_line[0])                        # URL → хост
+        self.assertNotIn("https://", plan_line[0])
+        self.assertIn("<e-mail>", plan_line[0])                      # e-mail замаскирован
+
+    def test_render_caps_ws_and_queue_rows(self):
+        s = {"label": LABEL, "product": "taibe", "note": queue.NOTE,
+             "workState": [{"createdAt": "2026-12-20T10:00:00", "fields": {"task": f"t{i}"}} for i in range(6)],
+             "board": [], "plan": None,
+             "queue": [{"id": f"taibe-d-{i:02d}", "age": "1 д", "ageDays": 1, "third": False, "title": f"п{i}"}
+                       for i in range(20)],
+             "down": [{"source": "mem", "reason": "нет базы claude-mem"}]}
+        text = brief.render(s)
+        self.assertIn("свой work state (4 последних):", text)        # число в заголовке = числу строк
+        self.assertEqual(len([ln for ln in text.split("\n") if "· t" in ln]), 4)
+        self.assertIn("свои открытые пункты (20):", text)            # потолок раздела — отказы переживут cap R-3
+        self.assertEqual(len([ln for ln in text.split("\n") if ln.startswith("  taibe-d-")]), brief.QUEUE_ROWS)
+        self.assertIn(f"… ещё {20 - brief.QUEUE_ROWS} (cm.py inbox)", text)
+        self.assertTrue(text.rstrip("\n").endswith("mem: недоступно (нет базы claude-mem)"))
 
 
 if __name__ == "__main__":
