@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Тесты code mode C-1 (SE-159), C-2 (SE-160) и C-3 (SE-161, спека `docs/specs/code-mode.md`): AC-1 (`pr`), AC-2
-(`inbox`), AC-3 (`brief`), AC-4 (net, gh, `mem` только чтение, R-3), AC-5 (R-7), AC-7. Без сети: подменённые opener,
-runner и transport, HTTP-сервер на 127.0.0.1 для переадресации, 503 и тайм-аута; `mem` — база-фикстура с FTS5."""
+"""Тесты code mode C-1 (SE-159), C-2 (SE-160), C-3 (SE-161) и C-4 (SE-162, спека `docs/specs/code-mode.md`): AC-1
+(`pr`), AC-2 (`inbox`), AC-3 (`brief`), AC-4 (net, gh, `mem` только чтение, R-3), AC-5 (R-7), AC-7. Без сети:
+подменённые opener, runner и transport, HTTP-сервер на 127.0.0.1 для переадресации, 503 и тайм-аута; `mem` —
+база-фикстура с FTS5."""
 import contextlib
 import http.client
 import http.server
@@ -21,7 +22,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cm  # noqa: E402
-from codemode import NotAllowed, SourceDown, board, brief, gh, keys, mem, net, out, pr, queue  # noqa: E402
+from codemode import NotAllowed, SourceDown, board, brief, free, gh, keys, mem, net, out, pr, queue  # noqa: E402
 
 HEAD = "d840d5d81b22a3423235b420c79d4b3c555a0119"
 OLD = "5a1c5cffa0000000000000000000000000000000"
@@ -989,6 +990,107 @@ class Brief(unittest.TestCase):
         self.assertEqual(len([ln for ln in text.split("\n") if ln.startswith("  taibe-d-")]), brief.QUEUE_ROWS)
         self.assertIn(f"… ещё {20 - brief.QUEUE_ROWS} (cm.py inbox)", text)
         self.assertTrue(text.rstrip("\n").endswith("mem: недоступно (нет базы claude-mem)"))
+
+
+class Free(unittest.TestCase):
+    def run_cm(self, argv, script):
+        so, se = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(so), contextlib.redirect_stderr(se), \
+                mock.patch.object(sys, "stdin", io.StringIO(script)):
+            rc = cm.main(argv)
+        return rc, so.getvalue(), se.getvalue()
+
+    def test_objects_and_output(self):
+        rc, so, se = self.run_cm(["run", "-"],
+                                  "print(type(board).__name__, type(queue).__name__, type(mem).__name__, "
+                                  "type(gh).__name__)\nprint('строка кириллицы')")
+        self.assertEqual((rc, se), (0, ""))
+        self.assertEqual(so, "Board Queue Mem Gh\nстрока кириллицы\n")
+
+    def test_cap_4000_line_boundary_cyrillic(self):   # R-3: свободный режим — 4000, не 1000
+        script = "for i in range(80):\n    print(f'строка {i} ' + 'ы' * 90)"
+        rc, so, se = self.run_cm(["run", "-"], script)
+        self.assertEqual(rc, 0)
+        self.assertGreater(len(so), out.RECIPE_LIMIT)          # потолок именно свободного режима
+        self.assertLessEqual(len(so.rstrip("\n")), out.FREE_LIMIT)
+        self.assertRegex(so.splitlines()[-1], r"^…\+\d+ строк: `--json > файл`$")
+        self.assertTrue(all(ln.isprintable() or ln == "" for ln in so.splitlines()))   # кириллица не порвана
+
+    def test_script_error_traceback_code_1(self):   # AC-5: NameError в скрипте агента
+        rc, so, se = self.run_cm(["run", "-"], "print(undefined_name)")
+        self.assertEqual((rc, so), (1, ""))
+        self.assertIn("Traceback", se)
+        self.assertIn("NameError", se)
+
+    def test_value_error_in_script_is_code_1_too(self):   # ошибка аргумента вызова — тоже скрипт, не «продукт»
+        rc, so, se = self.run_cm(["run", "-"], "board.card('плохой id!')")
+        self.assertEqual(rc, 1)
+        self.assertIn("ValueError", se)
+
+    def test_source_down_one_line_code_3(self):   # AC-5: отказ источника без traceback
+        def down(product=None):
+            raise SourceDown("queue", "тайм-аут 2 с")
+        with mock.patch.object(queue, "recipe", down):
+            rc, so, se = self.run_cm(["run", "-"], "queue.inbox()")
+        self.assertEqual((rc, so), (3, ""))
+        self.assertEqual(se, "queue: недоступно (тайм-аут 2 с)\n")
+
+    def test_unknown_product_code_2(self):
+        rc, _, se = self.run_cm(["run", "-", "--product", "nope"], "print('не дошло')")
+        self.assertEqual(rc, 2)
+        self.assertIn("nope", se)
+
+    def test_gh_write_is_script_error(self):   # R-1: белый список до запуска процесса — NotAllowed, код 1
+        rc, so, se = self.run_cm(["run", "-"], "gh.run(['pr', 'merge', '1'])")
+        self.assertEqual(rc, 1)
+        self.assertIn("NotAllowed", se)
+        self.assertIn("R-1", se)
+
+    def test_queue_inbox_no_owner_note(self):   # R-6: сырых полей у скрипта нет даже в JSON
+        _, default, matches, _ = queue.config()
+        s = queue.summarize(ITEMS, CHECKS, "hr-helper", default, matches, now=NOW)
+        with mock.patch.object(queue, "recipe", lambda product=None: s):
+            rc, so, se = self.run_cm(["run", "-"],
+                                     "import json\nprint(json.dumps(queue.inbox(), ensure_ascii=False))")
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(so)["open"], 3)
+        self.assertNotIn("заметка владельца", so)
+        self.assertNotIn("текст пересылки", so)
+
+    def test_board_and_mem_objects(self):
+        card = {"task": {"id": "x" * 20, "title": "SE-162"}}
+        ws = [{"actorName": "r.8q28", "step": "работа"}]
+        rows = [{"project": "tAIBE", "fields": {"task": "SE-162"}}]
+        with mock.patch.object(board, "card", lambda task_id, **kw: card), \
+                mock.patch.object(board, "work_state", lambda **kw: ws), \
+                mock.patch.object(mem, "work_state", lambda list_name, **kw: rows):
+            rc, so, se = self.run_cm(["run", "-"],
+                                     "print(board.card('x' * 20)['task']['title'], board.work_state()[0]['actorName'],"
+                                     " mem.work_state('plan')[0]['fields']['task'])")
+        self.assertEqual((rc, se), (0, ""))
+        self.assertEqual(so, "SE-162 r.8q28 SE-162\n")
+
+    def test_script_catches_source_down_itself(self):
+        def down(product=None):
+            raise SourceDown("queue", "нет OQ_TOKEN (env или secret_cmd)")
+        with mock.patch.object(queue, "recipe", down):
+            rc, so, se = self.run_cm(["run", "-"],
+                                     "try:\n    queue.inbox()\nexcept Exception as e:\n    print('поймал', type(e).__name__)")
+        self.assertEqual((rc, se), (0, ""))
+        self.assertEqual(so, "поймал SourceDown\n")
+
+    def test_system_exit_and_empty_script(self):
+        rc, so, se = self.run_cm(["run", "-"], "print('ок')\nraise SystemExit(0)")
+        self.assertEqual((rc, so), (0, "ок\n"))
+        rc, so, se = self.run_cm(["run", "-"], "")
+        self.assertEqual((rc, so, se), (0, "", ""))
+
+    def test_dash_is_required(self):
+        with contextlib.redirect_stderr(io.StringIO()) as se:
+            with self.assertRaises(SystemExit) as cx:
+                cm.main(["run", "script.py"])
+        self.assertEqual(cx.exception.code, 2)
+        self.assertIn("stdin", se.getvalue())
 
 
 if __name__ == "__main__":
