@@ -4,7 +4,7 @@
     python3 -I eval/tools/cm.py pr <n> [--json] [--product <slug>] [--repo owner/repo]
     python3 -I eval/tools/cm.py inbox [--json] [--product <slug>]
     python3 -I eval/tools/cm.py brief <метка> [--json] [--product <slug>]
-    python3 -I eval/tools/cm.py run - [--product <slug>] <<'PY' … PY
+    python3 -I eval/tools/cm.py run - [--product <slug>] [--session <метка>] <<'PY' … PY
 
 `pr <n>` — голова, сводка проверок и вердикт каждой линзы на голове (C-1, SE-159). Текст — до 1000 символов (R-3);
 `inbox` — открытые пункты очереди владельца: id, заголовок ≤ 80 знаков, возраст, `agentStatus` (C-2, SE-160);
@@ -41,11 +41,12 @@ def main(argv=None):
     r = sub.add_parser("run", help="свободный режим: скрипт агента на stdin, объекты board/queue/mem/gh, вывод ≤ 4000")
     r.add_argument("script", help="«-» — читать скрипт со stdin (heredoc)")
     r.add_argument("--product", help="slug продукта (по умолчанию $TAIBE_PRODUCT, иначе продукт по умолчанию)")
+    r.add_argument("--session", help="метка сессии для доски (заголовок x-t-boards-session), как у brief")
     a = ap.parse_args(argv)
     if a.recipe == "run":
         if a.script != "-":
             ap.error("run: скрипт приходит на stdin, аргумент — «-»")
-        return free.run(sys.stdin.read(), product=a.product)
+        return free.run(sys.stdin.read(), product=a.product, session=a.session)
     try:
         if a.recipe == "inbox":
             result, render, limit = queue.recipe(a.product), queue.render, out.RECIPE_LIMIT

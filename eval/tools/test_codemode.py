@@ -253,6 +253,21 @@ class Cap(unittest.TestCase):
         self.assertLessEqual(len(free), out.FREE_LIMIT)
         self.assertGreater(len(free), out.RECIPE_LIMIT)
 
+    def test_trailing_newline_not_a_dropped_line(self):   # хвостовой «\n» — не строка, +1 не появляется
+        lines = [f"строка {i} — вердикт линзы" for i in range(40)]
+        got = out.cap("\n".join(lines) + "\n")
+        body, label = got.rsplit("\n", 1)
+        kept = body.split("\n")
+        self.assertEqual(kept, lines[:len(kept)])
+        self.assertEqual(label, f"…+{40 - len(kept)} строк: `--json > файл`")
+
+    def test_single_long_line_counts_chars(self):   # одна строка длиннее потолка: символы, не «+0 строк»
+        got = out.cap("я" * 5000)
+        self.assertLessEqual(len(got), out.RECIPE_LIMIT)
+        body, label = got.rsplit("\n", 1)
+        self.assertEqual(body, "я" * len(body))
+        self.assertEqual(label, f"…+{5000 - len(body)} симв.: `--json > файл`")
+
 
 class Keys(unittest.TestCase):
     def test_env_first_then_secret_cmd(self):
@@ -1013,7 +1028,7 @@ class Free(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertGreater(len(so), out.RECIPE_LIMIT)          # потолок именно свободного режима
         self.assertLessEqual(len(so.rstrip("\n")), out.FREE_LIMIT)
-        self.assertRegex(so.splitlines()[-1], r"^…\+\d+ строк: `--json > файл`$")
+        self.assertRegex(so.splitlines()[-1], r"^…\+\d+ строк: полный вывод — в файл из скрипта$")
         self.assertTrue(all(ln.isprintable() or ln == "" for ln in so.splitlines()))   # кириллица не порвана
 
     def test_script_error_traceback_code_1(self):   # AC-5: NameError в скрипте агента
@@ -1084,6 +1099,85 @@ class Free(unittest.TestCase):
         self.assertEqual((rc, so), (0, "ок\n"))
         rc, so, se = self.run_cm(["run", "-"], "")
         self.assertEqual((rc, so, se), (0, "", ""))
+
+    def test_system_exit_reason_printed_code_1(self):   # sys.exit("причина") — как у python: причина в stderr, код 1
+        rc, so, se = self.run_cm(["run", "-"], "print('готово частично')\nraise SystemExit('карточка не найдена')")
+        self.assertEqual(rc, 1)
+        self.assertEqual(so, "готово частично\n")
+        self.assertIn("карточка не найдена", se)
+
+    def test_system_exit_nonzero_folds_to_1(self):   # коды 2 и 3 — коды входа, код скрипта под них не маскируется
+        rc, so, se = self.run_cm(["run", "-"], "raise SystemExit(3)")
+        self.assertEqual((rc, so), (1, ""))
+
+    def test_partial_output_survives_source_down(self):   # R-7 «частичный отказ», как у brief
+        def down(product=None):
+            raise SourceDown("queue", "тайм-аут 2 с")
+        with mock.patch.object(queue, "recipe", down):
+            rc, so, se = self.run_cm(["run", "-"],
+                                     "print('живой итог')\nqueue.inbox()\nprint('не дошло')")
+        self.assertEqual(rc, 3)
+        self.assertEqual(so, "живой итог\n")   # метки «данные» нет: данные очереди не дошли
+        self.assertEqual(se, "queue: недоступно (тайм-аут 2 с)\n")
+
+    def test_partial_output_survives_script_error(self):
+        rc, so, se = self.run_cm(["run", "-"], "print('до ошибки')\nprint(undefined)")
+        self.assertEqual(rc, 1)
+        self.assertEqual(so, "до ошибки\n")
+        self.assertIn("NameError", se)
+
+    def test_script_stderr_capped(self):   # диагностика скрипта не льётся без границы
+        rc, so, se = self.run_cm(["run", "-"],
+                                 "import sys\nfor i in range(4000):\n    sys.stderr.write(f'шум {i}\\n')")
+        self.assertEqual((rc, so), (0, ""))
+        self.assertLessEqual(len(se), out.FREE_LIMIT + 1)
+        self.assertIn("…+", se)
+
+    def test_runaway_print_bounded(self):   # печать сверх буфера захвата: вывод в потолке, хвост назван
+        rc, so, se = self.run_cm(["run", "-"], "for i in range(30000):\n    print(i)")
+        self.assertEqual(rc, 0)
+        self.assertLessEqual(len(so.rstrip("\n")), out.FREE_LIMIT)
+        self.assertIn("сверх буфера захвата", so)
+        self.assertTrue(so.startswith("0\n1\n"))
+
+    def test_inbox_data_mark_appended_once(self):   # R-6a: метка «данные» — одна строка на вывод
+        _, default, matches, _ = queue.config()
+        s = queue.summarize(ITEMS, CHECKS, "hr-helper", default, matches, now=NOW)
+        with mock.patch.object(queue, "recipe", lambda product=None: s):
+            rc, so, se = self.run_cm(["run", "-"],
+                                     "for i in queue.inbox()['items'][:2]:\n    print(i['id'], i['title'][:20])")
+        self.assertEqual(rc, 0)
+        self.assertEqual(so.splitlines()[-1], queue.NOTE)
+        self.assertEqual(so.count(queue.NOTE), 1)
+        with mock.patch.object(queue, "recipe", lambda product=None: s):
+            rc, so, se = self.run_cm(["run", "-"],
+                                     "import json\nprint(json.dumps(queue.inbox(), ensure_ascii=False))")
+        self.assertEqual(rc, 0)
+        self.assertEqual(so.count(queue.NOTE), 1)   # метка уже в JSON — второй раз не добавляется
+
+    def test_no_data_mark_without_inbox(self):
+        rc, so, se = self.run_cm(["run", "-"], "print('просто итог')")
+        self.assertEqual((rc, so, se), (0, "просто итог\n", ""))
+
+    def test_dunder_name_main(self):   # обычный шаблон скрипта работает
+        rc, so, se = self.run_cm(["run", "-"], "if __name__ == '__main__':\n    print('main')")
+        self.assertEqual((rc, se), (0, ""))
+        self.assertEqual(so, "main\n")
+
+    def test_session_label_reaches_board(self):   # --session — заголовок x-t-boards-session, как у brief
+        seen = {}
+
+        def card(task_id, **kw):
+            seen.update(kw)
+            return {"task": {"id": task_id}}
+        with mock.patch.object(board, "card", card):
+            rc, so, se = self.run_cm(["run", "-", "--session", "plan-sweep-2012-glm"],
+                                     "print(board.card('x' * 20)['task']['id'])")
+        self.assertEqual((rc, se), (0, ""))
+        self.assertEqual(seen.get("session"), "plan-sweep-2012-glm")
+        rc, _, se = self.run_cm(["run", "-", "--session", "нет!"], "print(1)")
+        self.assertEqual(rc, 2)
+        self.assertIn("метка сессии", se)
 
     def test_dash_is_required(self):
         with contextlib.redirect_stderr(io.StringIO()) as se:
