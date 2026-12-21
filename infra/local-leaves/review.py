@@ -89,9 +89,9 @@ def parse(text: str) -> dict:
         raise BadVerdict(f"no JSON verdict: {e}") from None
     if not isinstance(data, dict) or data.get("verdict") not in ("approve", "changes"):
         raise BadVerdict("verdict is not approve or changes")
-    raw_findings = data.get("findings")
+    raw_findings = data.get("findings", [])
     if not isinstance(raw_findings, list):
-        raise BadVerdict("findings is not a list")
+        raise BadVerdict("findings missing or not a list")
     if len(raw_findings) > MAX_FINDINGS:
         raise BadVerdict(f"too many findings: {len(raw_findings)}")
     findings = []

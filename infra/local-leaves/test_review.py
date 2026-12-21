@@ -66,6 +66,15 @@ class ReviewTest(unittest.TestCase):
             with self.subTest(findings=findings), self.assertRaises(review.BadVerdict):
                 review.parse(f'{{"verdict":"approve","findings":{findings}}}')
 
+    def test_parse_accepts_approve_without_findings_key(self):
+        self.assertEqual(review.parse('{"verdict": "approve"}'),
+                         {"verdict": "approve", "findings": []})
+
+    def test_parse_rejects_scalar_findings(self):
+        for findings in ('5', '"none"', '{}'):
+            with self.subTest(findings=findings), self.assertRaises(review.BadVerdict):
+                review.parse(f'{{"verdict":"approve","findings":{findings}}}')
+
     def test_parse_approve_with_major_becomes_changes(self):
         text = MAJOR.replace('"changes"', '"approve"')
         self.assertEqual(review.parse(text)["verdict"], "changes")

@@ -44,6 +44,31 @@ class ResultStatusTest(unittest.TestCase):
             with open(path, encoding="utf-8") as fh:
                 self.assertEqual(json.load(fh), rows)
 
+    def test_complete_report_is_written_without_exit(self):
+        rows = [{"verdict": "approve"}, {"verdict": "changes", "findings": []}]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "run.json")
+            write_report(path, rows)
+            with open(path, encoding="utf-8") as fh:
+                self.assertEqual(json.load(fh), rows)
+
+    def test_empty_run_is_incomplete(self):
+        stderr = StringIO()
+        with redirect_stderr(stderr), self.assertRaises(SystemExit) as raised:
+            require_complete([])
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn("INCOMPLETE: 0/0 cases", stderr.getvalue())
+
+    def test_unknown_verdict_makes_the_run_incomplete(self):
+        rows = [{"verdict": "approve"}, {"verdict": "ok"}]
+        self.assertEqual(incomplete_rows(rows), [rows[1]])
+
+    def test_non_dict_row_exits_two_instead_of_crashing(self):
+        rows = [{"verdict": "approve"}, 42]
+        with self.assertRaises(SystemExit) as raised:
+            require_complete(rows)
+        self.assertEqual(raised.exception.code, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

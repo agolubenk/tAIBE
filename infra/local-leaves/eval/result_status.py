@@ -4,15 +4,26 @@ import json
 import sys
 
 
+VALID_VERDICTS = ("approve", "changes")
+
+
 def incomplete_rows(rows: list[dict]) -> list[dict]:
-    """Return rows that contain a call error or an unparsable model response."""
-    return [row for row in rows if row.get("error") or row.get("parse")]
+    """Return rows that cannot contribute a valid verdict: a non-dict row, a
+    call error, an unparsable response, or a verdict outside VALID_VERDICTS."""
+    return [
+        row
+        for row in rows
+        if not isinstance(row, dict)
+        or row.get("error")
+        or row.get("parse")
+        or row.get("verdict") not in VALID_VERDICTS
+    ]
 
 
 def require_complete(rows: list[dict]) -> None:
     """Fail closed when any case cannot contribute a valid verdict."""
     incomplete = incomplete_rows(rows)
-    if incomplete:
+    if not rows or incomplete:
         print(
             f"INCOMPLETE: {len(incomplete)}/{len(rows)} cases have call errors or invalid verdicts; "
             "do not score this run.",
