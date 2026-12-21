@@ -75,6 +75,13 @@ class ReviewTest(unittest.TestCase):
             with self.subTest(findings=findings), self.assertRaises(review.BadVerdict):
                 review.parse(f'{{"verdict":"approve","findings":{findings}}}')
 
+    def test_parse_rejects_more_than_eight_findings_and_non_string_fields(self):
+        many = "[" + ",".join('{"severity":"minor","where":"a.py:1","what":"x"}' for _ in range(9)) + "]"
+        for findings in (many, '[{"severity":"minor","where":5,"what":"x"}]',
+                         '[{"severity":"minor","where":"a.py:1","what":7}]'):
+            with self.subTest(findings=findings[:40]), self.assertRaises(review.BadVerdict):
+                review.parse(f'{{"verdict":"approve","findings":{findings}}}')
+
     def test_parse_approve_with_major_becomes_changes(self):
         text = MAJOR.replace('"changes"', '"approve"')
         self.assertEqual(review.parse(text)["verdict"], "changes")

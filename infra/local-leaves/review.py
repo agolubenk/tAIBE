@@ -87,6 +87,7 @@ def parse(text: str) -> dict:
         data = json.loads(raw)
     except ValueError as e:
         raise BadVerdict(f"no JSON verdict: {e}") from None
+    # keep in sync with VALID_VERDICTS in eval/result_status.py (drift there fails closed: exit 2)
     if not isinstance(data, dict) or data.get("verdict") not in ("approve", "changes"):
         raise BadVerdict("verdict is not approve or changes")
     raw_findings = data.get("findings", [])

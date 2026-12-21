@@ -9,7 +9,7 @@ from contextlib import redirect_stderr
 from io import StringIO
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "eval"))
-from result_status import incomplete_rows, require_complete, write_report  # noqa: E402
+from result_status import incomplete_rows, require_complete, save_rows, write_report  # noqa: E402
 
 
 class ResultStatusTest(unittest.TestCase):
@@ -68,6 +68,15 @@ class ResultStatusTest(unittest.TestCase):
         with self.assertRaises(SystemExit) as raised:
             require_complete(rows)
         self.assertEqual(raised.exception.code, 2)
+
+    def test_save_rows_persists_partial_rows_without_the_gate(self):
+        """Mid-run save after every case: an incomplete run must not raise — the crash report keeps done rows."""
+        rows = [{"verdict": "approve"}, {"error": "HTTP 500"}]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "run.json")
+            save_rows(path, rows)  # no SystemExit, unlike write_report
+            with open(path, encoding="utf-8") as fh:
+                self.assertEqual(json.load(fh), rows)
 
 
 if __name__ == "__main__":

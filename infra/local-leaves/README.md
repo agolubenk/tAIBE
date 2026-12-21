@@ -49,5 +49,7 @@
 for t in infra/local-leaves/test_*.py; do python3 -I "$t" || exit 1; done
 ```
 
-Evaluation scripts save every case result before they exit. They return exit code 2 if a model call fails or a response
-has no valid verdict; do not score an incomplete run.
+The lens scripts `eval/lens_recall.py` and `eval/lens_swap.py` save each case result as it completes and return exit
+code 2 if a model call fails or a response has no valid verdict; do not score an incomplete run. `eval/ab_exact.py`
+and `eval/probe_recall.py` do not gate their exit code: check their rows for `run_error` steps and probe outputs
+before scoring.

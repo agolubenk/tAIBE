@@ -4,6 +4,8 @@ import json
 import sys
 
 
+# Must match the literals review.parse() can return (review.py, "verdict is not approve or changes"); drift fails
+# closed — an unknown verdict marks its row incomplete and the run exits 2 instead of passing silently.
 VALID_VERDICTS = ("approve", "changes")
 
 
@@ -32,8 +34,13 @@ def require_complete(rows: list[dict]) -> None:
         raise SystemExit(2)
 
 
-def write_report(path: str, rows: list[dict]) -> None:
-    """Persist all completed cases before failing an incomplete run."""
+def save_rows(path: str, rows: list[dict]) -> None:
+    """Persist the rows accumulated so far; no gate, safe to call after every case mid-run."""
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(rows, fh, ensure_ascii=False, indent=1)
+
+
+def write_report(path: str, rows: list[dict]) -> None:
+    """Persist all completed cases before failing an incomplete run."""
+    save_rows(path, rows)
     require_complete(rows)
