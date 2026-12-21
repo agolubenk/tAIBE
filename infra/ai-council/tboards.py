@@ -361,7 +361,8 @@ def task_to_card(task: dict, meta: dict, labels: list, comments: list, project: 
         "url": f"{client.url}/{client.slug}/task/{ticket}" if ticket and client.slug else client.url,
         "status": status, "priority": priority, "severity": severity, "task_type": None,
         # TB-170: the tool of a CI or review finding; react-doctor never goes to model input (N-005).
-        "source": str(meta.get("findingSource") or "") or None,
+        # Нормализуем: барьер в context_service сравнивает нормализованно, поле приходит из API как есть.
+        "source": str(meta.get("findingSource") or "").strip().lower() or None,
         "backlog_id": str(meta.get("backlogId") or "") or ticket or None,
         "modules": json.dumps(modules, ensure_ascii=False), "tags": "[]", "half_baked": half_baked,
         "parent_card_id": None, "subtask_ids": "[]", "report": report, "body": body,

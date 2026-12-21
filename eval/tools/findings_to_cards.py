@@ -13,8 +13,16 @@ sha256 от инструмента, правила, пути и строки к�
 не идёт: первый прогон иначе завёл бы сотни карточек.
 
 Каждая новая находка — один вызов `POST /api/forest/{ws}/findings`: сервер под блокировкой отпечатка комментирует
-открытую карточку (раз на прогон) или заводит новую, а регрессию связывает с закрытой. Ключ — `T_BOARDS_API_KEY` из
-`infra/scripts/dev-ai/mcp-secret.sh` (Keychain); он идёт заголовком из памяти, не в argv.
+открытую карточку (раз на прогон) или заводит новую, а регрессию связывает с закрытой. Ответ — `action`
+`created|commented|unchanged` (контракт: `boards/packages/mcp/src/tools/forest/card-tools.ts`). Ключ —
+`T_BOARDS_API_KEY` из `infra/scripts/dev-ai/mcp-secret.sh` (Keychain); он идёт заголовком из памяти, не в argv.
+
+Находка без читаемой строки кода (файла нет в `--root`, строки за EOF, у ревью нет `where`) не отправляется:
+отпечаток по тексту модели нестабилен и заводил бы дубль-карточку на каждый прогон — пропуск пишется в stderr.
+
+Коды выхода: 0 — успех или нечего слать; 1 — есть обрывы отправки; 2 — ошибка настройки (нет базовой линии,
+нет `--project`, нет адреса досок); 3 — новых больше `--max` (скорее сломан отпечаток). `--prune` меняет файл
+базовой линии только в реальном прогоне: с `--dry-run` и при отказе по `--max` файл не трогается.
 """
 import argparse
 import hashlib
@@ -63,7 +71,11 @@ def fingerprint(tool, rule, path, fragment):
 
 
 def finding(root, tool, rule, path, line, message, severity, run_url, title):
-    fragment = source_line(root, path, line) or norm(message)
+    fragment = source_line(root, path, line)
+    if not fragment:
+        print(f"пропуск {tool}/{rule} {path}:{line}: строка кода не читается — отпечаток по тексту модели "
+              "нестабилен и заводил бы дубль-карточку на каждый прогон", file=sys.stderr)
+        return None
     where = f"{path}:{line}" if path and line else path
     return {"tool": tool, "rule": rule, "path": path, "where": where,
             "fingerprint": fingerprint(tool, rule, path, fragment), "title": title[:200],
@@ -76,8 +88,10 @@ def from_react_doctor(report, root, run_url=None):
     for item in report.get("findings") or []:
         rule, path = str(item.get("rule") or "?"), str(item.get("file") or "")
         line = item.get("line") if isinstance(item.get("line"), int) else None
-        out.append(finding(root, "react-doctor", rule, path, line, item.get("message"), item.get("severity"),
-                           run_url, f"react-doctor: {rule} — {path}"))
+        card = finding(root, "react-doctor", rule, path, line, item.get("message"), item.get("severity"),
+                       run_url, f"react-doctor: {rule} — {path}")
+        if card:
+            out.append(card)
     return out
 
 
@@ -99,8 +113,10 @@ def from_review(report, root, run_url=None):
             path, line = split_where(item.get("where"))
             scenario = norm(item.get("scenario"))
             text = "\n".join(filter(None, [scenario, norm(item.get("fix"))]))
-            out.append(finding(root, "review-chain", lens, path, line, text if path else scenario,
-                               item.get("severity"), run_url, f"Ревью ({lens}): {scenario[:140]}"))
+            card = finding(root, "review-chain", lens, path, line, text if path else scenario,
+                           item.get("severity"), run_url, f"Ревью ({lens}): {scenario[:140]}")
+            if card:
+                out.append(card)
     return out
 
 
@@ -140,9 +156,19 @@ def write_baseline(prints, findings):
     return kept
 
 
-def prune(prints, findings):
-    """Убрать исправленные: отпечатки инструментов этого прогона, которых в прогоне нет."""
+def tools_of(args, findings):
+    """Инструменты этого прогона: по находкам и по флагам — пустой отчёт тоже чистит свою часть baseline."""
     tools = {f["tool"] for f in findings}
+    if args.react_doctor or args.run:
+        tools.add("react-doctor")
+    if args.review:
+        tools.add("review-chain")
+    return tools
+
+
+def prune(prints, findings, tools=None):
+    """Убрать исправленные: отпечатки инструментов этого прогона, которых в прогоне нет."""
+    tools = {f["tool"] for f in findings} if tools is None else tools
     seen = {f["fingerprint"] for f in findings}
     return {k: v for k, v in prints.items() if v.split(" ", 1)[0] not in tools or k in seen}
 
@@ -192,11 +218,16 @@ def make_post(url, workspace, key):
 
 
 def report(findings, project, post):
+    """Счётчик ответов сервера. failed — только обрывы (не 200/не распарсилось); action при 200 берётся
+    своим именем: контракт — created|commented|unchanged, неизвестное имя видно в сводке, а не тонет в failed."""
     counts = {"created": 0, "commented": 0, "unchanged": 0, "failed": 0}
     for f in findings:
         status, data = post(body_of(f, project))
-        action = (data or {}).get("action") if status == 200 else None
-        counts[action if action in counts else "failed"] += 1
+        if status == 200:
+            action = (data or {}).get("action") or "unknown"
+            counts[action] = counts.get(action, 0) + 1
+        else:
+            counts["failed"] += 1
     return counts
 
 
@@ -232,7 +263,7 @@ def main(argv=None, post_factory=None):
 
     root, baseline = Path(args.root), Path(args.baseline)
     findings = collect(args, root)
-    if not findings:
+    if not findings and not args.prune:
         print(json.dumps({"findings": 0}))
         return 0
     prints = load_baseline(baseline)
@@ -246,15 +277,19 @@ def main(argv=None, post_factory=None):
         return 2
     if args.prune:
         before = len(prints)
-        prints = prune(prints, findings)
-        save_baseline(baseline, prints)
-        print(json.dumps({"pruned": before - len(prints)}))
+        prints = prune(prints, findings, tools_of(args, findings))
+    else:
+        before = 0
     fresh = new_findings(findings, prints)
     summary = {"findings": len(findings), "new": len(fresh)}
+    if args.prune:
+        summary["pruned"] = before - len(prints)
     if fresh and len(fresh) > args.max:
         print(json.dumps({**summary, "refused": f"новых больше --max {args.max}"}, ensure_ascii=False))
         return 3
     if args.dry_run or not fresh:
+        if args.prune and not args.dry_run:
+            save_baseline(baseline, prints)
         print(json.dumps({**summary, "titles": [f["title"] for f in fresh]}, ensure_ascii=False))
         return 0
     if not args.project:
@@ -266,6 +301,8 @@ def main(argv=None, post_factory=None):
     if not (url.startswith("https://") or url.startswith("http://127.0.0.1:")) or not workspace:
         print("нужны https-адрес досок и пространство", file=sys.stderr)
         return 2
+    if args.prune:
+        save_baseline(baseline, prints)
     post = (post_factory or (lambda: make_post(url, workspace, read_key(args.key_name))))()
     counts = report(fresh, args.project, post)
     print(json.dumps({**summary, **counts}))

@@ -63,6 +63,16 @@ class Fingerprint(Base):
     def test_path_outside_the_root_reads_no_file(self):
         self.assertEqual(ftc.source_line(self.root, "../etc/passwd", 1), "")
 
+    def test_unreadable_line_is_skipped_not_fingerprinted_by_model_text(self):
+        report = {"findings": [{"rule": "r", "severity": "warn", "file": "missing.tsx", "line": 1,
+                                "message": "текст модели"}]}
+        self.assertEqual(ftc.from_react_doctor(report, self.root), [])
+        review = {"L": {"findings": [{"severity": "minor", "scenario": "нет where"}]}}
+        self.assertEqual(ftc.from_review(review, self.root), [])
+        past_eof = {"findings": [{"rule": "r", "severity": "warn", "file": "a.tsx", "line": 99,
+                                  "message": "текст модели"}]}
+        self.assertEqual(ftc.from_react_doctor(past_eof, self.root), [])
+
     def test_review_finding_uses_the_code_line_not_the_model_text(self):
         report = {"_meta": {"repo": "o/r", "pr": 7},
                   "Корректность": {"findings": [{"severity": "major", "where": "a.tsx:2", "scenario": "s1",
@@ -110,9 +120,33 @@ class Baseline(Base):
 
         fixed = self.write("rd2.json", doctor(("r", "a.tsx", 2, "m")))
         code, summary = self.run_main("--react-doctor", fixed, "--prune", "--dry-run")
-        self.assertEqual((code, summary["new"]), (0, 0))
+        self.assertEqual((code, summary["new"], summary["pruned"]), (0, 0, 1))
+        self.assertEqual(len(ftc.load_baseline(self.baseline)), 3)  # dry-run файл не трогает
+
+        code, summary = self.run_main("--react-doctor", fixed, "--prune")
+        self.assertEqual((code, summary["pruned"]), (0, 1))
+        self.assertEqual(len(ftc.load_baseline(self.baseline)), 2)
         tools = sorted(v.split(" ", 1)[0] for v in ftc.load_baseline(self.baseline).values())
         self.assertEqual(tools, ["react-doctor", "review-chain"])
+
+    def test_empty_report_prunes_its_tool_from_the_baseline(self):
+        today = self.write("rd.json", doctor(("r", "a.tsx", 2, "m"), ("r", "a.tsx", 1, "m")))
+        self.run_main("--react-doctor", today, "--write-baseline")
+        empty = self.write("rd0.json", doctor())
+        code, summary = self.run_main("--react-doctor", empty, "--prune")
+        self.assertEqual((code, summary["findings"], summary["pruned"]), (0, 0, 2))
+        self.assertEqual(len(ftc.load_baseline(self.baseline)), 0)
+
+    def test_refusal_by_max_leaves_the_baseline_intact(self):
+        today = self.write("rd.json", doctor(("r", "a.tsx", 2, "m"), ("r", "a.tsx", 1, "m")))
+        self.run_main("--react-doctor", today, "--write-baseline")
+        grew = self.write("rd2.json", doctor(("r", "a.tsx", 2, "m"), ("r", "a.tsx", 1, "m"),
+                                             ("r", "a.tsx", 5, "m")))
+        (self.root / "a.tsx").write_text("const x = 1;\n  items.map((v, i) => <li key={i} />)\nline\nline\nline\n",
+                                         encoding="utf-8")
+        code, summary = self.run_main("--react-doctor", grew, "--prune", "--max", "0")
+        self.assertEqual((code, summary["new"], summary["refused"] is not None), (3, 1, True))
+        self.assertEqual(len(ftc.load_baseline(self.baseline)), 2)  # отказ по --max не режет baseline
 
     def test_too_many_new_findings_are_refused(self):
         self.baseline.write_text(json.dumps({"version": 1, "fingerprints": {}}), encoding="utf-8")
@@ -136,6 +170,14 @@ class Report(Base):
         code, summary = self.run_main("--react-doctor", rd, "--project", "p1", post=lambda body: next(answers))
         self.assertEqual(code, 1)
         self.assertEqual((summary["created"], summary["commented"], summary["failed"]), (1, 1, 1))
+
+    def test_unknown_action_at_http_200_is_not_a_failure(self):
+        self.baseline.write_text(json.dumps({"version": 1, "fingerprints": {}}), encoding="utf-8")
+        rd = self.write("rd.json", doctor(("r1", "a.tsx", 1, "m")))
+        code, summary = self.run_main("--react-doctor", rd, "--project", "p1",
+                                      post=lambda _body: (200, {"action": "regression"}))
+        self.assertEqual(code, 0)
+        self.assertEqual((summary["regression"], summary["failed"]), (1, 0))
 
     def test_the_same_finding_twice_in_one_run_is_one_call(self):
         self.baseline.write_text(json.dumps({"version": 1, "fingerprints": {}}), encoding="utf-8")

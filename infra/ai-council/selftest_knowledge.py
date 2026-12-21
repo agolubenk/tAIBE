@@ -293,3 +293,22 @@ def n005_corpus(tmp: Path, check) -> None:
     index_cards(barred)
     docs = {r["doc_id"] for r in barred.q("SELECT doc_id FROM corpus_meta WHERE kind = 'card'")}
     check("AC-015: находок react-doctor в корпусе агентов нет, находка ревью есть", docs == {"rv-1"}, docs)
+
+    # реальный путь поступления: карточка из API через tboards.task_to_card — findingSource приходит как есть
+    # (регистр, пробелы); барьер должен срабатывать и на неё, и на строку базы, записанную до нормализации
+    import tboards
+    from types import SimpleNamespace
+    stub = SimpleNamespace(url="https://boards.example", slug="ops")
+    task = {"id": "rd-2", "number": 7, "title": "react-doctor: no-array-index-key", "status": "to-do",
+            "priority": "high", "projectId": "p1", "description": "тело находки"}
+    card = tboards.task_to_card(task, {"kind": "bug", "findingSource": " React-Doctor "}, [], [],
+                                {"slug": "OPS"}, stub)
+    check("AC-015: findingSource из API нормализуется в source=react-doctor", card["source"] == "react-doctor",
+          card["source"])
+    barred.upsert_card({**base, **{k: v for k, v in card.items() if v is not None}})
+    legacy = {**base, "card_id": "rd-3", "title": "react-doctor: старая строка", "source": "React-Doctor "}
+    barred.upsert_card(legacy)
+    index_cards(barred)
+    docs = {r["doc_id"] for r in barred.q("SELECT doc_id FROM corpus_meta WHERE kind = 'card'")}
+    check("AC-015: react-doctor из task_to_card и старой записи вне корпуса, ревью остаётся",
+          docs == {"rv-1"}, docs)

@@ -87,7 +87,9 @@ def drop_doc(store: Store, doc_id: str) -> None:
 def index_cards(store: Store) -> int:
     changed = 0
     for card in store.open_cards():
-        if card.get("source") in MODEL_BARRED_SOURCES:
+        # сравнение нормализованно: поле приходит из API как есть (tboards.task_to_card нормализует при записи,
+        # старые строки базы могли попасть до этого)
+        if str(card.get("source") or "").strip().lower() in MODEL_BARRED_SOURCES:
             drop_doc(store, card["card_id"])
             continue
         modules = json.loads(card.get("modules") or "[]")
