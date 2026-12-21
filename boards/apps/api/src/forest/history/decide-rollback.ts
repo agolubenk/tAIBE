@@ -102,7 +102,10 @@ export function editVerdict(
     (field) => !holdsTo.includes(field) && !holdsFrom.includes(field),
   );
   if (neither.length > 0) {
-    return { verdict: "conflict", reason: `changed since: ${neither.join(", ")}` };
+    return {
+      verdict: "conflict",
+      reason: `changed since: ${neither.join(", ")}`,
+    };
   }
   return {
     verdict: "conflict",

@@ -1,6 +1,13 @@
 import { isDeepStrictEqual } from "node:util";
 
-import { type HistoryChanges, isAutofillOf, withAutofill, editVerdict, META_FIXED, TASK_FIXED } from "./decide-rollback";
+import {
+  type HistoryChanges,
+  isAutofillOf,
+  withAutofill,
+  editVerdict,
+  META_FIXED,
+  TASK_FIXED,
+} from "./decide-rollback";
 
 // R-023 S43-1 (TB-43): the plan of a bulk rollback of one actor's edits, one
 // card at a time. The plan route and the rollback call the same function: the
@@ -102,10 +109,7 @@ export function planCard(
     if (maybeMove.kind !== "task") continue;
     for (const candidate of edits) {
       if (candidate === maybeMove || folded.has(candidate.id)) continue;
-      if (
-        isAutofillOf(candidate, maybeMove) &&
-        !autofillOf.has(candidate.id)
-      ) {
+      if (isAutofillOf(candidate, maybeMove) && !autofillOf.has(candidate.id)) {
         autofillOf.set(candidate.id, maybeMove.id);
         folded.add(candidate.id);
       }
@@ -128,11 +132,7 @@ export function planCard(
   const changesOf = (row: ActorEdit): HistoryChanges => {
     const pair = [...autofillOf.entries()].find(([, m]) => m === row.id);
     const autofill = pair ? edits.find((a) => a.id === pair[0]) : undefined;
-    return withAutofill(
-      row.changes,
-      autofill?.changes,
-      v[row.kind],
-    );
+    return withAutofill(row.changes, autofill?.changes, v[row.kind]);
   };
 
   const planned: PlannedEdit[] = [];
