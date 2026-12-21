@@ -36,5 +36,35 @@ export function planView(
   plans: readonly CardPlan[],
   max: number = PLAN_EDITS_MAX,
 ): PlanView {
-  throw new Error(`TB-43 leaf not done: planView (${plans.length}, ${max})`);
+  const counts: Record<Verdict, number> = {
+    revert: 0,
+    already: 0,
+    conflict: 0,
+    fixed: 0,
+  };
+  const edits: PlanEditView[] = [];
+  let total = 0;
+  for (const plan of plans) {
+    for (const edit of plan.edits) {
+      counts[edit.verdict] += 1;
+      total += 1;
+      if (edits.length < max) {
+        edits.push({
+          taskId: plan.taskId,
+          historyId: edit.historyId,
+          kind: edit.kind,
+          fields: edit.fields,
+          verdict: edit.verdict,
+          reason: edit.reason,
+          createdAt: edit.createdAt.toISOString(),
+        });
+      }
+    }
+  }
+  return {
+    edits,
+    counts,
+    cards: plans.filter((plan) => plan.edits.length > 0).length,
+    truncated: total > max,
+  };
 }

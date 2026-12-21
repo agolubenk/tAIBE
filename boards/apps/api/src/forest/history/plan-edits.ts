@@ -1,4 +1,6 @@
-import type { HistoryChanges } from "./decide-rollback";
+import { isDeepStrictEqual } from "node:util";
+
+import { type HistoryChanges, isAutofillOf, withAutofill, editVerdict, META_FIXED, TASK_FIXED } from "./decide-rollback";
 
 // R-023 S43-1 (TB-43): the plan of a bulk rollback of one actor's edits, one
 // card at a time. The plan route and the rollback call the same function: the
@@ -93,7 +95,112 @@ export function planCard(
   edits: readonly ActorEdit[],
   current: CardState,
 ): CardPlan {
-  throw new Error(
-    `TB-43 leaf not done: planCard (${taskId}, ${edits.length}, ${Object.keys(current).length})`,
-  );
+  // 1. Fold autofill: A (task row) folds into M when isAutofillOf(A, M).
+  const autofillOf = new Map<string, string>(); // A.id -> M.id
+  const folded = new Set<string>();
+  for (const maybeMove of edits) {
+    if (maybeMove.kind !== "task") continue;
+    for (const candidate of edits) {
+      if (candidate === maybeMove || folded.has(candidate.id)) continue;
+      if (
+        isAutofillOf(candidate, maybeMove) &&
+        !autofillOf.has(candidate.id)
+      ) {
+        autofillOf.set(candidate.id, maybeMove.id);
+        folded.add(candidate.id);
+      }
+    }
+  }
+
+  // 2. Remaining rows, newest first (createdAt desc, stable).
+  const rows = edits
+    .filter((edit) => !folded.has(edit.id))
+    .slice()
+    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+
+  // 3. Virtual state, one object per kind.
+  const v: CardState = {
+    task: { ...current.task },
+    meta: { ...current.meta },
+  };
+
+  // The merged changes a row shows: the folded autofill joins its move.
+  const changesOf = (row: ActorEdit): HistoryChanges => {
+    const pair = [...autofillOf.entries()].find(([, m]) => m === row.id);
+    const autofill = pair ? edits.find((a) => a.id === pair[0]) : undefined;
+    return withAutofill(
+      row.changes,
+      autofill?.changes,
+      v[row.kind],
+    );
+  };
+
+  const planned: PlannedEdit[] = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (!row) continue;
+    const changes = changesOf(row);
+
+    // b. earlierFrom: the `from` chain of the actor's older edits on each
+    // field, unbroken (each older `to` equals the newer link's `from`).
+    const earlierFrom: Record<string, readonly unknown[]> = {};
+    for (const field of Object.keys(changes)) {
+      const chain: unknown[] = [];
+      let link: unknown = changes[field]?.from;
+      for (let j = i + 1; j < rows.length; j++) {
+        const older = rows[j];
+        if (!older || older.kind !== row.kind) continue;
+        const olderChanges = changesOf(older);
+        const change = olderChanges[field];
+        if (!change) continue;
+        if (!isDeepStrictEqual(change.to, link)) break;
+        chain.push(change.from);
+        link = change.from;
+      }
+      earlierFrom[field] = chain;
+    }
+
+    // c-d. Verdict against the virtual state; a revert moves it back.
+    const decision = editVerdict(
+      changes,
+      v[row.kind],
+      row.kind === "task" ? TASK_FIXED : META_FIXED,
+      earlierFrom,
+    );
+    if (decision.verdict === "revert") {
+      for (const field of Object.keys(changes)) {
+        v[row.kind][field] = changes[field]?.from;
+      }
+    }
+    const autofillEntry = [...autofillOf.entries()].find(
+      ([, m]) => m === row.id,
+    );
+    planned.push({
+      historyId: row.id,
+      taskId,
+      kind: row.kind,
+      fields: Object.keys(changes).sort(),
+      verdict: decision.verdict,
+      reason:
+        decision.verdict === "conflict" || decision.verdict === "fixed"
+          ? decision.reason
+          : null,
+      autofillId: autofillEntry ? autofillEntry[0] : null,
+      createdAt: row.createdAt,
+    });
+  }
+
+  // 5. Restore: the revert fields whose final virtual value differs from the
+  // current one.
+  const restore: CardState = { task: {}, meta: {} };
+  for (const edit of planned) {
+    if (edit.verdict !== "revert") continue;
+    for (const field of edit.fields) {
+      if (!isDeepStrictEqual(v[edit.kind][field], current[edit.kind][field])) {
+        restore[edit.kind][field] = v[edit.kind][field];
+      }
+    }
+  }
+
+  return { taskId, edits: planned, restore };
 }

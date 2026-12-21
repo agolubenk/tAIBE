@@ -24,7 +24,26 @@ export type RollbackCounts = {
 export function countOutcomes(
   outcomes: readonly CardOutcome[],
 ): RollbackCounts {
-  throw new Error(`TB-43 leaf not done: countOutcomes (${outcomes.length})`);
+  const counts: RollbackCounts = {
+    reverted: 0,
+    already: 0,
+    conflict: 0,
+    fixed: 0,
+    failed: 0,
+  };
+  for (const outcome of outcomes) {
+    if (!outcome.ok) {
+      counts.failed += 1;
+      continue;
+    }
+    for (const edit of outcome.edits) {
+      if (edit.verdict === "revert") counts.reverted += 1;
+      else if (edit.verdict === "already") counts.already += 1;
+      else if (edit.verdict === "conflict") counts.conflict += 1;
+      else counts.fixed += 1;
+    }
+  }
+  return counts;
 }
 
 // The detail of the journal entry card.rollback.actor (R-023 rule 7), exactly:
@@ -39,5 +58,12 @@ export function actorJournalDetail(input: {
   counts: RollbackCounts;
   remaining: number;
 }): string {
-  throw new Error(`TB-43 leaf not done: actorJournalDetail (${input.actor})`);
+  const { actor, since, until, counts, remaining } = input;
+  return (
+    `actor ${actor} since ${since.toISOString()} ` +
+    `until ${until ? until.toISOString() : "now"}: ` +
+    `reverted ${counts.reverted}, already ${counts.already}, ` +
+    `conflict ${counts.conflict}, fixed ${counts.fixed}, ` +
+    `failed ${counts.failed}, remaining ${remaining}`
+  );
 }
