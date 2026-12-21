@@ -86,6 +86,15 @@ class Fingerprint(Base):
         self.assertEqual(first[0]["severity"], "medium")
         self.assertEqual(first[0]["tool"], "review-chain")
 
+    def test_title_and_description_are_truncated_in_utf16_units(self):
+        emoji = "🔥" * 101  # 101 кодовая точка = 202 UTF-16 юнита; срез [:200] в Python пропускал бы все
+        self.assertEqual(ftc.u16_trunc(emoji, 200), "🔥" * 100)  # суррогатная пара не режется
+        report = {"findings": [{"rule": emoji, "severity": "warn", "file": "a.tsx", "line": 1,
+                                "message": emoji}]}
+        card = ftc.from_react_doctor(report, self.root)[0]
+        self.assertLessEqual(len(card["title"].encode("utf-16-le")), 400)     # Zod text(200) — юниты
+        self.assertLessEqual(len(card["description"].encode("utf-16-le")), 8000)
+
 
 class Baseline(Base):
     def test_no_baseline_refuses_to_report(self):
@@ -160,6 +169,43 @@ class Baseline(Base):
         self.baseline.write_text(json.dumps({"fingerprints": {"short": "x"}}), encoding="utf-8")
         with self.assertRaises(ValueError):
             ftc.load_baseline(self.baseline)
+
+    def test_write_baseline_with_an_empty_report_writes_an_empty_baseline(self):
+        today = self.write("rd.json", doctor(("r", "a.tsx", 2, "m"), ("r", "a.tsx", 1, "m")))
+        self.run_main("--react-doctor", today, "--write-baseline")
+        empty = self.write("rd0.json", doctor())
+        code, summary = self.run_main("--react-doctor", empty, "--write-baseline")
+        self.assertEqual((code, summary["baseline"]), (0, 0))
+        self.assertEqual(len(ftc.load_baseline(self.baseline)), 0)  # файл записан, а не только напечатан 0
+        code, summary = self.run_main("--react-doctor", today, "--project", "p1",
+                                      post=lambda _b: (200, {"action": "created"}))
+        self.assertEqual((code, summary["new"]), (0, 2))  # следующий прогон не падает кодом 2 «нет базовой линии»
+
+    def test_write_baseline_honors_dry_run(self):
+        today = self.write("rd.json", doctor(("r", "a.tsx", 2, "m"), ("r", "a.tsx", 1, "m")))
+        self.run_main("--react-doctor", today, "--write-baseline")
+        before = self.baseline.read_text(encoding="utf-8")
+        fixed = self.write("rd1.json", doctor(("r", "a.tsx", 2, "m")))
+        code, summary = self.run_main("--react-doctor", fixed, "--write-baseline", "--dry-run")
+        self.assertEqual((code, summary["baseline"]), (0, 1))
+        self.assertEqual(self.baseline.read_text(encoding="utf-8"), before)  # файл не тронут
+
+    def test_write_baseline_takes_tools_from_flags_not_only_findings(self):
+        rd = self.write("rd.json", doctor(("r", "a.tsx", 1, "m")))
+        rv = self.write("rv.json", {"L": {"findings": [{"severity": "minor", "where": "a.tsx:1",
+                                                        "scenario": "s"}]}})
+        self.run_main("--react-doctor", rd, "--write-baseline")
+        self.run_main("--review", rv, "--write-baseline")
+        self.assertEqual(len(ftc.load_baseline(self.baseline)), 2)
+        rv_empty = self.write("rv0.json", {"L": {"findings": []}})
+        code, summary = self.run_main("--react-doctor", rd, "--review", rv_empty, "--write-baseline")
+        self.assertEqual(code, 0)
+        tools = {v.split(" ", 1)[0] for v in ftc.load_baseline(self.baseline).values()}
+        self.assertEqual(tools, {"react-doctor"})  # пустой отчёт ревью чистит свою секцию по флагу
+
+    def test_missing_input_file_is_a_setup_error(self):
+        code, _ = self.run_main("--react-doctor", str(self.root / "nope.json"), "--project", "p1")
+        self.assertEqual(code, 2)  # понятный код настройки, а не трейсбек FileNotFoundError
 
 
 class Report(Base):

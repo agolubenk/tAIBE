@@ -21,8 +21,9 @@ sha256 от инструмента, правила, пути и строки к�
 отпечаток по тексту модели нестабилен и заводил бы дубль-карточку на каждый прогон — пропуск пишется в stderr.
 
 Коды выхода: 0 — успех или нечего слать; 1 — есть обрывы отправки; 2 — ошибка настройки (нет базовой линии,
-нет `--project`, нет адреса досок); 3 — новых больше `--max` (скорее сломан отпечаток). `--prune` меняет файл
-базовой линии только в реальном прогоне: с `--dry-run` и при отказе по `--max` файл не трогается.
+нет `--project`, нет адреса досок, не читается вход или `gh`); 3 — новых больше `--max` (скорее сломан отпечаток).
+`--prune` и `--write-baseline` меняют файл базовой линии только в реальном прогоне: с `--dry-run` и при отказе
+по `--max` файл не трогается.
 """
 import argparse
 import hashlib
@@ -49,6 +50,24 @@ FP_RE = re.compile(r"^[0-9a-f]{64}$")
 
 def norm(text):
     return " ".join(str(text or "").split())
+
+
+def u16_trunc(text, limit):
+    """Строка не длиннее limit UTF-16 юнитов — сервер (Zod text) меряет их, а не кодовые точки Python;
+    срез [:limit] пропускал бы эмодзи длиной 2 юнита и ловил бы 400 на каждый прогон."""
+    out, units = [], 0
+    for ch in str(text):
+        width = 2 if ord(ch) > 0xFFFF else 1
+        if units + width > limit:
+            break
+        out.append(ch)
+        units += width
+    return "".join(out)
+
+
+def die(message, code=2):
+    print(message, file=sys.stderr)
+    raise SystemExit(code)
 
 
 def source_line(root, path, line):
@@ -78,9 +97,9 @@ def finding(root, tool, rule, path, line, message, severity, run_url, title):
         return None
     where = f"{path}:{line}" if path and line else path
     return {"tool": tool, "rule": rule, "path": path, "where": where,
-            "fingerprint": fingerprint(tool, rule, path, fragment), "title": title[:200],
-            "description": norm(message)[:4000], "severity": SEVERITY.get(str(severity).lower(), "medium"),
-            "runUrl": run_url}
+            "fingerprint": fingerprint(tool, rule, path, fragment), "title": u16_trunc(title, 200),
+            "description": u16_trunc(norm(message), 4000),
+            "severity": SEVERITY.get(str(severity).lower(), "medium"), "runUrl": run_url}
 
 
 def from_react_doctor(report, root, run_url=None):
@@ -126,7 +145,11 @@ def download_run(run_id, repo):
         cmd = ["gh", "run", "download", str(run_id), "-n", "react-doctor", "-D", tmp]
         if repo:
             cmd += ["-R", repo]
-        subprocess.run(cmd, check=True, capture_output=True, timeout=120)
+        try:
+            subprocess.run(cmd, check=True, capture_output=True, timeout=120)
+        except subprocess.CalledProcessError as error:
+            detail = (error.stderr or b"").decode("utf-8", "replace").strip()
+            die(f"gh run download {run_id} не удался (rc {error.returncode}): {detail or 'без описания'}")
         with open(Path(tmp) / "react-doctor.json", encoding="utf-8") as f:
             return json.load(f)
 
@@ -145,12 +168,14 @@ def save_baseline(path, prints):
     body = {"version": 1, "note": "TB-170: находки на день включения; карточками не становятся. "
                                   "Только сокращается (--prune); --write-baseline — решение с ревью.",
             "fingerprints": dict(sorted(prints.items()))}
-    path.write_text(json.dumps(body, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(body, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)  # атомарно: обрыв записи не оставляет полуфайл вместо базовой линии
 
 
-def write_baseline(prints, findings):
+def write_baseline(prints, findings, tools=None):
     """Базовая линия инструментов этого прогона заменяется сегодняшним списком; другие инструменты не трогаются."""
-    tools = {f["tool"] for f in findings}
+    tools = {f["tool"] for f in findings} if tools is None else tools
     kept = {k: v for k, v in (prints or {}).items() if v.split(" ", 1)[0] not in tools}
     kept.update({f["fingerprint"]: f"{f['tool']} {f['rule']} {f['path']}" for f in findings})
     return kept
@@ -186,7 +211,7 @@ def body_of(f, project):
     body = {"projectId": project, "fingerprint": f["fingerprint"], "source": f["tool"], "title": f["title"],
             "description": f["description"], "severity": f["severity"]}
     if f["where"]:
-        body["files"] = [f["where"][:500]]
+        body["files"] = [u16_trunc(f["where"], 500)]
     if f["runUrl"]:
         body["runUrl"] = f["runUrl"]
     return body
@@ -262,14 +287,21 @@ def main(argv=None, post_factory=None):
     args = p.parse_args(argv)
 
     root, baseline = Path(args.root), Path(args.baseline)
-    findings = collect(args, root)
-    if not findings and not args.prune:
+    try:
+        findings = collect(args, root)
+        prints = load_baseline(baseline)
+    except SystemExit:
+        raise
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"ошибка настройки: {error}", file=sys.stderr)
+        return 2
+    if not findings and not args.prune and not args.write_baseline:
         print(json.dumps({"findings": 0}))
         return 0
-    prints = load_baseline(baseline)
     if args.write_baseline:
-        prints = write_baseline(prints, findings)
-        save_baseline(baseline, prints)
+        prints = write_baseline(prints, findings, tools_of(args, findings))
+        if not args.dry_run:
+            save_baseline(baseline, prints)
         print(json.dumps({"findings": len(findings), "baseline": len(prints)}))
         return 0
     if prints is None:
@@ -295,7 +327,11 @@ def main(argv=None, post_factory=None):
     if not args.project:
         print("нужен --project", file=sys.stderr)
         return 2
-    shared = json.loads(SHARED.read_text(encoding="utf-8")).get("boards") or {}
+    try:
+        shared = json.loads(SHARED.read_text(encoding="utf-8")).get("boards") or {}
+    except (OSError, ValueError) as error:
+        print(f"ошибка настройки: {SHARED}: {error}", file=sys.stderr)
+        return 2
     url = os.environ.get("T_BOARDS_URL") or shared.get("url") or ""
     workspace = args.workspace or shared.get("workspace") or ""
     if not (url.startswith("https://") or url.startswith("http://127.0.0.1:")) or not workspace:
