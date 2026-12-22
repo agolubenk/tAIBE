@@ -1,6 +1,6 @@
-# infra/ai-council — роль: инженер ИИ-консилиума (Python · локальные LLM · борд задач)
+# infra/ai-council — роль: инженер ИИ-консилиума (Python · модели ai.hrhrm-v2.com · борд задач)
 
-**Роль:** владелец локального консилиума моделей над доской задач t-boards (карточки — по запросу, только чтение; Notion заморожен и удалён из кода): проработка карточек несколькими ролями
+**Роль:** владелец консилиума моделей над доской задач t-boards (карточки — по запросу, только чтение; Notion заморожен и удалён из кода): проработка карточек несколькими ролями
 (proposer → critic/adversary → arbiter → verifier), дневной план, ревью карточек «на ревью», обучение калибровки.
 Python-сервис вне npm workspaces: `supervisor.py` (оркестрация), `gateway.py` (UI `:8790`), `tboards.py` (карточки t-boards),
 `planner_service.py`, `review_*.py`, `learning.py`, `mcp_server.py` (MCP `council_*`), хранилище — SQLite (`schema.sql`),
@@ -33,7 +33,7 @@ Python-сервис вне npm workspaces: `supervisor.py` (оркестраци
   `supervisor.py status`: держатель пишет «pid кто» в файл замка (flock на macOS не виден в lsof), состояние `T` —
   процесс остановлен Ctrl+Z или SIGSTOP (OPS-31). Одна L-модель на Mac — машинный лок `large-model.lock` рядом
   (внешний, на блок `large_model`; лок инференса — внутренний, на вызов), лок в `council.db` — под ним (OPS-29); его
-  держатель — строка «лок L-модели» в status. Облачные полосы воркера (`council-cloud-N`,
+  держатель — строка «лок L-модели» в status. Шлюз моделей и прогрев берут его для L-модели в том же порядке (OPS-59). Облачные полосы воркера (`council-cloud-N`,
   режим GLM 5.x, ~350 МБ на полосу) выключены: узкое место — 5-часовая квота Coding Plan, а не последовательность.
 - **Квота подписки (Z.AI 1308/1310) — ждать сброса:** отметка `cloud_quota:<провайдер>` в `council_state` (общая для
   процессов, не дальше 6 ч — затем перепроверка одним вызовом), прогон возвращается на место до сброса
@@ -82,7 +82,8 @@ Python-сервис вне npm workspaces: `supervisor.py` (оркестраци
 `infra/ai-council/review_chain.sh <PR> <out.json>` из любой папки (хост с базой консилиума — `TAIBE_HOST_ROOT`, без неё
 repo_root продукта по умолчанию из `instances/`); одно звено — `glm_pr_review.py <PR> <out.json>
 [--backend opencode] [--resume <прошлый out.json>]` (`--dry-run` — план вызовов; спека §17.7). Репозиторий PR —
-`--repo owner/name`, `GH_REPO` или папка вызывающего (`pr_repo.py`); `run_id` в расходе — `<продукт>:pr-<N>`.
+`--repo owner/name`, `GH_REPO` или папка вызывающего (`pr_repo.py`); `run_id` в расходе — `<продукт>:pr-<N>`. Пакет PR на GLM с публикацией вердиктов — `review_batch.sh <папка> <owner/repo> <out> <PR>...`;
+перед GLM цепочка проверяет кредиты Coding Plan (`.claude/scripts/glm_quota.py can`, код 3 — не начато; `docs/ai/glm-helper.md`).
 
 ## Гейт
 

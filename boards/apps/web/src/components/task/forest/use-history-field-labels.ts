@@ -25,5 +25,7 @@ export function useHistoryFieldLabels(): Record<string, string> {
     tokens: t("tasks:card.fields.tokens"),
     costUsd: t("tasks:card.fields.cost"),
     contextPack: t("tasks:card.fields.contextPack"),
+    permanence: t("tasks:card.fields.permanence"),
+    permanenceParams: t("tasks:card.fields.permanenceParams"),
   };
 }

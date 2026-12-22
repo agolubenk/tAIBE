@@ -1,0 +1,60 @@
+{
+  "key": "SE-115",
+  "branch": "feature/SE-115-tree",
+  "model": "hf.co/peculiar-ragdoll/Tiel-Coder-35B-A3B-GGUF:UD-IQ3_S",
+  "defaults": {
+    "max_answer_tokens": 12000,
+    "timeout_min": 15
+  },
+  "notify": "boards",
+  "product": "taibe",
+  "common": {
+    "constraints": [
+      "Use only the Python standard library. Python 3.10 or later.",
+      "Keep the names, the arguments, the constants and the docstrings of the contract file. Replace each `raise NotImplementedError` with code. You can add private helper functions with a leading underscore.",
+      "Remove the mark `# noqa: F401 — leaf …` of an import that the code now uses. Do not add other imports to the contract file, except from the standard library.",
+      "A file has max 500 lines. A function has max 100 lines. A line has max 120 characters.",
+      "Write new comments in English."
+    ]
+  },
+  "leaves": [
+    {
+      "id": "L1",
+      "card": "SE-221",
+      "after": [],
+      "goal": "Write the code of the functions in the contract file `eval/nerve/relay_beat.py`: the Nerve sends the relay mark (PUT /api/oq/v1/relay) of a product while the tap file of its coordinator is fresh.",
+      "context": [
+        {
+          "title": "The contract file `eval/nerve/relay_beat.py` at base_sha",
+          "path": "eval/nerve/relay_beat.py",
+          "lang": "python"
+        },
+        {
+          "title": "A function of `eval/nerve/sessions_feed.py` that does the same kind of PUT (a pattern for put)",
+          "text": "def put(ctx, snap):\n    url = ctx.cfg[\"queue\"][\"url\"].rstrip(\"/\") + FEED_API\n    payload = os.path.join(ctx.state_dir, \"sessions-feed.json\")\n    with open(payload, \"w\", encoding=\"utf-8\") as f:\n        json.dump(snap, f, separators=(\",\", \":\"))\n    try:\n        code, out, err = sources.run([\"curl\", \"-sS\", \"-f\", \"-m\", \"20\", \"-X\", \"PUT\", \"-H\", \"@-\", \"-H\",\n                                       \"Content-Type: application/json\", \"--data-binary\", f\"@{payload}\", url],\n                                      stdin=f\"Authorization: Bearer {ctx.oq_token()}\\n\")\n    finally:\n        os.remove(payload)\n    if code != 0:\n        raise RuntimeError(f\"PUT {FEED_API}: {err.strip()[:120]}\")\n",
+          "lang": "python"
+        }
+      ],
+      "files": [
+        "eval/nerve/relay_beat.py"
+      ],
+      "tests": [
+        "eval/nerve/test_relay_beat.py"
+      ],
+      "exact": [
+        "def tap_age(path, now, mtime=os.path.getmtime):\n    try:\n        return now - mtime(path)\n    except OSError:\n        return None",
+        "return age is not None and age < TAP_FRESH_S and now - (last_sent or 0) >= BEAT_S",
+        "code, out, err = sources.run([\"curl\", \"-sS\", \"-f\", \"-m\", \"20\", \"-X\", \"PUT\", \"-H\", \"@-\", \"-H\",\n                              \"Content-Type: application/json\", \"--data-binary\", f\"@{payload}\", url],\n                             stdin=f\"Authorization: Bearer {ctx.oq_token()}\\n\")",
+        "for c in [ctx] + list((ctx.peers or {}).values()):\n    product = (c.cfg.get(\"queue\") or {}).get(\"relay_beat\")\n    if not isinstance(product, str) or not product:\n        continue"
+      ],
+      "constraints": [
+        "`sources` is the module `eval/nerve/sources.py`. Call it as `sources.run(...)`, not `from sources import run`: the tests replace `sources.run`.",
+        "publish() keeps the marks only in `ctx.state` of its `ctx` argument, not in the state of a peer."
+      ],
+      "gate": "python3 -I eval/nerve/test_relay_beat.py",
+      "acceptance": [
+        "The gate prints OK (14 tests)."
+      ]
+    }
+  ]
+}

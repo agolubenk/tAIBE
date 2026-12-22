@@ -70,7 +70,6 @@ import {
 } from "./agent-identity/owner-agents";
 import { handleOwnerPromoted } from "./workspace-members/handle-owner-promoted";
 import { hideInaccessibleInvitationProjects } from "./project-access/hide-inaccessible-invitation-projects";
-import clearEmailVerificationOnAdminChange from "./user/controllers/clear-email-verification-on-admin-change";
 import deleteAccountData from "./user/controllers/delete-account-data";
 import prepareAdminUserRemoval from "./user/controllers/prepare-admin-user-removal";
 import { resolveAuthSecret } from "./utils/auth-secret";
@@ -85,6 +84,8 @@ import { authRateLimitOptions } from "./utils/auth-rate-limit";
 import { resolveFileSecret } from "./utils/file-secret";
 import { generateDemoName } from "./utils/generate-demo-name";
 import { passkeyOptions } from "./passkey/passkey-options";
+import { adminEmailChangeHook } from "./email-change/admin-change";
+import { emailChangePlugin } from "./email-change/plugin";
 import { passkeyHooksPlugin } from "./passkey/passkey-plugin";
 import { ADMIN_PLUGIN_OPTIONS } from "./reauth/admin-role";
 import { assertFreshSession, type GuardSession } from "./reauth/guard";
@@ -178,10 +179,8 @@ async function getUserLocale(email: string) {
 
 function getLocaleKey(locale?: string | null) {
   const normalized = locale?.toLowerCase();
-  if (normalized?.startsWith("de")) return "de";
-  if (normalized?.startsWith("vi")) return "vi";
-  if (normalized?.startsWith("ja")) return "ja";
-  if (normalized === "zh-tw") return "zh-tw";
+  // Owner, 12.12: English and Russian only.
+  if (normalized?.startsWith("ru")) return "ru";
   return "en";
 }
 
@@ -210,35 +209,11 @@ async function shouldDeliverSignInEmail(email: string) {
 function getAuthEmailCopy(locale?: string | null) {
   const localeKey = getLocaleKey(locale);
 
-  if (localeKey === "de") {
+  if (localeKey === "ru") {
     return {
-      magicLinkSubject: "Anmeldelink für Kaneo",
-      otpSubject: (otp: string) => `${otp} ist dein Kaneo-Anmeldecode`,
-      passwordResetSubject: "Kaneo-Passwort zurücksetzen",
-    };
-  }
-
-  if (localeKey === "vi") {
-    return {
-      magicLinkSubject: "Liên kết đăng nhập Kaneo",
-      otpSubject: (otp: string) => `${otp} là mã đăng nhập Kaneo của bạn`,
-      passwordResetSubject: "Đặt lại mật khẩu Kaneo",
-    };
-  }
-
-  if (localeKey === "ja") {
-    return {
-      magicLinkSubject: "Kaneo ログインリンク",
-      otpSubject: (otp: string) => `Kaneo のサインインコード: ${otp}`,
-      passwordResetSubject: "Kaneo のパスワードをリセット",
-    };
-  }
-
-  if (localeKey === "zh-tw") {
-    return {
-      magicLinkSubject: "Kaneo 登入連結",
-      otpSubject: (otp: string) => `你的 Kaneo 登入驗證碼：${otp}`,
-      passwordResetSubject: "重設 Kaneo 密碼",
+      magicLinkSubject: "Ссылка для входа в Kaneo",
+      otpSubject: (otp: string) => `${otp} — код для входа в Kaneo`,
+      passwordResetSubject: "Сброс пароля Kaneo",
     };
   }
 
@@ -772,6 +747,8 @@ export const auth = betterAuth({
     adminPlugin(ADMIN_PLUGIN_OPTIONS),
     openAPI(),
     reauthPlugin(),
+    // TB-31 R-4: the email change (email-change/).
+    emailChangePlugin({ clientUrl }),
   ],
   session: {
     // TB-31 R-5: freshness is only the tb-reauth mark (reauth/guard.ts).
@@ -846,7 +823,8 @@ export const auth = betterAuth({
               message: AGENT_FOLLOWS_OWNER,
             });
           }
-          return clearEmailVerificationOnAdminChange(user, ctx);
+          // TB-31 R-9: an administrator sets another user's email.
+          return adminEmailChangeHook(user, ctx);
         },
       },
       create: {

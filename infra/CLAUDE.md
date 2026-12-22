@@ -13,22 +13,28 @@ MCP-хаб, шлюз моделей, сжатие контекста, ops-кон
 | `ops-console/` | Ops-консоль: страница `/queue`, мониторинг, алерты, перезапуски, отчёты консилиуму. Роль — `ops-console/CLAUDE.md` | свой `package-lock.json` · `npm ci && npm run typecheck && npm test` |
 | `mcp-hub/` | Общий MCP-хаб (1mcp, `:3050`) для всех ИИ-клиентов: Serena, DAMS-RAG, консилиум, headroom, доски через туннель | bash + node · `npm run mcp-hub:status` |
 | `llm-gateway/` | OpenAI-совместимый шлюз `:8789` — ротация ключей и моделей OpenRouter / GLM Z.AI / Ollama для Continue, роя и консилиума | node, без зависимостей · `npm run llm-gateway:test` |
-| `headroom/` | Сжатие контекста на входе/handoff задачи (`headroom_compress`/`headroom_retrieve`), проверка контракта | python · `runtime/contract_check.py` |
+| `glm-proxy/` | Рерайт-прокси GLM-сессий `:8792` (8790 — UI консилиума) — блоки `tool_reference` → `text` перед Z.AI (SE-233: валидатор Z.AI даёт 400 [1210]); подмена заменителя ключа на ключ (вариант А 16.12: GLM идёт через общий headroom `:8787`, ключ в headroom не входит); маршрут — `.claude/scripts/glm_route.py` | node, без зависимостей · `node --test infra/glm-proxy/test/*.test.mjs` |
+| `headroom/` | Сжатие контекста на входе/handoff задачи (`headroom_compress`/`headroom_retrieve`), проверка контракта; общий прокси `:8787` под launchd (`developer/`), расширение `zai_window/` — панель квоты z.ai и маршрут GLM | python · `runtime/contract_check.py`, `python3 -I infra/headroom/developer/test_headroom_launchd.py`, `python3 -I infra/headroom/zai_window/test_zai_window.py` |
 | `scripts/dev-ai/` | Запуск и обслуживание контура: хаб, секреты (`mcp-secret.sh`: env → Keychain), MCP досок (`mcp-t-boards.sh`), Ollama, Open WebUI | bash (macOS — хозяйская машина) |
 | `scripts/split/` | Разделение HR / tAIBE на Mac владельца: шаги `1-preflight` … `6-verify`, `rollback`, снимок и перенос коммитов вложенных репозиториев. Инструкция — `docs/ops/split-hr-taibe.md` | bash 3.2 · `shellcheck -x` |
 | `opencode/` | Агенты opencode слоя: `taibe-review` (линза ревью без инструментов) и `taibe-fix` (мелкая правка ≤ 20 строк), ставит `install.sh` ссылками в `~/.config/opencode/agents/`; цепочка ревью opencode → GLM → Claude — `ai-council/review_chain.sh`, предел правки — `scripts/dev-ai/fix_gate.sh` (решение владельца 13.11, `.claude/memory/chunks/process/executors.md`) | bash · `bash scripts/dev-ai/tests/fix-gate.test.sh` |
+| `local-leaves/` | Диспетчер листьев: лист дерева задач → группа моделей ai.hrhrm-v2.com (автор пишет целые файлы, вызовы по одному через `owui.serial_call`) → экспорт `base_sha` + гейт в docker без сети → 2 линзы на одной модели (`gpt-oss:20b`) → приём Claude. Спека — `docs/specs/local-leaves.md`, контракты — docstring модулей, README рядом | python stdlib + curl + docker · `for t in infra/local-leaves/test_*.py; do python3 -I "$t"; done` |
+| `sandbox-pool/` | Инструмент сайта ai.hrhrm-v2.com «Песочница»: свой контейнер Python у каждого пользователя (без сети, 3 ГБ, 36 мин простоя / 60 мин жизни, до 4, очередь с сообщением), установка через API. README рядом, карточка OPS-108 | python (Open WebUI) + docker хоста · `python3 -I infra/sandbox-pool/test_sandbox_tool.py` |
 | `scripts/dev/wt-deps.sh` | Свои зависимости git worktree (pnpm досок / npm хоста) — для `make wt-*` и хука `PreToolUse` | bash |
 | `checks/` | Детерминированные проверки репозитория без модели: секреты, гигиена, полнота данных (планы, журнал решений, журнал миграций drizzle), синтаксис; аудит зависимостей храповиком. Описание — `checks/README.md` | python stdlib · `make check-repo`, CI `checks-ci.yml` |
 | `scripts/misc/done-index.py` | Таблица модулей `docs/plans/DONE.md` и проверка формата журнала закрытого | python stdlib |
 | `scripts/prod/ops-deploy-event.py` | Событие деплоя → карточка «Деплои» ops-консоли (подпись агента хоста) | python stdlib |
 
 Команды — корневой `package.json` (`npm run mcp-hub:*`, `llm-gateway:*`, `ai-council:*`, `ai-pipeline:*`, `done:index`)
-и `Makefile` (`make check-infra`). CI — `.github/workflows/infra-ci.yml`.
+и `Makefile` (`make check-infra`). CI — `.github/workflows/infra-ci.yml`; хаб — `mcp-hub-ci.yml` (macOS, только при
+правке кода хаба).
 
 ## Логика решений
 
 - **Сервис контроля не ломает поставку.** Очередь, консилиум и хаб — совещательные: их отказ не блокирует PR и
   мёрж, а молча не теряет пункт владельца (идемпотентность `ifVersion`, повтор — 409, а не дубль).
+- **Хаб MCP ведёт эта роль** (OPS-44): перезапуск — только окном (`mcp-hub/README.md`, «Окно перезапуска хаба»),
+  тревоги Нерва `sys.hub` приходят release и coord. Пока у tAIBE нет своей команды (OPS-25), пейджер — очередь владельца.
 - **Секреты — только по цепочке env → Keychain** (`scripts/dev-ai/mcp-secret.sh`, service `hr-helper-mcp`); в git —
   только `*.env.example`. MCP- и API-ключи наружу — хэшем, ключ показывается один раз.
 - **Локальные модели — строго последовательно** (машинный flock `~/.local/state/taibe/council/ollama-local.lock`:

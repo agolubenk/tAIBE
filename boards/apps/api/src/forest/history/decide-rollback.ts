@@ -80,9 +80,37 @@ export function editVerdict(
   fixed: Readonly<Record<string, string>> = {},
   earlierFrom: Readonly<Record<string, readonly unknown[]>> = {},
 ): EditVerdict {
-  throw new Error(
-    `TB-43 leaf not done: editVerdict (${Object.keys(changes).length}, ${Object.keys(state).length}, ${Object.keys(fixed).length}, ${Object.keys(earlierFrom).length})`,
+  const fields = Object.keys(changes);
+  const blocked = fields.find((field) => field in fixed);
+  if (blocked) {
+    return { verdict: "fixed", reason: `${blocked}: ${fixed[blocked]}` };
+  }
+  if (fields.length === 0) return { verdict: "already" };
+  const holdsTo = fields.filter((field) =>
+    isDeepStrictEqual(state[field], changes[field]?.to),
   );
+  if (holdsTo.length === fields.length) return { verdict: "revert" };
+  const holdsFrom = fields.filter(
+    (field) =>
+      isDeepStrictEqual(state[field], changes[field]?.from) ||
+      (earlierFrom[field] ?? []).some((value) =>
+        isDeepStrictEqual(state[field], value),
+      ),
+  );
+  if (holdsFrom.length === fields.length) return { verdict: "already" };
+  const neither = fields.filter(
+    (field) => !holdsTo.includes(field) && !holdsFrom.includes(field),
+  );
+  if (neither.length > 0) {
+    return {
+      verdict: "conflict",
+      reason: `changed since: ${neither.join(", ")}`,
+    };
+  }
+  return {
+    verdict: "conflict",
+    reason: `partly rolled back: ${holdsFrom.join(", ")}`,
+  };
 }
 
 // The fields a move to a work stage fills in when they are empty

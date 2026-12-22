@@ -146,7 +146,8 @@ export const actorRollbackSchema = z
       failed: z.number(),
     }),
     remaining: z.number().openapi({
-      description: "Edits still to revert: call again with a fresh plan.",
+      description:
+        "Edits still to revert, failed cards included. Call again with expectEdits set to this number; stop when a call reverts nothing. An edit made after the plan answers 409 plan_changed: build the plan again.",
     }),
     approvalsRejected: z.number(),
     cards: z.array(

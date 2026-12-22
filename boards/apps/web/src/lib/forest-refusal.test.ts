@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { forestRefusal } from "./forest-refusal";
+import type { TFunction } from "i18next";
+import { forestRefusal, refusalWords } from "./forest-refusal";
 import { HttpError } from "./http-error";
 
 // The body as the API sends it for a ForestError (http-exception-response.ts).
@@ -34,5 +35,44 @@ describe("forestRefusal", () => {
 
   it("gives nothing for an error that is not an HTTP answer", () => {
     expect(forestRefusal(new Error("offline"))).toBeNull();
+  });
+});
+
+const t = ((key: string) => key) as unknown as TFunction;
+
+// TB-45 rule 1, acceptance 2: a status change of a permanent question names
+// the reason, not the server's English text.
+describe("refusalWords", () => {
+  it("names the permanent refusal of a status change", async () => {
+    const error = await refused(409, {
+      message:
+        "permanent: a permanent question does not change status: remove its category first",
+      code: "CONFLICT",
+    });
+    expect(refusalWords(error, t)).toBe(
+      "tasks:card.permanence.errors.permanent",
+    );
+  });
+
+  it("gives nothing for another refusal", async () => {
+    const error = await refused(409, {
+      message: "lease_held: another session holds the lease",
+      code: "CONFLICT",
+    });
+    expect(refusalWords(error, t)).toBeUndefined();
+    expect(refusalWords(new Error("offline"), t)).toBeUndefined();
+  });
+
+  // GLM #601: a code from the prototype of an object is not a known refusal.
+  it("gives nothing for a code that names an object method", async () => {
+    // The code in the message prefix and the code of the body.
+    for (const body of [
+      { message: "constructor: something else", code: "CONFLICT" },
+      { message: "something else", code: "toString" },
+    ]) {
+      const error = await refused(409, body);
+      expect(forestRefusal(error)?.code).toMatch(/^(constructor|toString)$/);
+      expect(refusalWords(error, t)).toBeUndefined();
+    }
   });
 });

@@ -47,7 +47,7 @@ def read_pulse(state_dir):
     return p if isinstance(p, dict) else {}
 
 
-SHARED_COMMANDS = ("emit", "tap", "status")   # SE-171: команды, которым нужно состояние живого демона
+SHARED_COMMANDS = ("emit", "tap", "status", "release")   # SE-171: им нужно состояние живого демона
 
 
 def main_checkout(here):

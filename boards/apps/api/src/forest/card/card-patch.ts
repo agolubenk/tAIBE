@@ -1,4 +1,5 @@
 import { z } from "../../openapi";
+import { PERMANENCE } from "../permanence/permanence-params";
 import { CARD_KINDS, type CardField } from "./card-fields";
 
 const text = (max: number) => z.string().trim().min(1).max(max);
@@ -28,6 +29,18 @@ const cardMetaFields = {
   tokens: z.number().int().min(0).nullable().optional(),
   costUsd: z.number().min(0).max(1e8).nullable().optional(),
   contextPack: text(2000).nullable().optional(),
+  permanence: z.enum(PERMANENCE).nullable().optional().openapi({
+    description:
+      "A permanent question (R-100): the card never closes. A new category comes with its permanenceParams; null removes it. Entering, leaving or changing accepted, removing a category and the schedule of periodic are the owner's: an agent gets 403 approval_required.",
+  }),
+  permanenceParams: z
+    .record(z.string(), z.unknown())
+    .nullable()
+    .optional()
+    .openapi({
+      description:
+        "The params of the category. check: {guard: {kind: test|script|query|ci, ref, repo?}} (ci needs repo owner/name). periodic: {interval: {days} | {cron}, from: plan|close}, at most once a day. focus: {state: dormant|focus, trigger?: {bugs, days}, goal?, dueAt?, episodeDays?}. accepted: {reason, boundary?, decidedBy, reviewAt (date, required), returnWhen?}. A misfit is 400 permanence_invalid.",
+    }),
 };
 
 export const cardMetaPatch = z

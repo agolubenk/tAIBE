@@ -1,9 +1,16 @@
 import { render } from "@react-email/components";
+import type { ReactElement } from "react";
 import { config } from "dotenv-mono";
 import * as nodemailer from "nodemailer";
 import { instanceHost } from "./components/instance-host";
 import { getSmtpTransportOptions, isSmtpConfigured } from "./smtp-config";
 import { getSmtpErrorDetails } from "./smtp-error-details";
+import EmailChangeConfirmEmail, {
+  type EmailChangeConfirmEmailProps,
+} from "./templates/email-change-confirm";
+import EmailChangeNoticeEmail, {
+  type EmailChangeNoticeEmailProps,
+} from "./templates/email-change-notice";
 import type { MagicLinkEmailProps } from "./templates/magic-link";
 import MagicLinkEmail from "./templates/magic-link";
 import NotificationEmail, {
@@ -217,6 +224,56 @@ export const sendPasskeyAddedEmail = async (
     throw error;
   }
 };
+
+/** TB-31 R-4: a step of the email change; the caller logs a failure. */
+export const sendEmailChangeConfirmEmail = async (
+  to: string,
+  subject: string,
+  data: EmailChangeConfirmEmailProps,
+): Promise<EmailResult> =>
+  sendSecurityEmail(
+    to,
+    subject,
+    EmailChangeConfirmEmail({ email: to, instance: instanceHost(), ...data }),
+    "email change confirmation",
+  );
+
+/** TB-31 R-4: «Email changed» and «Change your password». */
+export const sendEmailChangeNoticeEmail = async (
+  to: string,
+  subject: string,
+  data: EmailChangeNoticeEmailProps,
+): Promise<EmailResult> =>
+  sendSecurityEmail(
+    to,
+    subject,
+    EmailChangeNoticeEmail({ email: to, instance: instanceHost(), ...data }),
+    "email change notice",
+  );
+
+async function sendSecurityEmail(
+  to: string,
+  subject: string,
+  element: ReactElement,
+  what: string,
+): Promise<EmailResult> {
+  if (!isSmtpConfigured()) {
+    return { success: false, reason: "SMTP_NOT_CONFIGURED" };
+  }
+  try {
+    const html = await render(element);
+    await transporter.sendMail({
+      from: process.env.SMTP_FROM,
+      to,
+      subject,
+      html,
+    });
+    return { success: true };
+  } catch (error) {
+    console.error(`Error sending ${what} email`, getSmtpErrorDetails(error));
+    throw error;
+  }
+}
 
 export const sendTrialReminderEmail = async (
   to: string,

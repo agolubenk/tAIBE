@@ -25,6 +25,7 @@ import useGetTaskRelations from "@/hooks/queries/task-relation/use-get-task-rela
 import useActiveWorkspace from "@/hooks/queries/workspace/use-active-workspace";
 import { useGetActiveWorkspaceUsers } from "@/hooks/queries/workspace-users/use-get-active-workspace-users";
 import { useWorkspacePermission } from "@/hooks/use-workspace-permission";
+import { refusalWords } from "@/lib/forest-refusal";
 import { toast } from "@/lib/toast";
 import queryClient from "@/query-client";
 import type Task from "@/types/task";
@@ -153,10 +154,12 @@ export default function TaskSubtasks({
       }
       await updateTaskStatus({ ...taskObj, status: nextColumn.slug });
     } catch (error) {
+      // A permanent question refuses a status change (TB-45 rule 1).
       toast.error(
-        error instanceof Error
-          ? error.message
-          : t("tasks:popover.status.updateError"),
+        refusalWords(error, t) ??
+          (error instanceof Error
+            ? error.message
+            : t("tasks:popover.status.updateError")),
       );
     }
   };

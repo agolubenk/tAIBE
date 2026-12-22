@@ -1,10 +1,19 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { Button } from "@/components/ui/button";
+import { HttpError } from "@/lib/http-error";
+import { toast } from "@/lib/toast";
 import type Task from "@/types/task";
 import TaskStatusPopover from "./task-status-popover";
 
 const useGetColumns = vi.fn();
+const updateStatus = vi.fn();
 
 afterEach(() => {
   cleanup();
@@ -16,7 +25,11 @@ vi.mock("@/hooks/queries/column/use-get-columns", () => ({
 }));
 
 vi.mock("@/hooks/mutations/task/use-update-task-status", () => ({
-  useUpdateTaskStatus: () => ({ mutateAsync: vi.fn() }),
+  useUpdateTaskStatus: () => ({ mutateAsync: updateStatus }),
+}));
+
+vi.mock("@/lib/toast", () => ({
+  toast: { success: vi.fn(), error: vi.fn() },
 }));
 
 vi.mock("@/hooks/use-workspace-permission", () => ({
@@ -108,5 +121,48 @@ describe("TaskStatusPopover", () => {
     fireEvent.click(screen.getByRole("button", { name: "Status" }));
 
     expect(await screen.findByText("common:error.title")).toBeVisible();
+  });
+
+  // TB-45 rule 1, acceptance 2: the body as the live API sends it.
+  it("names the reason when a permanent question refuses the status", async () => {
+    useGetColumns.mockReturnValue({
+      data: [
+        { id: "c-1", slug: "to-do", name: "Ready", icon: null, isFinal: false },
+        {
+          id: "c-2",
+          slug: "shipped",
+          name: "Shipped",
+          icon: null,
+          isFinal: true,
+        },
+      ],
+      isLoading: false,
+      isError: false,
+    });
+    updateStatus.mockRejectedValueOnce(
+      await HttpError.fromResponse({
+        status: 409,
+        text: async () =>
+          JSON.stringify({
+            message:
+              "permanent: a permanent question does not change status: remove its category first",
+            code: "CONFLICT",
+          }),
+      }),
+    );
+
+    render(
+      <TaskStatusPopover task={task}>
+        <Button>Status</Button>
+      </TaskStatusPopover>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Status" }));
+    fireEvent.click(await screen.findByRole("option", { name: /Shipped/ }));
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(
+        "tasks:card.permanence.errors.permanent",
+      ),
+    );
   });
 });

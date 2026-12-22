@@ -1,5 +1,5 @@
 import { eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   PASSKEY_ERRORS,
   PASSKEY_NAME_MAX,
@@ -7,6 +7,7 @@ import {
 import db, { schema } from "../../apps/api/src/database";
 import { createApp } from "../../apps/api/src/index";
 import { failureCount } from "../../apps/api/src/reauth/store";
+import { addUserConnection, removeUserConnection } from "../../apps/api/src/ws";
 import { resetTestDatabase } from "./helpers/database";
 import {
   countSessions,
@@ -218,11 +219,18 @@ describe("TB-31 R-6: passkeys", () => {
       ["password", "passkey"],
     );
 
+    // AC-18: the stale session's socket closes with 4001, no message.
+    const socket = { send: vi.fn(), close: vi.fn() };
+    const conn = addUserConnection(ivan.userId, socket as never, stale);
+
     const { challenge, finished } = await signInWithKey(app, ivan.cookies, key);
     expect(challenge.allowCredentials?.map((item) => item.id)).toEqual([
       key.credentialId,
     ]);
     expect(finished.status, await finished.clone().text()).toBe(200);
+    removeUserConnection(ivan.userId, conn);
+    expect(socket.close).toHaveBeenCalledWith(4001, "Session replaced");
+    expect(socket.send).not.toHaveBeenCalled();
 
     const cookies = withCookies(ivan.cookies, finished);
     expect(await sessionIdOf(app, cookies)).not.toBe(stale);

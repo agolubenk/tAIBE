@@ -18,7 +18,7 @@ export function collectCookies(response: Response) {
   return [...jar].map(([name, value]) => `${name}=${value}`).join("; ");
 }
 
-async function signIn(app: App, email: string) {
+export async function signIn(app: App, email: string) {
   const response = await app.request("/api/auth/sign-in/email", {
     method: "POST",
     headers: { "content-type": "application/json" },

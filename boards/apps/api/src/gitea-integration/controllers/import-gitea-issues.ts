@@ -39,6 +39,7 @@ import {
   linkedTaskScope,
   withIntegrationTask,
 } from "../../plugins/github/services/integration-task-scope";
+import { syncedStatus } from "../../forest/permanence/permanent-status";
 
 type ImportResult = {
   imported: number;
@@ -252,7 +253,14 @@ async function importSingleIssue(
         };
 
         if (priority) updateData.priority = priority;
-        if (status) updateData.status = status;
+        const kept =
+          status &&
+          (await syncedStatus(database, {
+            taskId: existingLink.taskId,
+            to: status,
+            source: "gitea-import",
+          }));
+        if (kept) updateData.status = kept;
 
         await database
           .update(taskTable)

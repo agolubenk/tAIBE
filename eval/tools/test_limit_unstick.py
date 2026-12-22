@@ -237,11 +237,6 @@ class UnstickTest(Base):
         self.assertEqual(self.run_unstick()[0]["action"], "esc, text, enter")
         self.assertEqual(self.keys(), [["Escape"], ["-l", U.TEXT], ["Enter"]])
 
-    def test_input_with_other_text_gets_only_esc(self):
-        self.spec({self.PANE: [MENU, DRAFT]})
-        self.assertEqual(self.run_unstick()[0]["action"], "esc; input not empty")
-        self.assertEqual(self.keys(), [["Escape"]])
-
     def test_a_menu_text_above_a_permission_dialog_gets_nothing(self):  # N3 (a)
         self.session(self.PID, "waiting", "permission prompt")
         self.spec({self.PANE: [PERMISSION]})
@@ -383,6 +378,11 @@ class UnstickTest(Base):
         r = subprocess.run([sys.executable, str(HERE / "limit_unstick.py"), "unstick", "%7", "rm -rf /"],
                            capture_output=True, text=True, env=dict(os.environ), timeout=30)
         self.assertEqual((r.returncode, self.calls()), (0, []))
+        for flags in (["-I"], ["-I", "-B"]):  # SE-219: under python3 -I the sibling modules import too, still no CLI
+            with self.subTest(flags=flags):
+                r = subprocess.run([sys.executable, *flags, str(HERE / "limit_unstick.py"), "unstick", "%7", "x"],
+                                   capture_output=True, text=True, env=dict(os.environ), timeout=30, cwd="/")
+                self.assertEqual((r.returncode, r.stderr, self.calls()), (0, "", []))
 
 
 class IdleTest(Base):
@@ -418,7 +418,8 @@ class IdleTest(Base):
         self.assertEqual(self.asked, ["s1"], "stuck is asked only for one idle cli session")
 
     def test_a_screen_that_does_not_fit_gets_a_line_without_keys(self):
-        for screen, why in ((DRAFT, "no keys, input not empty"), (MENU, "no keys, menu on screen"),
+        for screen, why in ((DRAFT, "input not empty, no keys: no stash in claude ?"),  # SE-219: no version
+                            (MENU, "no keys, menu on screen"),
                             ("Роль ждёт задачу.\n", "no keys, no input line"), (None, "no keys, no screen")):
             with self.subTest(why):
                 self.log.unlink(missing_ok=True)

@@ -70,3 +70,35 @@ export function passkeyDisplayName(
 export function passkeyAddedSubject(name: string, _locale?: string | null) {
   return `A passkey was added to your Kaneo account: ${name}`;
 }
+
+// TB-31 R-4/R-9: the email change (email-change/notify.ts). Tests that check
+// the sends mock them with vi.mock.
+export async function sendEmailChangeConfirmEmail(
+  _to: string,
+  _subject: string,
+  _data: unknown,
+): Promise<EmailResult> {
+  return { success: true };
+}
+
+export async function sendEmailChangeNoticeEmail(
+  _to: string,
+  _subject: string,
+  _data: unknown,
+): Promise<EmailResult> {
+  return { success: true };
+}
+
+export function emailChangeConfirmSubject(
+  step: "new" | "old",
+  _locale?: string | null,
+) {
+  return `Confirm the email change (${step})`;
+}
+
+export function emailChangeNoticeSubject(
+  kind: string,
+  _locale?: string | null,
+) {
+  return `Kaneo email change: ${kind}`;
+}

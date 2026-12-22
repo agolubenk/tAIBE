@@ -43,10 +43,13 @@ export function createRevocationDelivery(
   return {
     async send(message: UserBroadcast, shouldRetry?: () => Promise<boolean>) {
       if (stopped) return;
+      // Session revocations of one user are told apart by their sessions:
+      // a later one must not drop an earlier one still waiting for Redis.
       const key = JSON.stringify([
         message.userId,
         message.message.workspaceId,
         message.message.type,
+        message.message.sessionIds,
       ]);
       const entry = { message, shouldRetry };
       pending.set(key, entry);

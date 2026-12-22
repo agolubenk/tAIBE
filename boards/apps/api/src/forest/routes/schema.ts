@@ -13,6 +13,7 @@ import {
 } from "../approval/approval-params";
 import { BATCH_CLOSE_MAX } from "../approval/batch-close-params";
 import { LEASE_MAX_SECONDS } from "../lease/acquire-lease";
+import { PERMANENCE } from "../permanence/permanence-params";
 import { PAGE_MAX } from "../read/page-cursor";
 
 export const workspaceParam = z.object({ workspaceId: z.string() });
@@ -71,6 +72,17 @@ const approvalFields = {
     description:
       "close_task without a done entry: duplicate, obsolete or import (R-9).",
   }),
+  permanence: z
+    .object({
+      permanence: z.enum(PERMANENCE).nullable(),
+      permanenceParams: z.record(z.string(), z.unknown()).nullable(),
+    })
+    .strict()
+    .optional()
+    .openapi({
+      description:
+        "set_permanence (targetId is the task): the category and its params as the card fields take them; null and null remove the category. Checked at the request and again at «да» (400 permanence_invalid, 409 final_status). Part of what the owner approves.",
+    }),
 };
 
 // TB-114: the card limit depends on the action, so each limit is in

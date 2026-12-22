@@ -10,7 +10,7 @@ const DEPTH_MAX = 20;
 // The card itself first, then its parent, up to the root: one parent per
 // level (the oldest subtask link). The depth cap and the repeat check end a
 // subtask cycle.
-async function chainToRoot(taskId: string) {
+export async function chainToRoot(taskId: string) {
   const result = await db.execute<{ task_id: string }>(sql`
     WITH RECURSIVE up(task_id, depth) AS (
       SELECT ${taskId}::text, 0

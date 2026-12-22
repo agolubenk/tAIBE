@@ -8,7 +8,7 @@ export const PORTION_MAX = 200;
 //
 // The number of edits of the plan with verdict "revert".
 export function revertCount(plan: CardPlan): number {
-  throw new Error(`TB-43 leaf not done: revertCount (${plan.taskId})`);
+  return plan.edits.filter((edit) => edit.verdict === "revert").length;
 }
 
 // The cards one call rolls back. Rules:
@@ -22,5 +22,14 @@ export function takePortion(
   plans: readonly CardPlan[],
   max: number = PORTION_MAX,
 ): CardPlan[] {
-  throw new Error(`TB-43 leaf not done: takePortion (${plans.length}, ${max})`);
+  const portion: CardPlan[] = [];
+  let sum = 0;
+  for (const plan of plans) {
+    const count = revertCount(plan);
+    if (count === 0) continue;
+    if (portion.length > 0 && sum + count > max) break;
+    portion.push(plan);
+    sum += count;
+  }
+  return portion;
 }

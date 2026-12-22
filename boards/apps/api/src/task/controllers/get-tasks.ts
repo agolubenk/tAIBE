@@ -1,16 +1,4 @@
-import {
-  and,
-  asc,
-  desc,
-  eq,
-  getTableColumns,
-  gte,
-  inArray,
-  lte,
-  type SQL,
-  type SQLWrapper,
-  sql,
-} from "drizzle-orm";
+import { and, asc, eq, getTableColumns, inArray, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import { HTTPException } from "hono/http-exception";
 import {
@@ -31,66 +19,16 @@ import {
 } from "../description-pages";
 import { taskIsCompleted } from "../task-is-completed";
 import { getSubtaskCounts } from "../get-subtask-counts";
+import {
+  boardRevision,
+  buildOrderBy,
+  type GetTasksOptions,
+  listConditions,
+  sortValue,
+  taskPermanence,
+} from "../list-query";
 
-export type GetTasksOptions = {
-  publicOnly?: boolean;
-  assigneeId?: string;
-  dueAfter?: string;
-  dueBefore?: string;
-  limit?: number;
-  page?: number;
-  relatedPage?: number;
-  priority?: string;
-  sortBy?:
-    | "createdAt"
-    | "priority"
-    | "dueDate"
-    | "position"
-    | "title"
-    | "number";
-  sortOrder?: "asc" | "desc";
-  status?: string;
-};
-
-const priorityCaseExpr = sql<number>`CASE
-  WHEN ${taskTable.priority} = 'urgent' THEN 4
-  WHEN ${taskTable.priority} = 'high' THEN 3
-  WHEN ${taskTable.priority} = 'medium' THEN 2
-  WHEN ${taskTable.priority} = 'low' THEN 1
-  ELSE 0
-END`;
-
-function sortValue(sortBy: GetTasksOptions["sortBy"]): SQLWrapper {
-  switch (sortBy) {
-    case "createdAt":
-      return taskTable.createdAt;
-    case "priority":
-      return priorityCaseExpr;
-    case "dueDate":
-      return taskTable.dueDate;
-    case "title":
-      return taskTable.title;
-    case "number":
-      return taskTable.number;
-    default:
-      return taskTable.position;
-  }
-}
-function buildOrderBy(
-  sortBy: GetTasksOptions["sortBy"],
-  sortOrder: GetTasksOptions["sortOrder"],
-): SQL {
-  return (sortOrder === "desc" ? desc : asc)(sortValue(sortBy));
-}
-
-function boardRevision(
-  publicOnly: boolean | undefined,
-  fields: SQLWrapper[],
-): SQL<string> {
-  return publicOnly
-    ? sql<string>`coalesce(sum(hashtextextended(jsonb_build_array(${sql.join(fields, sql`, `)})::text, 0)::numeric), 0)::text`
-    : sql<string>`'0'`;
-}
+export type { GetTasksOptions } from "../list-query";
 
 async function getTasksPage(
   db: TaskReadDatabase,
@@ -117,29 +55,7 @@ async function getTasksPage(
     });
   }
 
-  const conditions = [eq(taskTable.projectId, projectId)];
-
-  if (options.status) {
-    conditions.push(eq(taskTable.status, options.status));
-  }
-
-  if (options.priority) {
-    conditions.push(eq(taskTable.priority, options.priority));
-  }
-
-  if (options.assigneeId) {
-    conditions.push(eq(taskTable.userId, options.assigneeId));
-  }
-
-  if (options.dueBefore) {
-    conditions.push(lte(taskTable.dueDate, new Date(options.dueBefore)));
-  }
-
-  if (options.dueAfter) {
-    conditions.push(gte(taskTable.dueDate, new Date(options.dueAfter)));
-  }
-
-  const whereClause = and(...conditions);
+  const whereClause = listConditions(projectId, options);
   const page = options.page && options.page > 0 ? options.page : 1;
   const pageSize =
     options.limit && options.limit > 0 ? Math.min(options.limit, 100) : 50;
@@ -164,6 +80,7 @@ async function getTasksPage(
         sql`${taskTable}.xmin::text`,
         userTable.name,
         userTable.image,
+        taskPermanence,
       ]),
     })
     .from(taskTable)
@@ -193,6 +110,7 @@ async function getTasksPage(
     assigneeId: userTable.id,
     assigneeImage: userTable.image,
     projectId: taskTable.projectId,
+    permanence: taskPermanence,
   };
 
   const query = db

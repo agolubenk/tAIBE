@@ -6,11 +6,13 @@ import { contextRoutes } from "./routes/context-routes";
 import { costRoutes } from "./routes/cost-routes";
 import { fellRoutes } from "./routes/fell-routes";
 import { graphRoutes } from "./routes/graph-routes";
+import { guardRunRoutes } from "./routes/guard-run-routes";
 import { historyRoutes } from "./routes/history-routes";
 import { leaseRoutes } from "./routes/lease-routes";
 import { memoryRoutes } from "./routes/memory-routes";
 import { mirrorRoutes } from "./routes/mirror-routes";
 import { ownerQueueRoutes } from "./routes/owner-queue-routes";
+import { permanentRoutes } from "./routes/permanent-routes";
 import { pulseRoutes } from "./routes/pulse-routes";
 import { readRoutes } from "./routes/read-routes";
 import { treeRoutes } from "./routes/tree-routes";
@@ -30,6 +32,7 @@ const forest = apiRouter<BaseVariables & { workspaceId: string }>()
   .route("/", fellRoutes)
   .route("/", readRoutes)
   .route("/", cardRoutes)
+  .route("/", guardRunRoutes)
   .route("/", historyRoutes)
   .route("/", contextRoutes)
   .route("/", memoryRoutes)
@@ -41,6 +44,7 @@ const forest = apiRouter<BaseVariables & { workspaceId: string }>()
   .route("/", workersRoutes)
   .route("/", bugsRoutes)
   .route("/", pulseRoutes)
+  .route("/", permanentRoutes)
   .route("/", graphRoutes);
 
 export default forest;

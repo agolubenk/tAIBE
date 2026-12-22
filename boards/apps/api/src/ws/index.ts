@@ -1,5 +1,11 @@
 import { hasWorkspaceAccess, syncWorkspaceAccess } from "./workspace-access";
 import { createRevocationDelivery } from "./revocation-delivery";
+import {
+  closeSessionConnections,
+  readSessionsRevoked,
+  type SessionRevokeMode,
+  sessionsRevokedMessage,
+} from "./session-connections";
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
 import type { WSContext } from "hono/ws";
@@ -43,10 +49,12 @@ type ProjectConnection = {
   userId: string;
   initiatorId: string;
   workspaceId: string;
+  sessionId?: string;
 };
 
 type UserConnection = {
   ws: WSContext;
+  sessionId?: string;
 };
 
 /**
@@ -55,11 +63,15 @@ type UserConnection = {
  */
 const userConnections = new Map<string, Set<UserConnection>>();
 
-export function addUserConnection(userId: string, ws: WSContext) {
+export function addUserConnection(
+  userId: string,
+  ws: WSContext,
+  sessionId?: string,
+) {
   if (!userConnections.has(userId)) {
     userConnections.set(userId, new Set());
   }
-  const conn: UserConnection = { ws };
+  const conn: UserConnection = { ws, sessionId };
   userConnections.get(userId)?.add(conn);
   return conn;
 }
@@ -92,6 +104,19 @@ function deliverToLocalUserConnections(
   userId: string,
   message: UserBroadcastMessage,
 ) {
+  const sessions = readSessionsRevoked(message);
+  if (sessions) {
+    for (const [projectId, connections] of projectConnections) {
+      closeSessionConnections(connections, sessions, false, (conn) => {
+        return conn.userId === userId;
+      });
+      if (connections.size === 0) projectConnections.delete(projectId);
+    }
+    const own = userConnections.get(userId);
+    if (own) closeSessionConnections(own, sessions, true);
+    if (own?.size === 0) userConnections.delete(userId);
+    return;
+  }
   if (
     message.type === "WORKSPACE_ACCESS_REVOKED" &&
     typeof message.workspaceId === "string"
@@ -381,6 +406,18 @@ export async function revokeUserConnections(userId: string) {
   await revocationDelivery?.send({ userId, message, origin: INSTANCE_ID });
 }
 
+/** Closes only the sockets of these sessions, on every instance (TB-31 R-5). */
+export async function revokeSessionConnections(
+  userId: string,
+  sessionIds: readonly string[],
+  mode: SessionRevokeMode,
+) {
+  if (sessionIds.length === 0) return;
+  const message = sessionsRevokedMessage(sessionIds, mode);
+  deliverToLocalUserConnections(userId, message);
+  await revocationDelivery?.send({ userId, message, origin: INSTANCE_ID });
+}
+
 export async function revokeWorkspaceConnections(
   userId: string,
   workspaceId: string,
@@ -579,11 +616,18 @@ export function addConnection(
   userId: string,
   initiatorId: string,
   workspaceId: string,
+  sessionId?: string,
 ) {
   if (!projectConnections.has(projectId)) {
     projectConnections.set(projectId, new Set());
   }
-  const conn: ProjectConnection = { ws, userId, initiatorId, workspaceId };
+  const conn: ProjectConnection = {
+    ws,
+    userId,
+    initiatorId,
+    workspaceId,
+    sessionId,
+  };
   projectConnections.get(projectId)?.add(conn);
   return conn;
 }

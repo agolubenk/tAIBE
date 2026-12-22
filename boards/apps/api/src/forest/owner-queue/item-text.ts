@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { keysByProject, projectCounts } from "../approval/batch-close-params";
+import { categoryName, permanenceLines } from "./permanence-text";
 import { itemIdPrefix } from "./queue-config";
 
 export type ItemApproval = {
@@ -54,6 +55,12 @@ function actionLine(approval: ItemApproval): string {
       return `вернуть карточку в работу → «${p.status ?? "?"}»`;
     case "set_priority":
       return `приоритет → «${p.priority ?? "?"}»`;
+    case "set_permanence":
+      // The params go to the body (permanenceLines): a reason of 2 000
+      // characters does not fit the 300 of a title.
+      return p.permanence
+        ? `постоянный вопрос → «${categoryName(p.permanence)}»`
+        : "снять категорию постоянного вопроса";
     case "set_assignee":
       return `исполнитель → ${p.userName ?? p.userId ?? "?"}`;
     case "create_label":
@@ -118,6 +125,16 @@ export function approvalItemData({
     `Действие: ${action}${card?.current ? ` (сейчас: «${card.current}»)` : ""}`,
     `Срок ответа: до ${moscowTime(approval.expiresAt)}. Просит: ${approval.requestedByName}.`,
   ];
+  // A removal ("" category) has no params to read, whatever is stored.
+  const permanence =
+    approval.action === "set_permanence" && approval.params?.permanence
+      ? permanenceLines(approval.params.permanenceParams, moscowTime)
+      : [];
+  if (permanence.length > 0) {
+    paragraphs.push(
+      `Параметры:\n${permanence.map((line) => `- ${line}`).join("\n")}`,
+    );
+  }
   if (batch.length === 0 && taskKeys.length > 0) {
     paragraphs.push(
       `Карточки:\n${taskKeys.map((key) => `- ${key}`).join("\n")}`,

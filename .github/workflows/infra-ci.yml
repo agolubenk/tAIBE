@@ -36,6 +36,8 @@ jobs:
         run: node --test test/*.test.mjs
       - name: llm-gateway
         run: node --test infra/llm-gateway/test/*.test.mjs
+      - name: glm-proxy
+        run: node --test infra/glm-proxy/test/*.test.mjs
       - name: ai-council selftest
         working-directory: infra/ai-council
         run: |
@@ -43,6 +45,21 @@ jobs:
           python3 selftest.py
           python3 selftest_host_root.py
           python3 selftest_product.py
+          python3 selftest_owui_client.py
+          python3 selftest_lens_cycle.py
+          python3 -I test_review_post.py
+      - name: local-leaves dispatcher
+        env:
+          LOCAL_LEAVES_DOCKER_TEST: "1"
+        run: for t in infra/local-leaves/test_*.py; do python3 -I "$t" || exit 1; done
+      - name: sandbox-pool tool (OPS-108)
+        env:
+          SANDBOX_POOL_DOCKER_TEST: "1"
+        run: python3 -I infra/sandbox-pool/test_sandbox_tool.py
+      - name: headroom (launchd service, zai_window extension)
+        run: |
+          python3 -I infra/headroom/developer/test_headroom_launchd.py
+          python3 -I infra/headroom/zai_window/test_zai_window.py
       - name: closed-items index and docs links
         run: |
           python3 infra/scripts/misc/done-index.py --check

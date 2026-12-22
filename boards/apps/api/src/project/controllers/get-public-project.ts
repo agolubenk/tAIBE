@@ -28,7 +28,13 @@ export async function getPublicProject(
     });
   }
 
-  const result = await getTasks(id, { ...options, publicOnly: true });
+  // Rule 4 (TB-45): a public board is a project board, so it lists only
+  // cards without a permanent-question category, whatever the query asks.
+  const result = await getTasks(id, {
+    ...options,
+    publicOnly: true,
+    permanence: "none",
+  });
 
   if (!result.data) {
     throw new HTTPException(404, {

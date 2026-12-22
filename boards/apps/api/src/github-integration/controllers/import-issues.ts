@@ -49,9 +49,33 @@ import {
   importProgress,
   initialImportState,
 } from "../import-state";
+import { statusFromSync } from "../../forest/permanence/permanent-status";
 
 type ImportEvent = "task.updated" | "task.labels_updated" | "comment.updated";
 type Transaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
+// Rule 1 (TB-45): a re-import of a linked card keeps a permanent card's
+// status; the rest of the import applies and the journal keeps the refusal.
+async function keptImportedStatus(
+  tx: Transaction,
+  projectId: string,
+  task: { id: string; status: string },
+  requested: string | null,
+) {
+  const resolved = await resolveImportedStatus(
+    tx,
+    projectId,
+    requested,
+    task.status,
+  );
+  const kept = await statusFromSync(tx, {
+    taskId: task.id,
+    from: task.status,
+    to: resolved.status,
+    source: "github-import",
+  });
+  return kept === resolved.status ? resolved : {};
+}
+
 async function resolveImportedStatus(
   tx: Transaction,
   projectId: string,
@@ -460,7 +484,7 @@ async function applyPage(
         .set({
           ...(priority ? { priority } : {}),
           ...(status
-            ? await resolveImportedStatus(tx, project.id, status, task.status)
+            ? await keptImportedStatus(tx, project.id, task, status)
             : {}),
         })
         .where(
@@ -550,7 +574,7 @@ async function importIssue(
       .set({
         title: issue.title,
         description: formatTaskDescriptionFromIssue(issue.body, task.id),
-        ...(await resolveImportedStatus(tx, projectId, status, task.status)),
+        ...(await keptImportedStatus(tx, projectId, task, status)),
         ...(priority ? { priority } : {}),
       })
       .where(and(eq(taskTable.id, task.id), eq(taskTable.projectId, projectId)))

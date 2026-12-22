@@ -23,6 +23,7 @@ import {
   setHistoryActor,
   taskFields,
 } from "./history-fields";
+import { assertStatusMayChange } from "../permanence/permanent-status";
 
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -75,6 +76,9 @@ export async function applyTaskRestore(
   // alone counts only while it is still in the project.
   if (restore.status !== undefined) {
     await assertValidTaskStatus(restore.status, task.projectId, tx);
+    await assertStatusMayChange(tx, [
+      { taskId: task.id, from: task.status, to: restore.status },
+    ]);
   }
   const column =
     restore.status !== undefined || restore.columnId
