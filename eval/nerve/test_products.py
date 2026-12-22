@@ -140,6 +140,19 @@ class ErrorsTest(unittest.TestCase):
         edit(self.d, "taibe.json", lambda d: d["queue"].update(match="-taibe(-|\\d|$)"))
         P.load(self.d)
 
+    def test_queue_relay_beat_is_the_own_slug(self):
+        """SE-115: метку /relay продукт шлёт по tap своего координатора — чужой slug или не строка — ошибка загрузки."""
+        for value in ("taibe", "", ["hr-helper"], True):
+            with self.subTest(value=value):
+                edit(self.d, "hr-helper.json", lambda d, v=value: d["queue"].update(relay_beat=v))
+                self.fails("queue.relay_beat")
+        edit(self.d, "hr-helper.json", lambda d: d["queue"].update(relay_beat="hr-helper"))
+        self.assertEqual(P.config_for("hr-helper", *P.load(self.d))["queue"]["relay_beat"], "hr-helper")
+        self.assertEqual(json.loads(P.render_text(*P.load(self.d)))["queue"]["relay_beat"], "hr-helper",
+                         "the default product reads its cfg from config.json")
+        edit(self.d, "hr-helper.json", lambda d: d["queue"].pop("relay_beat"))
+        self.assertNotIn("relay_beat", json.loads(P.render_text(*P.load(self.d)))["queue"])
+
     def test_queue_match_must_be_a_string(self):
         edit(self.d, "taibe.json", lambda d: d["queue"].update(match=["-taibe-"]))
         self.fails("queue.match")
@@ -187,6 +200,30 @@ class ErrorsTest(unittest.TestCase):
         self.assertEqual(json.loads(P.render_text(shared, products))["github"]["wt_sweep_minutes"], 0)
         edit(self.d, "_shared.json", lambda d: d.setdefault("github", {}).update(wt_sweep_minutes=0))
         self.fails("wt_sweep_minutes")
+
+    def test_merge_mode_is_a_product_field(self):
+        """SE-60 S60-2: github.merge — поле продукта; доходит до конфига продукта и до config.json продукта по
+        умолчанию, release_route читает его; нет блока — owner_item. В _shared — ошибка."""
+        import release_route
+        block = {"mode": "control", "owner_paths": [".claude/", "instances/"]}
+        for name in ("taibe.json", "hr-helper.json"):
+            edit(self.d, name, lambda d: d["github"].update(merge=block))
+        shared, products = P.load(self.d)
+        for slug in ("taibe", "hr-helper"):
+            self.assertEqual(release_route.merge_mode(P.config_for(slug, shared, products))["mode"], "control")
+        self.assertEqual(json.loads(P.render_text(shared, products))["github"]["merge"], block)
+        edit(self.d, "taibe.json", lambda d: d["github"].pop("merge"))
+        shared, products = P.load(self.d)
+        self.assertEqual(release_route.merge_mode(P.config_for("taibe", shared, products))["mode"], "owner_item")
+        edit(self.d, "_shared.json", lambda d: d.setdefault("github", {}).update(merge=block))
+        self.fails("merge")
+
+    def test_live_instances_have_no_merge_block(self):
+        """Режим мёржа меняет владелец (спека Ф2, «Что снимается» п. 2): живые instances/ — без блока, режим
+        owner_item."""
+        shared, products = P.load()
+        for slug, data in products.items():
+            self.assertNotIn("merge", data.get("github") or {}, slug)
 
     def test_body_verdicts_switch_is_a_product_field(self):
         """#519: голоса тела PR (SE-50) — поле продукта; true или false, иначе ошибка; в _shared — ошибка.

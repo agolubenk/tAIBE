@@ -1,15 +1,11 @@
 import { eq } from "drizzle-orm";
 import db, { schema } from "../../database";
 
-type UpdateHookContext = {
-  path?: string;
-  body?: { userId?: unknown };
-};
-
 /**
  * True when an admin update sets an email that differs from the target's
- * current one (trim, lower case). Shared by this hook and the TB-31 R-5
- * fresh-session guard, so both agree on what "an email change" is.
+ * current one (trim, lower case). Shared by the TB-31 R-9 change
+ * (email-change/admin-change.ts) and the R-5 fresh-session guard, so both
+ * agree on what "an email change" is.
  */
 export async function adminEmailChanges(
   userId: unknown,
@@ -33,18 +29,3 @@ export async function adminEmailChanges(
     .toLowerCase();
   return nextEmail !== current.email.trim().toLowerCase();
 }
-
-export async function clearEmailVerificationOnAdminChange(
-  data: Record<string, unknown>,
-  ctx: UpdateHookContext | null | undefined,
-) {
-  if (ctx?.path !== "/admin/update-user" || !("email" in data)) {
-    return;
-  }
-  if (!(await adminEmailChanges(ctx.body?.userId, data.email))) {
-    return;
-  }
-  return { data: { ...data, emailVerified: false } };
-}
-
-export default clearEmailVerificationOnAdminChange;

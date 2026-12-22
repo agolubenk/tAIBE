@@ -330,6 +330,7 @@ footer { font-size: 13px; color: var(--muted); }
 .kpi { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: grid; gap: 2px; }
 .kpi b { font-size: 22px; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .kpi span { font-size: 12px; color: var(--muted); }
+.kpi.kpi-stale { opacity: .6; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; display: grid; gap: 8px; min-width: 0; }
 .card h3 { margin: 0; font-size: 15px; }
 .card .sub { margin: 0; font-size: 13px; color: var(--muted); max-width: 74ch; }
@@ -384,6 +385,39 @@ details.rep-card > summary h3::before { content: ""; flex: none; width: 6px; hei
 details.rep-card[open] > summary h3::before { transform: translateY(-2px) rotate(45deg); }
 details.rep-card > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 details.rep-card > .rep-wrap { margin-top: 10px; }
+/* «Сессии» (OPS-107, page-sessions.ts): над «Ходом работ», свёрнута; полоса — доля контекста, метка — порог передачи 85 %. */
+details.sess > summary { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; cursor: pointer; list-style: none; border-radius: 4px; }
+details.sess > summary::-webkit-details-marker { display: none; }
+details.sess > summary h2 { display: inline-flex; align-items: center; gap: 8px; }
+details.sess > summary h2::before { content: ""; flex: none; width: 6px; height: 6px; border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+details.sess[open] > summary h2::before { transform: translateY(-2px) rotate(45deg); }
+details.sess > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+.sess-body { display: grid; gap: 12px; margin-top: 10px; }
+.sess-prod { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: grid; gap: 6px; min-width: 0; }
+.sess-prod.is-stale .sess-tree, .sess-prod.is-stale .sess-other { opacity: .6; }
+.sess-prod h3 { margin: 0; font-size: 15px; }
+.sess-prod h4 { margin: 6px 0 0; font-size: 13px; color: var(--muted); font-weight: 600; }
+.sess-tree { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.sess-tree .sess-tree { margin-top: 8px; padding-left: 14px; border-left: 2px solid var(--line); }
+.sess-rh { display: flex; align-items: baseline; gap: 8px; font-size: 14px; }
+.sess-card { font-size: 12px; padding: 0 6px; border-radius: 10px; background: var(--accent-soft); color: var(--accent); white-space: nowrap; }
+.sess-s { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; align-items: center; font-size: 13px; }
+.sess-s.is-end { opacity: .55; }
+.sess-sh { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0 8px; min-width: 0; }
+.sess-who { font-weight: 600; overflow-wrap: anywhere; }
+.sess-s.is-busy .sess-who::before { content: "● "; color: var(--done); }
+.sess-meta, .sess-pct, .sess-asof { color: var(--muted); }
+.sess-pct { font-variant-numeric: tabular-nums; font-size: 12px; }
+.sess-none { grid-column: 1 / -1; }
+.sess-bar { position: relative; height: 6px; background: var(--line); border-radius: 3px; overflow: hidden; }
+.sess-bar > span { display: block; height: 100%; background: var(--done); }
+.sess-bar.is-warn > span { background: var(--warn); }
+.sess-bar > i { position: absolute; top: 0; bottom: 0; left: 85%; width: 2px; background: var(--ink); opacity: .5; }
+.sess-hand { font-size: 12px; color: var(--muted); padding-left: 8px; }
+.sess-hand.is-wait { color: var(--warn); }
+.sess-other { display: grid; gap: 6px; }
+.sess-stale { margin: 0; color: var(--warn); font-size: 14px; }
+.sess-asof { margin: 0; font-size: 12px; font-weight: 400; }
 .rep-wrap { overflow-x: auto; }
 table.rep { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 640px; }
 table.rep th, table.rep td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
@@ -391,6 +425,7 @@ table.rep th { font-size: 12px; color: var(--muted); font-weight: 600; white-spa
 table.rep td.num { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 table.rep td.when { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .is-late { color: var(--warn); font-weight: 600; }
+.eta-late { display: inline-block; margin-left: 6px; font-size: 11px; font-weight: 600; color: var(--warn); white-space: nowrap; }
 .trk { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 .trk i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; flex: none; }
 /* Строка — во всю ширину шкалы, а не окна прокрутки: иначе при прокрутке вбок липкое название уезжало вместе со
@@ -695,11 +730,12 @@ dialog.cards-dlg::backdrop { background: rgba(15, 19, 25, .45); }
         <li><b>Над списком</b> — строка связи (подключено ли хранилище ответов; «нет связи» — показан последний снимок), полоса и число — сколько пунктов закрыто, «Показать выполненные» / «Скрыть выполненные» — закрытые пункты в списке. В каждом списке пункты идут от старых к новым. Ссылка вида <code>#item=&lt;id&gt;</code> открывает и подсвечивает один пункт, даже закрытый или из другого продукта.</li>
         <li><b>Шапка</b> — первым идёт выбор продукта (когда вам видно больше одного): очередь, числа и все отчёты «Хода работ» — только по нему, «Все продукты» — по всем, с разбивкой по продуктам под показателями. «＋ Поставить задачу» открывает форму (горячие клавиши — под её кнопками; черновик помнится, точка на кнопке — в форме остался текст). «Очередь» — переходы к разделам с числом открытых; «ждут · снова» — сколько ждут вас и сколько вернулось. «Одной очередью» сводит решения, мёржи, сервер и проверки в один список по порядку выполнения: сначала открытые и «ждут вас снова» от старых к новым, за ними выполненные, у пункта — метка вида; переход «Очередь → Решения» ведёт к первому открытому решению в нём. «По разделам» возвращает разделы; выбор помнится в этом браузере. «Ход работ» — переходы к отчётам с их главными числами. «К решениям ↓» — к первому разделу очереди (на средних экранах). Справа — тема: авто, светлая или тёмная.</li>
         <li><b>Шапка на телефоне</b> — одна строка значков: ＋ — поставить задачу, список с числом — разделы очереди, полосы или блоки — «Одной очередью» или «По разделам», столбики — «Отчёты» (весь «Ход работ» в отдельном окне, ✕ или Esc закрывают), ◐ / ☀ / ☾ — тема. Название каждого значка — в его подписи для экранного чтения и во всплывающей подсказке.</li>
+        <li><b>Сессии</b> — над «Ходом работ», свёрнуты: продукт → координатор → роли → сессии без роли. Полоса — сколько контекста сессии занято до точки сжатия, метка — порог передачи 85 %; между полосами одной роли — передача: время, причина и принял ли наследник. Справа от роли — её текущая карточка или PR, у сессии — число работающих субагентов. Текста промптов здесь нет. Снимок шлёт Mac; «нет данных с …» — Mac не на связи. Свёрнутые не делают запросов.</li>
         <li><b>Ход работ: показатели</b> — плитки сверху: ваша очередь, задачи агентов, просрочки, медиана ожидания мёржа, вехи, открытые карточки t-boards. У каждой карточки отчёта, когда продуктов больше одного, подписано, какой продукт она показывает. Список рядом с заголовком «Ход работ» группирует Гант, роадмап, отчёт и отставание: по блокам (направлениям), проектам или секторам t-boards, по продуктам.</li>
         <li><b>Ваша очередь по дням</b> — левая ось: сколько пунктов поставлено вам и сколько закрыто, нарастающим итогом (разрыв — то, что ждёт вас). Правая ось: сколько пунктов пришло за день; пунктир — медиана за 14 дней, правее красной линии «сегодня» — прогноз на 30 дней. Наведите на график — подсказка с числами дня.</li>
         <li><b>Задачи агентов: план и факт</b> — левая ось, нарастающим итогом: пунктир — сколько задач должно быть готово по плану, сплошная — сколько готово на деле (ниже пунктира — агенты отстают); пунктир от «сегодня» — пересчитанный план: оставшиеся задачи при среднем темпе за 14 дней, над графиком — новый срок и сдвиг от плана. Правая ось — сколько задач готово за день; пунктир — среднее за 14 дней и прогноз на 30 дней. Меньше 7 дат — прогноз не рисуется, подпись «мало данных». Список «Срез» — все задачи или один продукт, проект, сектор или блок. <b>Готовность по разделам</b> — карточки t-boards задач агентов по продуктам, внутри — по проектам, секторам или блокам (список «Разрез»): закрыто, на ревью, открыто и чёрточка — сколько должно быть закрыто по плану к сегодня. <b>Карточки t-boards в плане</b> — сколько карточек прикреплено по продуктам и своему разрезу и сколько закрыто, ниже — открытые карточки по дням сверок.</li>
         <li><b>Отставание от плана</b> — сверху открытые задачи позже плана, свёрнуто ниже — закрытые со сдвигом срока. <b>Сколько PR ждали мёржа</b> — точка на PR (пустая — ещё открыт), шкала до 36 часов: дольше — треугольник на верхней линии с номером и настоящим числом часов; только PR репозитория HR.</li>
-        <li><b>Диаграмма Ганта</b> — рамка — план, заливка — факт, красный хвост — отставание; шкала прокручивается вбок, названия задач остаются слева, наведите на строку — даты и статус. <b>Роадмап</b> — вехи по неделям: залитый ромб — достигнута, пустой — по плану, красная обводка — просрочена. <b>Отчёт по задачам</b> — таблица всех задач (раскрытая помнится); кнопка «N карточек» открывает список карточек t-boards строки.</li>
+        <li><b>Диаграмма Ганта</b> — рамка — план, заливка — факт, красный хвост — отставание; шкала прокручивается вбок, названия задач остаются слева, наведите на строку — даты и статус. <b>Роадмап</b> — вехи по неделям: залитый ромб — достигнута, пустой — по плану, красная обводка — просрочена. <b>Отчёт по задачам</b> — таблица всех задач (раскрытая помнится); метка «не успевает на N дн.» — прогноз по темпу агентов позже срока строки, число таких строк видно и в свёрнутом заголовке; кнопка «N карточек» открывает список карточек t-boards строки.</li>
       </ol>
       <div class="legend"><span><span class="chip chip-decision">решение</span> выбрать вариант</span><span><span class="chip chip-deploy">деплой</span> мёрж выкатит прод</span><span><span class="chip chip-ssh">ssh</span> команда на сервере</span><span><span class="chip chip-wait">после …</span> сначала другой пункт</span></div>
       </details>
@@ -1703,6 +1739,13 @@ work/memo-&lt;id&gt;  памятка владельцу (окно «Памятк
     if (w.status === 'done') return t > pe ? null : 0;
     return t > pe ? diffD(t, pe) : 0;
   }
+  // Прогноз позже срока (TB-112 п. 2): eta пишет проход досок (темп последних 14 дней). Сравнение — с текущим planEnd:
+  // сдвиг, принятый владельцем, и есть новый срок. Закрытая строка и строка без eta метки не дают.
+  function etaLate(w) {
+    var pe = dParse(w.planEnd), eta = dParse(w.eta);
+    return w.status !== 'done' && pe && eta && eta > pe ? diffD(eta, pe) : 0;
+  }
+  function etaLateTag(w) { var n = etaLate(w); return n > 0 ? ' <span class="eta-late">не успевает на ' + n + ' дн.</span>' : ''; }
   function stateOf(w) { return w.status === 'done' ? 'done' : (w.status === 'doing' || w.status === 'taken') ? 'doing' : w.status === 'blocked' ? 'blocked' : 'planned'; }
   // Открытые позже плана — это и есть «просрочено»: их отставание растёт каждый день. У строк с датой факта
   // (закрытых или с end при незакрытом статусе) сдвиг итоговый — они во втором списке.
@@ -2023,6 +2066,24 @@ work/memo-&lt;id&gt;  памятка владельцу (окно «Памятк
     var id;
     try { id = decodeURIComponent(m[1]); } catch (e) { return ''; }
     return /^[A-Za-z0-9_.~:@+-]{1,80}$/.test(id) ? id : '';
+  }
+  // OPS-129: открытые worktree и PR по продуктам — из ленты сессий Нерва (GET /sessions, поле stats продукта). Данные с
+  // Mac: у продукта своя отметка at; старше DEV_STALE_MS — плитка бледная, с возрастом. Выбран продукт — только он.
+  var DEV_STALE_MS = 15 * 60000, DEV_PR_STALE_MS = 60 * 60000;
+  // Счёт PR — свой возраст (prsAt): проход GitHub мог не пройти, а Mac на связи. Старше 15 мин — возраст в подписи,
+  // старше часа — плитка бледная.
+  function devTiles(products, view, names, nowMs) {
+    return (Array.isArray(products) ? products : []).filter(function (p) {
+      return p && p.stats && (!view || p.slug === view);
+    }).map(function (p) {
+      var s = p.stats, at = Date.parse(p.at), age = isFinite(at) ? Math.max(0, Math.round((nowMs - at) / 60000)) : null;
+      var prAge = s.prs != null && s.prsAt ? Math.max(0, Math.round((nowMs - s.prsAt * 1000) / 60000)) : null;
+      var macStale = age === null || age * 60000 > DEV_STALE_MS, stale = macStale || (prAge !== null && prAge * 60000 > DEV_PR_STALE_MS);
+      var big = 'worktree ' + (s.wt == null ? '—' : s.wt + ' из ' + s.wtLimit) + ' · PR ' + (s.prs == null ? '—' : s.prs);
+      var label = ((names && names[p.slug]) || p.slug) + ': открытые worktree (из предела) и PR' + (prAge !== null && prAge * 60000 > DEV_STALE_MS ? ' · PR — счёт ' + prAge + ' мин назад' : '') +
+        (age === null ? ' · время данных неизвестно' : macStale ? ' · Mac молчит ' + age + ' мин' : ' · с Mac ' + age + ' мин назад');
+      return [big, label, stale];
+    });
   }
   /* oq-pure:end */
   // Окно роадмапа (rmWindowWeeks) или весь горизонт — выбор в этом браузере (oq-roadmap-range).
@@ -2532,7 +2593,7 @@ work/memo-&lt;id&gt;  памятка владельцу (окно «Памятк
       var link = w.link ? ' <a href="' + esc(w.link) + '" target="_blank" rel="noopener">' + esc(w.linkText || 'ссылка') + '</a>' : '';
       // Кнопка, а не ссылка: бот берёт первую <a> ячейки как ссылку строки.
       var cards = w.cards && w.cards.length ? ' <button type="button" class="cards-btn" data-cards="' + esc(w.id) + '" aria-haspopup="dialog">' + esc(cardsLabel(w.cards)) + '</button>' : '';
-      return '<tr><td>' + esc(w.title) + (w.milestone ? ' ◆' : '') + '</td><td><span class="trk"><i style="background:' + tr.c + '"></i>' + esc(tr.name) + '</span></td>' +
+      return '<tr><td>' + esc(w.title) + (w.milestone ? ' ◆' : '') + etaLateTag(w) + '</td><td><span class="trk"><i style="background:' + tr.c + '"></i>' + esc(tr.name) + '</span></td>' +
         '<td>' + (w.who === 'owner' ? 'вы' : 'агент') + '</td><td><span class="st st-' + esc(st) + '">' + esc(ST_LABEL[st] || st) + '</span></td>' +
         '<td class="when">' + rangeText(w.planStart, w.planEnd) + '</td><td class="when">' + fact + '</td>' +
         '<td class="num' + (lag > 0 ? ' is-late' : '') + '">' + (lag == null ? '—' : lag > 0 ? '+' + lag : lag < 0 ? '−' + (-lag) : '0') + '</td>' +
@@ -2541,7 +2602,8 @@ work/memo-&lt;id&gt;  памятка владельцу (окно «Памятк
     document.getElementById('report').innerHTML = head + '<tbody>' + body + '</tbody>';
     // Число строк — в заголовке: отчёт свёрнут, а владельцу видно, что в нём есть.
     var rc = document.getElementById('report-count');
-    if (rc) rc.textContent = ws.length + ' ' + plural(ws.length, 'задача', 'задачи', 'задач');
+    var atRisk = ws.filter(function (w) { return etaLate(w) > 0; }).length;
+    if (rc) rc.textContent = ws.length + ' ' + plural(ws.length, 'задача', 'задачи', 'задач') + (atRisk ? ' · не успевают: ' + atRisk : '');
   }
 
   var cardsDlg = document.getElementById('cards-dlg');
@@ -2595,8 +2657,8 @@ work/memo-&lt;id&gt;  памятка владельцу (окно «Памятк
         if (as && ae && ae >= as) bars += '<span class="g-act" style="left:' + L(as) + 'px;width:' + ((diffD(ae, as) + 1) * ppd - 2) + 'px;background:' + tr.c + '"></span>';
         if (lag > 0 && pe) bars += '<span class="g-lag" style="left:' + L(addD(pe, 1)) + 'px;width:' + (lag * ppd - 2) + 'px"></span>';
         if (w.milestone && (e || pe)) bars += '<span class="g-ms" style="left:' + (L(e || pe) + ppd / 2) + 'px;' + (w.status === 'done' ? 'background:' + tr.c + ';border-color:' + tr.c : 'border-color:' + tr.c) + '"></span>';
-        var tipL = tipAttr([w.title, 'план: ' + rangeText(w.planStart, w.planEnd), 'факт: ' + (s || e ? rangeText(w.start || w.end, w.end) + (e ? '' : ' (идёт)') : 'не начато'), 'статус: ' + (ST_LABEL[w.status] || w.status || 'в плане') + (lag > 0 ? ' · отставание ' + lag + ' дн.' : ''), w.note]);
-        o += '<div class="g-row"' + tipL + '><div class="g-label">' + esc(w.title) + '</div><div class="g-track" style="width:' + width + 'px">' + grid + now + (bars || '<span class="g-date" style="left:4px">без даты</span>') + '</div></div>';
+        var tipL = tipAttr([w.title, 'план: ' + rangeText(w.planStart, w.planEnd), 'факт: ' + (s || e ? rangeText(w.start || w.end, w.end) + (e ? '' : ' (идёт)') : 'не начато'), 'статус: ' + (ST_LABEL[w.status] || w.status || 'в плане') + (lag > 0 ? ' · отставание ' + lag + ' дн.' : '') + (etaLate(w) > 0 ? ' · не успевает на ' + etaLate(w) + ' дн.' : ''), w.note]);
+        o += '<div class="g-row"' + tipL + '><div class="g-label">' + esc(w.title) + etaLateTag(w) + '</div><div class="g-track" style="width:' + width + 'px">' + grid + now + (bars || '<span class="g-date" style="left:4px">без даты</span>') + '</div></div>';
       });
     });
     var undated = ws.length - dated.length;
@@ -2709,9 +2771,27 @@ work/memo-&lt;id&gt;  памятка владельцу (окно «Памятк
     if (cp.dated + cp.undated + cp.owner) {
       tiles.push([cp.dated + ' из ' + (cp.dated + cp.undated + cp.owner), 'открытых карточек со сроком · без срока ' + cp.undated + ' · ждут вашего решения ' + cp.owner + (st ? ' · вне плана ' + st.notInPlan : '')]);
     }
+    devTiles(DEV, window.__oqViewOf ? window.__oqViewOf() : '', productNames(), Date.now()).forEach(function (x) { tiles.push(x); });
     var ready = dashReady();
-    document.getElementById('kpis').innerHTML = tiles.map(function (x) { return '<div class="kpi"><b>' + esc(ready ? x[0] : '…') + '</b><span>' + esc(x[1]) + '</span></div>'; }).join('');
+    document.getElementById('kpis').innerHTML = tiles.map(function (x) { return '<div class="kpi' + (x[2] ? ' kpi-stale' : '') + '"><b>' + esc(ready ? x[0] : '…') + '</b><span>' + esc(x[1]) + '</span></div>'; }).join('');
   }
+  // OPS-129: лента сессий для плиток worktree и PR — при загрузке и раз в 4 мин (как отметка Нерва), с ETag: без
+  // изменений — 304 без тела. Нет связи или нет доступа — прежние числа, плитки просто не появляются.
+  var DEV = null, devTag = '';
+  function loadDev() {
+    if (document.hidden || typeof fetch !== 'function') return;
+    var h = { Accept: 'application/json' };
+    if (devTag) h['If-None-Match'] = devTag;
+    // 304 и сбой тоже перерисовывают: данные те же, а возраст растёт — Mac молчит, плитка должна побледнеть.
+    fetch('/api/oq/v1/sessions', { credentials: 'same-origin', cache: 'no-store', headers: h }).then(function (r) {
+      if (r.status === 304 || !r.ok) return null;
+      devTag = r.headers.get('ETag') || '';
+      return r.json().then(function (v) { DEV = v && Array.isArray(v.products) ? v.products : null; });
+    }).then(function () { if (DEV) scheduleDash(); }, function () { if (DEV) scheduleDash(); });
+  }
+  loadDev();
+  setInterval(loadDev, 240000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) loadDev(); });
 
   // ── Ход работ: продукт ──────────────────────────────────────────────────────
   // Выбор продукта вверху (page-products.ts, когда продуктов два и больше) отбирает строки всех отчётов в подмене базы.

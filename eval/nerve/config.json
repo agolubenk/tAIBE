@@ -230,7 +230,8 @@
         "Проектировщик|Аналитик|Архитектор|Исследователь|plan",
         "plan"
       ]
-    ]
+    ],
+    "relay_beat": "hr-helper"
   },
   "system": {
     "mem_critical": 10,
@@ -267,7 +268,13 @@
         "com.electron.ollama"
       ]
     },
-    "hub_health": "http://127.0.0.1:3050/health"
+    "hub_health": "http://127.0.0.1:3050/health",
+    "serena_mcp": [
+      "http://127.0.0.1:9121/mcp"
+    ],
+    "launch_agents": [
+      "space.hrhelper.mcp-hub"
+    ]
   },
   "budget": {
     "quota5h_default": 16.0,

@@ -14,6 +14,7 @@ import {
 import db from "../../database";
 import {
   agentJournalTable,
+  cardMetaTable,
   ownerApprovalTable,
 } from "../../database/forest-schema";
 import {
@@ -147,9 +148,8 @@ export async function saveItemState(
   }
 }
 
-// The cards a label grant names, as keys (KEY-12) for the queue item.
-// A batch close shows its first 10 cards (TB-108 R-5), a label grant all of
-// its cards (at most 20).
+// The cards a label grant names (at most 20), as «KEY-12 «title»» for the
+// queue item. A batch close needs none: its item lists the keys from params.
 export async function taskKeys(approval: ApprovalRow): Promise<string[]> {
   // A batch close lists its keys from params, without titles (TB-114).
   if (approval.action === "close_task") return [];
@@ -204,10 +204,12 @@ export async function itemCard(approval: ApprovalRow): Promise<ItemCard> {
       status: taskTable.status,
       priority: taskTable.priority,
       assignee: userTable.name,
+      permanence: cardMetaTable.permanence,
     })
     .from(taskTable)
     .innerJoin(projectTable, eq(taskTable.projectId, projectTable.id))
     .leftJoin(userTable, eq(taskTable.userId, userTable.id))
+    .leftJoin(cardMetaTable, eq(cardMetaTable.taskId, taskTable.id))
     .where(eq(taskTable.id, approval.targetId))
     .limit(1);
   if (!row) return null;
@@ -218,7 +220,9 @@ export async function itemCard(approval: ApprovalRow): Promise<ItemCard> {
         ? (row.assignee ?? "—")
         : approval.action === "close_task" || approval.action === "reopen_task"
           ? row.status
-          : null;
+          : approval.action === "set_permanence"
+            ? (row.permanence ?? "без категории")
+            : null;
   return {
     key: `${row.slug}-${row.number ?? "?"}`,
     title: row.title,

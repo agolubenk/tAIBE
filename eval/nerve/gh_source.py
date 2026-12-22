@@ -25,6 +25,7 @@ NO_CHECKS_EVERY = 900   # с: дальше такой PR перечитывае�
 FAILED_CI_EVERY = 300   # с: CI упал при собранных линзах — проверки раз в 5 мин: повтор job зеленеет на той же голове
 STALE_PASSES = 5        # проходов подряд с чужой головой в gh pr view — одно событие координатору (SE-134)
 ISO_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+AFTER_RE = re.compile(r"^#{1,6}\s*После мёржа", re.M | re.I)   # шаг после мёржа в теле PR — поле after (Ф2)
 # SE-153: state.github.closed {номер: время} — снятые с учёта PR для digest.fresh. Сутки: дайджест копит события
 # всю ночь (выдаёт только в дневной фазе), за 2 ч ночной pr.changes закрытого PR ушёл бы утром.
 GONE_KEEP = timedelta(hours=24)
@@ -63,6 +64,25 @@ class StaleHead(Exception):
         self.got, self.listed = str(got), listed
 
 
+def _latest_check_runs(rollup):
+    latest = {}
+    selected = []
+    for index, check in enumerate(rollup):
+        workflow, name = check.get("workflowName"), check.get("name")
+        timestamp = check.get("startedAt") or check.get("completedAt")
+        if not workflow or not name or not timestamp:
+            selected.append((index, check))
+            continue
+        key = (workflow, name)
+        rank = (timestamp, check.get("completedAt") or "", index)
+        previous = latest.get(key)
+        if previous is None or rank > previous[0]:
+            latest[key] = (rank, (index, check))
+    selected.extend(entry for _, entry in latest.values())
+    selected.sort(key=lambda entry: entry[0])
+    return [check for _, check in selected]
+
+
 def _gh_pr(repo, n, fields, head=None):
     # --repo обязателен: без него gh берёт репозиторий из рабочей папки демона (tAIBE), а не из конфига (SE-40).
     code, out, err = sources.run(["gh", "pr", "view", str(n), "--repo", repo, "--json",
@@ -72,7 +92,8 @@ def _gh_pr(repo, n, fields, head=None):
     d = json.loads(out)
     if head and d.get("headRefOid") != head:
         raise StaleHead(n, d.get("headRefOid"), head)
-    checks = [c.get("conclusion") or c.get("status") or c.get("state") for c in d.get("statusCheckRollup") or []]
+    rollup = _latest_check_runs(d.get("statusCheckRollup") or [])
+    checks = [c.get("conclusion") or c.get("status") or c.get("state") for c in rollup]
     return d, [f["path"] for f in d.get("files") or []], checks
 
 
@@ -260,6 +281,7 @@ def poll_github(ctx):
         st["backfill"] = _backfill_since(st["prs"])
     st.pop("etag", None)   # etag REST-страницы (rev 1–3); у gh pr list его нет — SE-119
     prs = _gh_list(g["repo"])
+    st["open"] = {"n": len(prs), "at": int(ctx.now.timestamp())}   # OPS-129: плитка /queue (sessions_feed)
     branches = {pr["branch"]: pr["number"] for pr in prs if pr.get("branch")}   # стопка PR (S60-1)
     known = st["prs"]
     fails = []
@@ -287,8 +309,8 @@ def poll_github(ctx):
                     continue
         # «author» — признак разобранного PR: в rev 1 head и updated писались до сбоя _gh_view (SE-40).
         if not moved and p["updated"] == pr["updated_at"] and p["head"] == pr["head"]["sha"] and "author" in p:
-            if "body_verdicts" not in p and reread < GH_NEW_PER_PASS:
-                reread += 1   # разобран до SE-50: тело читается один раз, не больше 20 PR за проход
+            if ("body_verdicts" not in p or "ready" not in p) and reread < GH_NEW_PER_PASS:
+                reread += 1   # разобран до SE-50 или до Ф2 (нет ready): один разбор, не больше 20 PR за проход
             else:
                 if p.get("await_ci") or p.get("await_merge"):
                     # CI доезжает, не меняя PR: кворум, ждущий только CI, перепроверяется каждый проход. Раньше — только
@@ -373,6 +395,7 @@ def _check_pr(ctx, n, p, head, viewed=False):
         p["author_line"] = quorum.body_author(body, roles)   # автор для кворума — только строка
         p["author"] = p["author_line"] or p["author"]   # строка, дописанная без push, — и адресат changes
         p["body_verdicts"] = quorum.body_verdicts(body, g["lens_roles"], roles) if g.get("body_verdicts", True) else []
+        p["after"] = bool(AFTER_RE.search(body))   # документ релиза (Ф2): у PR есть шаг после мёржа
     if head_changed:
         p["head_at"] = _iso_now(ctx)   # отсчёт «нет проверок» (SE-126) — только от новой головы
         p.pop("ci_at", None)   # интервал перечитывания упавшего CI — от старой головы: новая читается сразу
@@ -404,7 +427,9 @@ def _check_pr(ctx, n, p, head, viewed=False):
         ok = not train.hold(ctx, n, p, head)   # rebase, стопка, конфликт, UNKNOWN — pr.quorum нет (S60-1)
     else:
         p.pop("await_merge", None)
+        p.pop("hold", None)   # кворума нет — причины держать pr.quorum тоже нет (Ф2)
     own = quorum.author_approved(quorum.last_on_head(verdicts, head), author)
+    p["approved"], p["ready"] = approved, ok   # документ релиза (Ф2): линзы головы и готовность к мёржу
     p["changes_by"] = changes
     # CI нет (none) — ожидание не снимается: если проверки всё же запустят, кворум по ним — обычным правилом (SE-126).
     # failure — тоже: ждём повтора job, проверки раз в FAILED_CI_EVERY (SE-86)
@@ -416,6 +441,8 @@ def _check_pr(ctx, n, p, head, viewed=False):
                  f"#{n}: approve автора {author} на {head[:9]} не засчитан — линз {len(approved)}/{g['min_lenses']}",
                  "github")
     if ok:
+        if p.get("quorum_head") != head:
+            p["quorum_at"] = _iso_now(ctx)   # первая готовность этой головы — порядок документа релиза (Ф2)
         p["quorum_head"] = head   # после чужого мёржа такой PR перечитывается (train.after_merge)
     if ok and ci == "none":
         ctx.emit(f"gh:quorum:{n}:{head}:none", "pr.quorum", NERVOUS, g["quorum_to"],

@@ -81,7 +81,16 @@ describe("authenticated and public board fetchers", () => {
               visibility === "private"
                 ? { projectId: "project" }
                 : { id: "project" },
-            query: { page: String(index + 1), limit: "100" },
+            // The board asks for cards without a permanent category (TB-45
+            // rule 4); the public board has no such filter in its API.
+            query:
+              visibility === "private"
+                ? {
+                    page: String(index + 1),
+                    limit: "100",
+                    permanence: "none",
+                  }
+                : { page: String(index + 1), limit: "100" },
           },
           { init: { signal: controller.signal } },
         ]);
@@ -122,6 +131,10 @@ describe("authenticated and public board fetchers", () => {
         relatedPage: "2",
         limit: "100",
       });
+      // A continuation page keeps the filter: else its labels would come
+      // from a different set of cards.
+      if (visibility === "private")
+        expect(request.mock.calls[1][0].query.permanence).toBe("none");
     },
   );
   it("does not cache a partial public board when its visibility is revoked", async () => {

@@ -15,6 +15,7 @@ rule cannot express; it does not repeat what a rule already caught.
 | Hygiene | `hygiene.py` | Files `01-base` forbids (archives, dumps, `.env`, keys, databases), merge-conflict markers, files > 1 MB, CRLF in scripts. It warns when changed code grows past 500 lines. | every PR |
 | Data completeness | `data.py` | Invalid JSON/JSONL. Board plans: unknown status or priority, links to cards that do not exist, subtask cycles. Decision ledger: a missing field or a non-ISO date. Drizzle journal: `idx` gaps, a `when` that does not grow (drizzle silently skips such a migration on existing databases), a tag number that is not its `idx` (two PRs took one number), a journal entry without its `.sql` or snapshot, a snapshot whose `prevId` is not the id of the one before it (generated on an old base), a `.sql` missing from the journal (OPS-74). Boards code (`boards/apps/`, `boards/packages/`, migrations aside) with SQL to the owner-queue schema `oq.*` — the ops console is its only writer (TB-28). | every PR |
 | Syntax | `syntax.py` | Python that does not compile; shell that `bash -n` / `zsh -n` rejects. | every PR |
+| R-074 rules (TB-169) | `r074.py` → `r074_rules.py` | Nothing yet: warnings only (spec S23-3: the first week a PR does not fail; the block is a PR with three lenses). Drizzle `.select()` up to `;` with `.from(` and no `.limit(`/`count(`, `findMany` without `limit:` in `boards/apps/api/src/`; `process.env` in `boards/apps/api/src/` outside `config/`; Telegram `sendMessage`/`editMessageText`/`editMessageCaption`/`sendPhoto`/`sendDocument` without `parse_mode` in `infra/owner-queue-bot/`. Tests are skipped. A finding in `r074-baseline.json` is not reported. | every PR |
 | Shell quality | `shellcheck` (CI) | Errors fail; warnings are listed. | every PR |
 | Workflows | `actionlint` 1.7.7 (CI, container) | Broken GitHub Actions syntax, expressions, unknown inputs. | every PR |
 | Dependencies | `audit.py` | A high or critical advisory in production dependencies (`pnpm audit --prod` in `boards/`, `npm audit --omit=dev` in `infra/*`) that is not in the baseline. | every PR and every Monday |
@@ -25,7 +26,7 @@ rule cannot express; it does not repeat what a rule already caught.
 Run locally:
 
 ```bash
-python3 -I infra/checks/run.py                      # all four checks, all tracked files (~10 s)
+python3 -I infra/checks/run.py                      # all five checks, all tracked files (~10 s; r074 ~1.5 s)
 python3 -I infra/checks/run.py --base origin/board-agents --only hygiene   # line limit for what you changed
 python3 -I infra/checks/audit.py                     # needs network (registry)
 python3 -I infra/checks/test_checks.py
@@ -40,6 +41,11 @@ make check-repo
   5 critical and 20 high in `boards/`, 1 high in `infra/ops-console`). Each one is an open bug. An upgrade that fixes
   some runs `audit.py --prune`, so the file only shrinks. `--write-baseline` accepts today's list; it is an edit a
   reviewer must see.
+- `r074-baseline.json` (TB-169, 03.12: 478 fingerprints; drizzle-limit 358, env-config 169, telegram-parse-mode 5;
+  249 files) holds the R-074 findings of the day the rules were switched on. A fingerprint is `sha256(rule, path,
+  the line without spaces)`: a moved line stays known, an edited one is new. `python3 -I infra/checks/r074.py
+  --write-baseline` accepts today's list; it is an edit a reviewer must see. The 5 Telegram findings send plain
+  text (`toPlain`) on purpose: they are known, not debt. A rule is switched off by `false` in `r074-rules.json`.
 
 ## Product toggles
 

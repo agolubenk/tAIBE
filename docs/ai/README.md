@@ -6,6 +6,7 @@
 | [`TOON_PROMPT_FORMAT.md`](./TOON_PROMPT_FORMAT.md) | TOON-формат промптов и ответов MCP (дешевле JSON) |
 | [`COUNCIL-DRIFT-DESIGN.md`](./COUNCIL-DRIFT-DESIGN.md) | ИИ-консилиум: разбор дрейфа рубрики 14.10 и механизмы M1–M11 |
 | [`DRIFT-47.md`](./DRIFT-47.md) | ИИ-консилиум: 47 предложений дрейфа — каким механизмом закрыто каждое |
+| [`service-host-2026-12-05.md`](./service-host-2026-12-05.md) | Хост сервиса ai.hrhrm-v2.com на 05.12: версии, серийный режим Ollama, `service.json`, песочница OPS-108, мост с Mac |
 | [`own-ai-principles.md`](./own-ai-principles.md) | «Свой ИИ» по слоям: гейт на самоправки агентов, закрывает человек, `author` в ответах MCP, журнал «почему и сколько» |
 
 Спека консилиума — [`../specs/ai-council.md`](../specs/ai-council.md), код — `infra/ai-council/`, шлюз моделей —

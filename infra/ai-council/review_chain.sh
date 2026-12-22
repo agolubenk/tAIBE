@@ -1,15 +1,19 @@
 #!/usr/bin/env bash
-# Цепочка ревью PR (решение владельца 13.11): opencode → GLM → Claude. Один отчёт, коды как у glm_pr_review.py.
+# Цепочка ревью PR: наши модели ai.hrhrm-v2.com → opencode → GLM → Claude (решения владельца 13.11 и 02.12: свои
+# модели первыми, у каждой линзы своя модель, по одной в памяти, чат сайта главнее). Один отчёт, коды как у
+# glm_pr_review.py.
 #
 #   infra/ai-council/review_chain.sh <PR> <out.json> [lenses.json] [флаги glm_pr_review.py]
 #
-# 1. opencode (--backend opencode): код 0 — готово.
-# 2. Иначе GLM с --resume <out.json>: прошедшие на opencode части не повторяются.
+# 0. ai.hrhrm-v2.com (--backend owui, owui_client.py): код 0 — готово.
+# 1. Иначе opencode с --resume: прошедшие на наших моделях части не повторяются.
+# 2. Иначе GLM с --resume <out.json>: прошедшие раньше части не повторяются.
 # 3. GLM не закрыл всё — непройденные части (_meta.not_passed) берёт Claude: не больше 2 агентов-линз на PR.
 #
 # Квота и бюджет GLM живут в .claude/council/council.db хоста. Хост — TAIBE_HOST_ROOT; без неё — repo_root
 # продукта по умолчанию из instances/ (эту же базу ведёт ai-council хаба). Скрипт запускается из любой папки.
-# REVIEW_CHAIN_FORCE=glm — начать сразу с GLM (opencode сломан или его лимит известен заранее).
+# REVIEW_CHAIN_FORCE=opencode — начать с opencode (сервис недоступен); =glm — сразу с GLM (проверка Claude: три линзы
+# GLM, одна — девиант: lenses/claude-glm3.json, владелец 16.12). Inkling с сервиса — +1 участник с 18.12 (REVIEW_INKLING=0 — без него).
 # OPENCODE_REVIEW_MODEL — модель opencode (умолчание в glm_pr_review.py).
 # Коды: 0 — все линзы прошли; 1 — запуск; 2 — часть не прошла; 3 — квота или бюджет GLM.
 set -uo pipefail
@@ -38,10 +42,47 @@ review() { # backend model [флаги]
   python3 "$here/glm_pr_review.py" "$pr" "$out" "$model" ${lenses[@]+"${lenses[@]}"} --backend "$backend" "$@"
 }
 
-# Отчёт прошлого прогона не продолжается: GLM берёт только то, что не прошло на opencode в этом прогоне.
+# Отчёт прошлого прогона не продолжается: следующее звено берёт только то, что не прошло в этом прогоне.
 rm -f "$out"
+
+# Владелец 16.12: ещё один участник каждого цикла — Inkling-2-Mini с сервиса ai.hrhrm-v2.com (тот же API, что у
+# других моделей, не железо Mac), линза «целостность и цель» (lenses/inkling.json). Тег на сервисе находит
+# `owui_client.py find inkling` (INKLING_MODEL — другой тег); модели нет — ход пропущен с причиной. Совещательный:
+# свой отчёт <out>.inkling.json, код выхода цепочки не меняет.
+extra=("$@")
+ink_out="${out%.json}.inkling.json"
+rm -f "$ink_out"
+# По умолчанию — с 18.12 21:00 МСК (сброс недели GLM 20:56; решение владельца 16.12), REVIEW_INKLING=0|1 — вручную.
+INKLING_FROM=1797616800
+inkling() {
+  [[ -z "${interrupted:-}" ]] || return 0  # Ctrl+C — не начинать ещё одно ревью
+  local on="${REVIEW_INKLING:-}" tag
+  if [[ -z "$on" ]]; then on=0; [[ "$(date +%s)" -lt "$INKLING_FROM" ]] || on=1; fi
+  [[ "$on" == 1 ]] || return 0
+  if ! tag="$(python3 "$here/owui_client.py" find "${INKLING_MODEL:-inkling}")"; then
+    echo "review_chain: Inkling — ход пропущен (см. строку выше)" >&2
+    return 0
+  fi
+  python3 "$here/glm_pr_review.py" "$pr" "$ink_out" "$tag" "$here/lenses/inkling.json" --backend owui \
+    ${extra[@]+"${extra[@]}"} >&2 || echo "review_chain: Inkling — см. $ink_out" >&2
+}
+trap 'interrupted=1; exit 130' INT TERM
+trap 'rc=$?; inkling; exit $rc' EXIT
+if [[ -z "${REVIEW_CHAIN_FORCE:-}" ]]; then
+  review owui "lensmap" "$@"
+  rc=$?
+  if [[ $rc -eq 0 ]]; then
+    exit 0
+  fi
+  echo "review_chain: ai.hrhrm-v2.com код $rc — остаток линз уходит к opencode" >&2
+fi
+
 if [[ "${REVIEW_CHAIN_FORCE:-}" != glm ]]; then
-  review opencode "${OPENCODE_REVIEW_MODEL:-}" "$@"
+  resume=()
+  if [[ -s "$out" ]]; then
+    resume=(--resume "$out")
+  fi
+  review opencode "${OPENCODE_REVIEW_MODEL:-}" ${resume[@]+"${resume[@]}"} "$@"
   rc=$?
   if [[ $rc -eq 0 ]]; then
     exit 0
@@ -53,8 +94,33 @@ resume=()
 if [[ -s "$out" ]]; then
   resume=(--resume "$out")
 fi
-review glm "" ${resume[@]+"${resume[@]}"} "$@"
-rc=$?
+# Кредиты Coding Plan — до первого вызова: PR, оборванный квотой посередине, тратит кредиты без вердикта (08.12:
+# 7 из 19 PR пакета). Квота неизвестна (сеть) или нет модуля кредитов (копия цепочки без слоя) — проверка
+# пропускает: она совещательная, остановка по квоте остаётся ошибкой 1308. Журнал start/end — цена PR для `can`.
+quota="${GLM_QUOTA_PY:-$here/../../.claude/scripts/glm_quota.py}"
+job="pr-${GH_REPO:-$(basename "$PWD")}#$pr"
+if [[ -f "$quota" ]]; then
+  # Размер диффа — из плана вызовов (--dry-run: только gh, без GLM): цена = ставка на 1000 символов × размер.
+  size="$(review glm "" --dry-run "$@" 2>/dev/null | sed -n 's/.*дифф \([0-9][0-9]*\) симв.*/\1/p')"
+  size="${size%%$'\n'*}"
+  [[ -n "$size" ]] || echo "review_chain: размер диффа не получен из --dry-run — цена PR по медиане журнала" >&2
+  # run: одно ревью GLM на Mac за раз (замок), проверка кредитов на свежих числах уже под замком, журнал start/end.
+  # GLM_PEAK_OK=0 (пакет review_batch.sh): в час пик не начинать, даже если ревью дождалось замка.
+  peak=(--peak-ok)
+  [[ "${GLM_PEAK_OK:-1}" == 0 ]] && peak=()
+  python3 -I "$quota" run --kind pr ${peak[@]+"${peak[@]}"} --label "$job" ${size:+--size "$size"} -- \
+    python3 "$here/glm_pr_review.py" "$pr" "$out" "" ${lenses[@]+"${lenses[@]}"} --backend glm \
+    ${resume[@]+"${resume[@]}"} "$@"
+  rc=$?
+  if [[ $rc -eq 3 && ! -s "$out" ]]; then
+    echo "review_chain: ревью GLM не начато (кредиты или занятый GLM) — кредиты не потрачены" >&2
+    exit 3
+  fi
+else
+  echo "review_chain: нет $quota — ревью без проверки кредитов GLM" >&2
+  review glm "" ${resume[@]+"${resume[@]}"} "$@"
+  rc=$?
+fi
 if [[ $rc -ne 0 ]]; then
   echo "review_chain: GLM код $rc — непройденные части (_meta.not_passed в $out) берёт Claude: не больше 2 агентов-линз на PR" >&2
 fi

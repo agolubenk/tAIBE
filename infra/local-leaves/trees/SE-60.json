@@ -1,0 +1,247 @@
+{
+  "key": "SE-60",
+  "branch": "feature/SE-60-tree",
+  "model": "hf.co/peculiar-ragdoll/Tiel-Coder-35B-A3B-GGUF:UD-IQ3_S",
+  "defaults": {
+    "max_answer_tokens": 12000,
+    "timeout_min": 15
+  },
+  "common": {
+    "constraints": [
+      "Use only the Python standard library. Python 3.10 or later.",
+      "Keep the names, the arguments, the constants and the docstrings of the contract file. Replace each `raise NotImplementedError` with code. You can add private helper functions with a leading underscore.",
+      "Remove the mark `# noqa: F401 — leaf …` of an import that the code now uses. Do not add other imports to the contract file, except from the standard library.",
+      "A file has max 500 lines. A function has max 100 lines. A line has max 120 characters.",
+      "Write new comments in English.",
+      "The test file imports the module with `sys.path.insert(0, HERE)`, as in the test skeleton. It ends with `if __name__ == \"__main__\": unittest.main()`.",
+      "Keep every import line of the test skeleton (`import os`, `import sys`, `import unittest`). Only the <...> parts are placeholders. Put a new import next to the imports of the skeleton.",
+      "Each test checks one fact of the contract. Compare whole values (strings, lists, dicts), not only a part.",
+      "Tests do not use the network and do not read `eval/nerve/state/`. Temporary folders come from `tempfile.mkdtemp()`.",
+      "The gate runs all tests of eval/nerve. Do not change other files: the other tests must stay green."
+    ],
+    "skeleton": "#!/usr/bin/env python3\n\"\"\"Tests of <module>.py (SE-60 S60-2): <what the tests check>. Run: python3 -I eval/nerve/test_<module>.py\"\"\"\nimport os\nimport sys\nimport unittest\n\nHERE = os.path.dirname(os.path.abspath(__file__))\nsys.path.insert(0, HERE)\nimport <module>  # noqa: E402\n\n\nclass <Module>Test(unittest.TestCase):\n    def test_<fact>(self):\n        self.assertEqual(<module>.<function>(<input>), <expected>)\n\n\nif __name__ == \"__main__\":\n    unittest.main()\n"
+  },
+  "leaves": [
+    {
+      "id": "L1",
+      "card": "SE-214",
+      "after": [],
+      "goal": "Implement every function of `eval/nerve/release_doc.py` by its contract and write its unit tests in `eval/nerve/test_release_doc.py`.",
+      "context": [
+        {
+          "title": "The contract file `eval/nerve/release_doc.py` at base_sha",
+          "path": "eval/nerve/release_doc.py",
+          "lang": "python"
+        },
+        {
+          "title": "The test skeleton (replace the <...> parts)",
+          "skeleton": true,
+          "lang": "python"
+        }
+      ],
+      "files": [
+        "eval/nerve/release_doc.py",
+        "eval/nerve/test_release_doc.py"
+      ],
+      "constraints": [
+        "Only load_doc and write_doc touch a file. The other functions do not change their arguments."
+      ],
+      "gate": "env -u TAIBE_PRODUCT python3 -I -m unittest discover -s eval/nerve -p 'test_*.py'",
+      "acceptance": [
+        "The gate prints OK.",
+        "test_release_doc.py has at least one test for each of the 6 rules of wait_of.",
+        "make_row: keys with the value \"\", [], False or None are left out; a route of another head or another key gives \"via\": \"m\" and \"why\": \"файлы не сверены\".",
+        "pick has a test; order has tests for: \"first\" before the others, \"skip\" last, \"hold\" out of the order, ties by quorum_at and then by pr.",
+        "build: the decision of a closed PR is dropped, and the inputs do not change.",
+        "changed ignores \"version\"; next_version has a test for each of its two cases.",
+        "load_doc returns None for each bad case; write_doc leaves no `.tmp` file, and the file reads back equal.",
+        "Size: a row with a 40-char head, 3 lens names of max 10 chars, ci \"ok\", \"MERGEABLE\", via \"m\" and why \"режим owner_item\" is max 200 bytes as json.dumps(row, ensure_ascii=False, separators=(\",\", \":\")).encode(); a document with 15 such rows is max 4096 bytes."
+      ]
+    },
+    {
+      "id": "L2",
+      "card": "SE-215",
+      "after": [],
+      "goal": "Implement every function of `eval/nerve/release_inbox.py` by its contract and write its unit tests in `eval/nerve/test_release_inbox.py`.",
+      "context": [
+        {
+          "title": "The contract file `eval/nerve/release_inbox.py` at base_sha",
+          "path": "eval/nerve/release_inbox.py",
+          "lang": "python"
+        },
+        {
+          "title": "The test skeleton (replace the <...> parts)",
+          "skeleton": true,
+          "lang": "python"
+        }
+      ],
+      "files": [
+        "eval/nerve/release_inbox.py",
+        "eval/nerve/test_release_inbox.py"
+      ],
+      "constraints": [
+        "`take` does not change the file. `done` keeps every byte after `size`.",
+        "A test uses a `tempfile.mkdtemp()` folder as pdir."
+      ],
+      "gate": "env -u TAIBE_PRODUCT python3 -I -m unittest discover -s eval/nerve -p 'test_*.py'",
+      "acceptance": [
+        "The gate prints OK.",
+        "request: a ValueError for each case (pr 0, pr True, pr \"5\", an unknown d, an empty why); why is stripped and cut; by \"\" gives \"?\"; the id has the format of the contract.",
+        "valid: True for a good record; False for a record with an extra key and for a changed id.",
+        "append and take keep the order; a last line without \"\\n\" is not read and not counted in size; bad lines are counted.",
+        "done: a line appended after take stays in the file; with no file, take gives ([], 0, 0) and done does nothing.",
+        "apply: hold and then resume leave no key; first replaces hold; why is cut to 40 chars.",
+        "replay: records of other kinds are skipped, a bad record is skipped, hold → resume → hold gives hold."
+      ]
+    },
+    {
+      "id": "L3",
+      "card": "SE-217",
+      "after": [
+        "L1",
+        "L2"
+      ],
+      "goal": "Implement ci_of, mode_text and poll_release of `eval/nerve/release.py` by their docstrings (steps 1–7) and write the tests in `eval/nerve/test_release.py`.",
+      "context": [
+        {
+          "title": "The contract file `eval/nerve/release.py` at base_sha",
+          "path": "eval/nerve/release.py",
+          "lang": "python"
+        },
+        {
+          "title": "`eval/nerve/release_doc.py` (accepted leaf L1). Do not change this file.",
+          "path": "eval/nerve/release_doc.py",
+          "lang": "python"
+        },
+        {
+          "title": "`eval/nerve/release_inbox.py` (accepted leaf L2). Do not change this file.",
+          "path": "eval/nerve/release_inbox.py",
+          "lang": "python"
+        },
+        {
+          "title": "`eval/nerve/release_route.py`. Do not change this file.",
+          "path": "eval/nerve/release_route.py",
+          "lang": "python"
+        },
+        {
+          "title": "Excerpt of `eval/nerve/journal.py` (the journal). Do not change this file.",
+          "text": "DIGEST = \"digest\"\n\n\nclass Journal:\n    def __init__(self, path):\n        self.path = path\n        os.makedirs(os.path.dirname(path), exist_ok=True)\n        self.keys = set()\n        self.seq = 0\n        for rec in read_from(path, 0)[0]:\n            self.keys.add(rec.get(\"key\"))\n            self.seq = max(self.seq, int(rec.get(\"seq\", 0)))\n\n    def emit(self, key, kind, cls, to, text, src=\"\", **extra):\n        \"\"\"Пишет событие, если ключа ещё не было. Возвращает True, если записано.\"\"\"\n        if key in self.keys:\n            return False\n        self.seq += 1\n        rec = {\"seq\": self.seq, \"ts\": now_iso(), \"key\": key, \"kind\": kind, \"class\": cls,\n               \"to\": sorted(set(to)), \"text\": text, \"src\": src}\n        rec.update(extra)\n        line = json.dumps(rec, ensure_ascii=False) + \"\\n\"\n        with open(self.path, \"a\", encoding=\"utf-8\") as f:\n            fcntl.flock(f, fcntl.LOCK_EX)\n            try:\n                f.write(line)\n                f.flush()\n                os.fsync(f.fileno())\n            finally:\n                fcntl.flock(f, fcntl.LOCK_UN)\n        self.keys.add(key)\n        return True\n\n\ndef read_from(path, offset):\n    \"\"\"Читает записи с байта offset. Возвращает (записи, новый offset). Недописанная последняя строка не читается.\"\"\"\n    try:\n        with open(path, \"rb\") as f:\n            f.seek(offset)\n            data = f.read()\n    except OSError:\n        return [], offset\n    end = data.rfind(b\"\\n\")\n    if end < 0:\n        return [], offset\n    out = []\n    for raw in data[: end + 1].splitlines():\n        try:\n            out.append(json.loads(raw))\n        except ValueError:\n            continue\n    return out, offset + end + 1\n",
+          "lang": "python"
+        },
+        {
+          "title": "Excerpt of `eval/nerve/gh_source.py` (checks of a head). Do not change this file.",
+          "text": "NO_CHECKS_AFTER = 1800\n\n\ndef _no_checks(ctx, p):\n    \"\"\"SE-126: у головы нет ни одной проверки дольше NO_CHECKS_AFTER — у PR CI нет (фильтры `paths` workflow: у HR\n    они у всех, 8 из 40 последних мёржей HR без проверок). До этого пустой список — CI ещё не стартовал (pending).\n    Отсчёт — от первой встречи головы: новая голова сбрасывает его в _check_pr.\"\"\"\n    if p.get(\"checks\"):\n        return False\n    since = sources._ts(p.setdefault(\"head_at\", _iso_now(ctx))) or ctx.now\n    return (ctx.now - since).total_seconds() >= NO_CHECKS_AFTER\n\n\ndef _quorum_checks(ctx, p):\n    \"\"\"Проверки для кворума: голова без проверок дольше NO_CHECKS_AFTER — маркер NONE (`quorum.ci_state` → none).\"\"\"\n    return [\"NONE\"] if _no_checks(ctx, p) else (p.get(\"checks\") or [])\n",
+          "lang": "python"
+        },
+        {
+          "title": "Excerpt of `eval/nerve/quorum.py` (CI state). Do not change this file.",
+          "text": "CI_OK = (\"SUCCESS\", \"NEUTRAL\", \"SKIPPED\")\n\n\nCI_FAILED = (\"FAILURE\", \"ERROR\", \"TIMED_OUT\", \"CANCELLED\", \"ACTION_REQUIRED\", \"STARTUP_FAILURE\", \"STALE\")\n\n\ndef ci_state(checks):\n    \"\"\"checks — выводы и статусы проверок (CheckConclusionState, CheckStatusState, StatusState GitHub). none — маркер\n    NONE от gh_source: у головы нет проверок дольше NO_CHECKS_AFTER. failure — есть провал из CI_FAILED (он побеждает,\n    даже если другие ещё идут; повтор job на той же голове gh_source замечает сам); ok — каждая проверка в CI_OK;\n    иначе pending: идёт, ждёт, REQUESTED, COMPLETED без вывода, неизвестное значение. Пустой список — тоже pending: сразу после push GitHub какое-то время не отдаёт ни\n    одной проверки, и кворум ушёл бы Контролю раньше CI (SE-126). Список разрешённых — новое значение GitHub не даст ни\n    ложного кворума, ни ложного pr.ci_failed (SE-86).\"\"\"\n    states = [str(c or \"\").upper() for c in checks]\n    if states == [\"NONE\"]:\n        return \"none\"   # маркер gh_source: у головы нет проверок дольше NO_CHECKS_AFTER — CI у PR нет\n    if any(s in CI_FAILED for s in states):\n        return \"failure\"\n    return \"ok\" if states and all(s in CI_OK for s in states) else \"pending\"\n",
+          "lang": "python"
+        },
+        {
+          "title": "The test config `CFG` of `eval/nerve/test_nerve.py`",
+          "text": "# eval/nerve/test_nerve.py (module level). Import it in a test: from test_nerve import CFG, FakeCtx\nwith open(os.path.join(HERE, \"config.json\"), encoding=\"utf-8\") as _f:\n    CFG = json.load(_f)\nCFG[\"queue\"][\"delta\"] = False\nCFG[\"github\"][\"wt_sweep_minutes\"] = 0\n# Values in CFG[\"github\"]: \"min_lenses\": 3, \"repo\": \"agolubenk/HR_Helper-v2\", no \"merge\" key.\n# CFG is one shared dict: a test that changes it uses copy.deepcopy(CFG).\n",
+          "lang": "python"
+        },
+        {
+          "title": "Excerpt of `eval/nerve/test_nerve.py` (the fake context for tests). Do not change this file.",
+          "text": "class FakeCtx:\n    def __init__(self, d):\n        self.cfg = CFG\n        self.tz = MSK\n        self.now = datetime(2026, 10, 28, 10, 53, tzinfo=MSK).astimezone(timezone.utc)\n        self.projects_root = d\n        self.journal = Journal(os.path.join(d, \"j.jsonl\"))\n        self.deliver = False\n        self.state = {}\n\n    def emit(self, key, kind, cls, to, text, src=\"\", **extra):\n        return self.journal.emit(key, kind, cls, to, text, src, **extra)\n\n    peers = None\n    emit_account = emit\n\n    def for_item(self, _id, _product=None):\n        return self\n",
+          "lang": "python"
+        },
+        {
+          "title": "The test skeleton (replace the <...> parts)",
+          "skeleton": true,
+          "lang": "python"
+        }
+      ],
+      "files": [
+        "eval/nerve/release.py",
+        "eval/nerve/test_release.py"
+      ],
+      "constraints": [
+        "In poll_release, replace `return None` with the steps 1–7. Remove the docstring line that starts with «Skeleton: returns None at once».",
+        "FakeCtx has no state_dir: in setUp, set ctx.state_dir to the `tempfile.mkdtemp()` folder.",
+        "FakeCtx writes its journal to j.jsonl in that folder. poll_release reads journal.jsonl: a test that needs a journal record for step 1 writes it with Journal(os.path.join(d, \"journal.jsonl\")).emit(...).",
+        "Each test sets ctx.state[\"github\"] = {\"prs\": {...}}. A PR p has \"head\" (40 chars), \"ready\", \"quorum_at\", \"approved\" and \"checks\" (for example [\"SUCCESS\"]).",
+        "A test replaces sources.run (`import sources`) and restores it with addCleanup. A test that changes the config sets ctx.cfg = copy.deepcopy(CFG) first."
+      ],
+      "gate": "env -u TAIBE_PRODUCT python3 -I -m unittest discover -s eval/nerve -p 'test_*.py'",
+      "acceptance": [
+        "The gate prints OK.",
+        "Two ready PRs: release.json has both in \"order\" by quorum_at, the mode \"owner_item (нет github.merge)\", and sources.run is not called.",
+        "A second pass with no change: the same \"version\" and the same file mtime.",
+        "A request in the inbox (release_inbox.append): one journal record of kind \"release.decision\" with an empty \"to\"; the decision is in the document; the inbox is empty.",
+        "release.json removed and the journal (journal.jsonl) has hold for a PR: the new document has the hold, and the PR is not in \"order\".",
+        "hold and then resume in the journal: no decision.",
+        "Mode control (ctx.cfg[\"github\"][\"merge\"] = {\"mode\": \"control\", \"owner_paths\": [\"infra/\"]}) and gh pr view fails (sources.run returns (1, \"\", \"boom\")): RuntimeError, but release.json is written and the row has \"why\": \"файлы не сверены\".",
+        "A bad line in the inbox: RuntimeError after the good request is applied, and the inbox is empty."
+      ]
+    },
+    {
+      "id": "L4",
+      "card": "SE-218",
+      "after": [
+        "L1",
+        "L2"
+      ],
+      "goal": "Implement nerve_age, row_text, show_text, show, decide and main of `eval/nerve/release_cli.py` by their docstrings and write the tests in `eval/nerve/test_release_cli.py`.",
+      "context": [
+        {
+          "title": "The contract file `eval/nerve/release_cli.py` at base_sha. context() is done",
+          "path": "eval/nerve/release_cli.py",
+          "lang": "python"
+        },
+        {
+          "title": "`eval/nerve/release_doc.py` (accepted leaf L1). Do not change this file.",
+          "path": "eval/nerve/release_doc.py",
+          "lang": "python"
+        },
+        {
+          "title": "`eval/nerve/release_inbox.py` (accepted leaf L2). Do not change this file.",
+          "path": "eval/nerve/release_inbox.py",
+          "lang": "python"
+        },
+        {
+          "title": "Excerpt of `eval/nerve/state_io.py` (state files). Do not change this file.",
+          "text": "def load_json(path, default):\n    try:\n        with open(path, encoding=\"utf-8\") as f:\n            return json.load(f)\n    except (OSError, ValueError):\n        return default\n\n\ndef read_heartbeat(state_dir):\n    \"\"\"Пульс — из файла state/heartbeat (25 Б, пишется каждым проходом), а не из state.json (≈1 МБ каждые 15 с);\n    нет файла (демон старее) — из state.json, как раньше.\"\"\"\n    try:\n        with open(os.path.join(state_dir, \"heartbeat\"), encoding=\"utf-8\") as f:\n            hb = f.read().strip()\n        if hb:\n            return hb\n    except OSError:\n        pass\n    st = load_json(os.path.join(state_dir, \"state.json\"), {})\n    return st.get(\"heartbeat\") if isinstance(st, dict) else None\n",
+          "lang": "python"
+        },
+        {
+          "title": "Excerpt of `eval/nerve/heartbeat.py` (heartbeat). Do not change this file.",
+          "text": "def cycle_seconds(cfg, mode, interval=None):\n    \"\"\"Pause of the daemon after a pass: night_interval_factor times longer at night. The phase comes from mode.json,\n    which only the daemon's own pass writes (budget.py), so a tap reading it sees the phase the daemon slept on.\"\"\"\n    base = cfg[\"interval_seconds\"] if interval is None else interval\n    return base * (cfg.get(\"night_interval_factor\", 5) if mode.get(\"phase\") == \"night\" else 1)\n\n\ndef slept_cycle(cfg, mode, cycle):\n    \"\"\"The pause the daemon really went to sleep on: state/cycle.json, which cmd_run writes right before time.sleep.\n    It carries a manual «run --interval N» the config does not know. A missing, malformed or implausible file (a\n    daemon from before it; Infinity; over a day — 1e12 would silence the watchdog for good) falls back to the config.\"\"\"\n    s = as_obj(cycle).get(\"seconds\")\n    if finite_number(s) and 0 < s <= MAX_CYCLE_SECONDS:\n        return s\n    return cycle_seconds(cfg, mode)\n\n\ndef heartbeat_stale_after(cfg, mode, cycle=None):\n    \"\"\"The heartbeat is stale once the daemon missed a cycle: at least two cycles, never under heartbeat_stale_min.\n    Night cycle 60 s × 5 = 300 s equalled the 5-minute threshold, so any pass a second late raised a false\n    «НЕРВ МОЛЧИТ» (04.11 22:22 and 22:37, heartbeat 5 s old). Day stays 5 minutes, night becomes 10.\"\"\"\n    return max(timedelta(minutes=cfg[\"tap\"][\"heartbeat_stale_min\"]),\n               timedelta(seconds=2 * slept_cycle(cfg, mode, cycle)))\n",
+          "lang": "python"
+        },
+        {
+          "title": "The test config `CFG` of `eval/nerve/test_nerve.py`",
+          "text": "# eval/nerve/test_nerve.py (module level). Import it in a test: from test_nerve import CFG, FakeCtx\nwith open(os.path.join(HERE, \"config.json\"), encoding=\"utf-8\") as _f:\n    CFG = json.load(_f)\nCFG[\"queue\"][\"delta\"] = False\nCFG[\"github\"][\"wt_sweep_minutes\"] = 0\n# Values in CFG[\"github\"]: \"min_lenses\": 3, \"repo\": \"agolubenk/HR_Helper-v2\", no \"merge\" key.\n# CFG is one shared dict: a test that changes it uses copy.deepcopy(CFG).\n",
+          "lang": "python"
+        },
+        {
+          "title": "The test skeleton (replace the <...> parts)",
+          "skeleton": true,
+          "lang": "python"
+        }
+      ],
+      "files": [
+        "eval/nerve/release_cli.py",
+        "eval/nerve/test_release_cli.py"
+      ],
+      "constraints": [
+        "Do not change context().",
+        "In tests, replace release_cli.context with a function that returns (CFG, pdir, \"taibe\", state_dir) on `tempfile.mkdtemp()` folders; restore it with addCleanup. Do not run nerve.py."
+      ],
+      "gate": "env -u TAIBE_PRODUCT python3 -I -m unittest discover -s eval/nerve -p 'test_*.py'",
+      "acceptance": [
+        "The gate prints OK.",
+        "row_text: full and short head, \"(старые)\", no lenses, wait, control, m-пункт, after, decision.",
+        "show_text: the order numbering, «порядок: пусто», «ждут:», pending requests, the stale mark.",
+        "nerve_age: fresh, stale, no heartbeat, a heartbeat that does not parse.",
+        "show: no document gives rc 1; --if-version equal and fresh gives an empty text; equal and stale gives a text with «УСТАРЕЛ».",
+        "decide: a PR that is not in the state gives rc 2 and no inbox file; a bad reason gives rc 2; a good request gives rc 0 and one inbox line with by from the env TAIBE_LINEAGE.",
+        "main: `show --if-version 3` and `decide 5 hold \"x\"` parse and return the rc."
+      ]
+    }
+  ],
+  "notify": "boards",
+  "product": "taibe"
+}

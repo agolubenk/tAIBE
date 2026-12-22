@@ -1,6 +1,13 @@
 import type { Context, Next } from "hono";
 import { ApiError } from "../errors/api-error";
 import {
+  assertGuardRunsRoute,
+  assertKeyAccessAllowsMethod,
+  guardRunsOnly,
+  isGuardRunsAccess,
+  requestKeyAccess,
+} from "./api-key-access";
+import {
   type ApiKeyWorkspaceScope,
   isWorkspaceScoped,
   requestWorkspaceScope,
@@ -21,6 +28,24 @@ function outOfScope() {
 
 // Runs after authenticateApiRequest on the regular API routes.
 export async function scopedApiKeyGuard(c: Context, next: Next) {
+  // TB-96: a read-only key, scoped or not, only reads. The check runs first,
+  // so every write by such a key answers API_KEY_READ_ONLY.
+  const access = requestKeyAccess(c);
+  if (isGuardRunsAccess(access)) {
+    // A2: one route, only in the key's own workspace; a key without one gets
+    // nothing. Another workspace is 403 here, before workspaceAccess would
+    // answer 404 (rule 7); no lookup, so the answer tells nothing about it.
+    const scope = requestWorkspaceScope(c);
+    const workspaceId = assertGuardRunsRoute(c.req.method, c.req.path);
+    if (
+      !isWorkspaceScoped(scope) ||
+      !scopeAllowsWorkspace(scope, workspaceId)
+    ) {
+      throw guardRunsOnly();
+    }
+  } else {
+    assertKeyAccessAllowsMethod(access, c.req.method);
+  }
   if (
     isWorkspaceScoped(requestWorkspaceScope(c)) &&
     !scopedKeyMayCall(c.req.method, c.req.path)

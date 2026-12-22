@@ -7,7 +7,9 @@
 
 Checks: `secrets` (provider key formats, private keys, JWTs, credentials in URLs, literal passwords) · `hygiene`
 (forbidden files, conflict markers, > 1 MB, CRLF in scripts, > 500 lines in changed code) · `data` (JSON/JSONL
-validity, board plans, owner-decision ledger, drizzle migration journal) · `syntax` (Python, shell). Exit 1 on any
+validity, board plans, owner-decision ledger, drizzle migration journal) · `syntax` (Python, shell) · `r074` (R-074 of
+TB-169: Drizzle select without a limit, `process.env` outside the config module, Telegram without `parse_mode`;
+warnings, minus `r074-baseline.json`; a rule is switched off in `r074-rules.json`). Exit 1 on any
 error that `infra/checks/allow.txt` does not allow; warnings never fail. What each external gate adds in CI
 (shellcheck, actionlint, OSV, integration tests) — `infra/checks/README.md`. Stdlib only.
 """
@@ -20,10 +22,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import common  # noqa: E402
 import data  # noqa: E402
 import hygiene  # noqa: E402
+import r074  # noqa: E402
 import secrets_scan  # noqa: E402
 import syntax  # noqa: E402
 
-CHECKS = ('secrets', 'hygiene', 'data', 'syntax')
+CHECKS = ('secrets', 'hygiene', 'data', 'syntax', 'r074')
 
 
 def collect(root, only=CHECKS, base=None):
@@ -38,6 +41,8 @@ def collect(root, only=CHECKS, base=None):
         found += data.run(root, files, common.read_text)
     if 'syntax' in only:
         found += syntax.run(root, files, common.read_text)
+    if 'r074' in only:
+        found += r074.run(root, files, common.read_text)
     rules = common.load_allow(root)
     return [f for f in found if not common.allowed(f, rules)], len(files)
 

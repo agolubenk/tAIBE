@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import rollbackCardHistory from "@/fetchers/forest/rollback-card-history";
 import { forestKeys } from "@/hooks/queries/forest/forest-keys";
+import { refusalWords } from "@/lib/forest-refusal";
 import { toast } from "@/lib/toast";
 
 function useRollbackCard(workspaceId: string, taskId: string) {
@@ -22,7 +23,12 @@ function useRollbackCard(workspaceId: string, taskId: string) {
       ]);
     },
     onError: (error) => {
-      toast.error(error.message || t("tasks:card.toast.rollbackError"));
+      // A rollback that would close a permanent question is refused (TB-45
+      // rule 1, `restore-task.ts`): name the reason.
+      toast.error(
+        refusalWords(error, t) ??
+          (error.message || t("tasks:card.toast.rollbackError")),
+      );
     },
   });
 }

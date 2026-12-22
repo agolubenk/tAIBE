@@ -20,6 +20,7 @@ export function defaultFields(taskId: string): Record<string, unknown> {
     updatedAt,
     revision,
     mirrored,
+    nextDueAt,
     ...fields
   } = toCardMeta(taskId);
   return fields;

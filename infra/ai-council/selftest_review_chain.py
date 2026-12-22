@@ -130,6 +130,82 @@ def _lock_and_mismatch(check, gr, tmp: Path) -> None:
           and gr.resume_mismatch({"_meta": {"pr": "7"}}, "7", "abc") and not gr.resume_mismatch(prior, "7", "abc"))
 
 
+# Держатель замка в отдельном процессе: настоящий opencode не вызывается (OPS-61), runner-заглушка держит замок
+# HOLD с и пишет имя процесса в журнал под замком — журнал и есть порядок захватов.
+_CHAIN = """
+import os, sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import opencode_client as oc
+lock, log, go, name, mg = Path(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5], Path(sys.argv[6])
+oc.MEMGUARD_STATE, oc.LOCK_POLL = mg, 0.02
+class Held:
+    returncode, pid = 0, 0
+    def communicate(self, timeout=None):
+        time.sleep(0.15)
+        return '{"verdict": "accept"}', ""
+def runner(argv, **kw):
+    with open(log, "a") as f:
+        f.write(name + "\\n")
+    return Held()
+client = oc.OpencodeClient(binary=sys.executable, timeout=30, lock_path=lock, runner=runner, killer=lambda _p: None)
+while not os.path.exists(go):
+    time.sleep(0.005)
+for _ in range(4):
+    assert client.chat("pr-" + name, "r", "m", [{"role": "user", "content": "p"}]).ok
+"""
+
+
+def _fair_queue(check, tmp: Path) -> None:
+    import os
+    import time
+    import opencode_client as oc
+    here, lock, log, go = Path(__file__).resolve().parent, tmp / "fair.lock", tmp / "fair.log", tmp / "fair.go"
+    script, mg = tmp / "chain.py", tmp / "memguard.json"
+    script.write_text(_CHAIN)
+    mg.write_text(json.dumps({"level": "ok"}))
+    procs = [subprocess.Popen([sys.executable, "-I", str(script), str(here), str(lock), str(log), str(go), name,
+                               str(mg)]) for name in "AB"]
+    time.sleep(0.3)
+    go.touch()
+    codes = [p.wait(timeout=60) for p in procs]
+    order = log.read_text().split() if log.exists() else []
+    repeats = sum(a == b for a, b in zip(order, order[1:]))
+    check("opencode: две цепочки в отдельных процессах чередуются 1:1 по вызовам, без паузы в раннере (OPS-61)",
+          codes == [0, 0] and sorted(order) == list("AAAABBBB") and repeats == 0, f"{codes} {''.join(order)}")
+    check("opencode: после захватов очередь ждущих пуста", not any(lock.with_suffix(".waiters").iterdir()))
+
+    queue = tmp / "dead.waiters"
+    queue.mkdir()
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone.wait()
+    dead = queue / f"{1:020d}-{gone.pid}"
+    dead.touch()
+    client = oc.OpencodeClient(binary=sys.executable, timeout=5, lock_path=tmp / "dead.lock",
+                               runner=_runner(_Proc(0, "{}"), []), killer=lambda _p: None)
+    began = time.monotonic()
+    res = client.chat("pr-1", "r", "m", [{"role": "user", "content": "p"}])
+    check("opencode: метка мёртвого процесса не держит замок и убирается",
+          res.ok and time.monotonic() - began < oc.LOCK_POLL and not dead.exists(), res.error)
+
+    queue = tmp / "stale.waiters"
+    queue.mkdir()
+    alive = queue / f"{1:020d}-{os.getpid()}"
+    alive.touch()
+    ticks, poll = iter([0, 0, oc.YIELD_MAX + 1]), oc.LOCK_POLL
+    oc.LOCK_POLL = 0.001
+    try:
+        seen: list = []
+        client = oc.OpencodeClient(binary=sys.executable, timeout=oc.YIELD_MAX * 3, lock_path=tmp / "stale.lock",
+                                   clock=lambda: next(ticks), runner=_runner(_Proc(0, "{}"), seen),
+                                   killer=lambda _p: None)
+        res = client.chat("pr-1", "r", "m", [{"role": "user", "content": "p"}])
+    finally:
+        oc.LOCK_POLL = poll
+    check("opencode: живая чужая метка (переиспользованный pid) задерживает не дольше YIELD_MAX",
+          res.ok and len(seen) == 1 and alive.exists(), res.error)
+
+
 def _host(check, tmp: Path) -> None:
     """OPS-56: без TAIBE_HOST_ROOT review_chain.sh берёт хост из instances/, а не ищет базу в папке слоя."""
     import os
@@ -158,6 +234,56 @@ def _host(check, tmp: Path) -> None:
           got == [(0, "host=/instances/host"), (0, "host=/instances/host"), (0, "host=/env/host"), (1, "")],
           str(got))
 
+    # OPS-115: кредиты GLM — до первого вызова модели; размер диффа — из плана (--dry-run), цена PR — в журнал.
+    calls, gate = tmp / "chain-calls.txt", tmp / "glm_quota_stub.py"
+    (root / "infra/ai-council/glm_pr_review.py").write_text(
+        f"import sys\nopen({str(calls)!r}, 'a').write('review ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+        "print('план: 4 линз, 12 вызовов; дифф 41084 симв., файлов 11' if '--dry-run' in sys.argv else 'ok')\n")
+
+    def gated(can_rc, extra=None):
+        calls.write_text("")
+        gate.write_text(f"import subprocess, sys\nopen({str(calls)!r}, 'a').write('quota ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+                        f"if {can_rc}:\n    sys.exit({can_rc})\n"
+                        "a = sys.argv[1:]\n"
+                        "rc = subprocess.call(a[a.index('--') + 1:]) if a[0] == 'run' else 0\n"
+                        f"open({str(calls)!r}, 'a').write('quota end\\n')\n"
+                        "sys.exit(rc)\n")
+        env = {k: v for k, v in os.environ.items() if k != "TAIBE_HOST_ROOT"}
+        env.update(REVIEW_CHAIN_FORCE="glm", GLM_QUOTA_PY=str(gate), TAIBE_HOST_ROOT="/env/host", **(extra or {}))
+        p = subprocess.run(["bash", str(root / "infra/ai-council/review_chain.sh"), "1", str(tmp / "rc.json")],
+                           capture_output=True, text=True, env=env, cwd="/", timeout=30)
+        seen = calls.read_text().splitlines()
+        return p.returncode, seen, [s for s in seen if s.startswith("review ") and "--dry-run" not in s]
+
+    # Формат строки плана настоящего glm_pr_review.py — тот, что разбирает sed цепочки (размер диффа для цены PR).
+    import re
+    diff = tmp / "plan.diff"
+    diff.write_text("diff --git a/x.py b/x.py\n--- a/x.py\n+++ b/x.py\n@@ -1 +1 @@\n-a\n+b\n")
+    (tmp / "plan-body.txt").write_text("b")
+    real_plan = subprocess.run([sys.executable, str(Path(__file__).with_name("glm_pr_review.py")), "1",
+                                str(tmp / "plan.json"), "--dry-run", "--diff-file", str(diff),
+                                "--body-file", str(tmp / "plan-body.txt")],
+                               capture_output=True, text=True, timeout=60, env={**os.environ, "GH_REPO": "o/r"})
+    sed = r"дифф \([0-9][0-9]*\) симв" in (root / "infra/ai-council/review_chain.sh").read_text() or None
+    sizes = re.findall(r"дифф ([0-9]+) симв", real_plan.stdout)
+    check("review_chain: размер диффа разбирается из плана настоящего glm_pr_review.py --dry-run",
+          real_plan.returncode == 0 and sed is not None and len(sizes) == 1 and int(sizes[0]) > 0,
+          f"rc={real_plan.returncode} {sizes} {real_plan.stdout[-200:]} {real_plan.stderr[-200:]}")
+
+    code, seen, real = gated(3)
+    check("review_chain: кредитов GLM не хватит или GLM занят (run → 3) — код 3, модель не вызвана, размер — из плана",
+          code == 3 and not real and any(s.startswith("quota run --kind pr --peak-ok --label pr-") and
+                                         "--size 41084 -- python3" in s for s in seen), f"{code} {seen}")
+    code, seen, real = gated(0)
+    runs = [s for s in seen if s.startswith("quota run")]
+    check("review_chain: кредиты есть — ревью GLM идёт внутри run (под замком и журналом), один вызов",
+          code == 0 and len(real) == 1 and "--backend glm" in real[0] and len(runs) == 1
+          and seen.index(runs[0]) < seen.index(real[0]) < seen.index("quota end"), f"{code} {seen}")
+    _code, seen, _real = gated(0, {"GLM_PEAK_OK": "0"})
+    runs_batch = [s for s in seen if s.startswith("quota run")]
+    check("review_chain: пакет (GLM_PEAK_OK=0) — run без --peak-ok, одиночное ревью — с ним",
+          len(runs_batch) == 1 and "--peak-ok" not in runs_batch[0] and "--peak-ok" in runs[0], f"{runs_batch} {runs}")
+
 
 def _timeouts(check, gr) -> None:
     import opencode_client as oc
@@ -175,5 +301,6 @@ def run(tmp: Path, check) -> None:
     _opencode(check, gr, tmp)
     _resume(check, gr)
     _lock_and_mismatch(check, gr, tmp)
+    _fair_queue(check, tmp)
     _host(check, tmp)
     _timeouts(check, gr)

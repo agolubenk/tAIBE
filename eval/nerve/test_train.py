@@ -249,6 +249,59 @@ class TrainTest(unittest.TestCase):
         self.assertEqual(self.views(fake), ["body,headRefOid", VIEW])
         self.assertEqual(len(self.events("pr.quorum")), 1)
 
+    # S60-2 (Ф2), лист L-D: поля строки документа релиза — ready, approved, quorum_at, hold, after
+
+    def test_quorum_sets_ready_approved_and_quorum_at_once_per_head(self):
+        head = "d1" * 20
+        self.poll(FakeGh([_pr(630, head)], comments={630: lenses(head)}))
+        p = self.pr(630)
+        at = self.t0.strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.assertEqual((p["ready"], p["approved"], p["quorum_at"]), (True, ["backend", "boards", "plan"], at))
+        self.assertNotIn("hold", p)
+        self.poll(FakeGh([_pr(630, head, "2026-11-04T11:00:00Z")], comments={630: lenses(head) + ["ок"]}), after=60)
+        self.assertEqual((self.pr(630)["ready"], self.pr(630)["quorum_at"]), (True, at), "та же голова — то же время")
+
+    def test_conflicting_before_quorum_is_not_ready_with_hold(self):
+        head = "d2" * 20
+        self.poll(FakeGh([_pr(631, head)], comments={631: lenses(head)}, mergeable={631: "CONFLICTING"}))
+        self.assertEqual((self.pr(631)["ready"], self.pr(631)["hold"]), (False, "конфликт"))
+        self.assertNotIn("quorum_at", self.pr(631))
+
+    def test_stack_hold_is_the_reason_text(self):
+        head = "d3" * 20
+        prs = [dict(_pr(632, "32" * 20), branch="fix/a", base="main"),
+               dict(_pr(633, head), branch="fix/b", base="fix/a")]
+        self.poll(FakeGh(prs, comments={633: lenses(head)}, default_branch="main"))
+        self.assertEqual((self.pr(633)["ready"], self.pr(633)["hold"]), (False, "ждёт #632"))
+
+    def test_unknown_hold(self):
+        head = "d4" * 20
+        self.poll(FakeGh([_pr(634, head)], comments={634: lenses(head)}, mergeable={634: "UNKNOWN"}))
+        self.assertEqual((self.pr(634)["ready"], self.pr(634)["hold"]), (False, "mergeable UNKNOWN"))
+
+    def test_conflict_after_a_merge_is_not_ready(self):
+        head = "d5" * 20
+        self.poll(FakeGh([_pr(635, head), _pr(636, "36" * 20)], comments={635: lenses(head)}))
+        self.assertTrue(self.pr(635)["ready"])
+        self.poll(FakeGh([_pr(635, head)], comments={635: lenses(head)}, merged=[636]), after=60)
+        self.poll(FakeGh([_pr(635, head)], comments={635: lenses(head)}, mergeable={635: "CONFLICTING"}), after=120)
+        self.assertEqual((self.pr(635)["ready"], self.pr(635)["hold"]), (False, "конфликт"))
+
+    def test_after_merge_heading_in_the_body(self):
+        heads = {637: "d7" * 20, 638: "d8" * 20}
+        bodies = {637: "## Что\n\nтекст\n\n## После мёржа\n\n`deploy.py`", 638: "## Что\n\nпосле мёржа — ничего"}
+        self.poll(FakeGh([_pr(n, h) for n, h in heads.items()], bodies=bodies))
+        self.assertEqual((self.pr(637)["after"], self.pr(638)["after"]), (True, False))
+
+    def test_changes_on_the_head_is_not_ready_and_clears_the_hold(self):
+        head = "d9" * 20
+        self.poll(FakeGh([_pr(639, head)], comments={639: lenses(head)}, mergeable={639: "CONFLICTING"}))
+        self.assertEqual(self.pr(639)["hold"], "конфликт")
+        comments = {639: lenses(head, 2) + [f"{LENSES[2]}: changes на {head[:7]}"]}
+        self.poll(FakeGh([_pr(639, head, "2026-11-04T11:00:00Z")], comments=comments), after=60)
+        self.assertFalse(self.pr(639)["ready"])
+        self.assertNotIn("hold", self.pr(639))
+
 
 if __name__ == "__main__":
     unittest.main()

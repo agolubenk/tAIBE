@@ -20,6 +20,7 @@ function task(id: string, dueDate: Date | null): AssignedTask {
     projectSlug: "WEB",
     projectIcon: null,
     labels: [],
+    permanence: null,
   };
 }
 

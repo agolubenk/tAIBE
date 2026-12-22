@@ -144,10 +144,28 @@ export {
   REAUTH_FRESH_SECONDS,
   REAUTH_METHODS,
   REAUTH_ROUTES,
+  REAUTH_SEND_CODE_LIMIT,
+  REAUTH_SEND_CODE_WINDOW_SECONDS,
   type ReauthError,
   type ReauthErrorBody,
   type ReauthMethod,
 } from "./reauth.js";
+
+export {
+  EMAIL_CHANGE_DENY_HINT,
+  EMAIL_CHANGE_ERRORS,
+  EMAIL_CHANGE_MAX_PER_HOUR,
+  EMAIL_CHANGE_PAGE,
+  EMAIL_CHANGE_ROUTES,
+  EMAIL_CHANGE_TTL_HOURS,
+  type EmailChangeConfirmed,
+  type EmailChangeDenied,
+  type EmailChangeError,
+  type EmailChangeInspect,
+  type EmailChangeStatus,
+  type EmailChangeStep,
+  maskEmail,
+} from "./email-change.js";
 
 export {
   isAllowedUsername,

@@ -189,12 +189,13 @@ class StatusTest(Base):
                       P(501, 1, 501, "ttys002", "claude --name taibe-plan-cd34"),
                       P(502, 1, 502, "ttys003", "claude --name taibe-backend-ef56")])
         self.spec(list_panes_wait=["@1\t/dev/ttys001\t\n@2\t/dev/ttys002\ti\n@3\t/dev/ttys003\tw\n", 0])
-        with mock.patch("builtins.print") as pr:
+        with mock.patch("builtins.print") as pr, \
+                mock.patch.dict(os.environ, {"TAIBE_HARNESS_FILE": str(Path(self.tmp.name) / "harness")}):
             T.status_line(sx)
         sets = next(c for c in self.calls() if c[0] == "set-option")
         self.assertEqual(sets, ["set-option", "-w", "-t", "@1", "@wait", "w", ";",
                                 "set-option", "-w", "-t", "@3", "@wait", ""])  # @2 уже «i» — не трогаем
-        self.assertEqual(pr.call_args.args[0], "! 1 ждут · 1 свободны · ролей в tmux 3")
+        self.assertEqual(pr.call_args.args[0], "Claude · ! 1 ждут · 1 свободны · ролей в tmux 3")  # исполнитель — первым
 
     def test_next_waiting_wraps_and_prefers_waiting(self):
         self.spec(list_windows=["@1\ti\n@2\tw\n@3\t\n@4\tw\n", 0])

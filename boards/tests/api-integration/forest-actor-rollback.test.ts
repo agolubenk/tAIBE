@@ -445,6 +445,40 @@ describe("API integration: rollback of one actor (R-023 S43-1)", () => {
     expect((await task(t.id))?.title).toBe("y");
   });
 
+  it("leaves the status of a card that became a permanent question (TB-45 rule 1) and rolls back the rest", async () => {
+    const forest = await createForest();
+    const actor = `key:${await keyId(forest)}`;
+    const held = await addTask(forest.project.id, "Held");
+    const free = await addTask(forest.project.id, "Free");
+    if (!held || !free) throw new Error("no tasks");
+    const since = await dbNow();
+    await editAs(`${actor}:s1`, held.id, { status: "in-progress" });
+    await editAs(`${actor}:s1`, free.id, { status: "in-progress" });
+    await db.insert(cardMetaTable).values({
+      taskId: held.id,
+      workspaceId: forest.workspace.id,
+      updatedBy: "owner",
+      permanence: "focus",
+      permanenceParams: { state: "dormant" },
+    });
+    await disableKey(actor.slice(4));
+
+    const done = await rollback(forest, actor, since, 2);
+    expect(done.status).toBe(200);
+    const cards = done.body.cards as { taskId: string }[];
+    expect(cards.find((card) => card.taskId === held.id)).toMatchObject({
+      ok: false,
+      reverted: 0,
+      error: expect.stringContaining("permanent"),
+    });
+    expect(cards.find((card) => card.taskId === free.id)).toMatchObject({
+      ok: true,
+      reverted: 1,
+    });
+    expect((await task(held.id))?.status).toBe("in-progress");
+    expect((await task(free.id))?.status).toBe(free.status);
+  });
+
   it("rolls back 250 edits in two portions (AC-10)", async () => {
     const forest = await createForest();
     const actor = `key:${await keyId(forest)}`;

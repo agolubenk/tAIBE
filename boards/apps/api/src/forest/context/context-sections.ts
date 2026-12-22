@@ -5,6 +5,8 @@ export const CONTEXT_LIMITS = {
   relations: 20,
   history: 10,
   approvals: 10,
+  // TB-45 rule 9: accepted cards of the tree and sector, within 4 KB.
+  knownIssues: 10,
 } as const;
 
 export type ContextSection = keyof typeof CONTEXT_LIMITS;

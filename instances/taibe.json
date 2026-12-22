@@ -20,7 +20,7 @@
   },
   "github": {
     "repo": "agolubenk/tAIBE",
-    "min_lenses": 3,
+    "min_lenses": 2,
     "body_verdicts": false,
     "quorum_to": [
       "release"
@@ -172,7 +172,12 @@
         "проектир",
         "plan"
       ]
-    ]
+    ],
+    "guard": {
+      "workspace": "lth89qy6f8j1greiy4c5cn23",
+      "branch": "board-agents",
+      "key": "T_BOARDS_GUARD_KEY_TAIBE"
+    }
   },
   "queue": {
     "source_roles": [

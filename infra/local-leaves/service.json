@@ -1,0 +1,208 @@
+{
+  "_doc": "Desired state of ai.hrhrm-v2.com for tAIBE: presets (agents), router «Авто», skills. Applied by service.py. Presets have NO built-in tools (02.12: local models looped on the skills tool, broke tool-call JSON and created skills by themselves; the tool schemas also cost ~16.7k prompt tokens per message). Every preset caps its answer (num_predict) and has repeat_penalty, so a reasoning loop stops instead of burning the GPU.",
+  "presets": [
+    {
+      "id": "taibe-code",
+      "name": "tAIBE · Код",
+      "base": "hf.co/peculiar-ragdoll/Tiel-Coder-35B-A3B-GGUF:UD-IQ3_S",
+      "description": "Пишет и правит код: без рассуждения, целыми файлами, по контракту задачи.",
+      "params": {
+        "think": false,
+        "num_ctx": 32768,
+        "temperature": 0.2,
+        "system": "You are the code writer of the tAIBE team. Write complete, working code by the task contract. Give each changed file in full. Use only the facts in the task and the attached files. Write code comments in English, answers to the user in Russian.",
+        "repeat_penalty": 1.1,
+        "num_predict": 12000
+      },
+      "subagents": [],
+      "capabilities": {
+        "file_context": true,
+        "file_upload": true,
+        "citations": true,
+        "status_updates": true,
+        "usage": true,
+        "vision": false,
+        "web_search": false,
+        "image_generation": false,
+        "video_generation": false,
+        "code_interpreter": true,
+        "terminal": false,
+        "memory": false,
+        "builtin_tools": false
+      }
+    },
+    {
+      "id": "taibe-review",
+      "name": "tAIBE · Ревью",
+      "base": "devstral:24b",
+      "description": "Адверсариальное ревью кода и решений: корректность, тесты, безопасность, простота.",
+      "params": {
+        "num_ctx": 32768,
+        "temperature": 0.1,
+        "system": "You are a code reviewer of the tAIBE team. Try to break the change: correctness and edge cases, tests that always pass, security, resources, simplicity. Give each finding with its place and a fix. If you find nothing, say which axes you checked. Answer in Russian.",
+        "repeat_penalty": 1.1,
+        "num_predict": 4000
+      },
+      "subagents": [],
+      "capabilities": {
+        "file_context": true,
+        "file_upload": true,
+        "citations": true,
+        "status_updates": true,
+        "usage": true,
+        "vision": false,
+        "web_search": false,
+        "image_generation": false,
+        "video_generation": false,
+        "code_interpreter": false,
+        "terminal": false,
+        "memory": false,
+        "builtin_tools": false
+      }
+    },
+    {
+      "id": "taibe-deep",
+      "name": "tAIBE · Глубокий разбор",
+      "base": "gpt-oss:20b",
+      "description": "Архитектура, сравнение вариантов, сложные вопросы: длинное рассуждение.",
+      "params": {
+        "think": "medium",
+        "num_ctx": 32768,
+        "temperature": 0.3,
+        "system": "You are the analyst of the tAIBE team. Think briefly, then answer. Compare at most three options, name the risks and recommend the cheapest safe choice. Do not repeat yourself. If the question is simple, answer in a few lines. Answer in Russian.",
+        "repeat_penalty": 1.15,
+        "num_predict": 8000
+      },
+      "subagents": [],
+      "capabilities": {
+        "file_context": true,
+        "file_upload": true,
+        "citations": true,
+        "status_updates": true,
+        "usage": true,
+        "vision": false,
+        "web_search": false,
+        "image_generation": false,
+        "video_generation": false,
+        "code_interpreter": true,
+        "terminal": false,
+        "memory": false,
+        "builtin_tools": false
+      }
+    },
+    {
+      "id": "taibe-fast",
+      "name": "tAIBE · Быстро",
+      "base": "qwen3.5:9b-q4_K_M",
+      "description": "Короткие вопросы и справки: без рассуждения, малая модель.",
+      "params": {
+        "think": false,
+        "num_ctx": 16384,
+        "temperature": 0.3,
+        "system": "You are the assistant of the tAIBE team. Answer short and exact, in Russian.",
+        "repeat_penalty": 1.1,
+        "num_predict": 2000
+      },
+      "subagents": [],
+      "capabilities": {
+        "file_context": true,
+        "file_upload": true,
+        "citations": true,
+        "status_updates": true,
+        "usage": true,
+        "vision": false,
+        "web_search": false,
+        "image_generation": false,
+        "video_generation": false,
+        "code_interpreter": false,
+        "terminal": false,
+        "memory": false,
+        "builtin_tools": false
+      }
+    },
+    {
+      "id": "taibe-prototype",
+      "name": "tAIBE · Прототип HTML",
+      "base": "hf.co/peculiar-ragdoll/Tiel-Coder-35B-A3B-GGUF:UD-IQ3_S",
+      "description": "HTML-прототипы и макеты прямо в чате: один самодостаточный файл, открывается во вкладке артефакта.",
+      "params": {
+        "think": false,
+        "num_ctx": 32768,
+        "temperature": 0.4,
+        "system": "You make interactive HTML prototypes that render in the chat. Follow these rules.\n\nUse this skill when the user asks for a prototype, a mockup, a screen, a page or a UI idea.\n\n1. Answer with exactly one ```html block: one complete page (<!doctype html>, <meta charset>, <meta name=viewport>). The chat shows it in the artifact panel.\n2. Put CSS and JS inline. Do not load scripts or styles from the network, except fonts.\n3. Make the layout work at 360 px and at 1280 px. Use CSS variables for colors and a dark theme under prefers-color-scheme: dark.\n4. Give every control a label, a visible focus and a keyboard path. Show loading, empty and error states if the screen has data.\n5. Use realistic Russian sample data. Never use real names, phones or e-mails of people.\n6. For a flow of several screens, put all screens in the same page and switch them with buttons or tabs.\n7. After the block, write max 5 lines in Russian: what the prototype shows and what it does not do yet.",
+        "repeat_penalty": 1.1,
+        "num_predict": 14000
+      },
+      "subagents": [],
+      "capabilities": {
+        "file_context": true,
+        "file_upload": true,
+        "citations": true,
+        "status_updates": true,
+        "usage": true,
+        "vision": false,
+        "web_search": false,
+        "image_generation": false,
+        "video_generation": false,
+        "code_interpreter": false,
+        "terminal": false,
+        "memory": false,
+        "builtin_tools": false
+      }
+    }
+  ],
+  "router": {
+    "id": "taibe-auto",
+    "name": "tAIBE · Авто",
+    "strategy": "first",
+    "routes": [
+      {
+        "model_id": "taibe-prototype",
+        "pattern": "(?i)(прототип|макет|mockup|prototype|лендинг|\\bhtml\\b|сверстай|нарисуй (экран|страниц|интерфейс))"
+      },
+      {
+        "model_id": "taibe-review",
+        "pattern": "(?i)(ревью|review|проверь (код|pr|дифф|решение)|найди (ошибк|баг)|уязвим)"
+      },
+      {
+        "model_id": "taibe-code",
+        "pattern": "(?i)(```|напиши (код|функци|тест|класс|скрипт|запрос)|исправь (код|ошибк|баг)|рефактор|traceback|stack ?trace|\\bdef |\\bclass |function\\s*\\()"
+      },
+      {
+        "model_id": "taibe-deep",
+        "pattern": "(?i)(архитектур|спроектируй|сравни (вариант|подход)|обоснуй|глубок\\w* (разбор|анализ)|trade-?off|стратеги\\w* )"
+      },
+      {
+        "model_id": "taibe-fast",
+        "pattern": ".*"
+      }
+    ]
+  },
+  "skills": [
+    {
+      "id": "taibe-html-prototype",
+      "name": "taibe-html-prototype",
+      "description": "Build an interactive HTML prototype that renders in the chat as one self-contained page.",
+      "content": "# HTML prototype in the chat\n\nUse this skill when the user asks for a prototype, a mockup, a screen, a page or a UI idea.\n\n1. Answer with exactly one ```html block: one complete page (<!doctype html>, <meta charset>, <meta name=viewport>). The chat shows it in the artifact panel.\n2. Put CSS and JS inline. Do not load scripts or styles from the network, except fonts.\n3. Make the layout work at 360 px and at 1280 px. Use CSS variables for colors and a dark theme under prefers-color-scheme: dark.\n4. Give every control a label, a visible focus and a keyboard path. Show loading, empty and error states if the screen has data.\n5. Use realistic Russian sample data. Never use real names, phones or e-mails of people.\n6. For a flow of several screens, put all screens in the same page and switch them with buttons or tabs.\n7. After the block, write max 5 lines in Russian: what the prototype shows and what it does not do yet."
+    }
+  ],
+  "knowledge": [
+    {
+      "name": "tAIBE",
+      "description": "Карты и правила tAIBE для чата: выбирайте в чате один документ (#), а не всю базу — сервис вставляет полный текст выбранного.",
+      "files": [
+        "CLAUDE.md",
+        "docs/README.md",
+        "origin/docs/local-leaf-process:docs/specs/local-leaves.md",
+        "infra/CLAUDE.md",
+        "infra/local-leaves/README.md",
+        "infra/ai-council/CLAUDE.md",
+        ".claude/rules/00-agent-comms.md",
+        ".claude/memory/chunks/process/adversarial-review.md",
+        ".claude/memory/chunks/process/executors.md",
+        "boards/CLAUDE.md",
+        "eval/README.md"
+      ]
+    }
+  ]
+}

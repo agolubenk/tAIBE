@@ -24,6 +24,10 @@ PUT = 'mcp__owner-queue__oq_put'
 GET = 'mcp__owner-queue__oq_get'
 EXT = '~/.vscode/extensions/anthropic.claude-code-2.1.311-darwin-arm64/claude -p x'
 TS = 'ToolSearch'
+GT = 'mcp__hub__t-boards_1mcp_get_task'
+LC = 'mcp__hub__t-boards_1mcp_list_task_comments'
+FC = 'mcp__hub__t-boards_1mcp_forest_get_context'
+US = 'mcp__hub__t-boards_1mcp_update_task_status'
 
 
 def bash(command):
@@ -179,6 +183,17 @@ CASES = {
                   bash('gh pr list --search "SE-92 in:title" --state all'), bash('gh run list -w eval-ci.yml'),
                   bash('gh pr view 12'), bash('echo "gh pr list"'), bash('grep -rn "gh pr list" eval'),
                   bash('gh pr list --assignee @me'), bash('gh issue list -a @me --state open')],
+    },
+    # SE-163 (C-5, R-9): code mode hints — one read instead of card reads by parts, cm.py pr instead of gh pr view.
+    'tboards-card-context': {
+        'fire': [(GT, {'taskId': 'x', 'workspaceId': 'w'}), (LC, {'taskId': 'x', 'budget': 2500})],
+        'quiet': [(FC, {'taskId': 'x', 'workspaceId': 'w'}),
+                  (US, {'taskId': 'x', 'status': 'in-progress'})],
+    },
+    'gh-pr-view': {
+        'fire': [bash('gh pr view 445'), bash('gh -R o/r pr view 12 --json state'), bash('bash -c "gh pr view 1"')],
+        'quiet': [bash('python3 -I eval/tools/cm.py pr 172'), bash('gh pr diff 445'), bash('gh pr checks 445'),
+                  bash('echo "gh pr view 1"'), bash('grep -rn "gh pr view" docs')],
     },
     # evolve 17.11 (#451): the auto-mode classifier denies a role session's removal of do-not-merge (16.11).
     'dnm-label-remove': {

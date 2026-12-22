@@ -2,17 +2,9 @@ import { and, eq, sql } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import db from "../../database";
 import { cardMetaTable } from "../../database/forest-schema";
+import { isUniqueViolation } from "../../database/unique-violation";
+import type { PermanenceValues } from "../permanence/resolve-permanence";
 import type { CardMetaPatch } from "./card-patch";
-
-const UNIQUE_VIOLATION = "23505";
-
-function isUniqueViolation(error: unknown) {
-  const cause = (error as { cause?: { code?: string } })?.cause;
-  return (
-    (error as { code?: string })?.code === UNIQUE_VIOLATION ||
-    cause?.code === UNIQUE_VIOLATION
-  );
-}
 
 // Upsert: the first write creates the row with the defaults for the rest.
 // With expectedRevision (TB-142) the write is conditional in one statement and
@@ -21,10 +13,16 @@ function isUniqueViolation(error: unknown) {
 export async function writeCardMeta(input: {
   taskId: string;
   workspaceId: string;
-  patch: CardMetaPatch;
+  // The category fields come checked by resolvePermanence, with the reset
+  // of next_due_at when the category or schedule changes.
+  patch: Omit<CardMetaPatch, keyof PermanenceValues> &
+    Partial<PermanenceValues>;
   actorId: string;
   expectedRevision?: string | null;
+  // A category write runs in the transaction that holds the task row.
+  executor?: Pick<typeof db, "insert" | "update">;
 }) {
+  const executor = input.executor ?? db;
   const { costUsd, ...rest } = input.patch;
   const values = {
     ...rest,
@@ -41,7 +39,7 @@ export async function writeCardMeta(input: {
     ...values,
     updatedAt: sql`greatest(${values.updatedAt.toISOString()}::timestamp, date_trunc('milliseconds', ${cardMetaTable.updatedAt}) + interval '1 millisecond')`,
   };
-  const insert = db.insert(cardMetaTable).values({
+  const insert = executor.insert(cardMetaTable).values({
     taskId: input.taskId,
     workspaceId: input.workspaceId,
     ...values,
@@ -61,7 +59,7 @@ export async function writeCardMeta(input: {
         .returning();
       return row;
     }
-    const [row] = await db
+    const [row] = await executor
       .update(cardMetaTable)
       .set(set)
       .where(

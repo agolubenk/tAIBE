@@ -11,6 +11,8 @@ type MetaTextFieldProps = {
   disabled?: boolean;
   invalid?: boolean;
   inputMode?: "numeric" | "decimal";
+  // A date input for the dates of a permanent question (TB-45).
+  type?: "date" | "datetime-local";
 };
 
 export function MetaTextField({
@@ -23,6 +25,7 @@ export function MetaTextField({
   disabled = false,
   invalid = false,
   inputMode,
+  type,
 }: MetaTextFieldProps) {
   return (
     <div className="flex flex-col gap-1">
@@ -45,6 +48,7 @@ export function MetaTextField({
           disabled={disabled}
           aria-invalid={invalid || undefined}
           inputMode={inputMode}
+          type={type}
           onChange={(event) => onChange(event.target.value)}
         />
       )}

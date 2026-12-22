@@ -15,7 +15,7 @@
 # только хосты KNOWN_HOSTS. Notion заморожен (R-084): секций [sources.notion] и [outputs.notion_writeback] нет,
 # их появление — ошибка конфига. Снимок Notion в базе — архив: прогоны и корпус его помнят, в работу он не идёт.
 [sources.tboards]
-call_budget = 40                             # запросов на один вызов; лимит ключа — 100, сброс после 60 с тишины
+call_budget = 80                             # запросов на один вызов; лимит ключа — 100, сброс после 60 с тишины
 bug_weight = 2.0                             # ошибки обгоняют задачи в плане (rules/17 §2)
 review_slugs = ["in-review", "на-ревью"]     # колонки ревью; «на-ревью» — колонки, перенесённые из Notion
 final_slugs = ["done", "closed", "выполненные", "завершённые", "закрыто"]   # плюс completedAt (колонка с isFinal)
@@ -155,18 +155,24 @@ compress_threshold_chars = 4000   # ответ инструмента длинн
 # Модели. Потолок машины — 24 GB, поэтому max_resident_large жёстко = 1 (§4, C1)
 # ─────────────────────────────────────────────────────────────────────────────
 [models]
-ollama_url = "http://127.0.0.1:11434"
+# Решение владельца 02.12: консилиум работает на наших моделях ai.hrhrm-v2.com (owui_transport.py): curl с ключом из
+# Keychain, общий слот Mac с диспетчером листьев и ревью, ожидание свободного сервиса, чат сайта главнее, keep_alive 0.
+# Эмбеддинги остаются на Ollama этого Mac (embed_url): индекс построен qwen3-embedding, на сервисе её нет.
+# 2026-12-12: локальные не-эмбеддинговые модели Mac удалены (чистка диска) — роли берёт сервис.
+# Вернуть Ollama Mac — ollama_url = "http://127.0.0.1:11434", прежние имена моделей ролей (git log) и повторная загрузка.
+ollama_url = "https://ai.hrhrm-v2.com/ollama"
+embed_url = "http://127.0.0.1:11434"
 max_resident_large = 1
-profile = "adaptive"        # adaptive | fast | deep   (решение D4)
+profile = "deep"        # adaptive | fast | deep   (решение D4)
 batch_by_role = true        # свопы O(ролей), а не O(карточки × роли)
-keep_alive_active = "10m"
-request_timeout_seconds = 300
+keep_alive_active = "0"   # 19.12 владелец (d-lavaeon-qwen27-1912): на ai-server память — под Inkling, модель выгружается сразу после запроса
+request_timeout_seconds = 3000
 # B-72 (2026-08-30): без явного num_ctx Ollama грузит модели с дефолтным потолком 4096
 # независимо от n_ctx_train — обрывало ~24% локальных прогонов на середине JSON-ответа.
 # 8192 проверено эмпирически (VRAM-разница от 4096 незначительна, ~15 MB). Единое значение
 # на все роли — per-call пересчёт заставлял бы Ollama пересоздавать runner (эффективно
 # reload) для L-моделей на каждый вызов вместо одного свопа на батч (см. ollama.py).
-num_ctx = 8192
+num_ctx = 16384           # сервис: GPU ~14 ГБ; 16k — проверенный запас для промптов консилиума и ответа JSON
 # Memory-guard (2026-10-04): L-модель не грузится, если ей некуда встать без своп-трэша
 # (ollama.memory_snapshot: free/inactive/давление памяти macOS). Замер: при занятом свопе
 # загрузка 17 GB шла дольше 5-минутного таймаута Ollama — серия из 95 карточек ушла в
@@ -180,46 +186,47 @@ memory_backoff_seconds = 600
 large_threshold_gb = 9.0
 
 # Тир L — резидентно не более одной за раз. Размеры для контроля бюджета.
-# С 2026-10-23 пусто после d-mac-models = drop-4 (владелец удалил qwen3-coder:30b, qwen3.6:27b
-# и mistral-small3.2); 2026-10-28 вернулся один Tiel-Coder — решение владельца в диалоге.
-# Любая модель тяжелее large_threshold_gb всё равно идёт по L-правилам.
+# 2026-12-12: на Mac не осталось локальных не-эмбеддинговых моделей (чистка диска) —
+# L-тир целиком на моделях сервиса. Любая модель тяжелее large_threshold_gb
+# всё равно идёт по L-правилам.
 [models.large]
-# Tiel-Coder 35B-A3B (Ornith-1.5, qwen3.5-moe), unsloth-dynamic IQ3_S + MTP + mmproj.
-# Ставится npm run ollama:tiel-coder (GGUF 14.07 ГБ в infra/local/ollama/gguf/, gitignored).
-"tiel-coder:35b-a3b-iq3s" = 13.1
+# Модели сервиса (02.12, /ollama/api/tags): тяжёлые — по одной резидентно.
+"hf.co/peculiar-ragdoll/Tiel-Coder-35B-A3B-GGUF:UD-IQ3_S" = 14.6
+"devstral:24b" = 14.3
+"gpt-oss:20b" = 13.8
+"hf.co/mradermacher/Kimi-VL-A3B-Thinking-2506-GGUF:Q4_K_M" = 11.2
 
-# Триажный проход. Роль skeptic здесь НЕ задана намеренно: после вывода DeepSeek
-# третьей независимой S-модели на машине не осталось (установлены только qwen2.5:7b
-# и glm4), а два прогона одной и той же модели под разными промптами независимым
-# мнением не являются — это иллюзия консилиума. Скептик включается в `deep`.
-# Хочешь полную тройку и в триаже — поставь ЛЮБУЮ третью S-модель (~5 GB) и впиши сюда.
+# Триажный проход. Роль skeptic здесь НЕ задана намеренно: на сервисе всего две лёгкие
+# S-модели (qwen3.5:9b и glm4), а два прогона одной и той же модели под разными промптами
+# независимым мнением не являются — это иллюзия консилиума. Скептик включается в `deep`.
+# Хочешь полную тройку и в триаже — поставь на сервис ЛЮБУЮ третью S-модель и впиши сюда.
 [models.roles.fast]
-"proposer.code" = "qwen2.5:7b"
+"proposer.code" = "qwen3.5:9b-q4_K_M"
 "proposer.arch" = "glm4:latest"
-arbiter = "glm4:latest"
-extractor = "qwen2.5:7b"
-embed = "nomic-embed-text:latest"
+arbiter = "devstral:24b"          # владелец 16.12: арбитр — третье семейство, своё предложение не судит (L-модель)
+extractor = "glm4:latest"
+embed = "qwen3-embedding:0.6b"
 
-# Тяжёлый проход. С 2026-10-28 код-предложения даёт локальный Tiel-Coder 35B-A3B (L-модель
-# из [models.large]: одна резидентно, батчи ролей строго последовательно — deep стал медленнее
+# Тяжёлый проход. Код-предложения даёт Tiel-Coder 35B-A3B сервиса (L-модель
+# из [models.large]: одна резидентно, батчи ролей строго последовательно — deep медленнее
 # на свопах модели, но экономит один облачный вызов на карточку). Архитектура и арбитр — облако,
-# как в `cloud`; скептик — локальный glm4 (другая линейка: другой корпус, другие систематические
+# как в `cloud`; скептик — glm4 сервиса (другая линейка: другой корпус, другие систематические
 # ошибки). Арбитр — третья модель: он не оценивает своё предложение (Tiel-Coder ≠ glm-4.7 ≠ glm-5.2,
 # независимость предложений сохранена). Без облака (квота, ключ) прогон ждёт сброса квоты
 # (CloudQuotaWait), а не падает. В deep поднимаются только critical/P0.
 [models.roles.deep]
-"proposer.code" = "tiel-coder:35b-a3b-iq3s"
-"proposer.arch" = "free"
+"proposer.code" = "hf.co/peculiar-ragdoll/Tiel-Coder-35B-A3B-GGUF:UD-IQ3_S"
+"proposer.arch" = "gpt-oss:20b"
 "proposer.skeptic" = "glm4:latest"
-arbiter = "free"
-extractor = "free"
-embed = "nomic-embed-text:latest"
+arbiter = "devstral:24b"
+extractor = "hf.co/mradermacher/Kimi-VL-A3B-Thinking-2506-GGUF:Q4_K_M"
+embed = "qwen3-embedding:0.6b"
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Профили с облачными участниками. Здесь GLM не «разрешает тупик» (это §4а,
 # models.cloud.escalate_when), а сидит в самом консилиуме наравне с локальными.
 #
-# Различать модели по имени НЕЛЬЗЯ: `glm4:latest` — локальный тег Ollama,
+# Различать модели по имени НЕЛЬЗЯ: `glm4:latest` — тег Ollama сервиса ai.hrhrm-v2.com,
 # `glm-4.6` — облачная модель Z.AI. Маршрутизация идёт по ростеру провайдеров
 # (models.cloud.providers.*.models), см. Council.is_cloud_model.
 #
@@ -240,25 +247,25 @@ embed = "nomic-embed-text:latest"
 #
 # Скептик в `cloud` намеренно не задан: третья ступень лестницы — тот же корпус
 # и тот же провайдер, что и первые две, независимым мнением она не является.
-# Роль скептика лучше держит локальный glm4 (см. комментарий к models.roles.deep).
+# Роль скептика лучше держит glm4 сервиса (см. комментарий к models.roles.deep).
 #
-# hybrid с 2026-10-28 — локальные предлагающие из `fast`, арбитр на бесплатной авторотации
+# hybrid — предлагающие из `fast` на сервисе, арбитр на бесплатной авторотации
 # OpenRouter (пул auto провайдера local_gateway; решение владельца hybrid_primary): 0 вызовов
 # подписки GLM на карточку, окно остаётся для deep. Скептика нет: glm4 уже proposer.arch,
 # а две роли на одной модели независимыми мнениями не являются.
 [models.roles.hybrid]
-"proposer.code" = "tiel-coder:35b-a3b-iq3s"
+"proposer.code" = "hf.co/peculiar-ragdoll/Tiel-Coder-35B-A3B-GGUF:UD-IQ3_S"
 "proposer.arch" = "glm4:latest"
 arbiter = "free"              # local_gateway: бесплатный OpenRouter, ротация на каждый запрос
 extractor = "free"
-embed = "nomic-embed-text:latest"
+embed = "qwen3-embedding:0.6b"
 
 [models.roles.cloud]
 "proposer.code" = "free"
 "proposer.arch" = "free"
 arbiter = "free"
-extractor = "tiel-coder:35b-a3b-iq3s"      # служебные роли остаются локальными: они дёргаются часто
-embed = "nomic-embed-text:latest"
+extractor = "free"                          # служебные роли на бесплатном пуле local_gateway: подписку не жгут
+embed = "qwen3-embedding:0.6b"
 
 # Кто из триажа поднимается в тяжёлый проход
 # Решение владельца d-council-run = narrow (2026-10-17): deep — только critical и P0. Прежние правила
@@ -661,12 +668,12 @@ language_gate = true
 # идёт 7+ минут, то есть 420 с не хватало даже на профиль fast — карточка вылетала
 # по таймауту вместо вердикта. 900 с — с запасом; арбитр получает остаток бюджета
 # как request timeout (council.py arbitrate), поэтому лимит теперь реальный, а не декларация.
-max_wall_seconds_per_card = 900
+max_wall_seconds_per_card = 9000
 max_rounds = 5
 rebuttal_rounds = 1
 abstain_threshold = 9         # из 15 по рубрике
 max_hallucinations = 2
-scope_agreement_min = 0.25    # Jaccard по touched.files между предложениями
+scope_agreement_min = 0.45    # Jaccard по touched.files между предложениями
 # Второй, более фундаментальный признак сырой постановки: расхождение не в РЕШЕНИИ
 # (файлы могут формально совпасть), а в понимании ЦЕЛИ — каждый proposer по-своему
 # прочёл, что вообще нужно сделать. Порог ниже, чем у scope_agreement_min: Jaccard по

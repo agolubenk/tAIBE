@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import type db from "../../database";
 import { columnTable, taskTable } from "../../database/schema";
 import { assertValidTaskStatus } from "../validate-task-fields";
+import { assertStatusMayChange } from "../../forest/permanence/permanent-status";
 
 type TaskTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Task = typeof taskTable.$inferSelect;
@@ -37,6 +38,11 @@ export async function applyTaskStatusInTx(
       message: "Карточка в Брёвнах — терминальный статус",
     });
   }
+
+  // Rule 1 (TB-45): a permanent question keeps its status.
+  await assertStatusMayChange(tx, [
+    { taskId: before.id, from: before.status, to: status },
+  ]);
 
   const [updated] = await tx
     .update(taskTable)

@@ -1,4 +1,8 @@
-import { PASSKEY_ALERT_ROUTES, REAUTH_ROUTES } from "@kaneo/permissions";
+import {
+  EMAIL_CHANGE_ROUTES,
+  PASSKEY_ALERT_ROUTES,
+  REAUTH_ROUTES,
+} from "@kaneo/permissions";
 
 type Env = Record<string, string | undefined>;
 type Rule = { window: number; max: number };
@@ -23,6 +27,11 @@ export const AUTH_RATE_LIMIT_RULES: Record<string, Rule> = {
   // «This wasn't me»: open without a session, the token is the proof.
   [PASSKEY_ALERT_ROUTES.inspect]: { window: 60, max: 10 },
   [PASSKEY_ALERT_ROUTES.confirm]: { window: 60, max: 5 },
+  // TB-31 R-4: the link from an email. Starts and resends have their own
+  // counter per user, not per IP (email-change/rate.ts).
+  [EMAIL_CHANGE_ROUTES.inspect]: { window: 60, max: 10 },
+  [EMAIL_CHANGE_ROUTES.confirm]: { window: 60, max: 10 },
+  [EMAIL_CHANGE_ROUTES.deny]: { window: 60, max: 10 },
   "/sign-in/magic-link": { window: 60, max: 3 },
   "/sign-in/email-otp": { window: 60, max: 3 },
   [REAUTH_ROUTES.password]: { window: 60, max: 5 },

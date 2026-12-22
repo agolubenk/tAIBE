@@ -6,6 +6,7 @@ import { publishEvent } from "../../events";
 import { assertValidTaskStatus } from "../validate-task-fields";
 import { assertTaskPosition } from "./next-task-position";
 import { publishTaskMutation } from "./task-mutation-effects";
+import { assertStatusMayChange } from "../../forest/permanence/permanent-status";
 
 type Reorder = { id: string; position: number; status?: string };
 export default async function reorderTasks(
@@ -95,6 +96,16 @@ export default async function reorderTasks(
     // Brevna guards (spec R-007, D-011) on drag-and-drop moves: same rules as
     // the status endpoint — into the timber yard only from done, never out.
     const priorById = new Map(before.map((task) => [task.id, task]));
+    // Rule 1 (TB-45): a drag does not move a permanent question either.
+    await assertStatusMayChange(
+      tx,
+      tasks.flatMap((task) => {
+        const prior = priorById.get(task.id);
+        return task.status === undefined || !prior
+          ? []
+          : [{ taskId: task.id, from: prior.status, to: task.status }];
+      }),
+    );
     for (const task of tasks) {
       if (task.status === undefined) continue;
       const prior = priorById.get(task.id);

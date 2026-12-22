@@ -54,8 +54,13 @@ DEFAULT_LENSES: dict = {
     },
     "ресурсы": "стоимость на всех уровнях: сервер (CPU, память, запросы к БД, N+1, очереди), сеть и браузер на 3G и "
                "слабом Android, квоты и платные вызовы, машина разработчика. Отличай измеренное от гипотезы",
-    "продукт и простота": "что меняется для пользователя, обратная совместимость, понятность ошибок и пустых "
-                          "состояний, i18n; лишняя сложность и дублирование — можно ли проще",
+    "продукт и простота": {
+        "focus": "что меняется для пользователя, обратная совместимость, понятность ошибок и пустых "
+                 "состояний, i18n; лишняя сложность и дублирование — можно ли проще",
+        # С делением (owui) — без частей тестов: живой прогон цикла на #641 16.12 — 4 из 4 находок по тестам шум,
+        # ~500 с на часть. Без деления (GLM, opencode) поле не действует: дифф целиком.
+        "skip": ["tests"],
+    },
     "безопасность и контракт": "доступ между компаниями и ролями, ввод извне (тела запросов, файлы, вебхуки), "
                                "секреты и персональные данные в логах и ответах, контракт API и типы",
 }
@@ -185,11 +190,11 @@ def normalize_lenses(raw: dict) -> dict:
     out = {}
     for name, spec in raw.items():
         if isinstance(spec, str):
-            out[name] = {"focus": spec, "split": False}
-        elif isinstance(spec, dict) and isinstance(spec.get("focus", ""), str):
-            out[name] = {"focus": spec.get("focus", ""), "split": bool(spec.get("split"))}
+            out[name] = {"focus": spec, "split": False, "skip": []}
+        elif isinstance(spec, dict) and isinstance(spec.get("focus", ""), str) and set(spec.get("skip") or []) <= set(GROUPS):
+            out[name] = {"focus": spec.get("focus", ""), "split": bool(spec.get("split")), "skip": list(spec.get("skip") or [])}
         else:
-            raise ValueError(f"линза «{name}»: ожидается строка или {{\"focus\": …, \"split\": …}}")
+            raise ValueError(f"линза «{name}»: ожидается строка или {{\"focus\": …, \"split\": …, \"skip\": {list(GROUPS)}}}")
     if not out:
         raise ValueError("ни одной линзы")
     return out
@@ -201,8 +206,9 @@ def plan_calls(lenses: dict, diff: str, chunk_chars: int) -> tuple[list[Call], l
     whole = "".join(section for path, section in split_diff(diff) if file_group(path) != "generated")
     calls: list[Call] = []
     for name, spec in normalize_lenses(lenses).items():
+        mine = [p for p in parts if p.group not in spec["skip"]] or parts  # всё пропущено — линза видит всё
         if spec["split"] and len(parts) > 1:
-            calls.extend(Call(name, spec["focus"], p) for p in parts)
+            calls.extend(Call(name, spec["focus"], p) for p in mine)
         else:
             calls.append(Call(name, spec["focus"]))
     return calls, skipped, whole
@@ -350,6 +356,8 @@ def run_review(client, calls: list, *, pr: str, model: str, prompt_of, max_token
                 if isinstance(f, dict):
                     rec["findings"].append({**f, "part": label} if call.part else f)
             rec["checked"].extend(c for c in (parsed.get("checked") or []) if c not in rec["checked"])
+            if verdict == "fail" and backend == "owui":   # 02.12: «fail» локальной модели перепроверяет следующее звено
+                part.update(ok=False, kind="escalate", error="локальная модель: fail — к следующему звену цепочки")
         else:
             kind = "other" if res.ok else classify_failure(res.error)
             part.update(kind=kind, error=(res.error or no_verdict(parsed))[:300])
@@ -405,15 +413,15 @@ def _parse_args(argv):
     ap.add_argument("--body-file", default="")
     ap.add_argument("--repo", default="", help="репозиторий PR owner/name; иначе GH_REPO или папка вызывающего")
     ap.add_argument("--dry-run", action="store_true", help="только план вызовов, без сети и базы")
-    ap.add_argument("--backend", choices=("glm", "opencode"), default="glm",
-                    help="кто рецензирует; цепочка opencode → glm → Claude — review_chain.sh")
+    ap.add_argument("--backend", choices=("glm", "opencode", "owui"), default="glm",
+                    help="кто рецензирует; цепочка owui → opencode → glm → Claude — review_chain.sh")
     ap.add_argument("--resume", default="", help="отчёт прошлого рецензента: прошедшие части не повторяются")
     args = ap.parse_args(argv)
-    args.model = args.model or ("glm-5" if args.backend == "glm"
-                                else os.environ.get("OPENCODE_REVIEW_MODEL", "opencode-go/glm-5.3"))
-    if args.attempt_timeout <= 0:  # 330 — под обрыв Z.AI; opencode отвечает дольше (OPS-53)
+    args.model = args.model or {"glm": "glm-5", "owui": "lensmap"}.get(  # owui: у линзы своя модель (owui_client)
+        args.backend, os.environ.get("OPENCODE_REVIEW_MODEL", "opencode-go/glm-5.3"))
+    if args.attempt_timeout <= 0:  # 330 — под обрыв Z.AI; opencode отвечает дольше (OPS-53); owui — 600
         from opencode_client import ATTEMPT_TIMEOUT
-        args.attempt_timeout = GLM_ATTEMPT_TIMEOUT if args.backend == "glm" else ATTEMPT_TIMEOUT
+        args.attempt_timeout = {"glm": GLM_ATTEMPT_TIMEOUT, "owui": 600}.get(args.backend, ATTEMPT_TIMEOUT)
     return args
 
 
@@ -421,9 +429,13 @@ def main(argv=None) -> int:
     args = _parse_args(argv)
     try:
         lenses = json.loads(Path(args.lenses).read_text()) if args.lenses else DEFAULT_LENSES
+        lenses = {k: {**v, "split": True} for k, v in normalize_lenses(lenses).items()} if args.backend == "owui" else lenses
         repo = pr_repo.resolve_repo(args.repo, probe=not args.diff_file)
         diff, body = pr_repo.pr_inputs(args.pr, repo, diff_file=args.diff_file, body_file=args.body_file)
         calls, skipped, whole = plan_calls(lenses, diff, max(args.chunk_chars, 2000))
+        # Линзы одним вызовом — первыми: потолок --deadline-min обрывает хвост, и это хвост частей большой линзы, а
+        # не три линзы целиком (08.12 #617: 10 частей корректности съели 45 мин и ~1000 кредитов, вышла одна линза).
+        calls.sort(key=lambda c: c.part is not None)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         print(f"запуск: {exc}", file=sys.stderr)
         return EXIT_START
@@ -468,6 +480,8 @@ def main(argv=None) -> int:
     if args.backend == "opencode":
         from opencode_client import OpencodeClient
         report, code = review(OpencodeClient(timeout=args.attempt_timeout))
+    elif args.backend == "owui":  # модели ai.hrhrm-v2.com, по одной, чат сайта главнее (owui_client.py)
+        report, code = review(__import__("owui_client").OwuiClient(timeout=args.attempt_timeout, log=print))
     else:
         import cloud
         import config as cfg_mod
@@ -492,7 +506,7 @@ def main(argv=None) -> int:
     print(f"\nитог: {sum(1 for k, v in report.items() if k != '_meta' and v['ok'])}/{len(per_lens)} линз прошли"
           + (f"; остановлено — {meta['stopped']}" if meta["stopped"] else ""))
     if meta["not_passed"]:
-        nxt = "GLM (review_chain.sh)" if args.backend == "opencode" else "Claude, не больше 2 линз-агентов"
+        nxt = {"owui": "opencode", "opencode": "GLM"}.get(args.backend, "Claude, не больше 2 линз-агентов")
         print(f"не пройдены на {args.backend} (подхватить: {nxt}): " + "; ".join(meta["not_passed"]))
     return code
 

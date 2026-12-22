@@ -21,7 +21,17 @@ export type ForestErrorCode =
   | "card_incomplete"
   | "not_ready"
   | "actor_active"
-  | "plan_changed";
+  | "plan_changed"
+  | "final_status"
+  | "permanence_invalid"
+  | "permanent"
+  // TB-45 rule 7: a guard run goes only to a check card, a ci card takes
+  // runs only from CI, and a time from the future would freeze the card.
+  | "not_check"
+  | "ci_card"
+  | "run_in_future"
+  // A2: a guard-runs key writes only for the repos it was made for.
+  | "repo_not_allowed";
 
 const STATUS: Record<ForestErrorCode, 400 | 403 | 409 | 410 | 413> = {
   not_ready: 409,
@@ -46,6 +56,13 @@ const STATUS: Record<ForestErrorCode, 400 | 403 | 409 | 410 | 413> = {
   // R-023 S43-1: the key still writes; the plan grew since the owner read it.
   actor_active: 409,
   plan_changed: 409,
+  final_status: 409,
+  permanence_invalid: 400,
+  permanent: 409,
+  not_check: 409,
+  ci_card: 409,
+  run_in_future: 400,
+  repo_not_allowed: 403,
 };
 
 // Expected forest refusals carry a machine code so agents can branch on it.

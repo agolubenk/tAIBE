@@ -5,21 +5,17 @@ OLLAMA_HOST="${OLLAMA_HOST:-http://127.0.0.1:11434}"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Каждый вызов модели — под машинным замком локального инференса, общим с консилиумом и шлюзом моделей (OPS-33):
 # раньше прогрев шёл параллельно с их инференсом. Замок — на одну модель, а не на весь прогрев. Ждать замок —
-# не дольше OLLAMA_WARMUP_LOCK_WAIT секунд; не дождались — модель пропускается.
+# не дольше OLLAMA_WARMUP_LOCK_WAIT секунд; не дождались — модель пропускается. L-модель (tiel-coder) — ещё и под локом
+# L-модели (OPS-59): пока консилиум держит свою L-модель, прогрев не грузит вторую рядом.
 LOCK_WAIT="${OLLAMA_WARMUP_LOCK_WAIT:-300}"
 LOCK_BUSY=75
 
 models=(
-  "glm4:latest"
-  "qwen2.5:7b"
-  "nomic-embed-text:latest"
-  "hr-helper-agent:latest"
-  "hr-helper-vision:latest"
-  "tiel-coder:35b-a3b-iq3s"
+  "qwen3-embedding:0.6b"
 )
-# Ростер 2026-10-28: после d-mac-models = drop-4 (2026-10-23) на Mac остались glm4/qwen2.5/
-# nomic-embed + вернувшийся Tiel-Coder (L-tier). Прежний список с qwen3.6/mistral/qwen3-coder
-# и hr-helper-алиасами удалённых моделей падал на первом же 404.
+# Ростер 2026-12-16: на Mac — только эмбеддинги (qwen3-embedding:0.6b); чат-модели консилиума, ревью и листьев —
+# на сервисе ai.hrhrm-v2.com (решение 02.12, чистка 12.12; nomic-embed-text и Qwen4 удалены 16.12). Прежний список
+# (glm4, qwen2.5, nomic-embed, hr-helper-*, tiel-coder) падал на первом же 404.
 # DeepSeek-R1 выведен из dev-стека 2026-08-13: роль независимого аналитика забрал
 # glm4:latest (другая линейка, вдвое легче), см. .continue/rules/02-context-routing.md.
 
@@ -30,7 +26,7 @@ command -v python3 >/dev/null || { echo "Нужен python3: он держит �
 locked() {
   local model="$1"
   shift
-  python3 -I "$HERE/ollama-locked.py" --who "warmup $model" --wait "$LOCK_WAIT" -- "$@"
+  python3 -I "$HERE/ollama-locked.py" --who "warmup $model" --wait "$LOCK_WAIT" --model "$model" -- "$@"
 }
 
 warm_llm() {
@@ -49,7 +45,7 @@ warm_llm() {
     }" >/dev/null || rc=$?
   case "$rc" in
     0) ;;
-    "$LOCK_BUSY") echo "⚠ $model: замок локального инференса занят дольше ${LOCK_WAIT} с — пропуск" ;;
+    "$LOCK_BUSY") echo "⚠ $model: замок локальной модели занят дольше ${LOCK_WAIT} с — пропуск" ;;
     *) echo "⚠ $model не установлена/не отвечает — пропуск (не фатально)" ;;
   esac
 }
@@ -65,7 +61,7 @@ warm_embed() {
       \"prompt\": \"warmup\"
     }" >/dev/null || rc=$?
   if [[ "$rc" == "$LOCK_BUSY" ]]; then
-    echo "⚠ $model: замок локального инференса занят дольше ${LOCK_WAIT} с — пропуск"
+    echo "⚠ $model: замок локальной модели занят дольше ${LOCK_WAIT} с — пропуск"
   elif [[ "$rc" != 0 ]]; then
     return "$rc"
   fi
@@ -73,7 +69,7 @@ warm_embed() {
 
 for model in "${models[@]}"; do
   case "$model" in
-    *embed*|nomic-embed-text:latest)
+    *embed*)
       warm_embed "$model"
       ;;
     *)
