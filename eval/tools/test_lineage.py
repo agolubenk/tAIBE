@@ -39,7 +39,9 @@ SESSION_ENV = ("TAIBE_PRODUCT", "TAIBE_LINEAGE")
 
 def clean_env(**extra):
     # SPAWN_TERMINAL=terminal: проверки окна Terminal не зависят от system.terminal в instances/_shared.json (OPS-82)
-    return {**{k: v for k, v in os.environ.items() if k not in SESSION_ENV}, "SPAWN_TERMINAL": "terminal", **extra}
+    # TAIBE_HARNESS_FILE: исполнитель — по умолчанию (claude), а не выбор владельца на этой машине (harness.py, 16.12)
+    return {**{k: v for k, v in os.environ.items() if k not in SESSION_ENV}, "SPAWN_TERMINAL": "terminal",
+            "TAIBE_HARNESS_FILE": "/nonexistent/taibe-harness", **extra}
 
 
 def P(pid, ppid, pgid, tty, cmd, start=ST):

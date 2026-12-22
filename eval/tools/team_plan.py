@@ -42,6 +42,7 @@ from pathlib import Path
 TOOLS = Path(__file__).resolve().parent
 sys.path.insert(0, str(TOOLS))
 sys.path.insert(0, str(TOOLS.parent / "nerve"))
+import harness as H  # noqa: E402
 import products as P  # noqa: E402
 import queue_focus as Q  # noqa: E402
 import team_status as TS  # noqa: E402
@@ -322,9 +323,23 @@ def up(limit=None, log=print):
         st = load_state()
         _SENT.clear()
         try:
-            return _up(st, limit, log)
+            rc = _up(st, limit, log)
         finally:
             T.write_private(state_path(), json.dumps(st, ensure_ascii=False))
+        glm_wake(log)
+        return rc
+
+
+def glm_wake(log):
+    """Исполнитель glm-code: роли, вставшие на отказе API Z.AI (429 лимит, 5xx), будит glm_wake.py после сброса.
+    Пауза владельца — как у очереди подъёма Нерва (SE-187): не будит. Сбой прохода не роняет сторожа."""
+    if H.current() != "glm-code" or pause_path().exists() or queue_pause_path().exists():
+        return
+    try:
+        import glm_wake as GW
+        GW.wake(log=log, note=lambda title, body: owner_note("glm-week", title, body, log))
+    except Exception as e:  # noqa: BLE001 — сторож команды важнее побудки
+        log(f"glm-wake: сбой {type(e).__name__}: {e}")
 
 
 def _up(st, limit, log):
@@ -355,15 +370,21 @@ def _run(st, limit, log, team, warn, crit, roles, roots):
         log(f"команда: {why} — роли не открываю")
         return 0
     cap = ceiling(st["mem"], st.get("cap", total), warn, team)
+    # Владелец 16.12: на glm-code — только первые hcap ролей плана по приоритету, как в keep(): роль дальше не
+    # открывается и наследника не получает. Потолок памяти (cap, его сохранение и записки владельцу) — отдельно.
+    hcap = H.role_cap(H.current())
+    todo = steps[:hcap] if hcap else steps
     log("команда: " + " · ".join(f"{s} {n}" for s, n in split.items()) + f" ({src}), открыто "
-        f"{len([x for x in steps if x in live])}, потолок {cap}")
+        f"{len([x for x in steps if x in live])}, потолок {cap}" + (f", GLM Code — до {hcap}" if hcap else ""))
     tries, now, blocked = st.setdefault("roles", {}), time.time(), []
     opened = 0
-    for s, r in steps:
+    for s, r in todo:
         key = f"{s}/{r}"
         if (s, r) in live or s in bad:
             tries.pop(key, None) if (s, r) in live else None
             continue
+        if hcap and len(live) >= hcap:  # живые роли прежнего исполнителя тоже в счёте: всего на Mac — не больше hcap
+            break
         free = TS.Sys().mem_free()
         cap = min(cap, ceiling(free, cap, warn, team))  # за запуск потолок только опускается
         if len(live) >= cap:  # и роли сверх доли: после смены доли они работают, всего — не больше потолка
@@ -440,7 +461,8 @@ def keep(slug, role, log=lambda m: None):
             return True, ""  # не роль команды (сессия владельца, продукт выключен) — не наша забота
         split, _ = local_split(team, list(roles))
         alloc = allocate(split, roles)
-        return (slug, role) in plan(alloc, roles), " · ".join(f"{s} {n}" for s, n in alloc.items())
+        steps, hcap = plan(alloc, roles), H.role_cap(H.current())  # glm-code: роль вне первых hcap — без наследника
+        return (slug, role) in (steps[:hcap] if hcap else steps), " · ".join(f"{s} {n}" for s, n in alloc.items())
     except Exception as exc:  # noqa: BLE001 — сбой не должен оставить роль без наследника
         log(f"keep: {exc.__class__.__name__} — роль оставляю")
         return True, ""

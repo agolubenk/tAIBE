@@ -68,12 +68,6 @@
       "restartOnExit": true,
       "tags": ["db"]
     },
-    "github": {
-      "type": "http",
-      "url": "https://api.githubcopilot.com/mcp/",
-      "headers": { "Authorization": "Bearer ${GITHUB_PAT}" },
-      "tags": ["remote"]
-    },
     "sentry": {
       "type": "http",
       "url": "https://mcp.sentry.dev/mcp",

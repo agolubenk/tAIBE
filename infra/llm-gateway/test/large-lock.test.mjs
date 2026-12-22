@@ -119,7 +119,7 @@ const ask = (model, url = base) =>
 
 test('L-тир шлюза читается из config.toml консилиума: список [models.large] и порог', () => {
   const live = councilLargeTier()
-  assert.ok(live.models.includes('tiel-coder:35b-a3b-iq3s'), `в списке: ${live.models}`)
+  assert.ok(live.models.includes('devstral:24b'), `в списке: ${live.models}`)  // 12.12: L-тир — модели сервиса
   assert.equal(live.thresholdGb, 9)
   const fx = join(dir, 'c.toml')
   const text = '[models]\nlarge_threshold_gb = 7.5 # комментарий\n# "x:1" = 1\n[models.large]\n# Tiel\n"a:1" = 13.1\nb = 2\n[models.roles.fast]\n"c:1" = "d"\n'
@@ -201,9 +201,9 @@ test('прогрев L-модели (ollama-locked.py --model/--large) ждёт 
   const c = heldCouncil()
   try {
     await c.seen('in')
-    const busy = await locked(['--who', 'warmup tiel-coder:35b-a3b-iq3s', '--wait', '0.3', '--model', 'tiel-coder:35b-a3b-iq3s', '--', 'python3', '-c', 'print("ran")']).done
+    const busy = await locked(['--who', 'warmup devstral:24b', '--wait', '0.3', '--model', 'devstral:24b', '--', 'python3', '-c', 'print("ran")']).done
     assert.equal(busy.code, 75)
-    assert.match(busy.err, /модельный лок под tiel-coder:35b-a3b-iq3s занят другим процессом дольше 0\.3 с: .*council w1 big:1/)
+    assert.match(busy.err, /модельный лок под devstral:24b занят другим процессом дольше 0\.3 с: .*council w1 big:1/)
     assert.doesNotMatch(busy.out, /ran/)
     const forced = await locked(['--wait', '0.3', '--large', '--', 'python3', '-c', 'print("ran")']).done
     assert.equal(forced.code, 75, '--large без --model — тоже под локом L-модели')

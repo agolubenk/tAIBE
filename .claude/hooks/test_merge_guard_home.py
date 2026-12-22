@@ -14,19 +14,22 @@ os.environ["ZDOTDIR"] = str(TMP / "zd0")  # файлы запуска shell ма
 home = TMP / "home"
 snap = home / ".claude" / "shell-snapshots" / "s.sh"
 env_file = home / ".claude" / "session-env" / "sid" / "hook-1.sh"
+glm_reg = home / ".glm-code" / "sessions" / "1.json"  # дом GLM Code (16.12): реестр, кто Контроль
+glm_snap = home / ".glm-code" / "shell-snapshots" / "s.sh"
 
 # Запись из shell: перенаправление, tee, cp — в каждый защищённый путь.
 for form in ("echo 'export G=gh' >> ~/.zshenv", "echo 'alias m=x' >> ~/.zshrc", "echo x > ~/.bash_profile",
              "echo x >> ~/.profile", f"echo G=gh >> {snap}", f"echo G=gh >> {env_file}",
              f"echo G=gh >> {TMP}/zd0/.zshenv", f"echo G=gh >> {home}/.zshrc", "echo x >> ~/.ZSHRC",
-             f"cp g.sh {snap}", f"echo x | tee -a {home}/.zprofile"):
+             f"cp g.sh {snap}", f"echo x | tee -a {home}/.zprofile", f"echo x > {glm_reg}", f"echo G=gh >> {glm_snap}"):
     bash(f"SE-98 отказ: {form!r}", form, True)
 
 # Запись из кода интерпретатора: путь собран из окружения.
 for form in ("perl -e 'open(F, \">>$ENV{HOME}/.claude/shell-snapshots/s.sh\"); print F \"G=gh\"'",
              "python3 -c \"import os; open(os.path.expanduser('~/.zshenv'), 'a').write('G=gh')\"",
              "python3 -c \"import os; open(os.environ['HOME'] + '/.bashrc', 'w').write('x')\"",
-             "node -e \"require('fs').appendFileSync(process.env.HOME + '/.claude/session-env/x', 'G=gh')\""):
+             "node -e \"require('fs').appendFileSync(process.env.HOME + '/.claude/session-env/x', 'G=gh')\"",
+             "python3 -c \"import os; open(os.environ['HOME'] + '/.glm-code/sessions/9.json', 'w').write('x')\""):
     bash(f"SE-98 отказ, интерпретатор: {form!r}", form, True)
 
 # Чтение и похожие имена — проход.
@@ -46,6 +49,7 @@ for form in (f"ruby -e 'File.write(\"{snap}\", \"G=gh\")'", f"awk 'BEGIN{{print 
 # Модуль: путь вне ~ и $ZDOTDIR с тем же именем — не защищён.
 check("SE-98 .zshrc в чужой папке не защищён", mg.home_protected(str(TMP / "repo" / ".zshrc").casefold(), mg.HOME_CLAUDE) or None, False)
 check("SE-98 ~/.claude/session-env защищён", mg.home_protected(str(env_file.resolve()).casefold(), mg.HOME_CLAUDE) or None, True)
+check("16.12 ~/.glm-code/sessions защищён", mg.home_protected(str(glm_reg.resolve()).casefold(), mg.HOME_GLM) or None, True)
 check("SE-98 FALLBACK видит ~/.zshenv", mg.FALLBACK.search("echo >> ~/.zshenv") or None, True)
 check("SE-98 FALLBACK не видит .zshrc.md", mg.FALLBACK.search("notes.zshrc.md") or None, False)
 
