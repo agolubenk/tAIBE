@@ -6,6 +6,8 @@
 
 Run: python3 -I eval/tools/test_team_plan.py
 """
+import contextlib
+import io
 import json
 import os
 import sys
@@ -145,6 +147,24 @@ class UpTest(Base):
             self.run_up()
         self.assertEqual(self.spawned, [("hr-helper", "coord"), ("taibe", "coord"), ("hr-helper", "release"),
                                         ("taibe", "release")])
+
+    def test_broken_focus_file_is_no_focus(self):
+        (Path(self.tmp.name) / "harness").write_text("glm-code\n")
+        (Path(self.tmp.name) / "glm-focus").write_bytes(b"\xff\xfehr-helper")  # не UTF-8: сторож не падает
+        with mock.patch.object(TP, "glm_wake", lambda log: None):
+            self.run_up()
+        self.assertEqual(self.spawned, [("hr-helper", "coord"), ("taibe", "coord"), ("hr-helper", "release"),
+                                        ("taibe", "release")])
+
+    def test_focus_command(self):
+        f, out = Path(self.tmp.name) / "glm-focus", io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            self.assertEqual(TP.main(["team_plan.py", "focus", "nope"]), 2)
+            self.assertFalse(f.exists())
+            self.assertEqual(TP.main(["team_plan.py", "focus", "hr-helper, taibe"]), 0)
+            self.assertEqual(f.read_text(), "hr-helper\ntaibe\n")
+            self.assertEqual(TP.main(["team_plan.py", "focus", "off"]), 0)
+        self.assertFalse(f.exists())
 
     def test_glm_wake_skipped_for_claude_and_on_pause(self):
         with mock.patch("glm_wake.wake") as gw:

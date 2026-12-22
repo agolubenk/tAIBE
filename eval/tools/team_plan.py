@@ -47,8 +47,10 @@ sys.path.insert(0, str(TOOLS.parent / "nerve"))
 import harness as H  # noqa: E402
 import products as P  # noqa: E402
 import queue_focus as Q  # noqa: E402
+import team_focus as F  # noqa: E402
 import team_status as TS  # noqa: E402
 import tmux_host as T  # noqa: E402
+from team_focus import capped, plan  # noqa: E402
 
 ORDER = TS.ORDER  # один список ролей с team_status: роль, которой нет в нём, сторож не открыл бы (#477, backend-3)
 DEFAULTS = {"total": 12, "floor": 10, "min_per_product": 2, "split_item": "d-team-split"}
@@ -168,14 +170,6 @@ def allocate(split, roles):
     return alloc
 
 
-def plan(alloc, roles):
-    """[(продукт, роль)] вперемешку по рангу: при потолке у каждого продукта остаются главные роли."""
-    out = []
-    for i in range(max(alloc.values() or [0])):
-        out += [(s, roles[s][i]) for s in alloc if i < alloc[s]]
-    return out
-
-
 def stuck_roles(roots):
     """OPS-87: живые роли в статусе waiting (сессия ждёт ввода — «Automatic continue stopped» и т.п.)."""
     sx, out = TS.Sys(), []
@@ -218,29 +212,6 @@ def stuck_notice(st, roots, log):
                                            "Панели не найдены — откройте tmux -L agents и введите «продолжай с work_state»."))
     owner_note("stuck", f"Роли ждут ввода: {', '.join(long)}", body, log)
     st["stuck_noticed"] = now
-def focus_path():
-    return T.conf_dir() / "glm-focus"
-
-
-def focus():
-    """Продукты фокуса glm-code (файл Mac: слаги через запятую или строки); нет файла или пусто — все продукты."""
-    try:
-        text = focus_path().read_text(encoding="utf-8")
-    except OSError:
-        return set()
-    return {x.strip() for x in text.replace(",", "\n").splitlines() if x.strip()}
-
-
-def capped(steps, hcap, roles):
-    """Что держать открытым у исполнителя с потолком hcap (glm-code): первые hcap шагов плана. При фокусе — роли
-    только продуктов фокуса по их рангу (coord, release, backend, frontend…), без учёта долей: иначе вперемешку 4 места
-    GLM уходят координаторам и Контролю двух продуктов, и исполнителей нет (19.12). Слаг не из команды не в счёт."""
-    if not hcap:
-        return steps
-    f = sorted(focus() & set(roles))
-    return (plan({s: len(roles[s]) for s in f}, roles) if f else steps)[:hcap]
-
-
 def live_set(roots, log=lambda m: None):
     """{(продукт, роль)} живых ролей — один проход по сессиям на продукт; сбой — продукт в ответе None (не открывать)."""
     sx, out, bad = TS.Sys(), set(), set()
@@ -524,9 +495,7 @@ def show():
     print("доли: " + " · ".join(f"{s} {n}" for s, n in split.items()) + f" ({src}); всего {team['total']}, при "
           f"свободной памяти < {warn}% — {team['floor']}, обратно от {warn + RAISE_GAP}%{paused}")
     tries = load_state().get("roles") or {}
-    f = sorted(focus() & set(roles)) if H.role_cap(H.current()) else []
-    if f:
-        print(f"фокус GLM Code: {', '.join(f)} — места потолка только их ролям (focus off — снять)")
+    F.note(H.role_cap(H.current()), roles)
     for s, r in plan(allocate(split, roles), roles):
         t = tries.get(f"{s}/{r}")
         retry = f"  (не поднялась {t['fails']} раз, повтор после {time.strftime('%H:%M', time.localtime(t['next']))})" \
@@ -563,20 +532,7 @@ def main(argv):
     if cmd == "plan" and len(argv) == 2:
         return show()
     if cmd == "focus" and len(argv) == 3:
-        T.conf_dir().mkdir(parents=True, exist_ok=True)
-        if argv[2] == "off":
-            focus_path().unlink(missing_ok=True)
-            print("фокус снят: места GLM Code — по доле, вперемешку по продуктам")
-            return 0
-        want = [x for x in argv[2].split(",") if x]
-        known = set(config()[4])
-        if not want or set(want) - known:
-            print(f"focus: продукты команды — {', '.join(sorted(known))}", file=sys.stderr)
-            return 2
-        T.write_private(focus_path(), "\n".join(want) + "\n")
-        print(f"фокус GLM Code: {', '.join(want)} — сторож откроет их роли в течение 10 мин; лишние роли "
-              "доделывают сессию без наследника")
-        return 0
+        return F.command(argv[2], lambda: config()[4])
     if cmd in ("pause", "resume") and len(argv) == 2:
         T.conf_dir().mkdir(parents=True, exist_ok=True)
         if cmd == "pause":
