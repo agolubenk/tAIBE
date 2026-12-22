@@ -11,12 +11,20 @@ import { decideFinding } from "./decide-finding";
 import {
   assertFindingProject,
   cardHasRun,
+  cardsForCaller,
   FINDING_SOURCE,
   fingerprintCards,
   lockFingerprint,
   repeatText,
   runLine,
 } from "./finding-cards";
+
+type FindingInput = {
+  workspaceId: string;
+  userId: string;
+  actorId: string;
+  finding: FindingBody;
+};
 
 type Event = [type: string, data: Record<string, unknown>];
 
@@ -65,7 +73,7 @@ async function comment(
 
 async function createCard(
   tx: Tx,
-  input: { workspaceId: string; actorId: string; finding: FindingBody },
+  input: FindingInput,
   regressionOf: { id: string; projectId: string } | null,
   events: Event[],
 ) {
@@ -117,12 +125,16 @@ async function createCard(
 
 async function writeFinding(
   tx: Tx,
-  input: { workspaceId: string; actorId: string; finding: FindingBody },
+  input: FindingInput,
   events: Event[],
 ): Promise<FindingResult> {
   const { workspaceId, finding } = input;
   await lockFingerprint(tx, workspaceId, finding.fingerprint);
-  const cards = await fingerprintCards(tx, workspaceId, finding.fingerprint);
+  const cards = await cardsForCaller(
+    tx,
+    input.userId,
+    await fingerprintCards(tx, workspaceId, finding.fingerprint),
+  );
   const repeat = repeatText(finding.runUrl);
   const open = cards.find((card) => !card.closed);
   const seen = open ? await cardHasRun(tx, open.id, finding.runUrl) : false;
@@ -149,16 +161,15 @@ async function writeFinding(
 // One finding of CI or a review (TB-170, S23-4). The text is redacted once,
 // here: the card, its comment and the events get the same text. The events
 // go out after the commit; a failed publish does not undo the finding.
-export async function reportFinding(input: {
-  workspaceId: string;
-  actorId: string;
-  finding: FindingBody;
-}): Promise<FindingResult> {
+export async function reportFinding(
+  input: FindingInput,
+): Promise<FindingResult> {
   const clean = (text: string) => redact(text).text;
   const finding: FindingBody = {
     ...input.finding,
     title: clean(input.finding.title),
     description: clean(input.finding.description),
+    files: input.finding.files?.map(clean),
     runUrl: input.finding.runUrl ? clean(input.finding.runUrl) : undefined,
   };
   const events: Event[] = [];

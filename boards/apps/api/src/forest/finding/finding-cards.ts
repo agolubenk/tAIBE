@@ -7,6 +7,7 @@ import {
   projectTable,
   taskTable,
 } from "../../database/schema";
+import { findInaccessibleProjectIds } from "../../project-access/find-inaccessible-project-ids";
 import type { Tx } from "../tx";
 import type { FindingCard } from "./decide-finding";
 
@@ -30,7 +31,8 @@ export async function lockFingerprint(
   );
 }
 
-// A card is closed in a final column or archived.
+// A card is closed in a final column, archived, or in an archived project:
+// nobody sees a comment there, so the finding needs a new card.
 export async function fingerprintCards(
   tx: Tx,
   workspaceId: string,
@@ -42,9 +44,11 @@ export async function fingerprintCards(
       projectId: taskTable.projectId,
       status: taskTable.status,
       isFinal: columnTable.isFinal,
+      projectArchivedAt: projectTable.archivedAt,
     })
     .from(cardMetaTable)
     .innerJoin(taskTable, eq(taskTable.id, cardMetaTable.taskId))
+    .innerJoin(projectTable, eq(projectTable.id, taskTable.projectId))
     .leftJoin(columnTable, eq(columnTable.id, taskTable.columnId))
     .where(
       and(
@@ -57,8 +61,34 @@ export async function fingerprintCards(
   return rows.map((row) => ({
     id: row.id,
     projectId: row.projectId,
-    closed: row.isFinal === true || row.status === "archived",
+    closed:
+      row.isFinal === true ||
+      row.status === "archived" ||
+      row.projectArchivedAt !== null,
   }));
+}
+
+// The fingerprint is looked up in the whole workspace, the caller may see only
+// some of its projects. An open card in a hidden project refuses the call, as
+// the comment route does; hidden closed cards are left out, so no link and no
+// id of theirs goes to the caller.
+export async function cardsForCaller<
+  Card extends FindingCard & { projectId: string },
+>(tx: Tx, userId: string, cards: readonly Card[]): Promise<Card[]> {
+  const hidden = new Set(
+    await findInaccessibleProjectIds(
+      userId,
+      cards.map((card) => card.projectId),
+      tx,
+    ),
+  );
+  if (cards.some((card) => !card.closed && hidden.has(card.projectId))) {
+    throw new HTTPException(403, {
+      message:
+        "The open card of this finding is in a project you don't have access to",
+    });
+  }
+  return cards.filter((card) => !hidden.has(card.projectId));
 }
 
 export const runLine = (runUrl: string) => `Прогон: ${runUrl}`;
