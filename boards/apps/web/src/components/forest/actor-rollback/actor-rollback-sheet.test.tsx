@@ -368,6 +368,28 @@ describe("ActorRollbackSheet", () => {
     expect(screen.getAllByText("locked")).toHaveLength(20);
   });
 
+  it("says in words that a permanent card keeps its status", async () => {
+    api.plan.mockResolvedValue(plan());
+    api.rollback.mockResolvedValueOnce({
+      ...portion(0, 250),
+      cards: [
+        {
+          taskId: "t1",
+          ok: false,
+          error: "permanent: a permanent question does not change status",
+          reverted: 0,
+          conflicts: [],
+        },
+      ],
+    });
+    open();
+
+    fireEvent.click(await screen.findByText(/run\.start 250/));
+    expect(
+      await screen.findByText("tasks:card.permanence.errors.permanent"),
+    ).toBeTruthy();
+  });
+
   it("takes the question about all time back on the shown period", async () => {
     api.plan.mockResolvedValue(plan());
     open();

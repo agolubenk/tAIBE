@@ -95,7 +95,9 @@ export function ActorRunControls({
                 />
                 {card.error ? (
                   <span className="text-muted-foreground text-xs">
-                    {card.error}
+                    {card.error.startsWith("permanent: ")
+                      ? t("tasks:card.permanence.errors.permanent")
+                      : card.error}
                   </span>
                 ) : null}
               </li>
