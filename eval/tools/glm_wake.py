@@ -33,6 +33,7 @@ WAKE_GAP = 15 * 60       # с: сбой без времени сброса — �
 RESET_PAD = 120          # с после времени сброса Z.AI
 KEEP = 2 * 24 * 3600     # с: записи старше — из состояния вон
 REWAKE = 3600            # с: та же ошибка после побудки (текст без id запроса) — будить снова не раньше
+REVIVED = ("⏺", "❯")    # начало ответа модели и отправленного ввода
 ZAI_TZ = timezone(timedelta(hours=8))
 ERR_RE = re.compile(r"^\W*API Error\b")  # строка вывода claude («⎿ API Error: …»), не цитата в ответе модели
 LIMIT_RE = re.compile(r"\[(1308|1310)\]")
@@ -55,15 +56,19 @@ def load():
 
 
 def error_block(shown):
-    """Текст последней ошибки API, если она — последний вывод над строкой ввода; иначе None."""
+    """Текст последней ошибки API, если она — последний вывод над строкой ввода; иначе None. Строка с ⏺ (ответ)
+    или ❯ (ввод) после ошибки — роль уже ожила: короткий ответ не вытесняет ошибку из ERR_SCAN строк, а новый текст
+    блока дал бы новый sha и лишнюю побудку мимо REWAKE."""
     lines = LU.bottom(shown)[-ERR_SCAN:]
     hits = [i for i, ln in enumerate(lines) if ERR_RE.search(ln)]
     if not hits:
         return None
     block = []
-    for ln in lines[hits[-1]:]:
+    for i, ln in enumerate(lines[hits[-1]:]):
         if LU.rule(ln):  # рамка строки ввода: ошибка кончилась
             break
+        if i and ln.lstrip()[:1] in REVIVED:
+            return None
         block.append(LU.tidy(ln))
     return " ".join(x for x in block if x) or None
 
