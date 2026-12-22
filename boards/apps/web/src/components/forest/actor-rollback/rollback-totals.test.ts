@@ -88,6 +88,19 @@ describe("addPortion", () => {
     ).toEqual([]);
   });
 
+  it("takes the ref of a failed card from its portion", () => {
+    const ref = { taskId: "a", number: 1, title: "A", projectId: "p" };
+    expect(
+      addPortion(
+        EMPTY_TOTALS,
+        portion({
+          cards: [card("a", { ok: false, error: "x", reverted: 0 }), card("b")],
+          cardRefs: [{ ...ref, taskId: "b" }, ref],
+        }),
+      ).failedCards,
+    ).toEqual([{ taskId: "a", error: "x", ref }]);
+  });
+
   it("changes neither input", () => {
     const totals = addPortion(
       EMPTY_TOTALS,

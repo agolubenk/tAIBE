@@ -20,8 +20,7 @@ import { ActorRollbackSheet } from "./actor-rollback-sheet";
 import type { ActorPlan, ActorPortion } from "./actor-rollback-types";
 
 // R-023 acceptance 12 (TB-43 S43-2): the panel with the plan, the portions and
-// every reason a run stops. The leaves are stubbed with plain doubles: their
-// own tests are actor-period.test.ts and rollback-totals.test.ts.
+// every reason a run stops. Only the clock of the period is a double.
 afterEach(cleanup);
 
 vi.mock("react-i18next", () => ({
@@ -48,37 +47,8 @@ vi.mock("@/components/forest/actor-rollback/actor-period", async (actual) => ({
   ...(await actual<typeof import("./actor-period")>()),
   periodSince: (period: string) => `since:${period}`,
 }));
-vi.mock("@/components/forest/actor-rollback/rollback-totals", () => ({
-  EMPTY_TOTALS: {
-    reverted: 0,
-    already: 0,
-    conflict: 0,
-    fixed: 0,
-    failed: 0,
-    approvalsRejected: 0,
-    portions: 0,
-    failedCards: [],
-    conflicts: [],
-  },
-  addPortion: (
-    totals: { reverted: number; failedCards: unknown[] },
-    portion: ActorPortion,
-  ) => ({
-    ...totals,
-    reverted: totals.reverted + portion.counts.reverted,
-    failedCards: [
-      ...totals.failedCards,
-      ...portion.cards
-        .filter((card) => !card.ok)
-        .map(({ taskId, error }) => ({ taskId, error })),
-    ],
-  }),
-  portionStep: (portion: ActorPortion) =>
-    portion.remaining === 0
-      ? { kind: "done" }
-      : portion.counts.reverted === 0
-        ? { kind: "stuck" }
-        : { kind: "next", expectEdits: portion.remaining },
+vi.mock("@/hooks/queries/workspace/use-get-workspaces", () => ({
+  default: () => ({ data: [{ id: "ws", name: "taibe" }] }),
 }));
 
 const plan = (overrides: Partial<ActorPlan> = {}): ActorPlan => ({
@@ -347,6 +317,87 @@ describe("ActorRollbackSheet", () => {
     expect(api.rollback).toHaveBeenCalledTimes(1);
   });
 
+  it("names a failed card that is only in the portion's refs", async () => {
+    api.plan.mockResolvedValue(plan());
+    api.rollback.mockResolvedValueOnce({
+      ...portion(0, 250),
+      cards: [
+        {
+          taskId: "t900",
+          ok: false,
+          error: "locked",
+          reverted: 0,
+          conflicts: [],
+        },
+      ],
+      cardRefs: [
+        { taskId: "t900", number: 900, title: "Дальняя", projectId: "p1" },
+      ],
+    });
+    open();
+
+    fireEvent.click(await screen.findByText(/run\.start 250/));
+    expect(await screen.findByRole("link", { name: "Дальняя" })).toBeTruthy();
+    expect(
+      screen.queryByText("workspace:forest.actorRollback.cardGone"),
+    ).toBeNull();
+  });
+
+  it("does not count a card that failed once and went back later", async () => {
+    api.plan.mockResolvedValue(plan());
+    const card = { taskId: "t1", error: null, reverted: 0, conflicts: [] };
+    const first = portion(200, 50);
+    api.rollback
+      .mockResolvedValueOnce({
+        ...first,
+        counts: { ...first.counts, failed: 1 },
+        cards: [{ ...card, ok: false, error: "locked" }],
+      })
+      .mockResolvedValueOnce({
+        ...portion(50, 0),
+        cards: [{ ...card, ok: true, reverted: 1 }],
+      });
+    open();
+
+    fireEvent.click(await screen.findByText(/run\.start 250/));
+    expect(
+      await screen.findByText(
+        "workspace:forest.actorRollback.run.done 250 0 0",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("keeps «Continue» when the plan's refresh fails too", async () => {
+    api.plan
+      .mockResolvedValueOnce(plan())
+      .mockRejectedValue(new TypeError("Failed to fetch"));
+    api.rollback
+      .mockResolvedValueOnce(portion(200, 50))
+      .mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    open();
+
+    fireEvent.click(await screen.findByText(/run\.start 250/));
+    await waitFor(() => expect(api.plan).toHaveBeenCalledTimes(2));
+    // Let the failed refresh reach the panel before the check.
+    await new Promise((settled) => setTimeout(settled, 20));
+    expect(
+      screen.getByRole("button", {
+        name: "workspace:forest.actorRollback.run.continue",
+      }),
+    ).toBeTruthy();
+    expect(
+      screen.getByText("workspace:forest.actorRollback.run.progress 200 250"),
+    ).toBeTruthy();
+  });
+
+  it("names the workspace the rollback works in", () => {
+    api.plan.mockReturnValue(new Promise(() => {}));
+    open();
+    expect(
+      screen.getByText("workspace:forest.actorRollback.workspace taibe"),
+    ).toBeTruthy();
+  });
+
   it("draws 20 failed cards and counts the rest", async () => {
     api.plan.mockResolvedValue(plan());
     api.rollback.mockResolvedValueOnce({
@@ -402,7 +453,10 @@ describe("ActorRollbackSheet", () => {
       );
 
     press("all");
+    // The question is open: the button of the old period waits for the answer.
+    expect(startButton().hasAttribute("disabled")).toBe(true);
     press("day");
+    expect(startButton().hasAttribute("disabled")).toBe(false);
     expect(
       screen.queryByText("workspace:forest.actorRollback.period.confirmAll"),
     ).toBeNull();

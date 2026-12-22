@@ -4381,6 +4381,7 @@
 				"open": "Roll back the edits of {{name}}",
 				"title": "Edits of {{name}}",
 				"description": "Puts back what this actor changed in the workspace in the chosen period, card by card. A change someone else made since stays.",
+				"workspace": "Workspace: {{name}}",
 				"cardGone": "a card that is gone or closed to you",
 				"period": {
 					"label": "Period",

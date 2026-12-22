@@ -1,4 +1,4 @@
-import type { ActorPortion } from "./actor-rollback-types";
+import type { ActorCardRef, ActorPortion } from "./actor-rollback-types";
 
 // R-023 rule 5: the panel calls the rollback portion by portion until
 // `remaining` is 0 and shows the sum of all portions.
@@ -11,8 +11,13 @@ export type RollbackTotals = {
   failed: number;
   approvalsRejected: number;
   portions: number;
-  // Cards whose last portion failed, in the order they first failed.
-  failedCards: { taskId: string; error: string | null }[];
+  // Cards whose last portion failed, in the order they first failed. `ref` is
+  // the portion's own: the plan names only the cards of its first 500 edits.
+  failedCards: {
+    taskId: string;
+    error: string | null;
+    ref?: ActorCardRef;
+  }[];
 };
 
 export const EMPTY_TOTALS: RollbackTotals = {
@@ -40,8 +45,8 @@ export type PortionStep =
 //   portions: totals.portions + 1.
 // - failedCards: start from totals.failedCards. For each card of
 //   portion.cards in order: ok === false and taskId in the list → replace
-//   its error in place; ok === false and not in the list → append
-//   { taskId, error }; ok === true → remove its taskId from the list (a
+//   its entry in place; ok === false and not in the list → append
+//   { taskId, error, ref } (ref from portion.cardRefs); ok === true → remove its taskId from the list (a
 //   later portion put the card back).
 //
 // portionStep(portion): what the panel does after a portion.
@@ -71,7 +76,11 @@ export function addPortion(
       if (at >= 0) failedCards.splice(at, 1);
       continue;
     }
-    const entry = { taskId: card.taskId, error: card.error };
+    const entry = {
+      taskId: card.taskId,
+      error: card.error,
+      ref: portion.cardRefs.find((ref) => ref.taskId === card.taskId),
+    };
     if (at >= 0) failedCards[at] = entry;
     else failedCards.push(entry);
   }

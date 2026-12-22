@@ -13,6 +13,7 @@ import {
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import useActorRollbackRun from "@/hooks/mutations/forest/use-actor-rollback-run";
 import useActorRollbackPlan from "@/hooks/queries/forest/use-actor-rollback-plan";
+import useGetWorkspaces from "@/hooks/queries/workspace/use-get-workspaces";
 import { forestRefusal } from "@/lib/forest-refusal";
 import {
   ACTOR_PERIODS,
@@ -81,6 +82,12 @@ export function ActorRollbackPanel({
     enabled: true,
   });
   const plan = query.data?.plan;
+  // A stopped run keeps its count and «Continue» when the plan's refresh fails
+  // on the same broken network.
+  const keepRun = plan !== undefined && (running || run.phase === "stopped");
+  // The settings pages do not show which workspace the rollback works in.
+  const { data: workspaces } = useGetWorkspaces();
+  const workspaceName = workspaces?.find(({ id }) => id === workspaceId)?.name;
   const refusal = forestRefusal(query.error);
   const refusalKey = refusal ? PLAN_REFUSALS[refusal.code] : undefined;
 
@@ -115,6 +122,13 @@ export function ActorRollbackPanel({
           })}
         </SheetTitle>
         <SheetDescription>
+          {workspaceName ? (
+            <span className="block font-medium text-foreground">
+              {t("workspace:forest.actorRollback.workspace", {
+                name: workspaceName,
+              })}
+            </span>
+          ) : null}
           {t("workspace:forest.actorRollback.description")}
         </SheetDescription>
       </SheetHeader>
@@ -166,7 +180,7 @@ export function ActorRollbackPanel({
         ) : null}
         <ForestListState
           isLoading={query.isPending}
-          isError={query.isError}
+          isError={query.isError && !keepRun}
           error={
             refusalKey
               ? t(refusalKey)
@@ -183,6 +197,7 @@ export function ActorRollbackPanel({
                 workspaceId={workspaceId}
                 plan={plan}
                 run={run}
+                blocked={askAll}
                 onStart={() =>
                   start({
                     since: query.data.since,

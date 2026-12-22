@@ -20,27 +20,39 @@ export function ActorRunControls({
   workspaceId,
   plan,
   run,
+  blocked,
   onStart,
   onResume,
 }: {
   workspaceId: string;
   plan: ActorPlan;
   run: RollbackRun;
+  // The question about "all time" is open: answer it first.
+  blocked: boolean;
   onStart: () => void;
   onResume: () => void;
 }) {
   const { t } = useTranslation();
   const key = (name: string) => `workspace:forest.actorRollback.run.${name}`;
-  const refs = useMemo(() => refsById(plan.cardRefs), [plan.cardRefs]);
   const running = run.phase === "running";
   const active = plan.status === "active";
   const { totals } = run;
+  // The portion's own refs win: a failed card may be past the plan's 500 edits.
+  const refs = useMemo(
+    () =>
+      refsById([
+        ...plan.cardRefs,
+        ...totals.failedCards.flatMap((card) => card.ref ?? []),
+      ]),
+    [plan.cardRefs, totals.failedCards],
+  );
   const message =
     run.phase === "done"
       ? t(key("done"), {
           reverted: totals.reverted,
           conflict: totals.conflict,
-          failed: totals.failed,
+          // Not totals.failed: a card may fail once and go back later.
+          failed: totals.failedCards.length,
         })
       : run.phase === "stopped"
         ? t(key("stopped"), {
@@ -114,11 +126,13 @@ export function ActorRunControls({
       ) : null}
       <div className="flex flex-wrap gap-2">
         {run.phase === "stopped" ? (
-          <Button onClick={onResume}>{t(key("continue"))}</Button>
+          <Button disabled={blocked} onClick={onResume}>
+            {t(key("continue"))}
+          </Button>
         ) : (
           <Button
             variant="destructive"
-            disabled={running || active || plan.counts.revert === 0}
+            disabled={blocked || running || active || plan.counts.revert === 0}
             onClick={onStart}
           >
             {running

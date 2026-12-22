@@ -18108,6 +18108,9 @@
 								"description": {
 									"type": "string"
 								},
+								"workspace": {
+									"type": "string"
+								},
 								"cardGone": {
 									"type": "string"
 								},
@@ -18330,6 +18333,7 @@
 								"open",
 								"title",
 								"description",
+								"workspace",
 								"cardGone",
 								"period",
 								"plan",
