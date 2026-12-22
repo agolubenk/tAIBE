@@ -13,8 +13,6 @@ export type RollbackTotals = {
   portions: number;
   // Cards whose last portion failed, in the order they first failed.
   failedCards: { taskId: string; error: string | null }[];
-  // Conflicts of all portions, one per history entry.
-  conflicts: { taskId: string; historyId: string; reason: string }[];
 };
 
 export const EMPTY_TOTALS: RollbackTotals = {
@@ -26,7 +24,6 @@ export const EMPTY_TOTALS: RollbackTotals = {
   approvalsRejected: 0,
   portions: 0,
   failedCards: [],
-  conflicts: [],
 };
 
 export type PortionStep =
@@ -46,9 +43,6 @@ export type PortionStep =
 //   its error in place; ok === false and not in the list → append
 //   { taskId, error }; ok === true → remove its taskId from the list (a
 //   later portion put the card back).
-// - conflicts: totals.conflicts, then each card's conflicts in order as
-//   { taskId: card.taskId, historyId, reason }; skip a historyId that is
-//   already in the list (a repeated card reports it again).
 //
 // portionStep(portion): what the panel does after a portion.
 // - portion.remaining === 0 → { kind: "done" }.
@@ -68,7 +62,6 @@ export function addPortion(
     approvalsRejected: totals.approvalsRejected + portion.approvalsRejected,
     portions: totals.portions + 1,
     failedCards: [],
-    conflicts: [],
   };
 
   const failedCards = totals.failedCards.map((entry) => ({ ...entry }));
@@ -83,21 +76,6 @@ export function addPortion(
     else failedCards.push(entry);
   }
   next.failedCards = failedCards;
-
-  const conflicts = totals.conflicts.map((entry) => ({ ...entry }));
-  const seen = new Set(conflicts.map((entry) => entry.historyId));
-  for (const card of portion.cards) {
-    for (const conflict of card.conflicts) {
-      if (seen.has(conflict.historyId)) continue;
-      seen.add(conflict.historyId);
-      conflicts.push({
-        taskId: card.taskId,
-        historyId: conflict.historyId,
-        reason: conflict.reason,
-      });
-    }
-  }
-  next.conflicts = conflicts;
 
   return next;
 }

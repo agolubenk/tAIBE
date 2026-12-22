@@ -288,7 +288,7 @@ describe("ActorRollbackSheet", () => {
     fireEvent.click(await screen.findByText(/run\.start 250/));
     expect(
       await screen.findByText(
-        "workspace:forest.actorRollback.run.stopped Failed to fetch",
+        "workspace:forest.actorRollback.run.stopped common:error.messages.network",
       ),
     ).toBeTruthy();
     fireEvent.click(
@@ -345,6 +345,46 @@ describe("ActorRollbackSheet", () => {
     ).toBeTruthy();
     expect(screen.getByText("locked")).toBeTruthy();
     expect(api.rollback).toHaveBeenCalledTimes(1);
+  });
+
+  it("draws 20 failed cards and counts the rest", async () => {
+    api.plan.mockResolvedValue(plan());
+    api.rollback.mockResolvedValueOnce({
+      ...portion(0, 250),
+      cards: Array.from({ length: 23 }, (_, index) => ({
+        taskId: `f${index}`,
+        ok: false,
+        error: "locked",
+        reverted: 0,
+        conflicts: [],
+      })),
+    });
+    open();
+
+    fireEvent.click(await screen.findByText(/run\.start 250/));
+    expect(
+      await screen.findByText("workspace:forest.actorRollback.plan.more 3"),
+    ).toBeTruthy();
+    expect(screen.getAllByText("locked")).toHaveLength(20);
+  });
+
+  it("takes the question about all time back on the shown period", async () => {
+    api.plan.mockResolvedValue(plan());
+    open();
+    await screen.findByText(/run\.start 250/);
+    const press = (period: string) =>
+      fireEvent.click(
+        screen.getByRole("button", {
+          name: `workspace:forest.actorRollback.period.${period}`,
+        }),
+      );
+
+    press("all");
+    press("day");
+    expect(
+      screen.queryByText("workspace:forest.actorRollback.period.confirmAll"),
+    ).toBeNull();
+    expect(api.plan).toHaveBeenCalledTimes(1);
   });
 
   it("keeps the rollback off while the actor is on and links to turn it off", async () => {

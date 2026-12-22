@@ -4228,7 +4228,7 @@
 					"active": "The actor is on: during a rollback it would go on writing.",
 					"changed": "The plan changed: the actor made another edit. Here is the new plan; check it and start again.",
 					"continue": "Continue",
-					"disable": "Turn off the agent",
+					"disable": "Turn it off",
 					"done": "Done. Rolled back: {{reverted}}, kept as changed by others: {{conflict}}, failed: {{failed}}.",
 					"failedTitle": "Cards not rolled back",
 					"progress": "Rolled back {{done}} of {{total}}",

@@ -85,7 +85,11 @@ export function ActorRollbackPanel({
   const refusalKey = refusal ? PLAN_REFUSALS[refusal.code] : undefined;
 
   const choose = (next: ActorPeriod) => {
-    if (next === period) return;
+    if (next === period) {
+      // Back to the shown period: the question about "all" is off.
+      setAskAll(false);
+      return;
+    }
     if (next === "all") {
       setAskAll(true);
       return;

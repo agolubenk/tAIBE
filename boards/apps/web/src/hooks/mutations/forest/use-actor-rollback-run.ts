@@ -29,6 +29,8 @@ export type RollbackRun = {
   total: number;
   totals: RollbackTotals;
   error: string | null;
+  // The request got no answer: `error` is the browser's own English text.
+  offline: boolean;
 };
 
 const IDLE: RollbackRun = {
@@ -36,6 +38,7 @@ const IDLE: RollbackRun = {
   total: 0,
   totals: EMPTY_TOTALS,
   error: null,
+  offline: false,
 };
 
 type Next = { since: string; expectEdits: number };
@@ -70,7 +73,12 @@ function useActorRollbackRun({
       if (busy.current) return;
       busy.current = true;
       resumeFrom.current = null;
-      setRun((current) => ({ ...current, phase: "running", error: null }));
+      setRun((current) => ({
+        ...current,
+        phase: "running",
+        error: null,
+        offline: false,
+      }));
       let expect = expectEdits;
       let wrote = false;
       let stale = false;
@@ -107,6 +115,7 @@ function useActorRollbackRun({
           error:
             refusal?.reason ??
             (error instanceof Error ? error.message : String(error)),
+          offline: error instanceof TypeError,
         }));
         // The plan's status or count moved: build it again.
         stale = phase === "changed" || phase === "refused";

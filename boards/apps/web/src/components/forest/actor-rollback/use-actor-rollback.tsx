@@ -1,13 +1,18 @@
-import { lazy, Suspense, useState } from "react";
+import { useState } from "react";
 import { isForestOwnerRole } from "@/components/forest/forest-types";
+import { lazyPart } from "@/components/ui/lazy-part";
+import { Spinner } from "@/components/ui/spinner";
 import { authClient } from "@/lib/auth-client";
 import type { ActorRollbackTarget } from "./actor-rollback-types";
 
 // The panel is the owner's and opens rarely: its code loads on first open.
-const ActorRollbackSheet = lazy(() =>
-  import("./actor-rollback-sheet").then((module) => ({
-    default: module.ActorRollbackSheet,
-  })),
+// On a slow network the spinner answers the press until the chunk arrives.
+const ActorRollbackSheet = lazyPart(
+  async () => {
+    const module = await import("./actor-rollback-sheet");
+    return { default: module.ActorRollbackSheet };
+  },
+  <Spinner className="fixed inset-0 z-50 m-auto size-6" />,
 );
 
 /**
@@ -21,13 +26,11 @@ export function useActorRollback(workspaceId: string | undefined) {
   const owner = isForestOwnerRole(session?.user?.role) && Boolean(workspaceId);
   const sheet =
     owner && workspaceId && target ? (
-      <Suspense fallback={null}>
-        <ActorRollbackSheet
-          workspaceId={workspaceId}
-          target={target}
-          onClose={() => setTarget(null)}
-        />
-      </Suspense>
+      <ActorRollbackSheet
+        workspaceId={workspaceId}
+        target={target}
+        onClose={() => setTarget(null)}
+      />
     ) : null;
   return { open: owner ? setTarget : undefined, sheet };
 }

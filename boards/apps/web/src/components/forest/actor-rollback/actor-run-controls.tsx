@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import type { RollbackRun } from "@/hooks/mutations/forest/use-actor-rollback-run";
-import { ActorCardRefLink, refsById } from "./actor-card-ref";
+import { ActorCardRefLink, refsById, SHOWN } from "./actor-card-ref";
 import type { ActorPlan } from "./actor-rollback-types";
 
 // Where the owner turns the actor off (rule 3): an agent on its page, a bare
@@ -43,7 +43,13 @@ export function ActorRunControls({
           failed: totals.failed,
         })
       : run.phase === "stopped"
-        ? t(key("stopped"), { error: run.error ?? "" })
+        ? t(key("stopped"), {
+            // The phrase ends the sentence itself.
+            error: (run.offline
+              ? t("common:error.messages.network")
+              : (run.error ?? "")
+            ).replace(/\.$/, ""),
+          })
         : run.phase === "idle" || run.phase === "running"
           ? null
           : t(key(run.phase));
@@ -80,7 +86,7 @@ export function ActorRunControls({
         <section className="flex flex-col gap-1.5">
           <h3 className="font-medium">{t(key("failedTitle"))}</h3>
           <ul className="flex flex-col gap-1">
-            {totals.failedCards.map((card) => (
+            {totals.failedCards.slice(0, SHOWN).map((card) => (
               <li key={card.taskId} className="flex flex-wrap gap-x-2">
                 <ActorCardRefLink
                   workspaceId={workspaceId}
@@ -95,6 +101,13 @@ export function ActorRunControls({
               </li>
             ))}
           </ul>
+          {totals.failedCards.length > SHOWN ? (
+            <p className="text-muted-foreground text-xs">
+              {t("workspace:forest.actorRollback.plan.more", {
+                n: totals.failedCards.length - SHOWN,
+              })}
+            </p>
+          ) : null}
         </section>
       ) : null}
       <div className="flex flex-wrap gap-2">

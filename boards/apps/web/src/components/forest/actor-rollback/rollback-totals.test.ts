@@ -88,34 +88,6 @@ describe("addPortion", () => {
     ).toEqual([]);
   });
 
-  it("lists each conflict once with its card", () => {
-    const conflicted = card("a", {
-      conflicts: [
-        { historyId: "h1", reason: "title changed by someone else" },
-        { historyId: "h2", reason: "status changed by someone else" },
-      ],
-    });
-    const first = addPortion(EMPTY_TOTALS, portion({ cards: [conflicted] }));
-    const second = addPortion(
-      first,
-      portion({
-        cards: [
-          conflicted,
-          card("b", { conflicts: [{ historyId: "h3", reason: "moved" }] }),
-        ],
-      }),
-    );
-    expect(second.conflicts).toEqual([
-      { taskId: "a", historyId: "h1", reason: "title changed by someone else" },
-      {
-        taskId: "a",
-        historyId: "h2",
-        reason: "status changed by someone else",
-      },
-      { taskId: "b", historyId: "h3", reason: "moved" },
-    ]);
-  });
-
   it("changes neither input", () => {
     const totals = addPortion(
       EMPTY_TOTALS,
@@ -136,7 +108,6 @@ describe("addPortion", () => {
     expect(EMPTY_TOTALS).toMatchObject({
       portions: 0,
       failedCards: [],
-      conflicts: [],
     });
   });
 });

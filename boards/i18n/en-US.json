@@ -4306,7 +4306,7 @@
 					"refused": "The actor is on again, the rollback is refused. Turn it off and start again.",
 					"stuck": "The last portion rolled nothing back. The cards below did not go back; fix them by hand.",
 					"active": "The actor is on: during a rollback it would go on writing.",
-					"disable": "Turn off the agent",
+					"disable": "Turn it off",
 					"failedTitle": "Cards not rolled back"
 				}
 			}

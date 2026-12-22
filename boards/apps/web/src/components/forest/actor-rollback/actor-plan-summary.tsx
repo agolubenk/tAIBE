@@ -1,12 +1,8 @@
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
 import { formatDateTime } from "@/lib/format";
-import { ActorCardRefLink, refsById } from "./actor-card-ref";
+import { ActorCardRefLink, refsById, SHOWN } from "./actor-card-ref";
 import type { ActorPlan } from "./actor-rollback-types";
-
-// Rows of a long list the panel draws: the plan holds up to 500 edits and
-// 200 created cards, too many for a weak phone at once.
-const SHOWN = 20;
 
 // What the rollback would do (R-023 rules 3, 5, 8 and the actor's trace).
 export function ActorPlanSummary({
