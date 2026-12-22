@@ -62,9 +62,11 @@ export const findingRoutes = apiRouter<
   const { workspaceId } = c.req.valid("param");
   const finding = c.req.valid("json");
   const actor = resolveForestActor(c);
-  await assertProjectAccess(c.get("userId"), finding.projectId);
+  const userId = c.get("userId");
+  await assertProjectAccess(userId, finding.projectId);
   const result = await reportFinding({
     workspaceId,
+    userId,
     actorId: actor.id,
     finding,
   });

@@ -170,6 +170,92 @@ describe("API integration: findings to bug cards (TB-170, S23-4)", () => {
     expect(cards).toHaveLength(1);
   });
 
+  it("does not touch or name a card of a project the caller cannot open", async () => {
+    const forest = await createForest();
+    const ws = forest.workspace.id;
+    const { project: open } = await createProjectFixture({ workspaceId: ws });
+    const member = await addRestrictedMember(ws);
+    await db.insert(schema.workspaceMemberProjectTable).values({
+      workspaceId: ws,
+      userId: member.id,
+      projectId: open.id,
+    });
+    const asRestricted = async (fingerprint: string) => {
+      mockAuthenticatedSession(member);
+      const { app } = createApp();
+      const response = await app.request(`/api/forest/${ws}/findings`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(finding(open.id, fingerprint, `${RUN}7`)),
+      });
+      return { status: response.status, text: await response.text() };
+    };
+
+    const hiddenOpen = await forest.agent(
+      "/findings",
+      finding(forest.project.id, fp("hidden-open")),
+    );
+    const refused = await asRestricted(fp("hidden-open"));
+    expect(refused.status).toBe(403);
+    expect(refused.text).not.toContain(hiddenOpen.body.taskId);
+    expect(await findingComments(hiddenOpen.body.taskId)).toHaveLength(0);
+
+    const hiddenClosed = await forest.agent(
+      "/findings",
+      finding(forest.project.id, fp("hidden-closed")),
+    );
+    await closeCard(forest.project.id, hiddenClosed.body.taskId);
+    const made = await asRestricted(fp("hidden-closed"));
+    expect(made.status).toBe(200);
+    expect(JSON.parse(made.text)).toMatchObject({
+      action: "created",
+      regressionOf: null,
+    });
+    expect(await db.select().from(schema.taskRelationTable)).toHaveLength(0);
+
+    // The project the member may open works as before.
+    const own = await asRestricted(fp("own"));
+    expect(JSON.parse(own.text)).toMatchObject({ action: "created" });
+  });
+
+  it("an open card of an archived project does not swallow the finding", async () => {
+    const forest = await createForest();
+    const { project: old } = await createProjectFixture({
+      workspaceId: forest.workspace.id,
+    });
+    const print = fp("archived-project");
+    const first = await forest.agent("/findings", finding(old.id, print));
+    await db
+      .update(schema.projectTable)
+      .set({ archivedAt: new Date() })
+      .where(eq(schema.projectTable.id, old.id));
+
+    const back = await forest.agent(
+      "/findings",
+      finding(forest.project.id, print, `${RUN}8`),
+    );
+    expect(back.body).toMatchObject({
+      action: "created",
+      regressionOf: first.body.taskId,
+    });
+    expect(await findingComments(first.body.taskId)).toHaveLength(0);
+  });
+
+  it("redacts the files of a finding like its text", async () => {
+    const forest = await createForest();
+    const secret = `ghp_${"a1B2".repeat(9)}`;
+    const made = await forest.agent("/findings", {
+      ...finding(forest.project.id, fp("files")),
+      files: [`src/a.ts?token=${secret}`, "src/b.ts:3"],
+    });
+    const [meta] = await db
+      .select({ files: schema.cardMetaTable.files })
+      .from(schema.cardMetaTable)
+      .where(eq(schema.cardMetaTable.taskId, made.body.taskId));
+    expect(JSON.stringify(meta?.files)).not.toContain(secret);
+    expect(meta?.files?.[1]).toBe("src/b.ts:3");
+  });
+
   it("checks the body, the project and the caller's access", async () => {
     const forest = await createForest();
     const ws = forest.workspace.id;
