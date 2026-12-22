@@ -15,6 +15,7 @@ vi.mock("react-i18next", () => ({
 const state = vi.hoisted(() => ({
   admin: false,
   saved: [] as unknown[],
+  failed: false,
   balance: {
     settings: {
       openBugs: 3 as number | null,
@@ -29,7 +30,11 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock("@/hooks/queries/forest/use-bug-balance", () => ({
-  default: () => ({ data: state.balance, isLoading: false, isError: false }),
+  default: () => ({
+    data: state.balance,
+    isLoading: false,
+    isError: state.failed,
+  }),
 }));
 vi.mock("@/hooks/mutations/forest/use-set-bug-balance", () => ({
   default: () => ({
@@ -55,6 +60,16 @@ describe("PulseBugBalance (TB-171)", () => {
     expect(
       screen.getByText("workspace:forest.pulse.bugBalance.over"),
     ).toBeTruthy();
+    expect(
+      screen.getByText("workspace:forest.pulse.bugBalance.overHint"),
+    ).toBeTruthy();
+    // only the limit that is over stands out
+    expect(screen.getByText(/bugBalance.limit 3/).className).toContain(
+      "text-warning-foreground",
+    );
+    expect(screen.getByText(/bugBalance.noLimit/).className).not.toContain(
+      "text-warning-foreground",
+    );
     // a member sees the balance but not the way to change the limits
     expect(
       screen.queryByText("workspace:forest.pulse.bugBalance.edit"),
@@ -87,6 +102,20 @@ describe("PulseBugBalance (TB-171)", () => {
     fireEvent.click(screen.getByText("workspace:forest.pulse.bugBalance.save"));
     expect(state.saved).toEqual([{ openBugs: null, weeklyGrowth: 4 }]);
     expect(screen.queryByRole("spinbutton")).toBeNull(); // the form closes on save
+  });
+
+  it("keeps the typed limit when a background poll fails", () => {
+    state.admin = true;
+    const { rerender } = render(<PulseBugBalance workspaceId="w1" />);
+    fireEvent.click(screen.getByText("workspace:forest.pulse.bugBalance.edit"));
+    const [open] = screen.getAllByRole("spinbutton") as HTMLInputElement[];
+    fireEvent.change(open as HTMLInputElement, { target: { value: "17" } });
+    state.failed = true;
+    rerender(<PulseBugBalance workspaceId="w1" />);
+    state.failed = false;
+    expect(
+      (screen.getAllByRole("spinbutton")[0] as HTMLInputElement).value,
+    ).toBe("17");
   });
 
   it("does not save a limit below 1", () => {

@@ -8,6 +8,10 @@ import { signed } from "./pulse-bug-limit";
 import { PulseBugLimitsForm } from "./pulse-bug-limits-form";
 import { PulseSection } from "./pulse-section";
 
+// Which of the two limits is over: its text stands out.
+const limitClass = (over: boolean) =>
+  over ? "font-medium text-warning-foreground" : "text-muted-foreground";
+
 // TB-171 (R-073, F-23-3): bugs against the product's limits. Over a limit the
 // Pulse shows a signal; nothing is blocked. «Bugs before features» is the
 // agents' order of work (.claude/rules/01-base.md), not a reorder done here.
@@ -38,7 +42,8 @@ export function PulseBugBalance({ workspaceId }: { workspaceId: string }) {
     >
       <ForestListState
         isLoading={balance.isLoading}
-        isError={balance.isError}
+        // A failed poll keeps the numbers and the limits being typed.
+        isError={balance.isError && !data}
         onRetry={() => void balance.refetch()}
         isEmpty={false}
         empty=""
@@ -50,7 +55,7 @@ export function PulseBugBalance({ workspaceId }: { workspaceId: string }) {
                 {t("workspace:forest.pulse.bugBalance.open", {
                   count: data.openBugs,
                 })}{" "}
-                <span className="text-muted-foreground">
+                <span className={limitClass(data.over.openBugs)}>
                   ({limit(data.settings.openBugs)})
                 </span>
               </span>
@@ -60,14 +65,18 @@ export function PulseBugBalance({ workspaceId }: { workspaceId: string }) {
                   created: data.newBugs,
                   closed: data.closedBugs,
                 })}{" "}
-                <span className="text-muted-foreground">
+                <span className={limitClass(data.over.weeklyGrowth)}>
                   ({limit(data.settings.weeklyGrowth)})
                 </span>
               </span>
               {over ? (
-                <Badge variant="warning">
-                  {t("workspace:forest.pulse.bugBalance.over")}
-                </Badge>
+                // The badge never wraps: only the short signal goes into it.
+                <>
+                  <Badge variant="warning">
+                    {t("workspace:forest.pulse.bugBalance.over")}
+                  </Badge>
+                  <span>{t("workspace:forest.pulse.bugBalance.overHint")}</span>
+                </>
               ) : null}
             </div>
             {editing ? (

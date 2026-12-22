@@ -16889,6 +16889,9 @@
 										"over": {
 											"type": "string"
 										},
+										"overHint": {
+											"type": "string"
+										},
 										"edit": {
 											"type": "string"
 										},
@@ -16920,6 +16923,7 @@
 										"limit",
 										"noLimit",
 										"over",
+										"overHint",
 										"edit",
 										"openLabel",
 										"growthLabel",
