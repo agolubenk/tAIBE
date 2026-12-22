@@ -59,11 +59,51 @@ export function addPortion(
   totals: RollbackTotals,
   portion: ActorPortion,
 ): RollbackTotals {
-  throw new Error(
-    `TB-43 leaf not done: addPortion (${totals.portions}, ${portion.remaining})`,
-  );
+  const next: RollbackTotals = {
+    reverted: totals.reverted + portion.counts.reverted,
+    already: totals.already + portion.counts.already,
+    conflict: totals.conflict + portion.counts.conflict,
+    fixed: totals.fixed + portion.counts.fixed,
+    failed: totals.failed + portion.counts.failed,
+    approvalsRejected: totals.approvalsRejected + portion.approvalsRejected,
+    portions: totals.portions + 1,
+    failedCards: [],
+    conflicts: [],
+  };
+
+  const failedCards = totals.failedCards.map((entry) => ({ ...entry }));
+  for (const card of portion.cards) {
+    const at = failedCards.findIndex((entry) => entry.taskId === card.taskId);
+    if (card.ok) {
+      if (at >= 0) failedCards.splice(at, 1);
+      continue;
+    }
+    const entry = { taskId: card.taskId, error: card.error };
+    if (at >= 0) failedCards[at] = entry;
+    else failedCards.push(entry);
+  }
+  next.failedCards = failedCards;
+
+  const conflicts = totals.conflicts.map((entry) => ({ ...entry }));
+  const seen = new Set(conflicts.map((entry) => entry.historyId));
+  for (const card of portion.cards) {
+    for (const conflict of card.conflicts) {
+      if (seen.has(conflict.historyId)) continue;
+      seen.add(conflict.historyId);
+      conflicts.push({
+        taskId: card.taskId,
+        historyId: conflict.historyId,
+        reason: conflict.reason,
+      });
+    }
+  }
+  next.conflicts = conflicts;
+
+  return next;
 }
 
 export function portionStep(portion: ActorPortion): PortionStep {
-  throw new Error(`TB-43 leaf not done: portionStep (${portion.remaining})`);
+  if (portion.remaining === 0) return { kind: "done" };
+  if (portion.counts.reverted === 0) return { kind: "stuck" };
+  return { kind: "next", expectEdits: portion.remaining };
 }
