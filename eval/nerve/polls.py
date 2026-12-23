@@ -6,6 +6,7 @@
 с блоком github.guard в instances/<slug>.json, у остальных ничего не делает (guard_wire.poll_guard).
 """
 import actions
+import asleep
 import gh_source
 import guard_wire
 import mem_health
@@ -16,6 +17,7 @@ import sources
 
 POLLS = [("github", gh_source.poll_github), ("release", release.poll_release), ("queue", sources.poll_queue),
          ("system", sources.poll_system), ("budget", actions.poll_budget), ("role_watch", role_watch.poll),
+         ("asleep", asleep.poll),
          ("mem", mem_health.poll_mem_health), ("guard", guard_wire.poll_guard)]
 
 # ---------- Продукты (OPS-25) ----------
