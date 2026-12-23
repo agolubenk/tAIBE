@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import db from "../../database";
 import { labelTable, projectTable, taskTable } from "../../database/schema";
 import { publishEvent } from "../../events";
+import { runInBackground } from "../../events/in-flight";
 import { syncLabelToGitea } from "../../plugins/gitea/utils/sync-label-to-gitea";
 import { syncLabelToGitHub } from "../../plugins/github/utils/sync-label-to-github";
 import { syncLabelToGitlab } from "../../plugins/gitlab/utils/sync-label-to-gitlab";
@@ -70,15 +71,18 @@ async function createLabel(
     }
 
     if (inserted) {
-      syncLabelToGitHub(taskId, name, color).catch((error) => {
-        console.error("Failed to sync label to GitHub:", error);
-      });
-      syncLabelToGitea(taskId, name, color).catch((error) => {
-        console.error("Failed to sync label to Gitea:", error);
-      });
-      syncLabelToGitlab(taskId, name, color).catch((error) => {
-        console.error("Failed to sync label to GitLab:", error);
-      });
+      runInBackground(
+        "Failed to sync label to GitHub:",
+        syncLabelToGitHub(taskId, name, color),
+      );
+      runInBackground(
+        "Failed to sync label to Gitea:",
+        syncLabelToGitea(taskId, name, color),
+      );
+      runInBackground(
+        "Failed to sync label to GitLab:",
+        syncLabelToGitlab(taskId, name, color),
+      );
 
       await publishEvent("task.label_created", {
         projectId: task.projectId,

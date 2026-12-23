@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
+import { runInBackground } from "./in-flight";
 import { publishEvent, settleEventHandlers, subscribeToEvent } from "./index";
 
 function deferred() {
@@ -65,5 +66,33 @@ describe("settleEventHandlers", () => {
 
     await publishEvent("settle.bounded", {}, { waitForHandlers: true });
     expect(done).toBe(true);
+  });
+});
+
+describe("runInBackground", () => {
+  it("is waited for by settleEventHandlers", async () => {
+    const gate = deferred();
+    let done = false;
+    runInBackground(
+      "Background work failed:",
+      gate.promise.then(() => {
+        done = true;
+      }),
+    );
+
+    const settled = settleEventHandlers();
+    gate.resolve();
+    await settled;
+    expect(done).toBe(true);
+  });
+
+  it("logs a failure and does not throw it", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const error = new Error("provider is down");
+    runInBackground("Background work failed:", Promise.reject(error));
+
+    await expect(settleEventHandlers()).resolves.toBeUndefined();
+    expect(log).toHaveBeenCalledWith("Background work failed:", error);
+    log.mockRestore();
   });
 });
