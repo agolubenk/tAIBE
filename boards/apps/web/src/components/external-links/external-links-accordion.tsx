@@ -33,7 +33,7 @@ import useDeleteExternalLink from "@/hooks/mutations/external-link/use-delete-ex
 import useAdminAccess from "@/hooks/queries/admin/use-admin-access";
 import { useWorkspacePermission } from "@/hooks/use-workspace-permission";
 import { cn } from "@/lib/cn";
-import { canRequestReview } from "@/lib/pull-request-review";
+import { canRequestReview, hasReviewResult } from "@/lib/pull-request-review";
 import type { ExternalLink } from "@/types/external-link";
 import { linkHost } from "./link-host";
 import { PullRequestReview } from "./pull-request-review";
@@ -231,6 +231,10 @@ export function ExternalLinksAccordion({
             {isLoading ? null : linksWithoutRedundantBranches.length > 0 ? (
               <div className="flex flex-col">
                 {linksWithoutRedundantBranches.map((link) => {
+                  const canAskReview =
+                    canAddResource &&
+                    isInstanceAdmin === true &&
+                    canRequestReview(link);
                   const isUrl = link.resourceType === "url";
                   const removable =
                     canAddResource && link.integrationId === null && isUrl;
@@ -268,11 +272,13 @@ export function ExternalLinksAccordion({
                         </span>
                         {getStatusBadge(link)}
                       </a>
-                      {canAddResource &&
-                        isInstanceAdmin === true &&
-                        canRequestReview(link) && (
-                          <PullRequestReview taskId={taskId} link={link} />
-                        )}
+                      {(canAskReview || hasReviewResult(link)) && (
+                        <PullRequestReview
+                          taskId={taskId}
+                          link={link}
+                          canRequest={canAskReview}
+                        />
+                      )}
                       {removable && (
                         <button
                           type="button"
