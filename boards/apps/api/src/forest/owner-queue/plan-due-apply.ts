@@ -21,6 +21,11 @@ const REASON_MAX = 200;
 const clip = (text: string, max: number) =>
   text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 
+// The queue's own words: the client puts the request before them, with the
+// row's id, so every row would have its own reason (release lens on #682, N1).
+const ownWords = (reason: string) =>
+  reason.replace(/^owner queue \S+ \S+: HTTP \d+\s+(?=\S)/, "");
+
 export type RowPatch = {
   id: string;
   version: number;
@@ -218,7 +223,7 @@ async function applyMove(writer: PlanWriter, answer: Answer) {
       answer.written.push(write.id);
       moved += 1;
     } else {
-      const reason = clip(result.refused, REASON_MAX);
+      const reason = clip(ownWords(result.refused), REASON_MAX);
       const titles = refused.get(reason) ?? [];
       refused.set(reason, [...titles, titleOf(answer, write.id)]);
       console.warn(
@@ -232,7 +237,7 @@ async function applyMove(writer: PlanWriter, answer: Answer) {
       ([reason, titles]) =>
         `Очередь не приняла перенос: ${titles.join(", ")} — срок остался прежним. Причина: ${reason}`,
     ),
-    gone.length > 0 ? `Уже нет в плане: ${gone.join(", ")}.` : "",
+    gone.length > 0 ? `Уже нет в плане строк: ${gone.join(", ")}.` : "",
   ];
   return {
     complete,

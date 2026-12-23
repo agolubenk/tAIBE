@@ -158,7 +158,11 @@ class MemQueue {
     }
     if (this.refused.has(key)) throw new QueueConflict("refused");
     if (this.rejected.has(key)) {
-      throw new QueueRejected(`HTTP 422 ${key} is too large`, 422);
+      // As httpQueueClient words it.
+      throw new QueueRejected(
+        `owner queue PATCH /db/${key}: HTTP 422 too large`,
+        422,
+      );
     }
     if (this.races.delete(key)) {
       const moved = this.doc(collection, id);
@@ -912,7 +916,8 @@ describe("TB-315: «перенести» for 12 rows with long titles", () => {
     const note = String(queue.data("checks", ITEM).agentNote);
     expect(note).toContain("Перенесено строк: 11.");
     expect(note).toContain(ids[3]);
-    expect(note).toContain("HTTP 422");
+    expect(note).toContain("Причина: too large");
+    expect(note).not.toContain("HTTP");
   });
 
   it("twelve refused rows close in one run: one probe, then one try a row", async () => {
@@ -927,13 +932,16 @@ describe("TB-315: «перенести» for 12 rows with long titles", () => {
     const queue = twelve(false);
     queue.refuse("work", ids[1] as string);
     queue.reject("work", ids[2] as string);
+    queue.reject("work", ids[4] as string);
     await run(queue);
     const parts = String(queue.data("checks", ITEM).agentNote).split(
       "Очередь не приняла перенос: ",
     );
     expect(parts).toHaveLength(3);
     expect(parts[1]).toMatch(new RegExp(`${ids[1]}.*Причина: refused`));
-    expect(parts[2]).toMatch(new RegExp(`${ids[2]}.*Причина: HTTP 422`));
+    expect(parts[2]).toMatch(
+      new RegExp(`${ids[2]}.*${ids[4]}.*Причина: too large`),
+    );
   });
 
   it("a row that left the plan is named", async () => {
@@ -941,7 +949,7 @@ describe("TB-315: «перенести» for 12 rows with long titles", () => {
     queue.docs.delete(`work/${ids[7]}`);
     await run(queue);
     expect(queue.data("checks", ITEM).agentNote).toBe(
-      `Перенесено строк: 11. Уже нет в плане: ${ids[7]}.`,
+      `Перенесено строк: 11. Уже нет в плане строк: ${ids[7]}.`,
     );
   });
 });
