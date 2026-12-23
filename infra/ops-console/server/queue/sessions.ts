@@ -54,8 +54,24 @@ const roleChain = z
   .strict()
   .refine((r) => r.hand.length === Math.max(0, r.chain.length - 1), 'hand: по одной передаче между соседями цепочки')
 
+/** OPS-129: открытые worktree копии продукта (предел — wt_gc.LIMIT) и открытые PR его репозитория (счёт последнего
+ *  прохода GitHub Нерва, prsAt — когда). null — не прочиталось. Старый Нерв поля не шлёт — оно необязательное. */
+const stats = z
+  .object({
+    wt: z.number().int().min(0).max(999).nullable(),
+    wtLimit: z.number().int().min(1).max(99),
+    prs: z.number().int().min(0).max(9999).nullable(),
+    prsAt: epoch,
+  })
+  .strict()
+
 const product = z
-  .object({ slug: z.string().regex(PRODUCT_SLUG), roles: z.array(roleChain).max(12), other: z.array(session).max(12) })
+  .object({
+    slug: z.string().regex(PRODUCT_SLUG),
+    roles: z.array(roleChain).max(12),
+    other: z.array(session).max(12),
+    stats: stats.optional(),
+  })
   .strict()
 
 export const sessionsFeedSchema = z

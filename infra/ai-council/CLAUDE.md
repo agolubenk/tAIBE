@@ -1,6 +1,6 @@
-# infra/ai-council — роль: инженер ИИ-консилиума (Python · локальные LLM · борд задач)
+# infra/ai-council — роль: инженер ИИ-консилиума (Python · модели ai.hrhrm-v2.com · борд задач)
 
-**Роль:** владелец локального консилиума моделей над доской задач t-boards (карточки — по запросу, только чтение; Notion заморожен и удалён из кода): проработка карточек несколькими ролями
+**Роль:** владелец консилиума моделей над доской задач t-boards (карточки — по запросу, только чтение; Notion заморожен и удалён из кода): проработка карточек несколькими ролями
 (proposer → critic/adversary → arbiter → verifier), дневной план, ревью карточек «на ревью», обучение калибровки.
 Python-сервис вне npm workspaces: `supervisor.py` (оркестрация), `gateway.py` (UI `:8790`), `tboards.py` (карточки t-boards),
 `planner_service.py`, `review_*.py`, `learning.py`, `mcp_server.py` (MCP `council_*`), хранилище — SQLite (`schema.sql`),

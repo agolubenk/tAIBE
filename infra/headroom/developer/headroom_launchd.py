@@ -19,6 +19,17 @@ install: сначала проверяет манифест и бинарь (д�
 launchd). Сервис не ответил на /readyz за READY_WAIT с — запасной процесс с теми же флагами, код 3: API есть, но не
 под launchd. Журнал запросов — ~/.headroom/logs/proxy-8787.log (headroom ротирует его сам); stdout и stderr сервиса
 не пишутся (те же строки без ротации), причина сбоя — `status` (код выхода из launchd) и журнал запасного процесса.
+Слой tAIBE поверх канона (владелец 16.12, вариант А: один headroom на Claude и GLM), в plist и в запасном процессе
+одинаково (ALLOWED_BASE_URLS + окружение расширения):
+- всегда HEADROOM_ALLOWED_BASE_URLS — адреса, куда клиенты слоя ведут запрос заголовком x-headroom-base-url:
+  glm-proxy :8792 (GLM Code) и api.z.ai (DAMS glm_client, консилиум). Со списком headroom пускает только их: адрес не
+  из списка — 400 (ревью 16.12, линза отказов: без api.z.ai ломались хуки DAMS). Новый клиент с этим заголовком —
+  его хост в ALLOWED_BASE_URLS (тест сверяет список с glm_client и config.toml консилиума);
+- если в окружении uv стоит расширение zai_window (infra/headroom/zai_window, README там же) —
+  HEADROOM_PROXY_EXTENSIONS=zai_window и HEADROOM_ZAI_QUOTA_SCRIPT (glm_quota.py основного checkout: worktree
+  убирается после мёржа).
+В манифест канона не пишется: его переписывает `headroom install`. `status` сверяет список с живым headroom
+(GET /zai-window/route).
 Тесты: test_headroom_launchd.py (launchctl, порт и процессы подменены).
 """
 import json
@@ -46,6 +57,10 @@ FLAGS = {"--no-telemetry", "--no-http2", "--http2", "--no-cache", "--no-rate-lim
          "--no-learn", "--no-subscription-tracking", "--no-read-lifecycle", "--no-memory-tools", "--no-memory-context",
          "--code-aware", "--no-code-aware", "--no-ccr-proactive-expansion"}
 ENV_KEY = re.compile(r"(HEADROOM|OLLAMA)_[A-Z0-9_]+|OPENAI_TARGET_API_URL|ANTHROPIC_TARGET_API_URL|TIKTOKEN_CACHE_DIR")
+EXTENSION = "zai_window"
+EXTENSION_DIST = "headroom_zai_window-*.dist-info"
+GLM_PROXY_ORIGIN = "http://127.0.0.1:8792"
+ALLOWED_BASE_URLS = f"{GLM_PROXY_ORIGIN},api.z.ai"  # URL — ровно этот origin; голый хост — любой порт и схема
 HEADROOM_CMD = re.compile(r"(^|/)headroom proxy( |$)|-m headroom\.cli proxy( |$)")
 
 
@@ -127,12 +142,45 @@ def base_env():
     return {"PATH": path, "HOME": str(home()), "LANG": "en_US.UTF-8"}
 
 
-def plist_bytes():
+def main_checkout():
+    """Основной checkout этого репозитория (родитель общего .git): из worktree — тоже он."""
+    here = Path(__file__).resolve().parent
+    try:
+        r = subprocess.run(["git", "-C", str(here), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                           capture_output=True, text=True, timeout=10)
+        if r.returncode == 0 and r.stdout.strip():
+            return Path(r.stdout.strip()).parent
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return here.parents[2]
+
+
+def extension_installed():
+    venv = Path(os.path.realpath(headroom_bin())).parent.parent
+    return any(venv.glob(f"lib/python*/site-packages/{EXTENSION_DIST}"))
+
+
+def layer_env():
+    """Окружение слоя tAIBE: список адресов — всегда, расширение — если оно стоит."""
+    env = {"HEADROOM_ALLOWED_BASE_URLS": ALLOWED_BASE_URLS}
+    if extension_installed():
+        env.update(HEADROOM_PROXY_EXTENSIONS=EXTENSION,
+                   HEADROOM_ZAI_QUOTA_SCRIPT=str(main_checkout() / ".claude/scripts/glm_quota.py"))
+    return env
+
+
+def service_env():
+    """Окружение сервиса и запасного процесса — одно и то же (ревью 16.12: запасной терял список адресов)."""
     args, env = canon()
+    return args, {**env, **layer_env(), **base_env()}
+
+
+def plist_bytes():
+    args, env = service_env()
     return plistlib.dumps({
         "Label": LABEL,
         "ProgramArguments": [headroom_bin(), "proxy", *args],
-        "EnvironmentVariables": {**env, **base_env()},
+        "EnvironmentVariables": env,
         "WorkingDirectory": str(home() / ".headroom"),
         # Прокси — путь API каждой сессии: поднимать всегда; порт занят чужим — не чаще раза в 30 с.
         "RunAtLoad": True, "KeepAlive": True, "ThrottleInterval": 30,
@@ -237,10 +285,10 @@ def bootout(log):
 def fallback(log):
     """Сервис не поднялся: headroom отдельным процессом с теми же флагами и окружением сервиса (не сессии)."""
     bootout(log)
-    args, env = canon()
+    args, env = service_env()
     fd = os.open(fallback_log(), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as err:
-        p = subprocess.Popen([headroom_bin(), "proxy", *args], env={**env, **base_env()},
+        p = subprocess.Popen([headroom_bin(), "proxy", *args], env=env,
                              cwd=str(home() / ".headroom"), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                              stderr=err, start_new_session=True)
     ok = wait(ready, READY_WAIT, 0.5) and listener()[0] == p.pid
@@ -306,6 +354,18 @@ def install(log=print):
     return start_service(log)
 
 
+ROUTE_PATH = "/zai-window/route"
+
+
+def route_info():
+    """Ответ расширения живого headroom ({"extension", "allowed_base_urls"}) или None."""
+    try:
+        with urllib.request.urlopen(f"http://{HOST}:{PORT}{ROUTE_PATH}", timeout=2) as r:
+            return json.loads(r.read(4096)) if r.status == 200 else None
+    except (OSError, ValueError):
+        return None
+
+
 def drift(cmd, args):
     """Флаги работающего процесса против канона: [] — совпадают."""
     words = cmd.split()
@@ -331,6 +391,22 @@ def status():
         return 1
     off = drift(cmd, args) if pid else []
     print("флаги: " + (f"расходятся с каноном: {' '.join(off)} — install" if off else "как в каноне"))
+    try:
+        layer = layer_env()
+    except Refused:
+        layer = {}
+    live = route_info() if pid else None
+    if "HEADROOM_PROXY_EXTENSIONS" not in layer:
+        print(f"расширение {EXTENSION}: не стоит (infra/headroom/zai_window/README.md)")
+    elif live is None:
+        print(f"расширение {EXTENSION}: стоит, но живой headroom его не загрузил (нет {ROUTE_PATH}) — install; "
+              "причина — запасной журнал или `headroom proxy` руками")
+        off = off or ["расширение"]
+    else:
+        ok = live.get("allowed_base_urls") == ALLOWED_BASE_URLS
+        print(f"расширение {EXTENSION}: работает, панель z.ai из {layer['HEADROOM_ZAI_QUOTA_SCRIPT']}; "
+              + ("адреса как в плане" if ok else f"адреса {live.get('allowed_base_urls')!r} ≠ {ALLOWED_BASE_URLS!r} — install"))
+        off = off if ok else off + ["адреса"]
     return 0 if pid and pid == spid and not off else 1
 
 

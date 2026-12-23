@@ -23,7 +23,9 @@ TB-171 → lease → code → gates → PR → «Сделано: TB-171 → PR #
 
 1. Check the credits: `python3 -I .claude/scripts/glm_quota.py can --kind work --need 100 --peak-ok`. If it returns
    3 (not enough credits — a block, §3), write `work_state` and stop.
-2. Orient in max 5 tool calls: your `work_state` list, the open PRs of your product, the card you hold.
+2. Orient in max 5 tool calls and a bounded answer budget: your `work_state` list, the open PRs of your product,
+   the card you hold. Every MCP call (`oq_*`, `forest_*`, `list_*`) carries `brief: true` or a small `budget`/`limit`
+   (SE-232): one unlimited answer (~25k tokens) refills the window alone.
 3. Pick one task:
    1. Your open PR that needs an action: red CI, review findings, a conflict.
    2. A card that you already hold «в работе».
@@ -82,6 +84,9 @@ TB-171 → lease → code → gates → PR → «Сделано: TB-171 → PR #
 
 - Do one job at a time. Give a whole job to an agent in one message.
 - Read large inputs in parts. Give inputs to other agents as paths and IDs, not as copies.
+- Cap every `oq_*`, `forest_*` and `list_*` MCP call with `brief: true`, `budget` or `limit` (SE-232). The count of
+  calls is not the cost; the bytes of the answers are. The label env caps (`MAX_MCP_OUTPUT_TOKENS`,
+  `CLAUDE_CODE_AUTO_COMPACT_WINDOW`) are the last line, not permission to skip the caps.
 - Before a long job, write `work_state_write`: the task, the step, the next step. Update it at each step. A
   successor reads it first.
 - If the API returns `400 [1210]` (Z.AI: invalid request parameters) two times, write `work_state`, then start a new

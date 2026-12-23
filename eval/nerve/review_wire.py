@@ -5,13 +5,14 @@
 прохода GitHub (gh_source.pass_prs: своего gh pr list нет) и делает действия review_button.plan(): PR из форка — снять
 метку, затем комментарий FORK_COMMENT (не снялась — без комментария, тихий повтор следующим проходом); новый PR —
 запустить review_run.sh (review_batch.sh: цепочка линз GLM, вердикты — комментариями PR; в конце метка снимается, доски
-по вебхуку пишут «ревью готово»); прогон дольше RUN_MAX_S — его группа процессов убита, событие координатору, второго
-прогона нет.
+по вебхуку пишут «ревью готово»); прогон дольше RUN_MAX_S — его группа процессов убита; метка осталась без прогона —
+событие координатору, метка снята, комментарий LOST_COMMENT: кнопку можно нажать снова.
 
 Один прогон на продукт за раз: остальные PR ждут следующего прохода (их отметка не ставится). Отметки и pid прогона —
 в state.json продукта (переживают рестарт демона). Выключить источник — `sources.review: false` в config.json.
 """
 import os
+import shutil
 import signal
 import subprocess
 import time
@@ -23,29 +24,30 @@ from journal import NERVOUS
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUNNER = os.path.join(HERE, "review_run.sh")
-KILL_GRACE_S = 10    # сколько ждать после SIGTERM группы прогона до SIGKILL
+KILL_GRACE_S = 10    # сколько ждать выхода группы прогона после каждого сигнала
+END_GRACE_S = 300    # прогон закончился, а метка стоит: список прохода мог быть прочитан до её снятия
+KEEP_RUNS = 20       # журналов прогонов на продукт
+LOST_COMMENT = "ИИ-ревью по кнопке не завершилось. Метка снята — нажмите кнопку ещё раз."
 _PROCS = {}                                     # pid → Popen этого процесса демона (poll() убирает зомби)
 
 
-def _labeled(repo):
-    """Открытые PR с меткой ревью — фильтр списка прохода GitHub (TB-172, линза «ресурсы»: −1 запрос gh за проход).
-    Ревью — только у открытого PR, список открытых его покрывает; совпадение имени метки — то же, что решает
-    review_button.has_label."""
-    return [p for p in gh_source.pass_prs(repo) if review_button.has_label(p)]
+def _ours(run):
+    """Прогон прежнего процесса демона: pid мог достаться чужому процессу, поэтому сверяется его команда — наш
+    review_run.sh с папкой этого прогона."""
+    if not isinstance(run.get("pid"), int) or not run.get("out"):
+        return False
+    code, out, _ = sources.run(["ps", "-ww", "-o", "command=", "-p", str(run["pid"])])
+    return code == 0 and RUNNER in out and run["out"] in out
 
 
-def _alive(pid):
-    proc = _PROCS.get(pid)
-    if proc is not None:
-        if proc.poll() is None:
-            return True
-        _PROCS.pop(pid, None)
-        return False
-    try:                                        # прогон прежнего процесса демона (после рестарта)
-        os.kill(pid, 0)
-    except (OSError, TypeError, ValueError):
-        return False
-    return True
+def _alive(run):
+    proc = _PROCS.get(run["pid"])
+    if proc is None:
+        return _ours(run)
+    if proc.poll() is None:
+        return True
+    _PROCS.pop(run["pid"], None)
+    return False
 
 
 def _drop_fork(repo, number):
@@ -59,47 +61,74 @@ def _drop_fork(repo, number):
 
 
 def _stop_run(run):
-    """Убить группу процессов зависшего прогона (start_new_session=True: группа — сам pid) и забыть его. Сигнал —
-    только pid этого процесса демона: после рестарта сохранённый pid может быть чужим, возраст тут не причина
-    убивать посторонний процесс. SIGTERM, KILL_GRACE_S на выход, затем SIGKILL."""
-    pid = run.get("pid")
-    proc = _PROCS.pop(pid, None)
-    if proc is None:
+    """Убить группу процессов зависшего прогона (start_new_session=True: группа — сам pid): SIGTERM, KILL_GRACE_S на
+    выход, затем SIGKILL. Чужому процессу с тем же pid (после рестарта демона) сигнала нет."""
+    if not _alive(run):
         return
-    try:
-        os.killpg(pid, signal.SIGTERM)
-    except OSError:
-        return                                  # группы уже нет
-    end = time.monotonic() + KILL_GRACE_S
-    while proc.poll() is None and time.monotonic() < end:
-        time.sleep(0.1)
-    if proc.poll() is None:
+    for sig in (signal.SIGTERM, signal.SIGKILL):
         try:
-            os.killpg(pid, signal.SIGKILL)
+            os.killpg(run["pid"], sig)
         except OSError:
-            pass
+            break                               # группы уже нет
+        end = time.monotonic() + KILL_GRACE_S
+        while _alive(run) and time.monotonic() < end:
+            time.sleep(0.1)
+        if not _alive(run):
+            break
+    _PROCS.pop(run["pid"], None)
 
 
-def _busy(st, run, now):
-    """Жив ли прогон. Возраст записи больше RUN_MAX_S — мёртв без проверки pid (перезапуск демона: сохранённый pid
-    мог быть переиспользован, а поле «at» раньше не смотрели): прогон убит, слот свободен. Свежий прогон — жив,
-    пока жив его pid. Мёртвый прогон стирается из state."""
-    if not run.get("pid"):
-        st.pop("run", None)
+def _busy(st, now):
+    """Идёт ли прогон. Старше RUN_MAX_S — убит. Закончившийся стирается, время конца — в st["ended"]: метку снимает сам
+    прогон, а если она осталась, её снимет _lost."""
+    run = st.get("run")
+    if not run:
         return False
     if now - run.get("at", 0) > review_button.RUN_MAX_S:
         _stop_run(run)
-        st.pop("run", None)
-        return False
-    if _alive(run["pid"]):
+    elif _alive(run):
         return True
-    st.pop("run", None)
+    st.pop("run")
+    st.setdefault("ended", {})[str(run.get("pr"))] = int(now)
     return False
+
+
+def _lost(st, plan, now):
+    """PR, у которых метка стоит, а прогона уже нет: он закончился больше END_GRACE_S назад (крах, метка не снялась)
+    или отметке больше RUN_MAX_S. Записи о конце прогона без метки забываются."""
+    ended = {k: at for k, at in (st.get("ended") or {}).items() if k in st["marks"]}
+    st["ended"] = ended
+    return sorted(set(plan["stale"]) | {int(k) for k, at in ended.items() if now - at > END_GRACE_S})
+
+
+def _release(ctx, repo, st, number):
+    """Вернуть кнопку: событие координатору (одно на нажатие — ключ с отметкой), снять метку, сказать в PR. Метка не
+    снялась — отметка остаётся, повтор следующим проходом без комментария."""
+    key = str(number)
+    ctx.emit(f"review:stale:{repo}#{number}:{st['marks'][key]}", "review.stale", NERVOUS, ["coord"],
+             f"ИИ-ревью по кнопке {repo}#{number}: прогон не завершился. Нерв снимает метку {review_button.LABEL}, "
+             f"второго прогона нет. Журнал — {ctx.state_dir}/review", "review")
+    code, _, _ = sources.run(["gh", "pr", "edit", key, "--repo", repo, "--remove-label", review_button.LABEL])
+    if code != 0:
+        return 0
+    st["marks"].pop(key)
+    st["ended"].pop(key, None)
+    sources.run(["gh", "pr", "comment", key, "--repo", repo, "--body", LOST_COMMENT])
+    return 1
+
+
+def _prune(root):
+    """Журналы прогонов: остаются KEEP_RUNS последних (имя — «<PR>-<время>»)."""
+    names = sorted((n for n in os.listdir(root) if n.rpartition("-")[2].isdigit()),
+                   key=lambda n: int(n.rpartition("-")[2]))
+    for name in names[:-KEEP_RUNS]:
+        shutil.rmtree(os.path.join(root, name), ignore_errors=True)
 
 
 def _start(ctx, repo, number):
     out = os.path.join(ctx.state_dir, "review", f"{number}-{int(ctx.now.timestamp())}")
     os.makedirs(out, exist_ok=True)
+    _prune(os.path.dirname(out))
     with open(os.path.join(out, "run.log"), "ab") as log:
         proc = subprocess.Popen(["bash", RUNNER, ctx.cfg["repo_root"], repo, out, str(number)],
                                 cwd=ctx.cfg["repo_root"], stdin=subprocess.DEVNULL, stdout=log,
@@ -109,35 +138,36 @@ def _start(ctx, repo, number):
 
 
 def poll_review(ctx):
-    """Источник `review`: число запущенных прогонов и снятых меток форка за проход."""
+    """Источник `review`: число запущенных прогонов и снятых меток за проход."""
     repo = ctx.cfg["github"]["repo"]
     st = ctx.state.setdefault("review_button", {})
     marks = st.get("marks") or {}
-    prs = _labeled(repo)
+    listed = gh_source.pass_prs(repo)
+    if listed is None:                          # GitHub не прочитан: отметки не трогать, иначе второй прогон
+        return 0
+    prs = [p for p in listed if review_button.has_label(p)]
     now = ctx.now.timestamp()
     plan = review_button.plan(prs, repo, marks, now)
-    busy = _busy(st, st.get("run") or {}, now)
+    busy = _busy(st, now)
+    st["marks"] = plan["marks"]                 # до вызовов gh: сбой одного PR не теряет отметки остальных
+    lost = _lost(st, plan, now)
     done = 0
     for number in plan["start"]:
         if busy:                                # один прогон за раз: этот PR — в следующем проходе
-            plan["marks"].pop(str(number), None)
+            st["marks"].pop(str(number), None)
             continue
         pid, out = _start(ctx, repo, number)
         st["run"] = {"pr": number, "pid": pid, "out": out, "at": int(now)}
         busy = True
         done += 1
-    for number in plan["fork"]:
-        _drop_fork(repo, number)
-        done += 1
-    for number in plan["stale"]:
-        ctx.emit(f"review:stale:{repo}#{number}:{marks.get(str(number))}", "review.stale", NERVOUS, ["coord"],
-                 f"ИИ-ревью по кнопке {repo}#{number}: метка {review_button.LABEL} стоит дольше "
-                 f"{review_button.RUN_MAX_S // 3600} ч — прогон не завершился и убит; второго нет. Проверьте "
-                 f"{ctx.state_dir}/review и снимите метку", "review")
+    for number in lost:
+        done += _release(ctx, repo, st, number)
     for index in plan["unknown"]:
-        number = prs[index].get("number") if isinstance(prs[index], dict) else None
+        number = prs[index].get("number")
         ctx.emit(f"review:unknown:{repo}#{number}", "review.unknown", NERVOUS, ["coord"],
                  f"ИИ-ревью по кнопке {repo}#{number}: gh не дал номер или репозиторий головы PR — прогона нет, "
                  f"метка стоит", "review")
-    st["marks"] = plan["marks"]
+    for number in plan["fork"]:
+        _drop_fork(repo, number)
+        done += 1
     return done

@@ -77,6 +77,18 @@ describe('PUT/GET /sessions', () => {
     expect((await call(reader, 'GET', '/db/work', undefined, tag ? { 'If-None-Match': tag } : {})).status).toBe(304)
   })
 
+  it('OPS-129: счёт worktree и открытых PR продукта — необязательный, строгий; читателю отдаётся как есть', async () => {
+    const stats = { wt: 9, wtLimit: 10, prs: 41, prsAt: 1_796_300_300 }
+    const body = { v: 1, products: [{ ...slice('taibe').products[0], stats }] }
+    expect((await call(tb, 'PUT', '/sessions', body)).status).toBe(200)
+    expect((await call(reader, 'GET', '/sessions')).json.products[0].stats).toEqual(stats)
+    expect((await call(tb, 'PUT', '/sessions', { v: 1, products: [{ ...slice('taibe').products[0], stats: { ...stats, wt: null, prs: null, prsAt: null } }] })).status).toBe(200)
+    for (const bad of [{ ...stats, repo: '/Users/x' }, { ...stats, wt: -1 }, { ...stats, prs: 1.5 }, { ...stats, wtLimit: 0 }, { ...stats, prs: '41' }]) {
+      expect((await call(tb, 'PUT', '/sessions', { v: 1, products: [{ ...slice('taibe').products[0], stats: bad }] })).status, JSON.stringify(bad)).toBe(400)
+    }
+    expect((await call(tb, 'PUT', '/sessions', slice('taibe'))).status, 'старый Нерв без stats').toBe(200)
+  })
+
   it('свободного текста нет: чужое поле, текст вне шаблона и размеры — 400; читатель не пишет', async () => {
     expect((await call(reader, 'PUT', '/sessions', slice('taibe'))).status).toBe(403)
     const bad = [

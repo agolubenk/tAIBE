@@ -33,6 +33,12 @@ import tmux_host as T  # noqa: E402
 LABEL_UP = "space.hrhelper.dev-up"
 LABEL_KEEPER = "space.hrhelper.team-keeper"  # в system.dev.agents: «ВЫКЛ» снимает его, «ВКЛ» возвращает
 DESKTOP_ON, DESKTOP_OFF = "Разработка ВКЛ.command", "Разработка ВЫКЛ.command"
+DESKTOP_GLM = "GLM-помощник.command"  # GLM Code в отдельном окне; команда ролей на GLM — «ВКЛ» с выбором (harness.py)
+HELPER_TMUX = "glm-helper"  # сервер и сессия tmux помощника (`tmux -L glm-helper attach`)
+# Прежние ярлыки GLM Code (13.12): исполнитель выбирается в «Разработка ВКЛ», «ВЫКЛ» гасит и GLM. install убирает
+# их, только если их писал install (строка MARK) — ярлык владельца с тем же именем не трогается.
+LEGACY = ("GLM Code ВКЛ.command", "GLM Code ВЫКЛ.command")
+MARK = "# Пишет eval/tools/dev_power.py install"
 FIRST = "space.hrhelper.headroom"  # включение: сначала API сессий; выключение — он последним
 LABEL_RE = re.compile(r"space\.hrhelper\.[a-z0-9-]+")
 APPS = {"com.electron.ollama": "Ollama", "com.docker.docker": "Docker"}  # config только выбирает из них
@@ -187,10 +193,30 @@ def desktop_text(down):
     up = T.layer_tools() / "agents_up.py"
     return "\n".join([
         "#!/bin/zsh",
-        "# Пишет eval/tools/dev_power.py install — правка руками перезапишется.",
+        MARK + " — правка руками перезапишется.",
         f"echo 'Разработка: {'выключаю' if down else 'включаю — это окно станет окном ролей (tmux)'}…'",
-        f"{shlex.quote(python())} -I {shlex.quote(str(up))}" + (" --down" if down else " --attach"),
-        "echo; echo " + ("'Готово — окно можно закрыть.'" if down else "'Окно можно закрыть — роли работают дальше.'"),
+        f"{shlex.quote(python())} -I {shlex.quote(str(up))}" + (" --down" if down else " --attach --harness ask"),
+        "echo; echo 'Готово — окно можно закрыть.'" if down else
+        "[ $? = 3 ] && echo 'Окно можно закрыть.' || { echo; echo 'Окно можно закрыть — роли работают дальше.'; }",
+        "",
+    ])
+
+
+def helper_text():
+    """«GLM-помощник» (владелец 16.12): GLM Code с карточкой GLM-HELPER.md, без подтверждений (defaultMode
+    bypassPermissions в ~/.glm-code), в своём сервере tmux (`-L glm-helper`): окно Terminal — только вид, закрыл окно —
+    помощник работает дальше; повторный двойной клик подключает к нему же. Нонстоп — `glm_role.sh --helper-loop`.
+    Останавливает «Разработка ВЫКЛ» (agents_up.glm_off) или Ctrl+C в паузе цикла."""
+    tools = T.layer_tools()
+    tmux = shlex.quote(T.tmux_bin())
+    return "\n".join([
+        "#!/bin/zsh",
+        MARK + " — правка руками перезапишется.",
+        f"cd {shlex.quote(str(tools.parents[1]))} || {{ echo 'Нет папки слоя'; read -r -p 'Enter — закрыть окно. ' _; exit 1; }}",
+        f"{shlex.quote(python())} -I .claude/scripts/glm_quota.py quota 2>/dev/null || true",
+        "echo 'GLM-помощник: закрыть окно — помощник работает дальше; остановить — «Разработка ВЫКЛ».'",
+        f"exec {tmux} -L {HELPER_TMUX} new-session -A -s {HELPER_TMUX} -c \"$PWD\" "
+        + shlex.quote(str(tools / "glm_role.sh")) + " --helper-loop",
         "",
     ])
 
@@ -236,11 +262,31 @@ def write(path, data, mode):
     os.replace(tmp, path)
 
 
+def host_copies():
+    """(копия в ~/.local/bin, исходник слоя): живой контур GLM не зависит от checkout'а и worktree (SE-233).
+    glm-route.py — маршрут сессии GLM Code (16.12, вариант А: один headroom :8787), его зовёт ~/.local/bin/glm-code."""
+    here, root, dst = Path(__file__).resolve().parent, Path(__file__).resolve().parents[2], home() / ".local" / "bin"
+    return [(dst / "glm-tmux", here / "glm_tmux.sh"), (dst / "glm-proxy.mjs", root / "infra/glm-proxy/server.mjs"),
+            (dst / "glm-route.py", root / ".claude/scripts/glm_route.py")]
+
+
 def install(log=print):
     desk = home() / "Desktop"
     write(desk / DESKTOP_ON, desktop_text(False), 0o755)
     write(desk / DESKTOP_OFF, desktop_text(True), 0o755)
     log(f"ярлыки: «{DESKTOP_ON}», «{DESKTOP_OFF}» на рабочем столе")
+    write(desk / DESKTOP_GLM, helper_text(), 0o755)
+    for name in LEGACY:
+        old = desk / name
+        try:
+            if MARK in old.read_text(encoding="utf-8"):
+                old.unlink()
+                log(f"прежний ярлык «{name}» убран: исполнитель выбирается в «{DESKTOP_ON}»")
+        except OSError:
+            pass
+    for dst, src in host_copies():
+        write(dst, src.read_text(), 0o755)
+    log(f"ярлык «{DESKTOP_GLM}»; в ~/.local/bin: {', '.join(d.name for d, _ in host_copies())}")
     rc = 0
     for label, data, what in ((LABEL_KEEPER, keeper_plist(), "сторож команды: раз в 10 мин"),
                               (LABEL_UP, up_plist(), "автозагрузка: при каждом входе (и сейчас)")):
@@ -256,8 +302,21 @@ def install(log=print):
 def uninstall(log=print):
     for label in (LABEL_UP, LABEL_KEEPER):
         run("launchctl", "bootout", f"{domain()}/{label}")
-    for p in (plist(LABEL_UP), plist(LABEL_KEEPER), home() / "Desktop" / DESKTOP_ON, home() / "Desktop" / DESKTOP_OFF):
+    for p in (plist(LABEL_UP), plist(LABEL_KEEPER),
+              home() / "Desktop" / DESKTOP_ON, home() / "Desktop" / DESKTOP_OFF):
         p.unlink(missing_ok=True)
+    helper = home() / "Desktop" / DESKTOP_GLM  # свой файл владельца (без MARK) не трогаем
+    try:
+        if MARK in helper.read_text(encoding="utf-8"):
+            helper.unlink()
+    except OSError:
+        pass
+    for dst, src in host_copies():  # копию убираем, только если она не правлена руками (совпадает с копией слоя)
+        try:
+            if dst.read_text() == src.read_text():
+                dst.unlink()
+        except OSError:
+            pass
     log("ярлыки и автозагрузка убраны; службы не тронуты")
     return 0
 

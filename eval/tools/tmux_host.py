@@ -329,7 +329,7 @@ def open_window(product, name, cwd, launcher):
 
 
 def session_status(pid):
-    d = L.read_json(L.sessions_dir() / f"{pid}.json")
+    d = L.session_json(pid)
     return d.get("status") if isinstance(d, dict) else None
 
 
@@ -359,7 +359,8 @@ def status_line(sx=None):
     nw = sum(1 for _, n in wins.values() if n == "w")
     ni = sum(1 for _, n in wins.values() if n == "i")
     n = sum(len(by_tty.get(ln.split("\t")[1], [])) for ln in r.stdout.splitlines() if ln.count("\t") >= 1)
-    print((f"! {nw} ждут · " if nw else "") + f"{ni} свободны · ролей в tmux {n}")
+    import harness as H  # здесь, не в шапке: harness берёт conf_dir отсюда
+    print(f"{H.LABELS.get(H.current(), '?')} · " + (f"! {nw} ждут · " if nw else "") + f"{ni} свободны · ролей в tmux {n}")
     return 0
 
 

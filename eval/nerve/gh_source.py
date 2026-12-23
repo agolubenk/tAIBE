@@ -54,14 +54,14 @@ def _gh_list(repo):
             for d in json.loads(out)]
 
 
-_PASS_PRS = {}     # repo → открытые PR последнего удачного списка: источник review читает метки из него (TB-172)
+_PASS_PRS = {}     # repo → открытые PR последнего чтения списка (сбой — ключа нет): источник review читает метки из него (TB-172)
 
 
 def pass_prs(repo):
     """Открытые PR последнего удачного прохода `github`. Источник `review` ищет метку ревью в них — своего gh pr list
-    нет (TB-172: −1 запрос gh за проход на продукт). Списка нет (проход GitHub не состоялся или ещё не было) — пусто:
-    ревью без дел, следующий проход возьмёт."""
-    return _PASS_PRS.get(repo) or []
+    нет (TB-172: −1 запрос gh за проход на продукт). None — списка нет (чтение не прошло или ещё не было): это не
+    «меток нет», отметки прогонов по нему не снимаются."""
+    return _PASS_PRS.get(repo)
 
 
 def _gh_comments(repo, n):
@@ -80,6 +80,25 @@ class StaleHead(Exception):
         self.got, self.listed = str(got), listed
 
 
+def _latest_check_runs(rollup):
+    latest = {}
+    selected = []
+    for index, check in enumerate(rollup):
+        workflow, name = check.get("workflowName"), check.get("name")
+        timestamp = check.get("startedAt") or check.get("completedAt")
+        if not workflow or not name or not timestamp:
+            selected.append((index, check))
+            continue
+        key = (workflow, name)
+        rank = (timestamp, check.get("completedAt") or "", index)
+        previous = latest.get(key)
+        if previous is None or rank > previous[0]:
+            latest[key] = (rank, (index, check))
+    selected.extend(entry for _, entry in latest.values())
+    selected.sort(key=lambda entry: entry[0])
+    return [check for _, check in selected]
+
+
 def _gh_pr(repo, n, fields, head=None):
     # --repo обязателен: без него gh берёт репозиторий из рабочей папки демона (tAIBE), а не из конфига (SE-40).
     code, out, err = sources.run(["gh", "pr", "view", str(n), "--repo", repo, "--json",
@@ -89,7 +108,8 @@ def _gh_pr(repo, n, fields, head=None):
     d = json.loads(out)
     if head and d.get("headRefOid") != head:
         raise StaleHead(n, d.get("headRefOid"), head)
-    checks = [c.get("conclusion") or c.get("status") or c.get("state") for c in d.get("statusCheckRollup") or []]
+    rollup = _latest_check_runs(d.get("statusCheckRollup") or [])
+    checks = [c.get("conclusion") or c.get("status") or c.get("state") for c in rollup]
     return d, [f["path"] for f in d.get("files") or []], checks
 
 
@@ -276,8 +296,10 @@ def poll_github(ctx):
         st["rev"] = GH_STATE_REV
         st["backfill"] = _backfill_since(st["prs"])
     st.pop("etag", None)   # etag REST-страницы (rev 1–3); у gh pr list его нет — SE-119
+    _PASS_PRS.pop(g["repo"], None)   # список не прочитан — у review нет старых меток
     prs = _gh_list(g["repo"])
     _PASS_PRS[g["repo"]] = prs   # после удачного чтения: источник review берёт метки из этого списка (TB-172)
+    st["open"] = {"n": len(prs), "at": int(ctx.now.timestamp())}   # OPS-129: плитка /queue (sessions_feed)
     branches = {pr["branch"]: pr["number"] for pr in prs if pr.get("branch")}   # стопка PR (S60-1)
     known = st["prs"]
     fails = []
