@@ -34457,7 +34457,7 @@
           "External Links"
         ],
         "summary": "Ask for an LLM review of a pull request",
-        "description": "TB-172 (S23-6). Sets the `review-requested` label on the linked GitHub pull request through the GitHub App; the Mac runs the review and removes the label. The live pull request decides; the link metadata keeps reviewRequested and fromFork, so the state survives a reload.",
+        "description": "TB-172 (S23-6). Sets the `review-requested` label on the linked GitHub pull request through the GitHub App; the Mac runs the review and removes the label. The live pull request decides; the link metadata keeps reviewRequested and fromFork, so the state survives a reload. The same label set by hand on GitHub starts the same review.",
         "parameters": [
           {
             "schema": {
@@ -34488,7 +34488,7 @@
             }
           },
           "400": {
-            "description": "NOT_A_PULL_REQUEST: the link is not a pull request; GITHUB_APP_MISSING: no verified GitHub App integration",
+            "description": "NOT_A_PULL_REQUEST: the link is not a pull request; GITHUB_APP_MISSING: no verified GitHub App integration, or the repository changed",
             "content": {
               "application/json": {
                 "schema": {
@@ -34518,7 +34518,7 @@
             }
           },
           "404": {
-            "description": "Task or link not found",
+            "description": "Task or link not found; PR_NOT_FOUND: the repository has no such pull request",
             "content": {
               "application/json": {
                 "schema": {
@@ -34551,7 +34551,7 @@
             "$ref": "#/components/responses/ApiKeyRateLimited"
           },
           "502": {
-            "description": "GITHUB_UNAVAILABLE: GitHub did not answer",
+            "description": "GITHUB_UNAVAILABLE: GitHub did not answer in 10 s or refused the request",
             "content": {
               "application/json": {
                 "schema": {
