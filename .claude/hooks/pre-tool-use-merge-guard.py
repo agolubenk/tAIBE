@@ -31,8 +31,7 @@ from merge_guard_dirs import DIR_CMDS, copy_state, dir_step, dir_steps, new_stat
 from merge_guard_files import BLIND_RUN, Disk, command_writes, link_findings, opaque, rewritten, write_targets  # noqa: E402
 from merge_guard_targets import write_target_findings  # noqa: E402
 from merge_guard_gh import VISIBILITY, classify_gh, classify_http, classify_interp, hooks_off  # noqa: E402
-from merge_guard_launch import (awk_programs, implied_commands, make_files, package_scripts,  # noqa: E402
-                                read_names)
+from merge_guard_launch import awk_programs, implied_commands, make_files, package_scripts, read_names  # noqa: E402
 from merge_guard_mcp import WRITE_OP, classify_mcp, mcp_op, mcp_paths, oq_identity, oq_merge_write  # noqa: E402
 from merge_guard_expand import NAMES_MAX, brace_argv, qualifier_code  # noqa: E402
 from merge_guard_vars import BLIND, VAR, visible_name, words  # noqa: E402
@@ -40,9 +39,10 @@ from merge_guard_identity import MAIN_ROOT, control_verdict, live_sessions, load
 from merge_guard_shell import (LOST, PROC, SCRIPT_EXT, SHELLS, SUBST, cat_files, command_name, cut_heredocs,  # noqa: E402
                                cut_substitutions, device, dir_vars, expand_vars, expand_word, is_lost, launch_args,
                                launcher, normalize, note_vars, proc_files, read_script, split_commands, CHANGED,
-                               strip_prefix, subst_code, SUBST_AT, syntax_only, comment_readings, uncommented)
+                               strip_prefix, subst_code, SUBST_AT, syntax_only, comment_readings, uncommented,
+                               heredoc_text, join_lines)  # последняя строка — SE-83
 from merge_guard_comments import comment_char_may_change, comment_char_seen, zsh_interactive  # noqa: E402  SE-77
-from merge_guard_shell import heredoc_text, join_lines  # noqa: E402  SE-83
+from merge_guard_heir import heir_problem  # noqa: E402  роль открывает своего наследника (OPS-143)
 from merge_guard_partial import PARTIAL, settle, settled, tokens_before_error  # noqa: E402  разбор до ошибки (SE-76)
 from merge_guard_zsh import zsh_group  # noqa: E402  `(…)` на месте слова у записи (SE-194)
 from merge_guard_make import make_hint, make_option, trusted_make  # noqa: E402
@@ -429,6 +429,8 @@ def decide(data, get_sessions=live_sessions, get_control=load_control, roots=Non
     sid = str(data.get("session_id", ""))
     roots = main_roots() if roots is None else roots
     start_budget()
+    if (heir := heir_problem(data, get_sessions)) == "":  # одна точная команда; всё остальное — обычный разбор (OPS-143)
+        return None
 
     found, shell, code = [], [], None
     if tool in ("Bash", "Monitor"):
@@ -466,7 +468,7 @@ def decide(data, get_sessions=live_sessions, get_control=load_control, roots=Non
         return (f"merge-guard: {files[0]} — законы, настройки хуков или реестр сессий. Правка только с «да» владельца: "
                 "через PR из worktree или руками владельца.")
     if owner := [(k, d) for k, d in found if k in (VISIBILITY, TMUX)]:  # IS-124, OPS-82: не мёрж — Контролю тоже нет
-        return f"merge-guard: {owner[0][0]} — только руками владельца, и Контролю тоже нет. Команда: {owner[0][1]}"
+        return f"merge-guard: {owner[0][0]} — только руками владельца, и Контролю тоже нет. Команда: {owner[0][1]}{heir or ''}"
     if not (ops := [(k, d) for k, d in found if k not in ("file", DIRECT)]):
         return None
     control, control_err = get_control()

@@ -22,7 +22,10 @@ SHELL_INIT = {".zshenv", ".zshrc", ".zprofile", ".zlogin", ".zlogout", ".bashrc"
 MORE_WRITES = (r"""|['"]\s*(\+<|\+?>{1,2})|>{1,2}\s*['"$(/~]|\.open\(\s*(mode\s*=\s*)?['"][wax]|(?<!\w)(sys|f|bin)?write\b"""
                r"""|WriteStream|put_contents|O_(WRONLY|RDWR|APPEND|CREAT|TRUNC)"""
                r"""|\b(copy\w*|move|(sym)?link(Sync)?|truncate|cpSync)\s*\(|FileUtils""")
+# Метка «один наследник на сессию» (OPS-143) — ~/.claude/lineage/<линия>.heir: ставит и снимает только heir.py.
+HEIR = re.compile(r"/\.claude/lineage/[^/]*\.heir")
 HOME_WRITE = re.compile(r"\.(?:claude|glm-code)/(sessions|shell-snapshots|session-env)\b"
+                        r"|\.claude/lineage/[^/\s'\"]*\.heir\b"
                         rf"|(?<![\w.])({'|'.join(re.escape(n) for n in sorted(SHELL_INIT))})(?![\w.])", re.I)
 
 
@@ -35,7 +38,7 @@ def home_protected(f, home_claude):
     home = os.path.realpath(home_claude).casefold()
     if any(_under(f, os.path.join(home, d)) for d in GUARDED_HOME_DIRS):
         return True
-    if f in {os.path.join(home, n) for n in GUARDED_HOME_FILES}:
+    if f in {os.path.join(home, n) for n in GUARDED_HOME_FILES} or HEIR.search(f):
         return True
     dots = {os.path.realpath(os.path.expanduser(d)).casefold()
             for d in ("~", os.environ.get("ZDOTDIR") or "~", os.path.dirname(os.path.realpath(home_claude)))}
