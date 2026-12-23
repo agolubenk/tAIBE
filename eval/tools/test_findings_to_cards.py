@@ -24,7 +24,9 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.root = Path(self.tmp.name)
-        (self.root / "a.tsx").write_text("const x = 1;\n  items.map((v, i) => <li key={i} />)\n", encoding="utf-8")
+        (self.root / "boards").mkdir()
+        for path in ("a.tsx", "boards/a.tsx"):  # review paths start at the repo root, react-doctor paths at boards/
+            (self.root / path).write_text("const x = 1;\n  items.map((v, i) => <li key={i} />)\n", encoding="utf-8")
         self.baseline = self.root / "baseline.json"
 
     def tearDown(self):
@@ -48,7 +50,7 @@ class Base(unittest.TestCase):
 class Fingerprint(Base):
     def test_line_shift_keeps_the_fingerprint(self):
         before = ftc.from_react_doctor(doctor(("no-array-index-key", "a.tsx", 2, "m")), self.root)
-        (self.root / "a.tsx").write_text("// new\nconst x = 1;\n items.map((v, i) =>   <li key={i} />)\n",
+        (self.root / "boards/a.tsx").write_text("// new\nconst x = 1;\n items.map((v, i) =>   <li key={i} />)\n",
                                          encoding="utf-8")
         after = ftc.from_react_doctor(doctor(("no-array-index-key", "a.tsx", 3, "m")), self.root)
         self.assertEqual(before[0]["fingerprint"], after[0]["fingerprint"])
@@ -110,13 +112,13 @@ class Baseline(Base):
         code, summary = self.run_main("--react-doctor", today, "--project", "p1", post=post)
         self.assertEqual((code, summary["new"], calls), (0, 0, []))
 
-        (self.root / "b.tsx").write_text("bad()\n", encoding="utf-8")
+        (self.root / "boards/b.tsx").write_text("bad()\n", encoding="utf-8")
         tomorrow = self.write("rd2.json", doctor(("r", "a.tsx", 2, "m"), ("r", "b.tsx", 1, "m")))
         code, summary = self.run_main("--react-doctor", tomorrow, "--project", "p1", "--run-url",
                                       "https://github.com/o/r/actions/runs/5", post=post)
         self.assertEqual((code, summary["new"], summary["created"]), (0, 1, 1))
         self.assertEqual(calls[0]["source"], "react-doctor")
-        self.assertEqual(calls[0]["files"], ["b.tsx:1"])
+        self.assertEqual(calls[0]["files"], ["boards/b.tsx:1"])
         self.assertEqual(calls[0]["runUrl"], "https://github.com/o/r/actions/runs/5")
 
     def test_prune_drops_fixed_findings_of_this_tool_only(self):
@@ -175,7 +177,7 @@ class Baseline(Base):
         self.run_main("--react-doctor", today, "--write-baseline")
         grew = self.write("rd2.json", doctor(("r", "a.tsx", 2, "m"), ("r", "a.tsx", 1, "m"),
                                              ("r", "a.tsx", 5, "m")))
-        (self.root / "a.tsx").write_text("const x = 1;\n  items.map((v, i) => <li key={i} />)\nline\nline\nline\n",
+        (self.root / "boards/a.tsx").write_text("const x = 1;\n  items.map((v, i) => <li key={i} />)\nline\nline\nline\n",
                                          encoding="utf-8")
         code, summary = self.run_main("--react-doctor", grew, "--prune", "--max", "0")
         self.assertEqual((code, summary["new"], summary["refused"] is not None), (3, 1, True))
@@ -230,6 +232,43 @@ class Baseline(Base):
     def test_missing_input_file_is_a_setup_error(self):
         code, _ = self.run_main("--react-doctor", str(self.root / "nope.json"), "--project", "p1")
         self.assertEqual(code, 2)  # понятный код настройки, а не трейсбек FileNotFoundError
+
+
+class Root(Base):
+    REAL = "apps/web/src/components/external-links/external-links-accordion.tsx"  # from the report of CI run 51277925280
+
+    def main(self, *argv):  # --root stays the default: the repo root
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = ftc.main(["--baseline", str(self.baseline), *argv])
+        return code, out.getvalue(), err.getvalue()
+
+    def test_a_ci_path_is_read_with_the_default_root(self):  # B1 of #628: CI runs in boards/, the root is the repo
+        self.assertTrue((ftc.ROOT / "boards" / self.REAL).is_file())
+        path = self.write("rd.json", doctor(("r", self.REAL, 1, "m")))
+        code, out, _err = self.main("--react-doctor", path, "--write-baseline")
+        self.assertEqual((code, json.loads(out)["findings"]), (0, 1))
+        self.assertEqual(list(ftc.load_baseline(self.baseline).values()), [f"react-doctor r boards/{self.REAL}"])
+
+    def test_a_path_from_the_repo_root_gets_no_second_prefix(self):
+        card = ftc.from_react_doctor(doctor(("r", "boards/a.tsx", 1, "m")), self.root)[0]
+        self.assertEqual(card["where"], "boards/a.tsx:1")
+
+    def test_a_report_with_no_readable_place_is_a_setup_error(self):
+        self.baseline.write_text(json.dumps({"version": 1, "fingerprints": {}}), encoding="utf-8")
+        good = self.write("rd.json", doctor(("r", self.REAL, 1, "m")))
+        lost = self.write("rd2.json", doctor(("r", "apps/web/src/gone.tsx", 1, "m")))
+        for argv in ([lost], [good, "--react-doctor", lost]):  # a good report does not hide the lost one
+            with self.subTest(argv=len(argv)):
+                code, out, err = self.main("--dry-run", "--react-doctor", *argv)
+                self.assertEqual((code, out), (2, ""))
+                self.assertIn("gone.tsx:1", err)
+
+    def test_one_readable_place_is_enough_to_report(self):
+        self.baseline.write_text(json.dumps({"version": 1, "fingerprints": {}}), encoding="utf-8")
+        path = self.write("rd.json", doctor(("r", self.REAL, 1, "m"), ("r", "apps/web/src/gone.tsx", 1, "m")))
+        code, out, _err = self.main("--dry-run", "--react-doctor", path)
+        self.assertEqual((code, json.loads(out)["new"]), (0, 1))
 
 
 class Report(Base):

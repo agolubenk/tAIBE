@@ -26,7 +26,7 @@ sha256 от инструмента, правила, пути и строки к�
 
 Коды выхода: 0 — успех или нечего слать; 1 — есть обрывы отправки; 2 — ошибка настройки (нет базовой линии,
 нет `--project`, нет адреса досок, не читается вход или `gh`,
-`--prune`/`--write-baseline` при непрочитанном коде); 3 — новых больше `--max` (скорее сломан отпечаток).
+`--prune`/`--write-baseline` при непрочитанном коде, отчёт, у которого не прочиталось ни одно место); 3 — новых больше `--max` (скорее сломан отпечаток).
 `--prune` и `--write-baseline` меняют файл базовой линии только в реальном прогоне: с `--dry-run` и при отказе
 по `--max` файл не трогается.
 """
@@ -45,6 +45,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 BASELINE = ROOT / "infra/checks/findings-baseline.json"
 SHARED = ROOT / "instances/_shared.json"
+BOARDS = "boards/"                # react-doctor в CI идёт из boards/: пути отчёта — от неё
 SECRET_CMD = ROOT / "infra/scripts/dev-ai/mcp-secret.sh"
 MAX_NEW = 20                      # новых карточек за прогон; больше — отказ без --max: скорее сломан отпечаток
 TIMEOUT = 20
@@ -111,9 +112,13 @@ def finding(root, tool, rule, path, line, message, severity, run_url, title, unr
 
 
 def from_react_doctor(report, root, run_url=None, unread=None):
+    """Пути отчёта — от boards/ (рабочая папка boards-ci.yml), у находки — от корня репозитория, как у ревью: путь
+    входит в отпечаток и виден на карточке."""
     out = []
     for item in report.get("findings") or []:
         rule, path = str(item.get("rule") or "?"), str(item.get("file") or "")
+        if path and not path.startswith(BOARDS):
+            path = BOARDS + path
         line = item.get("line") if isinstance(item.get("line"), int) else None
         card = finding(root, "react-doctor", rule, path, line, item.get("message"), item.get("severity"),
                        run_url, f"react-doctor: {rule} — {path}", unread)
@@ -265,16 +270,26 @@ def report(findings, project, post):
 
 
 def collect(args, root):
-    """(находки, места с непрочитанной строкой кода) всех отчётов прогона."""
+    """(находки, места с непрочитанной строкой кода) всех отчётов прогона. Отчёт, у которого места есть, а не
+    прочиталось ни одно, — ошибка настройки (ValueError, код 2): иначе «findings: 0» выглядит как «ошибок нет»."""
     findings, unread = [], []
+
+    def add(name, parse, report, run_url):
+        lost = []
+        got = parse(report, root, run_url, lost)
+        if lost and not got:
+            raise ValueError(f"{name}: код не читается ни у одной находки ({len(lost)}: {', '.join(lost[:3])}) — "
+                             f"проверьте --root {root}")
+        findings.extend(got)
+        unread.extend(lost)
+
     for path in args.react_doctor:
-        findings += from_react_doctor(json.loads(Path(path).read_text(encoding="utf-8")), root, args.run_url,
-                                      unread)
+        add(path, from_react_doctor, json.loads(Path(path).read_text(encoding="utf-8")), args.run_url)
     if args.run:
         run_url = args.run_url or (f"https://github.com/{args.repo}/actions/runs/{args.run}" if args.repo else None)
-        findings += from_react_doctor(download_run(args.run, args.repo), root, run_url, unread)
+        add(f"прогон {args.run}", from_react_doctor, download_run(args.run, args.repo), run_url)
     for path in args.review:
-        findings += from_review(json.loads(Path(path).read_text(encoding="utf-8")), root, args.run_url, unread)
+        add(path, from_review, json.loads(Path(path).read_text(encoding="utf-8")), args.run_url)
     return findings, unread
 
 
