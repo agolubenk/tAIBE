@@ -1,4 +1,3 @@
-import { getExternalWebUrl } from "@/lib/external-url";
 import { HttpError } from "@/lib/http-error";
 import type { ExternalLink } from "@/types/external-link";
 
@@ -30,10 +29,11 @@ export function getPullRequestReviewState(
   return "idle";
 }
 
-// The pull request itself: the run posts its review comment there, and no
-// caller ever stored a separate review URL.
-export function getReviewHref(link: ExternalLink): string | null {
-  return getExternalWebUrl(link.url);
+// A run that goes on or ended is worth showing even without the button: after
+// the merge, or to a member who cannot ask for a review.
+export function hasReviewResult(link: ExternalLink): boolean {
+  const state = getPullRequestReviewState(link);
+  return state === "running" || state === "done";
 }
 
 const ERROR_KEYS: Record<string, string> = {

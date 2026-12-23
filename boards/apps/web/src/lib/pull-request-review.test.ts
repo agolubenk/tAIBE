@@ -5,7 +5,7 @@ import {
   canRequestReview,
   getPullRequestReviewState,
   getReviewErrorKey,
-  getReviewHref,
+  hasReviewResult,
   shouldRefetchAfterReviewError,
 } from "./pull-request-review";
 
@@ -61,16 +61,15 @@ describe("pull request review state (TB-172)", () => {
     expect(canRequestReview(link(null, { resourceType: "issue" }))).toBe(false);
   });
 
-  it("links to the pull request; never to a script URL", () => {
-    expect(getReviewHref(link({ reviewDoneAt: "2026-11-14T15:00:00Z" }))).toBe(
-      "https://github.com/acme/app/pull/7",
+  it("has a result to show while running and after, also when merged", () => {
+    const doneAt = "2026-11-14T15:00:00Z";
+    expect(hasReviewResult(link({ reviewRequested: true }))).toBe(true);
+    expect(hasReviewResult(link({ reviewDoneAt: doneAt }))).toBe(true);
+    expect(hasReviewResult(link({ reviewDoneAt: doneAt, merged: true }))).toBe(
+      true,
     );
-    expect(getReviewHref(link(null))).toBe(
-      "https://github.com/acme/app/pull/7",
-    );
-    expect(
-      getReviewHref(link(null, { url: "javascript:alert(1)" })),
-    ).toBeNull();
+    expect(hasReviewResult(link(null))).toBe(false);
+    expect(hasReviewResult(link({ fromFork: true }))).toBe(false);
   });
 
   it("names the reason from the error code; refetches after 409 and 422", () => {

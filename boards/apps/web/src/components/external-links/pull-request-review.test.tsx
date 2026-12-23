@@ -75,7 +75,7 @@ function renderReview(link: ExternalLink) {
   const invalidate = vi.spyOn(client, "invalidateQueries");
   render(
     <QueryClientProvider client={client}>
-      <PullRequestReview taskId="task-1" link={link} />
+      <PullRequestReview taskId="task-1" link={link} canRequest />
     </QueryClientProvider>,
   );
   return { client, invalidate };
@@ -135,16 +135,14 @@ describe("review of a pull request on a button (TB-172)", () => {
     });
   });
 
-  it("done: links to the pull request, stays neutral, and lets a new review start", () => {
+  it("done: plain neutral text, no second tap target, and a new review can start", () => {
     renderReview(
       pr({
         reviewDoneAt: "2026-11-14T15:00:00.000Z",
       }),
     );
-    const done = screen.getByRole("link", {
-      name: "settings:externalLinks.review.done",
-    });
-    expect(done).toHaveAttribute("href", "https://github.com/acme/app/pull/42");
+    const done = screen.getByText("settings:externalLinks.review.done");
+    expect(done.closest("a, button")).toBeNull();
     expect(done).not.toHaveClass("text-success-foreground");
     expect(screen.getByRole("button", { name: REQUEST })).toBeEnabled();
   });
@@ -218,5 +216,28 @@ describe("where the review button shows", () => {
   it("hides from everyone but the instance owner (S23-6: the server says 403)", () => {
     isAdmin.mockReturnValue(false);
     expect(renderRow(pr())).toBeNull();
+  });
+
+  it("keeps the state without the button: after the merge and for a member", () => {
+    const done = "settings:externalLinks.review.done";
+    const reviewDoneAt = "2026-11-14T15:00:00.000Z";
+    expect(renderRow(pr({ merged: true, reviewDoneAt }))).toBeNull();
+    expect(screen.getByText(done)).toBeInTheDocument();
+    cleanup();
+    renderRow(pr({ state: "closed", reviewRequested: true }));
+    expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: RETRY })).toBeNull();
+    cleanup();
+    isAdmin.mockReturnValue(false);
+    expect(renderRow(pr({ reviewDoneAt }))).toBeNull();
+    expect(screen.getByText(done)).toBeInTheDocument();
+  });
+
+  it("says nothing about forks to those who cannot ask", () => {
+    isAdmin.mockReturnValue(false);
+    renderRow(pr({ fromFork: true }));
+    expect(
+      screen.queryByText("settings:externalLinks.review.forkOnly"),
+    ).toBeNull();
   });
 });
