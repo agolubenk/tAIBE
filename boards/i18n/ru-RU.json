@@ -1395,6 +1395,7 @@
 				"errorRunning": "ИИ-ревью уже идёт.",
 				"errorFork": "ИИ-ревью идёт только для PR из репозитория.",
 				"errorClosed": "Этот PR закрыт.",
+				"errorNotFound": "В подключённом репозитории нет такого PR.",
 				"errorNotPullRequest": "Эта ссылка — не PR.",
 				"errorAppMissing": "GitHub App не установлено для этого репозитория.",
 				"errorUnavailable": "GitHub не ответил. Попробуйте через минуту.",

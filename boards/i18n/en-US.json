@@ -2319,6 +2319,7 @@
 				"errorRunning": "An AI review is already running.",
 				"errorFork": "AI reviews run only for PRs from the repository.",
 				"errorClosed": "This pull request is closed.",
+				"errorNotFound": "The connected repository has no such pull request.",
 				"errorNotPullRequest": "This link is not a pull request.",
 				"errorAppMissing": "The GitHub App is not installed for this repository.",
 				"errorUnavailable": "GitHub did not answer. Try again in a minute.",
