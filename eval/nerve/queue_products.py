@@ -13,11 +13,18 @@ FRESH = timedelta(hours=24)
 
 
 def poll_product_queue(ctx):
+    if not ctx.state.get("seeded"):  # первый проход нового продукта: события ещё пишутся без адресата (R-4)
+        return
     slug = ctx.cfg["slug"]
+    own = f"OQ_TOKEN_{slug}"
+    ctx.oq_token()
+    if ctx.token_name == "OQ_TOKEN":  # до запроса: чужой ключ сдвинул бы курсор мимо ответов продукта, даже без документов
+        raise RuntimeError(f"нет ключа {own} — очередь {slug} не читается, проверить связку ключей")
     lists = sources._oq_lists(ctx)
     alien = sorted({str(d.get("product")) for docs, _ in lists.values() for d in docs} - {slug})
-    if alien:  # ключа продукта нет, и Ctx.oq_token взял OQ_TOKEN: это сбой источника, а не пустая очередь
-        raise RuntimeError(f"ключ {ctx.token_name} видит {', '.join(alien)} вместо {slug} — проверить связку ключей")
+    if alien:  # под именем ключа продукта лежит чужой: сбой источника, а не пустая очередь
+        _forget(slug)
+        raise RuntimeError(f"ключ {own} видит {', '.join(alien)} вместо {slug} — проверить связку ключей")
     st = ctx.state.setdefault("queue", {})
     if st.get("seeded"):
         sources._route_queue(ctx, lists)
@@ -28,6 +35,14 @@ def poll_product_queue(ctx):
         ctx.emit(f"oq:seed:{slug}:{st['seeded']}", "owner.inbox", NERVOUS, ["coord"],
                  f"очередь {slug}: первый опрос своим ключом, без побудки записано {muted} (ответы старше 24 ч и "
                  f"входящие) — прочитать через oq_list", "queue")
+
+
+def _forget(slug):
+    """Чужой ответ уже влит в память процесса, и курсор сдвинут: без сброса очередь стояла бы и после возврата ключа, до
+    следующего полного списка (12 ч)."""
+    sources._OQ_DELTA.pop(slug, None)
+    for slot in [s for s in sources._OQ_CACHE if s.startswith(f"{slug} ")]:
+        del sources._OQ_CACHE[slot]
 
 
 def _old(at, edge):

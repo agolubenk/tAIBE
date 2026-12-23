@@ -128,7 +128,7 @@ class Ctx:
             self._token = self._secret(self.token_name)
             if not self._token and self.token_name != "OQ_TOKEN":
                 print(f"нет {self.token_name} — работаю с OQ_TOKEN", file=sys.stderr, flush=True)
-                self._token = self._secret("OQ_TOKEN")
+                self._token, self.token_name = self._secret("OQ_TOKEN"), "OQ_TOKEN"  # видно, чей ключ (SE-240)
             if not self._token:
                 raise RuntimeError(f"нет {self.token_name} (mcp-secret.sh)")
         return self._token

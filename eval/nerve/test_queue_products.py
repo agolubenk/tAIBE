@@ -13,10 +13,11 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import nerve  # noqa: E402
 import queue_products  # noqa: E402
 import sources  # noqa: E402
 from journal import read_from  # noqa: E402
-from test_nerve import FakeCtx  # noqa: E402
+from test_nerve import CFG, FakeCtx  # noqa: E402
 
 KEYS = {"tok-hr": "hr-helper", "tok-tb": "taibe"}
 
@@ -56,6 +57,7 @@ class ProductCtx(FakeCtx):
         self.cfg["slug"] = slug
         self.cfg["queue"]["delta"] = delta
         self.token_name, self.token = f"OQ_TOKEN_{slug}", token
+        self.state["seeded"] = "2026-10-28T00:00:00+00:00"
 
     def oq_token(self):
         return self.token
@@ -115,13 +117,50 @@ class QueueProductsTest(unittest.TestCase):
         self.assertEqual(tb.events("owner.answer")[2][1], ["coord"])
         self.assertEqual(len([k for k, _ in tb.events("owner.inbox") if k.startswith("oq:seed:")]), 1)
 
-    def test_a_missing_key_is_a_source_error_not_an_empty_queue(self):
-        _, tb = self.pair(True, token="tok-hr")  # Ctx.oq_token falls back to OQ_TOKEN
+    def test_a_wrong_key_is_a_source_error_not_an_empty_queue(self):
+        _, tb = self.pair(True, token="tok-hr")  # the hr-helper key under the name of the taibe key
         self.console.add("d-1", "hr-helper", tb.now)
         with self.assertRaisesRegex(RuntimeError, "OQ_TOKEN_taibe видит hr-helper вместо taibe"):
             queue_products.poll_product_queue(tb)
         self.assertEqual(tb.events("owner.answer"), [])
         self.assertNotIn("seeded", tb.state.get("queue", {}))
+
+    def test_a_key_lost_for_one_pass_does_not_stop_the_queue(self):
+        for delta in (True, False):
+            with self.subTest(delta=delta):
+                _, tb = self.pair(delta)
+                self.console.docs = {"items": [], "checks": []}
+                self.console.add("d-1", "hr-helper", tb.now)
+                self.console.add("taibe-d-1", "taibe", tb.now)
+                queue_products.poll_product_queue(tb)
+                tb.token = "tok-hr"
+                with self.assertRaises(RuntimeError):
+                    queue_products.poll_product_queue(tb)
+                self.console.add("taibe-d-2", "taibe", tb.now)  # an answer while the key is lost
+                tb.token = "tok-tb"
+                queue_products.poll_product_queue(tb)
+                self.assertEqual([k.split(":")[2] for k, _ in tb.events("owner.answer")], ["taibe-d-1", "taibe-d-2"])
+
+    def test_a_fallback_to_the_default_key_sends_no_request(self):
+        """No hr-helper changes in that pass: there is no alien document, but the cursor would pass the answer by."""
+        ctx = nerve.Ctx(dict(CFG, slug="taibe"), self.d)
+        ctx.token_name, ctx.state["seeded"] = "OQ_TOKEN_taibe", "x"
+        with mock.patch.object(ctx, "_secret", side_effect=lambda n: "tok-hr" if n == "OQ_TOKEN" else ""), \
+                mock.patch("sys.stderr"):
+            for _ in range(2):  # the second time the key is already taken, as after sessions_feed in the same pass
+                with self.assertRaisesRegex(RuntimeError, "нет ключа OQ_TOKEN_taibe"):
+                    queue_products.poll_product_queue(ctx)
+        self.assertEqual(self.console.seen, [])
+
+    def test_a_new_product_waits_for_its_github_seed(self):
+        _, tb = self.pair(True)
+        del tb.state["seeded"]  # before it Ctx.deliver is false: every event is written to nobody
+        self.console.add("taibe-d-1", "taibe", tb.now)
+        queue_products.poll_product_queue(tb)
+        self.assertEqual((self.console.seen, tb.state.get("queue")), ([], None))
+        tb.state["seeded"] = "x"
+        queue_products.poll_product_queue(tb)
+        self.assertEqual([to for _, to in tb.events("owner.answer")], [["coord"]])
 
 
 if __name__ == "__main__":
