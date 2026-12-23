@@ -40,6 +40,7 @@ const ERROR_KEYS: Record<string, string> = {
   REVIEW_RUNNING: "settings:externalLinks.review.errorRunning",
   PR_FROM_FORK: "settings:externalLinks.review.errorFork",
   PR_CLOSED: "settings:externalLinks.review.errorClosed",
+  PR_NOT_FOUND: "settings:externalLinks.review.errorNotFound",
   NOT_A_PULL_REQUEST: "settings:externalLinks.review.errorNotPullRequest",
   GITHUB_APP_MISSING: "settings:externalLinks.review.errorAppMissing",
   GITHUB_UNAVAILABLE: "settings:externalLinks.review.errorUnavailable",

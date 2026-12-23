@@ -9701,6 +9701,9 @@
 								"errorClosed": {
 									"type": "string"
 								},
+								"errorNotFound": {
+									"type": "string"
+								},
 								"errorNotPullRequest": {
 									"type": "string"
 								},
@@ -9727,6 +9730,7 @@
 								"errorRunning",
 								"errorFork",
 								"errorClosed",
+								"errorNotFound",
 								"errorNotPullRequest",
 								"errorAppMissing",
 								"errorUnavailable",

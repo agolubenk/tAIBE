@@ -41,6 +41,9 @@ describe("pull request review state (TB-172)", () => {
     expect(
       getPullRequestReviewState(link({ reviewDoneAt: "2026-11-14T15:00:00Z" })),
     ).toBe("done");
+    expect(getPullRequestReviewState(link({ reviewDoneAt: null }))).toBe(
+      "idle",
+    );
     // An absent fromFork is unknown: the button stays on.
     expect(getPullRequestReviewState(link(null))).toBe("idle");
     expect(getPullRequestReviewState(link({ fromFork: false }))).toBe("idle");
@@ -85,6 +88,9 @@ describe("pull request review state (TB-172)", () => {
     expect(
       getReviewErrorKey(new HttpError(422, "x", { code: "PR_CLOSED" })),
     ).toBe("settings:externalLinks.review.errorClosed");
+    expect(
+      getReviewErrorKey(new HttpError(404, "x", { code: "PR_NOT_FOUND" })),
+    ).toBe("settings:externalLinks.review.errorNotFound");
     expect(getReviewErrorKey(app)).toBe(
       "settings:externalLinks.review.errorAppMissing",
     );
