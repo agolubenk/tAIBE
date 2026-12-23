@@ -9,6 +9,7 @@ import actions
 import gh_source
 import guard_wire
 import mem_health
+import queue_products
 import release
 import role_watch
 import sources
@@ -18,6 +19,7 @@ POLLS = [("github", gh_source.poll_github), ("release", release.poll_release), (
          ("mem", mem_health.poll_mem_health), ("guard", guard_wire.poll_guard)]
 
 # ---------- Продукты (OPS-25) ----------
-# Свой репо продукта. Очередь и бюджет аккаунта общие — их обходит проход по умолчанию и раздаёт продуктам (Ф2b).
+# Свой репо и своя очередь продукта: чужим ключом её не видно (SE-240). Бюджет аккаунта общий — его считает проход по
+# умолчанию и раздаёт продуктам (Ф2b).
 PRODUCT_POLLS = [("github", gh_source.poll_github), ("release", release.poll_release),   # S60-2
-                 ("guard", guard_wire.poll_guard)]
+                 ("queue", queue_products.poll_product_queue), ("guard", guard_wire.poll_guard)]
