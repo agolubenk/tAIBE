@@ -132,13 +132,14 @@ def product_off(cfg, slug):
     return tuple(off)
 
 
-PERMISSION_MODES = ('default', 'acceptEdits', 'plan', 'bypassPermissions')
+PERMISSION_MODES = ('default', 'acceptEdits', 'bypassPermissions')   # no plan: a role would wait for its exit prompt
 
 
 def product_mode(cfg, slug):
     """genome.defaultMode of the product: permissions.defaultMode of every role genome of the product (SE-229).
-    tAIBE sets bypassPermissions: harness roles run unattended; the deny list and PreToolUse hooks stay the rails.
-    The allowlist mirrors the permission modes of the harness settings — on a Claude Code update, re-check it."""
+    tAIBE sets bypassPermissions: roles run unattended. By the Claude Code docs, deny rules block in every mode and a
+    PreToolUse deny holds; permission prompts and the auto mode classifier are gone. This file and its tests check the
+    JSON only: the behaviour of the installed Claude Code needs a live smoke."""
     g = cfg.get('genome')
     if g is None:
         return None

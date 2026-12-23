@@ -184,8 +184,8 @@ class ProductGenomeTest(unittest.TestCase):
 
 class ProductDefaultModeTest(unittest.TestCase):
     """SE-229: genome.defaultMode of a product lands in permissions.defaultMode of its role genomes.
-    tAIBE sets bypassPermissions (non-stop harness, owner order 11.12): roles ask no tool confirmations;
-    the deny list and PreToolUse hooks stay the rails, merges stay with Control and the owner."""
+    tAIBE sets bypassPermissions: roles ask no tool confirmations. The tests check the JSON; that Claude Code obeys
+    the deny list and the hooks in this mode is the subject of a live smoke."""
 
     def test_taibe_genomes_carry_bypass(self):
         for slug, out, _root, _reflex, _off, mode in build.products():
@@ -197,11 +197,30 @@ class ProductDefaultModeTest(unittest.TestCase):
                     g = json.load(f)
                 with self.subTest(role=role):
                     self.assertEqual(g['permissions'].get('defaultMode'), 'bypassPermissions')
-                    # bypass не срезает ограждения: deny остаётся, PreToolUse-хуки остаются (линза 11.12, major).
-                    self.assertTrue(g['permissions'].get('deny'), 'deny-список пуст')
-                    self.assertIn('PreToolUse', g['hooks'])
+                    self.assertIn('NotebookEdit', g['permissions']['deny'])
+                    text = json.dumps(g['hooks']['PreToolUse'])
+                    for script in ('antigen.py', 'peer_gate.py'):
+                        self.assertIn(script, text)
             return
         self.fail('instances/ has no taibe')
+
+    def test_the_mode_adds_one_key_and_removes_nothing(self):
+        with open(build.TABLE, encoding='utf-8') as f:
+            table = json.load(f)
+        plain = build.build(table, product='taibe')
+        bypass = build.build(table, product='taibe', product_mode='bypassPermissions')
+        for role in NEEDED:
+            with self.subTest(role=role):
+                self.assertEqual(bypass[role]['permissions'].pop('defaultMode'), 'bypassPermissions')
+                self.assertEqual(bypass[role], plain[role])
+
+    def test_merge_guard_is_a_project_hook(self):
+        """merge-guard is not in the genome: it comes from .claude/settings.json of the checkout."""
+        with open(os.path.join(build.HERE, '..', '..', '..', '.claude', 'settings.json'), encoding='utf-8') as f:
+            groups = json.load(f)['hooks']['PreToolUse']
+        guard = [g['matcher'].split('|') for g in groups if 'merge_guard_entry.py' in json.dumps(g['hooks'])]
+        self.assertEqual(len(guard), 1)
+        self.assertLessEqual({'Bash', 'Monitor', 'Edit', 'Write'}, set(guard[0]))
 
     def test_default_product_unchanged(self):
         first = build.products()[0]
@@ -221,7 +240,7 @@ class ProductDefaultModeTest(unittest.TestCase):
         self.assertIsNone(build.product_mode({}, 's'))
         self.assertIsNone(build.product_mode({'genome': {'disabledMcpjsonServers': ['x']}}, 's'))
         self.assertIsNone(build.product_mode({'genome': {'defaultMode': None}}, 's'))  # откат без удаления ключа
-        for bad in ('yolo', 1, 'BYPASS', '', ['bypassPermissions']):
+        for bad in ('yolo', 'plan', 1, 'BYPASS', '', ['bypassPermissions']):
             with self.subTest(bad=bad), self.assertRaises(SystemExit) as cm:
                 build.product_mode({'genome': {'defaultMode': bad}}, 's')
             self.assertNotIn(cm.exception.code, (None, 0))
