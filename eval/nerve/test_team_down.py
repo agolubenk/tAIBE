@@ -62,7 +62,7 @@ class TeamDownTest(QueueBase):
         self.assertEqual(set(seen.call_args.args[0]), {"hr-helper", "taibe"})
         self.assertEqual(self.downs(), [1, 1])
         (slug, iid, title, cmd), = self.sent
-        self.assertEqual((slug, iid), ("hr-helper", "c-team-down-2810-1444"))
+        self.assertEqual((slug, iid), ("hr-helper", "c-team-down-2810-1441"))
         self.assertIn("hr-helper, taibe", title)
         self.assertRegex(cmd, r"^python3 -I \S+/eval/tools/team_plan\.py up 4$")
         self.at(240)
@@ -73,7 +73,7 @@ class TeamDownTest(QueueBase):
         self.lift()
         self.at(180, live={("hr-helper", "coord")})
         self.assertEqual(self.downs(), [0, 1])
-        self.assertEqual([x[:2] for x in self.sent], [("taibe", "taibe-c-team-down-2810-1444")])
+        self.assertEqual([x[:2] for x in self.sent], [("taibe", "taibe-c-team-down-2810-1441")])
 
     def test_live_roles_the_pause_and_a_new_limit_are_silent(self):
         both = {("hr-helper", "coord"), ("taibe", "backend")}
@@ -87,19 +87,59 @@ class TeamDownTest(QueueBase):
 
     def test_unread_roles_are_not_zero_and_are_read_again(self):
         self.lift()
-        self.at(180, bad={"taibe"})
-        self.at(240, fail=OSError("ps"))
-        self.at(300, fail=OSError("ps"))
+        self.at(180, fail=OSError("ps"))
+        self.at(240, bad={"hr-helper", "taibe"})
         self.assertEqual((self.sent, self.downs()), ([], [0, 0]))
-        self.assertEqual(len(recs(self.d, "nerve.error")), 1)
-        self.at(360)
-        self.assertEqual(len(self.sent), 1)
+        self.at(300)
+        self.assertEqual(([x[1] for x in self.sent], self.downs()), (["c-team-down-2810-1441"], [1, 1]))
 
-    def test_a_queue_failure_is_an_error_line(self):
+    def test_an_unread_product_does_not_hide_another(self):  # backend N1 on #683
+        self.lift()
+        self.at(180, bad={"taibe"})
+        self.assertEqual(([x[1] for x in self.sent], self.downs()), (["c-team-down-2810-1441"], [1, 0]))
+        self.at(240, bad={"taibe"})
+        self.assertEqual(len(self.sent), 1)
+        self.at(300)  # taibe is read now: no roles, its own item
+        self.assertEqual([x[1] for x in self.sent][1:], ["taibe-c-team-down-2810-1441-2"])
+        self.assertIsNone(self.st["down"])
+
+    def test_roles_unread_for_15_minutes_are_told_once(self):  # coord N1 on #683
+        for kw in ({"bad": {"hr-helper", "taibe"}}, {"fail": OSError("ps")}):
+            with self.subTest(str(kw)):
+                self.sent.clear()
+                self.lift(tag=str(kw))
+                self.at(840, **kw)
+                self.assertEqual(self.sent, [])
+                self.at(900, **kw)
+                self.assertIn("не видно, работают ли роли: hr-helper, taibe", self.sent[0][2])
+                self.at(960, **kw)
+                self.assertEqual((len(self.sent), self.st["down"], self.downs()), (1, None, [0, 0]))
+        self.assertEqual(len([r for r in recs(self.pd, "nerve.error") if r["key"].endswith(":unread")]), 2)
+
+    def test_a_queue_failure_is_tried_again_until_the_item_is_written(self):  # backend B1 on #683
+        self.lift()
+        for s in (180, 240, 300):
+            self.at(s, queue_fail=RuntimeError("503"))
+        self.assertEqual((self.downs(), self.sent), ([1, 1], []))
+        self.assertEqual(len(recs(self.d, "nerve.error")), 1)
+        self.at(3600)
+        self.at(3660)
+        self.assertEqual([x[1] for x in self.sent], ["c-team-down-2810-1441"])
+        self.assertIsNone(self.st["down"])
+
+    def test_a_journal_failure_does_not_stop_the_item(self):  # release on #683
+        self.lift()
+        with mock.patch.object(self.ctx, "emit", side_effect=OSError("disk")), \
+                mock.patch.object(self.peer, "emit", side_effect=OSError("disk")):
+            self.at(180)
+            self.at(240)
+        self.assertEqual(([x[1] for x in self.sent], self.st["down"]), (["c-team-down-2810-1441"], None))
+
+    def test_roles_that_come_up_end_the_retries(self):
         self.lift()
         self.at(180, queue_fail=RuntimeError("503"))
-        self.assertEqual(self.downs(), [1, 1])
-        self.assertIn("не создан: RuntimeError", recs(self.d, "nerve.error")[0]["text"])
+        self.at(240, live={("hr-helper", "coord"), ("taibe", "coord")})
+        self.assertEqual((self.sent, self.st["down"]), ([], None))
 
     def test_a_product_without_delivery_is_not_counted(self):
         self.peer.deliver = False
