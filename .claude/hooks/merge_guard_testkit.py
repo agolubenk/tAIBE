@@ -20,6 +20,7 @@ HOME = TMP / "home" / ".claude"
 (ROOT / "worktrees" / "fix" / "x" / ".claude" / "rules").mkdir(parents=True)
 (HOME / "sessions").mkdir(parents=True)
 mg.HOME_CLAUDE = HOME
+mg.HOME_GLM = HOME.parent / ".glm-code"  # дом GLM Code (16.12) — тоже временный
 
 D9 = {"sessionId": "d9d9d9d9-0000-0000-0000-000000000000", "name": "hr-helper-v2-d9", "pid": 1}
 C4 = {"sessionId": "4c4c4c4c-0000-0000-0000-000000000000", "name": "hr-helper-v2-4c", "pid": 2}

@@ -6,13 +6,13 @@
  * изменении или раз в 4 мин).
  *
  * Свёрнута по умолчанию, раскрытая помнится в этом браузере. Свёрнута или вкладка скрыта — ни одного запроса; раскрыта —
- * запрос при раскрытии, при возврате на вкладку и раз в 20 с с If-None-Match (без изменений — 304 без тела). Отметка
+ * запрос при раскрытии, при возврате на вкладку и раз в 60 с с If-None-Match (без изменений — 304 без тела). Отметка
  * старше 10 мин — «нет данных с …»: Mac не на связи. Без анимаций.
  * Блок — не `.card`: бот снимает картинками `#agents .card` (owner-queue-bot/mirror.mjs), «Сессии» ему не нужны.
  * Чистые функции — SESS_PURE (их исполняет tests/queue-page-sessions.test.ts), разметка и запросы — SESS_DOM.
  */
 export const SESS_PURE = String.raw`
-var OQS_STALE_S = 600, OQS_HANDOFF = 0.85, OQS_POLL_MS = 20000;
+var OQS_STALE_S = 600, OQS_HANDOFF = 0.85, OQS_POLL_MS = 60000;
 var OQS_STATUS = { busy: 'работает', idle: 'простаивает', waiting: 'ждёт ввода', shell: 'оболочка' };
 var OQS_ACK = { ack: 'наследник принял', wait: 'ждёт приёма', gone: 'предшественник закрыт' };
 function oqsEsc(s) {
@@ -102,7 +102,7 @@ const SESS_DOM = String.raw`
   function paint() {
     if (!body) return;
     var html = view ? oqsRender(view, Date.now(), -new Date().getTimezoneOffset())
-      : '<p class="sec-note">' + (failed ? 'Не удалось загрузить сессии — повтор через 20 с.' : 'Загрузка…') + '</p>';
+      : '<p class="sec-note">' + (failed ? 'Не удалось загрузить сессии — повтор через минуту.' : 'Загрузка…') + '</p>';
     if (html !== painted) { body.innerHTML = html; painted = html; }
     count.textContent = view && view.at ? String(oqsCount(view)) : '';
   }

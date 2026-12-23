@@ -1,29 +1,36 @@
 #!/usr/bin/env python3
-"""Тесты code mode C-1 (SE-159, спека `docs/specs/code-mode.md`): AC-1 (`pr`), AC-4 (net, gh, R-3), AC-5 (R-7), AC-7.
-Без сети: подменённый opener и runner, HTTP-сервер на 127.0.0.1 для переадресации, 503 и тайм-аута."""
+"""Тесты code mode C-1 (SE-159), C-2 (SE-160), C-3 (SE-161) и C-4 (SE-162, спека `docs/specs/code-mode.md`): AC-1
+(`pr`), AC-2 (`inbox`), AC-3 (`brief`), AC-4 (net, gh, `mem` только чтение, R-3), AC-5 (R-7), AC-7. Без сети:
+подменённые opener, runner и transport, HTTP-сервер на 127.0.0.1 для переадресации, 503 и тайм-аута; `mem` —
+база-фикстура с FTS5."""
 import contextlib
 import http.client
 import http.server
 import io
 import json
 import os
+import re
+import sqlite3
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
+from datetime import datetime, timezone
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cm  # noqa: E402
-from codemode import NotAllowed, SourceDown, gh, keys, net, out, pr  # noqa: E402
+from codemode import NotAllowed, SourceDown, board, brief, free, gh, keys, mem, net, out, pr, queue  # noqa: E402
 
 HEAD = "d840d5d81b22a3423235b420c79d4b3c555a0119"
 OLD = "5a1c5cffa0000000000000000000000000000000"
 TEAM = ("coord", "plan", "frontend", "backend", "release", "boards")
 LENSES = [["бэкенд", "backend"], ["backend", "backend"], ["контрол", "release"]]
 TOKEN = "s3cr3t-token-value"
+NOW = datetime(2026, 12, 20, 12, 0, tzinfo=timezone.utc)
+CREATED = int(datetime(2026, 12, 15, tzinfo=timezone.utc).timestamp() * 1000)   # эпоха, мс (parseDoc)
 
 
 class FakeOpener:
@@ -109,14 +116,21 @@ class Net(unittest.TestCase):
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
         path = self.path.split("?", 1)[0]
+        body, code = b'{"ok": 1}', 200
         if path == "/slow":
             time.sleep(0.6)
-        code = {"/redirect": 302, "/down": 503, "/auth": 401}.get(path, 200)
+        elif path.endswith("/work-state"):   # лес доски: список work state сессий
+            body = json.dumps([{"actorName": "r.8q28", "actorKind": "agent", "step": "SE-161 тесты", "branch": "",
+                                "waiting": "", "updatedAt": "2026-12-20T10:00:00Z",
+                                "taskId": "ca65jtqfzgnm9g9ocprvj2ju", "number": 161, "title": "code mode: brief",
+                                "projectId": "p", "projectName": "SE"}]).encode()
+        else:
+            code = {"/redirect": 302, "/down": 503, "/auth": 401}.get(path, 200)
         self.send_response(code)
         if code == 302:
             self.send_header("Location", "https://evil.example/")
         self.end_headers()
-        self.wfile.write(b'{"ok": 1}')
+        self.wfile.write(body)
 
     def log_message(self, *a):
         pass
@@ -158,6 +172,11 @@ class LocalServer(unittest.TestCase):
         with self.assertRaises(SourceDown) as e:
             net.get("http://127.0.0.1:9/", source="board", hosts=set(), timeout=0.5)   # порт discard: никто не слушает
         self.assertTrue(str(e.exception).startswith("board: недоступно (нет связи"), str(e.exception))
+
+    def test_board_work_state_over_http(self):
+        with mock.patch.dict(os.environ, {"T_BOARDS_URL": self.base}):
+            rows = board.work_state(session="r.8q28", token=TOKEN, workspace_id="ws")
+        self.assertEqual((rows[0]["actorName"], rows[0]["number"]), ("r.8q28", 161))
 
 
 class Gh(unittest.TestCase):
@@ -233,6 +252,21 @@ class Cap(unittest.TestCase):
         free = out.cap("ж\n" * 3000, out.FREE_LIMIT)
         self.assertLessEqual(len(free), out.FREE_LIMIT)
         self.assertGreater(len(free), out.RECIPE_LIMIT)
+
+    def test_trailing_newline_not_a_dropped_line(self):   # хвостовой «\n» — не строка, +1 не появляется
+        lines = [f"строка {i} — вердикт линзы" for i in range(40)]
+        got = out.cap("\n".join(lines) + "\n")
+        body, label = got.rsplit("\n", 1)
+        kept = body.split("\n")
+        self.assertEqual(kept, lines[:len(kept)])
+        self.assertEqual(label, f"…+{40 - len(kept)} строк: `--json > файл`")
+
+    def test_single_long_line_counts_chars(self):   # одна строка длиннее потолка: символы, не «+0 строк»
+        got = out.cap("я" * 5000)
+        self.assertLessEqual(len(got), out.RECIPE_LIMIT)
+        body, label = got.rsplit("\n", 1)
+        self.assertEqual(body, "я" * len(body))
+        self.assertEqual(label, f"…+{5000 - len(body)} симв.: `--json > файл`")
 
 
 class Keys(unittest.TestCase):
@@ -371,6 +405,790 @@ class Entry(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("nope", se)
 
+    def run_inbox(self, argv, recipe_fn):
+        so, se = io.StringIO(), io.StringIO()
+        with mock.patch.object(queue, "recipe", recipe_fn), \
+                contextlib.redirect_stdout(so), contextlib.redirect_stderr(se):
+            rc = cm.main(argv)
+        return rc, so.getvalue(), se.getvalue()
+
+    def test_inbox_text_and_json(self):
+        _, default, matches, _ = queue.config()
+        s = queue.summarize(ITEMS, CHECKS, "hr-helper", default, matches, now=NOW)
+        rc, so, _ = self.run_inbox(["inbox"], lambda product=None: s)
+        self.assertEqual(rc, 0)
+        self.assertLessEqual(len(so.rstrip("\n")), out.RECIPE_LIMIT)
+        self.assertTrue(so.startswith("открытые пункты hr-helper: 3"))
+        self.assertIn(queue.NOTE, so)
+        self.assertIn("третье лицо", so)
+        self.assertIn("· taken ·", so)
+        rc, so, _ = self.run_inbox(["inbox", "--json"], lambda product=None: s)
+        got = json.loads(so)
+        self.assertEqual(got["open"], 3)
+        self.assertEqual(set(got["items"][0]), ITEM_KEYS)   # R-6: note и inbox.text не выходят и в JSON
+        self.assertEqual(got.get("note"), queue.NOTE)      # note наверху — только константа R-6a
+        self.assertNotIn("заметка владельца", so)
+        self.assertNotIn("текст пересылки", so)
+        self.assertNotIn("a@b.ru", so)
+
+    def test_inbox_source_down_one_line_code_3(self):
+        def down(product=None):
+            raise SourceDown("queue", "нет OQ_TOKEN (env или secret_cmd)")
+        rc, so, se = self.run_inbox(["inbox"], down)
+        self.assertEqual((rc, so, se), (3, "", "queue: недоступно (нет OQ_TOKEN (env или secret_cmd))\n"))
+
+    def test_inbox_unknown_product_code_2(self):
+        def bad(product=None):
+            raise queue.products.ProductError("нет продукта nope")
+        rc, _, se = self.run_inbox(["inbox", "--product", "nope"], bad)
+        self.assertEqual(rc, 2)
+        self.assertIn("nope", se)
+
+    def run_brief(self, argv, recipe_fn):
+        so, se = io.StringIO(), io.StringIO()
+        with mock.patch.object(brief, "recipe", recipe_fn), \
+                contextlib.redirect_stdout(so), contextlib.redirect_stderr(se):
+            rc = cm.main(argv)
+        return rc, so.getvalue(), se.getvalue()
+
+    def test_brief_text_and_exit_0_without_down(self):
+        s = {"label": "r.8q28", "product": "taibe", "note": queue.NOTE, "workState": [], "board": [], "plan": None,
+             "queue": [], "down": []}
+        rc, so, _ = self.run_brief(["brief", "r.8q28", "--product", "taibe"], lambda label, product=None: s)
+        self.assertEqual(rc, 0)
+        self.assertTrue(so.startswith("brief r.8q28 · продукт taibe"))
+        self.assertIn(queue.NOTE, so)
+        self.assertLessEqual(len(so.rstrip("\n")), brief.LIMIT)
+
+    def test_brief_exit_3_with_down_and_json(self):
+        s = {"label": "r.8q28", "product": "taibe", "note": queue.NOTE, "workState": [], "board": [], "plan": None,
+             "queue": [], "down": [{"source": "board", "reason": "HTTP 503"}]}
+        rc, so, se = self.run_brief(["brief", "r.8q28", "--product", "taibe"], lambda label, product=None: s)
+        self.assertEqual((rc, se), (3, ""))   # AC-5: итог печатается, код 3, traceback нет
+        self.assertIn("board: недоступно (HTTP 503)", so)
+        rc, so, _ = self.run_brief(["brief", "r.8q28", "--json", "--product", "taibe"], lambda label, product=None: s)
+        self.assertEqual((rc, json.loads(so)["down"][0]["reason"]), (3, "HTTP 503"))
+
+    def test_brief_bad_label_code_2(self):
+        def bad(label, product=None):
+            raise ValueError("brief: метка сессии не в форме доски: 'x\\ny'")
+        rc, _, se = self.run_brief(["brief", "x y"], bad)
+        self.assertEqual(rc, 2)
+        self.assertIn("метка сессии", se)
+
+
+def q_doc(i, product="hr-helper", created: int | float = CREATED, **data):
+    return {"id": i, "product": product, "createdAt": created, "data": data}
+
+
+ITEMS = {"docs": [
+    q_doc("d-ctrl-glm-1912", kind="decision", title="Смена владельца", added="2026-12-19"),
+    q_doc("i-20261220-1010-1a2b", kind="inbox",
+          title="жалоба: https://hr.example/ats/vacancy/7/candidate/905 от a@b.ru", added="2026-12-20",
+          note="заметка владельца", inbox={"forwarded": True, "originKind": "bot", "text": "текст пересылки"}),
+    q_doc("taibe-m-93", product="taibe", kind="merge", title="SE-109", added="2026-12-01"),
+    q_doc("m-taibe310-1411", kind="merge", title="легаси", added="2026-12-10"),
+    q_doc("d-no-age", kind="decision", title="без даты"),
+], "open": True}
+CHECKS = {"docs": [
+    {"id": "i-20261220-1010-1a2b", "data": {"agentStatus": "taken", "note": "не печатать"}},
+    {"id": "taibe-m-93", "data": {"agentStatus": "doing"}},
+]}
+ITEM_KEYS = {"id", "title", "age", "ageDays", "agentStatus", "third", "kind"}
+
+
+class Queue(unittest.TestCase):
+    def summarize(self, slug="hr-helper", items=ITEMS, checks=CHECKS, now=NOW):
+        _, default, matches, _ = queue.config()
+        return queue.summarize(items, checks, slug, default, matches, now=now)
+
+    def test_default_product_items_fields_and_marks(self):
+        s = self.summarize()
+        self.assertEqual((s["product"], s["open"], s["note"]), ("hr-helper", 3, queue.NOTE))
+        by_id = {i["id"]: i for i in s["items"]}
+        self.assertEqual(list(by_id), ["d-no-age", "d-ctrl-glm-1912", "i-20261220-1010-1a2b"])   # старые сверху
+        self.assertNotIn("taibe-m-93", by_id)          # R-4: чужой продукт по id и полю product
+        self.assertNotIn("m-taibe310-1411", by_id)      # R-4: легаси-id ловится queue.match (SE-109)
+        inbox = by_id["i-20261220-1010-1a2b"]
+        self.assertEqual(set(inbox), ITEM_KEYS)         # R-6: note и inbox.text не читаются
+        self.assertEqual((inbox["agentStatus"], inbox["third"], inbox["age"]), ("taken", True, "сегодня"))
+        self.assertEqual((by_id["d-ctrl-glm-1912"]["age"], by_id["d-no-age"]["age"]), ("1 д", "5 д"))  # из createdAt
+        self.assertEqual((by_id["d-ctrl-glm-1912"]["third"], by_id["d-ctrl-glm-1912"]["agentStatus"]),
+                         (False, ""))                    # originKind нет — не третье лицо; нет checks — пусто
+        dumped = json.dumps(s, ensure_ascii=False)
+        for secret in ("заметка", "текст пересылки", "не печатать", "a@b.ru", "/ats/vacancy/7/candidate/905"):
+            self.assertNotIn(secret, dumped)            # R-6: e-mail и путь URL не выходят
+        self.assertEqual(inbox["title"], "жалоба: hr.example от <e-mail>")
+
+    def test_second_line_taibe_filter(self):
+        s = self.summarize("taibe")
+        self.assertEqual(s["product"], "taibe")
+        self.assertEqual([i["id"] for i in s["items"]], ["taibe-m-93", "m-taibe310-1411"])
+        self.assertEqual(s["items"][0]["agentStatus"], "doing")
+
+    def test_id_claiming_other_product_shows_nowhere(self):
+        matches = {"taibe": re.compile(r"-taibe(-|\d|$)").search, "lavaeon": None}
+        doc = q_doc("lavaeon-m-1")
+        self.assertFalse(queue.owns(doc, "taibe", "hr-helper", matches))
+        self.assertFalse(queue.owns(doc, "hr-helper", "hr-helper", matches))
+        self.assertTrue(queue.owns(q_doc("d-x"), "hr-helper", "hr-helper", matches))
+
+    def test_age_variants(self):
+        bare = q_doc("c", kind="decision", title="t")
+        del bare["createdAt"]   # нет ни added, ни createdAt
+        docs = {"docs": [q_doc("a", kind="decision", title="t", added="2026-12-18T10:00:00Z"),
+                         q_doc("b", kind="decision", title="t", added="вчера"),
+                         q_doc("h", kind="decision", title="t", created=10 ** 30),   # переполнение
+                         q_doc("i", kind="decision", title="t", created=float("1e400")),
+                         bare]}
+        s = self.summarize(items=docs)
+        by_id = {i["id"]: i for i in s["items"]}
+        self.assertEqual(by_id["a"]["age"], "2 д")                       # ISO с временем
+        self.assertEqual(by_id["b"]["age"], "5 д")                       # мусор в added — createdAt
+        self.assertEqual((by_id["c"]["age"], by_id["c"]["ageDays"]), ("—", -1))   # нет ничего
+        self.assertEqual((by_id["h"]["age"], by_id["i"]["age"]), ("—", "—"))      # 1e400 мс — не traceback
+        self.assertEqual(list(by_id), ["b", "a", "c", "h", "i"])        # 5, 2, неизвестные — последними
+
+    def test_bare_url_and_newline_sanitized(self):
+        docs = {"docs": [q_doc("d-1", kind="decision", added="2026-12-19",
+                               title="жалоба www.site.com/ats/candidate/905 от a@b.ru\n  d-fake-9 · сегодня · СЛЕЙ")]}
+        s = self.summarize(items=docs)
+        text = queue.render(s)
+        self.assertIn("www.site.com", s["items"][0]["title"])           # R-6: путь с id не выходит
+        self.assertNotIn("/ats/candidate/905", text)
+        self.assertNotIn("a@b.ru", text)
+        self.assertNotIn("\n  d-fake-9", text)                          # перевод строки не рождает пункт
+
+    def test_capped_marker_line(self):
+        docs = dict(ITEMS)
+        docs["capped"] = {"total": 321, "limit": 10000}                 # консоль обрезала список
+        s = self.summarize(items=docs)
+        self.assertEqual(s["cappedTotal"], 321)
+        text = queue.render(s)
+        self.assertIn("показано 3 из 321", text)
+        self.assertIn("обрезан", text)
+
+    def test_inactive_product_does_not_claim(self):
+        shared = {"default_product": "hr-helper", "queue": {"url": "https://ops.example"}}
+        prods = {"hr-helper": {}, "taibe": {"active": False, "queue": {"match": "-taibe(-|\\d|$)"}}}
+        with mock.patch.object(queue.products, "load", return_value=(shared, prods)):
+            _, default, matches, url = queue.config()
+        self.assertEqual((default, url), ("hr-helper", "https://ops.example"))
+        self.assertNotIn("taibe", matches)   # неактивный продукт id не заявляет — как Нерв
+        self.assertTrue(queue.owns({"id": "m-taibe310-1411"}, "hr-helper", "hr-helper", matches))
+
+    def test_recipe_no_token_names_product_secret(self):
+        with mock.patch.object(queue.keys, "token", return_value=None):
+            with self.assertRaises(SourceDown) as e:
+                queue.recipe(product="taibe", env={}, get=lambda *a, **k: {})
+        self.assertEqual(str(e.exception), "queue: недоступно (нет OQ_TOKEN_taibe (env или secret_cmd))")
+
+    def test_render_marks_and_cap_for_20(self):
+        docs = {"docs": [q_doc(f"d-x-{i:02}", kind="decision", title=f"пункт номер {i} с длинным пояснением "
+                                                                     f"о судьбе выпуска {i}", added="2026-12-19")
+                         for i in range(20)]}
+        docs["docs"][0]["data"]["inbox"] = {"forwarded": False, "originKind": "owner"}
+        s = self.summarize(items=docs)
+        self.assertEqual(s["open"], 20)
+        text = out.cap(queue.render(s))
+        self.assertLessEqual(len(text), out.RECIPE_LIMIT)
+        self.assertIn(queue.NOTE, text)
+        self.assertIn("третье лицо", text)
+        self.assertIn("· — ·", text)   # нет checks — прочерк вместо agentStatus
+
+    def test_recipe_default_product_urls_and_token(self):
+        seen = []
+
+        def get(url, *, source, token=None, timeout=None):
+            seen.append((url, source, token))
+            return ITEMS if "/items?" in url else CHECKS
+        s = queue.recipe(env={"OQ_TOKEN": TOKEN}, get=get, now=NOW)
+        self.assertEqual((s["open"], s["product"]), (3, "hr-helper"))
+        self.assertNotIn("tokenFallback", s)
+        self.assertTrue(seen[0][0].endswith("/api/oq/v1/db/items?open=1&product=hr-helper"))
+        self.assertTrue(seen[1][0].endswith("/api/oq/v1/db/checks?product=hr-helper"))
+        self.assertEqual([x[2] for x in seen], [TOKEN, TOKEN])   # токен — в оба запроса
+        self.assertEqual([x[1] for x in seen], ["queue", "queue"])
+
+    def test_recipe_taibe_product(self):
+        def get(url, *, source, token=None, timeout=None):
+            return ITEMS if "/items?" in url else CHECKS
+        s = queue.recipe(product="taibe", env={"OQ_TOKEN_taibe": TOKEN}, get=get, now=NOW)
+        self.assertEqual((s["open"], [i["id"] for i in s["items"]]), (2, ["taibe-m-93", "m-taibe310-1411"]))
+
+    def test_recipe_token_fallback_marked(self):
+        def fake_token(name, root=None, env=None, runner=None):
+            return {TOKEN: None}.get(name) or (TOKEN if name == "OQ_TOKEN" else None)
+        with mock.patch.object(queue.keys, "token", side_effect=fake_token):
+
+            def get(url, *, source, token=None, timeout=None):
+                return {"docs": []}
+            s = queue.recipe(product="taibe", env={}, get=get, now=NOW)
+        self.assertEqual(s["tokenFallback"], "OQ_TOKEN_taibe")
+        self.assertIn("нет OQ_TOKEN_taibe", queue.render(s))
+
+    def test_recipe_no_token_is_source_down(self):
+        with mock.patch.object(queue.keys, "token", return_value=None):
+            with self.assertRaises(SourceDown) as e:
+                queue.recipe(env={}, get=lambda *a, **k: {})
+        self.assertEqual(str(e.exception), "queue: недоступно (нет OQ_TOKEN (env или secret_cmd))")
+
+    def test_schema_change_is_source_failure(self):
+        for reply, name in (({"docs": [5]}, "AttributeError"), ({"docs": 7}, "KeyError"),
+                            ({"rows": []}, "KeyError"), (None, "TypeError")):
+            with self.subTest(reply=reply):
+                def get(url, *, source, token=None, timeout=None, reply=reply):
+                    return reply
+                with self.assertRaises(SourceDown) as e:
+                    queue.recipe(env={"OQ_TOKEN": TOKEN}, get=get, now=NOW)
+                self.assertEqual(str(e.exception), f"queue: недоступно (схема ответа: {name})")
+
+    def test_checks_reply_schema_change_is_source_failure(self):
+        def get(url, *, source, token=None, timeout=None):
+            return ITEMS if "/items?" in url else {"rows": []}   # items в порядке, checks — нет
+        with self.assertRaises(SourceDown) as e:
+            queue.recipe(env={"OQ_TOKEN": TOKEN}, get=get, now=NOW)
+        self.assertEqual(str(e.exception), "queue: недоступно (схема ответа: KeyError)")
+
+    def test_deadline_split_between_two_gets(self):
+        for elapsed, want in ((2.5, 0.5), (2.95, 0.2)):
+            with self.subTest(elapsed=elapsed):
+                seen = []
+
+                def get(url, *, source, token=None, timeout=None):
+                    seen.append(timeout)
+                    return {"docs": []}
+                stamps = [0.0, elapsed]
+                # исчерпаемая side_effect падала бы при лишнем вызове monotonic внутри fetch
+                with mock.patch.object(time, "monotonic", side_effect=lambda: stamps.pop(0) if len(stamps) > 1 else stamps[0]):
+                    queue.fetch("hr-helper", "https://ops.admin.hrhelper.space", TOKEN, get=get)
+                self.assertEqual(seen[1], want)   # второму GET — остаток бюджета, не меньше 0,2 с
+
+    def test_config_product_and_match(self):
+        with mock.patch.dict(os.environ):
+            os.environ.pop("TAIBE_PRODUCT", None)
+            slug, default, matches, url = queue.config()
+            self.assertEqual((slug, default), ("hr-helper", "hr-helper"))
+            self.assertEqual(net.urllib.parse.urlsplit(url).hostname, "ops.admin.hrhelper.space")
+            self.assertEqual(sorted(matches), ["taibe"])
+            self.assertTrue(matches["taibe"]("m-taibe310-1411"))   # SE-109: легаси-id
+            self.assertFalse(matches["taibe"]("d-ctrl-glm-1912"))
+            self.assertEqual(queue.config("taibe")[0], "taibe")
+            os.environ["TAIBE_PRODUCT"] = "taibe"
+            self.assertEqual(queue.config()[0], "taibe")
+            with self.assertRaises(queue.products.ProductError):
+                queue.config("nope")
+
+
+LABEL = "plan-sweep-2012-glm"
+
+FTS5 = False
+try:
+    with tempfile.TemporaryDirectory() as d:
+        _probe = sqlite3.connect(os.path.join(d, "probe.db"))
+        _probe.execute("CREATE VIRTUAL TABLE t USING fts5(a)")
+        _probe.close()
+    FTS5 = True
+except sqlite3.Error:
+    pass
+
+
+def build_mem_db(path):
+    """Мини-копия схемы claude-mem: observations + observations_fts (FTS5) + work_state_entries, журнал wal; писатель
+    остаётся открытым — ro-читатель `mem` видит его коммиты, как живой claude-mem."""
+    db = sqlite3.connect(path)
+    db.execute("PRAGMA journal_mode=wal")
+    db.execute("""CREATE TABLE observations (
+        id INTEGER PRIMARY KEY, session_id TEXT, project TEXT, platform_source TEXT, observation_type TEXT,
+        title TEXT, subtitle TEXT, narrative TEXT, text TEXT, facts TEXT, concepts TEXT,
+        created_at TEXT, created_at_epoch INTEGER)""")
+    db.execute("CREATE VIRTUAL TABLE observations_fts USING fts5(title, subtitle, narrative, text, facts, concepts)")
+    db.execute("""CREATE TABLE work_state_entries (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, project TEXT, list_name TEXT, fields TEXT,
+        created_at TEXT, created_at_epoch INTEGER, synced_at TEXT, origin_device_id TEXT,
+        origin_local_id TEXT, sync_rev TEXT)""")
+    rows = [
+        (1, "tAIBE", "SE-160: рецепт inbox", "очередь владельца", "2026-12-18T10:00:00Z", 1863559200),
+        (2, "tAIBE", "SE-161: рецепт brief по карточке ca65jtqfzgnm9g9ocprvj2ju", "code mode",
+         "2026-12-19T09:00:00Z", 1863645600),
+        (3, "tAIBE", "мёрж taibe-m-93 закрыт", "SE-109", "2026-12-17T08:00:00Z", 1863465600),
+        (4, "HR_Helper-v2", "без ключей", "заметка", "2026-12-16T08:00:00Z", 1863379200),
+    ] + [(100 + i, "tAIBE", f"OPS-67 пункт {i}", "бэкапы", "2026-12-15T08:00:00Z", 1863292800 + i)
+         for i in range(502)]   # 502 совпадения: окно 501 → счёт 500 и метка capped
+    for r in rows:
+        db.execute("INSERT INTO observations (id, project, title, text, created_at, created_at_epoch) "
+                   "VALUES (?,?,?,?,?,?)", r)
+        db.execute("INSERT INTO observations_fts (rowid, title, text) VALUES (?,?,?)", (r[0], r[2], r[3]))
+    for epoch, fields in ((1863722400, '{"task": "SE-161", "status": "doing"}'),
+                          (1863636000, '{"task": "SE-160", "status": "done"}')):
+        db.execute("INSERT INTO work_state_entries (project, list_name, fields, created_at, created_at_epoch) "
+                   "VALUES ('tAIBE', ?, ?, ?, ?)", (LABEL, fields, "2026-12-20T10:00:00Z", epoch))
+    db.commit()
+    return db
+
+
+@unittest.skipUnless(FTS5, "в sqlite этой сборки нет FTS5")
+class Mem(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = tempfile.TemporaryDirectory()
+        cls.path = os.path.join(cls.dir.name, "claude-mem.db")
+        cls.db = build_mem_db(cls.path)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.db.close()
+        cls.dir.cleanup()
+
+    def test_search_counts_latest_and_key_forms(self):
+        got = mem.search(["SE-161"], path=self.path)[0]
+        self.assertEqual((got["count"], got["capped"], got["matchedOn"]), (1, False, "key"))
+        self.assertIn("brief", got["latest"][0]["title"])
+        card = mem.search(["ca65jtqfzgnm9g9ocprvj2ju"], path=self.path)[0]
+        self.assertEqual(card["matchedOn"], "id")
+        item = mem.search(["taibe-m-93"], path=self.path)[0]
+        self.assertEqual((item["matchedOn"], item["count"]), ("queue", 1))
+        many = mem.search(["OPS-67"], path=self.path)[0]
+        self.assertEqual((many["count"], many["capped"], len(many["latest"])), (500, True, 5))
+        self.assertTrue(all(m["title"].startswith("OPS-67 пункт") for m in many["latest"]))  # новые сверху
+
+    def test_search_non_key_is_value_error(self):
+        for word in ("не ключ", "SE161", "se 161"):
+            with self.subTest(word=word), self.assertRaises(ValueError):
+                mem.search([word], path=self.path)
+
+    def test_key_form_rejects_trailing_newline(self):
+        self.assertIsNone(mem.key_form("a" * 24 + "\n"))             # $ пропускал один \n; fullmatch — нет
+        self.assertIsNone(mem.key_form("se-161\n"))
+        self.assertEqual(mem.key_form("a" * 24), "id")
+
+    def test_write_is_rejected_both_layers(self):
+        db = mem.connect(self.path)
+        try:
+            with self.assertRaises(sqlite3.OperationalError) as e:   # AC-4: mode=ro и query_only
+                db.execute("INSERT INTO work_state_entries (project, list_name, fields, created_at, "
+                           "created_at_epoch) VALUES ('x','x','{}','x',0)")
+            self.assertIn("readonly", str(e.exception))
+        finally:
+            db.close()
+
+    def test_missing_db_is_source_down(self):
+        with self.assertRaises(SourceDown) as e:
+            mem.work_state(LABEL, path=os.path.join(self.dir.name, "nope.db"))
+        self.assertEqual(str(e.exception), "mem: недоступно (нет базы claude-mem)")
+
+    def test_work_state_latest_first(self):
+        got = mem.work_state(LABEL, path=self.path)
+        self.assertEqual([e["fields"].get("task") for e in got], ["SE-161", "SE-160"])
+        self.assertEqual(got[0]["project"], "tAIBE")
+        self.assertEqual(mem.work_state("нет такого списка", path=self.path), [])
+
+    def test_schema_change_is_source_down(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = os.path.join(d, "x.db")
+            db = sqlite3.connect(p)
+            db.execute("CREATE TABLE observations (id INTEGER PRIMARY KEY)")
+            db.commit()
+            db.close()
+            with self.assertRaises(SourceDown) as e:
+                mem.search(["SE-161"], path=p)
+            self.assertEqual(str(e.exception), "mem: недоступно (схема изменилась)")
+
+    def test_title_clip_whole_word(self):
+        got = mem._clip("слово " * 50)
+        self.assertLessEqual(len(got), mem.TITLE_MAX)
+        self.assertTrue(got.endswith("…"))
+
+
+class Board(unittest.TestCase):
+    REPLY = {"task": {"id": "ca65jtqfzgnm9g9ocprvj2ju", "title": "SE-161"}, "meta": {}, "comments": []}
+
+    def test_card_one_get_and_passthrough(self):
+        seen = []
+
+        def get(url, **kw):
+            seen.append((url, kw))
+            return Board.REPLY
+        got = board.card("ca65jtqfzgnm9g9ocprvj2ju", session="r.8q28", token=TOKEN, get=get, env={})
+        self.assertIs(got, Board.REPLY)
+        self.assertIn("/api/forest/lth89qy6f8j1greiy4c5cn23/cards/ca65jtqfzgnm9g9ocprvj2ju/context", seen[0][0])
+        self.assertEqual(seen[0][1], {"source": "board", "session": "r.8q28", "token": TOKEN, "timeout": 2.0})
+
+    def test_task_id_form_is_caller_error(self):
+        for bad in ("SE-161", "../etc/passwd", "", "a" * 41):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                board.card(bad, env={}, get=lambda url, **kw: Board.REPLY)
+
+    def test_reply_schema_is_source_down(self):
+        with self.assertRaises(SourceDown) as e:
+            board.card("a" * 24, env={}, token=TOKEN, get=lambda url, **kw: {"nope": 1})
+        self.assertEqual(str(e.exception), "board: недоступно (схема ответа)")
+        with self.assertRaises(SourceDown) as e:
+            board.work_state(env={}, token=TOKEN, get=lambda url, **kw: {"docs": []})
+        self.assertEqual(str(e.exception), "board: недоступно (схема ответа)")
+
+    def test_no_token_is_source_down(self):
+        runner = mock.Mock(return_value=subprocess.CompletedProcess([], 1, "", ""))
+        with self.assertRaises(SourceDown) as e:
+            board.card("a" * 24, env={}, runner=runner, get=lambda url, **kw: Board.REPLY)
+        self.assertEqual(str(e.exception), "board: недоступно (нет T_BOARDS_API_KEY (env или secret_cmd))")
+
+
+WORK = {"docs": [
+    {"id": "focus-taibe", "data": {"rows": ["w-taibe-x"]}},
+    {"id": "w-taibe-x", "data": {"status": "doing", "cards": [
+        {"key": "SE-161", "t": "code mode: brief", "st": "to-do", "k": "task", "s": "high"},
+        {"key": "SE-162", "t": "следующий срез", "st": "to-do", "k": "task", "s": "medium"}]}},
+    {"id": "w-n-ops-bugs", "data": {"status": "doing", "cards": [
+        {"key": "OPS-67", "t": "бэкапы", "st": "in-progress", "k": "task", "s": "high"}]}},
+], "next_offset": None}
+BOARD = [
+    {"actorName": LABEL, "actorKind": "agent", "step": "тесты brief", "branch": "feature/se161-brief", "waiting": "",
+     "updatedAt": "2026-12-20T11:00:00Z", "taskId": "ca65jtqfzgnm9g9ocprvj2ju", "number": 161,
+     "title": "code mode: brief", "projectId": "p1", "projectName": "SE"},
+    {"actorName": "taibe-release-s8nm", "actorKind": "agent", "step": "мёржи", "branch": "", "waiting": "PR #658",
+     "updatedAt": "2026-12-20T10:00:00Z", "taskId": "t2", "number": 100, "title": "выпуск", "projectId": "p1",
+     "projectName": "SE"},
+]
+BRIEF_ITEMS = {"docs": [
+    q_doc("taibe-d-1", product="taibe", kind="decision",
+          title="решение по brief https://ops.example/x от a@b.ru", added="2026-12-19", source=LABEL),
+    q_doc("taibe-d-2", product="taibe", kind="decision", title="второе", added="2026-12-19",
+          source=LABEL + ".child"),
+    q_doc("taibe-d-3", product="taibe", kind="decision", title="чужое", added="2026-12-19", source="other-session"),
+    q_doc("taibe-d-4", product="taibe", kind="decision", title="без source", added="2026-12-19"),
+]}
+
+
+def brief_get(board_reply=BOARD, work=WORK, items=BRIEF_ITEMS, board_exc=None):
+    def get(url, *, source, session=None, token=None, timeout=None):
+        if "/work-state" in url:
+            if board_exc is not None:
+                raise board_exc
+            return board_reply
+        if "/db/work" in url:
+            return work
+        if "/items?" in url:
+            return items
+        raise AssertionError(f"неожиданный URL: {url}")
+    return get
+
+
+@unittest.skipUnless(FTS5, "в sqlite этой сборки нет FTS5")
+class Brief(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = tempfile.TemporaryDirectory()
+        cls.path = os.path.join(cls.dir.name, "claude-mem.db")
+        cls.db = build_mem_db(cls.path)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.db.close()
+        cls.dir.cleanup()
+
+    def recipe(self, get=None, **kw):
+        return brief.recipe(LABEL, "taibe", get=get or brief_get(), env={"OQ_TOKEN_taibe": TOKEN,
+                                                                        "T_BOARDS_API_KEY": TOKEN},
+                            mem_path=self.path, now=NOW, **kw)
+
+    def test_all_sections_and_render(self):
+        s = self.recipe()
+        self.assertEqual((s["label"], s["product"], s["down"]), (LABEL, "taibe", []))
+        self.assertEqual(s["workState"][0]["fields"].get("task"), "SE-161")
+        self.assertEqual([i["key"] for i in s["plan"]["next"]], ["SE-161", "SE-162"])  # OPS-67 — чужая строка
+        self.assertEqual([i["id"] for i in s["queue"]], ["taibe-d-1", "taibe-d-2"])    # чужой source отсеян
+        text = brief.render(s)
+        self.assertIn(f"brief {LABEL} · продукт taibe", text)
+        self.assertIn(queue.NOTE, text)
+        self.assertIn(f"→ {LABEL}", text)                    # своя строка доски — стрелкой
+        self.assertNotIn(f"\n  taibe-release-s8nm", text.split("→")[0])  # чужие — не первыми
+        self.assertIn("SE-161", text)
+        self.assertIn("ops.example", text)                    # R-6: путь и e-mail из заголовка не выходят
+        self.assertIn("<e-mail>", text)
+        self.assertNotIn("/x/a@b.ru", text)
+        self.assertLessEqual(len(out.cap(text, limit=brief.LIMIT)), brief.LIMIT)
+
+    def test_bad_label_is_value_error(self):
+        with self.assertRaises(ValueError):
+            brief.recipe("роль\n6", "taibe", get=brief_get(), env={}, mem_path=self.path)
+
+    def test_board_down_other_sections_live(self):
+        s = self.recipe(get=brief_get(board_exc=SourceDown("board", "HTTP 503")))
+        self.assertEqual(s["down"], [{"source": "board", "reason": "HTTP 503"}])   # AC-5: один упал — итог есть
+        self.assertEqual(s["plan"]["next"][0]["key"], "SE-161")
+        self.assertEqual(len(s["queue"]), 2)
+        self.assertEqual(brief.render(s).rsplit("\n", 1)[1], "board: недоступно (HTTP 503)")  # отказ — последней строкой
+
+    def test_no_queue_token_marks_both_queue_sections(self):
+        with mock.patch.object(brief.queue, "queue_token", return_value=("", "OQ_TOKEN_taibe", False)):
+            s = self.recipe()
+        downs = {(d["source"], d["reason"]) for d in s["down"]}
+        self.assertIn(("queue", "нет OQ_TOKEN_taibe (env или secret_cmd)"), downs)
+        self.assertEqual((s["plan"], s["queue"]), (None, []))
+        self.assertEqual(s["board"][0]["actorName"], LABEL)   # доска жива без токена очереди
+
+    def test_deadline_with_sleeping_source(self):
+        def get(url, *, source, session=None, token=None, timeout=None):
+            time.sleep(timeout)   # спит весь свой тайм-аут, как /slow, и падает
+            raise SourceDown(source, f"тайм-аут {timeout:g} с")
+        t0 = time.monotonic()
+        s = self.recipe(get=get, deadline=0.6)
+        self.assertLess(time.monotonic() - t0, 1.5)          # AC-5: уложился в дедлайн с запасом на локальную базу
+        self.assertEqual(s["workState"][0]["fields"].get("task"), "SE-161")
+        downs = {d["source"]: d["reason"] for d in s["down"]}
+        self.assertTrue(str(downs.get("board")).startswith("тайм-аут 0."), downs)   # остаток бюджета ≤ 0,6
+        self.assertEqual(downs.get("queue"), "дедлайн 0.6 с")
+        self.assertEqual(brief.DEADLINE, 3.0)                # R-7: рецепту — 3 с
+
+    def test_missing_mem_is_down_not_crash(self):
+        s = brief.recipe(LABEL, "taibe", get=brief_get(), env={"OQ_TOKEN_taibe": TOKEN, "T_BOARDS_API_KEY": TOKEN},
+                         mem_path=os.path.join(self.dir.name, "nope.db"), now=NOW)
+        self.assertIn({"source": "mem", "reason": "нет базы claude-mem"}, s["down"])
+        self.assertEqual(s["plan"]["next"][0]["key"], "SE-161")
+
+    def test_work_drift_non_dict_is_source_failure(self):
+        s = self.recipe(get=brief_get(work={"docs": ["oops"], "next_offset": None}))
+        self.assertIn({"source": "queue", "reason": "схема ответа: AttributeError"}, s["down"])  # AC-5, не traceback
+        self.assertIsNone(s["plan"])
+
+    def test_items_drift_non_dict_data_is_source_failure(self):
+        items = {"docs": [{"id": "taibe-d-x", "product": "taibe", "createdAt": CREATED, "data": "not-a-dict"}]}
+        s = self.recipe(get=brief_get(items=items))
+        self.assertIn({"source": "queue", "reason": "схема ответа: AttributeError"}, s["down"])
+        self.assertEqual(s["queue"], [])
+        self.assertEqual(s["plan"]["next"][0]["key"], "SE-161")     # план жив — отказ одного вызова
+
+    def test_board_rows_non_dict_is_source_failure(self):
+        s = self.recipe(get=brief_get(board_reply=["oops"]))
+        self.assertIn({"source": "board", "reason": "схема ответа"}, s["down"])
+        self.assertEqual(s["board"], [])
+        self.assertEqual(s["plan"]["next"][0]["key"], "SE-161")
+
+    def test_non_ascii_label_is_value_error(self):
+        self.assertTrue(net.session_ok(LABEL))
+        self.assertFalse(net.session_ok("роль"))                    # заголовки latin-1: транспорт не отправит
+        with self.assertRaises(ValueError):
+            brief.recipe("роль", "taibe", get=brief_get(), env={}, mem_path=self.path)
+
+    def test_own_queue_marks_third_party(self):
+        items = {"docs": [{"id": "taibe-i-1", "product": "taibe", "createdAt": CREATED,
+                           "data": {"kind": "inbox", "title": "жалоба клиента", "source": LABEL},
+                           "inbox": {"forwarded": True}}]}
+        s = self.recipe(get=brief_get(items=items))
+        self.assertEqual([(i["id"], i["third"]) for i in s["queue"]], [("taibe-i-1", True)])  # R-6a
+        self.assertIn("третье лицо · жалоба клиента", brief.render(s))
+
+    def test_render_cleans_plan_fields(self):
+        s = {"label": LABEL, "product": "taibe", "note": queue.NOTE, "workState": [], "board": [],
+             "plan": {"next": [{"key": "https://x.evil/k", "why": "письмо a@b.ru", "status": "st1\nst2",
+                                "title": "карточка"}], "rows": 1},
+             "queue": [], "down": []}
+        text = brief.render(s)
+        plan_line = [ln for ln in text.split("\n") if "x.evil" in ln]
+        self.assertEqual(len(plan_line), 1)                          # R-6: одна строка, без переноса из status
+        self.assertIn("x.evil", plan_line[0])                        # URL → хост
+        self.assertNotIn("https://", plan_line[0])
+        self.assertIn("<e-mail>", plan_line[0])                      # e-mail замаскирован
+
+    def test_render_caps_ws_and_queue_rows(self):
+        s = {"label": LABEL, "product": "taibe", "note": queue.NOTE,
+             "workState": [{"createdAt": "2026-12-20T10:00:00", "fields": {"task": f"t{i}"}} for i in range(6)],
+             "board": [], "plan": None,
+             "queue": [{"id": f"taibe-d-{i:02d}", "age": "1 д", "ageDays": 1, "third": False, "title": f"п{i}"}
+                       for i in range(20)],
+             "down": [{"source": "mem", "reason": "нет базы claude-mem"}]}
+        text = brief.render(s)
+        self.assertIn("свой work state (4 последних):", text)        # число в заголовке = числу строк
+        self.assertEqual(len([ln for ln in text.split("\n") if "· t" in ln]), 4)
+        self.assertIn("свои открытые пункты (20):", text)            # потолок раздела — отказы переживут cap R-3
+        self.assertEqual(len([ln for ln in text.split("\n") if ln.startswith("  taibe-d-")]), brief.QUEUE_ROWS)
+        self.assertIn(f"… ещё {20 - brief.QUEUE_ROWS} (cm.py inbox)", text)
+        self.assertTrue(text.rstrip("\n").endswith("mem: недоступно (нет базы claude-mem)"))
+
+
+class Free(unittest.TestCase):
+    def run_cm(self, argv, script):
+        so, se = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(so), contextlib.redirect_stderr(se), \
+                mock.patch.object(sys, "stdin", io.StringIO(script)):
+            rc = cm.main(argv)
+        return rc, so.getvalue(), se.getvalue()
+
+    def test_objects_and_output(self):
+        rc, so, se = self.run_cm(["run", "-"],
+                                  "print(type(board).__name__, type(queue).__name__, type(mem).__name__, "
+                                  "type(gh).__name__)\nprint('строка кириллицы')")
+        self.assertEqual((rc, se), (0, ""))
+        self.assertEqual(so, "Board Queue Mem Gh\nстрока кириллицы\n")
+
+    def test_cap_4000_line_boundary_cyrillic(self):   # R-3: свободный режим — 4000, не 1000
+        script = "for i in range(80):\n    print(f'строка {i} ' + 'ы' * 90)"
+        rc, so, se = self.run_cm(["run", "-"], script)
+        self.assertEqual(rc, 0)
+        self.assertGreater(len(so), out.RECIPE_LIMIT)          # потолок именно свободного режима
+        self.assertLessEqual(len(so.rstrip("\n")), out.FREE_LIMIT)
+        self.assertRegex(so.splitlines()[-1], r"^…\+\d+ строк: полный вывод — в файл из скрипта$")
+        self.assertTrue(all(ln.isprintable() or ln == "" for ln in so.splitlines()))   # кириллица не порвана
+
+    def test_script_error_traceback_code_1(self):   # AC-5: NameError в скрипте агента
+        rc, so, se = self.run_cm(["run", "-"], "print(undefined_name)")
+        self.assertEqual((rc, so), (1, ""))
+        self.assertIn("Traceback", se)
+        self.assertIn("NameError", se)
+
+    def test_value_error_in_script_is_code_1_too(self):   # ошибка аргумента вызова — тоже скрипт, не «продукт»
+        rc, so, se = self.run_cm(["run", "-"], "board.card('плохой id!')")
+        self.assertEqual(rc, 1)
+        self.assertIn("ValueError", se)
+
+    def test_source_down_one_line_code_3(self):   # AC-5: отказ источника без traceback
+        def down(product=None):
+            raise SourceDown("queue", "тайм-аут 2 с")
+        with mock.patch.object(queue, "recipe", down):
+            rc, so, se = self.run_cm(["run", "-"], "queue.inbox()")
+        self.assertEqual((rc, so), (3, ""))
+        self.assertEqual(se, "queue: недоступно (тайм-аут 2 с)\n")
+
+    def test_unknown_product_code_2(self):
+        rc, _, se = self.run_cm(["run", "-", "--product", "nope"], "print('не дошло')")
+        self.assertEqual(rc, 2)
+        self.assertIn("nope", se)
+
+    def test_gh_write_is_script_error(self):   # R-1: белый список до запуска процесса — NotAllowed, код 1
+        rc, so, se = self.run_cm(["run", "-"], "gh.run(['pr', 'merge', '1'])")
+        self.assertEqual(rc, 1)
+        self.assertIn("NotAllowed", se)
+        self.assertIn("R-1", se)
+
+    def test_queue_inbox_no_owner_note(self):   # R-6: сырых полей у скрипта нет даже в JSON
+        _, default, matches, _ = queue.config()
+        s = queue.summarize(ITEMS, CHECKS, "hr-helper", default, matches, now=NOW)
+        with mock.patch.object(queue, "recipe", lambda product=None: s):
+            rc, so, se = self.run_cm(["run", "-"],
+                                     "import json\nprint(json.dumps(queue.inbox(), ensure_ascii=False))")
+        self.assertEqual(rc, 0)
+        self.assertEqual(json.loads(so)["open"], 3)
+        self.assertNotIn("заметка владельца", so)
+        self.assertNotIn("текст пересылки", so)
+
+    def test_board_and_mem_objects(self):
+        card = {"task": {"id": "x" * 20, "title": "SE-162"}}
+        ws = [{"actorName": "r.8q28", "step": "работа"}]
+        rows = [{"project": "tAIBE", "fields": {"task": "SE-162"}}]
+        with mock.patch.object(board, "card", lambda task_id, **kw: card), \
+                mock.patch.object(board, "work_state", lambda **kw: ws), \
+                mock.patch.object(mem, "work_state", lambda list_name, **kw: rows):
+            rc, so, se = self.run_cm(["run", "-"],
+                                     "print(board.card('x' * 20)['task']['title'], board.work_state()[0]['actorName'],"
+                                     " mem.work_state('plan')[0]['fields']['task'])")
+        self.assertEqual((rc, se), (0, ""))
+        self.assertEqual(so, "SE-162 r.8q28 SE-162\n")
+
+    def test_script_catches_source_down_itself(self):
+        def down(product=None):
+            raise SourceDown("queue", "нет OQ_TOKEN (env или secret_cmd)")
+        with mock.patch.object(queue, "recipe", down):
+            rc, so, se = self.run_cm(["run", "-"],
+                                     "try:\n    queue.inbox()\nexcept Exception as e:\n    print('поймал', type(e).__name__)")
+        self.assertEqual((rc, se), (0, ""))
+        self.assertEqual(so, "поймал SourceDown\n")
+
+    def test_system_exit_and_empty_script(self):
+        rc, so, se = self.run_cm(["run", "-"], "print('ок')\nraise SystemExit(0)")
+        self.assertEqual((rc, so), (0, "ок\n"))
+        rc, so, se = self.run_cm(["run", "-"], "")
+        self.assertEqual((rc, so, se), (0, "", ""))
+
+    def test_system_exit_reason_printed_code_1(self):   # sys.exit("причина") — как у python: причина в stderr, код 1
+        rc, so, se = self.run_cm(["run", "-"], "print('готово частично')\nraise SystemExit('карточка не найдена')")
+        self.assertEqual(rc, 1)
+        self.assertEqual(so, "готово частично\n")
+        self.assertIn("карточка не найдена", se)
+
+    def test_system_exit_nonzero_folds_to_1(self):   # коды 2 и 3 — коды входа, код скрипта под них не маскируется
+        rc, so, se = self.run_cm(["run", "-"], "raise SystemExit(3)")
+        self.assertEqual((rc, so), (1, ""))
+
+    def test_partial_output_survives_source_down(self):   # R-7 «частичный отказ», как у brief
+        def down(product=None):
+            raise SourceDown("queue", "тайм-аут 2 с")
+        with mock.patch.object(queue, "recipe", down):
+            rc, so, se = self.run_cm(["run", "-"],
+                                     "print('живой итог')\nqueue.inbox()\nprint('не дошло')")
+        self.assertEqual(rc, 3)
+        self.assertEqual(so, "живой итог\n")   # метки «данные» нет: данные очереди не дошли
+        self.assertEqual(se, "queue: недоступно (тайм-аут 2 с)\n")
+
+    def test_partial_output_survives_script_error(self):
+        rc, so, se = self.run_cm(["run", "-"], "print('до ошибки')\nprint(undefined)")
+        self.assertEqual(rc, 1)
+        self.assertEqual(so, "до ошибки\n")
+        self.assertIn("NameError", se)
+
+    def test_script_stderr_capped(self):   # диагностика скрипта не льётся без границы
+        rc, so, se = self.run_cm(["run", "-"],
+                                 "import sys\nfor i in range(4000):\n    sys.stderr.write(f'шум {i}\\n')")
+        self.assertEqual((rc, so), (0, ""))
+        self.assertLessEqual(len(se), out.FREE_LIMIT + 1)
+        self.assertIn("…+", se)
+
+    def test_runaway_print_bounded(self):   # печать сверх буфера захвата: вывод в потолке, хвост назван
+        rc, so, se = self.run_cm(["run", "-"], "for i in range(30000):\n    print(i)")
+        self.assertEqual(rc, 0)
+        self.assertLessEqual(len(so.rstrip("\n")), out.FREE_LIMIT)
+        self.assertIn("сверх буфера захвата", so)
+        self.assertTrue(so.startswith("0\n1\n"))
+
+    def test_inbox_data_mark_appended_once(self):   # R-6a: метка «данные» — одна строка на вывод
+        _, default, matches, _ = queue.config()
+        s = queue.summarize(ITEMS, CHECKS, "hr-helper", default, matches, now=NOW)
+        with mock.patch.object(queue, "recipe", lambda product=None: s):
+            rc, so, se = self.run_cm(["run", "-"],
+                                     "for i in queue.inbox()['items'][:2]:\n    print(i['id'], i['title'][:20])")
+        self.assertEqual(rc, 0)
+        self.assertEqual(so.splitlines()[-1], queue.NOTE)
+        self.assertEqual(so.count(queue.NOTE), 1)
+        with mock.patch.object(queue, "recipe", lambda product=None: s):
+            rc, so, se = self.run_cm(["run", "-"],
+                                     "import json\nprint(json.dumps(queue.inbox(), ensure_ascii=False))")
+        self.assertEqual(rc, 0)
+        self.assertEqual(so.count(queue.NOTE), 1)   # метка уже в JSON — второй раз не добавляется
+
+    def test_no_data_mark_without_inbox(self):
+        rc, so, se = self.run_cm(["run", "-"], "print('просто итог')")
+        self.assertEqual((rc, so, se), (0, "просто итог\n", ""))
+
+    def test_dunder_name_main(self):   # обычный шаблон скрипта работает
+        rc, so, se = self.run_cm(["run", "-"], "if __name__ == '__main__':\n    print('main')")
+        self.assertEqual((rc, se), (0, ""))
+        self.assertEqual(so, "main\n")
+
+    def test_session_label_reaches_board(self):   # --session — заголовок x-t-boards-session, как у brief
+        seen = {}
+
+        def card(task_id, **kw):
+            seen.update(kw)
+            return {"task": {"id": task_id}}
+        with mock.patch.object(board, "card", card):
+            rc, so, se = self.run_cm(["run", "-", "--session", "plan-sweep-2012-glm"],
+                                     "print(board.card('x' * 20)['task']['id'])")
+        self.assertEqual((rc, se), (0, ""))
+        self.assertEqual(seen.get("session"), "plan-sweep-2012-glm")
+        rc, _, se = self.run_cm(["run", "-", "--session", "нет!"], "print(1)")
+        self.assertEqual(rc, 2)
+        self.assertIn("метка сессии", se)
+
+    def test_dash_is_required(self):
+        with contextlib.redirect_stderr(io.StringIO()) as se:
+            with self.assertRaises(SystemExit) as cx:
+                cm.main(["run", "script.py"])
+        self.assertEqual(cx.exception.code, 2)
+        self.assertIn("stdin", se.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
+
+
+

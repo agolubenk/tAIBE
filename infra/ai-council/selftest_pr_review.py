@@ -75,6 +75,21 @@ def _split(check, gr) -> None:
         check("ревью PR: кривая линза отклоняется", False)
     except ValueError:
         check("ревью PR: кривая линза отклоняется", True)
+    groups = {c.part.group for c in calls if c.lens == "a"}
+    keep = gr.plan_calls({"a": {"focus": "f", "split": True, "skip": ["tests"]}}, diff, 3000)[0]
+    check("ревью PR: skip убирает части группы, без деления не действует",
+          "tests" in groups and {c.part.group for c in keep} == groups - {"tests"}
+          and len(gr.plan_calls({"a": {"focus": "f", "skip": ["tests"]}}, diff, 3000)[0]) == 1)
+    only_tests = "".join(_file(f"apps/x/src/t{i}.test.ts", ["+x" * 900]) for i in range(3))
+    check("ревью PR: skip всех частей — линза видит всё", len(gr.plan_calls(
+        {"a": {"focus": "f", "split": True, "skip": ["tests"]}}, only_tests, 3000)[0]) >= 1)
+    try:
+        gr.normalize_lenses({"x": {"focus": "f", "skip": ["docs"]}})
+        check("ревью PR: skip неизвестной группы отклоняется", False)
+    except ValueError:
+        check("ревью PR: skip неизвестной группы отклоняется", True)
+    check("ревью PR: линза продукта по умолчанию без частей тестов",
+          gr.normalize_lenses(gr.DEFAULT_LENSES)["продукт и простота"]["skip"] == ["tests"])
 
 
 def _generated_only(check, gr, tmp: Path) -> None:

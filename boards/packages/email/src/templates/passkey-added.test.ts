@@ -37,8 +37,8 @@ describe("PasskeyAddedEmail (TB-31 R-6)", () => {
 
   it.each([
     ["en-US", "Passkey from Nov 19, 2026"],
-    ["de-DE", "Passkey vom 19. Nov. 2026"],
-    ["ja-JP", "2026年11月19日 のパスキー"],
+    ["ru-RU", "Ключ входа от 19 нояб. 2026 г."],
+    ["de-DE", "Passkey from Nov 19, 2026"], // English and Russian only (owner, 12.12)
   ])("names an unnamed key in %s", (locale, name) => {
     expect(passkeyDisplayName(null, "2026-11-19T10:00:00.000Z", locale)).toBe(
       name,

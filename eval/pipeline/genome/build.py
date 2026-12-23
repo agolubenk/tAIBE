@@ -70,7 +70,7 @@ def hooks(python, reflex=None):
         'UserPromptSubmit': [{'hooks': [{'type': 'command', 'command': now}]}],
         'PreToolUse': [
             {'matcher': 'Write|SendMessage|mcp__owner-queue__.*', 'hooks': [{'type': 'command', 'command': now}]},
-            {'matcher': 'Bash|Monitor|ToolSearch|ScheduleWakeup|mcp__owner-queue__.*',
+            {'matcher': 'Bash|Monitor|ToolSearch|ScheduleWakeup|mcp__owner-queue__.*|mcp__hub__t-boards_1mcp_(get_task|list_task_comments)',
              'hooks': [{'type': 'command', 'command': antigen}]},
             # SE-41: every peer message wakes the recipient for a full turn — budget by the nerve's share5.
             {'matcher': 'SendMessage', 'hooks': [{'type': 'command', 'command': peer_gate}]},

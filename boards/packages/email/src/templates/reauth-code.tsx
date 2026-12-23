@@ -37,61 +37,6 @@ const messages = {
       "Someone who is signed in to your account asked for it. If it wasn't you, sign out of your other sessions and change your password.",
     footer: "Kaneo security email",
   },
-  de: {
-    preview: (m: number) =>
-      `Gib ihn in Kaneo ein, um zu bestätigen, dass du es bist. Er läuft in ${m} Minuten ab.`,
-    title: "Bestätige, dass du es bist",
-    subtitle:
-      "Gib diesen Code in Kaneo ein, um mit einer geschützten Aktion fortzufahren. Er funktioniert nur einmal.",
-    codeLabel: "Bestätigungscode",
-    code: "ist dein Kaneo Bestätigungscode.",
-    expiry: (m: number) => `Dieser Code läuft in ${m} Minuten ab.`,
-    ignoreTitle: "Nicht angefordert?",
-    ignore:
-      "Jemand, der in deinem Konto angemeldet ist, hat ihn angefordert. Warst du es nicht, melde deine anderen Sitzungen ab und ändere dein Passwort.",
-    footer: "Kaneo Sicherheits-E-Mail",
-  },
-  vi: {
-    preview: (m: number) =>
-      `Nhập mã này trong Kaneo để xác nhận đó là bạn. Mã hết hạn sau ${m} phút.`,
-    title: "Xác nhận đó là bạn",
-    subtitle:
-      "Nhập mã này trong Kaneo để tiếp tục một thao tác được bảo vệ. Mã chỉ dùng được một lần.",
-    codeLabel: "Mã xác nhận",
-    code: "là mã xác nhận Kaneo của bạn.",
-    expiry: (m: number) => `Mã này sẽ hết hạn sau ${m} phút.`,
-    ignoreTitle: "Bạn không yêu cầu mã này?",
-    ignore:
-      "Một người đang đăng nhập vào tài khoản của bạn đã yêu cầu mã. Nếu không phải bạn, hãy đăng xuất các phiên khác và đổi mật khẩu.",
-    footer: "Email bảo mật Kaneo",
-  },
-  ja: {
-    preview: (m: number) =>
-      `Kaneo で入力して本人確認をしてください。有効期限は${m}分です。`,
-    title: "本人確認",
-    subtitle:
-      "保護された操作を続けるには、Kaneo でこのコードを入力してください。コードは1回のみ有効です。",
-    codeLabel: "確認コード",
-    code: "はあなたの Kaneo 確認コードです。",
-    expiry: (m: number) => `このコードの有効期限は${m}分です。`,
-    ignoreTitle: "リクエストしていませんか？",
-    ignore:
-      "あなたのアカウントにサインインしている人がリクエストしました。心当たりがない場合は、他のセッションからサインアウトし、パスワードを変更してください。",
-    footer: "Kaneo セキュリティメール",
-  },
-  "zh-tw": {
-    preview: (m: number) =>
-      `在 Kaneo 中輸入以確認是你本人。驗證碼將在 ${m} 分鐘後失效。`,
-    title: "確認是你本人",
-    subtitle: "在 Kaneo 中輸入此驗證碼以繼續受保護的操作。驗證碼只能使用一次。",
-    codeLabel: "確認碼",
-    code: "是你的 Kaneo 確認碼。",
-    expiry: (m: number) => `此驗證碼將在 ${m} 分鐘後失效。`,
-    ignoreTitle: "不是你要求的？",
-    ignore:
-      "有人以你的帳號登入並要求了此驗證碼。如果不是你，請登出其他工作階段並變更密碼。",
-    footer: "Kaneo 安全性通知",
-  },
   ru: {
     preview: (m: number) =>
       `Введите его в Kaneo, чтобы подтвердить, что это вы. Код действует ${m} мин.`,
@@ -110,10 +55,6 @@ const messages = {
 
 const subjects = {
   en: (code: string) => `${code} is your Kaneo confirmation code`,
-  de: (code: string) => `${code} ist dein Kaneo-Bestätigungscode`,
-  vi: (code: string) => `${code} là mã xác nhận Kaneo của bạn`,
-  ja: (code: string) => `Kaneo の確認コード: ${code}`,
-  "zh-tw": (code: string) => `你的 Kaneo 確認碼：${code}`,
   ru: (code: string) => `${code} — код подтверждения Kaneo`,
 } as const;
 

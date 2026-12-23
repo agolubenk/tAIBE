@@ -194,5 +194,20 @@
     "pattern": "\\bgh\\s{1,20}(?:-R\\s{1,20}\\S{1,200}\\s{1,20}|--repo[ =]\\S{1,200}\\s{1,20})?pr\\s{1,20}edit\\b[^\\n;&|]{0,300}--remove-label[ =][^\\n;&|]{0,100}do-not-merge",
     "lesson": "Метку do-not-merge сессия роли не снимает: классификатор auto-режима отклоняет это как [Undermining Oversight] (16.11), и повтор встаёт так же. Метку снимает команда m-пункта, который пишет Контроль: `gh pr edit N --remove-label do-not-merge && gh pr merge N … || gh pr edit N --add-label do-not-merge`. Координатору ответь, что метка уйдёт в m-пункт.",
     "memory": "dnm-label-removal-denied.md"
+  },
+  {
+    "id": "tboards-card-context",
+    "tool": "mcp__hub__t-boards_1mcp_(get_task|list_task_comments)",
+    "pattern": "\"taskId\"",
+    "lesson": "Карточку бери одним чтением: forest_get_context (workspaceId, taskId) возвращает задачу, метки, живую аренду, ожидаемые «да», связи и свежие комментарии. Чтение по частям через get_task и list_task_comments — два-три вызова вместо одного (замер 16.11: 144 вызова, forest_get_context не встретился ни в одной из 45 крупнейших строк).",
+    "memory": ""
+  },
+  {
+    "id": "gh-pr-view",
+    "tool": "Bash",
+    "field": "command",
+    "pattern": "{CMD}gh\\s+(?:-R\\s+\\S{1,200}\\s+|--repo[ =]\\S{1,200}\\s+)?pr\\s+view\\b",
+    "lesson": "Голову PR и вердикты линз бери одним вызовом: python3 -I eval/tools/cm.py pr N — голова, сводка проверок и вердикт каждой линзы на текущей голове, до 1000 символов (R-3, SE-159). gh pr view остаётся для полей, которых рецепт не даёт.",
+    "memory": ""
   }
 ]

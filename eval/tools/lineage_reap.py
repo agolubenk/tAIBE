@@ -160,7 +160,7 @@ def cmd_surplus(sx, a):
     # Своя линия — свой claude; чужая (координатор будит спящую роль: TAIBE_LINEAGE=<линия роли> … --no-retire) —
     # живой claude этой линии из sessions/, иначе метка легла бы на координатора.
     who = me if me is not None and L.session_line(sx, me) == line else None
-    for f in ([] if who else sorted(L.sessions_dir().glob("*.json"))):
+    for f in ([] if who else L.session_files()):
         d = L.read_json(f)
         p = procs.get(d.get("pid")) if isinstance(d, dict) and isinstance(d.get("pid"), int) else None
         if p is not None and L.argv0(p) == "claude" and L.norm(p.start) == L.norm(d.get("procStart")) \
@@ -204,7 +204,7 @@ def scan(sx, idle_hours, include_waiting, roots, superseded_idle_hours=1.0):
     me = L.ancestor_claude(procs, os.getpid())
     now = sx.now()
     rows = []
-    for f in sorted(L.sessions_dir().glob("*.json")):
+    for f in L.session_files():
         d = L.read_json(f)
         if not isinstance(d, dict) or not isinstance(d.get("pid"), int):
             continue  # рядом лежат *.key и битые файлы

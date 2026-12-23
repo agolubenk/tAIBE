@@ -46,7 +46,7 @@ for t in .claude/hooks/test_*.py .claude/scripts/test_*.py; do python3 "$t"; don
 Всё разом — `make check` (eval + слой + infra); доски — `make check-boards`. infra (from repo root):
 
 ```bash
-node --test infra/owner-queue-mcp/test/*.test.mjs infra/llm-gateway/test/*.test.mjs
+node --test infra/owner-queue-mcp/test/*.test.mjs infra/llm-gateway/test/*.test.mjs infra/glm-proxy/test/*.test.mjs
 (cd infra/owner-queue-bot && node --test test/*.test.mjs)
 (cd infra/ai-council && python3 selftest.py)      # pip install -r infra/ai-council/requirements.txt (mcp<2)
 (cd infra/ops-console && npm ci && npm run typecheck && npm test)

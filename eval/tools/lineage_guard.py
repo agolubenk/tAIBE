@@ -38,7 +38,7 @@ import pwd
 import re
 import time
 
-from lineage import LAUNCHER_RE, SHELLS, ancestor_claude, argv0, norm, read_json, sessions_dir
+from lineage import LAUNCHER_RE, SHELLS, ancestor_claude, argv0, norm, read_json, session_json, sessions_dir
 from lineage_guard_fs import (ABSENT, GUARD, MAX_LIST, MISSING, dir_pin, fsync_dir, guard_dirs, open_dir, read_control,
                               read_list, same_dir, sweep_tmp, write_atomic)
 from lineage_guard_fs import main_root, take_pins  # noqa: F401 — API модуля: cmd_retire, тесты
@@ -54,7 +54,7 @@ KEEP = "guard не трогаю, предшественника не снима�
 
 def session_id(p):
     """sessionId процесса claude p из реестра — только если запись того же старта (pid мог уйти другому процессу)."""
-    d = read_json(sessions_dir() / f"{p.pid}.json") if p else None
+    d = session_json(p.pid) if p else None
     if not isinstance(d, dict) or norm(d.get("procStart")) != norm(p.start):
         return None
     sid = str(d.get("sessionId") or "")
