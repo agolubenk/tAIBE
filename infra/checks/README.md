@@ -46,6 +46,13 @@ make check-repo
   the line without spaces)`: a moved line stays known, an edited one is new. `python3 -I infra/checks/r074.py
   --write-baseline` accepts today's list; it is an edit a reviewer must see. The 5 Telegram findings send plain
   text (`toPlain`) on purpose: they are known, not debt. A rule is switched off by `false` in `r074-rules.json`.
+- `findings-baseline.json` (TB-170, not yet written) holds the react-doctor and review-chain findings of the day
+  `eval/tools/findings_to_cards.py` is switched on; they do not become bug cards. A fingerprint is `sha256(tool, rule,
+  path, the line without spaces)`. Without the file the tool sends nothing to the boards. `--write-baseline` replaces
+  the list of the tools in the run, an edit a reviewer must see; `--prune` drops fixed findings, so a return is new.
+  Both refuse (exit code 2, the file stays) if a code line of the report is not readable under `--root`: put `--root` on
+  the commit of the report. React-doctor paths start at `boards/` (CI runs there); the tool adds the prefix, so `--root`
+  is the repo root for both sources. A report with places and no readable line stops the run (exit code 2). Exit codes: 0 — done, 1 — a send failed, 2 — setup error, 3 — more new findings than `--max`.
 
 ## Product toggles
 
