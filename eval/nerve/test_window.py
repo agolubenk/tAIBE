@@ -1,0 +1,185 @@
+# -*- coding: utf-8 -*-
+"""Окно 5 ч и квота по метке тарифа (SE-225): окно без отказа, смена тарифа и входа посреди окна, неизвестный тариф."""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import account  # noqa: E402
+import actions  # noqa: E402
+import budget  # noqa: E402
+from test_nerve import CFG, MSK, FakeCtx  # noqa: E402
+
+UUID_A, UUID_B = "11111111-aaaa-4aaa-8aaa-000000000001", "22222222-bbbb-4bbb-8bbb-000000000002"
+
+
+def at(h, m=0, day=23):
+    return datetime(2026, 12, day, h, m, tzinfo=MSK)
+
+
+def meter(*spends):
+    m = budget.Meter({})
+    for t, usd in spends:
+        m.st["buckets"][t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M")] = usd
+    return m
+
+
+def login(d, uuid=UUID_A, **tier):
+    p = os.path.join(d, "claude.json")
+    with open(p, "w", encoding="utf-8") as f:
+        json.dump({"oauthAccount": dict({"accountUuid": uuid}, **tier)}, f)
+    return p
+
+
+TEAM = {"organizationType": "claude_team", "organizationRateLimitTier": "default_x"}
+PRO = {"organizationType": "claude_pro", "organizationRateLimitTier": "default_claude_ai"}
+
+
+class WindowsTest(unittest.TestCase):
+    def test_window_without_a_hit_ends_and_does_not_slide(self):
+        """23.12: окно 15:20–20:20 прошло без отказа ($142.6, почти всё в начале); в 20:22 доля была 1.20."""
+        m = meter((at(15, 21), 112.0), (at(19), 30.6), (at(20, 20), 4.8))
+        ws, passed = budget.windows(m, at(20, 22), at(15, 20))
+        self.assertEqual(ws, at(20, 20))
+        self.assertAlmostEqual(m.total(ws, at(20, 22)), 4.8)
+        self.assertEqual([(s, round(u, 1)) for s, u in passed], [(at(15, 20), 142.6)])
+
+    def test_after_idle_the_first_request_opens_the_window(self):
+        m = meter((at(1), 5.0), (at(9, 17), 3.0))
+        ws, passed = budget.windows(m, at(10), at(0, 20))
+        self.assertEqual((ws, len(passed)), (at(9, 10), 1))
+
+    def test_no_request_after_the_end_means_an_empty_window(self):
+        ws, passed = budget.windows(meter((at(1), 5.0)), at(10), at(0, 20))
+        self.assertEqual((ws, len(passed)), (at(10), 1))
+
+    def test_unknown_phase_keeps_the_last_five_hours(self):
+        m = meter((at(9), 3.0))
+        for mark in (None, at(9) - timedelta(days=9), at(11)):
+            self.assertEqual(budget.windows(m, at(10), mark), (at(5), []))
+
+
+class KnownTest(unittest.TestCase):
+    A = {"id": "a", "mult": None, "tier": "team/x", "since": 0, "tier_since": 0}
+
+    def test_only_waves_of_the_same_tier_label(self):
+        ws = [{"usd": 42, "acct": "a", "tier": "pro/x"}, {"usd": 41, "acct": "a"},
+              {"usd": 130, "acct": "b", "tier": "team/x"}]
+        self.assertEqual(account.known(ws, 6, self.A), (None, "unknown"))
+        self.assertEqual(account.known(ws + [{"usd": 120, "acct": "a", "tier": "team/x"}], 6, self.A),
+                         (120, "account"))
+
+    def test_window_without_a_hit_is_a_lower_bound(self):
+        own = [{"usd": 119, "acct": "a", "tier": "team/x"}]
+        self.assertEqual(account.known(own, 6, self.A, 142.6), (142.6, "bound"))
+        self.assertEqual(account.known(own, 6, self.A, 30), (119, "account"))
+        self.assertEqual(account.known([], 6, self.A, 30), (30, "bound"))
+
+    def test_no_tier_fields_or_no_login_is_unknown(self):
+        ws = [{"usd": 120, "acct": "a", "tier": None}]
+        self.assertEqual(account.known(ws, 6, dict(self.A, tier=None)), (None, "unknown"))
+        self.assertEqual(account.known(ws, 6, None), (None, "unknown"))
+
+
+class LoginTest(unittest.TestCase):
+    def test_pro_is_read_from_the_organization_type(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(account.current(login(d, **PRO))["mult"], 1)
+            self.assertIsNone(account.current(login(d, **TEAM))["mult"], "множитель командного тарифа не угадываем")
+            self.assertIsNone(account.current(login(d))["tier"])
+
+    def test_tier_change_moves_tier_since_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            st = {}
+            account.observe(st, 100.0, login(d, **PRO))
+            a = account.observe(st, 200.0, login(d, **TEAM))
+            self.assertEqual((a["since"], a["tier_since"], a["switched"]), (100.0, 200.0, False))
+            self.assertEqual(account.observe(st, 300.0, login(d, **TEAM))["tier_since"], 200.0)
+            b = account.observe(st, 400.0, login(d, UUID_B, **TEAM))
+            self.assertEqual((b["since"], b["tier_since"], b["switched"]), (400.0, 400.0, True))
+
+    def test_state_before_se225_starts_the_label_now(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = login(d, **TEAM)
+            st = {"acct_seen": {"id": account.current(p)["id"], "mult": None, "since": 100.0}}
+            a = account.observe(st, 900.0, p)
+            self.assertEqual((a["since"], a["tier_since"], a["switched"]), (100.0, 900.0, False))
+
+    def test_reset_of_the_previous_login_is_not_an_anchor(self):
+        w = [{"hit": at(10).isoformat(), "reset": at(12).isoformat(), "usd": 40}]
+        now, sw = at(13).timestamp(), at(10, 30).timestamp()
+        self.assertEqual(account.anchor(w, {"since": 0}, now), (at(12).timestamp(), True))
+        self.assertEqual(account.anchor(w, {"since": sw, "switched": True}, now), (sw, False))
+        self.assertEqual(account.anchor([], None, now), (None, False))
+
+
+class PassTest(unittest.TestCase):
+    """window_quota и poll_budget целиком."""
+
+    def quota(self, tier_since, waves=(), now=at(20, 22), tier=TEAM):
+        with tempfile.TemporaryDirectory() as d:
+            p = login(d, **tier)
+            cur = account.current(p)
+            st = {"waves": [{"hit": at(11, 3).isoformat(), "reset": at(15, 20).isoformat(), "usd": 121.0,
+                             "acct": cur["id"], "mult": None}, *waves],
+                  "acct_seen": dict(cur, since=0.0, tier_since=tier_since.timestamp(), switched=False)}
+            with mock.patch.dict(os.environ, {account.ENV: p}):
+                m = meter((at(15, 21), 112.0), (at(19), 30.6), (at(20, 20), 4.8))
+                return actions.window_quota(st, CFG, m, now) + (st["quota_src"],)
+
+    def test_passed_window_of_this_tier_gives_the_quota(self):
+        ws, est, gate, src = self.quota(at(0))
+        self.assertEqual((ws, round(est, 1), round(gate, 1), src), (at(20, 20), 142.6, 142.6, "bound"))
+
+    def test_tier_change_in_the_middle_leaves_the_quota_unknown(self):
+        ws, est, gate, src = self.quota(at(18))
+        self.assertEqual((ws, est, gate), (at(20, 20), 121.0, None))
+        self.assertEqual(src, "account", "оценка — по старым волнам, для предела задач она не годится")
+
+    def limit(self, tier_since):
+        with tempfile.TemporaryDirectory() as d:
+            ctx = FakeCtx(d)
+            p = login(d, **TEAM)
+            ts = datetime(2026, 10, 28, 10, 52, tzinfo=MSK)  # окно 09:40–14:40
+            st = {"waves": [], "limit": None,
+                  "acct_seen": dict(account.current(p), since=0.0, tier_since=tier_since.timestamp(), switched=False)}
+            with mock.patch.dict(os.environ, {account.ENV: p}):
+                actions._on_limit(ctx, st, budget.Meter({}), ts,
+                                  "You've hit your session limit · resets 2:40pm (Europe/Minsk)")
+            return st["waves"][0]
+
+    def test_wave_gets_the_label_only_for_a_whole_window(self):
+        self.assertEqual(self.limit(datetime(2026, 10, 28, 9, 45, tzinfo=MSK))["tier"], "claude_team/default_x//")
+        self.assertNotIn("tier", self.limit(datetime(2026, 10, 28, 10, 30, tzinfo=MSK)))
+
+    def poll(self, tier):
+        with tempfile.TemporaryDirectory() as d:
+            ctx = FakeCtx(d)
+            modes = []
+            ctx.write_mode = modes.append
+            now_l = ctx.now.astimezone(MSK)
+            m = meter((now_l - timedelta(hours=1), 5.0))
+            ctx.state["budget"] = {"meter": m.st, "waves": [], "calibrated": "x", "limit": None, "checked": "",
+                                   "warned": now_l.isoformat()}
+            with mock.patch.dict(os.environ, {account.ENV: login(d, **tier)}), \
+                    mock.patch.object(actions.wake, "step"), mock.patch.object(actions.wake, "due"), \
+                    mock.patch.object(actions, "product_shares", return_value={}):
+                actions.poll_budget(ctx)
+            return modes[0]
+
+    def test_unknown_quota_does_not_open_the_task_limit(self):
+        for tier in (TEAM, {}):
+            mode = self.poll(tier)
+            self.assertIsNone(mode["share5"], "предел задач: null не «меньше 0.70»")
+            self.assertAlmostEqual(mode["share5_est"], round(5.0 / CFG["budget"]["quota5h_default"], 3))
+            self.assertIn("предел задач 1", budget.shares_text(dict(mode, share5_by={"taibe": 0.2})))
+
+
+if __name__ == "__main__":
+    unittest.main()
