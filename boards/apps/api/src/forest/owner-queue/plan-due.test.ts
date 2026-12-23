@@ -128,7 +128,10 @@ describe("dueItemData", () => {
         { ...late("w-a", 3, ["TB-6", "TB-3"]), to: "w-t-backlog" },
         { ...late("w-b", 1, ["TB-9"]), to: "w-t-backlog" },
       ],
-      titles: new Map([["w-a", "Строка A"]]),
+      titles: new Map([
+        ["w-a", "Строка A"],
+        ["w-t-backlog", "Доски: задачи — без срока"],
+      ]),
       today: "2026-11-13",
     });
     expect(dueItemId("taibe", "2026-11-13")).toBe("taibe-d-due-20261113");
@@ -145,7 +148,7 @@ describe("dueItemData", () => {
       ],
     });
     expect(String(data.body)).toContain(
-      "- Строка A — срок 14.11, прогноз 20.11, опаздывает на 3 дн.; держать срок — в бэклог: TB-6, TB-3",
+      "- Строка A — срок 14.11, прогноз 20.11, опаздывает на 3 дн.; держать срок — в «Доски: задачи — без срока»: TB-6, TB-3",
     );
     expect(String(data.body)).toContain("Темп: 1.5 карточки в день");
   });
@@ -189,6 +192,21 @@ describe("dueItemData: «держать срок» only where it helps", () => {
     ]);
   });
 
+  it("names the backlog row of each late row, a long title cut", () => {
+    const data = dueItemData({
+      product: "taibe",
+      closed: 21,
+      perDay: 1.5,
+      late: [helped, { ...late("w-b", 1, ["TB-9"]), to: "w-t-gone" }],
+      titles: new Map([["w-t-backlog", `Без срока ${"я".repeat(190)}`]]),
+      today: "2026-11-13",
+    });
+    expect(String(data.body)).toContain(
+      `в «Без срока ${"я".repeat(49)}…»: TB-6`,
+    );
+    expect(String(data.body)).toContain("в «w-t-gone»: TB-9");
+  });
+
   it("starts with what the previous answer left undone", () => {
     expect(String(item([helped], "Осталась «A».").body)).toMatch(
       /^Прошлый ответ применён не полностью\. Осталась «A»\./,
@@ -209,6 +227,14 @@ describe("backlogRow (TB-269)", () => {
 
   it("finds the row by its title when no id ends with -backlog", () => {
     expect(pick([row("w-n-b12-a", "ATS: заметки"), all])).toBe("w-n-ats-all");
+  });
+
+  it("takes only the row the owner read, once it is named", () => {
+    const rows = [from, all, row("w-z-backlog", "Хвосты")];
+    const named = (id: string) =>
+      backlogRow(from, rows, new Set([from.id]), id)?.id;
+    expect(named("w-n-ats-all")).toBe("w-n-ats-all");
+    expect(named("w-closed")).toBeUndefined();
   });
 
   it("takes the -backlog id first, never a late, done or other direction's row", () => {

@@ -142,7 +142,8 @@ const isBacklog = (row: PlanRow) =>
 // The open backlog row of the row's direction: by the id (…-backlog) or, as
 // HR names it, by the title («задачи — без срока», TB-269). rows are of one
 // product: a card never goes into another product's plan. A late row takes no
-// tail of another one. named — the row the owner read, first when still open.
+// tail of another one. named — the row the owner read: that one or none, never
+// a row the item did not name.
 export function backlogRow(
   row: PlanRow,
   rows: Iterable<PlanRow>,
@@ -151,13 +152,13 @@ export function backlogRow(
 ): PlanRow | null {
   const track = row.data.track;
   if (typeof track !== "string") return null;
-  const rank = (one: PlanRow) =>
-    one.id === named ? 0 : one.id.endsWith("-backlog") ? 1 : 2;
+  const rank = (one: PlanRow) => (one.id.endsWith("-backlog") ? 0 : 1);
   return (
     [...rows]
       .filter(
         (other) =>
           other.id !== row.id &&
+          (named === undefined || other.id === named) &&
           !late.has(other.id) &&
           other.data.track === track &&
           other.data.status !== "done" &&
@@ -213,10 +214,18 @@ const day = (date: string) => `${date.slice(8, 10)}.${date.slice(5, 7)}`;
 // «Держать срок» helps a row only with cards to cut and a row to take them.
 const canKeep = (row: DueRow) => row.cut.length > 0 && row.to !== undefined;
 
-function keepText(row: DueRow) {
+const BACKLOG_TITLE_MAX = 60;
+const clip = (title: string) =>
+  title.length > BACKLOG_TITLE_MAX
+    ? `${title.slice(0, BACKLOG_TITLE_MAX - 1)}…`
+    : title;
+
+// The backlog row is named: found by its title, it may be a wrong guess, and
+// the owner's yes covers only what the item says.
+function keepText(row: DueRow, titles: ReadonlyMap<string, string>) {
   if (row.cut.length === 0) return "держать срок нечем — всё в работе";
   if (!row.to) return "держать срок нечем — в направлении нет строки бэклога";
-  return `держать срок — в бэклог: ${row.cut.join(", ")}`;
+  return `держать срок — в «${clip(titles.get(row.to) ?? row.to)}»: ${row.cut.join(", ")}`;
 }
 
 // The first option is the recommended one: «держать срок» only when it helps
@@ -249,10 +258,10 @@ export function dueItemData(input: {
   const { late } = input;
   const options = dueOptions(late);
   const keepHelp = options.some((option) => option.id === "keep")
-    ? "«Держать срок» — хвосты строк уходят в строку бэклога того же направления. "
+    ? "«Держать срок» — хвосты строк уходят в строку бэклога того же направления, она названа у каждой строки. "
     : "";
   const lines = late.map((row) => {
-    return `- ${input.titles.get(row.id) ?? row.id} — срок ${day(row.planEnd)}, прогноз ${day(row.eta)}, опаздывает на ${row.lag} дн.; ${keepText(row)}`;
+    return `- ${input.titles.get(row.id) ?? row.id} — срок ${day(row.planEnd)}, прогноз ${day(row.eta)}, опаздывает на ${row.lag} дн.; ${keepText(row, input.titles)}`;
   });
   return {
     kind: "decision",

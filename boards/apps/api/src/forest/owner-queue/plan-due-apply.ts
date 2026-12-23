@@ -75,7 +75,7 @@ export function keepWrites(answer: Answer) {
       return ref !== null && cut.has(ref.key.toUpperCase());
     });
     if (moving.length === 0) continue;
-    // The row the owner read in the item, while it is still open.
+    // The row the owner read in the item, only while it is still open.
     const backlog = backlogRow(row, own.values(), late, due.to);
     if (!backlog) {
       missing.add(String(row.data.track ?? "—"));

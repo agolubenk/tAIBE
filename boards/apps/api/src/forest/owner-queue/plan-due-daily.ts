@@ -61,7 +61,12 @@ function decide(input: {
   const id = dueItemId(input.product, input.today);
   // Asked today already (a restart runs the day again).
   if (prev?.item === id) return null;
-  const titles = new Map(input.forecastRows.map((row) => [row.id, row.title]));
+  const titles = new Map(
+    input.rows.map((row) => [
+      row.id,
+      typeof row.data.title === "string" ? row.data.title : row.id,
+    ]),
+  );
   return {
     product: input.product,
     item: {
