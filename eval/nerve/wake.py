@@ -123,6 +123,8 @@ def start(ctx, st, tag, hit, reset, label):
     """Подъём: очередь панелей ролей в st["wake"]. Первый шаг — в этом же проходе (`step` после окна 5 ч)."""
     if not ctx.deliver or not ctx.cfg["budget"].get("unstick"):  # выключатель — budget.unstick в instances/_shared.json
         return
+    import team_down  # SE-210: поднимать может быть некого (team_down импортирует wake)
+    team_down.watch(ctx, st, tag, label)
     pre, ctxs, old = f"limit:unstick:{tag}:", all_ctxs(ctx), st.get("wake")
     same = bool(old and old["tag"] == tag)  # тот же подъём ещё раз (сброс и A в одном проходе)
     rows = old["rows"] if same else []
@@ -271,6 +273,8 @@ def summary(ctxs, pre, w):
 def due(ctx, st, now_l):
     """A: сброс после раннего подъёма — ещё один подъём с ключом сброса. Если стоит новый лимит с более поздним
     сбросом, роли ждут его: старый пункт снимается без подъёма."""
+    import team_down
+    team_down.poll(ctx, st)
     items, keep, cur = st.get("unstick_due") or [], [], st.get("limit")
     for d in items:
         if now_l < _dt(d["reset"]):

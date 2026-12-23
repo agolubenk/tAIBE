@@ -183,8 +183,8 @@ def _on_limit(ctx, st, meter, ts, text):
                    f"переключите и отметьте «сделано».")
 
 
-def owner_item(ctx, iid, title, body):
-    """Пункт владельцу: сначала GET — существующий не перезаписывается."""
+def owner_item(ctx, iid, title, body, cmd=""):
+    """Пункт владельцу: сначала GET — существующий не перезаписывается. cmd — одна команда владельцу."""
     base = f"{ctx.cfg['queue']['url'].rstrip('/')}/api/oq/v1/db/items/{iid}"
     hdr = f"Authorization: Bearer {ctx.oq_token()}\n"
     code, out, _ = sources.run(["curl", "-sS", "-o", "/dev/null", "-w", "%{http_code}", "-m", "20", "-H", "@-", base],
@@ -192,7 +192,7 @@ def owner_item(ctx, iid, title, body):
     if out.strip() == "200":
         return False
     data = {"data": {"kind": "check", "title": title[:200], "body": body, "added": ctx.now.astimezone(ctx.tz).strftime(
-        "%Y-%m-%d"), "source": "nerve (supertick-eval/nerve, демон на Mac)"}}
+        "%Y-%m-%d"), "source": "nerve (supertick-eval/nerve, демон на Mac)", **({"cmd": cmd} if cmd else {})}}
     payload = os.path.join(ctx.state_dir, f"oq-{iid}.json")
     with open(payload, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False)
