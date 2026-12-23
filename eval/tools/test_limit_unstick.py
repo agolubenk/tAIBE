@@ -90,7 +90,7 @@ EMPTY = """  resume on its own (/rate-limit-options to try again)
 """
 PREFILLED = EMPTY.replace("❯ ", "❯ continue")
 DRAFT = EMPTY.replace("❯ ", "❯ исправь тест")
-HINT = "подай пункты мёржа #1024 и #714 без Контроля"  # OPS-121: live capture 23.12, Claude Code 2.1.355
+HINT = "продолжай по плану теста"  # OPS-121: neutral text with the attributes of Claude Code 2.1.355
 HINTED = PREFILLED.replace("continue", f"\x1b[2m{HINT}\x1b[0m")
 TYPED = PREFILLED.replace("continue", U.TEXT)        # the input line after send-keys -l TEXT
 MIXED = PREFILLED.replace("continue", "ab" + U.TEXT)  # the owner typed «ab» between the snapshot and the text
