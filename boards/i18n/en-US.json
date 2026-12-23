@@ -2314,7 +2314,7 @@
 				"requestHint": "Request an AI review",
 				"retryHint": "Request the AI review again",
 				"running": "AI review running",
-				"done": "AI review finished {{time}}",
+				"done": "AI run ended {{time}} — see the PR",
 				"forkOnly": "Only PRs from the repository",
 				"errorRunning": "An AI review is already running.",
 				"errorFork": "AI reviews run only for PRs from the repository.",
