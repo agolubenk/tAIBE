@@ -293,7 +293,7 @@ describe("API integration: logs and notebook for callers with a token (TB-196)",
       text: string;
     }[];
     await nb.agent("POST", "/embed/results", {
-      model: "nomic-embed-text",
+      model: "qwen3-embedding:0.6b",
       items: chunks.map((item) => ({
         kind: item.kind,
         id: item.id,
@@ -304,7 +304,7 @@ describe("API integration: logs and notebook for callers with a token (TB-196)",
     const poll = await nb.agent("GET", "/embed/work?wait=5");
     const [query] = poll.body.items as { id: string }[];
     await nb.agent("POST", "/embed/results", {
-      model: "nomic-embed-text",
+      model: "qwen3-embedding:0.6b",
       items: [{ kind: "query", id: query?.id, embedding: vector([0.1, 1]) }],
     });
     const hybrid = await search;

@@ -82,5 +82,74 @@
     }
    }
   ]
+ },
+ "tboards-card-context": {
+  "fires": [
+   {
+    "tool": "mcp__hub__t-boards_1mcp_get_task",
+    "input": {
+     "taskId": "x",
+     "workspaceId": "w"
+    }
+   },
+   {
+    "tool": "mcp__hub__t-boards_1mcp_list_task_comments",
+    "input": {
+     "taskId": "x"
+    }
+   }
+  ],
+  "quiet": [
+   {
+    "tool": "mcp__hub__t-boards_1mcp_forest_get_context",
+    "input": {
+     "taskId": "x",
+     "workspaceId": "w"
+    }
+   },
+   {
+    "tool": "mcp__hub__t-boards_1mcp_update_task_status",
+    "input": {
+     "taskId": "x",
+     "status": "in-progress"
+    }
+   }
+  ]
+ },
+ "gh-pr-view": {
+  "fires": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "gh pr view 445"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "gh -R o/r pr view 12 --json state"
+    }
+   }
+  ],
+  "quiet": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "python3 -I eval/tools/cm.py pr 172"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "gh pr diff 445"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "gh pr checks 445"
+    }
+   }
+  ]
  }
 }

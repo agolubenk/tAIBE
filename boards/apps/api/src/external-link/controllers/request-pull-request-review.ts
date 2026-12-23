@@ -5,10 +5,12 @@ import { externalLinkTable } from "../../database/schema";
 import { ApiError } from "../../errors/api-error";
 import { publishEvent } from "../../events";
 import {
+  GitHubBindingError,
   type GitHubConfig,
   hasVerifiedGitHubBinding,
 } from "../../plugins/github/config";
 import {
+  hasReviewLabel,
   isFromFork,
   REVIEW_LABEL,
 } from "../../plugins/github/review/review-label";
@@ -19,8 +21,6 @@ import {
 } from "../../plugins/github/utils/github-app";
 import { addLabelsToIssue } from "../../plugins/github/utils/labels";
 
-const GITHUB_TIMEOUT = 10_000;
-
 function appMissing(): never {
   throw new ApiError(400, {
     code: "GITHUB_APP_MISSING",
@@ -29,15 +29,45 @@ function appMissing(): never {
   });
 }
 
-async function connect(config: GitHubConfig) {
+function readConfig(raw: string): GitHubConfig {
+  let config: GitHubConfig | null = null;
   try {
-    return await getVerifiedInstallationOctokit(config);
+    config = JSON.parse(raw);
   } catch {
+    appMissing();
+  }
+  if (!config || !hasVerifiedGitHubBinding(config)) appMissing();
+  return config;
+}
+
+const isNotFound = (error: unknown) =>
+  (error as { status?: unknown } | null)?.status === 404;
+
+// Every GitHub call of this route goes through here: a wrong answer is a code
+// that the button can explain, not a bare 500.
+async function askGitHub<T>(
+  config: GitHubConfig,
+  call: () => Promise<T>,
+  onNotFound?: () => never,
+): Promise<T> {
+  try {
+    return await call();
+  } catch (error) {
+    if (error instanceof GitHubBindingError) appMissing();
+    if (onNotFound && isNotFound(error)) onNotFound();
+    console.error("GitHub refused a review request", error);
     throw new ApiError(502, {
       code: "GITHUB_UNAVAILABLE",
       message: `GitHub did not answer for ${config.repositoryOwner}/${config.repositoryName}. Try again, or reconnect the integration.`,
     });
   }
+}
+
+function pullRequestNotFound(): never {
+  throw new ApiError(404, {
+    code: "PR_NOT_FOUND",
+    message: "The connected repository has no such pull request.",
+  });
 }
 
 // TB-172 (S23-6): sets the review label on the pull request through the
@@ -62,7 +92,12 @@ export default async function requestPullRequestReview({
   });
   if (!link)
     throw new HTTPException(404, { message: "Resource link not found" });
-  if (link.resourceType !== "pull_request") {
+  const pullNumber = Number(link.externalId);
+  if (
+    link.resourceType !== "pull_request" ||
+    !Number.isInteger(pullNumber) ||
+    pullNumber < 1
+  ) {
     throw new ApiError(400, {
       code: "NOT_A_PULL_REQUEST",
       message: "Only a pull request link can ask for a review.",
@@ -70,21 +105,24 @@ export default async function requestPullRequestReview({
   }
   const integration = link.integration;
   if (integration?.type !== "github" || !getGithubApp()) appMissing();
-  const config = JSON.parse(integration.config) as GitHubConfig;
-  if (!hasVerifiedGitHubBinding(config)) appMissing();
-
-  const octokit = await connect(config);
+  const config = readConfig(integration.config);
   const owner = config.repositoryOwner;
   const repo = config.repositoryName;
-  const pullNumber = Number(link.externalId);
-  const { data: pr } = await octokit.rest.pulls.get({
-    owner,
-    repo,
-    pull_number: pullNumber,
-    request: { timeout: GITHUB_TIMEOUT },
-  });
+
+  // The bounded client: 10 s for each request, the token too, and no retries.
+  const octokit = await askGitHub(
+    config,
+    () => getVerifiedInstallationOctokit(config, true),
+    appMissing,
+  );
+  const { data: pr } = await askGitHub(
+    config,
+    () => octokit.rest.pulls.get({ owner, repo, pull_number: pullNumber }),
+    pullRequestNotFound,
+  );
   const fromFork = isFromFork(pr);
-  const running = pr.labels.some((label) => label.name === REVIEW_LABEL);
+  const running = hasReviewLabel(pr.labels);
+  // Merged into the stored metadata: branch, author and the rest stay.
   const save = (metadata: Record<string, unknown>) =>
     updateExternalLink(link.id, {
       metadata: { state: pr.state, merged: pr.merged, fromFork, ...metadata },
@@ -102,11 +140,11 @@ export default async function requestPullRequestReview({
     throw new ApiError(422, {
       code: "PR_FROM_FORK",
       message:
-        "Review on a button runs only for pull requests from the repository itself.",
+        "This pull request comes from a fork. A review runs only for pull requests from the repository itself.",
     });
   }
   if (running) {
-    await save({ reviewRequested: true });
+    await save({ reviewRequested: true, reviewDoneAt: null });
     throw new ApiError(409, {
       code: "REVIEW_RUNNING",
       message: "A review of this pull request is already running.",
@@ -114,15 +152,10 @@ export default async function requestPullRequestReview({
   }
 
   // Creates the label in the repository first, if it is not there.
-  await addLabelsToIssue(
-    octokit,
-    owner,
-    repo,
-    pullNumber,
-    [REVIEW_LABEL],
-    true,
+  await askGitHub(config, () =>
+    addLabelsToIssue(octokit, owner, repo, pullNumber, [REVIEW_LABEL], true),
   );
-  await save({ reviewRequested: true });
+  await save({ reviewRequested: true, reviewDoneAt: null });
 
   const task = await db.query.taskTable.findFirst({
     where: (table, { eq: is }) => is(table.id, taskId),

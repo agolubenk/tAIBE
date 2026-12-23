@@ -115,7 +115,7 @@ Third-party foundations:
   review under [`docs/integrations/`](docs/integrations/README.md). A solution is taken only if it strengthens and
   complements tAIBE — measured before and after — never to replace a part or leave it at the same level. Under
   review: oh-my-openagent, cognee, agno, warp, ai-memory, i-have-adhd, codebase-memory-mcp, openproject; review tools of
-  stage 2 (TB-167): abide, react-doctor, checkov — react-doctor is credited here when its CI step lands (S23-2). Taken so far:
+  stage 2 (TB-167): abide, checkov. Taken so far:
   **[OpenProject](https://github.com/opf/openproject)** (GPLv3) — the idea of validating the relation graph on write
   (no subtask cycles) → `boards/apps/api/src/task-relation/` (idea only, no code);
   **[i-have-adhd](https://github.com/ayghri/i-have-adhd)** (MIT) — blind pairwise A/B judging of skill versions →
@@ -126,7 +126,11 @@ Third-party foundations:
   `.claude/rules/00-agent-comms.md` (a short subset in own words, not the specification text);
   **[agent-bridges/ab](https://github.com/agent-bridges/ab)** (MIT) — the principle «a session lives apart from its
   window» → roles as windows of one `tmux` server under launchd, `eval/tools/tmux_host.py` (principle only, own code;
-  review — [`docs/integrations/agent-bridge/`](docs/integrations/agent-bridge/README.md)).
+  review — [`docs/integrations/agent-bridge/`](docs/integrations/agent-bridge/README.md));
+  **[react-doctor](https://github.com/millionco/react-doctor)** (Modified MIT) — the oxlint plugin
+  `oxlint-plugin-react-doctor` with a narrow rule set (own Accessibility and Bugs rules, `use-lazy-motion`) → a
+  report-only step of `boards-ci`, `boards/scripts/react-doctor.mjs` (TB-168; findings never feed a model, N-005;
+  review — [`docs/integrations/react-doctor/`](docs/integrations/react-doctor/README.md)).
 - The MCP hub runs [1mcp](https://github.com/1mcp-app/agent); the AI council and the gateway use local
   [Ollama](https://ollama.com) models and hosted providers (GLM Z.AI, OpenRouter) through their public APIs.
 

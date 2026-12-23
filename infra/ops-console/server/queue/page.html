@@ -330,6 +330,7 @@ footer { font-size: 13px; color: var(--muted); }
 .kpi { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; display: grid; gap: 2px; }
 .kpi b { font-size: 22px; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .kpi span { font-size: 12px; color: var(--muted); }
+.kpi.kpi-stale { opacity: .6; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; display: grid; gap: 8px; min-width: 0; }
 .card h3 { margin: 0; font-size: 15px; }
 .card .sub { margin: 0; font-size: 13px; color: var(--muted); max-width: 74ch; }
@@ -2066,6 +2067,24 @@ work/memo-&lt;id&gt;  памятка владельцу (окно «Памятк
     try { id = decodeURIComponent(m[1]); } catch (e) { return ''; }
     return /^[A-Za-z0-9_.~:@+-]{1,80}$/.test(id) ? id : '';
   }
+  // OPS-129: открытые worktree и PR по продуктам — из ленты сессий Нерва (GET /sessions, поле stats продукта). Данные с
+  // Mac: у продукта своя отметка at; старше DEV_STALE_MS — плитка бледная, с возрастом. Выбран продукт — только он.
+  var DEV_STALE_MS = 15 * 60000, DEV_PR_STALE_MS = 60 * 60000;
+  // Счёт PR — свой возраст (prsAt): проход GitHub мог не пройти, а Mac на связи. Старше 15 мин — возраст в подписи,
+  // старше часа — плитка бледная.
+  function devTiles(products, view, names, nowMs) {
+    return (Array.isArray(products) ? products : []).filter(function (p) {
+      return p && p.stats && (!view || p.slug === view);
+    }).map(function (p) {
+      var s = p.stats, at = Date.parse(p.at), age = isFinite(at) ? Math.max(0, Math.round((nowMs - at) / 60000)) : null;
+      var prAge = s.prs != null && s.prsAt ? Math.max(0, Math.round((nowMs - s.prsAt * 1000) / 60000)) : null;
+      var macStale = age === null || age * 60000 > DEV_STALE_MS, stale = macStale || (prAge !== null && prAge * 60000 > DEV_PR_STALE_MS);
+      var big = 'worktree ' + (s.wt == null ? '—' : s.wt + ' из ' + s.wtLimit) + ' · PR ' + (s.prs == null ? '—' : s.prs);
+      var label = ((names && names[p.slug]) || p.slug) + ': открытые worktree (из предела) и PR' + (prAge !== null && prAge * 60000 > DEV_STALE_MS ? ' · PR — счёт ' + prAge + ' мин назад' : '') +
+        (age === null ? ' · время данных неизвестно' : macStale ? ' · Mac молчит ' + age + ' мин' : ' · с Mac ' + age + ' мин назад');
+      return [big, label, stale];
+    });
+  }
   /* oq-pure:end */
   // Окно роадмапа (rmWindowWeeks) или весь горизонт — выбор в этом браузере (oq-roadmap-range).
   var RM_RANGE_KEY = 'oq-roadmap-range', RM_RANGE = 'window';
@@ -2752,9 +2771,27 @@ work/memo-&lt;id&gt;  памятка владельцу (окно «Памятк
     if (cp.dated + cp.undated + cp.owner) {
       tiles.push([cp.dated + ' из ' + (cp.dated + cp.undated + cp.owner), 'открытых карточек со сроком · без срока ' + cp.undated + ' · ждут вашего решения ' + cp.owner + (st ? ' · вне плана ' + st.notInPlan : '')]);
     }
+    devTiles(DEV, window.__oqViewOf ? window.__oqViewOf() : '', productNames(), Date.now()).forEach(function (x) { tiles.push(x); });
     var ready = dashReady();
-    document.getElementById('kpis').innerHTML = tiles.map(function (x) { return '<div class="kpi"><b>' + esc(ready ? x[0] : '…') + '</b><span>' + esc(x[1]) + '</span></div>'; }).join('');
+    document.getElementById('kpis').innerHTML = tiles.map(function (x) { return '<div class="kpi' + (x[2] ? ' kpi-stale' : '') + '"><b>' + esc(ready ? x[0] : '…') + '</b><span>' + esc(x[1]) + '</span></div>'; }).join('');
   }
+  // OPS-129: лента сессий для плиток worktree и PR — при загрузке и раз в 4 мин (как отметка Нерва), с ETag: без
+  // изменений — 304 без тела. Нет связи или нет доступа — прежние числа, плитки просто не появляются.
+  var DEV = null, devTag = '';
+  function loadDev() {
+    if (document.hidden || typeof fetch !== 'function') return;
+    var h = { Accept: 'application/json' };
+    if (devTag) h['If-None-Match'] = devTag;
+    // 304 и сбой тоже перерисовывают: данные те же, а возраст растёт — Mac молчит, плитка должна побледнеть.
+    fetch('/api/oq/v1/sessions', { credentials: 'same-origin', cache: 'no-store', headers: h }).then(function (r) {
+      if (r.status === 304 || !r.ok) return null;
+      devTag = r.headers.get('ETag') || '';
+      return r.json().then(function (v) { DEV = v && Array.isArray(v.products) ? v.products : null; });
+    }).then(function () { if (DEV) scheduleDash(); }, function () { if (DEV) scheduleDash(); });
+  }
+  loadDev();
+  setInterval(loadDev, 240000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) loadDev(); });
 
   // ── Ход работ: продукт ──────────────────────────────────────────────────────
   // Выбор продукта вверху (page-products.ts, когда продуктов два и больше) отбирает строки всех отчётов в подмене базы.

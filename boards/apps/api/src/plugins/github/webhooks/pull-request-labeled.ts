@@ -1,4 +1,4 @@
-import { REVIEW_LABEL } from "../review/review-label";
+import { hasReviewLabel } from "../review/review-label";
 import { patchPullRequestLink } from "../review/patch-pull-request-link";
 
 type PRLabeledPayload = {
@@ -13,11 +13,13 @@ type PRLabeledPayload = {
 // the review runs (the button or someone on GitHub set it). Off: the Mac took
 // it off after the run, so the review is done. Other labels are not tracked.
 export async function handlePullRequestLabeled(payload: PRLabeledPayload) {
-  if (payload.label?.name !== REVIEW_LABEL) return;
+  if (!hasReviewLabel([payload.label])) return;
   const on = payload.action === "labeled";
   await patchPullRequestLink(payload, payload.pull_request.number, (stored) => {
     if (on)
-      return stored.reviewRequested === true ? null : { reviewRequested: true };
+      return stored.reviewRequested === true
+        ? null
+        : { reviewRequested: true, reviewDoneAt: null };
     if (stored.reviewRequested !== true) return null;
     return { reviewRequested: false, reviewDoneAt: new Date().toISOString() };
   });

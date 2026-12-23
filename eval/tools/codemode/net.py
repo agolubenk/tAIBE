@@ -23,8 +23,10 @@ LOCAL = "127.0.0.1"
 
 def session_ok(label):
     """Метка сессии в форме SESSION_LABEL_PATTERN доски (`boards/apps/api/src/forest/actor.ts`): буквы, цифры,
-    пробел и `._:/#-`, 1–80 символов. Другую метку сервер молча не принял бы."""
-    return isinstance(label, str) and 1 <= len(label) <= 80 and all(
+    пробел и `._:/#-`, 1–80 символов. Только ASCII: http.client кодирует заголовки latin-1, не-ASCII метку
+    (кириллицу и т.п.) транспорт не отправит, хотя шаблон сервера её допускает. Другую метку сервер молча
+    не принял бы."""
+    return isinstance(label, str) and 1 <= len(label) <= 80 and label.isascii() and all(
         ch.isalnum() or ch in " ._:/#-" for ch in label)
 
 

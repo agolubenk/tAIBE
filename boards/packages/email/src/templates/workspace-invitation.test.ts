@@ -2,60 +2,26 @@ import { render } from "@react-email/render";
 import { createElement } from "react";
 import { describe, expect, it } from "vite-plus/test";
 import enUS from "../../../../i18n/en-US.json";
-import frFR from "../../../../i18n/fr-FR.json";
-import jaJP from "../../../../i18n/ja-JP.json";
-import zhTW from "../../../../i18n/zh-TW.json";
+import ruRU from "../../../../i18n/ru-RU.json";
 import WorkspaceInvitationEmail from "./workspace-invitation";
 
+// Owner, 12.12: invitations speak English and Russian only.
 describe("WorkspaceInvitationEmail", () => {
-  it("renders the invitation in French for a French locale", async () => {
+  it("renders the invitation in Russian with the Russian copy", async () => {
     const html = await render(
       createElement(WorkspaceInvitationEmail, {
-        workspaceName: "Équipe Produit",
-        inviterName: "Camille",
-        inviterEmail: "camille@example.com",
-        invitationLink: "https://kaneo.example/invite/abc",
-        to: "invite@example.com",
-        copy: frFR.invitations.email,
-      }),
-    );
-
-    expect(html).toContain("Rejoindre Équipe Produit");
-    expect(html).toContain("Accepter l’invitation");
-    expect(html).toContain("Camille (camille@example.com)");
-  });
-
-  it("renders the invitation in Japanese for a Japanese locale", async () => {
-    const html = await render(
-      createElement(WorkspaceInvitationEmail, {
-        workspaceName: "プロダクト",
-        inviterName: "アリス",
+        workspaceName: "Продукт",
+        inviterName: "Алиса",
         inviterEmail: "alice@example.com",
         invitationLink: "https://kaneo.example/invite/abc",
         to: "invite@example.com",
-        copy: jaJP.invitations.email,
+        copy: ruRU.invitations.email,
       }),
     );
 
-    expect(html).toContain("「プロダクト」に参加");
-    expect(html).toContain("招待を承諾");
-    expect(html).toContain("アリス (alice@example.com)");
-  });
-
-  it("renders the invitation in Traditional Chinese for a zh-TW locale", async () => {
-    const html = await render(
-      createElement(WorkspaceInvitationEmail, {
-        workspaceName: "產品團隊",
-        inviterName: "Alice",
-        inviterEmail: "alice@example.com",
-        invitationLink: "https://kaneo.example/invite/abc",
-        to: "invite@example.com",
-        copy: zhTW.invitations.email,
-      }),
-    );
-
-    expect(html).toContain("加入 產品團隊");
-    expect(html).toContain("接受邀請");
+    expect(html).toContain("Присоединяйтесь к Продукт");
+    expect(html).toContain("Принять приглашение");
+    expect(html).toContain("Алиса (alice@example.com)");
   });
 });
 
@@ -102,20 +68,20 @@ describe("WorkspaceInvitationEmail default copy", () => {
   it("renders the role and expiry with translated labels", async () => {
     const html = await render(
       createElement(WorkspaceInvitationEmail, {
-        workspaceName: "Équipe Produit",
-        inviterName: "Camille",
-        inviterEmail: "camille@example.com",
+        workspaceName: "Продукт",
+        inviterName: "Алиса",
+        inviterEmail: "alice@example.com",
         invitationLink: "https://kaneo.example/invite/abc",
         to: "invite@example.com",
-        locale: "fr-FR",
-        role: "Membre",
+        locale: "ru-RU",
+        role: "Участник",
         expiresAt: new Date("2026-10-13T12:00:00Z"),
-        copy: frFR.invitations.email,
+        copy: ruRU.invitations.email,
       }),
     );
 
-    expect(html).toContain("Détails de l’invitation");
-    expect(html).toContain("Membre");
-    expect(html).toContain("13 oct. 2026");
+    expect(html).toContain("Сведения о приглашении");
+    expect(html).toContain("Участник");
+    expect(html).toContain("13 окт. 2026");
   });
 });

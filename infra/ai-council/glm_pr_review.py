@@ -54,8 +54,13 @@ DEFAULT_LENSES: dict = {
     },
     "ресурсы": "стоимость на всех уровнях: сервер (CPU, память, запросы к БД, N+1, очереди), сеть и браузер на 3G и "
                "слабом Android, квоты и платные вызовы, машина разработчика. Отличай измеренное от гипотезы",
-    "продукт и простота": "что меняется для пользователя, обратная совместимость, понятность ошибок и пустых "
-                          "состояний, i18n; лишняя сложность и дублирование — можно ли проще",
+    "продукт и простота": {
+        "focus": "что меняется для пользователя, обратная совместимость, понятность ошибок и пустых "
+                 "состояний, i18n; лишняя сложность и дублирование — можно ли проще",
+        # С делением (owui) — без частей тестов: живой прогон цикла на #641 16.12 — 4 из 4 находок по тестам шум,
+        # ~500 с на часть. Без деления (GLM, opencode) поле не действует: дифф целиком.
+        "skip": ["tests"],
+    },
     "безопасность и контракт": "доступ между компаниями и ролями, ввод извне (тела запросов, файлы, вебхуки), "
                                "секреты и персональные данные в логах и ответах, контракт API и типы",
 }
@@ -185,11 +190,11 @@ def normalize_lenses(raw: dict) -> dict:
     out = {}
     for name, spec in raw.items():
         if isinstance(spec, str):
-            out[name] = {"focus": spec, "split": False}
-        elif isinstance(spec, dict) and isinstance(spec.get("focus", ""), str):
-            out[name] = {"focus": spec.get("focus", ""), "split": bool(spec.get("split"))}
+            out[name] = {"focus": spec, "split": False, "skip": []}
+        elif isinstance(spec, dict) and isinstance(spec.get("focus", ""), str) and set(spec.get("skip") or []) <= set(GROUPS):
+            out[name] = {"focus": spec.get("focus", ""), "split": bool(spec.get("split")), "skip": list(spec.get("skip") or [])}
         else:
-            raise ValueError(f"линза «{name}»: ожидается строка или {{\"focus\": …, \"split\": …}}")
+            raise ValueError(f"линза «{name}»: ожидается строка или {{\"focus\": …, \"split\": …, \"skip\": {list(GROUPS)}}}")
     if not out:
         raise ValueError("ни одной линзы")
     return out
@@ -201,8 +206,9 @@ def plan_calls(lenses: dict, diff: str, chunk_chars: int) -> tuple[list[Call], l
     whole = "".join(section for path, section in split_diff(diff) if file_group(path) != "generated")
     calls: list[Call] = []
     for name, spec in normalize_lenses(lenses).items():
+        mine = [p for p in parts if p.group not in spec["skip"]] or parts  # всё пропущено — линза видит всё
         if spec["split"] and len(parts) > 1:
-            calls.extend(Call(name, spec["focus"], p) for p in parts)
+            calls.extend(Call(name, spec["focus"], p) for p in mine)
         else:
             calls.append(Call(name, spec["focus"]))
     return calls, skipped, whole
