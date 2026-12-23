@@ -146,6 +146,30 @@ class Baseline(Base):
         self.assertEqual((code, summary["findings"], summary["pruned"]), (0, 0, 2))
         self.assertEqual(len(ftc.load_baseline(self.baseline)), 0)
 
+    def test_unreadable_code_leaves_the_baseline_intact(self):
+        today = self.write("rd.json", doctor(("r", "a.tsx", 2, "m"), ("r", "a.tsx", 1, "m")))
+        self.run_main("--react-doctor", today, "--write-baseline")
+        before = self.baseline.read_text(encoding="utf-8")
+        review = self.write("rv.json", {"L": {"findings": [{"severity": "minor", "where": "gone.tsx:1",
+                                                             "scenario": "s"}]}})
+        with tempfile.TemporaryDirectory() as other:  # another checkout: the code of the report is not there
+            for argv in (["--react-doctor", today, "--root", other], ["--review", review]):
+                for mode in ("--prune", "--write-baseline"):
+                    for dry in ([], ["--dry-run"]):
+                        with self.subTest(argv=argv[0], mode=mode, dry=dry):
+                            self.assertEqual(self.run_main(*argv, mode, *dry), (2, {}))
+                            self.assertEqual(self.baseline.read_text(encoding="utf-8"), before)
+        code, summary = self.run_main("--react-doctor", today, "--prune")
+        self.assertEqual((code, summary["new"], summary["pruned"]), (0, 0, 0))
+
+    def test_a_finding_without_a_place_does_not_stop_prune(self):  # it never had a fingerprint
+        today = self.write("rd.json", doctor(("r", "a.tsx", 2, "m"), ("r", "a.tsx", 1, "m")))
+        self.run_main("--react-doctor", today, "--write-baseline")
+        fixed = self.write("rd2.json", doctor(("r", "a.tsx", 2, "m"), ("whole-file", "a.tsx", None, "m"),
+                                              ("project", "", 3, "m")))
+        code, summary = self.run_main("--react-doctor", fixed, "--prune")
+        self.assertEqual((code, summary["pruned"], len(ftc.load_baseline(self.baseline))), (0, 1, 1))
+
     def test_refusal_by_max_leaves_the_baseline_intact(self):
         today = self.write("rd.json", doctor(("r", "a.tsx", 2, "m"), ("r", "a.tsx", 1, "m")))
         self.run_main("--react-doctor", today, "--write-baseline")

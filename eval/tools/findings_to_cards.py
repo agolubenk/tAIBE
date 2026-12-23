@@ -19,9 +19,14 @@ sha256 от инструмента, правила, пути и строки к�
 
 Находка без читаемой строки кода (файла нет в `--root`, строки за EOF, у ревью нет `where`) не отправляется:
 отпечаток по тексту модели нестабилен и заводил бы дубль-карточку на каждый прогон — пропуск пишется в stderr.
+Если место в отчёте есть, а строка не читается, `--root` скорее всего не тот checkout: `--prune` и `--write-baseline`
+тогда не меняют файл (код 2), иначе непрочитанное сошло бы за исправленное. Находка без пути или номера строки им не
+мешает: отпечатка у неё не бывает, в базовой линии её нет. `--root` должен стоять на коммите отчёта: на другом коммите
+строка читается, но может быть уже другой, и инструмент этого не заметит.
 
 Коды выхода: 0 — успех или нечего слать; 1 — есть обрывы отправки; 2 — ошибка настройки (нет базовой линии,
-нет `--project`, нет адреса досок, не читается вход или `gh`); 3 — новых больше `--max` (скорее сломан отпечаток).
+нет `--project`, нет адреса досок, не читается вход или `gh`,
+`--prune`/`--write-baseline` при непрочитанном коде); 3 — новых больше `--max` (скорее сломан отпечаток).
 `--prune` и `--write-baseline` меняют файл базовой линии только в реальном прогоне: с `--dry-run` и при отказе
 по `--max` файл не трогается.
 """
@@ -89,9 +94,12 @@ def fingerprint(tool, rule, path, fragment):
     return hashlib.sha256("\0".join([tool, rule, path, norm(fragment)]).encode("utf-8")).hexdigest()
 
 
-def finding(root, tool, rule, path, line, message, severity, run_url, title):
+def finding(root, tool, rule, path, line, message, severity, run_url, title, unread=None):
+    """Находка для досок или None. Место в отчёте есть, а строка не читается — место дописывается в unread."""
     fragment = source_line(root, path, line)
     if not fragment:
+        if path and line and unread is not None:
+            unread.append(f"{path}:{line}")
         print(f"пропуск {tool}/{rule} {path}:{line}: строка кода не читается — отпечаток по тексту модели "
               "нестабилен и заводил бы дубль-карточку на каждый прогон", file=sys.stderr)
         return None
@@ -102,13 +110,13 @@ def finding(root, tool, rule, path, line, message, severity, run_url, title):
             "severity": SEVERITY.get(str(severity).lower(), "medium"), "runUrl": run_url}
 
 
-def from_react_doctor(report, root, run_url=None):
+def from_react_doctor(report, root, run_url=None, unread=None):
     out = []
     for item in report.get("findings") or []:
         rule, path = str(item.get("rule") or "?"), str(item.get("file") or "")
         line = item.get("line") if isinstance(item.get("line"), int) else None
         card = finding(root, "react-doctor", rule, path, line, item.get("message"), item.get("severity"),
-                       run_url, f"react-doctor: {rule} — {path}")
+                       run_url, f"react-doctor: {rule} — {path}", unread)
         if card:
             out.append(card)
     return out
@@ -120,7 +128,7 @@ def split_where(where):
     return path.strip(), int(digits.group()) if digits else None
 
 
-def from_review(report, root, run_url=None):
+def from_review(report, root, run_url=None, unread=None):
     meta = report.get("_meta") or {}
     if not run_url and meta.get("repo") and meta.get("pr"):
         run_url = f"https://github.com/{meta['repo']}/pull/{meta['pr']}"
@@ -133,7 +141,7 @@ def from_review(report, root, run_url=None):
             scenario = norm(item.get("scenario"))
             text = "\n".join(filter(None, [scenario, norm(item.get("fix"))]))
             card = finding(root, "review-chain", lens, path, line, text if path else scenario,
-                           item.get("severity"), run_url, f"Ревью ({lens}): {scenario[:140]}")
+                           item.get("severity"), run_url, f"Ревью ({lens}): {scenario[:140]}", unread)
             if card:
                 out.append(card)
     return out
@@ -257,15 +265,17 @@ def report(findings, project, post):
 
 
 def collect(args, root):
-    findings = []
+    """(находки, места с непрочитанной строкой кода) всех отчётов прогона."""
+    findings, unread = [], []
     for path in args.react_doctor:
-        findings += from_react_doctor(json.loads(Path(path).read_text(encoding="utf-8")), root, args.run_url)
+        findings += from_react_doctor(json.loads(Path(path).read_text(encoding="utf-8")), root, args.run_url,
+                                      unread)
     if args.run:
         run_url = args.run_url or (f"https://github.com/{args.repo}/actions/runs/{args.run}" if args.repo else None)
-        findings += from_react_doctor(download_run(args.run, args.repo), root, run_url)
+        findings += from_react_doctor(download_run(args.run, args.repo), root, run_url, unread)
     for path in args.review:
-        findings += from_review(json.loads(Path(path).read_text(encoding="utf-8")), root, args.run_url)
-    return findings
+        findings += from_review(json.loads(Path(path).read_text(encoding="utf-8")), root, args.run_url, unread)
+    return findings, unread
 
 
 def main(argv=None, post_factory=None):
@@ -288,12 +298,16 @@ def main(argv=None, post_factory=None):
 
     root, baseline = Path(args.root), Path(args.baseline)
     try:
-        findings = collect(args, root)
+        findings, unread = collect(args, root)
         prints = load_baseline(baseline)
     except SystemExit:
         raise
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         print(f"ошибка настройки: {error}", file=sys.stderr)
+        return 2
+    if unread and (args.prune or args.write_baseline):
+        print(f"базовая линия не тронута: код не читается у {len(unread)} находок ({', '.join(unread[:3])}) — "
+              f"проверьте, что --root {root} стоит на коммите отчёта", file=sys.stderr)
         return 2
     if not findings and not args.prune and not args.write_baseline:
         print(json.dumps({"findings": 0}))

@@ -50,6 +50,8 @@ make check-repo
   `eval/tools/findings_to_cards.py` is switched on; they do not become bug cards. A fingerprint is `sha256(tool, rule,
   path, the line without spaces)`. Without the file the tool sends nothing to the boards. `--write-baseline` replaces
   the list of the tools in the run, an edit a reviewer must see; `--prune` drops fixed findings, so a return is new.
+  Both refuse (exit code 2, the file stays) if a code line of the report is not readable under `--root`: put `--root` on
+  the commit of the report. Exit codes: 0 — done, 1 — a send failed, 2 — setup error, 3 — more new findings than `--max`.
 
 ## Product toggles
 
