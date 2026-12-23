@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  backlogRow,
   cutList,
   type DueRow,
   type DueState,
@@ -123,7 +124,10 @@ describe("dueItemData", () => {
       product: "taibe",
       closed: 21,
       perDay: 1.5,
-      late: [late("w-a", 3, ["TB-6", "TB-3"]), late("w-b", 1)],
+      late: [
+        { ...late("w-a", 3, ["TB-6", "TB-3"]), to: "w-t-backlog" },
+        { ...late("w-b", 1, ["TB-9"]), to: "w-t-backlog" },
+      ],
       titles: new Map([["w-a", "Строка A"]]),
       today: "2026-11-13",
     });
@@ -144,6 +148,78 @@ describe("dueItemData", () => {
       "- Строка A — срок 14.11, прогноз 20.11, опаздывает на 3 дн.; держать срок — в бэклог: TB-6, TB-3",
     );
     expect(String(data.body)).toContain("Темп: 1.5 карточки в день");
+  });
+});
+
+// TB-269: 27.11 «Держать срок» was recommended for five rows it could not help.
+describe("dueItemData: «держать срок» only where it helps", () => {
+  const item = (rows: DueRow[], before?: string) =>
+    dueItemData({
+      product: "taibe",
+      closed: 21,
+      perDay: 1.5,
+      late: rows,
+      titles: new Map(),
+      today: "2026-11-13",
+      before,
+    });
+  const helped = { ...late("w-a", 3, ["TB-6"]), to: "w-t-backlog" };
+  const optionsOf = (rows: DueRow[]) =>
+    (item(rows).options as { id: string; hint?: string }[]).map(
+      ({ id, hint }) => [id, hint],
+    );
+
+  it("is not offered when it helps no row", () => {
+    const rows = [late("w-busy", 3), late("w-alone", 3, ["TB-7"])];
+    expect(optionsOf(rows)).toEqual([
+      ["move", "рекомендую"],
+      ["red", undefined],
+    ]);
+    const body = String(item(rows).body);
+    expect(body).toContain("держать срок нечем — всё в работе");
+    expect(body).toContain("в направлении нет строки бэклога");
+    expect(body).not.toContain("«Держать срок»");
+  });
+
+  it("is not recommended when it helps some rows only", () => {
+    expect(optionsOf([helped, late("w-busy", 3)])).toEqual([
+      ["move", "рекомендую"],
+      ["keep", "поможет строкам: 1 из 2"],
+      ["red", undefined],
+    ]);
+  });
+
+  it("starts with what the previous answer left undone", () => {
+    expect(String(item([helped], "Осталась «A».").body)).toMatch(
+      /^Прошлый ответ применён не полностью\. Осталась «A»\./,
+    );
+  });
+});
+
+describe("backlogRow (TB-269)", () => {
+  const row = (id: string, title: string, extra = {}) => ({
+    id,
+    version: 1,
+    data: { title, track: "ats", status: "planned", ...extra },
+  });
+  const from = row("w-p13-wave3", "Волна 3");
+  const pick = (rows: ReturnType<typeof row>[], busy: string[] = []) =>
+    backlogRow(from, [from, ...rows], new Set([from.id, ...busy]))?.id;
+  const all = row("w-n-ats-all", "ATS и кандидаты: задачи — без срока");
+
+  it("finds the row by its title when no id ends with -backlog", () => {
+    expect(pick([row("w-n-b12-a", "ATS: заметки"), all])).toBe("w-n-ats-all");
+  });
+
+  it("takes the -backlog id first, never a late, done or other direction's row", () => {
+    expect(pick([all, row("w-z-backlog", "Хвосты")])).toBe("w-z-backlog");
+    expect(pick([all], ["w-n-ats-all"])).toBeUndefined();
+    expect(pick([{ ...all, data: { ...all.data, status: "done" } }])).toBe(
+      undefined,
+    );
+    expect(pick([{ ...all, data: { ...all.data, track: "ops" } }])).toBe(
+      undefined,
+    );
   });
 });
 

@@ -1,4 +1,5 @@
 import {
+  backlogRow,
   type DueChoice,
   type DueRow,
   dueStateId,
@@ -53,24 +54,6 @@ function ownRows(answer: Answer) {
   );
 }
 
-// The open backlog row of the row's direction, of the same product only: a
-// card never goes into another product's plan.
-function backlogRow(row: PlanRow, own: Map<string, PlanRow>) {
-  const track = row.data.track;
-  if (typeof track !== "string") return null;
-  return (
-    [...own.values()]
-      .filter(
-        (other) =>
-          other.id !== row.id &&
-          other.id.endsWith("-backlog") &&
-          other.data.track === track &&
-          other.data.status !== "done",
-      )
-      .sort((a, b) => a.id.localeCompare(b.id))[0] ?? null
-  );
-}
-
 // «Держать срок»: the cut cards of the item go to the backlog row. The backlog
 // rows are written first; a row loses its cards only after all of them.
 export function keepWrites(answer: Answer) {
@@ -78,17 +61,22 @@ export function keepWrites(answer: Answer) {
   const backlogs = new Map<string, unknown[]>();
   const shrunk: RowPatch[] = [];
   const missing = new Set<string>();
+  // Late rows with nothing to cut: «держать срок» changes nothing in them.
+  const stuck: string[] = [];
+  const late = new Set(answer.due.map((due) => due.id));
   let moved = 0;
   for (const due of answer.due) {
     const row = own.get(due.id);
     if (!row) continue;
+    if (due.cut.length === 0) stuck.push(due.id);
     const cut = new Set(due.cut.map((key) => key.toUpperCase()));
     const moving = cardsOf(row).filter((entry) => {
       const ref = cardRef(entry);
       return ref !== null && cut.has(ref.key.toUpperCase());
     });
     if (moving.length === 0) continue;
-    const backlog = backlogRow(row, own);
+    // The row the owner read in the item, while it is still open.
+    const backlog = backlogRow(row, own.values(), late, due.to);
     if (!backlog) {
       missing.add(String(row.data.track ?? "—"));
       continue;
@@ -113,7 +101,7 @@ export function keepWrites(answer: Answer) {
       ? []
       : [{ id, version: row.version, patch: { cards } }];
   });
-  return { grown, shrunk, moved, missing: [...missing] };
+  return { grown, shrunk, moved, missing: [...missing], stuck };
 }
 
 // «Перенести»: planEnd = the item's moveTo date of the row, under the item's
@@ -215,23 +203,24 @@ async function moveRow(
 async function applyMove(writer: PlanWriter, answer: Answer) {
   const { writes, done, gone } = moveWrites(answer);
   const own = ownRows(answer);
-  const refused: string[] = [];
-  const reasons = new Set<string>();
+  // Reason → the rows refused for it.
+  const refused = new Map<string, string[]>();
   const rule: MoveRule = {};
   let moved = done;
   let complete = true;
   for (const write of writes) {
     const data = own.get(write.id)?.data ?? {};
     const result = await moveRow(writer, write, data, rule);
-    if (result === "left") return { complete: false, note: "" };
+    if (result === "left") return { complete: false, partial: false, note: "" };
     if (result === "race") {
       complete = false;
     } else if (result === "moved") {
       answer.written.push(write.id);
       moved += 1;
     } else {
-      refused.push(write.id);
-      reasons.add(clip(result.refused, REASON_MAX));
+      const reason = clip(result.refused, REASON_MAX);
+      const titles = refused.get(reason) ?? [];
+      refused.set(reason, [...titles, titleOf(answer, write.id)]);
       console.warn(
         `owner-queue due: ${answer.item.id} row ${write.id} not moved: ${result.refused}`,
       );
@@ -239,18 +228,23 @@ async function applyMove(writer: PlanWriter, answer: Answer) {
   }
   const note = [
     `Перенесено строк: ${moved}.`,
-    refused.length > 0
-      ? `Очередь не приняла перенос: ${refused.map((id) => titleOf(answer, id)).join(", ")} — срок остался прежним. Причина: ${[...reasons][0]}`
-      : "",
+    ...[...refused].map(
+      ([reason, titles]) =>
+        `Очередь не приняла перенос: ${titles.join(", ")} — срок остался прежним. Причина: ${reason}`,
+    ),
     gone.length > 0 ? `Уже нет в плане: ${gone.join(", ")}.` : "",
   ];
-  return { complete, note: note.filter(Boolean).join(" ") };
+  return {
+    complete,
+    partial: refused.size > 0,
+    note: note.filter(Boolean).join(" "),
+  };
 }
 
 // The backlog rows first: any failure stops the answer before a row loses a
 // card; the next run tries again.
 async function applyKeep(writer: PlanWriter, answer: Answer) {
-  const { grown, shrunk, moved, missing } = keepWrites(answer);
+  const { grown, shrunk, moved, missing, stuck } = keepWrites(answer);
   for (const write of [...grown, ...shrunk]) {
     const result = await writer.patch(
       "work",
@@ -258,7 +252,8 @@ async function applyKeep(writer: PlanWriter, answer: Answer) {
       write.patch,
       write.version,
     );
-    if (typeof result === "string") return { complete: false, note: "" };
+    if (typeof result === "string")
+      return { complete: false, partial: false, note: "" };
     answer.written.push(write.id);
   }
   const note = [
@@ -266,8 +261,15 @@ async function applyKeep(writer: PlanWriter, answer: Answer) {
     missing.length > 0
       ? `Нет строки бэклога в направлении ${missing.join(", ")} — хвосты остались в строках.`
       : "",
+    stuck.length > 0
+      ? `Убрать нечего, всё в работе: ${stuck.map((id) => titleOf(answer, id)).join(", ")} — строки остались просроченными.`
+      : "",
   ];
-  return { complete: true, note: note.filter(Boolean).join(" ") };
+  return {
+    complete: true,
+    partial: missing.length > 0 || stuck.length > 0,
+    note: note.filter(Boolean).join(" "),
+  };
 }
 
 // The state doc closes: applied, with what the owner should know.
@@ -300,7 +302,7 @@ async function applyOne(
       ? await applyMove(writer, answer)
       : choice === "keep"
         ? await applyKeep(writer, answer)
-        : { complete: true, note: "" };
+        : { complete: true, partial: false, note: "" };
   if (!done.complete) return false;
   // The owner reads the outcome on the decision itself, not in a service doc.
   if (done.note) {
@@ -316,7 +318,13 @@ async function applyOne(
   return closeState(
     writer,
     doc,
-    { choice, ...(done.note ? { note: clip(done.note, WORK_NOTE_MAX) } : {}) },
+    {
+      choice,
+      ...(done.note ? { note: clip(done.note, WORK_NOTE_MAX) } : {}),
+      // Some rows stay late: rows: [] makes the next daily run ask again, and
+      // the new decision starts with this note (TB-269).
+      ...(done.partial ? { rows: [], partial: true } : {}),
+    },
     now,
   );
 }
