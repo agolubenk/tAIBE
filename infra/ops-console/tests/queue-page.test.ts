@@ -1295,9 +1295,12 @@ describe('раскладка «Одной очередью» / «По разде
   })
 
   it('инструкция ssh: одной очередью — в конце общего списка (раздел «На сервере» скрыт), по разделам — на месте', () => {
-    // В разметке инструкция — в разделе сервера, перед списком; ссылка «как подключиться» ведёт на неё.
-    expect(html).toMatch(/<section data-section="server" id="sec-server">[\s\S]*?<div class="howto" id="ssh-howto">[\s\S]*?<div class="list"><\/div>\s*<\/section>/)
-    expect(html).toContain('<a href="#ssh-howto">как подключиться</a>')
+    // Инструкция переехала в «Памятки» (27.11): в разделе сервера — скрытая копия для бота (frame-scripts.mjs читает
+    // #ssh-howto через textContent), на виду — ссылка, которая открывает «Памятки».
+    expect(html).toMatch(/<section data-section="server" id="sec-server">[\s\S]*?<div class="howto" id="ssh-howto" hidden>[\s\S]*?<div class="list"><\/div>\s*<\/section>/)
+    expect(html).toContain('.howto[hidden] { display: none; }')
+    expect(html).not.toContain('href="#ssh-howto"')
+    expect(html.match(/<a href="#memos" data-open-memos>«Памятках»<\/a>/g)).toHaveLength(2)
     expect(fnSource('paintLayout')).toContain('placeSshHowto(one);')
     const calls: string[] = []
     const howto = { id: 'ssh-howto' }
