@@ -40,6 +40,9 @@ class MemQueue {
   private readonly refused = new Set<string>();
   private readonly rejected = new Set<string>();
   private readonly throttled = new Set<string>();
+  // The console before TB-112 part 1 (#156): no dueRef rule, the first move of
+  // a row needs basePlanEnd = its planEnd (TB-315).
+  oldRule = false;
   private readonly hooks = new Map<string, () => void>();
 
   race(collection: QueueCollection, id: string) {
@@ -101,10 +104,20 @@ class MemQueue {
     after: Record<string, unknown>,
   ) {
     const ref = after.dueRef;
-    delete after.dueRef;
     const prev = String(before.planEnd ?? "");
+    if (this.oldRule) {
+      const first = prev && before.basePlanEnd === undefined;
+      if (first && after.planEnd !== prev && after.basePlanEnd !== prev) {
+        throw new QueueConflict("planEnd не переписывается");
+      }
+      return;
+    }
+    delete after.dueRef;
+    const sent = after.basePlanEnd;
+    if (before.basePlanEnd === undefined) delete after.basePlanEnd;
+    else after.basePlanEnd = before.basePlanEnd;
     const next = String(after.planEnd ?? "");
-    if (!prev || next <= prev) return;
+    if (!prev || next <= prev) return this.sameBase(before, sent);
     const itemDoc = this.doc("items", String(ref));
     const item = itemDoc?.data ?? {};
     const check = this.data("checks", String(ref));
@@ -122,6 +135,14 @@ class MemQueue {
     }
     after.dueRefs = [...used, ref];
     if (before.basePlanEnd === undefined) after.basePlanEnd = before.planEnd;
+    this.sameBase(before, sent);
+  }
+
+  // basePlanEnd is the console's own field: another sent value is refused.
+  private sameBase(before: Record<string, unknown>, sent: unknown) {
+    if (sent !== undefined && sent !== before.basePlanEnd) {
+      throw new QueueConflict("basePlanEnd");
+    }
   }
 
   private write(
@@ -159,6 +180,9 @@ class MemQueue {
     if (collection === "work") this.guard(id, current?.data ?? {}, next);
     if (String(next.agentNote ?? "").length > 2000) {
       throw new QueueRejected("HTTP 422 agentNote is over 2000", 422);
+    }
+    if (collection === "work" && String(next.note ?? "").length > 600) {
+      throw new QueueRejected("HTTP 422 note is over 600", 422);
     }
     this.writes.push(`${collection}/${id}`);
     this.set(collection, id, next);
@@ -655,7 +679,7 @@ describe("TB-112: the answer follows the item the owner read", () => {
     await run(queue);
     expect(queue.data("work", "w-taibe-a").planEnd).toBe("2026-11-14");
     expect(queue.data("checks", ITEM).agentNote).toBe(
-      "Перенесено строк: 0. Очередь не приняла перенос: «Строка A» — срок остался прежним.",
+      "Перенесено строк: 0. Очередь не приняла перенос: «Строка A» — срок остался прежним. Причина: refused",
     );
     expect(queue.data("items", ITEM).archived).toBe(true);
     expect(queue.data("work", "taibe-due").applied).toBe(true);
@@ -762,24 +786,6 @@ describe("TB-112: the answer follows the item the owner read", () => {
     });
   });
 
-  it("a long outcome note is cut to the queue's 2000 characters", async () => {
-    const queue = new MemQueue();
-    plan(queue);
-    queue.set("work", "w-taibe-a", {
-      ...queue.data("work", "w-taibe-a"),
-      title: "Т".repeat(2100),
-    });
-    await daily(queue, DAY1);
-    queue.answer(ITEM, "move");
-    queue.refuse("work", "w-taibe-a");
-    await run(queue);
-    const note = String(queue.data("checks", ITEM).agentNote);
-    expect(note).toHaveLength(2000);
-    expect(note.startsWith("Перенесено строк: 0.")).toBe(true);
-    expect(note.endsWith("…")).toBe(true);
-    expect(queue.data("checks", ITEM).agentStatus).toBe("done");
-  });
-
   it("an answer that comes during the run is not lost to the new decision", async () => {
     const queue = await decided();
     plan(queue, keys(7));
@@ -796,5 +802,133 @@ describe("TB-112: the answer follows the item the owner read", () => {
       dueRefs: [ITEM],
     });
     expect(queue.data("items", ITEM).archived).toBe(true);
+  });
+});
+
+// 08.12: «перенести» for 12 rows of hr-helper. Five rows had been moved before
+// (basePlanEnd set), seven had not: the console refused those, their titles made
+// the state note longer than 600, and that 422 closed the answer as «not applied».
+describe("TB-315: «перенести» for 12 rows with long titles", () => {
+  const ITEM = "taibe-d-due-20261113";
+  const ids = Array.from({ length: 12 }, (_, i) => `w-taibe-r${i + 10}`);
+  function twelve(oldRule: boolean) {
+    const queue = new MemQueue();
+    queue.oldRule = oldRule;
+    ids.forEach((id, i) => {
+      queue.set("work", id, {
+        title: `Строка ${id} ${"т".repeat(150)}`,
+        track: "taibe-boards",
+        status: "doing",
+        planEnd: "2026-11-14",
+        ...(i < 5 ? { basePlanEnd: "2026-11-10" } : {}),
+      });
+    });
+    queue.set("items", ITEM, {
+      kind: "decision",
+      source: "t-boards (TB-112)",
+      rows: ids,
+      moveTo: Object.fromEntries(ids.map((id) => [id, "2026-11-25"])),
+      due: ids.map((id) => ({
+        id,
+        planEnd: "2026-11-14",
+        eta: "2026-11-25",
+        lag: 11,
+        cut: [],
+      })),
+    });
+    queue.set("work", "taibe-due", {
+      kind: "due",
+      item: ITEM,
+      at: DAY1.toISOString(),
+      rows: [],
+      applied: false,
+    });
+    queue.answer(ITEM, "move");
+    return queue;
+  }
+  const run = async (queue: MemQueue) => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      return await planPass(
+        {
+          client: queue.client(),
+          config,
+          store: store([], 14),
+          now: () => DAY1,
+        },
+        { hourly: false, daily: false },
+      );
+    } finally {
+      warn.mockRestore();
+    }
+  };
+  const ends = (queue: MemQueue) =>
+    ids.map((id) => queue.data("work", id).planEnd);
+  const base = (queue: MemQueue) =>
+    ids.map((id) => queue.data("work", id).basePlanEnd);
+  const BASES = ids.map((_, i) => (i < 5 ? "2026-11-10" : "2026-11-14"));
+
+  it.each([
+    ["before TB-112", true],
+    ["after TB-112", false],
+  ])("moves every row on a console %s", async (_, oldRule) => {
+    const queue = twelve(oldRule);
+    const outcome = await run(queue);
+    expect(ends(queue)).toEqual(ids.map(() => "2026-11-25"));
+    expect(base(queue)).toEqual(BASES);
+    expect(outcome.refused).toBe(0);
+    expect(queue.data("checks", ITEM)).toMatchObject({
+      agentStatus: "done",
+      agentNote: "Перенесено строк: 12.",
+    });
+    expect(queue.data("work", "taibe-due")).toMatchObject({
+      applied: true,
+      choice: "move",
+    });
+  });
+
+  it("names every refused row and closes the state within its 600 characters", async () => {
+    const queue = twelve(false);
+    for (const id of ids.slice(5)) queue.refuse("work", id);
+    await run(queue);
+    expect(ends(queue).filter((end) => end === "2026-11-25")).toHaveLength(5);
+    const note = String(queue.data("checks", ITEM).agentNote);
+    expect(note.startsWith("Перенесено строк: 5.")).toBe(true);
+    for (const id of ids.slice(5)) expect(note).toContain(id);
+    expect(note).toContain("Причина: refused");
+    expect(queue.data("work", "taibe-due")).toMatchObject({
+      applied: true,
+      choice: "move",
+    });
+    expect(String(queue.data("work", "taibe-due").note)).toHaveLength(600);
+  });
+
+  it("a 422 on one row leaves the other eleven moved and is told", async () => {
+    const queue = twelve(false);
+    queue.reject("work", ids[3] as string);
+    const outcome = await run(queue);
+    expect(ends(queue).filter((end) => end === "2026-11-25")).toHaveLength(11);
+    expect(outcome.refused).toBe(1);
+    const note = String(queue.data("checks", ITEM).agentNote);
+    expect(note).toContain("Перенесено строк: 11.");
+    expect(note).toContain(ids[3]);
+    expect(note).toContain("HTTP 422");
+  });
+
+  it("twelve refused rows close in one run: one probe, then one try a row", async () => {
+    const queue = twelve(false);
+    for (const id of ids) queue.refuse("work", id);
+    const outcome = await run(queue);
+    expect(outcome).toMatchObject({ skipped: 13, left: 0 });
+    expect(queue.data("work", "taibe-due").applied).toBe(true);
+  });
+
+  it("a row that left the plan is named", async () => {
+    const queue = twelve(false);
+    queue.docs.delete(`work/${ids[7]}`);
+    await run(queue);
+    expect(queue.data("checks", ITEM).agentNote).toBe(
+      `Перенесено строк: 11. Уже нет в плане: ${ids[7]}.`,
+    );
   });
 });
