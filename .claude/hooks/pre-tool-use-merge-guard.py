@@ -429,7 +429,7 @@ def decide(data, get_sessions=live_sessions, get_control=load_control, roots=Non
     sid = str(data.get("session_id", ""))
     roots = main_roots() if roots is None else roots
     start_budget()
-    if (heir := heir_problem(data, get_sessions)) == "":  # одна точная команда; всё остальное — обычный разбор (OPS-143)
+    if (heir := heir_problem(data, get_sessions, get_control)) == "":  # одна точная команда, иначе обычный разбор (OPS-143)
         return None
 
     found, shell, code = [], [], None

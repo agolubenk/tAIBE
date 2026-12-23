@@ -47,6 +47,7 @@ class Heir(unittest.TestCase):
         genome.mkdir(parents=True)
         (genome / "boards.json").write_text("{}", "utf-8")
         self.lines = self.dir / "lin"
+        self.marks = self.dir / "sess" / "heirs"
         self.log = self.dir / "log"
         self.log.write_text("", "utf-8")
         self.handoff = self.dir / "h.md"
@@ -54,6 +55,7 @@ class Heir(unittest.TestCase):
 
     def env(self, **extra):
         return clean_env(**{"TMPDIR": str(self.dir), "TAIBE_LINEAGE": LINE, "TAIBE_LINEAGE_DIR": str(self.lines),
+                            "CLAUDE_SESSIONS_DIR": str(self.dir / "sess"),
                             "CLAUDECODE": "1", "FAKE_LOG": str(self.log), "SPAWN_START_WAIT": "1", **extra})
 
     def heir(self, *args, stdin="", **env):
@@ -79,7 +81,7 @@ class Heir(unittest.TestCase):
 
     def test_release_needs_the_key(self):
         key = self.heir("claim", "--role", "boards").stdout.strip()
-        mark = self.lines / f"{LINE}.heir"
+        mark = self.marks / f"{LINE}.heir"
         self.assertNotIn(key, mark.read_text("utf-8"))
         for wrong in ("", "x", json.loads(mark.read_text("utf-8"))["key"]):
             self.assertEqual(self.heir("release", stdin=wrong).returncode, 7)
@@ -91,13 +93,18 @@ class Heir(unittest.TestCase):
         r = self.heir("claim", "--role", "boards", SPAWN_GATE="off", FAKE_GATE="3")
         self.assertEqual(r.returncode, 6)
         self.assertIn("мало памяти", r.stderr)
-        self.assertFalse((self.lines / f"{LINE}.heir").exists())
+        self.assertFalse((self.marks / f"{LINE}.heir").exists())
 
     def test_broken_gate_is_closed(self):
         self.assertEqual(self.heir("claim", "--role", "boards", FAKE_GATE="1").returncode, 6)
 
-    def test_unwritable_lines_folder_is_closed(self):
-        self.lines.write_text("не папка", "utf-8")
+    def test_unknown_line_is_closed(self):
+        r = self.heir("claim", "--role", "boards", TAIBE_LINEAGE="не линия")
+        self.assertEqual(r.returncode, 7)
+        self.assertIn("линия этой сессии не известна", r.stderr)
+
+    def test_unwritable_marks_folder_is_closed(self):
+        (self.dir / "sess").write_text("не папка", "utf-8")
         self.assertEqual(self.heir("claim", "--role", "boards").returncode, 7)
 
     def test_spawn_opens_once(self):
@@ -113,17 +120,17 @@ class Heir(unittest.TestCase):
     def test_failed_window_frees_the_place(self):
         for how in ("fail", "silent"):
             self.assertEqual(self.spawn(FAKE_OPEN=how).returncode, 4, how)
-            self.assertFalse((self.lines / f"{LINE}.heir").exists(), how)
+            self.assertFalse((self.marks / f"{LINE}.heir").exists(), how)
         self.assertEqual(self.spawn().returncode, 0)
 
     def test_stop_before_the_window_frees_the_place(self):
         (self.tools.parent / "pipeline" / "genome" / "boards.json").unlink()
         self.assertEqual(self.spawn().returncode, 2)
-        self.assertFalse((self.lines / f"{LINE}.heir").exists())
+        self.assertFalse((self.marks / f"{LINE}.heir").exists())
 
     def test_dry_run_leaves_no_mark(self):
         self.assertEqual(self.spawn("--dry-run").returncode, 0)
-        self.assertFalse((self.lines / f"{LINE}.heir").exists())
+        self.assertFalse((self.marks / f"{LINE}.heir").exists())
 
     def test_owner_terminal_is_as_before(self):
         # вне сессии (терминал владельца) пропуска и метки нет: повторный запуск — его решение

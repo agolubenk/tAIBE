@@ -3,14 +3,14 @@
 Наследник, которого роль открывает сама (OPS-143, решение владельца taibe-d-spawn-heir-2312 = A): пропуск и метка «один
 наследник на сессию». Зовёт только spawn_session.sh --handoff, запущенный внутри сессии Claude Code.
 
-  heir.py claim --role KEY     пропуск (team_status.py gate; SPAWN_GATE здесь не читается), затем метка <линия>.heir.
+  heir.py claim --role KEY     пропуск (team_status.py gate; SPAWN_GATE здесь не читается), затем метка (mark_path).
                                0 — можно открывать, в stdout ключ отмены; 6 — пропуск закрыт или не проверен;
-                               7 — наследник у этой линии уже есть
+                               7 — наследник у этой линии уже есть или линия не известна
   heir.py release              окно не открылось — снять свою метку; ключ отмены — в stdin
 
 Метка создаётся атомарно (O_EXCL): два одновременных вызова не откроют двух наследников. Ключ отмены знает только
 вызвавший скрипт, в метке — его sha256: снять метку отдельной командой нельзя. Прерванный запуск метку оставляет —
-второго наследника не будет, решает координатор. Кто и чьего наследника открывает, проверяет merge_guard_heir.py.
+второго наследника не будет: снять её может только владелец. Кто и чьего наследника открывает, проверяет merge_guard_heir.py.
 Только stdlib, запуск python3 -I.
 """
 import argparse
@@ -40,11 +40,16 @@ def own_line():
     return line if L.valid_line(line) else ""
 
 
+def mark_path(line):
+    """Метка наследника линии. Не в папке линий: ту правят агенты, а реестр сессий merge-guard закрывает целиком."""
+    return L.sessions_dir() / "heirs" / (L.line_key(line) + ".heir")
+
+
 def heir_of(line, role):
     """Чем занято место наследника линии: метка или запись открытого окна той же роли; "" — свободно. Записи других
     ролей не в счёт: Координатор открывает роли, и их линии продолжают его линию."""
-    if os.path.lexists(L.lfile(line, ".heir")):
-        return f"метка {L.lfile(line, '.heir').name}"
+    if os.path.lexists(mark_path(line)):
+        return f"метка {mark_path(line).name}"
     for child, path in L.line_records():
         if child.rpartition(".")[0] == line and ((L.read_json(path) or {}).get("role") or "") == role:
             return f"запись линии {child}"
@@ -66,9 +71,13 @@ def gate():
 
 def claim(role):
     line = own_line()
+    if role and not line:
+        print("heir: линия этой сессии не известна — одного наследника на сессию не проверить, не открываю. Сообщи "
+              "координатору.", file=sys.stderr)
+        return RC_TAKEN
     if line and (busy := heir_of(line, role)):
         print(f"heir: у линии {line} наследник уже есть ({busy}) — второго не открываю. Он не поднялся — сообщи "
-              "координатору.", file=sys.stderr)
+              "координатору: метку снимает только владелец.", file=sys.stderr)
         return RC_TAKEN
     if why := gate():
         print(f"heir: наследник не открыт: {why}. Пропуск из сессии не выключается: запиши handoff и сообщи "
@@ -77,7 +86,7 @@ def claim(role):
     if not line:  # сессия без линии (не роль, открыта руками): метить нечего
         return 0
     key = secrets.token_hex(16)
-    path = L.lfile(line, ".heir")
+    path = mark_path(line)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -96,7 +105,7 @@ def digest(key):
 
 def release(key):
     line = own_line()
-    path = L.lfile(line, ".heir") if line else None
+    path = mark_path(line) if line else None
     if not key or path is None or (L.read_json(path) or {}).get("key") != digest(key):
         print("heir: метка не снята — ключ отмены не подходит", file=sys.stderr)
         return RC_TAKEN
@@ -112,7 +121,7 @@ def main(argv=None):
     a = ap.parse_args(argv)
     try:
         return claim(a.role) if a.cmd == "claim" else release(sys.stdin.read().strip())
-    except OSError as exc:  # папка линий не пишется — без метки не открываем
+    except OSError as exc:  # папка меток не пишется — без метки не открываем
         print(f"heir: {exc}", file=sys.stderr)
         return RC_TAKEN
 

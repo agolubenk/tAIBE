@@ -10,9 +10,11 @@ taibe-d-spawn-heir-2312 = A): роль открывает своего насл�
 3. код и данные, которые исполнит вызов (TRUST), — блоб в блоб HEAD основной папки, HEAD — предок основной ветки
    origin: текст прошёл ревью. Лишний файл с кодом рядом — отказ. Имени файла для доверия мало;
 4. имя сессии в реестре — ровно <продукт>-<ключ>-<хвост своей линии>: наследник только свой;
-5. у линии нет наследника (метка .heir или запись окна, eval/tools/heir.py);
-6. в окружении сессии нет переменных, которые меняют скрипт (SPAWN_*, папки линий и т. п.);
-7. handoff — обычный файл владельца в папке handoff проекта, без ссылок в пути.
+5. сессии нет в списке Контроля, и список читается: вместе с наследником Контролю ушло бы право мёржа (IS-233) —
+   наследника Контроля открывает владелец;
+6. у линии нет наследника (heir.py: метка в ~/.claude/sessions/heirs, закрытой от записи, или запись окна);
+7. в окружении сессии нет переменных, которые меняют скрипт (SPAWN_*, папки линий и т. п.);
+8. handoff — обычный файл владельца в папке handoff проекта, без ссылок в пути.
 Любой сбой проверки — не проход: команда идёт в обычный разбор и получает прежний отказ. Решение хука это не ослабляет
 ни для какой другой формы. Пропуск по памяти и числу сессий и атомарность «одного наследника» — в heir.py.
 """
@@ -20,6 +22,7 @@ import importlib.util
 import os
 import re
 import stat
+import sys
 from pathlib import Path
 
 import merge_guard_identity as identity
@@ -37,11 +40,25 @@ CLAUDE_BINS = {"", "claude", "glm_role.sh"}  # их spawn_session.sh замен�
 HANDOFF_MAX = 1 << 20
 
 
-def lineage_code(root):
-    spec = importlib.util.spec_from_file_location("lineage", Path(root) / "eval" / "tools" / "lineage.py")
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+def heir_code(root):
+    """heir.py основной папки (в нём и lineage — L): метку хук и скрипт ищут одним кодом. sys.path — как был."""
+    path = list(sys.path)
+    try:
+        spec = importlib.util.spec_from_file_location("heir", Path(root) / CLAIM)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    finally:
+        sys.path[:] = path
+
+
+def control_problem(sid, name, control, err):
+    """"" — сессия точно не Контроль; иначе причина. Совпало хоть что-то (id, его начало, имя) — Контроль."""
+    if err:
+        return f"список Контроля не прочесть ({err})"
+    if any(e and (sid.startswith(e) or e == name) for e in control):
+        return "наследника Контроля открывает владелец: вместе с ним переходит право мёржа"
+    return ""
 
 
 def _bytes(path):
@@ -111,20 +128,20 @@ def env_problem(env, line):
     return ""
 
 
-def heir_problem(data, get_sessions, env=None, root=None):
+def heir_problem(data, get_sessions, get_control, env=None, root=None):
     """"" — вызов из шапки файла, пропустить; None — команда не об этом; иначе — чего не хватает (к тексту отказа)."""
     cmd = (data.get("tool_input") or {}).get("command") if isinstance(data.get("tool_input"), dict) else None
     if not isinstance(cmd, str) or "spawn_session.sh" not in cmd or "--handoff" not in cmd:
         return None
     try:
-        why = _problem(data, cmd, get_sessions, os.environ if env is None else env,
+        why = _problem(data, cmd, get_sessions, get_control, os.environ if env is None else env,
                        os.path.realpath(root or identity.MAIN_ROOT))
     except Exception as exc:  # noqa: BLE001 — сбой проверки (и GitTimeout) — не проход
         why = f"проверка не прошла ({exc.__class__.__name__})"
     return why and f". Своего наследника роль открывает сама, но сейчас: {why}"
 
 
-def _problem(data, cmd, get_sessions, env, root):
+def _problem(data, cmd, get_sessions, get_control, env, root):
     m = FORM.fullmatch(cmd)
     if data.get("tool_name") != "Bash" or not m or m.group(1) != os.path.join(root, SCRIPT):
         return f"только одна команда целиком: bash {root}/{SCRIPT} --handoff <файл .md> --role <свой ключ>"
@@ -135,16 +152,17 @@ def _problem(data, cmd, get_sessions, env, root):
     if why := untrusted(root):
         return f"код слоя в основной папке не с основной ветки origin: {why}"
     sid, role = str(data.get("session_id", "")), m.group(3)
-    lin = lineage_code(root)  # после untrusted: код линии — с основной ветки
-    line = lin.transcript_line(sid) or ""
-    if not lin.valid_line(line) or "." not in line:
+    code = heir_code(root)  # после untrusted: код линии и метки — с основной ветки
+    line = code.L.transcript_line(sid) or ""
+    if not code.L.valid_line(line) or "." not in line:
         return "у сессии нет линии"
     if why := env_problem(env, line):
         return why
     names = [str(s.get("name", "")) for s in get_sessions() if s.get("sessionId") == sid]
     if not env.get("TAIBE_PRODUCT") or names != [f"{env['TAIBE_PRODUCT']}-{role}-{line.rpartition('.')[2]}"]:
         return "--role — только свой ключ: наследник чужой роли не открывается"
-    if os.path.lexists(lin.lfile(line, ".heir")) or any(
-            c.rpartition(".")[0] == line and (lin.read_json(p) or {}).get("role") == role for c, p in lin.line_records()):
+    if why := control_problem(sid, names[0], *get_control()):
+        return why
+    if code.heir_of(line, role):
         return "наследник у этой сессии уже есть, второй не открывается; он не поднялся — сообщите координатору"
     return handoff_problem(m.group(2), root)

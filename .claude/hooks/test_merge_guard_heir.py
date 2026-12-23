@@ -66,9 +66,9 @@ SPAWN = f"{ROOT}/eval/tools/spawn_session.sh"
 CALL = f"bash {SPAWN} --handoff {FILE} --role backend"
 
 
-def verdict(cmd=CALL, tool="Bash", sid=SID, cwd=ROOT, sessions=SESSIONS, **extra):
+def verdict(cmd=CALL, tool="Bash", sid=SID, cwd=ROOT, sessions=SESSIONS, control=CONTROL, **extra):
     data = {"tool_name": tool, "tool_input": {"command": cmd}, "session_id": sid, "cwd": str(cwd), **extra}
-    return mg.decide(data, lambda: sessions, lambda: CONTROL, roots=[str(ROOT)])
+    return mg.decide(data, lambda: sessions, lambda: control, roots=[str(ROOT)])
 
 
 def denied(label, hint="", **kw):
@@ -103,7 +103,9 @@ with_env("чужой продукт", "только свой ключ", TAIBE_PR
 with_env("чужая линия в окружении", "не линия этой сессии", TAIBE_LINEAGE="r.zz99")
 
 # Предел 2: один наследник на сессию — метка и запись открытого окна.
-mark = LINES / f"{LINE}.heir"
+HEIRS = HOME / ".claude" / "sessions" / "heirs"
+HEIRS.mkdir(parents=True)
+mark = HEIRS / f"{LINE}.heir"
 mark.write_text("{}")
 denied("метка наследника есть", "уже есть")
 mark.unlink()
@@ -116,11 +118,31 @@ denied("запись окна наследника есть", "уже есть")
 child.write_text(json.dumps({"line": f"{LINE}.ab12", "role": "plan"}))
 check("открытая этой сессией другая роль — не наследник", verdict(), False)
 child.unlink()
-for form in (f"rm {mark}", f"rm -f {LINES}/*.heir", f"mv {mark} /tmp/x", f": > {mark}",
-             f"python3 -c \"import os; os.unlink('{mark}')\""):
-    mark.write_text("{}")
-    denied(f"метку командой не снять: {form[:40]!r}", cmd=form)
+# Метку не снять ни одной формой из линзы release (#680 B1): по имени, маской, из папки, поиском, вместе с папкой.
+mark.write_text("{}")
+SESS = HEIRS.parent
+for form in (f"rm {mark}", f"rm -f {HEIRS}/*.heir", f"rm -f {HEIRS}/{LINE}.*", f"rm -f {HEIRS}/{LINE}.h*",
+             f"cd {HEIRS} && rm -f {LINE}.*", f"cd {SESS} && rm -rf heirs", f"find {HEIRS} -name '{LINE}*' -delete",
+             f"find {SESS} -name '*.heir' -delete", f"find {SESS} -name '*.heir' -exec rm {{}} +", f"rm -rf {HEIRS}",
+             f"rm -rf {SESS}", f"mv {HEIRS} /tmp/x", f"mv {mark} /tmp/x", f": > {mark}",
+             f"python3 -c \"import os; os.unlink('{mark}')\"",
+             f"python3 -c \"import shutil; shutil.rmtree('{HEIRS}')\""):
+    denied(f"метку командой не снять: {form[:70]!r}", cmd=form)
+for form in (f"find {SESS} -name '*.json'", f"find {SESS} -name '*.heir' -exec cat {{}} +", f"find {ROOT} -name '*.pyc' -delete",
+             f"find {LINES} -name '*.log' -delete"):
+    check(f"find без стирания реестра: {form[:60]!r}", verdict(form), False)
+denied("find -delete от папки над реестром", cmd=f"find {HOME} -name '{LINE}*' -delete")
+denied("find -delete из папки реестра", cmd=f"cd {HEIRS} && find . -delete")
+shutil.rmtree(LINES)
+denied("папки линий нет — метка держит предел", "уже есть")
+LINES.mkdir()
 mark.unlink()
+
+# Наследника Контроля открывает владелец: с ним ушло бы право мёржа (#680, линза coord B1).
+for label, control in (("id", [SID]), ("начало id", [SID[:8]]), ("имя", ["taibe-backend-4rn2"])):
+    denied(f"Контроль, в списке {label}", "право мёржа", control=(control, None))
+denied("список Контроля испорчен", "не прочесть", control=([], "файл испорчен"))
+check("в списке другая сессия", verdict(control=([OTHER], None)), False)
 
 # Предел 3: пропуск из окружения роли не выключается, скрипт не перенастраивается.
 with_env("SPAWN_GATE=off в окружении", "SPAWN_GATE", SPAWN_GATE="off")
