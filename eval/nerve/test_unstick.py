@@ -520,6 +520,8 @@ class PollBudgetTest(unittest.TestCase):
         meter = mock.Mock()
         meter.update.return_value = []
         meter.total.return_value = spent
+        meter.keep = timedelta(days=8)
+        meter.first.return_value = at - timedelta(hours=1)
         with mock.patch.object(budget, "Meter", return_value=meter), \
                 mock.patch.object(sources, "active_roles", return_value=["backend", "coord"]), \
                 mock.patch.object(wake, "start") as start, mock.patch.object(wake, "step") as step:

@@ -341,24 +341,26 @@ def median(xs):
     return s[n // 2] if n % 2 else (s[n // 2 - 1] + s[n // 2]) / 2
 
 
-def windows(meter, now, mark, hours=5):
-    """(начало текущего окна, [(начало, $)] прошедших окон после mark). Окно открывает первый запрос после конца
-    прошлого (минуты — вниз до 10, как в сбросах Claude Code) и длится ровно hours: без отказа оно тоже
-    кончается, а не скользит (SE-225). Запросов после конца нет — окно не открыто, начало = now.
-    mark нет или он старше корзин — фаза неизвестна: последние hours часов, прошедших окон нет."""
+def windows(meter, now, mark, exact=True, hours=5):
+    """(начало текущего окна, верно ли оно, [(начало, $, верно ли начало)] прошедших окон после mark). Окно открывает
+    первый запрос после конца прошлого (минуты — вниз до 10, как в сбросах Claude Code) и длится ровно hours: без
+    отказа оно тоже кончается, а не скользит (SE-225). Запросов после конца нет — окно не открыто, начало = now.
+    Начало верно, пока окна идут встык от верного mark; после простоя окно могли открыть не с этого Mac.
+    mark нет или он старше корзин — от первого запроса в корзинах, начало угадано."""
     span = timedelta(hours=hours)
-    if mark is None or mark > now or now - mark > meter.keep:
-        return now - span, []
+    if mark is None or now - mark > meter.keep:
+        mark, exact = now - meter.keep, False
     passed, edge = [], mark
     while True:
         first = meter.first(edge, now)
         if first is None:
-            return now, passed
+            return now, False, passed
         start = max(edge, first - timedelta(minutes=first.minute % 10))
+        exact = exact and start == edge
         edge = start + span
         if edge > now:
-            return start, passed
-        passed.append((start, meter.total(start, edge - timedelta(minutes=1))))
+            return start, exact, passed
+        passed.append((start, meter.total(start, edge - timedelta(minutes=1)), exact))
 
 
 def spend(projects_root, t_from, t_to=None, state=None):

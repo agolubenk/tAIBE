@@ -45,24 +45,28 @@ class WindowsTest(unittest.TestCase):
     def test_window_without_a_hit_ends_and_does_not_slide(self):
         """23.12: окно 15:20–20:20 прошло без отказа ($142.6, почти всё в начале); в 20:22 доля была 1.20."""
         m = meter((at(15, 21), 112.0), (at(19), 30.6), (at(20, 20), 4.8))
-        ws, passed = budget.windows(m, at(20, 22), at(15, 20))
+        ws, _, passed = budget.windows(m, at(20, 22), at(15, 20))
         self.assertEqual(ws, at(20, 20))
         self.assertAlmostEqual(m.total(ws, at(20, 22)), 4.8)
-        self.assertEqual([(s, round(u, 1)) for s, u in passed], [(at(15, 20), 142.6)])
+        self.assertEqual([(s, round(u, 1), ok) for s, u, ok in passed], [(at(15, 20), 142.6, True)])
 
     def test_after_idle_the_first_request_opens_the_window(self):
         m = meter((at(1), 5.0), (at(9, 17), 3.0))
-        ws, passed = budget.windows(m, at(10), at(0, 20))
+        ws, _, passed = budget.windows(m, at(10), at(0, 20))
         self.assertEqual((ws, len(passed)), (at(9, 10), 1))
 
+    def test_after_idle_the_start_is_a_guess(self):
+        m = meter((at(0, 25), 5.0), (at(5, 25), 5.0), (at(12), 5.0), (at(17, 5), 5.0))
+        self.assertEqual([ok for _, _, ok in budget.windows(m, at(23), at(0, 20))[2]], [True, True, False, False])
+
     def test_no_request_after_the_end_means_an_empty_window(self):
-        ws, passed = budget.windows(meter((at(1), 5.0)), at(10), at(0, 20))
+        ws, _, passed = budget.windows(meter((at(1), 5.0)), at(10), at(0, 20))
         self.assertEqual((ws, len(passed)), (at(10), 1))
 
-    def test_unknown_phase_keeps_the_last_five_hours(self):
+    def test_unknown_phase_starts_at_the_first_request_and_is_a_guess(self):
         m = meter((at(9), 3.0))
-        for mark in (None, at(9) - timedelta(days=9), at(11)):
-            self.assertEqual(budget.windows(m, at(10), mark), (at(5), []))
+        for mark in (None, at(9) - timedelta(days=9)):
+            self.assertEqual(budget.windows(m, at(10), mark), (at(9), False, []))
 
 
 class KnownTest(unittest.TestCase):
@@ -141,6 +145,47 @@ class PassTest(unittest.TestCase):
         ws, est, gate, src = self.quota(at(18))
         self.assertEqual((ws, est, gate), (at(20, 20), 121.0, None))
         self.assertEqual(src, "account", "оценка — по старым волнам, для предела задач она не годится")
+
+    def test_guessed_window_over_two_real_ones_does_not_raise_the_quota(self):
+        """Линза backend на #678: квота 100, окно 08:00 открыто не с этого Mac, угаданное 10:30–15:30 — $180."""
+        with tempfile.TemporaryDirectory() as d:
+            p = login(d, **TEAM)
+            cur = account.current(p)
+            m = meter((at(10, 30), 90.0), (at(14), 90.0), (at(15, 40), 60.0))
+            for usd, want in ((100, (100, "account")), (0, (90, "bound"))):
+                st = {"waves": [{"hit": at(0).isoformat(), "reset": at(0, 20).isoformat(), "usd": usd,
+                                 "acct": cur["id"], "tier": cur["tier"]}],
+                      "acct_seen": dict(cur, since=0.0, tier_since=0.0, switched=False)}
+                with mock.patch.dict(os.environ, {account.ENV: p}):
+                    gate = actions.window_quota(st, CFG, m, at(16))[2]
+                self.assertEqual((gate, st["quota_src"]), want)
+
+    def test_no_hit_for_ten_days_keeps_the_window_and_the_quota(self):
+        """Линза plan на #678 (N1): отказа нет дольше, чем хранятся корзины, — окно не скользит, предел не 1 навсегда."""
+        with tempfile.TemporaryDirectory() as d:
+            p = login(d, **TEAM)
+            t0 = at(0, 20, day=10)
+            st = {"waves": [{"hit": at(0, day=10).isoformat(), "reset": t0.isoformat(), "usd": 0}],
+                  "acct_seen": dict(account.current(p), since=0.0, tier_since=0.0, switched=False)}
+            m = meter()
+            with mock.patch.dict(os.environ, {account.ENV: p}):
+                for i in range(10 * 24):
+                    t = t0 + timedelta(hours=i, minutes=1)
+                    m.st["buckets"][t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M")] = 20.0
+                    m.update(d, t)  # выбрасывает корзины старше keep_days
+                    ws, _, gate = actions.window_quota(st, CFG, m, t)
+            self.assertEqual((ws, gate, st["window"]["exact"]), (t0 + timedelta(hours=235), 100.0, True))
+
+    def test_new_hit_drops_the_old_bound(self):
+        with tempfile.TemporaryDirectory() as d:
+            p = login(d, **TEAM)
+            cur = account.current(p)
+            st = {"waves": [{"hit": at(9).isoformat(), "reset": at(10).isoformat(), "usd": 80, "acct": cur["id"],
+                             "tier": cur["tier"]}],
+                  "window": {"start": at(5).timestamp(), "exact": True, "bound": 200, "key": [cur["id"], cur["tier"]]},
+                  "acct_seen": dict(cur, since=0.0, tier_since=0.0, switched=False)}
+            with mock.patch.dict(os.environ, {account.ENV: p}):
+                self.assertEqual(actions.window_quota(st, CFG, meter((at(10, 5), 8.0)), at(11))[2], 80)
 
     def limit(self, tier_since):
         with tempfile.TemporaryDirectory() as d:

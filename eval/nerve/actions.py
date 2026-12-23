@@ -52,9 +52,17 @@ def quota5(st, cfg, acct=account.CURRENT):
 def window_quota(st, cfg, meter, now_l):
     """(начало окна 5 ч, квота-оценка, квота по своему тарифу или None) — SE-225."""
     acct = account.observe(st, now_l.timestamp())
-    mark, sure = account.anchor(st["waves"], acct, now_l.timestamp())
-    ws, passed = budget.windows(meter, now_l, datetime.fromtimestamp(mark, now_l.tzinfo) if mark else None)
-    bound = max((usd for start, usd in passed if sure and account.whole(acct, start.timestamp())), default=None)
+    mark, exact = account.anchor(st["waves"], acct, now_l.timestamp())
+    seen, key, bound = st.get("window") or {}, [acct["id"], acct["tier"]] if acct else None, None
+    if seen and seen["start"] >= (mark or 0):  # отказа с тех пор не было: дальше от прошлого окна, а не от сброса —
+        mark, exact = seen["start"], seen["exact"]  # иначе через keep_days без отказа окно снова терялось бы
+        bound = seen["bound"] if seen["key"] == key else None
+    ws, exact, passed = budget.windows(meter, now_l, datetime.fromtimestamp(mark, now_l.tzinfo) if mark else None, exact)
+    # Начало угадано — 5 ч накрывают не больше двух настоящих окон, и в одном из них не меньше половины расхода.
+    bound = max([usd if sure else usd / 2 for start, usd, sure in passed if account.whole(acct, start.timestamp())] +
+                ([bound] if bound else []), default=None)
+    if ws < now_l:
+        st["window"] = {"start": ws.timestamp(), "exact": exact, "bound": bound, "key": key}
     gate_q, src = account.known(st["waves"], cfg["budget"]["waves_for_quota"], acct, bound)
     est = quota5(st, cfg, acct)
     if src == "account" or (src == "bound" and gate_q >= est):
