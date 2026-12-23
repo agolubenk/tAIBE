@@ -1,3 +1,4 @@
+import { oneLine } from "./one-line";
 import { type OpenCard, PACE_DAYS, type RowForecast } from "./plan-eta";
 import { planDocId } from "./queue-config";
 
@@ -173,7 +174,7 @@ export function dueItemData(input: {
   const lines = late.map((row) => {
     const cut =
       row.cut.length > 0 ? row.cut.join(", ") : "нечего — всё в работе";
-    return `- ${input.titles.get(row.id) ?? row.id} — срок ${day(row.planEnd)}, прогноз ${day(row.eta)}, опаздывает на ${row.lag} дн.; держать срок — в бэклог: ${cut}`;
+    return `- ${oneLine(input.titles.get(row.id) ?? row.id)} — срок ${day(row.planEnd)}, прогноз ${day(row.eta)}, опаздывает на ${row.lag} дн.; держать срок — в бэклог: ${cut}`;
   });
   return {
     kind: "decision",
