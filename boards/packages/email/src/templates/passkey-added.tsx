@@ -44,64 +44,6 @@ const messages = {
     footer: "Kaneo security email",
     unnamed: (date: string) => `Passkey from ${date}`,
   },
-  de: {
-    preview: (name: string) =>
-      `Der Passkey „${name}“ kann sich jetzt bei deinem Kaneo-Konto anmelden.`,
-    title: "Ein Passkey wurde hinzugefügt",
-    subtitle: (name: string) =>
-      `Der Passkey „${name}“ wurde deinem Konto hinzugefügt. Er meldet dich ohne Passwort an.`,
-    cta: "Das war ich nicht",
-    fallback:
-      "Button funktioniert nicht? Füge diesen Link in deinen Browser ein:",
-    noteTitle: "Warst du das?",
-    note: (days: number) =>
-      `Dann ist nichts zu tun. Warst du es nicht, öffne den Link: Er entfernt diesen Passkey und die danach erstellten API-Schlüssel und meldet alle Sitzungen ab. Der Link gilt ${days} Tage.`,
-    footer: "Kaneo Sicherheits-E-Mail",
-    unnamed: (date: string) => `Passkey vom ${date}`,
-  },
-  vi: {
-    preview: (name: string) =>
-      `Khóa truy cập "${name}" giờ có thể đăng nhập vào tài khoản Kaneo của bạn.`,
-    title: "Đã thêm một khóa truy cập",
-    subtitle: (name: string) =>
-      `Khóa truy cập "${name}" đã được thêm vào tài khoản của bạn. Khóa này đăng nhập không cần mật khẩu.`,
-    cta: "Không phải tôi",
-    fallback: "Nút không hoạt động? Dán liên kết này vào trình duyệt:",
-    noteTitle: "Có phải bạn không?",
-    note: (days: number) =>
-      `Nếu là bạn thì không cần làm gì. Nếu không phải bạn, hãy mở liên kết: nó xóa khóa này, các khóa API tạo sau nó và đăng xuất mọi phiên. Liên kết có hiệu lực trong ${days} ngày.`,
-    footer: "Email bảo mật Kaneo",
-    unnamed: (date: string) => `Khóa truy cập ngày ${date}`,
-  },
-  ja: {
-    preview: (name: string) =>
-      `パスキー「${name}」で Kaneo アカウントにサインインできるようになりました。`,
-    title: "パスキーが追加されました",
-    subtitle: (name: string) =>
-      `パスキー「${name}」があなたのアカウントに追加されました。パスワードなしでサインインできます。`,
-    cta: "心当たりがない",
-    fallback:
-      "ボタンが機能しない場合は、このリンクをブラウザに貼り付けてください：",
-    noteTitle: "あなたが追加しましたか？",
-    note: (days: number) =>
-      `その場合は何もする必要はありません。心当たりがない場合はリンクを開いてください。このパスキーとその後に作成された API キーを削除し、すべてのセッションからサインアウトします。リンクの有効期限は${days}日です。`,
-    footer: "Kaneo セキュリティメール",
-    unnamed: (date: string) => `${date} のパスキー`,
-  },
-  "zh-tw": {
-    preview: (name: string) =>
-      `通行金鑰「${name}」現在可以登入你的 Kaneo 帳號。`,
-    title: "已新增通行金鑰",
-    subtitle: (name: string) =>
-      `通行金鑰「${name}」已新增至你的帳號，可以不用密碼登入。`,
-    cta: "不是我",
-    fallback: "按鈕無法使用？請將此連結貼到瀏覽器：",
-    noteTitle: "是你本人嗎？",
-    note: (days: number) =>
-      `如果是你，就不需要做任何事。如果不是你，請開啟連結：它會移除這把金鑰與之後建立的 API 金鑰，並登出所有工作階段。連結在 ${days} 天內有效。`,
-    footer: "Kaneo 安全性通知",
-    unnamed: (date: string) => `${date} 的通行金鑰`,
-  },
   ru: {
     preview: (name: string) =>
       `С ключом входа «${name}» теперь можно войти в аккаунт Kaneo.`,
@@ -120,10 +62,6 @@ const messages = {
 
 const subjects = {
   en: (name: string) => `A passkey was added to your Kaneo account: ${name}`,
-  de: (name: string) => `Neuer Passkey in deinem Kaneo-Konto: ${name}`,
-  vi: (name: string) => `Đã thêm khóa truy cập vào tài khoản Kaneo: ${name}`,
-  ja: (name: string) => `Kaneo アカウントにパスキーが追加されました：${name}`,
-  "zh-tw": (name: string) => `你的 Kaneo 帳號新增了通行金鑰：${name}`,
   ru: (name: string) => `К аккаунту Kaneo добавлен ключ входа: ${name}`,
 } as const;
 

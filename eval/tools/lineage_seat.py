@@ -38,7 +38,8 @@ import re
 import subprocess
 import sys
 
-from lineage import ancestor_claude, argv0, make_log, norm, projects_dir, read_json, session_line, sessions_dir
+from lineage import (ancestor_claude, argv0, make_log, norm, projects_dirs, read_json, session_files, session_json,
+                     session_line)
 from lineage_guard import SID_RE, entry_is, hand_control, successor_sid
 from lineage_guard_fs import GUARD, guard_dirs, main_root, read_control, take_pins
 
@@ -152,7 +153,7 @@ def product_of(cwd, roots):
 def live_sessions(procs):
     """{sessionId: cwd} живых сессий claude: запись реестра того же старта."""
     out = {}
-    for f in sorted(sessions_dir().glob("*.json")):
+    for f in session_files():
         d = read_json(f)
         if not isinstance(d, dict):
             continue
@@ -166,7 +167,7 @@ def transcript(entry):
     """(sessionId, cwd) мёртвой записи по её транскрипту; None — нет транскрипта, их несколько или cwd в нём нет."""
     if not ENTRY_RE.fullmatch(entry):
         return None
-    found = sorted(glob.glob(os.path.join(glob.escape(str(projects_dir())), "*", entry + "*.jsonl")))
+    found = sorted(f for d in projects_dirs() for f in glob.glob(os.path.join(glob.escape(str(d)), "*", entry + "*.jsonl")))
     if len(found) != 1:
         return None
     try:
@@ -257,7 +258,7 @@ def successor(sx, procs, tty, line, root, genome, product):
     sid, why = successor_sid(procs, s, tty)
     if not sid:
         return None, why
-    d = read_json(sessions_dir() / f"{s.pid}.json") or {}
+    d = session_json(s.pid) or {}
     if not d.get("cwd") or os.path.realpath(str(d["cwd"])) != os.path.realpath(root):
         return None, f"release {s.pid} не в корне продукта ({d.get('cwd')})"
     return sid, None

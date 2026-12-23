@@ -113,6 +113,26 @@ class UpTest(Base):
         self.run_up(limit=4)
         self.assertEqual(len(self.spawned), 4)
 
+    def test_glm_code_caps_team_at_four_and_wakes(self):
+        (Path(self.tmp.name) / "harness").write_text("glm-code\n")  # владелец 16.12: GLM Lite — до 4 ролей
+        woke = []
+        with mock.patch.object(TP, "glm_wake", woke.append):
+            self.run_up()
+        self.assertEqual(self.spawned, [("hr-helper", "coord"), ("taibe", "coord"), ("hr-helper", "release"),
+                                        ("taibe", "release")])
+        self.assertTrue(any("GLM Code — до 4" in m for m in self.log))
+        self.assertEqual(self.notes, [])  # предел GLM — не «мало памяти»: записки владельцу нет
+        self.assertEqual(TP.load_state().get("cap"), 12)  # сохранённый потолок — памяти, не GLM: смена на Claude — сразу 12
+        self.assertEqual(len(woke), 1)  # проход побудки GLM — после открытия ролей
+
+    def test_glm_wake_skipped_for_claude_and_on_pause(self):
+        with mock.patch("glm_wake.wake") as gw:
+            TP.glm_wake(self.log.append)  # исполнитель claude
+            (Path(self.tmp.name) / "harness").write_text("glm-code\n")
+            TP.pause_path().write_text("x")
+            TP.glm_wake(self.log.append)
+        gw.assert_not_called()
+
     def test_owner_split_from_queue_and_note(self):
         self.choice = "8-4"
         self.run_up()
@@ -346,6 +366,11 @@ class KeepTest(Base):
         self.assertEqual(self.keep("taibe", "owner"), (True, ""))  # не роль команды
         with mock.patch.object(TP, "config", side_effect=OSError("instances")):
             self.assertEqual(TP.keep("taibe", "plan"), (True, ""))
+
+    def test_glm_code_successor_only_within_cap(self):
+        (Path(self.tmp.name) / "harness").write_text("glm-code\n")
+        self.assertTrue(self.keep("taibe", "release")[0])     # 4-я в порядке плана
+        self.assertFalse(self.keep("taibe", "backend")[0])    # 6-я: сверх потолка GLM — наследника нет
 
     def test_pause_does_not_stop_a_successor(self):
         self.choice = "pause"

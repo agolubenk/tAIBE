@@ -15,7 +15,7 @@
 * знания проекта и единые знания ИИ-сервисов (правила, роли `CLAUDE.md`, правила Continue,
   память Claude Code и claude-mem) — источники и приватность в knowledge_sources.py.
 
-Эмбеддинги (`nomic-embed-text`, 0.3 GB) считаются только для новых/изменённых документов:
+Эмбеддинги (`qwen3-embedding:0.6b`, 0.6 GB, Ollama Mac) считаются только для новых/изменённых документов:
 ключ — `content_hash`. Полный пересчёт (карточки + записи `docs/plans/done/`, сотни документов) — один раз.
 """
 from __future__ import annotations

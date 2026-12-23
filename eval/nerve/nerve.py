@@ -81,6 +81,7 @@ class Ctx:
         self.state = load_json(os.path.join(state_dir, "state.json"), {})
         self.journal = Journal(os.path.join(state_dir, "journal.jsonl"))
         self._token = None
+        self.token_name = "OQ_TOKEN"   # секрет токена очереди; другой продукт — OQ_TOKEN_<slug> (peer_contexts)
         self.emitted = 0
         self.peers = None              # {slug: Ctx} других активных продуктов (attach_peers), None — не собраны
 
@@ -114,13 +115,22 @@ class Ctx:
                                              if kind == "limit.resume" else ["coord"], text, src))
         return ok
 
+    def _secret(self, name):
+        p = subprocess.run(["bash", self.cfg["queue"]["secret_cmd"], name], capture_output=True, text=True,
+                           timeout=20, cwd=self.cfg["repo_root"])
+        return p.stdout.strip()
+
     def oq_token(self):
+        """Токен очереди продукта: основной — OQ_TOKEN, другой — OQ_TOKEN_<slug> (имя как tokenName у owner-queue-mcp).
+        Токен продукта видит только свой продукт: срез «Сессий» другого продукта токеном основного консоль не примет.
+        Секрета продукта нет — OQ_TOKEN (как у owner-queue-mcp): консоль откажет явно, а не молча."""
         if self._token is None:
-            p = subprocess.run(["bash", self.cfg["queue"]["secret_cmd"], "OQ_TOKEN"], capture_output=True, text=True,
-                               timeout=20, cwd=self.cfg["repo_root"])
-            self._token = p.stdout.strip()
+            self._token = self._secret(self.token_name)
+            if not self._token and self.token_name != "OQ_TOKEN":
+                print(f"нет {self.token_name} — работаю с OQ_TOKEN", file=sys.stderr, flush=True)
+                self._token = self._secret("OQ_TOKEN")
             if not self._token:
-                raise RuntimeError("нет OQ_TOKEN (mcp-secret.sh)")
+                raise RuntimeError(f"нет {self.token_name} (mcp-secret.sh)")
         return self._token
 
     def write_mode(self, mode):
@@ -200,6 +210,7 @@ def peer_contexts(deliver, loaded=None):
         os.makedirs(pdir, exist_ok=True)
         open(os.path.join(pdir, "journal.jsonl"), "a").close()
         ctx = Ctx(pcfg, pdir)
+        ctx.token_name = f"OQ_TOKEN_{slug}"
         ctx.deliver = deliver and bool(ctx.state.get("seeded"))
         peers[slug] = ctx
     return peers

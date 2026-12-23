@@ -5,10 +5,6 @@
   "mcp-search": [{ "label": "claude-mem", "url": "http://127.0.0.1:37701/" }],
   "dams-rag": [{ "label": "AI-tooling", "url": "http://127.0.0.1:8788/" }],
   "git": [{ "label": "коммиты", "url": "https://github.com/agolubenk/HR_Helper-v2/commits/main" }],
-  "github": [
-    { "label": "репозиторий", "url": "https://github.com/agolubenk/HR_Helper-v2" },
-    { "label": "PR", "url": "https://github.com/agolubenk/HR_Helper-v2/pulls" }
-  ],
   "sentry": [{ "label": "Sentry", "url": "https://sentry.io/" }],
   "cloudflare": [{ "label": "Cloudflare", "url": "https://dash.cloudflare.com/" }],
   "context7": [{ "label": "Context7", "url": "https://context7.com/" }],
