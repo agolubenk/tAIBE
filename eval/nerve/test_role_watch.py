@@ -5,6 +5,7 @@ answer to coord, while the coord transcript does not grow for 15 minutes, gets a
 
 Run: python3 -I -m unittest discover -s eval/nerve -p 'test_role_watch.py'
 """
+import json
 import os
 import sys
 import tempfile
@@ -87,11 +88,52 @@ class LiftWatchTest(QueueBase):
                 self.poll(ctx)
                 self.assertEqual(len([k for k, _ in self.alerts(self.d) if k.endswith(role)]), want)
 
-    def test_a_role_without_enter_gets_no_watch(self):  # it alerts at once (PR A) or has no task
+    def test_a_role_without_enter_is_checked_again_after_5_minutes(self):  # SE-240
+        """22.12: five alarms were false, the roles went on alone within 3 minutes."""
+        path = os.path.join(self.d, "plan.jsonl")
+        at = NOW + timedelta(seconds=30)
+        old, new = NOW - timedelta(hours=1), at
+        refusal = {"isApiErrorMessage": True, "message": {"content": [
+            {"type": "text", "text": "You've hit your session limit · resets 7:20pm (Europe/Minsk)"}]}}
+
+        def line(ts, **extra):
+            return json.dumps(dict({"type": "assistant", "timestamp": ts.isoformat()}, **extra))
+        for name, text, mtime, want in (
+                ("answered", line(new), at, 0),
+                ("a new refusal: the next lift takes it", line(new, **refusal), at, 0),
+                ("a large output only", '{"type":"user"}', at, 0),
+                ("only Esc wrote to the file", line(old, **refusal) + '\n{"type":"user"}', at, 1),
+                ("the file did not grow", line(old), old, 1),
+                ("no transcript", None, None, 1)):
+            with self.subTest(name), tempfile.TemporaryDirectory() as d:
+                self.items.clear()
+                ctx = Ctx(d)
+                task(ctx, ["plan"])
+                self.lift(ctx, [PANES[1]])
+                self.assertEqual([(w["kind"], w["role"], w["key"]) for w in ctx.state["role_watch"]],
+                                 [("stuck", "plan", KEY + "r.cd34")])
+                self.seen["hr-helper"] = {}
+                if text is not None:
+                    with open(path, "w", encoding="utf-8") as f:
+                        f.write(text + "\n")
+                    self.seen["hr-helper"] = {"plan": (path, mtime.timestamp())}
+                self.poll(ctx, NOW + timedelta(seconds=role_watch.RECHECK_S - 1))
+                self.assertEqual((self.alerts(d), len(ctx.state["role_watch"])), ([], 1))
+                self.poll(ctx, NOW + timedelta(seconds=role_watch.RECHECK_S))
+                self.assertEqual((len(self.alerts(d)), len(self.items), ctx.state["role_watch"]), (want, want, []))
+
+    def test_a_busy_role_or_a_role_without_a_task_gets_no_watch(self):
         ctx = Ctx(self.d)
-        task(ctx, ["plan", "release"])
+        task(ctx, ["release"])
         self.lift(ctx, PANES[1:3])
         self.assertEqual(ctx.state.get("role_watch", []), [])
+
+    def test_a_role_outside_the_team_alerts_at_once(self):  # map_roles does not see it: no second check
+        ctx = Ctx(self.d)
+        task(ctx, ["ghost"])
+        self.lift(ctx, [("r.cd34", "ghost") + PANES[1][2:]])
+        self.assertEqual((self.alerts(self.d), ctx.state.get("role_watch", [])),
+                         ([(KEY + "r.cd34", ["coord", "release"])], []))
 
     def test_one_alert_per_line_and_lift_and_one_watch_per_key(self):
         ctx = Ctx(self.d)
@@ -116,7 +158,7 @@ class LiftWatchTest(QueueBase):
             self.assertEqual((self.alerts(pd), self.alerts(self.d)), ([(KEY + "r.ab12", ["coord", "release"])], []))
         self.assertEqual(self.mapped, ["taibe"])
         self.assertEqual([(slug, iid) for slug, iid, _, _ in self.items],
-                         [("hr-helper", "taibe-c-limit-stuck-2810-1440-ab12")])
+                         [("taibe", "taibe-c-limit-stuck-2810-1440-ab12")])
 
     def test_the_real_map_roles_sees_a_transcript_of_the_role(self):
         self.map_patch.stop()
