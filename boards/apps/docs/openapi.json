@@ -4821,6 +4821,79 @@
         ],
         "additionalProperties": false
       },
+      "ForestWorkspaceGuardRunResult": {
+        "type": "object",
+        "properties": {
+          "matched": {
+            "type": "integer",
+            "description": "The ci cards of the workspace the run went to, at most 50 (CI_MATCH_LIMIT): 50 can mean that more cards match. 0 when none match. A card that already had this runUrl counts too."
+          }
+        },
+        "required": [
+          "matched"
+        ]
+      },
+      "ForestWorkspaceGuardRunRequest": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "type": "string",
+            "maxLength": 200,
+            "pattern": "^[\\w.-]+\\/[\\w.-]+$"
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "The workflow path; a suffix «@…» is dropped. It matches guard.ref by the path or by the file name."
+          },
+          "runUrl": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "runId": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "green",
+              "red"
+            ]
+          },
+          "ranAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "runCreatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "attempt": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10000
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "At most 500 UTF-16 units; secrets in it are stored as [REDACTED:<kind>]."
+          }
+        },
+        "required": [
+          "repo",
+          "path",
+          "runUrl",
+          "runId",
+          "status",
+          "ranAt",
+          "runCreatedAt",
+          "attempt"
+        ],
+        "additionalProperties": false
+      },
       "ForestCardHistory": {
         "type": "object",
         "properties": {
@@ -28583,6 +28656,101 @@
           },
           "409": {
             "description": "not_check: the card is not a check card; ci_card: a ci card takes runs only from CI",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "too_large: the body is over 8 KB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/ApiKeyRateLimited"
+          }
+        }
+      }
+    },
+    "/forest/{workspaceId}/guard-runs": {
+      "post": {
+        "operationId": "recordForestWorkspaceGuardRun",
+        "tags": [
+          "Forest"
+        ],
+        "summary": "Record a CI run on the ci cards it guards",
+        "description": "TB-45 rule 7. The owner's session or a guard-runs key (A2: metadata access guard-runs, guardRepos, one workspace). The run goes to the check cards of the workspace with guard.kind ci, guard.repo equal to repo (no case) and guard.ref equal to path without «@…» or to its file name: at most 50 cards, the first by ascending task id, each card under its own lock, by the rules of the card route. No match is 200 {matched: 0}. A repeat of a run (same runUrl) writes nothing new and answers the same matched; a rerun sends its own runUrl (…/attempts/N).",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "workspaceId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForestWorkspaceGuardRunRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The number of cards the run went to",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForestWorkspaceGuardRunResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body does not pass the schema (runUrl outside https://github.com/{repo}/actions/runs/ too), or run_in_future",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "owner_session_required: neither the owner's session nor a guard-runs key; repo_not_allowed: repo outside the key's list; API_KEY_GUARD_RUNS_ONLY or API_KEY_WORKSPACE_SCOPE for the key elsewhere",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Workspace not found",
             "content": {
               "application/json": {
                 "schema": {

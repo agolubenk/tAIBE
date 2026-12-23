@@ -36,6 +36,21 @@ for env_extra, want in [({"CLAUDE_BIN": "/opt/x y/claude-nongene"}, "export CLAU
     if got != ([want] if want else []):
         failed += 1
         print("FAIL: CLAUDE_BIN in launcher", env_extra, "->", got)
+
+# Исполнитель GLM Code (16.12): CLAUDE_BIN, унаследованный от роли (сам claude — его ставит glm-code; glm_role.sh),
+# заменяет выбор владельца — наследник роли GLM тоже на GLM. Своя обёртка вызывающего остаётся.
+with tempfile.TemporaryDirectory() as hd:
+    hf = os.path.join(hd, "harness")
+    with open(hf, "w") as f:
+        f.write("glm-code\n")
+    for inherited, want_glm in [("/Users/x/.local/bin/claude", True), ("", True), ("/opt/x y/claude-nongene", False)]:
+        got = [ln for ln in dry_run({"CLAUDE_BIN": inherited, "TAIBE_HARNESS_FILE": hf}).stdout.splitlines()
+               if ln.startswith("export CLAUDE_BIN=")]
+        ok = (len(got) == 1 and got[0].rstrip("'").endswith("/glm_role.sh")) if want_glm \
+            else got == ["export CLAUDE_BIN='/opt/x y/claude-nongene'"]
+        if not ok:
+            failed += 1
+            print("FAIL: harness glm-code, inherited CLAUDE_BIN", repr(inherited), "->", got)
 proc = dry_run({"CLAUDE_CODE_CHILD_SESSION": "1", "CLAUDECODE": "1", "TAIBE_LINEAGE": "r.ab12"})
 lines = proc.stdout.splitlines()
 unset_at = next((i for i, ln in enumerate(lines) if ln.startswith("unset ") and "CLAUDE_CODE_CHILD_SESSION" in ln), None)

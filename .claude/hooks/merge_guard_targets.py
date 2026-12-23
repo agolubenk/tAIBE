@@ -1,0 +1,95 @@
+"""Expand write-target masks before checking protected paths."""
+import re
+
+from merge_guard_expand import BRACE, NAMES_MAX, SEQ, brace_words
+from merge_guard_files import BRACE_CCL, EMULATE, GLOB, SHELL_OPTS, Unread, _budget, _paths
+
+
+def _raw_words(text):
+    words, value, active, quote, escaped = [], [], [], None, False
+    for char in text:
+        if escaped:
+            if char != "\n":
+                value.append(char)
+                active.append(False)
+            escaped = False
+        elif quote:
+            if char == quote:
+                quote = None
+            else:
+                value.append(char)
+                active.append(False)
+        elif char == "\\":
+            escaped = True
+        elif char in ("'", '"'):
+            quote = char
+        elif char.isspace() or char in ";&|()<>":
+            if value:
+                words.append(("".join(value), active))
+                value, active = [], []
+        else:
+            value.append(char)
+            active.append(char in "*?[]{}")
+    if escaped:
+        value.append("\\")
+        active.append(False)
+    if value:
+        words.append(("".join(value), active))
+    return words
+
+
+def _is_active_pattern(target, value, active):
+    if any(enabled and char in "*?[]" for char, enabled in zip(value, active)):
+        return True
+    return bool(BRACE.search(target) or SEQ.search(target) or BRACE_CCL.search(target)) and any(
+        enabled and char in "{}" for char, enabled in zip(value, active))
+
+
+def _active_masks(targets, raw_text):
+    if not any(char in "*?[]{}" for target in targets for char in target):
+        return [False] * len(targets)
+    words, result = _raw_words(raw_text), []
+    for target in reversed(targets):
+        if not any(char in "*?[]{}" for char in target):
+            result.append(False)
+            continue
+        matches = [(value, active) for value, active in words if value == target]
+        if not matches:
+            result.append(True)
+            continue
+        result.append(any(_is_active_pattern(target, value, active) for value, active in matches))
+    return list(reversed(result))
+
+
+def write_target_findings(targets, cwd, roots, protected, shell_text="", raw_text=""):
+    """Return protected write targets, including paths selected by shell globs."""
+    targets = [target for target in targets if target and not target.startswith("-")]
+    if not targets:
+        return []
+
+    active_masks = _active_masks(targets, raw_text or shell_text)
+    unquoted = re.sub(r"['\"\\]", "", shell_text.casefold())
+    normalized = re.sub(r"[_-]", "", unquoted)
+    try:
+        if (SHELL_OPTS.search(normalized) or EMULATE.search(unquoted)) and any(active_masks):
+            raise Unread("опция оболочки меняет, что находит маска")
+
+        found = []
+        for target, active in zip(targets, active_masks):
+            if active and BRACE_CCL.search(target):
+                raise Unread("скобки `{…}` без `,` и `..` — с `braceccl` это буквы")
+            expanded = brace_words(target) if active and (BRACE.search(target) or SEQ.search(target)) else [target]
+            if len(expanded) > NAMES_MAX:
+                raise Unread("скобки раскрываются шире предела")
+            for word in expanded:
+                paths = _paths(cwd, word) if active and GLOB.search(word) else [word]
+                for candidate in dict.fromkeys(paths):
+                    if active:
+                        _budget()
+                    if path := protected(candidate, cwd, roots):
+                        found.append(("file", path))
+                        return found
+        return found
+    except Unread as error:
+        detail = " ".join(targets)[:80]
+        return [("file", f"{detail} (цель записи: {error} — назовите пути словами, SE-196)")]

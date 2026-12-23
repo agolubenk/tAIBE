@@ -42,7 +42,7 @@
 | любой другой id | модель OpenRouter с этим id; за ней запасные из `free` (снятая или упёршаяся в лимит модель не роняет запрос, подмена видна в `x-gateway-model`; пауза выбранной до 10 с — шлюз ждёт её, а не подменяет). Платный id при `GW_OPENROUTER_FREE_ONLY=1` (по умолчанию) в OpenRouter не уходит: вместо него `:free`-вариант, если он есть, иначе пул `free` |
 
 Автокомплит и эмбеддинги Continue идут не через шлюз, а прямо в Ollama: `tiel-coder-fim:latest` и
-`nomic-embed-text:latest` (`GW_CONTINUE_AUTOCOMPLETE`/`GW_CONTINUE_EMBED`) — исключения из замка, см. «Мимо замка». FIM-эндпоинта `/completions` у Z.AI нет —
+`qwen3-embedding:0.6b` (`GW_CONTINUE_AUTOCOMPLETE`/`GW_CONTINUE_EMBED`) — исключения из замка, см. «Мимо замка». FIM-эндпоинта `/completions` у Z.AI нет —
 облачный GLM в роли autocomplete давал `HTTP 404 … api.z.ai/api/paas/v4/completions`. Шлюз запрос на
 `/v1/completions` в GLM не отправляет и не подменяет локальной чатовой моделью (та вернула бы текст вместо
 дополнения кода и на каждой паузе набора меняла бы модель в памяти Ollama): GLM-модель на этом пути — сразу 503 с причиной. FIM-модель (`fim` в имени или `num_predict` ≤ 256) в чатовые пулы не входит.
@@ -82,7 +82,7 @@
 | Клиент | Почему без замка |
 |---|---|
 | Автокомплит Continue (`tiel-coder-fim:latest`) | подсказка на каждой паузе набора; ждать вызов консилиума нельзя (`modelTimeout` 15 с) |
-| Эмбеддинги Continue (`nomic-embed-text:latest`, индексация; профили `.continue/agents/config.yaml` и корневой `.continue/config.yaml`, «Nomic Embed Text — Codebase») | малая модель, малые пачки (`maxBatchSize` 8) |
+| Эмбеддинги Continue (`qwen3-embedding:0.6b`, индексация; профили `.continue/agents/config.yaml` и корневой `.continue/config.yaml`, «Qwen3 Embedding 0.6B — Codebase») | малая модель, малые пачки (`maxBatchSize` 8) |
 | Воркер блокнота t-boards (`boards/deploy/vps/mac/notebook-worker.mjs`, `/api/embed`) | эмбеддинги, вызовы по одному в процессе |
 | Backend продукта в docker | OPS-28 |
 | Ручные команды в терминале (`ollama run`, `curl`), Strix профиль A (`infra/scripts/security/.env.strix.example`) | запускает человек, видит очередь сам |

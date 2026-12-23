@@ -70,6 +70,45 @@ def projects_dir():
     return Path(os.environ.get("CLAUDE_PROJECTS_DIR") or Path.home() / ".claude" / "projects")
 
 
+# Харнесс-агностичность (владелец 16.12, eval/tools/harness.py): роль на GLM — тот же Claude Code с
+# CLAUDE_CONFIG_DIR=~/.glm-code, её sessions/<pid>.json и транскрипты лежат там. Живые сессии, линии и сторожа
+# смотрят все дома; переменные CLAUDE_SESSIONS_DIR / CLAUDE_PROJECTS_DIR (тесты, ручной разбор) — только свой.
+def glm_home():
+    """Конфиг-дом glm-code (CLAUDE_CONFIG_DIR его сессий): GLM_CODE_HOME или ~/.glm-code."""
+    return Path(os.environ.get("GLM_CODE_HOME") or Path.home() / ".glm-code")
+
+
+def homes():
+    """Конфиг-дома харнессов: ~/.claude (claude) и дом glm-code. Первый — основной."""
+    return [Path.home() / ".claude", glm_home()]
+
+
+def sessions_dirs():
+    return [sessions_dir()] if os.environ.get("CLAUDE_SESSIONS_DIR") else [h / "sessions" for h in homes()]
+
+
+def projects_dirs():
+    return [projects_dir()] if os.environ.get("CLAUDE_PROJECTS_DIR") else [h / "projects" for h in homes()]
+
+
+def session_files():
+    """Файлы sessions/*.json всех домов, по имени внутри дома."""
+    return [f for d in sessions_dirs() if d.is_dir() for f in sorted(d.glob("*.json"))]
+
+
+def session_json(pid):
+    """sessions/<pid>.json сессии pid из любого дома. Файл есть в двух домах (старый pid в одном, живой в другом) —
+    свежий по mtime: живая сессия пишет свой файл при каждой смене статуса."""
+    found = []
+    for d in sessions_dirs():
+        f = d / f"{pid}.json"
+        try:
+            found.append((f.stat().st_mtime, f))
+        except OSError:
+            continue
+    return read_json(max(found)[1]) if found else None
+
+
 def norm(s):
     return " ".join(str(s or "").split())
 
@@ -217,7 +256,7 @@ class Sys:
         return vals[-1] if vals else None
 
     def status(self, pid):
-        d = read_json(sessions_dir() / f"{pid}.json")
+        d = session_json(pid)
         return d.get("status") if isinstance(d, dict) else None
 
     def kill(self, pid, sig):
@@ -321,7 +360,7 @@ def transcript_line(session_id):
     сообщения в аргументах (так 05.11 воскресили роли после лимита). Правило чтения — first_prompt_line (TB-122)."""
     if not re.fullmatch(r"[0-9a-f-]{36}", str(session_id or "")):
         return None
-    for f in sorted(projects_dir().glob(f"*/{session_id}.jsonl")):
+    for f in [f for d in projects_dirs() for f in sorted(d.glob(f"*/{session_id}.jsonl"))]:
         try:
             return first_prompt_line(f)
         except OSError:
@@ -338,7 +377,7 @@ def session_line(sx, p):
     m = LINE_ARG_RE.search(p.command)
     if m:
         return m.group(1)
-    d = read_json(sessions_dir() / f"{p.pid}.json")
+    d = session_json(p.pid)
     if isinstance(d, dict) and norm(d.get("procStart")) == norm(p.start):
         return transcript_line(d.get("sessionId"))
     return None

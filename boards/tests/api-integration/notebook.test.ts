@@ -76,7 +76,7 @@ describe("API integration: notebook", () => {
 
     const list = await nb.owner("GET", "/sources");
     expect(list.status).toBe(200);
-    expect(list.body.model).toBe("nomic-embed-text");
+    expect(list.body.model).toBe("qwen3-embedding:0.6b");
     expect(list.body.sources).toEqual([
       expect.objectContaining({
         ref: "docs/forest.md",
@@ -144,7 +144,7 @@ describe("API integration: notebook", () => {
     );
 
     const saved = await nb.worker("POST", "/embed/results", {
-      model: "nomic-embed-text",
+      model: "qwen3-embedding:0.6b",
       items: chunks.map((item) => ({
         kind: item.kind,
         id: item.id,
@@ -171,7 +171,7 @@ describe("API integration: notebook", () => {
       text: "чем заканчивается история",
     });
     await nb.worker("POST", "/embed/results", {
-      model: "nomic-embed-text",
+      model: "qwen3-embedding:0.6b",
       items: [
         {
           kind: "query",
@@ -201,7 +201,7 @@ describe("API integration: notebook", () => {
       .items;
     expect(chunks).toHaveLength(3);
     await nb.worker("POST", "/embed/results", {
-      model: "nomic-embed-text",
+      model: "qwen3-embedding:0.6b",
       items: chunks.map((item) => ({
         kind: item.kind,
         id: item.id,
@@ -224,7 +224,7 @@ describe("API integration: notebook", () => {
       const [query] = (await nb.worker("GET", "/embed/work?wait=5")).body
         .items as Item[];
       await nb.worker("POST", "/embed/results", {
-        model: "nomic-embed-text",
+        model: "qwen3-embedding:0.6b",
         items: [
           {
             kind: "query",
@@ -260,7 +260,7 @@ describe("API integration: notebook", () => {
     });
     expect(wrongModel.status).toBe(409);
     const broken = await nb.worker("POST", "/embed/results", {
-      model: "nomic-embed-text",
+      model: "qwen3-embedding:0.6b",
       items: [
         // A chunk replaced meanwhile: skipped, not an error.
         { kind: "chunk", id: "gone", embedding: vectorFor("x") },

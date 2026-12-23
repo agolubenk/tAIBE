@@ -20,10 +20,18 @@ import {
 const POLL_WAIT_S = 25;
 const BACKOFF_MS = [5_000, 15_000, 60_000];
 
-// nomic-embed-text was trained with task prefixes; other models get raw text.
+// Model cards: nomic-embed-text was trained with task prefixes; Qwen3-Embedding
+// wants an instruction on the query only, documents raw. Changing the query
+// text does not re-embed chunks. Other models get raw text.
 const PREFIX = { query: "search_query: ", chunk: "search_document: " };
-const prefixed = (model, item) =>
-  model.startsWith("nomic-embed") ? PREFIX[item.kind] + item.text : item.text;
+const QWEN_QUERY =
+  "Instruct: Given a search query, retrieve relevant passages from the team's documents\nQuery:";
+const prefixed = (model, item) => {
+  if (model.startsWith("nomic-embed")) return PREFIX[item.kind] + item.text;
+  if (model.startsWith("qwen3-embedding") && item.kind === "query")
+    return QWEN_QUERY + item.text;
+  return item.text;
+};
 
 // Float32 little-endian, as the API stores it (Apple silicon and x86 are LE).
 const toBase64 = (vector) =>

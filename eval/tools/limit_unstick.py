@@ -168,7 +168,7 @@ def sessions_on(sx, tty, procs=None):
     out = []
     for p in (procs or sx.procs()).values():
         if L.argv0(p) == "claude" and "/dev/" + p.tty == tty:
-            d = L.read_json(L.sessions_dir() / f"{p.pid}.json")
+            d = L.session_json(p.pid)
             if isinstance(d, dict) and d.get("kind", "interactive") == "interactive":
                 out.append(d)
     return out
