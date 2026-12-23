@@ -12,11 +12,21 @@
 // 17.6 times for linear work (30 busy processes on 15 cores, 100 checks, 8 over
 // MAX_GROWTH). CPU time does not count the time the work waited for the CPU:
 // 3.6 to 4.5 times on the same machine, 0 over.
+//
+// TB-237: Linux moves the CPU time of a running thread only at a timer tick
+// (steps of 1 ms in Docker on a Mac; 4 ms with a 250 Hz kernel), macOS moves it
+// all the time. A run shorter than a tick read as 0: CI saw growth 59.98 for
+// linear work, 3 ms against the 0.05 ms floor. So each size runs again until
+// it has used MIN_TOTAL_MS, many ticks, and counts the mean of these runs.
 export const SCALE = 4;
 // Between the linear SCALE and the quadratic SCALE².
 export const MAX_GROWTH = 10;
 const ROUNDS = 3;
-// A run shorter than the clock can tell apart counts as this long.
+const MIN_TOTAL_MS = 20;
+// Work that waits uses almost no CPU time and would never reach MIN_TOTAL_MS:
+// the repeats stop after this much wall time.
+const MAX_WALL_MS = 1_000;
+// All runs of one size together count as at least this long, never 0.
 const MIN_MS = 0.05;
 
 // CPU time of this thread in microseconds (CI Node 24 and the Mac Node 22.23
@@ -30,14 +40,22 @@ function cpuMicros(): number {
   return used.user + used.system;
 }
 
+// Mean CPU time of one run, in milliseconds.
 function timed(run: () => unknown): number {
+  const deadline = performance.now() + MAX_WALL_MS;
   const started = cpuMicros();
-  run();
-  return Math.max((cpuMicros() - started) / 1000, MIN_MS);
+  let runs = 0;
+  let total = 0;
+  do {
+    run();
+    runs += 1;
+    total = (cpuMicros() - started) / 1000;
+  } while (total < MIN_TOTAL_MS && performance.now() < deadline);
+  return Math.max(total, MIN_MS) / runs;
 }
 
 // How many times the work grows from n / SCALE to n. Each size counts its
-// fastest run: a pause of the runner only makes a run slower, so the check
+// fastest round: a pause of the runner only makes a round slower, so the check
 // takes up to ROUNDS rounds before it reports a growth. The inputs are built
 // before the clock starts, and the first run, with cold code, is not counted.
 export function growth<T>(

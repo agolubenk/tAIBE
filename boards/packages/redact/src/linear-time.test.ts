@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { growth, MAX_GROWTH, SCALE } from "../fixtures/linear-time.js";
 
 // TB-205: the time tests of redact and restore pass only if the growth check
@@ -21,7 +21,30 @@ function sumPairs(items: Int32Array): number {
   return total;
 }
 
+// TB-237: a CPU clock that moves in steps of 4 ms, like Linux at 250 Hz. The
+// work moves it by a known time; `phase` is where in a step the check starts.
+const STEP_MICROS = 4_000;
+function steppedGrowth(phase: number, micros: (n: number) => number): number {
+  let used = phase;
+  vi.spyOn(process, "threadCpuUsage").mockImplementation(() => ({
+    user: Math.floor(used / STEP_MICROS) * STEP_MICROS,
+    system: 0,
+  }));
+  return growth(
+    (n) => n,
+    (n) => {
+      used += micros(n);
+    },
+    3_000,
+  );
+}
+const phases = Array.from({ length: 40 }, (_, i) => i * 100);
+
 describe("growth", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("keeps the limit between linear and quadratic growth", () => {
     expect(MAX_GROWTH).toBeGreaterThan(SCALE);
     expect(MAX_GROWTH).toBeLessThan(SCALE * SCALE);
@@ -43,6 +66,20 @@ describe("growth", () => {
         1_000,
       ),
     ).toBeLessThan(MAX_GROWTH);
+  });
+
+  // The small run takes 0.75 ms and the large one 3 ms, both below one step.
+  it("passes linear work on a clock with steps longer than a run", () => {
+    const seen = phases.map((phase) => steppedGrowth(phase, (n) => n));
+    expect(Math.max(...seen)).toBeLessThan(MAX_GROWTH);
+  });
+
+  // The small run takes 0.75 ms and the large one 12 ms.
+  it("catches quadratic work on a clock with steps longer than a run", () => {
+    const seen = phases.map((phase) =>
+      steppedGrowth(phase, (n) => (n * n) / 750),
+    );
+    expect(Math.min(...seen)).toBeGreaterThan(MAX_GROWTH);
   });
 
   // A pause in a small run makes the growth smaller, so this case takes the
