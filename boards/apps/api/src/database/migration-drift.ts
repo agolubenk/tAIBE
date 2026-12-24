@@ -97,24 +97,41 @@ export async function checkSkippedMigrations(
   throw new Error(message);
 }
 
-// TB-250, the static gate for new entries: the newest journal entry must have
-// a `when` above every earlier one. Entries before this rule existed are
-// grandfathered by looking only at the last one.
-export function newestEntryOutOfOrder(
+// TB-250, the static gate for new entries: only the entries that existed
+// when the rule was written are grandfathered, by tag. Every other entry must
+// have a `when` above all earlier ones, so a later migration appended after a
+// bad one cannot hide it.
+export const GRANDFATHERED_ENTRIES: ReadonlySet<string> = new Set([
+  "0006_rename_active_workspace_to_organization",
+  "0025_early_owl",
+  "0026_encrypt_notification_preference_secrets",
+]);
+
+export function entriesOutOfOrder(
   migrationsFolder: string,
-): { tag: string; when: number; after: string; afterWhen: number } | null {
+): Array<{ tag: string; when: number; after: string; afterWhen: number }> {
   const journal = JSON.parse(
     readFileSync(join(migrationsFolder, "meta/_journal.json"), "utf8"),
   ) as Journal;
-  const last = journal.entries.at(-1);
-  if (!last) return null;
+  const found: Array<{
+    tag: string;
+    when: number;
+    after: string;
+    afterWhen: number;
+  }> = [];
   let max = { tag: "", when: 0 };
-  for (const entry of journal.entries.slice(0, -1)) {
+  for (const entry of journal.entries) {
+    if (entry.when <= max.when && !GRANDFATHERED_ENTRIES.has(entry.tag)) {
+      found.push({
+        tag: entry.tag,
+        when: entry.when,
+        after: max.tag,
+        afterWhen: max.when,
+      });
+    }
     if (entry.when > max.when) max = entry;
   }
-  return last.when > max.when
-    ? null
-    : { tag: last.tag, when: last.when, after: max.tag, afterWhen: max.when };
+  return found;
 }
 
 // Runs after migrate(). Outside production a drifted migration stops the

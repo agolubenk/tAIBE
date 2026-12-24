@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
-import { newestEntryOutOfOrder } from "./migration-drift";
+import { entriesOutOfOrder } from "./migration-drift";
 
 const migrationsFolder = resolve(__dirname, "../../drizzle");
 
@@ -8,6 +8,6 @@ const migrationsFolder = resolve(__dirname, "../../drizzle");
 // earlier one, or drizzle skips it on a database that has the later one.
 describe("migration journal (TB-250)", () => {
   it("the newest entry is above every earlier one", () => {
-    expect(newestEntryOutOfOrder(migrationsFolder)).toBeNull();
+    expect(entriesOutOfOrder(migrationsFolder)).toEqual([]);
   });
 });

@@ -17,7 +17,7 @@ import {
   checkSkippedMigrations,
   findMigrationDrift,
   findSkippedMigrations,
-  newestEntryOutOfOrder,
+  entriesOutOfOrder,
 } from "../../apps/api/src/database/migration-drift";
 import { migrateWithDriftCheck } from "../../apps/api/src/database/migrate-with-drift-check";
 import { ensureTestDatabaseMigrated } from "./helpers/database";
@@ -182,8 +182,24 @@ describe("API integration: migration drift (TB-64)", () => {
     expect(logged).toHaveLength(1);
   });
 
+  it("names an entry appended between two good ones, not only the last", () => {
+    const folder = copyFolder();
+    const journalPath = join(folder, "meta/_journal.json");
+    const journal = JSON.parse(readFileSync(journalPath, "utf8"));
+    const last = journal.entries.at(-1);
+    // A bad entry in the middle, then a good one after it.
+    journal.entries.push(
+      { ...last, idx: last.idx + 1, when: last.when - 1, tag: "9999_middle" },
+      { ...last, idx: last.idx + 2, when: last.when + 1, tag: "9999_after" },
+    );
+    writeFileSync(journalPath, JSON.stringify(journal));
+    expect(entriesOutOfOrder(folder).map((entry) => entry.tag)).toEqual([
+      "9999_middle",
+    ]);
+  });
+
   it("refuses a new journal entry whose when is not above the earlier ones", () => {
-    expect(newestEntryOutOfOrder(migrationsFolder)).toBeNull();
+    expect(entriesOutOfOrder(migrationsFolder)).toEqual([]);
     const folder = copyFolder();
     const journalPath = join(folder, "meta/_journal.json");
     const journal = JSON.parse(readFileSync(journalPath, "utf8"));
@@ -195,6 +211,6 @@ describe("API integration: migration drift (TB-64)", () => {
       tag: "9999_same",
     });
     writeFileSync(journalPath, JSON.stringify(journal));
-    expect(newestEntryOutOfOrder(folder)).toMatchObject({ tag: "9999_same" });
+    expect(entriesOutOfOrder(folder)).toMatchObject([{ tag: "9999_same" }]);
   });
 });
