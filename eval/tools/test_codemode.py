@@ -750,7 +750,13 @@ class Queue(unittest.TestCase):
         with mock.patch.object(queue.keys, "token", side_effect=lambda name, **kw:
                                None if name == "OQ_TOKEN" else TOKEN):
             queue.plan(product="taibe", env={}, get=get)
-        self.assertEqual(seen, [TOKEN])   # OQ_TOKEN_taibe нет в keys — пробуем основной OQ_TOKEN
+        self.assertEqual(seen, [TOKEN])   # OQ_TOKEN_taibe есть в keys — берётся токен продукта
+        # Запасной путь: токена продукта нет, есть основной OQ_TOKEN.
+        seen.clear()
+        with mock.patch.object(queue.keys, "token", side_effect=lambda name, **kw:
+                               TOKEN if name == "OQ_TOKEN" else None):
+            queue.plan(product="taibe", env={}, get=get)
+        self.assertEqual(seen, [TOKEN])
         with mock.patch.object(queue.keys, "token", return_value=None):
             with self.assertRaises(SourceDown) as e:
                 queue.plan(product="taibe", env={}, docs=[])
