@@ -366,7 +366,8 @@ def _room(cloud_client) -> tuple[bool, str, int]:
 
 def window_free_at(cloud_client, need: int = 1) -> float:
     """Когда в скользящем окне освободится `need` вызовов (по журналу cloud_usage)."""
-    b, store, now_ts = cloud_client.budget, cloud_client.store, time.time()
+    b, now_ts = cloud_client.budget, time.time()
+    store = getattr(cloud_client, "budget_store", None) or getattr(cloud_client, "store", None)
     if store is None:
         return now_ts + 600
     rows = store.q("SELECT created_at FROM cloud_usage WHERE ok = 1 AND created_at >= ? "

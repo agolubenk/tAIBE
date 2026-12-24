@@ -40,7 +40,10 @@ Python-сервис вне npm workspaces: `supervisor.py` (оркестраци
   (`CloudQuotaWait` из `chat()` клиента воркера), а не заканчивается без голосов. Снять отметку вручную (квоту
   пополнили раньше): `sqlite3 .claude/council/council.db "DELETE FROM council_state WHERE key LIKE 'cloud_quota:%'"`.
 - **Облако — по бюджету:** облачный ярус только по профилю (`hybrid`/`cloud`) и в пределах лимита
-  (`npm run ai-council:cloud`, `.continue/rules/03-cloud-budget.md`).
+  (`npm run ai-council:cloud`, `.continue/rules/03-cloud-budget.md`). С Ф1 OPS-23 расход, отметки квот и резерв
+  вызовов общие на Mac (`~/.local/state/taibe/council/ledger.db`, `infra/ai-council/ledger.py`; путь —
+  `AI_COUNCIL_SHARED_LEDGER`, откат — `AI_COUNCIL_LEDGER=0`, тогда счёт идёт по базе продукта). Расход пишется и
+  туда, и в базу продукта (двойная запись до Ф4).
 - **Карточки — t-boards по запросу, записи на доску нет (OPS-26, спека §10):** фона нет (Р0 б) — карточку читает вызов
   (`council_cards`, `run --card OPS-26`, очередь ревью по `--refresh`), `next`/`all` — отказ. Ключ — свой на продукт в
   `<хост>/.claude/council/tboards.json` (`0600`, пишет `tboards.py set-key`), только GET, бюджет 40 запросов на вызов;

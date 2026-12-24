@@ -43,6 +43,7 @@ jobs:
         run: |
           python3 -m pip install --quiet -r requirements.txt
           python3 selftest.py
+          python3 selftest_shared_ledger.py
           python3 selftest_host_root.py
           python3 selftest_product.py
           python3 selftest_owui_client.py
