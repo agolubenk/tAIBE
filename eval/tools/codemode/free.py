@@ -54,8 +54,9 @@ class _Capped:
 
 class Board:
     """Доска t-boards: `card(task_id)` — контекст карточки одним GET (`task`, `meta`, `lease`, `approvals`, `links`,
-    `comments`), `work_state()` — состояния сессий, свежие сверху. `--session` входа — метка в заголовке
-    `x-t-boards-session`, как у `brief`; без неё запрос анонимный."""
+    `comments`), `card_by_key(key)` — тот же контекст по ключу доски (`SE-237`), `work_state()` — состояния сессий,
+    свежие сверху. `--session` входа — метка в заголовке `x-t-boards-session`, как у `brief`; без неё запрос
+    анонимный."""
 
     def __init__(self, session=None):
         self.session = session
@@ -63,14 +64,18 @@ class Board:
     def card(self, task_id):
         return board.card(task_id, session=self.session)
 
+    def card_by_key(self, key):
+        return board.card_by_key(key, session=self.session)
+
     def work_state(self):
         return board.work_state(session=self.session)
 
 
 class Queue:
     """Очередь владельца: `inbox()` — открытые пункты (id, заголовок ≤ 80, возраст, `agentStatus`, «третье лицо»),
-    как рецепт `inbox`; `note` и `inbox.text` в итог не попадают (R-6). Продукт — `--product` входа. После удачного
-    `inbox()` итог свободного режима получает метку «данные» (R-6a)."""
+    как рецепт `inbox`; `plan()` — строки плана продукта (id, заголовок ≤ 80, track, status, who, planStart,
+    planEnd, cards) в порядке чтения, без `note` и `link` (R-6, `SE-237`). Продукт — `--product` входа. После
+    удачного `inbox()` или `plan()` итог свободного режима получает метку «данные» (R-6a)."""
 
     def __init__(self, product=None):
         self.product = product
@@ -79,6 +84,11 @@ class Queue:
     def inbox(self, product=None):
         value = queue.recipe(product or self.product)
         self.used = True   # метка «данные» — когда данные реально пришли, не при отказе источника
+        return value
+
+    def plan(self, product=None):
+        value = queue.plan(product or self.product)
+        self.used = True
         return value
 
 

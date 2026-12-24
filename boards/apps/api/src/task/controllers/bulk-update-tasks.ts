@@ -12,6 +12,7 @@ import {
   workspaceUserTable,
 } from "../../database/schema";
 import { publishEvent } from "../../events";
+import { runInBackground } from "../../events/in-flight";
 import { removeLabelFromGitea } from "../../plugins/gitea/utils/sync-label-to-gitea";
 import { removeLabelFromGitHub } from "../../plugins/github/utils/sync-label-to-github";
 import { removeLabelFromGitlab } from "../../plugins/gitlab/utils/sync-label-to-gitlab";
@@ -349,20 +350,17 @@ async function bulkUpdateTasks({
       for (const deletedLabel of deletedLabels) {
         if (!deletedLabel.taskId) continue;
 
-        removeLabelFromGitHub(deletedLabel.taskId, deletedLabel.name).catch(
-          (error) => {
-            console.error("Failed to remove label from GitHub:", error);
-          },
+        runInBackground(
+          "Failed to remove label from GitHub:",
+          removeLabelFromGitHub(deletedLabel.taskId, deletedLabel.name),
         );
-        removeLabelFromGitea(deletedLabel.taskId, deletedLabel.name).catch(
-          (error) => {
-            console.error("Failed to remove label from Gitea:", error);
-          },
+        runInBackground(
+          "Failed to remove label from Gitea:",
+          removeLabelFromGitea(deletedLabel.taskId, deletedLabel.name),
         );
-        removeLabelFromGitlab(deletedLabel.taskId, deletedLabel.name).catch(
-          (error) => {
-            console.error("Failed to remove label from GitLab:", error);
-          },
+        runInBackground(
+          "Failed to remove label from GitLab:",
+          removeLabelFromGitlab(deletedLabel.taskId, deletedLabel.name),
         );
 
         const task = tasks.find((t) => t.id === deletedLabel.taskId);
