@@ -4,6 +4,7 @@ import {
   type AgentIdentity,
   harnessSlug,
   withAgentIdentity,
+  withSession,
 } from "../kaneo/agent-identity.js";
 import { errorResult } from "../utils/mcp-result.js";
 import { withBoardTextRule } from "../view/board-text.js";
@@ -111,6 +112,9 @@ export type RegisterHooks = {
   // R-010: every tool takes session and harness, and the call runs as that
   // session's own agent. Left out where the server already knows the caller.
   agentIdentity?: { defaultHarness: () => string };
+  // TB-295: the stdio server registers the session's launch line values for
+  // its journal rows. The remote /mcp knows its caller already.
+  sessionMeta?: boolean;
 };
 
 const identityShape = {
@@ -189,17 +193,27 @@ export function createRegisterTool(
         return { result: errorResult(z.prettifyError(parsed.error)) };
       }
       const data = { ...(parsed.data as Record<string, unknown>) };
-      if (!agentIdentity) return { result: await dispatch(data) };
-      const identity: AgentIdentity = {
-        harness:
-          harnessSlug(data.harness as string | undefined) ??
-          agentIdentity.defaultHarness(),
-        session: data.session as string | undefined,
-      };
-      delete data.harness;
-      if (!ownSession) delete data.session;
-      const result = await withAgentIdentity(identity, () => dispatch(data));
-      return { result, identity };
+      const session =
+        typeof data.session === "string" ? data.session : undefined;
+      let identity: AgentIdentity | undefined;
+      if (agentIdentity) {
+        identity = {
+          harness:
+            harnessSlug(data.harness as string | undefined) ??
+            agentIdentity.defaultHarness(),
+          session: data.session as string | undefined,
+        };
+        delete data.harness;
+        if (!ownSession) delete data.session;
+      } else if (session) {
+        identity = { harness: "mcp", session };
+      }
+      const result = await withSession(session, () =>
+        identity
+          ? withAgentIdentity(identity, () => dispatch(data))
+          : dispatch(data),
+      );
+      return { result, ...(identity ? { identity } : {}) };
     };
     return server.registerTool(
       name,
