@@ -157,6 +157,7 @@ describe("ActorRollbackSheet", () => {
       new HttpError(
         413,
         "too_large: 2001 edits in the period, the cap is 2000",
+        { reason: "too_large" },
       ),
     );
     open();
@@ -281,6 +282,7 @@ describe("ActorRollbackSheet", () => {
       new HttpError(
         409,
         "plan_changed: 251 edits to revert, the call expected 250",
+        { reason: "plan_changed" },
       ),
     );
     open();
