@@ -1,7 +1,8 @@
 // What card memory may be searched by (TB-113): a card id, a card key such as
-// TB-108, or an owner-queue item id. Any other word is refused, so the search
-// cannot be turned into a free-text search of the owner's memory. The Mac
-// proxy has the same forms (deploy/vps/mac/card-memory-db.mjs).
+// TB-108, an owner-queue item id or a card's Backlog ID (a lowercase slug).
+// Any other word is refused, so the search cannot be turned into a free-text
+// search of the owner's memory. The Mac proxy has the same forms
+// (deploy/vps/mac/card-memory-db.mjs).
 
 export type MemoryKeyForm = "id" | "key" | "queue" | "backlog";
 

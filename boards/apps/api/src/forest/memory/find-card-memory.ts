@@ -127,8 +127,8 @@ export function createCardMemoryFinder(
           keys: answer.keys,
         };
       } catch {
-        failedUntil = now + FAILED_MS;
-        return lastAnswer(id, known, now);
+        failedUntil = clock() + FAILED_MS;
+        return lastAnswer(id, known, clock());
       }
     })();
     inFlight.set(id, call);
