@@ -256,6 +256,44 @@ describe("TB-107 in the plan pass", () => {
     expect(queue.data("items", "d-hr-focus-20261114").archived).toBeUndefined();
   });
 
+  // TB-278 (review): a refused focus item must not leave an order that
+  // points to it, nor an open decision nobody can answer.
+  it("writes no order for a focus item the queue refused, and archives its decision", async () => {
+    const queue = setup();
+    inbox(queue, "i-1", "сделайте APP-1", "2026-11-13T10:00:00Z");
+    await run(queue, DAY1, true);
+    const before = queue.data("work", "focus-hr-helper");
+    const itemId = (before.day as { item: string }).item;
+
+    const client = queue.client();
+    const put = client.put;
+    client.put = async (collection, id, data, ifVersion) => {
+      if (collection === "items" && ifVersion === 0) {
+        throw new QueueRejected("HTTP 422 items.title", 422);
+      }
+      return put(collection, id, data, ifVersion);
+    };
+    inbox(queue, "i-2", "срочно APP-2", "2026-11-14T12:00:00Z");
+    await planPass(
+      { client, config, store, now: () => DAY2 },
+      { hourly: false, daily: true },
+    );
+    // The old decision stays pointed to by the document, the new item was
+    // never written, and no order references an id that does not exist.
+    const after = queue.data("work", "focus-hr-helper");
+    expect((after.day as { item: string }).item).toBe(itemId);
+    // The item the refused order would have pointed to is archived: no open
+    // decision without a document pointing to it.
+    const pointed = `items/${(after.day as { item: string }).item}`;
+    const open = [...queue.docs.keys()].filter(
+      (key) =>
+        key.startsWith("items/d-hr-focus-") &&
+        key !== pointed &&
+        queue.docs.get(key)?.data.archived !== true,
+    );
+    expect(open).toEqual([]);
+  });
+
   it("closes the hand-made day of 13.11: restores nothing, its revert still holds the inputs", async () => {
     const queue = setup();
     queue.set("work", "focus-hr-helper", {

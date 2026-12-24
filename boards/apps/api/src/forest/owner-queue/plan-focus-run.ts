@@ -205,12 +205,22 @@ export async function writeFocus(writer: PlanWriter, plans: FocusPlan[]) {
     const put = await writer.unlessRefused(`focus item ${item.id}`, () =>
       writer.write(() => writer.client.put("items", item.id, item.data, 0)),
     );
+    // A budgeted item is not there: the next run plans the day again. A
+    // refused one leaves no order pointing to it, and its open decision is
+    // archived so the owner does not answer into nothing.
     if (put === "left") continue;
+    if (put === "refused") {
+      await archiveItem(writer, item.id);
+      continue;
+    }
     if (archive) await archiveItem(writer, archive);
-    await writer.unlessRefused(`focus ${focus.id}`, () =>
+    const written = await writer.unlessRefused(`focus ${focus.id}`, () =>
       writer.write(() =>
         writer.client.put("work", focus.id, focus.data, focus.version),
       ),
     );
+    // The decision is open but no document points to it: the owner's answer
+    // would never be applied, so it is archived as writeDecision does.
+    if (written === "refused") await archiveItem(writer, item.id);
   }
 }
