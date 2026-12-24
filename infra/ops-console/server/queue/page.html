@@ -83,6 +83,7 @@ header { display: grid; gap: 14px; }
 h1 { font-family: var(--font-display); font-weight: 600; font-size: clamp(22px, 4vw, 30px); line-height: 1.2; margin: 0; text-wrap: balance; letter-spacing: -0.01em; }
 .lede { margin: 0; color: var(--muted); max-width: 66ch; }
 .howto { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; display: grid; gap: 8px; }
+.howto[hidden] { display: none; }
 .howto h2 { font-size: 15px; margin: 0; }
 .howto ol { margin: 0; padding-left: 20px; display: grid; gap: 4px; max-width: 72ch; }
 .howto a { overflow-wrap: anywhere; }
@@ -839,6 +840,10 @@ work/cards-stats  сводка сверки с t-boards {kind: 'stats', at, bugs
 work/memo-&lt;id&gt;  памятка владельцу (окно «Памятки» в шапке) {kind: 'memo', title, body (простой текст: абзацы через
   пустую строку), cmds: [{label, cmd}] (команды с кнопкой «Скопировать»), order, added, source, archived}. Пишет агент,
   когда владелец просит «вынеси в памятки»; скрывает владелец (archived: true). Не пункт: ни счётчиков, ни бота.
+
+items/i-&lt;…&gt; с intent: 'priorities'  изменение приоритетов из поля «Изменить приоритеты» (карточка «План сейчас»
+  в «Ходе работ»), срочность «сейчас». Протокол — в body пункта: на каждую карточку запросить «да» владельца
+  (forest_request_approval), связанные в лесах и секторах поднять так же (только вверх, не выше названной), итог «было → стало» — в статус агента; ответ владельца «вернуть» — откат по нему.
 
 Кнопка «Роли» в шапке: ответ на пункт d-team-split — доля «8-4» или «pause» (новые роли не открываются); состояние
   команды ролей Mac — GET /api/oq/v1/team (отметка сторожа eval/tools/team_plan.py раз в 10 мин).</pre>
@@ -2089,6 +2094,8 @@ work/memo-&lt;id&gt;  памятка владельцу (окно «Памятк
     });
   }
   /* oq-pure:end */
+  // То же «ровно один раз» — полю «Изменить приоритеты» (page-plan-now.ts): дубль пункта применил бы изменения дважды.
+  window.__oqInboxCreateOnce = inboxCreateOnce;
   // Окно роадмапа (rmWindowWeeks) или весь горизонт — выбор в этом браузере (oq-roadmap-range).
   var RM_RANGE_KEY = 'oq-roadmap-range', RM_RANGE = 'window';
   try { RM_RANGE = localStorage.getItem(RM_RANGE_KEY) === 'all' ? 'all' : 'window'; } catch (e) { RM_RANGE = 'window'; }

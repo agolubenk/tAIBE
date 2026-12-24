@@ -123,19 +123,31 @@ export async function incidentsAfterDeploys(
   const done = rows.filter((r) => r.finishedAt)
   if (!done.length) return new Map()
   const times = done.map((r) => r.finishedAt!.getTime())
+  // Окно растёт со страницей деплоев (до 500 строк): иначе у старых строк большой страницы пропала бы связь.
+  const limit = Math.min(1000, Math.max(100, done.length * 2))
   const incs = await getDb().query.incidents.findMany({
     where: and(gte(incidents.startedAt, new Date(Math.min(...times) - DEPLOY_AFTER_MS)), lte(incidents.startedAt, new Date(Math.max(...times) + DEPLOY_BEFORE_MS))),
     orderBy: desc(incidents.startedAt),
-    limit: 100,
+    limit,
     columns: { id: true, startedAt: true },
   })
+  // Усечение — новые инциденты окна в лимите, у самых старых деплоев страницы связь может пропасть: видно в журнале.
+  if (incs.length === limit) console.warn(`[ops] incidentsAfterDeploys: ${limit} incidents in the window of ${done.length} deploys — truncated`)
+  // Самый ранний инцидент окна деплоя — бинарным поиском по отсортированным: O((деплои + инциденты) · log), а не
+  // деплои × инциденты на каждый опрос страницы в 500 строк (линза ресурсов #952).
+  const starts = incs.map((i) => ({ id: i.id, at: i.startedAt.getTime() })).sort((a, b) => a.at - b.at || a.id - b.id)
   const out = new Map<number, { incidentId: number; afterMin: number }>()
   for (const d of done) {
     const t = d.finishedAt!.getTime()
-    const hit = incs
-      .filter((i) => i.startedAt.getTime() >= t - DEPLOY_AFTER_MS && i.startedAt.getTime() <= t + DEPLOY_BEFORE_MS)
-      .sort((a, b) => a.startedAt.getTime() - b.startedAt.getTime())[0]
-    if (hit) out.set(d.id, { incidentId: hit.id, afterMin: Math.round((hit.startedAt.getTime() - t) / MIN) })
+    let lo = 0
+    let hi = starts.length
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1
+      if (starts[mid]!.at < t - DEPLOY_AFTER_MS) lo = mid + 1
+      else hi = mid
+    }
+    const hit = starts[lo]
+    if (hit && hit.at <= t + DEPLOY_BEFORE_MS) out.set(d.id, { incidentId: hit.id, afterMin: Math.round((hit.at - t) / MIN) })
   }
   return out
 }
