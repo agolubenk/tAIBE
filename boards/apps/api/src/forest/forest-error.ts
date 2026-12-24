@@ -20,6 +20,8 @@ export type ForestErrorCode =
   | "history_conflict"
   | "card_incomplete"
   | "not_ready"
+  | "actor_active"
+  | "plan_changed"
   | "final_status"
   | "permanence_invalid"
   | "permanent"
@@ -29,9 +31,12 @@ export type ForestErrorCode =
   | "ci_card"
   | "run_in_future"
   // A2: a guard-runs key writes only for the repos it was made for.
-  | "repo_not_allowed";
+  | "repo_not_allowed"
+  // TB-146: an agent writes card fields without expectedMetaRevision.
+  | "missing_meta_revision";
 
 const STATUS: Record<ForestErrorCode, 400 | 403 | 409 | 410 | 413> = {
+  missing_meta_revision: 400,
   not_ready: 409,
   lease_conflict: 409,
   lease_stale: 409,
@@ -51,6 +56,9 @@ const STATUS: Record<ForestErrorCode, 400 | 403 | 409 | 410 | 413> = {
   mirror_read_only: 403,
   history_conflict: 409,
   card_incomplete: 400,
+  // R-023 S43-1: the key still writes; the plan grew since the owner read it.
+  actor_active: 409,
+  plan_changed: 409,
   final_status: 409,
   permanence_invalid: 400,
   permanent: 409,

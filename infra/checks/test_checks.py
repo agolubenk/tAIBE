@@ -94,6 +94,20 @@ class ChecksTest(unittest.TestCase):
             with self.subTest(line):
                 self.assertEqual(secrets_scan.scan_line(line), [])
 
+    def test_secrets_route_path_is_not_a_secret(self):
+        # OPS-90: a route path under a bare `password` name (ASSIGNED had no path filter, only NAMED did).
+        for line in ('password: "/tb/reauth/password",', 'password: "/api/auth/reset/password"',
+                     'passwd = ./secrets/db_password', 'password = ~/secrets/db_password',
+                     'SECRET=/run/tb-secrets/postgres_password:ro'):
+            with self.subTest(line):
+                self.assertEqual(secrets_scan.scan_line(line), [])
+        # A key after the same name is still found, also glued to a path or with capitals.
+        key = 'Qz8Lm4' + 'Rt7Wx2Ny5Kp9Bv3'
+        for line in ('password: "%s"' % key, 'password: "/run/x/%s"' % key, 'password: "//host/%s"' % key,
+                     'password: "/AbCdEfGhIjKlMnOpQrSt"'):
+            with self.subTest(line):
+                self.assertEqual(len(secrets_scan.scan_line(line)), 1)
+
     def test_secrets_env_name_after_lowercase_prefix(self):
         # TB-136 security lens: found on b3e63b792, missed on 6ff80cf69.
         value = 'Qz8Lm4' + 'Rt7Wx2Ny5Kp9Bv3'

@@ -1,6 +1,6 @@
 import { QueueConflict, QueueRejected } from "./queue-client";
 
-// A request whose document the queue refused (400/422) waits this long before
+// A request whose document the queue refused (400/422, 404 on a write) waits this long before
 // the next try: the same document would be refused again (TB-110).
 export const REJECT_PAUSE_MS = 10 * 60 * 1000;
 
@@ -50,7 +50,7 @@ export function withoutPaused<Row extends { id: string }>(
 
 // One step per request of a pass.
 // - A version race (409) skips the item until the next pass.
-// - A refused document (400/422) or a deferred apply (ApplyDeferred) concerns
+// - A refused document (400/422, 404 on a write) or a deferred apply (ApplyDeferred) concerns
 //   only this request: it is journaled
 //   once, then paused for REJECT_PAUSE_MS, and the pass goes on (TB-110: one
 //   item with a bad field stopped every request of both workspaces). A failed

@@ -8,6 +8,7 @@ import {
   taskTable,
 } from "../../database/schema";
 import { publishEvent } from "../../events";
+import { runInBackground } from "../../events/in-flight";
 import {
   removeLabelFromGitea,
   syncLabelToGitea,
@@ -166,30 +167,36 @@ async function assignLabelToTask(id: string, taskId: string, userId: string) {
         projectId: previousTask.projectId,
         taskId: previousTaskId,
       });
-    removeLabelFromGitHub(previousTaskId, previousName).catch((error) => {
-      console.error("Failed to remove label from GitHub:", error);
-    });
-    removeLabelFromGitea(previousTaskId, previousName).catch((error) => {
-      console.error("Failed to remove label from Gitea:", error);
-    });
-    removeLabelFromGitlab(previousTaskId, previousName).catch((error) => {
-      console.error("Failed to remove label from GitLab:", error);
-    });
+    runInBackground(
+      "Failed to remove label from GitHub:",
+      removeLabelFromGitHub(previousTaskId, previousName),
+    );
+    runInBackground(
+      "Failed to remove label from Gitea:",
+      removeLabelFromGitea(previousTaskId, previousName),
+    );
+    runInBackground(
+      "Failed to remove label from GitLab:",
+      removeLabelFromGitlab(previousTaskId, previousName),
+    );
   }
 
   if (!inserted) {
     return taskLabel;
   }
 
-  syncLabelToGitHub(taskId, taskLabel.name, taskLabel.color).catch((error) => {
-    console.error("Failed to sync label to GitHub:", error);
-  });
-  syncLabelToGitea(taskId, taskLabel.name, taskLabel.color).catch((error) => {
-    console.error("Failed to sync label to Gitea:", error);
-  });
-  syncLabelToGitlab(taskId, taskLabel.name, taskLabel.color).catch((error) => {
-    console.error("Failed to sync label to GitLab:", error);
-  });
+  runInBackground(
+    "Failed to sync label to GitHub:",
+    syncLabelToGitHub(taskId, taskLabel.name, taskLabel.color),
+  );
+  runInBackground(
+    "Failed to sync label to Gitea:",
+    syncLabelToGitea(taskId, taskLabel.name, taskLabel.color),
+  );
+  runInBackground(
+    "Failed to sync label to GitLab:",
+    syncLabelToGitlab(taskId, taskLabel.name, taskLabel.color),
+  );
 
   await publishEvent("task.label_assigned", {
     label: taskLabel,

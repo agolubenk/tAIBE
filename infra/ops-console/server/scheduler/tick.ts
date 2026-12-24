@@ -28,6 +28,8 @@ import { httpRequest } from '../lib/http'
 import { getEgressAllowlist } from '../settings/store'
 import { pruneTelegramTables, sweepSsoSubscriptions, telegramTick } from '../telegram/bot'
 import { sweepFiles, sweepTmp } from '../queue/files/sweep'
+import { hasMirror } from '../queue/qstore'
+import { kickMirror, reconcileQueue } from '../queue/oq-mirror'
 
 /**
  * «Пульс» наружу (healthchecks.io и т. п.): консоль сама не может сообщить о своей смерти или
@@ -166,6 +168,12 @@ export async function runTick(opts: { light?: boolean } = {}): Promise<TickSumma
       tasks.cleanup = await every('cleanup', DAY, now, cleanup)
       tasks.oqFiles = await every('oq-files', DAY, now, () => sweepFiles(now))
       tasks.oqFilesTmp = await every('oq-files-tmp', 3_600_000, now, () => sweepTmp(now))
+      if (hasMirror()) {
+        // Зеркало очереди (TB-28, §5.3–5.4): догон по журналу событий, сверка окна раз в 15 мин, полная — раз в сутки.
+        tasks.oqMirror = await every('oq-mirror', 5_000, now, () => kickMirror())
+        tasks.oqReconcile = await every('oq-reconcile', 15 * 60_000, now, () => reconcileQueue('window'))
+        tasks.oqReconcileFull = await every('oq-reconcile-full', DAY, now, () => reconcileQueue('full'))
+      }
       tasks.telegram = await every('telegram', 5 * 60_000, now, telegramTick)
       tasks.telegramSso = await every('telegram-sso', 15 * 60_000, now, sweepSsoSubscriptions)
       const hourOk = new Date(now).getUTCHours() >= (await getReportSettings()).hourUtc

@@ -47,7 +47,11 @@ const primaryCode = (err) =>
 const KEY_FORMS = [
   ["id", /^[a-z0-9]{24}$/],
   ["key", /^[A-Z][A-Z0-9]{0,9}-[0-9]{1,6}$/],
-  ["queue", /^(?=.{3,64}$)[a-z][a-z0-9]*(?:-[a-z0-9]+){1,7}$/],
+  [
+    "queue",
+    /^(?=.{3,64}$)(?:(?:taibe|hr-helper)-)?(?:d|s|c|m|i|w|memo|due|focus|notion|cards|track)-[a-z0-9]+(?:-[a-z0-9]+)*$/,
+  ],
+  ["backlog", /^(?=.{3,64}$)[a-z][a-z0-9]*(?:-[a-z0-9]+){1,7}$/],
 ];
 
 export function keyForm(key) {
@@ -116,6 +120,23 @@ function schemaFits(db) {
   if (
     fts.length !== FTS_COLUMNS.length ||
     FTS_COLUMNS.some((c) => !fts.includes(c))
+  ) {
+    return false;
+  }
+  // The index points back at observations by id: without these options a
+  // rebuilt index joins rows of other cards, and the answer mixes titles.
+  const ftsSql = String(
+    db
+      .prepare(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'observations_fts'",
+      )
+      .get()?.sql ?? "",
+  )
+    .toLowerCase()
+    .replace(/\s+/g, " ");
+  if (
+    !/\bcontent\s*=\s*['"]observations['"]/.test(ftsSql) ||
+    !/\bcontent_rowid\s*=\s*['"]id['"]/.test(ftsSql)
   ) {
     return false;
   }

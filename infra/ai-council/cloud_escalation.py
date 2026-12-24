@@ -34,7 +34,7 @@ import time
 from dataclasses import dataclass, field
 
 import queue_control
-from cloud import day_start
+from cloud import RESERVATION_TTL_SECONDS, day_start
 
 ESCALATION_PROFILE = "escalation"      # профиль бюджета: max_calls_per_run_by_profile.escalation
 STATE_KEY = "cloud.escalation"         # council_state: пауза облака после отказа всех провайдеров
@@ -235,12 +235,26 @@ class Escalation:
     def window_free_at(self, need: int) -> float:
         b = self.cloud.budget
         now_ts = time.time()
-        rows = self.store.q("SELECT created_at FROM cloud_usage WHERE ok = 1 AND created_at >= ? "
-                            "ORDER BY created_at", (int(now_ts) - b.window_hours * 3600,))
+        store = getattr(self.cloud, "budget_store", None) or self.store
+        has_ledger = getattr(self.cloud, "ledger", None) is not None
+        cols = "created_at, reserved" if has_ledger else "created_at"
+        where = "ok = 1 OR (reserved = 1 AND created_at >= ?)" if has_ledger else "ok = 1"
+        params = ((int(now_ts) - RESERVATION_TTL_SECONDS, int(now_ts) - b.window_hours * 3600)
+                  if has_ledger else (int(now_ts) - b.window_hours * 3600,))
+        rows = store.q(f"SELECT {cols} FROM cloud_usage WHERE ({where}) "
+                       "AND created_at >= ? ORDER BY created_at", params)
         excess = len(rows) + need - b.max_calls_per_window
         if excess <= 0 or not rows:
             return now_ts
-        return float(rows[min(excess, len(rows)) - 1]["created_at"] + b.window_hours * 3600)
+        releases = []
+        for row in rows:
+            created = float(row["created_at"])
+            if has_ledger and int(row.get("reserved") or 0):
+                releases.append(created + RESERVATION_TTL_SECONDS)
+            else:
+                releases.append(created + b.window_hours * 3600)
+        releases.sort()
+        return max(float(releases[min(excess, len(releases)) - 1]), now_ts + 1)
 
     def local_reset(self, error: str, provider: str, need: int = 1) -> float | None:
         """Когда отпустит собственный стоп бюджета (cloud.check_budget)."""
@@ -252,10 +266,14 @@ class Escalation:
         m = re.search(r"за последние (\d+) мин", low)
         if m:
             minutes = int(m.group(1))
-            row = self.store.q1("SELECT MIN(created_at) t FROM cloud_usage WHERE provider = ? "
-                                "AND ok = 1 AND created_at >= ?",
-                                (provider, int(time.time()) - minutes * 60)) or {}
-            return float((row.get("t") or time.time()) + minutes * 60)
+            store = getattr(self.cloud, "budget_store", None) or self.store
+            has_ledger = getattr(self.cloud, "ledger", None) is not None
+            where = "ok = 1 OR (reserved = 1 AND created_at >= ?)" if has_ledger else "ok = 1"
+            params = ((provider, int(time.time()) - RESERVATION_TTL_SECONDS, int(time.time()) - minutes * 60)
+                      if has_ledger else (provider, int(time.time()) - minutes * 60))
+            rows = store.q(f"SELECT created_at FROM cloud_usage WHERE provider = ? "
+                           f"AND ({where}) AND created_at >= ? ORDER BY created_at", params)
+            return float((rows[0]["created_at"] if rows else time.time()) + minutes * 60)
         return None
 
     def reset_for(self, error: str, provider: str, kind: str, need: int = 1) -> float | None:

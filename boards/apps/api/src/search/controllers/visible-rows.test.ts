@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { describe, expect, it } from "vite-plus/test";
 import {
   rankVisible,
@@ -100,6 +101,15 @@ describe("searchWindow (TB-191)", () => {
     const agent = searchWindow(true, [PREFIX], 20);
     expect(agent.rows).toBe(TOKEN_CALLER_SCAN_ROWS);
     expect(agent.pick(rows, taskFields)).toEqual([]);
+  });
+
+  // TB-194: the window must not depend on the query for a caller with a token.
+  it("keeps no SQL filter for a caller with a token and the owner's for the owner", () => {
+    const agent = searchWindow(true, ["deploy"], 20);
+    const owner = searchWindow(false, ["deploy"], 20);
+    const field = sql`title`;
+    expect(agent.filter([field])).toBeUndefined();
+    expect(owner.filter([field])).toBeDefined();
   });
 
   it("does not scan a candidate that came back over the byte budget", () => {

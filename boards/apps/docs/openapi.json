@@ -5002,6 +5002,407 @@
           "meta"
         ]
       },
+      "ForestActorRollbackPlan": {
+        "type": "object",
+        "properties": {
+          "actor": {
+            "type": "string"
+          },
+          "actorName": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "off",
+              "unchecked"
+            ],
+            "description": "active: the agent or key can still write, the rollback is refused. unchecked: a bearer session."
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "edits": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "taskId": {
+                  "type": "string"
+                },
+                "historyId": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "task",
+                    "meta"
+                  ]
+                },
+                "fields": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "verdict": {
+                  "type": "string",
+                  "enum": [
+                    "revert",
+                    "already",
+                    "conflict",
+                    "fixed"
+                  ]
+                },
+                "reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "createdAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "taskId",
+                "historyId",
+                "kind",
+                "fields",
+                "verdict",
+                "reason",
+                "createdAt"
+              ]
+            }
+          },
+          "counts": {
+            "type": "object",
+            "properties": {
+              "revert": {
+                "type": "number"
+              },
+              "already": {
+                "type": "number"
+              },
+              "conflict": {
+                "type": "number"
+              },
+              "fixed": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "revert",
+              "already",
+              "conflict",
+              "fixed"
+            ]
+          },
+          "cards": {
+            "type": "number"
+          },
+          "truncated": {
+            "type": "boolean"
+          },
+          "cardRefs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "taskId": {
+                  "type": "string"
+                },
+                "number": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "title": {
+                  "type": "string"
+                },
+                "projectId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "taskId",
+                "number",
+                "title",
+                "projectId"
+              ]
+            },
+            "description": "The cards this answer names, once each, in the order of first mention; a card deleted since is left out."
+          },
+          "created": {
+            "type": "object",
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "total": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "items",
+              "total"
+            ],
+            "description": "Cards the actor created: listed, not deleted."
+          },
+          "comments": {
+            "type": "object",
+            "properties": {
+              "items": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "taskId": {
+                      "type": "string"
+                    },
+                    "createdAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "taskId",
+                    "createdAt"
+                  ]
+                }
+              },
+              "total": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "items",
+              "total"
+            ]
+          },
+          "pendingApprovals": {
+            "type": "number"
+          },
+          "editsElsewhere": {
+            "type": "number",
+            "description": "The actor's edits in other workspaces; they stay."
+          }
+        },
+        "required": [
+          "actor",
+          "actorName",
+          "status",
+          "warnings",
+          "edits",
+          "counts",
+          "cards",
+          "truncated",
+          "cardRefs",
+          "created",
+          "comments",
+          "pendingApprovals",
+          "editsElsewhere"
+        ]
+      },
+      "ForestActorRollbackPlanRequest": {
+        "type": "object",
+        "properties": {
+          "actor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "description": "agent:<userId>, key:<apiKeyId> or bearer:<userId>; a :<label> suffix names the same key."
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Omitted or null: up to now."
+          }
+        },
+        "required": [
+          "actor",
+          "since"
+        ]
+      },
+      "ForestActorRollback": {
+        "type": "object",
+        "properties": {
+          "counts": {
+            "type": "object",
+            "properties": {
+              "reverted": {
+                "type": "number"
+              },
+              "already": {
+                "type": "number"
+              },
+              "conflict": {
+                "type": "number"
+              },
+              "fixed": {
+                "type": "number"
+              },
+              "failed": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "reverted",
+              "already",
+              "conflict",
+              "fixed",
+              "failed"
+            ]
+          },
+          "remaining": {
+            "type": "number",
+            "description": "Edits still to revert, failed cards included. Call again with expectEdits set to this number; stop when a call reverts nothing. An edit made after the plan answers 409 plan_changed: build the plan again."
+          },
+          "approvalsRejected": {
+            "type": "number"
+          },
+          "cards": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "taskId": {
+                  "type": "string"
+                },
+                "ok": {
+                  "type": "boolean"
+                },
+                "error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "reverted": {
+                  "type": "number"
+                },
+                "conflicts": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "historyId": {
+                        "type": "string"
+                      },
+                      "reason": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "historyId",
+                      "reason"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "taskId",
+                "ok",
+                "error",
+                "reverted",
+                "conflicts"
+              ]
+            }
+          },
+          "cardRefs": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "taskId": {
+                  "type": "string"
+                },
+                "number": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "title": {
+                  "type": "string"
+                },
+                "projectId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "taskId",
+                "number",
+                "title",
+                "projectId"
+              ]
+            },
+            "description": "The cards this answer names, once each, in the order of first mention; a card deleted since is left out."
+          }
+        },
+        "required": [
+          "counts",
+          "remaining",
+          "approvalsRejected",
+          "cards",
+          "cardRefs"
+        ]
+      },
+      "ForestActorRollbackRequest": {
+        "type": "object",
+        "properties": {
+          "actor": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300,
+            "description": "agent:<userId>, key:<apiKeyId> or bearer:<userId>; a :<label> suffix names the same key."
+          },
+          "since": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "until": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "Omitted or null: up to now."
+          },
+          "expectEdits": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2000,
+            "description": "counts.revert of the plan the owner confirmed; more edits to revert now → 409 plan_changed."
+          }
+        },
+        "required": [
+          "actor",
+          "since",
+          "expectEdits"
+        ]
+      },
       "ForestCardContext": {
         "type": "object",
         "properties": {
@@ -5616,14 +6017,15 @@
               "properties": {
                 "key": {
                   "type": "string",
-                  "description": "The card id, card key (TB-108) or owner-queue item id."
+                  "description": "The card id, card key (TB-108), Backlog ID or owner-queue item id."
                 },
                 "matchedOn": {
                   "type": "string",
                   "enum": [
                     "id",
                     "key",
-                    "queue"
+                    "queue",
+                    "backlog"
                   ]
                 },
                 "count": {
@@ -7105,6 +7507,10 @@
                 },
                 "actorKind": {
                   "type": "string"
+                },
+                "actorId": {
+                  "type": "string",
+                  "description": "The actor's id as the journal stores it (user id, key:<id>, agent:<id>, system:<name>)."
                 },
                 "actorName": {
                   "type": "string"
@@ -28545,7 +28951,7 @@
           "Forest"
         ],
         "summary": "Change a card's Notion and agent fields",
-        "description": "Sends only the fields to change; null clears one. expectedMetaRevision (the revision from the read) refuses the write if the fields changed since. An agent writes under its lease (x-t-boards-session, x-t-boards-fence) and changes Notion fields only on cards it created. Half-baked moves only from the owner's own session. A card mirrored from Notion keeps its Notion fields read-only. A caller with a token sends report or context pack back with the [REDACTED:<kind>] markers it read: they get the stored values back. A marker in another field is stored as it came. The answer is masked as the read is.",
+        "description": "Sends only the fields to change; null clears one. expectedMetaRevision (the revision from the read) refuses the write if the fields changed since; agents must send it (400 missing_meta_revision once they have gone three days without). An agent writes under its lease (x-t-boards-session, x-t-boards-fence) and changes Notion fields only on cards it created. Half-baked moves only from the owner's own session. A card mirrored from Notion keeps its Notion fields read-only. A caller with a token sends report or context pack back with the [REDACTED:<kind>] markers it read: they get the stored values back. A marker in another field is stored as it came. The answer is masked as the read is.",
         "parameters": [
           {
             "schema": {
@@ -28692,7 +29098,7 @@
                       "null"
                     ],
                     "format": "date-time",
-                    "description": "The revision from the read. If the fields changed since, the write is refused with 409 revision_conflict and the current revision. null: write only if the card has no fields yet. Omitted: no check."
+                    "description": "The revision from the read. If the fields changed since, the write is refused with 409 revision_conflict and the current revision. null: write only if the card has no fields yet. Omitted: no check, but an agent that omits it is counted, and refused with 400 missing_meta_revision once it has gone three days without sending it; the owner is not."
                   }
                 },
                 "additionalProperties": false
@@ -28707,6 +29113,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ForestCardMeta"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "missing_meta_revision: an agent sent no expectedMetaRevision after three days without one; read the meta and send it",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
                 }
               }
             }
@@ -29149,6 +29565,186 @@
         }
       }
     },
+    "/forest/{workspaceId}/actors/rollback-plan": {
+      "post": {
+        "operationId": "planForestActorRollback",
+        "tags": [
+          "Forest"
+        ],
+        "summary": "Plan the rollback of one agent or key",
+        "description": "R-023: what a rollback of the actor's edits in the period would do, card by card. Writes nothing. The owner's session only.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "workspaceId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForestActorRollbackPlanRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The plan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForestActorRollbackPlan"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not an actor id, or until before since",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not the owner's session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Too many edits in the period",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/ApiKeyRateLimited"
+          }
+        }
+      }
+    },
+    "/forest/{workspaceId}/actors/rollback": {
+      "post": {
+        "operationId": "rollbackForestActor",
+        "tags": [
+          "Forest"
+        ],
+        "summary": "Roll back the edits of one agent or key",
+        "description": "R-023: puts back what the actor changed in the period, one portion of whole cards per call; `remaining` says how many edits are left. A card changed by someone else since keeps that change. Disable the agent or key first. The owner's session only.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "workspaceId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForestActorRollbackRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What the call rolled back",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForestActorRollback"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not an actor id, or until before since",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not the owner's session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "actor_active: the actor can still write; plan_changed: more edits than the confirmed plan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Too many edits in the period",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/ApiKeyRateLimited"
+          }
+        }
+      }
+    },
     "/forest/{workspaceId}/cards/{taskId}/context": {
       "get": {
         "operationId": "getForestCardContext",
@@ -29326,7 +29922,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^(?=.{3,64}$)[a-z][a-z0-9]*(?:-[a-z0-9]+){1,7}$",
+              "pattern": "^(?=.{3,64}$)(?:(?:taibe|hr-helper)-)?(?:d|s|c|m|i|w|memo|due|focus|notion|cards|track)-[a-z0-9]+(?:-[a-z0-9]+)*$",
               "description": "An owner-queue item id, e.g. d-tb113-mem-1311."
             },
             "required": false,

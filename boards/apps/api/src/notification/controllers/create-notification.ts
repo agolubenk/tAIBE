@@ -2,6 +2,7 @@ import { createId } from "@paralleldrive/cuid2";
 import db from "../../database";
 import { notificationTable } from "../../database/schema";
 import { publishEvent } from "../../events";
+import { trackHandler } from "../../events/in-flight";
 import { deliverNotification } from "../../notification-preferences/delivery";
 
 import { safeOutboundError } from "../../utils/outbound-request";
@@ -84,12 +85,15 @@ export async function dispatchNotification(
     notificationId: notification.id,
     userId: notification.userId,
   });
-  void deliverNotification(notification.id).catch((error) => {
-    console.error("Failed to deliver notification", {
-      notificationId: notification.id,
-      error: safeOutboundError(error),
-    });
-  });
+  // A slow mail server must not hold the caller; a test reset waits (TB-291).
+  void trackHandler(
+    deliverNotification(notification.id).catch((error) => {
+      console.error("Failed to deliver notification", {
+        notificationId: notification.id,
+        error: safeOutboundError(error),
+      });
+    }),
+  );
 }
 
 async function createNotification(

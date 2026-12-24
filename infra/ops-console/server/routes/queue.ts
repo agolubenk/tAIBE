@@ -20,7 +20,7 @@ import { acceptsGzip, GZIP_MIN_BYTES, gzipJson, gzipListOnce } from '../queue/li
 import { collectionTag, listDocs, listOpenItems, openItemsTag, type DocList } from '../queue/list'
 import { changesSince, CURSOR, eventCursor, listsWithCursor } from '../queue/changes'
 import { changesPage } from '../queue/changes-pages'
-import { changeItemProduct } from '../queue/product-change'
+import { changeItemProduct, changeWorkProduct } from '../queue/product-change'
 import { historyQuery, historyReplyBody } from '../queue/history-view'
 import { recentPrs } from '../queue/prs'
 import { canSee, DEFAULT_PRODUCT, listProducts, PRODUCT_BOARDS, PRODUCT_SLUG, visibilityKey, type Visibility } from '../queue/products'
@@ -153,6 +153,15 @@ queueRoutes.post('/items/:id/product', requireScope('owner'), async (c) => {
   return writeCounted(actor.name, async () => {
     const body = await parseBody(c, productChangeSchema)
     return c.json(await changeItemProduct(actor, c.req.param('id'), body.to, body.reason ?? ''))
+  })
+})
+
+/** Продукт строки «Хода работ» меняет владелец (TB-28, §5.4) — до копии чинит перекос `w-taibe-*`. */
+queueRoutes.post('/work/:id/product', requireScope('owner'), async (c) => {
+  const actor = c.get('oqActor')
+  return writeCounted(actor.name, async () => {
+    const body = await parseBody(c, productChangeSchema)
+    return c.json(await changeWorkProduct(actor, c.req.param('id'), body.to, body.reason ?? ''))
   })
 })
 

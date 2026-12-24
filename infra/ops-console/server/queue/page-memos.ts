@@ -228,6 +228,13 @@ const MEMOS_DOM = String.raw`
     });
   }
   mount();
+  // Ссылки «в «Памятках»» на странице (раздел «На сервере», «Как пользоваться») открывают то же окно, что кнопка в шапке.
+  document.addEventListener('click', function (ev) {
+    var a = ev.target && ev.target.closest ? ev.target.closest('[data-open-memos]') : null;
+    if (!a || !btn) return;
+    ev.preventDefault();
+    btn.click();
+  });
   if (window.claude) window.claude.use('db').then(function (db) { if (db) db.collection('work').onSnapshot(render); });
 `
 
