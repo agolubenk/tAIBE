@@ -43,7 +43,7 @@ function oqnStr(v, max) { return typeof v === 'string' ? v.slice(0, max) : ''; }
 /** Строка плана: задача «Хода работ» без kind (не памятка, не направление, не сводка), не в архиве, с заголовком. */
 function oqnIsRow(d) {
   var x = d && d.data;
-  return !!x && !x.kind && x.archived !== true && typeof d.id === 'string' && d.id.indexOf('w-') === 0 && !!oqnStr(x.title, 200).trim();
+  return !!x && !x.kind && x.archived !== true && typeof d.id === 'string' && !!oqnStr(x.title, 200).trim();
 }
 /**
  * План продукта. opts: { product: slug или '' (все продукты), productOf: function (doc) → slug, today: 'YYYY-MM-DD' }.
@@ -247,7 +247,7 @@ const PLAN_NOW_DOM = String.raw`
     if (draft.prefix !== prefix) { draft.draftId = null; draft.draftSent = false; draft.prefix = prefix; }
     function nextId() { return prefix + newId(); }
     draft.draftId = draft.draftId || nextId();
-    busy = true; sendEl.disabled = true; status('Отправляю…');
+    busy = true; sendEl.disabled = true; textEl.readOnly = true; status('Отправляю…');
     var item = oqnItem(text, productLabel(product), new Date().toISOString());
     try {
       var id = await window.__oqInboxCreateOnce(db, item, draft, nextId);
@@ -261,7 +261,7 @@ const PLAN_NOW_DOM = String.raw`
     } catch (err) {
       status('Не отправлено: ' + (err && err.message ? err.message : String(err)) + '. Текст на месте — «Отправить» ещё раз уйдёт тем же пунктом.', true);
     } finally {
-      busy = false; sendEl.disabled = !db || !view();
+      busy = false; textEl.readOnly = false; sendEl.disabled = !db || !view();
     }
   }
   function mount() {

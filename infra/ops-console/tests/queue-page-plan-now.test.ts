@@ -71,6 +71,13 @@ describe('порядок и сроки плана', () => {
     expect(oqnPlan(null as unknown as unknown[], {}).rows).toEqual([])
   })
 
+  it('строка с префиксом продукта (taibe-w-1) — в плане своего продукта, а не «открытых строк нет»', () => {
+    const withTaibe = [...docs, row('taibe-w-1', { planStart: '2026-11-05', cards: [card('TB-1', 'high')] })]
+    const of = (d: { id: string }) => (d.id.startsWith('taibe-') ? 'taibe' : 'hr-helper')
+    expect(oqnPlan(withTaibe, { product: 'taibe', productOf: of, today: '2026-11-27' }).rows.map((r) => r.id)).toEqual(['taibe-w-1'])
+    expect(oqnPlan(withTaibe, { product: '', productOf: of, today: '2026-11-27' }).rows.map((r) => r.id)).toContain('taibe-w-1')
+  })
+
   it('фокус старше 2 суток или не считался — сводка говорит, что вбросы в порядок не входят (линза продукта #953)', () => {
     expect(oqnFocusNote('2026-11-13T05:00:00Z', '2026-11-27')).toBe('вбросы в порядок сейчас не входят: фокус не пересчитывается с 13.11')
     expect(oqnFocusNote('', '2026-11-27')).toBe('вбросы в порядок сейчас не входят: фокус не считался')
@@ -145,6 +152,7 @@ describe('форма «Изменить приоритеты»: отправка
     textContent = ''
     hidden = false
     disabled = false
+    readOnly = false
     value = ''
     id = ''
     type = ''
@@ -295,6 +303,16 @@ describe('форма «Изменить приоритеты»: отправка
     await first
     expect(f.sets).toHaveLength(1)
     expect(f.docs.size).toBe(1)
+  })
+
+  it('пока запись в пути, поле только для чтения — правки не стираются успешной отправкой', async () => {
+    const f = mountForm({ view: 'hr-helper' })
+    f.text.value = 'APP-1 выше'
+    await new Promise((r) => setTimeout(r, 0))
+    const first = f.form.listeners.submit!({ preventDefault: () => undefined }) as Promise<void>
+    expect(f.text.readOnly).toBe(true)
+    await first
+    expect(f.text.readOnly).toBe(false)
   })
 
   it('сводка — карточки строк плана в работе, без «из N» (предел WIP считается по доске)', () => {
