@@ -132,9 +132,12 @@ class Run:
         if os.path.exists(self.path):
             with open(self.path, encoding="utf-8") as fh:
                 st.update(json.load(fh))
+        if st.get("branch") and st["branch"] != self.branch:
+            raise RuntimeError(f"state of tree {self.tree['key']} belongs to branch {st['branch']}, not {self.branch}")
         return st
 
     def _write(self, st: dict) -> None:
+        st["branch"] = self.branch
         tmp = self.path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(st, fh, ensure_ascii=False, indent=1)
@@ -232,8 +235,12 @@ class Run:
     def attempt_dir(self, lid: str, n: int) -> str:
         return ensure_dir(os.path.join(self.dir, lid, f"a{n}"))
 
-    def commit(self, lid: str, edited: bool) -> str:
-        """Commit the checked files of a gate_ok leaf on the tree branch without a worktree (temporary index)."""
+    def commit(self, lid: str, edited: bool, check=None) -> str:
+        """Commit the checked files of a gate_ok leaf on the tree branch without a worktree (temporary index).
+
+        `check(new_tree)` runs on the combined tree before the branch moves (OPS-105 N5: the gate checked the leaf
+        on its attempt base, while the commit lands on the current head); it raises to refuse the commit.
+        """
         info = self.st["gate_ok"][lid]
         leaf, export = self.by_id[lid], os.path.join(info["dir"], "export")
         strip_leaf_marks(export, leaf["files"])
@@ -250,6 +257,8 @@ class Run:
                 fh.write(patch)
             git("apply", "--cached", pfile, env=idx)
             new_tree = git("write-tree", env=idx).strip()
+        if check is not None:
+            check(new_tree)
         model = self.tree["model"].rsplit("/", 1)[-1]
         msg = (f"feat(local-leaves): {self.tree['key']} {lid} ({leaf['card']}) — лист локальной модели"
                f"{', правка Claude' if edited else ''}\n\n{leaf['goal']}\n\n"
