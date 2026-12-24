@@ -276,9 +276,11 @@ class DockerTest(unittest.TestCase):
         self.addCleanup(setattr, st, "LIFE_GRACE", grace)
         t, a = self.tool(life_minutes=0.25), self.users[0]
         start = time.monotonic()
-        out = self.run_code(t, "import os, signal\nos.kill(1, signal.SIGSTOP)\nos.kill(os.getppid(), signal.SIGSTOP)\n"
-                               "print(open(f'/proc/{os.getppid()}/status').read().split('State:')[1].split()[0])", a)
-        self.assertEqual(out.strip(), "T", "the watchdog is not stopped")
+        out = self.run_code(t, "import os, signal, time\nos.kill(1, signal.SIGSTOP)\nos.kill(os.getppid(), signal.SIGSTOP)\n"
+                               "state = '?'\nfor _ in range(100):\n"
+                               "    state = open(f'/proc/{os.getppid()}/status').read().split('State:')[1].split()[0]\n"
+                               "    if state in ('T', 't'):\n        break\n    time.sleep(0.05)\nprint(state)", a)
+        self.assertIn(out.strip(), ("T", "t"), "the watchdog is not stopped")
         name, ps = st.container_name(a), "?"
         while time.monotonic() - start < 60:
             time.sleep(1)

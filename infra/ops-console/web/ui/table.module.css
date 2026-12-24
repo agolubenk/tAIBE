@@ -64,3 +64,47 @@
   font-weight: 600;
   color: inherit;
 }
+
+/* ─── Страницы таблицы (OPS-32) ─────────────────────────────────────────── */
+.pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--lg-outline);
+  font-size: 13px;
+  color: var(--lg-text-2);
+}
+.pagerInfo {
+  font-variant-numeric: tabular-nums;
+  margin-right: auto;
+}
+.pagerRefresh {
+  color: var(--lg-text-3);
+}
+.pagerSize {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.pagerSize select {
+  width: auto;
+  min-height: 32px;
+  padding: 4px 10px;
+}
+.pagerNav {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.pagerPage {
+  min-width: 56px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+/* Пока грузится соседняя страница, видна прежняя — приглушённой. */
+.table[aria-busy='true'] {
+  opacity: 0.6;
+  transition: opacity 0.15s;
+}

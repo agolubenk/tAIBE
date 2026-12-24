@@ -40,3 +40,5 @@ jobs:
         run: python3 -I -m unittest discover -s eval/swarm -p 'test_*.py'
       - name: evolution toolkit tests (catalog, dupes, A/B)
         run: python3 -I -m unittest discover -s eval/evolve -p 'test_*.py'
+      - name: router advisor tests and baseline freshness (SE-244)
+        run: python3 -I -m unittest discover -s eval/router -p 'test_*.py'
