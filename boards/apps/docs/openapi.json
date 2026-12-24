@@ -5616,14 +5616,15 @@
               "properties": {
                 "key": {
                   "type": "string",
-                  "description": "The card id, card key (TB-108) or owner-queue item id."
+                  "description": "The card id, card key (TB-108), Backlog ID or owner-queue item id."
                 },
                 "matchedOn": {
                   "type": "string",
                   "enum": [
                     "id",
                     "key",
-                    "queue"
+                    "queue",
+                    "backlog"
                   ]
                 },
                 "count": {
@@ -29326,7 +29327,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^(?=.{3,64}$)[a-z][a-z0-9]*(?:-[a-z0-9]+){1,7}$",
+              "pattern": "^(?=.{3,64}$)(?:(?:taibe|hr-helper)-)?(?:d|s|c|m|i|w|memo|due|focus|notion|cards|track)-[a-z0-9]+(?:-[a-z0-9]+)*$",
               "description": "An owner-queue item id, e.g. d-tb113-mem-1311."
             },
             "required": false,
