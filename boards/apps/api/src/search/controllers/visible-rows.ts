@@ -5,6 +5,7 @@ import {
   type SQLWrapper,
   sql,
 } from "drizzle-orm";
+import { wordConditions } from "../query-words";
 import { type ScoredField, visibleScore } from "../../utils/visible-match";
 
 /**
@@ -69,6 +70,15 @@ export function searchWindow(
   limit: number,
 ) {
   return {
+    /**
+     * TB-194: the SQL filter of a result type. A caller with a token gets the
+     * newest candidates and no `ilike` at all: a filter that matches inside a
+     * secret lets a row with only a hidden match take a slot of the window, so
+     * the window would depend on the query. The match itself is decided in
+     * the app on the visible text (`pick`). The owner keeps the SQL filter.
+     */
+    filter: (fields: readonly SQLWrapper[]): SQL | undefined =>
+      tokenCaller ? undefined : wordConditions(words).inAnyField(fields),
     rows: tokenCaller ? TOKEN_CALLER_SCAN_ROWS : limit,
     order: (score: SQL, createdAt: AnyColumn) =>
       tokenCaller ? [desc(createdAt)] : [desc(score), desc(createdAt)],
