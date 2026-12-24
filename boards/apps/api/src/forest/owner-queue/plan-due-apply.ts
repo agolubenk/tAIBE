@@ -83,7 +83,8 @@ export function keepWrites(answer: Answer) {
     // The row the owner read in the item, only while it is still open.
     // A new decision names each row's backlog or says there is none: a row
     // without `to` takes no newly appeared row (old items had no `to`).
-    const named = answer.item.data.toNamed === true && due.to === undefined ? "" : due.to;
+    const explicit = answer.item.data.toNamed === true;
+    const named = explicit && due.to === undefined ? "" : due.to;
     const backlog = backlogRow(row, own.values(), late, named);
     if (!backlog) {
       missing.add(String(row.data.track ?? "—"));
