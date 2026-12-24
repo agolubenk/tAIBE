@@ -92,8 +92,9 @@ const TrialReminderEmail = ({
         Choose a plan
       </EmailButton>
       <EmailNote title="Rather run it yourself?">
-        tAI-Boards is free forever when you host it, with every feature included. You
-        can export your data at any time and move it to your own server.
+        tAI-Boards is free forever when you host it, with every feature
+        included. You can export your data at any time and move it to your own
+        server.
       </EmailNote>
       <EmailFooter
         title="tAI-Boards Cloud billing"
