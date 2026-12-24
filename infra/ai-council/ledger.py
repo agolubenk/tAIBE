@@ -78,9 +78,17 @@ class SharedLedger:
 
     def __init__(self, path: Path | str):
         self.path = Path(path)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        try:
+            self.path.parent.chmod(0o700)
+        except OSError:
+            pass
         self.conn = sqlite3.connect(str(self.path), timeout=15.0, isolation_level=None)
         self.conn.row_factory = sqlite3.Row
+        try:
+            self.path.chmod(0o600)
+        except OSError:
+            pass
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.execute("PRAGMA synchronous=NORMAL")
         self.conn.execute("PRAGMA busy_timeout=15000")

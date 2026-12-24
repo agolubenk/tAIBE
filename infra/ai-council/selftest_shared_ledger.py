@@ -17,6 +17,7 @@ import copy
 import os
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -116,6 +117,25 @@ def main() -> int:
     if id1 is not None:
         c._finalize(id1, "r1", "role", "glm-5", "zai",
                     Completion(True, "{}", None, "glm-5", 0, 10, 10, ""))
+
+    # 6b. Перенос текущего окна из базы продукта по маркеру (один раз, без дублей).
+    led4 = ledger.SharedLedger(tmp / "ledger4.db")
+    store4 = Store(tmp / "d.db")
+    now_ts = int(time.time())
+    store4.x("INSERT INTO cloud_usage (run_id, role, provider, model, tokens_in, tokens_out, usd, ms, ok, "
+             "refused, error, created_at) VALUES ('old','r','zai','glm-5',100,50,0.0,10,1,'','',?)", (now_ts,))
+    c4 = client(store4, led4, cloud.Budget(enabled=True, window_hours=5, max_calls_per_window=10,
+                                           max_calls_per_day=100, max_tokens_per_day=100_000,
+                                           max_usd_per_day=0))
+    imported = c4.ensure_import()
+    again = c4.ensure_import()
+    check("перенос окна: строка базы продукта перенесена с меткой продукта",
+          imported == 1 and led4.q1("SELECT COUNT(*) n FROM cloud_usage WHERE run_id = 'old'")["n"] == 1
+          and led4.q1("SELECT product FROM cloud_usage WHERE run_id = 'old'")["product"] != "",
+          imported)
+    check("перенос окна: маркер не даёт импортировать второй раз", again == 0)
+    led4.close()
+    store4.close()
 
     # 7. Полный путь chat → резерв → факт → двойная запись.
     led3 = ledger.SharedLedger(tmp / "ledger3.db")

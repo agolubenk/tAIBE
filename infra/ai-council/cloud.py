@@ -478,6 +478,43 @@ class CloudClient:
         except Exception:                               # noqa: BLE001 — журнал не роняет вызов
             return "unknown"
 
+    def ensure_import(self) -> int:
+        """Первый запуск с журналом: перенести строки cloud_usage базы продукта за текущее окно.
+
+        Маркер `import:<продукт>` в council_state ставится в той же транзакции `BEGIN IMMEDIATE`,
+        что и строки: одновременный старт второго процесса видит маркер и не удваивает расход.
+        После отката `AI_COUNCIL_LEDGER=0` маркер уже стоит, поэтому журнал включают после конца
+        окна (или доимпортом по ключу строки) — иначе счёт окна будет занижен.
+        """
+        if self.ledger is None or self.store is None:
+            return 0
+        slug = self._product_slug()
+        key = f"import:{slug}"
+        since = int(time.time()) - self.budget.window_hours * 3600
+        with self.ledger.immediate() as conn:
+            if conn.execute("SELECT 1 FROM council_state WHERE key = ?", (key,)).fetchone():
+                return 0
+            try:
+                rows = self.store.q(
+                    "SELECT run_id, role, provider, model, tokens_in, tokens_out, usd, ms, ok, refused, "
+                    "error, created_at FROM cloud_usage WHERE created_at >= ?", (since,))
+            except Exception as exc:                    # noqa: BLE001 — импорт не роняет вызов
+                self.log(f"    ! перенос окна в общий журнал не удался: {exc}")
+                return 0
+            for row in rows:
+                conn.execute(
+                    "INSERT INTO cloud_usage (run_id, product, role, provider, model, tokens_in, tokens_out, "
+                    "usd, ms, ok, refused, error, created_at, reserved) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,0)",
+                    (row["run_id"], slug, row["role"], row["provider"], row["model"], row["tokens_in"],
+                     row["tokens_out"], row["usd"], row["ms"], row["ok"], row["refused"], row["error"],
+                     row["created_at"]))
+            now_ts = int(time.time())
+            conn.execute("INSERT OR REPLACE INTO council_state (key, value, updated_at) VALUES (?,?,?)",
+                         (key, json.dumps({"at": now_ts, "rows": len(rows), "since": since}), now_ts))
+            if rows:
+                self.log(f"    журнал аккаунта: перенесено строк окна ({slug}): {len(rows)}")
+            return len(rows)
+
     @staticmethod
     def _estimate_tokens(messages: list[dict] | None, schema: dict | None = None) -> int:
         """Верхняя оценка входа для резерва: символы / 3 плюс запас на формат."""
@@ -1196,7 +1233,7 @@ def build(cfg, store=None, logger=None, ledger=None) -> CloudClient:
             "key": read_key(name),
             "fallback": fallback,
         }
-    return CloudClient(
+    client = CloudClient(
         providers=providers,
         pricing=node.get("pricing", {}) or {},
         rate_limits=node.get("rate_limits", {}) or {},
@@ -1213,6 +1250,13 @@ def build(cfg, store=None, logger=None, ledger=None) -> CloudClient:
             "providers": list(cfg.get("models.cloud.headroom.providers", ["zai"]) or []),
         },
     )
+    if client.ledger is not None and client.store is not None:
+        try:
+            client.ensure_import()
+        except Exception as exc:                        # noqa: BLE001 — импорт не роняет конфиг
+            if callable(logger):
+                logger(f"    ! общий журнал: перенос окна не удался: {exc}")
+    return client
 
 
 def _report(cfg, store) -> int:
