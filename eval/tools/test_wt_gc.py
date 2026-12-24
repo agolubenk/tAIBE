@@ -70,12 +70,20 @@ class WtGcTest(unittest.TestCase):
         main_nm = os.path.join(self.repo, "boards", "node_modules")
         os.makedirs(main_nm, exist_ok=True)
         with open(os.path.join(main_nm, ".modules.yaml"), "w") as f:
-            # pnpm's real block style, not JSON: the reader must not depend on json.load.
-            f.write("hoistedDependencies: {}\n\nvirtualStoreDir: ../../worktrees/fix/store-owner/boards/node_modules/.pnpm\n")
+            # pnpm's real format: JSON, and virtualStoreDir is followed by a comma.
+            json.dump({"hoistedDependencies": {},
+                       "virtualStoreDir": "../../worktrees/fix/store-owner/boards/node_modules/.pnpm",
+                       "virtualStoreDirMaxLength": 120}, f, indent=2)
         res = wt_gc.gc_branch(self.repo, "fix/store-owner", cwds=set(), refs={})
         self.assertEqual([r["removed"] for r in res], [False])
         self.assertIn("TB-262", res[0]["reason"])
         self.assertTrue(os.path.exists(path))
+        # Блочный YAML (пишут другие инструменты) читается так же.
+        with open(os.path.join(main_nm, ".modules.yaml"), "w") as f:
+            f.write("hoistedDependencies: {}\n\nvirtualStoreDir: ../../worktrees/fix/store-owner/boards/node_modules/.pnpm\n")
+        res = wt_gc.gc_branch(self.repo, "fix/store-owner", cwds=set(), refs={})
+        self.assertEqual([r["removed"] for r in res], [False])
+        self.assertIn("TB-262", res[0]["reason"])
         # Своя раскладка (.pnpm внутри себя) удалению не мешает.
         with open(os.path.join(main_nm, ".modules.yaml"), "w") as f:
             f.write("virtualStoreDir: .pnpm\n")

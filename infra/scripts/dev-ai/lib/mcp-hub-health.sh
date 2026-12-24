@@ -62,8 +62,25 @@ boards_mcp_warnings() {
   local pkg="$SERVE_ROOT/boards/packages/mcp" entry newer pid etime days secs started built store
   # TB-262: node_modules основного checkout не должны смотреть в .pnpm удалённого worktree:
   # после уборки worktree остаются битые ссылки, и t-boards в хабе падает «outcome unknown».
-  # .modules.yaml — YAML (pnpm пишет и блочный вид): читаем одну строку ключа, без пакета yaml.
-  store="$(sed -n 's/^[[:space:]]*"\{0,1\}virtualStoreDir"\{0,1\}:[[:space:]]*"\{0,1\}\([^"#]*\)"\{0,1\}[[:space:]]*$/\1/p' "$SERVE_ROOT/boards/node_modules/.modules.yaml" 2>/dev/null | head -1 || true)"
+  # .modules.yaml pnpm пишет как JSON (его писатель кончается JSON.stringify), другие инструменты — блочным
+  # YAML: принимаем оба вида, без пакета yaml.
+  store="$(python3 -I - "$SERVE_ROOT/boards/node_modules/.modules.yaml" 2>/dev/null <<'PY' || true
+import json, re, sys
+try:
+    text = open(sys.argv[1]).read()
+except OSError:
+    sys.exit(0)
+try:
+    data = json.loads(text)
+except ValueError:
+    data = None
+if isinstance(data, dict):
+    print(str(data.get("virtualStoreDir") or "").strip())
+else:
+    m = re.search(r'^\s*"?virtualStoreDir"?\s*:\s*"?(?P<v>[^"\n#]*?)"?,?\s*$', text, re.M)
+    print(m.group("v").strip() if m else "")
+PY
+)"
   case "$store" in
     *worktrees/*)
       if [ ! -d "$SERVE_ROOT/boards/node_modules/$store" ]; then

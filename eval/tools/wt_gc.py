@@ -200,17 +200,23 @@ def default_branch(repo):
     return out.removeprefix("origin/") if not code else ""
 
 
-VSTORE = re.compile(r'^\s*"?virtualStoreDir"?\s*:\s*"?(?P<v>[^"\n#]*)"?\s*$', re.M)
+VSTORE = re.compile(r'^\s*"?virtualStoreDir"?\s*:\s*"?(?P<v>[^"\n#]*?)"?,?\s*$', re.M)
 
 
 def _modules_yaml_store(path):
-    """.modules.yaml is YAML: pnpm writes it as JSON-like flow or as block style, so read the one line.
-    Stdlib only (no yaml module): the key sits on its own line in both forms."""
+    """.modules.yaml: pnpm writes it as JSON (its writer ends with JSON.stringify), other tools may
+    write block YAML, so accept both. Stdlib only (no yaml module)."""
     try:
         with open(path) as f:
             text = f.read()
     except OSError:
         return ""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        return str(data.get("virtualStoreDir") or "").strip()
     found = VSTORE.search(text)
     return (found.group("v").strip() if found else "")
 
