@@ -1,0 +1,327 @@
+{
+ "window": [
+  "2026-11-24 05:00",
+  "2026-11-28 05:00"
+ ],
+ "all": false,
+ "product": "taibe",
+ "total": 270.44,
+ "generations": {
+  "≤ 250K": {
+   "sessions": 12,
+   "with_handoff": 2,
+   "usd": 103.28,
+   "life_min": 306.4,
+   "call_usd": 0.049,
+   "handoff_share": 0.236
+  },
+  "250–500K": {
+   "sessions": 6,
+   "with_handoff": 1,
+   "usd": 167.15,
+   "life_min": 621.9,
+   "call_usd": 0.059,
+   "handoff_share": 0.678
+  }
+ },
+ "money": {
+  "вход": 0.028792000000001094,
+  "запись кэша 5 мин": 0.0,
+  "запись кэша 1 ч": 107.2402639999999,
+  "чтение кэша": 113.50570360000022,
+  "выход": 49.66102000000004
+ },
+ "cold": {
+  "старт": {
+   "n": 18,
+   "usd": 4.668696000000001
+  },
+  "пауза ≥ 60 мин": {
+   "n": 25,
+   "usd": 28.94208
+  },
+  "ToolSearch": {
+   "n": 13,
+   "usd": 16.182456000000002
+  },
+  "прочее": {
+   "n": 4,
+   "usd": 5.85808
+  },
+  "пауза 5–60 мин": {
+   "n": 1,
+   "usd": 1.631464
+  },
+  "сжатие": {
+   "n": 12,
+   "usd": 6.2253680000000005
+  }
+ },
+ "held": {
+  "хук:SessionStart": {
+   "n": 34,
+   "tok": 86523,
+   "tail_tok": 9205039
+  },
+  "сообщение:человек/прочее": {
+   "n": 45,
+   "tok": 3810,
+   "tail_tok": 373081
+  },
+  "вложение:skill_listing": {
+   "n": 40,
+   "tok": 91805,
+   "tail_tok": 9075240
+  },
+  "хук:UserPromptSubmit": {
+   "n": 427,
+   "tok": 10407,
+   "tail_tok": 770468
+  },
+  "вложение:instructions": {
+   "n": 34,
+   "tok": 324829,
+   "tail_tok": 22050324
+  },
+  "хук:PreToolUse": {
+   "n": 323,
+   "tok": 22711,
+   "tail_tok": 2051362
+  },
+  "результат:Bash": {
+   "n": 2676,
+   "tok": 1009736,
+   "tail_tok": 74536674
+  },
+  "результат:ToolSearch": {
+   "n": 78,
+   "tok": 0,
+   "tail_tok": 0
+  },
+  "результат:mcp:plugin_claude-mem_mcp-search": {
+   "n": 171,
+   "tok": 177655,
+   "tail_tok": 21835378
+  },
+  "результат:Monitor": {
+   "n": 67,
+   "tok": 5990,
+   "tail_tok": 409990
+  },
+  "результат:mcp:owner-queue": {
+   "n": 85,
+   "tok": 30454,
+   "tail_tok": 2487105
+  },
+  "результат:mcp:hub:t-boards": {
+   "n": 532,
+   "tok": 131446,
+   "tail_tok": 8704917
+  },
+  "сообщение:монитор/фон": {
+   "n": 151,
+   "tok": 18484,
+   "tail_tok": 940548
+  },
+  "результат:SendMessage": {
+   "n": 12,
+   "tok": 1285,
+   "tail_tok": 63123
+  },
+  "вложение:nested_memory": {
+   "n": 65,
+   "tok": 199362,
+   "tail_tok": 19143995
+  },
+  "результат:Edit": {
+   "n": 159,
+   "tok": 7849,
+   "tail_tok": 451943
+  },
+  "результат:Write": {
+   "n": 127,
+   "tok": 8042,
+   "tail_tok": 434840
+  },
+  "результат:Read": {
+   "n": 55,
+   "tok": 40973,
+   "tail_tok": 2351511
+  },
+  "результат:mcp:plugin_context-mode_context-mode": {
+   "n": 8,
+   "tok": 10384,
+   "tail_tok": 411453
+  },
+  "результат:ctx_execute_file": {
+   "n": 1,
+   "tok": 22,
+   "tail_tok": 1848
+  },
+  "сообщение:сообщение": {
+   "n": 7,
+   "tok": 2380,
+   "tail_tok": 140808
+  },
+  "результат:TaskStop": {
+   "n": 2,
+   "tok": 325,
+   "tail_tok": 10599
+  }
+ },
+ "ups_by_wake": {
+  "человек/прочее": {
+   "n": 192,
+   "tok": 7178
+  },
+  "монитор/фон": {
+   "n": 203,
+   "tok": 2813
+  },
+  "сжатие": {
+   "n": 18,
+   "tok": 234
+  },
+  "сообщение": {
+   "n": 14,
+   "tok": 182
+  }
+ },
+ "hook_src": {
+  "SessionStart/context_window_protection": {
+   "n": 25,
+   "tok": 70798
+  },
+  "UserPromptSubmit/без тега": {
+   "n": 380,
+   "tok": 4940
+  },
+  "UserPromptSubmit/grill-task-auto": {
+   "n": 46,
+   "tok": 4600
+  },
+  "PreToolUse/context_guidance": {
+   "n": 33,
+   "tok": 9513
+  },
+  "PreToolUse/без тега": {
+   "n": 281,
+   "tok": 9501
+  },
+  "PreToolUse/claude-mem-retrieved-data": {
+   "n": 9,
+   "tok": 3697
+  },
+  "UserPromptSubmit/dams-context": {
+   "n": 1,
+   "tok": 867
+  },
+  "SessionStart/persisted-output": {
+   "n": 9,
+   "tok": 15725
+  }
+ },
+ "nested": {
+  ".claude/rules/07-worktrees.md": {
+   "n": 20,
+   "tok": 119760,
+   "dup": 0
+  },
+  ".claude/rules/00-antipatterns.md": {
+   "n": 15,
+   "tok": 15750,
+   "dup": 0
+  },
+  "docs/CLAUDE.md": {
+   "n": 1,
+   "tok": 1531,
+   "dup": 0
+  },
+  "docs/plans/CLAUDE.md": {
+   "n": 1,
+   "tok": 1631,
+   "dup": 0
+  },
+  ".claude/rules/04-type-safety.md": {
+   "n": 22,
+   "tok": 30005,
+   "dup": 14938
+  },
+  ".claude/rules/17-notion-board.md": {
+   "n": 6,
+   "tok": 30685,
+   "dup": 0
+  }
+ },
+ "instr": {
+  "~/.claude/CLAUDE.md": 83606,
+  ".claude/rules/00-agent-comms.md": 16796,
+  "CLAUDE.md": 61064,
+  ".claude/rules/90-team-t3.md": 7140,
+  ".claude/rules/00-task-ingress.md": 27132,
+  ".claude/rules/01-base.md": 37400,
+  "~/.claude/projects/-Users-agolubenko-Desktop-Development-tAIBE/memory/MEMORY.md": 91691
+ },
+ "tools": {
+  "Bash": 2677,
+  "ToolSearch": 78,
+  "mcp:plugin_claude-mem_mcp-search": 171,
+  "Monitor": 67,
+  "mcp:owner-queue": 85,
+  "mcp:hub:t-boards": 532,
+  "SendMessage": 12,
+  "Edit": 159,
+  "Write": 127,
+  "Read": 55,
+  "mcp:plugin_context-mode_context-mode": 8,
+  "ctx_execute_file": 1,
+  "TaskStop": 2
+ },
+ "skills": {},
+ "models": {
+  "<synthetic>": 73,
+  "claude-opus-5-5": 3535
+ },
+ "base": [
+  0,
+  0,
+  0,
+  36924,
+  37257,
+  38978,
+  40138,
+  40613,
+  40780,
+  40910,
+  42494,
+  42818,
+  42957,
+  43032,
+  43271,
+  43417,
+  43517,
+  43717,
+  44054,
+  44937,
+  48767
+ ],
+ "sessions": 56,
+ "subagents": 0,
+ "calls": 3608,
+ "ctx_avg": 161014,
+ "observer": {
+  "files": 204,
+  "calls": 204,
+  "money": {
+   "вход": 4.0600000000000004e-05,
+   "запись кэша 5 мин": 0.0,
+   "запись кэша 1 ч": 0.5845848,
+   "чтение кэша": 0.00042521000000000003,
+   "выход": 1.0726599999999995
+  },
+  "models": {
+   "claude-haiku-5-5": 203,
+   "<synthetic>": 1
+  }
+ }
+}
