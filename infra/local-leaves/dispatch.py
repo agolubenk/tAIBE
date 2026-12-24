@@ -321,15 +321,18 @@ def attempt(run: Run, lid: str, leaf: dict, text: str, tokens: int, base: str, d
 def judge(run: Run, lid: str, rec: dict, content: str, base: str, d: str, text: str, entry: dict, key: str):
     """Files -> allowed list -> precheck (tests, presence, compile) -> docker gate -> lenses. Return (record, entry)."""
     leaf = run.by_id[lid]
+    tests = leaf.get("tests", [])
     try:
         files = envelope.extract_files(content)
-        extra = envelope.outside(list(files), leaf["files"] + leaf.get("tests", []))   # a test file: precheck
+        # OPS-112 N4: a test file echoed unchanged (as at base) is not a change of the tests — dropped, not rejected
+        files = envelope.drop_unchanged_tests(files, tests, {p: git("show", f"{base}:{p}") for p in tests})
+        extra = envelope.outside(list(files), leaf["files"] + tests)   # a test file: precheck
     except envelope.BadAnswer as e:
         run.st["retry"][lid] = {"reason": str(e), "diff": "", "log": ""}
         return state.step(rec, "bad_diff"), {**entry, "step": "bad_diff", "why": str(e)}
     if extra:
         return state.step(rec, "extra_file"), {**entry, "step": "extra_file", "extra": extra}
-    why = envelope.precheck(files, leaf["files"], leaf.get("tests", []))
+    why = envelope.precheck(files, leaf["files"], tests)
     if why:                                 # spec v0.6 item 3: seconds, not a docker gate
         run.st["retry"][lid] = {"reason": why, "diff": "", "log": ""}
         return state.step(rec, "bad_diff"), {**entry, "step": "precheck", "why": why}

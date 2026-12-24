@@ -7,8 +7,11 @@ The answer format (packet.RETURN_TEXT): for each file a line "=== FILE: <path> =
 did not come at all, whole files passed the gate at the first try. The dispatcher makes the diff with git.
 """
 
+import ast
+
 START = "=== FILE: "
 END = "=== END FILE ==="
+GATE_PY = (3, 12)   # syntax of the gate image: sandbox.DEFAULT_IMAGE taibe-leaf-gate:py3.12 (python:3.12-slim)
 
 
 class BadAnswer(ValueError):
@@ -95,18 +98,66 @@ def outside(paths: list, allowed: list) -> list:
     return sorted(p for p in paths if p not in allowed_set)
 
 
+def same_text(a: str, b: str) -> bool:
+    """The same file text: line endings and the trailing newline do not matter (git show against the model answer)."""
+    return a.replace("\r\n", "\n").rstrip("\n") == b.replace("\r\n", "\n").rstrip("\n")
+
+
+def drop_unchanged_tests(files: dict, tests: list, base: dict) -> dict:
+    """A copy of `files` without the test files the answer repeats exactly as at base (OPS-112 N4).
+
+    The model may echo a fixed test file unchanged (the tests are in the packet); that is not a change of the tests
+    (precheck item 1) and does not spend the attempt. `base` is {path: text at base} of the test files.
+    """
+    return {p: t for p, t in files.items() if not (p in tests and p in base and same_text(t, base[p]))}
+
+
+def _compile_reason(path: str, e: SyntaxError) -> str:
+    """OPS-112 N3: a SyntaxError without a line (a null byte on 3.12+) has no "line <n>" in the reason."""
+    where = f" line {e.lineno}" if e.lineno is not None else ""
+    return f"{path} does not compile: {type(e).__name__}{where}: {e.msg}"
+
+
+def syntax_error(text: str, path: str, feature_version=GATE_PY) -> str:
+    """The first compile error of a .py text as "<path> does not compile: …", or "" (OPS-112 N1, N2).
+
+    The syntax is checked against the gate's Python (`feature_version`, GATE_PY), not the host's: the dispatcher runs
+    on the Mac's 3.14 and the gate is python:3.12-slim, so syntax newer than 3.12 must fail here, not at the gate.
+    The built-in compile() then catches what only the compiler sees (a return outside a function); the code is not run.
+    MemoryError and RecursionError of either call (a pathological text from the model) -> "<path> is nested too deep".
+    """
+    try:
+        ast.parse(text, filename=path, mode="exec", feature_version=feature_version)
+    except SyntaxError as e:
+        return _compile_reason(path, e)
+    except (MemoryError, RecursionError):
+        return f"{path} is nested too deep"
+    try:
+        compile(text, path, "exec", dont_inherit=True)
+    except SyntaxError as e:
+        return _compile_reason(path, e)
+    except ValueError as e:
+        return f"{path} does not compile: ValueError: {e}"
+    except (MemoryError, RecursionError):
+        return f"{path} is nested too deep"
+    return ""
+
+
 def precheck(files: dict, leaf_files: list, tests: list) -> str:
     """Checks of the answer before the gate (spec v0.6, item 3). Return the reason of the first failed check, or "".
 
-    `files` is the result of extract_files. The checks, in this order (the first that fails gives the result):
+    `files` is the result of extract_files (an unchanged copy of a test file is dropped before this call,
+    `drop_unchanged_tests`). The checks, in this order (the first that fails gives the result):
 
     1. A path of `tests` is in `files` -> "the answer changes the test file <path>: the tests are fixed, give only the
        code files". The test files are in the contract commit: Claude writes them, the model does not change them.
     2. A path of `leaf_files` is not in `files` -> "the answer has no block for <path>: give the full text of each
        file in the list".
-    3. A ".py" file of `files` does not compile (built-in compile(), the code is not run) -> "<path> does not compile:
-       <ErrorName> line <n>: <message>". A ValueError of compile() (a null byte) -> "<path> does not compile:
-       ValueError: <message>".
+    3. A ".py" file of `files` does not compile with the syntax of the gate's Python 3.12 (built-in compile(), the code
+       is not run) -> "<path> does not compile: <ErrorName> line <n>: <message>"; a SyntaxError without a line (a
+       null byte on 3.12+) -> "<path> does not compile: SyntaxError: <message>"; a ValueError of compile() ->
+       "<path> does not compile: ValueError: <message>"; MemoryError or RecursionError -> "<path> is nested too
+       deep" (`syntax_error`).
 
     Example: precheck({"a.py": "x = (\\n"}, ["a.py"], []) == "a.py does not compile: SyntaxError line 1: '(' was
     never closed" (the message text is the text of the Python that runs the dispatcher).
@@ -120,10 +171,7 @@ def precheck(files: dict, leaf_files: list, tests: list) -> str:
     for path, text in files.items():
         if not path.endswith(".py"):
             continue
-        try:
-            compile(text, path, "exec", dont_inherit=True)
-        except SyntaxError as e:
-            return f"{path} does not compile: {type(e).__name__} line {e.lineno}: {e.msg}"
-        except ValueError as e:
-            return f"{path} does not compile: ValueError: {e}"
+        why = syntax_error(text, path)
+        if why:
+            return why
     return ""

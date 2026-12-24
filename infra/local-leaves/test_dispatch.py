@@ -235,6 +235,18 @@ class DispatchTest(unittest.TestCase):
         self.assertIn("RETRY: Attempt 1 failed: the answer changes the test file pkg/test_x.py", svc.prompts[1])
         self.assertIn("RETRY: Attempt 2 failed: pkg/x.py does not compile: SyntaxError line 1", svc.prompts[2])
 
+    def test_v06_unchanged_test_copy_is_dropped_and_spends_no_attempt(self):
+        """OPS-112 N4: the model echoed the fixed test file unchanged — not a change of the tests, one attempt, gate."""
+        self.write("pkg/test_x.py", "import x\nassert x.X == 1\n")
+        self.commit("contract test")
+        subprocess.run(["git", "-C", self.repo, "branch", "-q", "-f", BRANCH, "main"], check=True)
+        self.tree([{"id": "L1", "tests": ["pkg/test_x.py"]}])
+        echo = ANSWER + "=== FILE: pkg/test_x.py ===\nimport x\nassert x.X == 1\n=== END FILE ===\n"
+        svc = FakeService([echo])
+        self.go(svc, "run", REF)
+        self.assertEqual((self.recs()["L1"]["state"], self.recs()["L1"]["attempts"]), ("gate_ok", 1))
+        self.assertEqual([e["step"] for e in self.state()["log"]], ["gate_ok"])
+
     def test_v06_missing_contract_test_pauses_without_sending(self):
         self.tree([{"id": "L1", "tests": ["pkg/test_missing.py"]}])
         svc = FakeService([ANSWER])
