@@ -61,7 +61,8 @@ const messages = {
 } as const;
 
 const subjects = {
-  en: (name: string) => `A passkey was added to your tAI-Boards account: ${name}`,
+  en: (name: string) =>
+    `A passkey was added to your tAI-Boards account: ${name}`,
   ru: (name: string) => `К аккаунту tAI-Boards добавлен ключ входа: ${name}`,
 } as const;
 

@@ -46,7 +46,8 @@ export type WorkspaceInvitationEmailCopy = {
 };
 
 const DEFAULT_COPY: WorkspaceInvitationEmailCopy = {
-  subject: "{{inviterName}} invited you to join {{workspaceName}} on tAI-Boards",
+  subject:
+    "{{inviterName}} invited you to join {{workspaceName}} on tAI-Boards",
   preview: "You're invited to {{workspaceName}} on tAI-Boards",
   title: "Join {{workspaceName}}",
   subtitle:
