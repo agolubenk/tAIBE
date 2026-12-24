@@ -171,8 +171,10 @@ describe("PermanentTab", () => {
     query.current = { isLoading: false, isError: true, refetch };
     render(<PermanentTab workspaceId="w" />);
     expect(screen.getAllByRole("alert")).toHaveLength(4);
-    fireEvent.click(screen.getAllByRole("button")[0] as HTMLElement);
-    expect(refetch).toHaveBeenCalledOnce();
+    const retries = screen.getAllByRole("button");
+    expect(retries).toHaveLength(4);
+    for (const retry of retries) fireEvent.click(retry);
+    expect(refetch).toHaveBeenCalledTimes(4);
   });
 
   it("shows a loading state in every lane", () => {
