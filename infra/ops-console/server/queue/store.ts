@@ -16,7 +16,7 @@ import { OWNER_FIELDS, stampCheck } from './check-stamps'
 import { removeItemFiles } from './files/remove'
 import { oqWrite, type OqWriter } from './oq-write'
 import { guardPlanEnd, moveToUnseen } from './plan-end'
-import { canSee, DEFAULT_PRODUCT, listProducts, namespaceOf, notFound, productForNew, type Product, type Visibility } from './products'
+import { canSee, DEFAULT_PRODUCT, listProducts, namespaceOf, notFound, planNamespaceOf, productForNew, type Product, type Visibility } from './products'
 
 export const COLLECTIONS = ['checks', 'items', 'work'] as const
 export type Collection = (typeof COLLECTIONS)[number]
@@ -472,6 +472,35 @@ export async function docHistory(collection: Collection, id: string, products: V
  * Импорт выгрузки артефакта: документ кладётся как есть (версия 1), существующий не перезаписывается. Продукт — как у
  * записи: ответ — продукта пункта, иначе пространство id. `all` — справочник продуктов один раз на весь импорт.
  */
+/**
+ * TB-211: перенос строк плана и документа фокуса продукта из полосы HR в его полосу (решение владельца 24.12: «оба» —
+ * правило для новых id и перенос старых). Токен продукта или владелец; `dryRun` (по умолчанию) только перечисляет.
+ * Идемпотентно: после переноса документы уже в нужном продукте и в список не попадают.
+ */
+export async function movePlanDocs(actor: Actor, opts: { dryRun?: boolean } = {}): Promise<Array<{ collection: Collection; id: string; from: string; to: string }>> {
+  const all = await listProducts()
+  const dryRun = opts.dryRun ?? true
+  const rows = await getDb()
+    .select({ collection: oqDocs.collection, id: oqDocs.id, product: oqDocs.product })
+    .from(oqDocs)
+  const moves = rows
+    .map((row) => ({ collection: row.collection as Collection, id: row.id, from: row.product, to: planNamespaceOf(row.id, all) }))
+    .filter((m): m is { collection: Collection; id: string; from: string; to: string } => !!m.to && m.from !== m.to)
+  for (const move of moves) {
+    if (!canSee(actor.products, move.from) || !canSee(actor.products, move.to)) notFound(actor.products, all)
+  }
+  if (dryRun) return moves
+  for (const move of moves) {
+    await oqWrite(async (w) => {
+      const row = await w.doc(move.collection, move.id)
+      if (!row || row.product !== move.from) return
+      await w.updateDoc(move.collection, move.id, { product: move.to, version: row.version + 1, updatedBy: actor.name })
+      await w.event({ actor: actor.name, collection: move.collection, docId: move.id, action: 'update', beforeJson: row.dataJson, afterJson: row.dataJson, product: move.to })
+    })
+  }
+  return moves
+}
+
 export async function importDoc(collection: Collection, id: string, data: Record<string, unknown>, source: string, all?: readonly Product[]): Promise<'added' | 'kept' | 'invalid'> {
   if (!DOC_ID.test(id)) return 'invalid'
   const parsed = SCHEMAS[collection].safeParse(data)
