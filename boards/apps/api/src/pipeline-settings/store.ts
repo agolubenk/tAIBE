@@ -1,8 +1,10 @@
 import {
   isPipelineEnabled,
   normalizePipelineSettings,
+  normalizeWipSettings,
   type PipelineSettings,
   type PipelineToggle,
+  type WipSettings,
 } from "@kaneo/permissions";
 import { eq } from "drizzle-orm";
 import db, { schema } from "../database";
@@ -42,6 +44,7 @@ export async function readPipelineSettings(
 export type PipelineSettingsPatch = {
   automation?: boolean;
   toggles?: Partial<PipelineSettings["toggles"]>;
+  wip?: Partial<WipSettings>;
 };
 
 // Read, merge and write under a row lock: two people switching different parts
@@ -70,6 +73,7 @@ export async function updatePipelineSettings(
     const next = normalizePipelineSettings({
       automation: patch.automation ?? current.automation,
       toggles: { ...current.toggles, ...patch.toggles },
+      wip: normalizeWipSettings({ ...current.wip, ...patch.wip }),
     });
     await tx
       .update(schema.workspacePipelineSettingTable)
