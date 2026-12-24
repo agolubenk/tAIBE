@@ -68,15 +68,20 @@ async function metaAs(
   actorId: string,
   workspaceId: string,
   taskId: string,
-  set: { branch?: string | null; executor?: string | null },
+  set: {
+    branch?: string | null;
+    executor?: string | null;
+    backlogId?: string | null;
+  },
 ) {
   await db
     .insert(cardMetaTable)
     .values({ taskId, workspaceId, updatedBy: actorId, ...set })
-    .onConflictDoUpdate({
-      target: cardMetaTable.taskId,
-      set: { ...set, updatedBy: actorId, updatedAt: new Date() },
-    });
+    .onConflictDoNothing({ target: cardMetaTable.taskId });
+  await db
+    .update(cardMetaTable)
+    .set({ updatedBy: actorId, updatedAt: new Date(), ...set })
+    .where(eq(cardMetaTable.taskId, taskId));
 }
 
 async function task(id: string) {
@@ -504,5 +509,42 @@ describe("API integration: rollback of one actor (R-023 S43-1)", () => {
       .from(schema.taskTable)
       .where(eq(schema.taskTable.title, "agent"));
     expect(left).toHaveLength(0);
+  });
+
+  it("does not report a net-no-op edit chain as reverted forever", async () => {
+    const forest = await createForest();
+    const actor = `key:${await keyId(forest)}`;
+    const t = await addTask(forest.project.id, "x");
+    if (!t) throw new Error("no task");
+    const since = await dbNow();
+    await editAs(actor, t.id, { title: "y" });
+    await editAs(actor, t.id, { title: "x" });
+    await disableKey(actor.slice(4));
+
+    const planned = await plan(forest, actor, since);
+    expect(planned.counts).toMatchObject({ revert: 0 });
+    const first = await rollback(forest, actor, since, 0);
+    expect(first.status).toBe(200);
+    expect(first.body.counts).toMatchObject({ reverted: 0 });
+    expect(first.body.remaining).toBe(0);
+    expect((await task(t.id))?.title).toBe("x");
+    const again = await rollback(forest, actor, since, 0);
+    expect(again.body.counts).toMatchObject({ reverted: 0 });
+  });
+
+  it("reports a card whose edits are all conflicts", async () => {
+    const forest = await createForest();
+    const actor = `key:${await keyId(forest)}`;
+    const t = await addTask(forest.project.id, "x");
+    if (!t) throw new Error("no task");
+    const since = await dbNow();
+    await editAs(actor, t.id, { title: "y" });
+    await editAs(forest.ownerId, t.id, { title: "p" });
+    await disableKey(actor.slice(4));
+
+    const res = await rollback(forest, actor, since, 1);
+    expect(res.status).toBe(200);
+    expect(res.body.counts).toMatchObject({ conflict: 1 });
+    expect((res.body.cards as unknown[]).length).toBe(1);
   });
 });

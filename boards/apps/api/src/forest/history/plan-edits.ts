@@ -202,5 +202,15 @@ export function planCard(
     }
   }
 
+  // 6. A chain that ends where it started (x→y→x) writes nothing, yet every
+  // edit of it is a revert: the next plan would find the same edits again and
+  // a portion could spend itself on cards that never change. An edit with no
+  // field in restore is already undone.
+  for (const edit of planned) {
+    if (edit.verdict !== "revert") continue;
+    if (edit.fields.some((field) => field in restore[edit.kind])) continue;
+    edit.verdict = "already";
+  }
+
   return { taskId, edits: planned, restore };
 }

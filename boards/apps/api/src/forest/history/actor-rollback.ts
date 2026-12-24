@@ -16,7 +16,7 @@ import {
   refuseActorCall,
   resolveActorRequest,
 } from "./actor-plan";
-import { takePortion } from "./actor-portion";
+import { takePortion, revertCount } from "./actor-portion";
 import {
   actorJournalDetail,
   type CardOutcome,
@@ -68,7 +68,8 @@ export async function rollbackActor(request: ActorRollbackRequest) {
 
   const outcomes: CardOutcome[] = [];
   // One card at a time: each holds its row lock only for its own write.
-  for (const plan of takePortion(plans)) {
+  const portion = takePortion(plans);
+  for (const plan of portion) {
     outcomes.push(
       await rollbackCardOf({
         workspaceId,
@@ -79,6 +80,14 @@ export async function rollbackActor(request: ActorRollbackRequest) {
         actorBase: ref.base,
       }),
     );
+  }
+  // Cards with nothing to write still have a verdict to report (conflict,
+  // already, fixed): the plan showed them, and the owner must see them here
+  // too. They cost no write and do not count against the portion.
+  const written = new Set(portion.map((plan) => plan.taskId));
+  for (const plan of plans) {
+    if (written.has(plan.taskId) || revertCount(plan) > 0) continue;
+    outcomes.push({ taskId: plan.taskId, ok: true, edits: plan.edits });
   }
   const counts = countOutcomes(outcomes);
   const remaining = Math.max(0, reverts - counts.reverted);
