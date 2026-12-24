@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from contextlib import redirect_stdout, redirect_stderr
 
@@ -467,6 +468,99 @@ class DispatchTest(unittest.TestCase):
         self.assertEqual((rc, self.recs()["L1"]["state"]), (2, "gate_ok"))
         rc, _ = self.go(FakeService([]), "claude-done", REF, "L1")
         self.assertEqual((rc, self.recs()["L1"]["state"]), (0, "accepted"))
+
+    def test_add_refuses_a_second_tree_with_the_same_key(self):
+        ref1 = self.tree([{"id": "L1"}], key="T-1", branch="feature/T-1-tree")
+        ref2 = self.tree([{"id": "L1"}], key="T-1", branch="feature/T-1-other")
+        self.registry([ref1])
+        rc, _ = self.go(FakeService([]), "add", ref2)
+        self.assertEqual(rc, 2)
+        with open(os.path.join(treestate.STATE_ROOT, "registry.json")) as fh:
+            self.assertEqual(json.load(fh), [ref1])
+        rc, _ = self.go(FakeService([]), "add", ref1)
+        self.assertEqual(rc, 0)
+
+    def test_state_of_another_branch_is_refused(self):
+        ref1 = self.tree([{"id": "L1"}], key="T-1", branch="feature/T-1-tree")
+        self.go(FakeService([ANSWER]), "run", ref1)
+        ref2 = self.tree([{"id": "L1"}], key="T-1", branch="feature/T-1-other")
+        with self.assertRaises(RuntimeError):
+            dispatch.Run(ref2)
+
+    def test_accept_regates_the_leaf_on_the_new_head(self):
+        self.tree([{"id": "L1"}, {"id": "L2", "files": ["pkg/y.py"]}])
+        svc = FakeService([ANSWER, ANSWER.replace("pkg/x.py", "pkg/y.py")])
+        self.go(svc, "run", REF)
+        self.assertEqual((self.recs()["L1"]["state"], self.recs()["L2"]["state"]), ("gate_ok", "gate_ok"))
+        state_rc, seen = [1], []
+        real_gate = dispatch.sandbox.gate
+
+        def fake_gate(dest, cmd, timeout_s=600):
+            seen.append(1)
+            return state_rc[0], "combined gate log"
+
+        dispatch.sandbox.gate = fake_gate
+        try:
+            rc, _ = self.go(FakeService([]), "accept", REF, "L1")
+            head1 = subprocess.run(["git", "-C", self.repo, "rev-parse", BRANCH], capture_output=True,
+                                   text=True).stdout.strip()
+            self.assertEqual((rc, seen, self.recs()["L1"]["state"]), (0, [], "accepted"))
+            rc, _ = self.go(FakeService([]), "accept", REF, "L2")
+            head_after = subprocess.run(["git", "-C", self.repo, "rev-parse", BRANCH], capture_output=True,
+                                        text=True).stdout.strip()
+            self.assertEqual((rc, len(seen), head_after, self.recs()["L2"]["state"]),
+                             (2, 1, head1, "gate_ok"))
+            state_rc[0] = 0
+            rc, _ = self.go(FakeService([]), "accept", REF, "L2")
+            self.assertEqual((rc, self.recs()["L2"]["state"]), (0, "accepted"))
+        finally:
+            dispatch.sandbox.gate = real_gate
+
+    def test_serve_checks_docker_only_when_a_leaf_is_ready(self):
+        self.tree([{"id": "L1"}])
+        self.registry([REF])
+        self.go(FakeService([ANSWER]), "run", REF)
+        self.go(FakeService([]), "accept", REF, "L1")
+        calls = []
+        dispatch.sandbox.docker_ok = lambda: calls.append("docker") or True
+        dispatch.sandbox.ensure_image = lambda: calls.append("image")
+        svc = FakeService([])
+        rc, _ = self.go(svc, "serve", "--once")
+        self.assertEqual((rc, calls, svc.models), (0, [], []))
+        ref2 = self.tree([{"id": "L1"}], key="T-2", branch="feature/T-2-tree")
+        self.registry([ref2])
+        rc, _ = self.go(FakeService([ANSWER]), "serve", "--once")
+        self.assertEqual((rc, calls), (0, ["docker", "image"]))
+
+    def test_caffeinate_lives_only_during_an_attempt(self):
+        self.tree([{"id": "L1"}])
+        marker = os.path.join(self.tmp, "caf.pid")
+        code = f"import os,time; open({marker!r},'w').write(str(os.getpid())); time.sleep(60)"
+        saved = dispatch.CAFFEINATE
+        dispatch.CAFFEINATE = [sys.executable, "-c", code]
+        alive, svc = [], FakeService([ANSWER])
+        real = svc.chat_stream
+
+        def chat(model, messages, options, timeout_s, think=True, **kw):
+            if model == "author-model":
+                for _ in range(100):
+                    if os.path.exists(marker) and os.path.getsize(marker):
+                        break
+                    time.sleep(0.02)
+                pid = int(open(marker).read())
+                os.kill(pid, 0)
+                alive.append(pid)
+            return real(model, messages, options, timeout_s, think, **kw)
+
+        svc.chat_stream = chat
+        try:
+            rc, _ = self.go(svc, "run", REF)
+        finally:
+            dispatch.CAFFEINATE = saved
+        self.assertEqual((rc, len(alive)), (0, 1))
+        time.sleep(0.2)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(alive[0], 0)
 
 
 if __name__ == '__main__':

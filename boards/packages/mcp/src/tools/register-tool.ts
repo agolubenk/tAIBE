@@ -54,6 +54,7 @@ const READ_TOOLS = new Set([
   "forest_get_card_meta",
   "forest_get_context",
   "forest_get_card_memory",
+  "forest_get_memory_summary",
   "forest_list_work_state",
   "notebook_search",
   "get_form_responses",

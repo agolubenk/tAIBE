@@ -5493,6 +5493,48 @@
             },
             "description": "Known issues, do not fix (R-104): accepted cards of this card's tree first, then of the other trees in its active sectors, at most 10 and 4 KB in all; long texts are cut with «…». Read the card for the full reason."
           },
+          "workState": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "actorName": {
+                  "type": "string"
+                },
+                "actorKind": {
+                  "type": "string"
+                },
+                "step": {
+                  "type": "string"
+                },
+                "branch": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "waiting": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "updatedAt": {
+                  "type": "string",
+                  "format": "date-time"
+                }
+              },
+              "required": [
+                "actorName",
+                "actorKind",
+                "step",
+                "branch",
+                "waiting",
+                "updatedAt"
+              ]
+            },
+            "description": "Sessions whose t-boards work state names this card, newest first, at most 5."
+          },
           "truncated": {
             "type": "array",
             "items": {
@@ -5502,7 +5544,8 @@
                 "relations",
                 "comments",
                 "history",
-                "knownIssues"
+                "knownIssues",
+                "workState"
               ]
             },
             "description": "Sections that had more than the pack holds; read them in full from their own endpoints. knownIssues: more accepted cards than the pack holds, or the section could not be read; the pack keeps the own tree first and the nearest reviews, the rest are cards with permanence accepted in the tree (GET /api/forest/{workspaceId}/trees/{rootId}) and in the trees of its sectors."
@@ -5532,6 +5575,7 @@
           "comments",
           "history",
           "knownIssues",
+          "workState",
           "truncated"
         ]
       },
@@ -5638,6 +5682,143 @@
           "stale",
           "fetchedAt",
           "keys"
+        ]
+      },
+      "ForestMemorySummary": {
+        "type": "object",
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "description": "false when the Mac memory proxy is unreachable and no answer from the last 24 hours is kept, or when the workspace has no claude-mem projects."
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "worker-unreachable",
+              "no-product-map",
+              null
+            ],
+            "description": "Why available is false: worker-unreachable — the proxy did not answer; no-product-map — CLAUDE_MEM_PROJECTS names no claude-mem projects for this workspace (R-002), so nothing is read. null when available."
+          },
+          "stale": {
+            "type": "boolean",
+            "description": "true when the proxy is unreachable and the keys are the last answer, at most 24 hours old."
+          },
+          "fetchedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "treeId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The tree root the summary was asked for, if any."
+          },
+          "sectorId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The sector the summary was asked for, if any."
+          },
+          "cards": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "taskId": {
+                  "type": "string"
+                },
+                "number": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "title": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "integer",
+                  "description": "Exact-key observations of the card's keys, summed; each key is capped at 500."
+                },
+                "capped": {
+                  "type": "boolean",
+                  "description": "true when at least one of the card's keys had more than 500 observations."
+                },
+                "latest": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "description": "The card key the observation names."
+                    },
+                    "id": {
+                      "type": "integer"
+                    },
+                    "title": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "project": {
+                      "type": "string"
+                    },
+                    "createdAt": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "id",
+                    "title",
+                    "project",
+                    "createdAt"
+                  ],
+                  "description": "The newest observation among the card's keys; null when none matched."
+                }
+              },
+              "required": [
+                "taskId",
+                "number",
+                "title",
+                "count",
+                "capped",
+                "latest"
+              ]
+            },
+            "description": "At most 20 cards of the tree or sector with memory, newest activity first; a card with no naming observation is left out."
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "true when the tree or sector has more cards than the 20 looked at."
+          },
+          "pending": {
+            "type": "integer",
+            "description": "Cards not asked within the 3 s budget, or left unasked when the proxy did not answer."
+          }
+        },
+        "required": [
+          "available",
+          "reason",
+          "stale",
+          "fetchedAt",
+          "treeId",
+          "sectorId",
+          "cards",
+          "truncated",
+          "pending"
         ]
       },
       "ForestCardCost": {
@@ -29217,6 +29398,105 @@
                 }
               }
             }
+          }
+        }
+      }
+    },
+    "/forest/{workspaceId}/memory/summary": {
+      "get": {
+        "operationId": "getForestMemorySummary",
+        "tags": [
+          "Forest"
+        ],
+        "summary": "Summarize claude-mem memory over a tree or a sector",
+        "description": "The card memory of a tree (the root card and its subtasks at any depth) or of an active sector, by exactly one of treeId or sectorId: at most 20 cards of the tree or sector with memory, newest activity first, each with its total exact-key matches and the newest title, never the text. The same product boundary, read-only Mac proxy and 24-hour stale copy as a card's memory; at most 4 cards are asked at once within 3 s, the rest is counted in pending. A caller with a token reads secrets in the titles as [REDACTED:<kind>].",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "workspaceId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "description": "The tree's root card id."
+            },
+            "required": false,
+            "description": "The tree's root card id.",
+            "name": "treeId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "description": "An active sector of this workspace."
+            },
+            "required": false,
+            "description": "An active sector of this workspace.",
+            "name": "sectorId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The tree or sector memory summary",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForestMemorySummary"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Neither or both of treeId and sectorId",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing task:read permission or project access",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such card or no such active sector in this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/ApiKeyRateLimited"
           }
         }
       }
