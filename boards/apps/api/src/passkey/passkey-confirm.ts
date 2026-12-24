@@ -17,6 +17,7 @@ import {
   resetFailures,
 } from "../reauth/store";
 import { revokeSessionConnections } from "../ws";
+import { rememberRevokedSessions } from "../ws/session-connections";
 import { passkeyCount, passkeyOwner } from "./passkey-store";
 
 type AfterAuthentication = NonNullable<
@@ -113,6 +114,9 @@ export async function replaceConfirmedSession(
     previous.session.userId !== fresh.user.id
   )
     return;
+  // The tombstone goes first: a socket that opens between the deletion and
+  // the broadcast below must read «replaced», not «session gone» (TB-281).
+  rememberRevokedSessions([previous.session.id], "replaced");
   await ctx.context.internalAdapter.deleteSession(previous.session.token);
   // TB-31 R-4: the new session takes the old one's place in an email change.
   await moveEmailChangeInitiator(

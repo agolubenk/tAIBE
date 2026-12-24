@@ -632,12 +632,22 @@ export async function closeIfSessionRevoked(
   const mode = revokedSession(sessionId);
   let gone = mode !== null;
   if (!gone) {
-    const [row] = await db
-      .select({ id: sessionTable.id })
-      .from(sessionTable)
-      .where(eq(sessionTable.id, sessionId))
-      .limit(1);
-    gone = !row;
+    try {
+      const [row] = await db
+        .select({ id: sessionTable.id })
+        .from(sessionTable)
+        .where(eq(sessionTable.id, sessionId))
+        .limit(1);
+      gone = !row;
+    } catch {
+      // Unreadable is not revoked: close so the client retries the opening.
+      try {
+        ws.close(1011, "Session check failed");
+      } catch {
+        /* Already closed. */
+      }
+      return true;
+    }
   }
   if (!gone) return false;
   if (mode !== "replaced" && notify) {
