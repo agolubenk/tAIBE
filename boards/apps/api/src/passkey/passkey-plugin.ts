@@ -11,6 +11,7 @@ import {
   replaceConfirmedSession,
 } from "./passkey-confirm";
 import { assertPasskeyNameFits, NAMED_PASSKEY_ROUTES } from "./passkey-name";
+import { assertUserVerification } from "./passkey-uv";
 
 const REGISTER_OPTIONS = "/passkey/generate-register-options";
 const VERIFY_REGISTRATION = "/passkey/verify-registration";
@@ -49,6 +50,18 @@ export function passkeyHooksPlugin({
             ctx.path !== undefined && NAMED_PASSKEY_ROUTES.has(ctx.path),
           handler: createAuthMiddleware(async (ctx) => {
             assertPasskeyNameFits(ctx.body);
+          }),
+        },
+        {
+          matcher: (ctx) => ctx.path === VERIFY_REGISTRATION,
+          handler: createAuthMiddleware(async (ctx) => {
+            assertUserVerification(ctx.body, "BAD_REQUEST");
+          }),
+        },
+        {
+          matcher: (ctx) => ctx.path === VERIFY_AUTHENTICATION,
+          handler: createAuthMiddleware(async (ctx) => {
+            assertUserVerification(ctx.body, "UNAUTHORIZED");
           }),
         },
       ],

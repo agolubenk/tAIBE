@@ -62,7 +62,7 @@ npm run mcp-hub:status    # кто готов / ждёт OAuth / упал; си�
 npm run mcp-hub:logs      # хвосты ~/Library/Logs/hr-helper-mcp-hub/{serena,serena-taibe,hub}.log (прошлый запуск — *.log.prev)
 npm run mcp-hub:restart   # после обновления serena или если хаб потерял сессию к ней
 bash infra/scripts/dev-ai/mcp-hub.sh restart hub   # только агрегатор, за секунды, без переиндексации serena
-bash infra/scripts/dev-ai/mcp-hub.sh check         # код 0, только если serena, хаб (и serena-taibe, если включена) живы, держат порты, обслуживают свои папки и отвечают
+bash infra/scripts/dev-ai/mcp-hub.sh check         # код 0, только если serena, хаб (и serena-taibe, если включена) живы, держат порты, обслуживают свои папки и отвечают, а у каждого готового сервера хаба есть инструменты в tools/list
 npm run mcp-hub:serena-taibe -- on|off|status      # вторая serena (tAIBE, :9122) — по требованию, см. «Две serena»
 npm run mcp-hub:stop      # освободить память (хаб и обе serena)
 npm run ai:restart-all    # хаб + serena + AI Council разом (кнопка «⟳ ИИ: всё» в строке состояния VS Code)
