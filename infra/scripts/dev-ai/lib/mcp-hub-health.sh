@@ -73,7 +73,35 @@ PY
 # не обновляет, а выкладка t-boards меняет только сервер (TB-105: 12.11 агенты не могли запросить close_task — в сборке
 # 04.11 не было doneRef). Предупреждение, не ошибка: хаб работает, устарели только схемы инструментов t-boards.
 boards_mcp_warnings() {
-  local pkg="$SERVE_ROOT/boards/packages/mcp" entry newer pid etime days secs started built
+  local pkg="$SERVE_ROOT/boards/packages/mcp" entry newer pid etime days secs started built store
+  # TB-262: node_modules основного checkout не должны смотреть в .pnpm удалённого worktree:
+  # после уборки worktree остаются битые ссылки, и t-boards в хабе падает «outcome unknown».
+  # .modules.yaml pnpm пишет как JSON (его писатель кончается JSON.stringify), другие инструменты — блочным
+  # YAML: принимаем оба вида, без пакета yaml.
+  store="$(python3 -I - "$SERVE_ROOT/boards/node_modules/.modules.yaml" 2>/dev/null <<'PY' || true
+import json, re, sys
+try:
+    text = open(sys.argv[1]).read()
+except OSError:
+    sys.exit(0)
+try:
+    data = json.loads(text)
+except ValueError:
+    data = None
+if isinstance(data, dict):
+    print(str(data.get("virtualStoreDir") or "").strip())
+else:
+    m = re.search(r'^\s*"?virtualStoreDir"?\s*:\s*"?(?P<v>[^"\n#]*?)"?,?\s*$', text, re.M)
+    print(m.group("v").strip() if m else "")
+PY
+)"
+  case "$store" in
+    *worktrees/*)
+      if [ ! -d "$SERVE_ROOT/boards/node_modules/$store" ]; then
+        echo "  ⚠ t-boards: node_modules основного checkout смотрят в $store, а его нет (worktree удалён) — починка: (cd $SERVE_ROOT/boards && CI=true pnpm install --frozen-lockfile --config.virtual-store-dir=node_modules/.pnpm)"
+      fi
+      ;;
+  esac
   entry="$pkg/dist/index.js"
   [ -f "$entry" ] || return 0
   newer="$(find "$pkg/src" "$SERVE_ROOT/boards/packages/agent-format/src" -type f -newer "$entry" 2>/dev/null | head -1 || true)"
