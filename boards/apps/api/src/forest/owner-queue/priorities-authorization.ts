@@ -31,7 +31,8 @@ export function ownerPrioritiesItem(
   if (newest?.after?.intent !== "priorities") {
     return {
       ok: false,
-      reason: "the current item snapshot was not written with intent priorities",
+      reason:
+        "the current item snapshot was not written with intent priorities",
     };
   }
   const foreign = events.find((event) => !event.actor.startsWith("console:"));

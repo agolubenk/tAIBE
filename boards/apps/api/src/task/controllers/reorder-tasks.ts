@@ -172,7 +172,8 @@ export default async function reorderTasks(
       });
     const enteringIds = new Set(enteringTasks.map((task) => task.id));
     for (const updated of after) {
-      if (enteringIds.has(updated.id)) await raiseRelatedPriorities(tx, updated);
+      if (enteringIds.has(updated.id))
+        await raiseRelatedPriorities(tx, updated);
     }
     return { before, after };
   });
