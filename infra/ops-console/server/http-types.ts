@@ -79,5 +79,14 @@ export function isQueueAliasHost(host: string, allowed: string[], publicUrl: str
   }
 }
 
+/**
+ * Адрес ссылок на очередь в уведомлениях: короткий адрес (хост из OPS_ALLOWED_HOSTS, отличный от OPS_PUBLIC_URL —
+ * QUEUE_DOMAIN), а если его нет (QUEUE_DOMAIN пуст) — адрес консоли OPS_DOMAIN.
+ */
+export function queuePublicUrl(allowed: string[], publicUrl: string): string {
+  const alias = allowed.find((h) => isQueueAliasHost(h, allowed, publicUrl))
+  return alias ? `https://${alias}` : publicUrl.replace(/\/+$/, '')
+}
+
 /** Что консоль отдаёт на коротком адресе очереди — те же пути, что проксирует queue-alias.sh. */
 export const QUEUE_ALIAS_PATH_RE = /^\/(?:queue(?:\/assets\/[^/]+)?|login|api\/oq\/v1\/.+|api\/auth\/.+|assets\/.+)$/

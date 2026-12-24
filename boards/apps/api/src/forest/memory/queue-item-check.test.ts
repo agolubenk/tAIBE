@@ -6,6 +6,7 @@ import { assertQueueItemVisible } from "./queue-item-check";
 
 const config: OwnerQueueConfig = {
   url: "https://queue.example.test",
+  publicUrl: "https://queue.hrhelper.space",
   tokenFile: "/nonexistent/token",
   tokenName: "token:t-boards",
   products: new Map([["ws-1", "taibe"]]),
