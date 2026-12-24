@@ -91,7 +91,8 @@
 ### Backend продукта в Docker (OPS-28)
 
 Backend HR Helper в Docker ходит не в Ollama напрямую, а на хост-прокси `127.0.0.1:11435` (из контейнера —
-`host.docker.internal:11435`): `npm run ollama:proxy`. Прокси прозрачно пересылает запросы в `OLLAMA_PROXY_URL`
+`host.docker.internal:11435`): `npm run ollama:proxy:start` (фон, pid и лог в `infra/llm-gateway/.state/`;
+`ollama:proxy:stop|status|logs`; для отладки в терминале — `npm run ollama:proxy`). Прокси прозрачно пересылает запросы в `OLLAMA_PROXY_URL`
 (по умолчанию `http://127.0.0.1:11434`) и на инференс-эндпоинтах (`/api/chat`, `/api/generate`, `/api/embed`,
 `/api/embeddings`) берёт тот же машинный flock, что шлюз и консилиум; `/api/tags` и прочие метаданные идут без
 замка. Для L-модели сначала берётся лок L-модели, затем лок инференса — как у шлюза (OPS-59). Настройки:
