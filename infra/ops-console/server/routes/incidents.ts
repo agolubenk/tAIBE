@@ -7,6 +7,7 @@ import { alerts, incidentEvents, incidents, users } from '../db/schema'
 import { apiError, type AppEnv } from '../http-types'
 import { requireRole } from '../auth/middleware'
 import { parseBody, parseId, parseQuery } from '../lib/validate'
+import { clampedWindow, pageFields, pagingQuery } from '../lib/paging'
 import { addIncidentEvent, CLOSE_RESULT_LABEL, openIncident, resolveIncident } from '../incidents/store'
 import { incidentFacts } from '../incidents/facts'
 import { ackIncident } from '../incidents/actions'
@@ -34,16 +35,26 @@ async function affectedCounts(ids: number[]): Promise<Map<number, number>> {
 
 export const incidentRoutes = new Hono<AppEnv>()
   .get('/', async (c) => {
-    const { status } = parseQuery(c, z.object({ status: z.enum(['open', 'resolved', 'all']).default('all') }))
+    const { status, ...paging } = parseQuery(c, pagingQuery.extend({ status: z.enum(['open', 'resolved', 'all']).default('all') }))
     const where =
       status === 'open'
         ? inArray(incidents.status, ['active', 'monitoring'])
         : status === 'resolved'
           ? eq(incidents.status, 'resolved')
           : undefined
-    const rows = await getDb().query.incidents.findMany({ where, orderBy: desc(incidents.startedAt), limit: 100 })
+    const db = getDb()
+    const win = await clampedWindow(paging, 100, async () => (await db.select({ n: count() }).from(incidents).where(where))[0]?.n ?? 0)
+    const rows = await db.query.incidents.findMany({
+      where,
+      orderBy: [desc(incidents.startedAt), desc(incidents.id)],
+      limit: win.limit,
+      offset: win.offset,
+    })
     const affected = await affectedCounts(rows.map((r) => r.id))
-    return c.json({ incidents: rows.map((r) => ({ ...serialize(r), affected: affected.get(r.id) ?? 0 })) })
+    return c.json({
+      incidents: rows.map((r) => ({ ...serialize(r), affected: affected.get(r.id) ?? 0 })),
+      ...pageFields(win.paging, win.total ?? rows.length),
+    })
   })
   /** Кому можно назначить: активные учётки с ролью не ниже оператора. */
   .get('/assignees', async (c) => {
@@ -102,7 +113,11 @@ export const incidentRoutes = new Hono<AppEnv>()
       .update(incidents)
       .set({ assignee, assignedAt: assignee ? new Date() : null })
       .where(eq(incidents.id, id))
-    const text = assignee ? (assignee === user.email ? `${user.email} взял(а) инцидент` : `Назначен ответственный: ${assignee}`) : 'Ответственный снят'
+    const text = assignee
+      ? assignee === user.email
+        ? `${user.email} взял(а) инцидент`
+        : `Назначен ответственный: ${assignee}`
+      : 'Ответственный снят'
     await addIncidentEvent(id, 'action', text, user.email)
     await logActivity('incident', `Инцидент #${id}: ${text}`, user.email, `/incidents/${id}`)
     return c.json({ ok: true })

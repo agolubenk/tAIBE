@@ -88,11 +88,14 @@ print(json.dumps({
 
 
 def default_layer() -> None:
+    sys.path.insert(0, str(SCRIPTS))
+    from host_root import main_checkout
+    main = main_checkout(LAYER)
     r = last_json(py(ROOTS))
-    check("без TAIBE_HOST_ROOT хост = слой (поведение без хоста не меняется)",
-          r.get("config") == str(LAYER) and r.get("layer") == str(LAYER)
-          and r.get("db") == str(LAYER / ".claude/council/council.db")
-          and r.get("dams_db") == str(LAYER / ".claude/rag/index.db"), r)
+    check("без TAIBE_HOST_ROOT хост = основная папка checkout (не папка worktree)",
+          r.get("config") == str(main) and r.get("layer") == str(LAYER)
+          and r.get("db") == str(main / ".claude/council/council.db")
+          and r.get("dams_db") == str(main / ".claude/rag/index.db"), r)
     check("без TAIBE_HOST_ROOT замок Ollama — в домашней папке, не в слое",
           r.get("lock") == os.path.join(os.path.expanduser("~"), MACHINE_LOCK_REL), r.get("lock", r))
 

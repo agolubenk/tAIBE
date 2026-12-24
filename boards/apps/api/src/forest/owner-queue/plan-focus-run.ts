@@ -196,17 +196,33 @@ export function withInputs(
 }
 
 // A changed order: the day's item first (409 — it exists: the day was run
-// already), then the last unanswered one archived, then the focus doc.
-export async function writeFocus(writer: PlanWriter, plans: FocusPlan[]) {
-  for (const { item, focus, archive } of plans) {
-    if (!item || !focus) continue;
+// already), then the last unanswered one archived, then the focus doc. A row
+// that only left the order has no item: the doc alone is written.
+async function writeProductFocus(writer: PlanWriter, plan: FocusPlan) {
+  const { item, focus, archive } = plan;
+  if (!focus) return;
+  if (item) {
     const put = await writer.write(() =>
       writer.client.put("items", item.id, item.data, 0),
     );
-    if (put === "left") continue;
-    if (archive) await archiveItem(writer, archive);
-    await writer.write(() =>
+    if (put === "left") return;
+  }
+  if (archive) await archiveItem(writer, archive);
+  const written = await writer.unlessRefused(`focus ${focus.id}`, () =>
+    writer.write(() =>
       writer.client.put("work", focus.id, focus.data, focus.version),
+    ),
+  );
+  // No doc points to the item: an answer there would never be read.
+  if (item && written === "refused") await archiveItem(writer, item.id);
+}
+
+// A product whose focus item the queue refuses keeps its order: the owner was
+// not told about the new one. The other products go on (TB-270).
+export async function writeFocus(writer: PlanWriter, plans: FocusPlan[]) {
+  for (const plan of plans) {
+    await writer.unlessRefused(`focus of ${plan.product}`, () =>
+      writeProductFocus(writer, plan),
     );
   }
 }
