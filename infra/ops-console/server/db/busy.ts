@@ -15,3 +15,22 @@ export function isBusyError(err: unknown, depth = 0): boolean {
   if (typeof e.rawCode === 'number' && BUSY_RAW.has(e.rawCode & 0xff)) return true
   return isBusyError(e.cause, depth + 1)
 }
+
+/**
+ * Хранилище очереди недоступно (Postgres досок не отвечает, нет связи, истёк lock_timeout) — 503, а не 500: спека
+ * TB-28 §5.7. Коды сетевых ошибок Node и классы SQLSTATE 08 / 57P0x / 55P03 / 53300 — в cause-цепочке drizzle.
+ */
+const UNAVAILABLE_CODES = new Set([
+  'ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'ETIMEDOUT', 'EHOSTUNREACH', 'EPIPE', 'EAI_AGAIN',
+  '08000', '08001', '08003', '08006', '57P01', '57P02', '57P03', '55P03', '53300',
+])
+
+export function isDbUnavailableError(err: unknown, depth = 0): boolean {
+  if (!err || typeof err !== 'object' || depth > 5) return false
+  const e = err as { code?: unknown; message?: unknown; cause?: unknown }
+  if (typeof e.code === 'string' && UNAVAILABLE_CODES.has(e.code)) return true
+  if (typeof e.code === 'string' && /^08\d{3}$/.test(e.code)) return true
+  // Пул pg при «чёрной дыре» (пакеты дропаются) отдаёт ошибку без code: connectionTimeoutMillis или обрыв сокета.
+  if (typeof e.message === 'string' && /connection timeout|timeout exceeded when trying to connect|connection terminated|client has encountered a connection error/i.test(e.message)) return true
+  return isDbUnavailableError(e.cause, depth + 1)
+}

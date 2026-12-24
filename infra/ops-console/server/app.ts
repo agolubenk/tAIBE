@@ -6,7 +6,7 @@ import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { secureHeaders } from 'hono/secure-headers'
 import { hostAllowed, isQueueAliasHost, QUEUE_ALIAS_PATH_RE, requestHost, type AppEnv } from './http-types'
-import { isBusyError } from './db/busy'
+import { isBusyError, isDbUnavailableError } from './db/busy'
 import { getEnv } from './env'
 import { requireSession } from './auth/middleware'
 import { authRoutes } from './routes/auth'
@@ -93,6 +93,10 @@ export function createApp() {
     if (isBusyError(err)) {
       console.error('[ops] db busy', c.req.method, c.req.path, err)
       return c.json({ error: 'База консоли занята — запрос не выполнен, повторите позже' }, 503, { 'Retry-After': '60' })
+    }
+    if (isDbUnavailableError(err)) {
+      console.error('[ops] db unavailable', c.req.method, c.req.path, err)
+      return c.json({ error: 'Хранилище очереди временно недоступно — повторите позже' }, 503, { 'Retry-After': '5' })
     }
     console.error('[ops] unhandled', c.req.method, c.req.path, err)
     return c.json({ error: 'Внутренняя ошибка консоли' }, 500)

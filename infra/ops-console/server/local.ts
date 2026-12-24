@@ -19,6 +19,7 @@ import { writeMarker } from './settings/store'
 import { startPolling } from './telegram/bot'
 import { handleUpdate, updateSchema } from './telegram/updates'
 import { webhookMode } from './telegram/store'
+import { initQueueStore } from './queue/oq-mirror'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const distDir = join(root, 'dist')
@@ -29,6 +30,8 @@ async function main(): Promise<void> {
   // Отметка старта: пока консоль была выключена, агенты не могли отчитаться (server/agents/silence.ts).
   await writeMarker('up_since', Date.now())
   await ensureBuiltinRules()
+  // Хранилище очереди владельца (TB-28): сверка колонок `oq`, отказ старта первичной при отставании, setval.
+  await initQueueStore()
   const owner = await bootstrapOwner()
   if (owner === 'not_configured') {
     console.warn('[ops] пользователей нет: задайте OPS_ADMIN_EMAIL и OPS_ADMIN_PASSWORD (.env) и перезапустите — создастся владелец')

@@ -9,8 +9,8 @@
  */
 import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm'
 import { z } from 'zod'
-import { getDb } from '../db/client'
-import { oqDocs, oqEvents } from '../db/schema'
+import { oqDocs } from '../db/schema'
+import { qDocs, qEvents, queueDb } from './qstore'
 import { apiError } from '../http-types'
 import { OWNER_FIELDS, stampCheck } from './check-stamps'
 import { removeItemFiles } from './files/remove'
@@ -184,7 +184,8 @@ export function parseDoc(row: typeof oqDocs.$inferSelect): Doc {
 
 /** Документ в видимости актора; чужого продукта — null, как несуществующий. */
 export async function getDoc(collection: Collection, id: string, products: Visibility): Promise<Doc | null> {
-  const row = await getDb().query.oqDocs.findFirst({ where: and(eq(oqDocs.collection, collection), eq(oqDocs.id, id)) })
+  const docs = qDocs()
+  const row = await queueDb().query.oqDocs.findFirst({ where: and(eq(docs.collection, collection), eq(docs.id, id)) })
   return row && canSee(products, row.product) ? parseDoc(row) : null
 }
 
@@ -442,14 +443,15 @@ function parseEventAfter(raw: string | null): unknown {
  * (history-view.ts).
  */
 export async function docHistory(collection: Collection, id: string, products: Visibility, limit = 50, before?: number) {
-  const own = products === '*' ? undefined : inArray(sql`coalesce(${oqEvents.product}, ${DEFAULT_PRODUCT})`, [...products])
-  const older = before === undefined ? undefined : lt(oqEvents.id, before)
+  const eventsT = qEvents()
+  const own = products === '*' ? undefined : inArray(sql`coalesce(${eventsT.product}, ${DEFAULT_PRODUCT})`, [...products])
+  const older = before === undefined ? undefined : lt(eventsT.id, before)
   const lim = Math.min(limit, 100)
-  const rows = await getDb()
+  const rows = await queueDb()
     .select()
-    .from(oqEvents)
-    .where(and(eq(oqEvents.collection, collection), eq(oqEvents.docId, id), own, older))
-    .orderBy(desc(oqEvents.id))
+    .from(eventsT)
+    .where(and(eq(eventsT.collection, collection), eq(eventsT.docId, id), own, older))
+    .orderBy(desc(eventsT.id))
     .limit(lim + 1)
   const page = rows.slice(0, lim)
   // Смена продукта пишет событие в оба продукта; кто видит оба (владелец), получает одно.
@@ -480,9 +482,10 @@ export async function docHistory(collection: Collection, id: string, products: V
 export async function movePlanDocs(actor: Actor, opts: { dryRun?: boolean } = {}): Promise<Array<{ collection: Collection; id: string; from: string; to: string }>> {
   const all = await listProducts()
   const dryRun = opts.dryRun ?? true
-  const rows = await getDb()
-    .select({ collection: oqDocs.collection, id: oqDocs.id, product: oqDocs.product })
-    .from(oqDocs)
+  const docs = qDocs()
+  const rows = await queueDb()
+    .select({ collection: docs.collection, id: docs.id, product: docs.product })
+    .from(docs)
   const moves = rows
     .map((row) => ({ collection: row.collection as Collection, id: row.id, from: row.product, to: planNamespaceOf(row.id, all) }))
     .filter((m): m is { collection: Collection; id: string; from: string; to: string } => !!m.to && m.from !== m.to)
