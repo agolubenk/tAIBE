@@ -32,6 +32,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -486,8 +487,9 @@ def ack_sandbox(e, path):
     """OPS-148: в песочнице Bash (Claude Code) `ps` и запись в ~/.claude/lineage закрыты — вместо трейсбека одна
     строка с командой повтора вне песочницы; квитанции нет, сторож предшественника ждёт."""
     what = f"запись {path}" if path else "ps"
-    return die(f"песочница закрыла {what}: {e} — квитанция не записана; повтори вне песочницы "
-               f"python3 -I {os.path.realpath(__file__)} ack (в Claude Code — Bash с dangerouslyDisableSandbox)")
+    return die(f"не удалось выполнить {what}: {e} — квитанция не записана; если это песочница Bash (Claude Code), "
+               f"повтори вне песочницы: python3 -I {shlex.quote(os.path.realpath(__file__))} ack "
+               f"(Bash с dangerouslyDisableSandbox)")
 
 
 def cmd_ack(sx, a):
