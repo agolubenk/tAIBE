@@ -50,7 +50,7 @@ const setCardMetaRoute = createRoute({
   tags: ["Forest"],
   summary: "Change a card's Notion and agent fields",
   description:
-    "Sends only the fields to change; null clears one. expectedMetaRevision (the revision from the read) refuses the write if the fields changed since. An agent writes under its lease (x-t-boards-session, x-t-boards-fence) and changes Notion fields only on cards it created. Half-baked moves only from the owner's own session. A card mirrored from Notion keeps its Notion fields read-only. A caller with a token sends report or context pack back with the [REDACTED:<kind>] markers it read: they get the stored values back. A marker in another field is stored as it came. The answer is masked as the read is.",
+    "Sends only the fields to change; null clears one. expectedMetaRevision (the revision from the read) refuses the write if the fields changed since; agents must send it (400 missing_meta_revision once they have gone three days without). An agent writes under its lease (x-t-boards-session, x-t-boards-fence) and changes Notion fields only on cards it created. Half-baked moves only from the owner's own session. A card mirrored from Notion keeps its Notion fields read-only. A caller with a token sends report or context pack back with the [REDACTED:<kind>] markers it read: they get the stored values back. A marker in another field is stored as it came. The answer is masked as the read is.",
   middleware: [
     workspaceAccess.fromParam(),
     requireWorkspacePermission({ task: ["update"] }),
@@ -64,6 +64,9 @@ const setCardMetaRoute = createRoute({
   },
   responses: {
     200: jsonResponse("The card's fields after the change", cardMetaSchema),
+    400: errorResponse(
+      "missing_meta_revision: an agent sent no expectedMetaRevision after three days without one; read the meta and send it",
+    ),
     403: errorResponse(
       "Missing task:update permission, or the fields are not this actor's to change",
     ),
@@ -88,13 +91,12 @@ export const cardRoutes = apiRouter<BaseVariables & { workspaceId: string }>()
     await assertTaskInWorkspace(taskId, workspaceId, c.get("userId"));
     const { expectedMetaRevision, ...patch } = c.req.valid("json");
     const actor = resolveForestActor(c);
-    // TB-146: an agent writing without the revision is counted, and refused
-    // once its counter stayed 0 for three days; the owner's write is not.
-    if (actor.kind === "agent" && expectedMetaRevision === undefined) {
-      if ((await missingRevisionState(workspaceId, actor)).refused) {
-        throw new ForestError("missing_meta_revision", MISSING_REVISION_ERROR);
-      }
-      await journalMissingMetaRevision(workspaceId, actor, taskId);
+    // TB-146: an agent writing without the revision is refused once its
+    // counter stayed 0 for three days; the owner's write is not checked.
+    const missing =
+      actor.kind === "agent" && expectedMetaRevision === undefined;
+    if (missing && (await missingRevisionState(workspaceId, actor)).refused) {
+      throw new ForestError("missing_meta_revision", MISSING_REVISION_ERROR);
     }
     const meta = await setCardMeta({
       workspaceId,
@@ -105,5 +107,8 @@ export const cardRoutes = apiRouter<BaseVariables & { workspaceId: string }>()
       restore: (stored) => restoreMetaText(c, patch, stored),
       expectedRevision: expectedMetaRevision,
     });
+    // Counted only after the write went through: a rejected attempt (no
+    // lease, a forbidden field) wrote nothing and must not count.
+    if (missing) await journalMissingMetaRevision(workspaceId, actor, taskId);
     return c.json(maskForTokenCaller(c, meta), 200);
   });
