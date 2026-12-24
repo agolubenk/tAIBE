@@ -76,7 +76,7 @@ export const authRoutes = new Hono<AppEnv>()
     return c.json({ ok: true })
   })
   .get('/me', async (c) => {
-    const user = await resolveActiveSession(getCookie(c, SESSION_COOKIE))
+    const user = (await resolveActiveSession(getCookie(c, SESSION_COOKIE)))?.user ?? null
     const anyUser = await getDb().select({ id: users.id }).from(users).limit(1)
     return c.json({ user, needsBootstrap: anyUser.length === 0, ssoEnabled: ssoEnabled(getEnv()) })
   })

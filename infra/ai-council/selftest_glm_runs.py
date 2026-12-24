@@ -15,6 +15,7 @@ import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
+os.environ.setdefault("AI_COUNCIL_LEDGER", "0")   # самопроверка не трогает общий журнал Mac
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))

@@ -1,6 +1,6 @@
 /** Лента событий и деплои. */
 import { Hono } from 'hono'
-import { and, desc, eq, gte, lt, or, sql } from 'drizzle-orm'
+import { and, count, desc, eq, gte, isNotNull, lt, or, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { getDb } from '../db/client'
 import { activity, deploys } from '../db/schema'
@@ -13,6 +13,7 @@ import { queueLinksForDeploys } from '../deploys/queue-links'
 import { getGithubSettings, readSetting } from '../settings/store'
 import { HTTPException } from 'hono/http-exception'
 import { parseQuery } from '../lib/validate'
+import { clampedWindow, pageFields, pagingQuery } from '../lib/paging'
 
 const ms = (d: Date | null | undefined) => (d ? d.getTime() : null)
 
@@ -80,7 +81,19 @@ export const eventRoutes = new Hono<AppEnv>()
     })
   })
   .get('/deploys', async (c) => {
-    const rows = await getDb().query.deploys.findMany({ orderBy: desc(deploys.createdAt), limit: 50 })
+    const paging = parseQuery(c, pagingQuery)
+    const db = getDb()
+    const win = await clampedWindow(paging, 50, async () => (await db.select({ n: count() }).from(deploys))[0]?.n ?? 0)
+    const [rows, timed] = await Promise.all([
+      db.query.deploys.findMany({ orderBy: [desc(deploys.createdAt), desc(deploys.id)], limit: win.limit, offset: win.offset }),
+      // Среднее — по 14 последним успешным запускам, а не по открытой странице.
+      db.query.deploys.findMany({
+        where: and(eq(deploys.conclusion, 'success'), isNotNull(deploys.startedAt), isNotNull(deploys.finishedAt)),
+        orderBy: desc(deploys.createdAt),
+        columns: { startedAt: true, finishedAt: true },
+        limit: 14,
+      }),
+    ])
     // Очередь владельца — только роли owner: у остальных ролей прав на очередь нет (server/queue/auth.ts).
     const owner = c.get('user').role === 'owner'
     const ghSettings = getGithubSettings()
@@ -91,7 +104,6 @@ export const eventRoutes = new Hono<AppEnv>()
       // Ссылки на PR в пунктах — только своего репозитория: «pull/404» чужого репо — не наш #404.
       owner ? ghSettings.then((g) => queueLinksForDeploys(rows, /^[\w.-]+\/[\w.-]+$/.test(g.repo) ? g.repo : '')) : null,
     ])
-    const timed = rows.filter((d) => d.startedAt && d.finishedAt && d.conclusion === 'success').slice(0, 14)
     const avgMs = timed.length ? timed.reduce((sum, d) => sum + (d.finishedAt!.getTime() - d.startedAt!.getTime()), 0) / timed.length : null
     return c.json({
       deploys: rows.map((d) => ({
@@ -112,6 +124,7 @@ export const eventRoutes = new Hono<AppEnv>()
       },
       avgDurationMs: avgMs,
       avgOf: timed.length,
+      ...pageFields(win.paging, win.total ?? rows.length),
     })
   })
   /** Живая карточка текущего или последнего деплоя (события contabo-deploy.sh); видит и наблюдатель. */

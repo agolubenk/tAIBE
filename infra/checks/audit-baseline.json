@@ -26,6 +26,18 @@
     "title": "Glob: AbortSignal cancellation bypass allows post-timeout filesystem traversal",
     "since": "2026-11-01"
    },
+   "GHSA-42h4-gpjh-8xhf": {
+    "module": "domutils",
+    "severity": "high",
+    "title": "domutils: Many nodes from deeply nested or wide documents cause excessive CPU use in removeSubsets()",
+    "since": "2026-12-23"
+   },
+   "GHSA-67qx-9g9r-35qr": {
+    "module": "domutils",
+    "severity": "high",
+    "title": "domutils: Nested feed items multiply media objects in getFeed()",
+    "since": "2026-12-23"
+   },
    "GHSA-6pq8-jhm2-2vcw": {
     "module": "qs",
     "severity": "moderate",
