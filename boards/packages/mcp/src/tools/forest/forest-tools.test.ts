@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { decodeWire } from "../../view/wire-format.js";
+import { sessionMetaHeaders } from "../../kaneo/session-meta.js";
 import { registerTools } from "../register.js";
 
 type Handler = (args: Record<string, unknown>) => Promise<{
@@ -52,6 +53,44 @@ describe("forest tools", () => {
       headers: { "x-t-boards-session": "dev-2" },
       body: JSON.stringify({ taskId: "t1", groupKey: "pair-1" }),
     });
+  });
+
+  it("registers a session's launch line values for its later journal rows", async () => {
+    const { call } = setup();
+
+    const result = await call("forest_register_session", {
+      session: "journal-3",
+      genome: "0123456789ab",
+      prompt: "ba9876543210",
+      wake: "timer",
+      parent: "-",
+    });
+
+    expect(result.isError).toBe(false);
+    expect(JSON.parse(result.content[0]?.text ?? "")).toEqual({
+      session: "journal-3",
+      genome: "0123456789ab",
+      prompt: "ba9876543210",
+      wake: "timer",
+      parent: null,
+    });
+    expect(sessionMetaHeaders("journal-3")).toEqual({
+      "x-t-boards-genome": "0123456789ab",
+      "x-t-boards-prompt": "ba9876543210",
+      "x-t-boards-wake": "timer",
+    });
+  });
+
+  it("refuses a register call with a malformed hash", async () => {
+    const { call } = setup();
+
+    const result = await call("forest_register_session", {
+      session: "journal-4",
+      genome: "not-a-hash",
+    });
+
+    expect(result.isError).toBe(true);
+    expect(sessionMetaHeaders("journal-4")).toEqual({});
   });
 
   it("requires a session label for leases", async () => {

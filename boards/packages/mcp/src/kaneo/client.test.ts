@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { withAgentIdentity } from "./agent-identity.js";
 import { KaneoClient } from "./client.js";
+import { rememberSessionMeta } from "./session-meta.js";
 
 describe("KaneoClient", () => {
   const originalFetch = globalThis.fetch;
@@ -38,6 +40,42 @@ describe("KaneoClient", () => {
     const headers = new Headers(init.headers);
     expect(headers.get("Authorization")).toBe("Bearer token-123");
     expect(headers.get("Content-Type")).toBe("application/json");
+  });
+
+  it("sends the session's journal headers with every call", async () => {
+    rememberSessionMeta("journal-client", {
+      genome: "0123456789ab",
+      prompt: "ba9876543210",
+      wake: "human",
+      parent: "r.abcd.ef01",
+    });
+    const auth = {
+      getAccessToken: vi.fn().mockResolvedValue("token-123"),
+      clearToken: vi.fn().mockResolvedValue(undefined),
+    };
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(
+        new Response(JSON.stringify({ ok: true }), { status: 200 }),
+      );
+    globalThis.fetch = fetchMock as typeof fetch;
+    const client = new KaneoClient({
+      baseUrl: "https://api.example.com",
+      auth: auth as never,
+    });
+
+    await withAgentIdentity(
+      { harness: "claude-code", session: "journal-client" },
+      () => client.json("/api/agent-journal/mcp-calls", { method: "POST" }),
+    );
+
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const headers = new Headers(init.headers);
+    expect(headers.get("x-t-boards-genome")).toBe("0123456789ab");
+    expect(headers.get("x-t-boards-prompt")).toBe("ba9876543210");
+    expect(headers.get("x-t-boards-wake")).toBe("human");
+    expect(headers.get("x-t-boards-parent")).toBe("r.abcd.ef01");
+    expect(headers.get("x-t-boards-session")).toBe("journal-client");
   });
 
   it("clears the cached token and retries once after a 401", async () => {
