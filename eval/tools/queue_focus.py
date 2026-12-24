@@ -11,6 +11,8 @@ newest signal. Rows: `work/w-<slug>-*` (the default product: every row without a
 `who: owner`, `blocked` and `done` rows. Row order: `work/focus-<slug>.rows` (TB-107), then `planStart`, `order`, id.
 Inside a row: the board's law below. A card in two rows belongs to the first row by rank. Cards in progress are held
 by a lane and are skipped, except a card marked «без аренды» (TB-106: no lease, no update for 24 h): it comes first.
+Open critical/high bugs of any row come before the rows' own order (SE-101, TB-107 Q-2): by severity, then by the
+rank of their row; a medium or low bug stays inside its row.
 One GET of `/db/work`; token — `$OQ_TOKEN` or `instances/_shared.json` `queue.secret_cmd`.
 
 Order is the board's law (`.claude/rules/17-notion-board.md`), not a guess:
@@ -211,9 +213,13 @@ def rank_rows(rows, order=()):
                                        num(r[1].get('order')), r[0]))
 
 
+URGENT_BUGS = {'critical', 'high', 'urgent', 'p0', 'p1'}
+
+
 def plan_next(rows, top=5):
-    """The first `top` free cards: rows in rank order, inside a row the board's law; abandoned starts first."""
-    seen, out = set(), []
+    """The first `top` free cards. Open critical/high bugs of any row come first (by severity, then by the rank of
+    their row — TB-107, Q-2); the rest goes rows in rank order, inside a row the board's law, abandoned starts first."""
+    seen, free_all = set(), []
     for rank, (rid, d) in enumerate(rows, 1):
         cards = {}
         for c in d.get('cards') or []:
@@ -231,12 +237,20 @@ def plan_next(rows, top=5):
         picked = focus(cards, top=len(cards), wip=len(cards) + 1)['focus']
         gone = [i for i in picked if cards[i['key']]['abandoned']]
         free = gone + [i for i in picked if not i['active'] and i not in gone]
-        for i in free:
-            why = ('брошена (нет аренды 24 ч) — доведи' if cards[i['key']]['abandoned']
-                   else ('ошибка ' if i['bug'] else '') + i['priority'])
-            out.append(dict(i, row=rid, rank=rank, why=why))
-            if len(out) >= top:
-                return out
+        free_all += [(rank, rid, i, cards) for i in free]
+    urgent = [p for p in free_all if p[2]['bug'] and p[2]['priority'].lower() in URGENT_BUGS]
+    urgent.sort(key=lambda p: (RANK.get(p[2]['priority'].lower(), 4), p[0]))
+    rest = [p for p in free_all if p not in urgent]
+    out, done = [], set()
+    for rank, rid, i, cards in urgent + rest:
+        if i['key'] in done:
+            continue
+        done.add(i['key'])
+        why = ('брошена (нет аренды 24 ч) — доведи' if cards[i['key']]['abandoned']
+               else ('ошибка ' if i['bug'] else '') + i['priority'])
+        out.append(dict(i, row=rid, rank=rank, why=why))
+        if len(out) >= top:
+            break
     return out
 
 
