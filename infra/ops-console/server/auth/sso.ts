@@ -197,11 +197,14 @@ const inflight = new Map<number, Promise<RecheckResult | null>>()
 const outageAt = new Map<number, number>()
 /** Времена сверок перед действиями — лимит в минуту на человека. */
 const actionChecks = new Map<number, number[]>()
+/** Когда платформа ответила 429 на сверке перед действием: до следующей сверки действия не выполняем. */
+const throttledAt = new Map<number, number>()
 
 export function resetSsoStateForTests(): void {
   inflight.clear()
   outageAt.clear()
   actionChecks.clear()
+  throttledAt.clear()
 }
 
 async function closeSsoSessions(user: SessionUser, why: string, revoked = false): Promise<null> {
@@ -221,6 +224,8 @@ function rejectCheck(user: SessionUser, why: string): null {
 
 function outageResult(user: SessionUser, why: string, throttled = false): RecheckResult {
   outageAt.set(user.id, Date.now())
+  if (throttled) throttledAt.set(user.id, Date.now())
+  else throttledAt.delete(user.id)
   console.warn(`[ops] SSO: платформа не подтвердила доступ ${user.email} (${why}) — сессия остаётся до следующей сверки`)
   return { outage: true, throttled }
 }
@@ -275,6 +280,7 @@ async function recheck(env: OpsEnv, user: SessionUser, platformId: string): Prom
   const parsed = introspectSchema.safeParse(parseJson(res.text))
   if (!parsed.success) return rejectCheck(user, 'платформа ответила на сверку доступа не по контракту')
   outageAt.delete(user.id)
+  throttledAt.delete(user.id)
   if (!parsed.data.active) return closeSsoSessions(user, 'доступ к консоли отозван в платформе', true)
   const identity = parsed.data
   const patch = await profilePatch(user.id, identity)
@@ -315,20 +321,19 @@ export async function resolveActiveSession(
   // Потолок проверяется до сверки и до паузы повтора: сессию не удаляем, просто 401.
   if (inOutage && overCap()) return null
 
-  let need: boolean
-  if (opts.action) {
-    need = now - checkedAt >= SSO_ACTION_FRESH_MS
-    if (inOutage && failedAt !== undefined && now < failedAt + SSO_RETRY_ACTION_MS) need = false
-    // Лимит сверок перед действиями исчерпан — действие не выполняем без свежего подтверждения: 503.
-    if (need && !takeActionCheck(user.id, now)) return { user, outage: inOutage, throttled: true }
-  } else {
-    need = now - checkedAt >= SSO_RECHECK_MS
-    if (inOutage && failedAt !== undefined && now < failedAt + SSO_RETRY_VIEW_MS) need = false
+  const freshEnough = now - checkedAt < (opts.action ? SSO_ACTION_FRESH_MS : SSO_RECHECK_MS)
+  const pausedAfterOutage =
+    inOutage && failedAt !== undefined && now < failedAt + (opts.action ? SSO_RETRY_ACTION_MS : SSO_RETRY_VIEW_MS)
+  if (freshEnough || pausedAfterOutage) {
+    // 429 на сверке перед действием держит действие закрытым до следующей сверки, даже в паузе повтора.
+    const throttled = Boolean(opts.action && inOutage && (throttledAt.get(user.id) ?? 0) > checkedAt)
+    return { user, outage: inOutage, throttled }
   }
-  if (!need) return { user, outage: inOutage, throttled: false }
 
   let pending = inflight.get(user.id)
   if (!pending) {
+    // Лимит сверок перед действиями исчерпан — действие не выполняем без свежего подтверждения: 503.
+    if (opts.action && !takeActionCheck(user.id, now)) return { user, outage: inOutage, throttled: true }
     pending = recheck(env, user, platformId).finally(() => inflight.delete(user.id))
     inflight.set(user.id, pending)
   }

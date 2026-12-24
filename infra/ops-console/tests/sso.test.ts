@@ -465,9 +465,14 @@ describe('OPSP-8: сверка на изменяющих действиях и �
     const general = (await sso.get('/settings')).json.general as Record<string, unknown>
     await checkedAgo(5_000)
     product.introspect = { status: 429, body: {} }
+    product.calls = []
     const res = await sso.put('/settings/general', general)
     expect(res.status).toBe(503)
     expect(String(res.json.error)).toContain('через минуту')
+    // Повтор в паузе повтора не проходит действие и не дёргает продукт заново.
+    const again = await sso.put('/settings/general', general)
+    expect(again.status).toBe(503)
+    expect(introspects()).toBe(1)
     expect((await sso.get('/overview')).status).toBe(200)
   })
 
