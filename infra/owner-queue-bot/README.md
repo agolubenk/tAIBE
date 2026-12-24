@@ -72,8 +72,10 @@ Telegram ⇄ bot.mjs ⇄ mirror.mjs ⇄ headless Chromium ⇄ ops-консоль
 
 `token` — токен Telegram; `queueToken` — токен очереди консоли с областью `owner` (`npm run oq -- token-create
 queue-bot owner` на сервере консоли); `owners` — Telegram id владельца; `artifactUrl` — адрес очереди, по умолчанию
-`https://ops.admin.hrhelper.space/queue`. Переменные окружения: `OQB_TOKEN`, `OQB_QUEUE_TOKEN`, `OQB_QUEUE_URL`,
-`OQB_HOME`, `OQB_HEADLESS=1`, `OQB_CHANNEL` (`chromium` в контейнере, `chrome` на Mac), `OQB_WATCH_SEC`.
+короткий `https://queue.hrhelper.space/queue` (`QUEUE_DOMAIN`, по умолчанию `queue.hrhelper.space`; пустой
+`QUEUE_DOMAIN` — запасной `OPS_DOMAIN`; прежнее значение `OPS_DOMAIN/queue` в `config.json` заменяется само).
+Переменные окружения: `OQB_TOKEN`, `OQB_QUEUE_TOKEN`, `OQB_QUEUE_URL`, `OQB_HOME`, `OQB_HEADLESS=1`, `OQB_CHANNEL`
+(`chromium` в контейнере, `chrome` на Mac), `OQB_WATCH_SEC`.
 
 ## На сервере
 

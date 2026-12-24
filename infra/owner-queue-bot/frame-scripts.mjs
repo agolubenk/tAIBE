@@ -131,12 +131,23 @@ export function snapshotPage(ids) {
   const oq = window.__oqConn;
   const c = oq && (oq.checks || {});
   const conn = c ? { okAt: +c.okAt || 0, errAt: +c.errAt || 0, err: String(c.err || '').slice(0, 200), status: +c.status || 0, fails: +c.fails || 0 } : null;
+  // Памятки — из того же снимка work, что и окно «Памятки» страницы (page-memos.ts): по ним бот показывает памятку
+  // «Вход и выход на сервер» в справке ssh — текст больше не дублируется в блоке #ssh-howto.
+  const memoDocs = window.__oqDocs ? window.__oqDocs('work') : [];
+  const memos = (Array.isArray(memoDocs) ? memoDocs : []).map((d) => {
+    const x = d && d.data;
+    if (!x || x.kind !== 'memo' || x.archived === true || typeof x.title !== 'string' || !x.title.trim()) return null;
+    const cmds = (Array.isArray(x.cmds) ? x.cmds : []).filter((cmd) => cmd && typeof cmd.cmd === 'string' && cmd.cmd.trim())
+      .slice(0, 10).map((cmd) => ({ label: String(cmd.label || '').slice(0, 200), cmd: cmd.cmd.slice(0, 4000) }));
+    return { id: String(d.id || ''), title: x.title.slice(0, 200), body: String(x.body || '').slice(0, 4000), cmds };
+  }).filter(Boolean);
   return {
     conn,
     title: txt(document.querySelector('h1')),
     lede: txt(document.querySelector('.lede')),
     guide: howto ? tidy(conv(howto)) : '',
     sshGuide: ssh ? tidy(conv(ssh)) : '',
+    memos,
     news: Array.from(document.querySelectorAll('.done-today')).map((p) => tidy(conv(p))),
     checkedAt: txt(document.querySelector('.status-row > span')),
     mode: modeEl ? modeEl.dataset.mode : 'pending',

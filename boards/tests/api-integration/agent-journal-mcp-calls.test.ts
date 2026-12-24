@@ -159,6 +159,51 @@ describe("API integration: MCP calls journaled from a stdio server", () => {
     expect(cost.body.actors).toHaveLength(3);
   });
 
+  it("keeps the session's launch line values on its journal rows (TB-295)", async () => {
+    const forest = await createForest();
+    const card = await addTask(forest.project.id);
+    const agent = await sessionAgent(forest);
+
+    const sent = await send(
+      forest,
+      agent.key,
+      [call("get_task", { taskId: card!.id }), call("list_workspaces", {})],
+      {
+        "x-t-boards-session": "night-2",
+        "x-t-boards-genome": "0123456789ab",
+        "x-t-boards-prompt": "ba9876543210",
+        "x-t-boards-wake": "peer",
+        "x-t-boards-parent": "r.abcd.ef01",
+      },
+    );
+    expect(sent.status).toBe(200);
+    const rows = await callRows();
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row).toMatchObject({
+        genomeHash: "0123456789ab",
+        promptHash: "ba9876543210",
+        wake: "peer",
+        parentId: "r.abcd.ef01",
+      });
+    }
+
+    // Garbage in a header is dropped, never copied into the journal.
+    const bad = await send(forest, agent.key, [call("whoami", {})], {
+      "x-t-boards-genome": "not-a-hash",
+      "x-t-boards-wake": "alarm",
+      "x-t-boards-parent": "nobody",
+    });
+    expect(bad.status).toBe(200);
+    const plain = (await callRows()).find((row) => row.targetId === "whoami");
+    expect(plain).toMatchObject({
+      genomeHash: null,
+      promptHash: null,
+      wake: null,
+      parentId: null,
+    });
+  });
+
   it("refuses a one-workspace key and a batch that is not 1 to 50 well-formed calls", async () => {
     const forest = await createForest();
     const { key: scopedKey } = await auth.api.createApiKey({
