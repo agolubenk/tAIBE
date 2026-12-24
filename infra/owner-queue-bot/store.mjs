@@ -6,7 +6,23 @@ import { join } from 'node:path';
 import { DEFAULT_ALERT_BOTS } from './classify.mjs';
 
 export const HOME = process.env.OQB_HOME || join(homedir(), '.hr-owner-queue-bot');
-export const DEFAULT_ARTIFACT = 'https://ops.admin.hrhelper.space/queue';
+export const DEFAULT_ARTIFACT = 'https://queue.hrhelper.space/queue';
+/** Прежний адрес по умолчанию: если он остался в config.json, бот переходит на короткий адрес. */
+export const LEGACY_ARTIFACT = 'https://ops.admin.hrhelper.space/queue';
+
+/** Короткий адрес очереди: QUEUE_DOMAIN (по умолчанию queue.hrhelper.space), пустой QUEUE_DOMAIN — запасной OPS_DOMAIN. */
+export function queueHost(env = process.env) {
+  const short = env.QUEUE_DOMAIN === undefined ? 'queue.hrhelper.space' : String(env.QUEUE_DOMAIN).trim();
+  const ops = String(env.OPS_DOMAIN ?? '').trim();
+  const host = short || ops;
+  return /^[a-z0-9.-]+$/i.test(host) ? host : '';
+}
+
+/** Адрес очереди по умолчанию для бота, его страницы и ссылок. */
+export function defaultArtifact(env = process.env) {
+  const host = queueHost(env);
+  return host ? `https://${host}/queue` : DEFAULT_ARTIFACT;
+}
 
 function readJson(path, fallback) {
   try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return fallback; }
@@ -34,7 +50,8 @@ export class Store {
     if (process.env.OQB_ALERT_BOTS) this.config.alertBots = process.env.OQB_ALERT_BOTS.split(',').map((s) => s.trim()).filter(Boolean);
     if (!Array.isArray(this.config.alertBots) || !this.config.alertBots.length) this.config.alertBots = DEFAULT_ALERT_BOTS;
     this.config.owners = Array.isArray(this.config.owners) ? this.config.owners.map(Number).filter(Boolean) : [];
-    this.config.artifactUrl = this.config.artifactUrl || DEFAULT_ARTIFACT;
+    // Прежний адрес в config.json (OPS_DOMAIN/queue) переводим на короткий адрес очереди; явный OQB_QUEUE_URL главнее.
+    if (!process.env.OQB_QUEUE_URL && (!this.config.artifactUrl || this.config.artifactUrl === LEGACY_ARTIFACT)) this.config.artifactUrl = defaultArtifact();
     if (typeof this.config.notify !== 'boolean') this.config.notify = true;
   }
 

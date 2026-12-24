@@ -31,9 +31,12 @@ export type ForestErrorCode =
   | "ci_card"
   | "run_in_future"
   // A2: a guard-runs key writes only for the repos it was made for.
-  | "repo_not_allowed";
+  | "repo_not_allowed"
+  // TB-146: an agent writes card fields without expectedMetaRevision.
+  | "missing_meta_revision";
 
 const STATUS: Record<ForestErrorCode, 400 | 403 | 409 | 410 | 413> = {
+  missing_meta_revision: 400,
   not_ready: 409,
   lease_conflict: 409,
   lease_stale: 409,
@@ -66,11 +69,16 @@ const STATUS: Record<ForestErrorCode, 400 | 403 | 409 | 410 | 413> = {
 };
 
 // Expected forest refusals carry a machine code so agents can branch on it.
+// The code stays at the start of the message and is also the body field
+// `reason` (TB-304); clients read it there instead of parsing the message.
 export class ForestError extends HTTPException {
+  readonly reason: ForestErrorCode;
+
   constructor(
     readonly code: ForestErrorCode,
     message: string,
   ) {
     super(STATUS[code], { message: `${code}: ${message}` });
+    this.reason = code;
   }
 }

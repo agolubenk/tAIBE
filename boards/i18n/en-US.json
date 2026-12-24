@@ -880,7 +880,7 @@
 		},
 		"adminNotebookModel": {
 			"title": "Notebook model",
-			"subtitle": "One model, key and daily limit for every workspace on this instance.",
+			"subtitle": "The models, keys and daily limit for every workspace on this instance.",
 			"loadError": "Could not load the model settings.",
 			"retry": "Try again",
 			"fields": {
@@ -894,6 +894,10 @@
 				"model": {
 					"label": "Answer model",
 					"hint": "For example openai/gpt-4o-mini. Without a model, answers come as sources only."
+				},
+				"models": {
+					"label": "OpenRouter fallback models",
+					"hint": "Up to 3 names, separated by commas. OpenRouter tries them itself, in this order, when the answer model does not reply."
 				},
 				"embedModel": {
 					"label": "Embedding model",
@@ -921,6 +925,58 @@
 				"noEncryptionKey": "The server has no settings encryption key, so a key cannot be saved here. The server's operator creates secrets/settings_key with 32 or more random characters (for example from openssl rand -base64 32) and restarts the app.",
 				"fileWithheld": "The server's key file is meant for the server's own API address and is not sent to the address set above. Save a key for this address here."
 			},
+			"chain": {
+				"title": "Order of models",
+				"description": "If a model does not reply, the next one is tried. The daily limit is shared by all of them.",
+				"main": "Main model, set above · {{host}}",
+				"noModel": "No model",
+				"fallbacks": "OpenRouter fallbacks: {{models}}",
+				"calls_one": "{{count}} request today",
+				"calls_other": "{{count}} requests today",
+				"countedAt": "Same model as in place {{position}}: its requests are counted there",
+				"fails": "failed since the server started: {{fails}}",
+				"skipped": "Not in use: a model and a key are needed.",
+				"empty": "There are no other models yet. If the main one does not reply, answers come as sources only.",
+				"add": "Add model",
+				"full": "The list is full: up to {{max}} models after the main one.",
+				"moveUp": "Move up: {{model}}",
+				"moveDown": "Move down: {{model}}",
+				"moved": "{{model}} is now in place {{position}} of {{total}}",
+				"actions": "Actions for {{model}}",
+				"edit": "Edit",
+				"removeTitle": "Remove {{model}}?",
+				"removeDescription": "The model leaves the list. If it has a saved key, the key is deleted and has to be entered again to bring the model back.",
+				"form": {
+					"addTitle": "Add model",
+					"editTitle": "Edit model",
+					"addDescription": "A new model goes to the end of the list.",
+					"editDescription": "The change applies to the next request.",
+					"baseUrl": {
+						"label": "API address",
+						"hint": "An https address of an OpenAI-compatible API, for example https://openrouter.ai/api/v1."
+					},
+					"model": {
+						"label": "Model",
+						"hint": "The name this API knows, for example openai/gpt-4o-mini."
+					},
+					"models": {
+						"label": "OpenRouter fallback models",
+						"hint": "Up to 3 names, separated by commas."
+					},
+					"key": {
+						"label": "Key",
+						"hint": "Stored encrypted and never shown again. Without a key the model is skipped, unless the server's key file fits this address.",
+						"keepHint": "A key is saved. Leave the field empty to keep it."
+					},
+					"removeKey": "Remove the saved key"
+				},
+				"keyStatus": {
+					"settings": "Key saved",
+					"file": "Key from the server's file",
+					"missing": "No key",
+					"unreadable": "The key cannot be opened, enter it again"
+				}
+			},
 			"usage": {
 				"title": "Today",
 				"total": "{{count}} of {{max}} model requests today",
@@ -934,13 +990,17 @@
 			},
 			"validation": {
 				"baseUrl": "Enter a full https address, for example https://openrouter.ai/api/v1.",
-				"dailyMax": "Enter a whole number from 0 to {{max}}."
+				"dailyMax": "Enter a whole number from 0 to {{max}}.",
+				"model": "Enter the model name.",
+				"models": "Enter up to {{max}} model names, separated by commas.",
+				"keyForNewAddress": "The saved key is tied to the previous address. Enter a key for the new one or remove the saved key."
 			},
 			"toast": {
 				"saved": "Model settings saved",
 				"saveError": "Could not save the model settings",
 				"noEncryptionKey": "The key was not saved: the server has no settings encryption key.",
-				"keyForOldAddress": "The saved key is tied to the previous API address. Remove the key, change the address, then save the key again."
+				"keyForOldAddress": "The saved key is tied to the previous API address. Remove the key, change the address, then save the key again.",
+				"chainChanged": "Nothing was saved: the list was changed in another window. Check the new list and try again."
 			}
 		},
 		"informationPage": {
@@ -4599,7 +4659,10 @@
 				"left_other": "Left for per-item review: {{count}} drafts",
 				"changed": "Nothing was approved: since the list loaded, some drafts changed, were decided, or no longer match a version you approved. The list is refreshed; check it and try again.",
 				"error": "Could not approve the matching drafts."
-			}
+			},
+			"rollbackPushedFailed": "The version was rolled back, but the push to the repository failed: the repository still has the newer version.",
+			"rollbackPushReason": "Reason: {{reason}}",
+			"rollbackFailed": "The rollback did not run."
 		}
 	},
 	"team": {

@@ -16,6 +16,7 @@ COPY packages/mcp/package.json ./packages/mcp/
 COPY packages/agent-format/package.json ./packages/agent-format/
 COPY packages/redact/package.json ./packages/redact/
 COPY packages/forms/package.json ./packages/forms/
+COPY packages/forest/package.json ./packages/forest/
 COPY packages/claude-mem-reader/package.json ./packages/claude-mem-reader/
 COPY apps/api/package.json ./apps/api/
 
@@ -30,6 +31,7 @@ COPY packages/mcp ./packages/mcp
 COPY packages/agent-format ./packages/agent-format
 COPY packages/redact ./packages/redact
 COPY packages/forms ./packages/forms
+COPY packages/forest ./packages/forest
 COPY packages/claude-mem-reader ./packages/claude-mem-reader
 COPY i18n ./i18n
 COPY apps/api ./apps/api
@@ -41,6 +43,9 @@ WORKDIR /app/packages/permissions
 RUN pnpm run build
 
 WORKDIR /app/packages/importers
+RUN pnpm run build
+
+WORKDIR /app/packages/forest
 RUN pnpm run build
 
 WORKDIR /app/apps/api
@@ -64,6 +69,7 @@ COPY --from=api-builder /app/packages/mcp/package.json ./packages/mcp/
 COPY --from=api-builder /app/packages/agent-format/package.json ./packages/agent-format/
 COPY --from=api-builder /app/packages/redact/package.json ./packages/redact/
 COPY --from=api-builder /app/packages/forms/package.json ./packages/forms/
+COPY --from=api-builder /app/packages/forest/package.json ./packages/forest/
 COPY --from=api-builder /app/packages/claude-mem-reader/package.json ./packages/claude-mem-reader/
 
 RUN sed -i 's/"prepare": "husky"/"prepare": ""/g' package.json && \
@@ -80,6 +86,7 @@ COPY --from=api-builder /app/packages/mcp/dist ./packages/mcp/dist
 COPY --from=api-builder /app/packages/agent-format/dist ./packages/agent-format/dist
 COPY --from=api-builder /app/packages/redact/dist ./packages/redact/dist
 COPY --from=api-builder /app/packages/forms/dist ./packages/forms/dist
+COPY --from=api-builder /app/packages/forest/dist ./packages/forest/dist
 COPY --from=api-builder /app/packages/claude-mem-reader/dist ./packages/claude-mem-reader/dist
 
 FROM --platform=$BUILDPLATFORM node:24.19.0-alpine AS web-builder
@@ -94,10 +101,12 @@ COPY pnpm-workspace.yaml pnpm-lock.yaml package.json vite.config.ts ./
 COPY apps/web/package.json ./apps/web/
 COPY packages/typescript-config/package.json ./packages/typescript-config/
 COPY packages/libs/package.json ./packages/libs/
+COPY packages/forest/package.json ./packages/forest/
 COPY packages/typescript-config ./packages/typescript-config
 COPY packages/libs ./packages/libs
 COPY packages/permissions ./packages/permissions
 COPY packages/forms ./packages/forms
+COPY packages/forest ./packages/forest
 COPY i18n ./i18n
 COPY apps/web ./apps/web
 
@@ -107,6 +116,9 @@ WORKDIR /app/packages/permissions
 RUN pnpm run build
 
 WORKDIR /app/packages/forms
+RUN pnpm run build
+
+WORKDIR /app/packages/forest
 RUN pnpm run build
 
 WORKDIR /app/apps/web
