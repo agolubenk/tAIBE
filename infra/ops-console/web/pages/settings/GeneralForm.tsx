@@ -74,6 +74,19 @@ export function GeneralForm({ data }: { data: SettingsResponse }) {
               placeholder="https://hc-ping.com/…"
             />
           </Field>
+          <Field
+            label="Потолок входа через платформу при сбое, мин"
+            hint="Продукт не подтверждал доступ дольше — 401 (сессию не удаляем): 0 — OFF. Действия владельца через платформу на сбое запрещены всегда."
+          >
+            <Input
+              type="number"
+              min={0}
+              max={1440}
+              disabled={!owner}
+              value={d.ssoOutageMaxMin}
+              onChange={(e) => set('ssoOutageMaxMin', Number(e.target.value))}
+            />
+          </Field>
           <Field label="Хранить проверки, дней">
             <Input
               type="number"

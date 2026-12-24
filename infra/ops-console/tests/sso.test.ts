@@ -399,3 +399,116 @@ describe('SSO: учётка в консоли', () => {
     expect(String(res.json.error)).toMatch(/через платформу/)
   })
 })
+
+describe('OPSP-8: сверка на изменяющих действиях и потолок сбоя', () => {
+  const ownerIdentity = { ...operator, console_role: 'owner' }
+  const checkedAgo = (ms: number) =>
+    getDb()
+      .update(users)
+      .set({ ssoCheckedAt: new Date(Date.now() - ms) })
+      .where(eq(users.platformId, ADMIN))
+  const introspects = () => product.calls.filter((c) => c.path.endsWith('/introspect')).length
+
+  it('отозван доступ, подтверждению >3 с: действие — 401 и не выполняется', async () => {
+    const { session } = await ssoLogin(ownerIdentity)
+    const sso = api(app, session ?? '')
+    const local = api(app, await login(app))
+    const before = (await local.get('/settings')).json.general as Record<string, unknown>
+    await checkedAgo(5_000)
+    product.introspect = { status: 200, body: { active: false } }
+    const res = await sso.put('/settings/general', { ...before, consoleName: 'Чужое имя' })
+    expect(res.status).toBe(401)
+    expect((await local.get('/settings')).json.general.consoleName).toBe(before.consoleName)
+  })
+
+  it('серия действий за 3 с — одна сверка с продуктом', async () => {
+    const { session } = await ssoLogin(ownerIdentity)
+    const sso = api(app, session ?? '')
+    const general = (await sso.get('/settings')).json.general as Record<string, unknown>
+    await checkedAgo(5_000)
+    product.introspect = { status: 200, body: { active: true, ...ownerIdentity } }
+    product.calls = []
+    for (let i = 0; i < 3; i++) expect((await sso.put('/settings/general', general)).status).toBe(200)
+    expect(introspects()).toBe(1)
+  })
+
+  it('продукт недоступен на действии: владельцу через платформу — 503, просмотр жив, повтор не сразу', async () => {
+    const { session } = await ssoLogin(ownerIdentity)
+    const sso = api(app, session ?? '')
+    const general = (await sso.get('/settings')).json.general as Record<string, unknown>
+    await checkedAgo(5_000)
+    product.introspect = { status: 503, body: {} }
+    product.calls = []
+    expect((await sso.put('/settings/general', general)).status).toBe(503)
+    expect((await sso.put('/settings/general', general)).status).toBe(503)
+    expect(introspects()).toBe(1)
+    expect((await sso.get('/overview')).status).toBe(200)
+    expect(introspects()).toBe(1)
+  })
+
+  it('429 на сверке перед действием — 503 «повторите через минуту», просмотр живёт', async () => {
+    const { session } = await ssoLogin(ownerIdentity)
+    const sso = api(app, session ?? '')
+    const general = (await sso.get('/settings')).json.general as Record<string, unknown>
+    await checkedAgo(5_000)
+    product.introspect = { status: 429, body: {} }
+    const res = await sso.put('/settings/general', general)
+    expect(res.status).toBe(503)
+    expect(String(res.json.error)).toContain('через минуту')
+    expect((await sso.get('/overview')).status).toBe(200)
+  })
+
+  it('потолок OFF по умолчанию: 31 мин без подтверждения — сессия живёт', async () => {
+    const { session } = await ssoLogin()
+    await checkedAgo(31 * 60_000)
+    product.introspect = { status: 503, body: {} }
+    expect((await get('/overview', session ?? '')).status).toBe(200)
+  })
+
+  it('потолок 30 мин: сбой дольше потолка — 401, сессию не удаляем; до сверки и после — без лишних вызовов', async () => {
+    const { session } = await ssoLogin()
+    const local = api(app, await login(app))
+    const general = (await local.get('/settings')).json.general as Record<string, unknown>
+    expect((await local.put('/settings/general', { ...general, ssoOutageMaxMin: 30 })).status).toBe(200)
+    await checkedAgo(31 * 60_000)
+    product.introspect = { status: 503, body: {} }
+    product.calls = []
+    expect((await get('/overview', session ?? '')).status).toBe(401)
+    expect(introspects()).toBe(1)
+    expect((await get('/overview', session ?? '')).status).toBe(401)
+    expect(introspects()).toBe(1)
+    const row = await ssoUser()
+    const left = await getDb().query.sessions.findMany({ where: eq(sessions.userId, row?.id ?? -1) })
+    expect(left.length).toBeGreaterThan(0)
+  })
+
+  it('4xx и ответ не по контракту — 401, сессии не удаляются', async () => {
+    const { session } = await ssoLogin()
+    await staleCheck()
+    product.introspect = { status: 401, body: {} }
+    expect((await get('/overview', session ?? '')).status).toBe(401)
+    const row = await ssoUser()
+    const left = await getDb().query.sessions.findMany({ where: eq(sessions.userId, row?.id ?? -1) })
+    expect(left.length).toBeGreaterThan(0)
+  })
+
+  it('очередь и мёрж при 5-минутном сбое работают', async () => {
+    const { session } = await ssoLogin(ownerIdentity)
+    const sso = api(app, session ?? '')
+    await checkedAgo(5 * 60_000)
+    product.introspect = { status: 503, body: {} }
+    const merge = await sso.post('/oq/v1/merge/unknown-item', { sha: 'a'.repeat(40) })
+    expect(merge.status).not.toBe(503)
+    expect(merge.status).not.toBe(401)
+  })
+
+  it('429 на сверке очереди — 503 «повторите через минуту»', async () => {
+    const { session } = await ssoLogin(ownerIdentity)
+    const sso = api(app, session ?? '')
+    await checkedAgo(5 * 60_000)
+    product.introspect = { status: 429, body: {} }
+    product.calls = []
+    const throttled = await sso.post('/oq/v1/merge/unknown-item', { sha: 'a'.repeat(40) })
+    expect(throttled.status).toBe(503)
+  })
+})
