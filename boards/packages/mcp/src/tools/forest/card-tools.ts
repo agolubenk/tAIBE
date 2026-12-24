@@ -4,8 +4,9 @@ import type { RegisterTool } from "../register-tool.js";
 import { run } from "../register-tool.js";
 import { forestCall, id } from "./request.js";
 
-// The categories of a permanent question (TB-45), as the API takes them.
-export const PERMANENCE = ["check", "periodic", "focus", "accepted"] as const;
+import { PERMANENCE } from "@kaneo/forest";
+
+export { PERMANENCE };
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 
