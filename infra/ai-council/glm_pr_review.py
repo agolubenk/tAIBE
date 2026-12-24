@@ -64,13 +64,18 @@ DEFAULT_LENSES: dict = {
     "безопасность и контракт": "доступ между компаниями и ролями, ввод извне (тела запросов, файлы, вебхуки), "
                                "секреты и персональные данные в логах и ответах, контракт API и типы",
 }
+ALLOWED_VERDICTS = ("accept", "fail")
+VERDICT_CHOICES = "|".join(ALLOWED_VERDICTS)
+LENS_ANSWER_TEMPLATE = (
+    '{"verdict":"' + VERDICT_CHOICES + '","findings":[{"severity":"critical|major|minor","where":"файл:строка",'
+    '"scenario":"...","fix":"..."}],"checked":["..."]}'
+)
 SYSTEM = (
     "Ты — независимый рецензент PR с одной линзой. Ищи дефекты ТОЛЬКО по строкам диффа; каждая находка — с файлом и "
     "строкой из диффа и конкретным сценарием отказа. Не придумывай файлы и код, которого нет в диффе. Если тебе дана "
     "часть диффа, отсутствие кода из других частей дефектом не считай. Если по линзе дефектов нет — перечисли "
     "проверенные оси. Будь краток: не больше 6 находок, без пересказа диффа. Ответ строго JSON: "
-    '{"verdict":"accept|fail","findings":[{"severity":"critical|major|minor","where":"файл:строка",'
-    '"scenario":"...","fix":"..."}],"checked":["..."]}'
+    + LENS_ANSWER_TEMPLATE
 )
 BODY_CHARS = 5000
 GLM_ATTEMPT_TIMEOUT = 330  # дольше обрыва Z.AI (~300 с): приходит его 502, а не локальный таймаут
@@ -258,8 +263,8 @@ def parse_answer(res) -> dict:
 
 # Синонимы вердикта: файлы линз пишут «accept|changes» (как ревью команды), SYSTEM просит accept|fail. 12.11 линза
 # корректности ответила валидным JSON с verdict «changes» — и трижды ушла в брак с пустым raw (OPS-47).
-VERDICT_SYNONYMS = {"changes": "fail", "request_changes": "fail", "changes_requested": "fail", "reject": "fail",
-                    "rejected": "fail", "approve": "accept", "approved": "accept", "pass": "accept"}
+VERDICT_SYNONYMS = {"changes": "fail", "request_changes": "fail", "reject": "fail",
+                    "approve": "accept", "approved": "accept"}
 
 
 def norm_verdict(value) -> str:
@@ -273,7 +278,8 @@ def no_verdict(parsed: dict) -> str:
         return "ответ не JSON — см. raw"
     if "verdict" not in parsed:
         return f"в JSON нет verdict (ключи: {', '.join(sorted(map(str, parsed)))[:150]}) — см. raw"
-    return f"verdict «{str(parsed.get('verdict'))[:40]}» — не accept/fail — см. raw"
+    return (f"verdict «{str(parsed.get('verdict'))[:40]}» — не {'/'.join(ALLOWED_VERDICTS)} "
+            f"(допустимо: {', '.join(ALLOWED_VERDICTS)}) — см. raw")
 
 
 def _lens_record() -> dict:
@@ -349,7 +355,7 @@ def run_review(client, calls: list, *, pr: str, model: str, prompt_of, max_token
         part["seconds"] = round(clock() - t0)
         parsed = parse_answer(res) if res.ok else {}
         verdict = norm_verdict(parsed.get("verdict"))
-        if res.ok and verdict in ("accept", "fail"):
+        if res.ok and verdict in ALLOWED_VERDICTS:
             in_row[call.lens] = 0
             part.update(ok=True, verdict=verdict)
             for f in parsed.get("findings") or []:
