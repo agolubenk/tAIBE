@@ -21,6 +21,7 @@ import {
 const toResponse = (s: StoredPipelineSettings) => ({
   automation: s.automation,
   toggles: s.toggles,
+  wip: s.wip,
   updatedAt: s.updatedAt ? s.updatedAt.toISOString() : null,
   updatedBy: s.updatedBy,
 });

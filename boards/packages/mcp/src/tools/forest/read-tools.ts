@@ -79,4 +79,15 @@ export function registerForestReadTools(
     ({ workspaceId, ...query }) =>
       run(() => forestCall(client, workspaceId, "/sectors", { query })),
   );
+
+  registerTool(
+    "forest_wip_status",
+    {
+      description:
+        "The product's WIP limit (TB-268): how many cards are «в работе», the effective limit and mode, whether one more may be taken, and the order they must be finished in (blocking first, then priority, then the lower number).",
+      inputSchema: z.object({ workspaceId: id }),
+    },
+    ({ workspaceId }) =>
+      run(() => forestCall(client, workspaceId, "/wip-status")),
+  );
 }

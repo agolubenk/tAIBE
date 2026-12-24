@@ -18,6 +18,7 @@ import { readRoutes } from "./routes/read-routes";
 import { treeRoutes } from "./routes/tree-routes";
 import { workersRoutes } from "./routes/workers-routes";
 import { workStateRoutes } from "./routes/work-state-routes";
+import { wipRoutes } from "./routes/wip-routes";
 
 // t-boards forest model (spec R-026…R-029, N-011): leases, the owner's «да»,
 // felling into logs and seeds, sectors, growing from seeds, and the card
@@ -44,6 +45,7 @@ const forest = apiRouter<BaseVariables & { workspaceId: string }>()
   .route("/", workersRoutes)
   .route("/", bugsRoutes)
   .route("/", pulseRoutes)
+  .route("/", wipRoutes)
   .route("/", permanentRoutes)
   .route("/", graphRoutes);
 

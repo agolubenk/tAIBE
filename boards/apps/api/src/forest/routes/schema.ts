@@ -72,6 +72,14 @@ const approvalFields = {
     description:
       "close_task without a done entry: duplicate, obsolete or import (R-9).",
   }),
+  queueItemId: z.string().min(1).max(200).optional().openapi({
+    description:
+      "set_priority: the owner queue item with intent «priorities» written by the owner's console session (TB-314). The server applies the raise without another «да» when the item authorizes it.",
+  }),
+  relatedTo: z.string().min(1).max(200).optional().openapi({
+    description:
+      "set_priority with queueItemId: the card the owner named. A related card may only be raised up to that card's priority.",
+  }),
   permanence: z
     .object({
       permanence: z.enum(PERMANENCE).nullable(),
