@@ -30,6 +30,8 @@ const DAY2 = new Date("2026-11-15T06:00:00Z");
 class MemQueue {
   readonly docs = new Map<string, QueueDoc>();
   readonly writes: string[] = [];
+  // A write to an id with this start is refused, as httpQueueClient words it.
+  refused: { start: string; status: number } | null = null;
 
   data(collection: QueueCollection, id: string) {
     return this.docs.get(`${collection}/${id}`)?.data ?? {};
@@ -48,6 +50,13 @@ class MemQueue {
     merge: boolean,
     ifVersion?: number,
   ) {
+    if (this.refused && `${collection}/${id}`.startsWith(this.refused.start)) {
+      const { status } = this.refused;
+      throw new QueueRejected(
+        `owner queue PUT /db/${collection}/${id}: HTTP ${status} no`,
+        status,
+      );
+    }
     const current = this.docs.get(`${collection}/${id}`);
     if (ifVersion === 0 && current) throw new QueueConflict("exists");
     if (ifVersion !== undefined && (current?.version ?? 0) !== ifVersion) {
@@ -499,5 +508,99 @@ describe("focus item ids", () => {
     expect(isFocusItem(item("d-hr-focus-1311"), "hr-helper")).toBe(true);
     expect(isFocusItem(item("d-hr-focus-1311"), "taibe")).toBe(false);
     expect(isFocusItem(item("taibe-d-due-20261116"), "taibe")).toBe(false);
+  });
+});
+
+// A row leaves the order once its input is over 7 days old: no move to tell.
+describe("an input that expired", () => {
+  it("takes its row out of the focus without an item", async () => {
+    const queue = setup();
+    inbox(queue, "i-1", "сделайте APP-1", "2026-11-13T10:00:00Z");
+    await run(queue, DAY1, true);
+    expect(queue.data("work", "focus-hr-helper").rows).toHaveLength(2);
+    await run(queue, new Date("2026-11-21T06:00:00Z"), true);
+    expect(queue.data("work", "focus-hr-helper").rows).toEqual(["w-n-inputs"]);
+    expect(queue.data("items", "d-hr-focus-20261121")).toEqual({});
+  });
+});
+
+// 20.11–27.11: the token saw hr-helper only. The queue answered 404 to the
+// taibe due decision, the run ended there every day, and the focus of
+// hr-helper, written after it, stayed as on 13.11 (TB-270).
+describe("a refused doc of one product and the focus of the others", () => {
+  const TAIBE = "taibe-ws";
+  const own: RecentCard = { ...card("TB-1"), ws: TAIBE, product: "taibe" };
+  const both = new Map([
+    ["ws-lav", "hr-helper"],
+    ["ws-tb", "taibe"],
+  ]);
+  const catalog = [...CATALOG, own];
+  const twoProducts = (queue: MemQueue, now: Date) =>
+    planPass(
+      {
+        client: queue.client(),
+        config: {
+          ...config,
+          products: new Map([...both.keys()].map((ws) => [ws, "hr-helper"])),
+          plan: { products: both },
+        },
+        store: {
+          ...store,
+          resolve: async () =>
+            new Map(catalog.map((one) => [cardUid(one.ws, one.key), one])),
+          named: async (_products, keys) =>
+            catalog.filter((one) => keys.includes(one.key)),
+          closed: async () => new Map([["taibe", 14]]),
+        },
+        now: () => now,
+      },
+      { hourly: false, daily: true },
+    );
+  const plan = () => {
+    const queue = setup();
+    queue.set("work", "w-taibe-inputs", { title: "Вбросы tAIBE", cards: [] });
+    queue.set("work", "w-taibe-a", {
+      title: "Доски",
+      track: "boards",
+      status: "planned",
+      planStart: "2026-11-01",
+      planEnd: "2026-11-10",
+      cards: [{ key: "TB-1", ws: TAIBE, t: own.title, st: own.status }],
+    });
+    inbox(queue, "i-1", "сделайте APP-1 и TB-1", "2026-11-13T10:00:00Z");
+    return queue;
+  };
+
+  it("the queue does not know the taibe items: hr-helper is still ordered", async () => {
+    const queue = plan();
+    queue.refused = { start: "items/taibe-", status: 404 };
+    const outcome = await twoProducts(queue, DAY1);
+    // The due decision and the focus item of taibe.
+    expect(outcome).toMatchObject({ refused: 2, dailyDone: true });
+    expect(queue.data("work", "focus-hr-helper").rows).toEqual([
+      "w-n-inputs",
+      "w-n-a",
+    ]);
+    // No order the owner was not told about.
+    expect(queue.data("work", "focus-taibe")).toEqual({});
+  });
+
+  it("a refused focus item of hr-helper leaves the focus of taibe", async () => {
+    const queue = plan();
+    queue.refused = { start: "items/d-hr-focus-", status: 422 };
+    expect(await twoProducts(queue, DAY1)).toMatchObject({ refused: 1 });
+    expect(queue.data("work", "focus-hr-helper")).toEqual({});
+    expect(queue.data("work", "focus-taibe").rows).toEqual([
+      "w-taibe-inputs",
+      "w-taibe-a",
+    ]);
+  });
+
+  it("a refused focus doc archives its item: nobody would read the answer", async () => {
+    const queue = plan();
+    queue.refused = { start: "work/focus-hr-helper", status: 422 };
+    expect(await twoProducts(queue, DAY1)).toMatchObject({ refused: 1 });
+    expect(queue.data("items", "d-hr-focus-20261114").archived).toBe(true);
+    expect(queue.data("work", "focus-taibe").rows).toHaveLength(2);
   });
 });
