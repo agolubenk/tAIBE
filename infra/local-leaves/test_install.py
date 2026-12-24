@@ -92,6 +92,7 @@ class InstallTest(unittest.TestCase):
             plist = fh.read()
         self.assertIn(f"<key>LOCAL_LEAVES_REPO</key><string>{self.main}</string>", plist)
         self.assertIn(f"<string>{dest}/infra/local-leaves/dispatch.py</string><string>serve</string>", plist)
+        self.assertNotIn("caffeinate", plist)
 
     def test_bootstrap_37_is_retried(self):
         rc, _, err = self.install("HEAD", FAKE_BOOT_FAILS="2")
