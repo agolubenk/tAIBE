@@ -157,8 +157,11 @@ export async function runTick(opts: { light?: boolean } = {}): Promise<TickSumma
     )
     tasks.heartbeat = await every('heartbeat', 55_000, now, pingHeartbeat)
     if (!opts.light) {
-      tasks.github = await every('github', 120_000, now, syncGithubDeploysOnce)
-      tasks.releaseAuto = await every('release-auto', 120_000, now, () => autoAssignRelease(now))
+      tasks.github = await every('github', 120_000, now, async () => {
+        const r = await syncGithubDeploysOnce()
+        // Автоназначение — только по свежему успешному опросу: устаревшая таблица может не знать о ручном откате.
+        if (r === 'ok') await autoAssignRelease(now)
+      })
       tasks.tls = await every('tls', 6 * 3_600_000, now, checkTlsCertificates)
       tasks.cleanup = await every('cleanup', DAY, now, cleanup)
       tasks.oqFiles = await every('oq-files', DAY, now, () => sweepFiles(now))

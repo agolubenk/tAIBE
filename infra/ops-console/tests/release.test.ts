@@ -706,4 +706,34 @@ describe('автоназначение версии за успешным деп
     await runTick()
     expect(await currentOf(owner)).toMatchObject({ version: 'v.0.1.2.4', runKey: '2' })
   })
+
+  it('деплои, пришедшие между опросами, обрабатываются по границам: каждый даёт свою версию', async () => {
+    const owner = await withFirstVersion()
+    commitPages = [
+      [
+        commit(sha40(3), 'feat(ats): b (#6)', sha40(2)),
+        commit(sha40(2), 'feat(ats): a (#5)', sha40(1)),
+        commit(sha40(1), 'x', null),
+      ],
+    ]
+    runs = [...runs, ghRun(2), ghRun(3)]
+    await staleSync()
+    expect((await owner.get('/release')).json.binding).toMatchObject({ mode: 'auto', sha: sha40(3).slice(0, 12) })
+    expect(await autoAssignRelease(2_000_000)).toEqual({ outcome: 'assigned', version: 'v.0.3.4.3' })
+    const g = (await owner.get('/release')).json
+    expect(g.current).toMatchObject({ version: 'v.0.3.4.3', sha: sha40(3).slice(0, 12), runKey: '3' })
+    expect(g.history.map((h: { version: string }) => h.version)).toEqual(['v.0.2.3.3', 'v.0.1.2.3'])
+  })
+
+  it('сбой опроса GitHub — версия не назначается по устаревшей таблице деплоев', async () => {
+    const owner = await withFirstVersion()
+    commitPages = [[commit(sha40(2), 'fix: b', sha40(1)), commit(sha40(1), 'x', null)]]
+    runs = [...runs, ghRun(2)]
+    spy.mockImplementation(async (url) => {
+      if (url.includes('/actions/workflows/')) throw new Error('GitHub недоступен')
+      return reply(404, {})
+    })
+    await runTick()
+    expect(await currentOf(owner)).toMatchObject({ version: 'v.0.1.2.3' })
+  })
 })
