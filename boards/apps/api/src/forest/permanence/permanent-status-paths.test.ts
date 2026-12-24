@@ -53,7 +53,7 @@ describe("rule 1: every status write checks the category", () => {
     expect(writers).toEqual(
       expect.arrayContaining([
         "task/controllers/apply-task-status.ts",
-        "task/controllers/bulk-update-tasks.ts",
+        "task/controllers/bulk-update-status.ts",
         "plugins/github/services/task-service.ts",
         "gitea-integration/controllers/import-gitea-issues.ts",
         "gitlab-integration/controllers/import-gitlab-issues.ts",
