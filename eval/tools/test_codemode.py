@@ -711,21 +711,46 @@ class Queue(unittest.TestCase):
         self.assertEqual([r["id"] for r in own], ["w-n-ops"])
 
     def test_plan_pages_and_schema(self):
-        pages = [{"docs": [{"id": "w-taibe-1", "data": {"title": "1"}}], "next_offset": 500},
-                 {"docs": [{"id": "w-taibe-2", "data": {"title": "2"}}], "next_offset": None}]
+        pages = [
+            {"full": True, "cursor": "b1",
+             "collections": {"work": {"docs": [{"id": "w-taibe-1", "data": {"title": "1"}}]}}, "next": "tok-2"},
+            {"full": True, "cursor": "b1",
+             "collections": {"work": {"docs": [{"id": "w-taibe-2", "data": {"title": "2"}}]}}},
+        ]
         seen = []
 
         def get(url, *, source, token=None, timeout=None):
             seen.append((url, source, token))
             return pages[len(seen) - 1]
-        got = queue.plan(product="taibe", env={"OQ_TOKEN_taibe": TOKEN}, get=get)
+        got = queue.plan(product="taibe", env={"OQ_TOKEN": TOKEN, "OQ_TOKEN_taibe": "other"}, get=get)
         self.assertEqual([r["id"] for r in got], ["w-taibe-1", "w-taibe-2"])
-        self.assertEqual([u.split("?")[1] for u, _, _ in seen], ["limit=500&offset=0", "limit=500&offset=500"])
-        self.assertTrue(all("/api/oq/v1/db/work?" in u for u, _, _ in seen))
+        self.assertTrue(seen[0][0].endswith("/api/oq/v1/changes?col=work&paged=1"))
+        self.assertTrue(seen[1][0].endswith("/api/oq/v1/changes?col=work&page=tok-2"))
+        self.assertEqual([s for _, s, _ in seen], ["queue", "queue"])
+        # w-taibe-* строки исторически лежат в продукте по умолчанию — токен OQ_TOKEN, не taibe-только
         self.assertEqual([t for _, _, t in seen], [TOKEN, TOKEN])
         with self.assertRaises(SourceDown) as e:
-            queue.plan(product="taibe", env={"OQ_TOKEN_taibe": TOKEN}, docs=[{"id": "w-taibe-1", "data": "x"}])
+            queue.plan(product="taibe", env={"OQ_TOKEN": TOKEN}, docs=[{"id": "w-taibe-1", "data": "x"}])
         self.assertEqual(str(e.exception), "queue: недоступно (схема ответа: TypeError)")
+
+    def test_plan_truncated_is_source_down(self):
+        def get(url, *, source, token=None, timeout=None):
+            return {"full": True, "collections": {"work": {
+                "docs": [{"id": "w-taibe-1", "data": {}}], "truncated": True, "total": 12000, "limit": 10000}}}
+        with self.assertRaises(SourceDown) as e:
+            queue.plan(product="taibe", env={"OQ_TOKEN": TOKEN}, get=get)
+        self.assertEqual(str(e.exception), "queue: недоступно (список work обрезан сервером)")
+
+    def test_plan_token_fallback_and_missing_secret(self):
+        seen = []
+
+        def get(url, *, source, token=None, timeout=None):
+            seen.append(token)
+            return {"collections": {"work": {"docs": []}}}
+        with mock.patch.object(queue.keys, "token", side_effect=lambda name, **kw:
+                               None if name == "OQ_TOKEN" else TOKEN):
+            queue.plan(product="taibe", env={}, get=get)
+        self.assertEqual(seen, [TOKEN])   # OQ_TOKEN нет — пробуем секрет продукта
         with mock.patch.object(queue.keys, "token", return_value=None):
             with self.assertRaises(SourceDown) as e:
                 queue.plan(product="taibe", env={}, docs=[])

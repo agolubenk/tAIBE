@@ -234,18 +234,25 @@ def row_owns(rid, slug, default, slugs):
 
 
 def _work_docs(base, value, get=net.get, timeout=net.TIMEOUT):
-    """Все документы `work` постранично: `?limit=500&offset=N`, без `product` — владение строкой режет клиент
-    (`row_owns`), как у `brief` и `queue_focus.fetch_work`. Схема не та — отказ источника."""
-    docs, offset = [], 0
+    """Все документы `work` постранично через `/changes?col=work&paged=1` и токен `next` (OPS-22): `/db/work`
+    игнорирует limit/offset, а при потолке коллекции отдаёт `truncated` — неполный план молча не отдаём.
+    Владение строкой режет клиент (`row_owns`), без `product` — как у `brief` и `queue_focus.fetch_work`."""
+    docs, page, first = [], None, True
     while True:
-        page = get(f"{base.rstrip('/')}/api/oq/v1/db/work?limit={ROWS_PAGE}&offset={offset}",
-                   source="queue", token=value, timeout=timeout)
-        if not isinstance(page, dict) or not isinstance(page.get("docs"), list):
+        query = "col=work&paged=1" if first else f"col=work&page={urllib.parse.quote(page, safe='')}"
+        reply = get(f"{base.rstrip('/')}/api/oq/v1/changes?{query}", source="queue", token=value, timeout=timeout)
+        first = False
+        if not isinstance(reply, dict) or not isinstance(reply.get("collections"), dict):
             raise SourceDown("queue", "схема ответа")
-        docs += page["docs"]
-        if page.get("next_offset") is None:
+        work = reply["collections"].get("work")
+        if not isinstance(work, dict) or not isinstance(work.get("docs"), list):
+            raise SourceDown("queue", "схема ответа")
+        if work.get("truncated"):
+            raise SourceDown("queue", "список work обрезан сервером")
+        docs += work["docs"]
+        page = reply.get("next")
+        if not isinstance(page, str) or not page:
             return docs
-        offset = page["next_offset"]
         if len(docs) > ROWS_PAGE * MAX_PAGES:
             raise SourceDown("queue", "схема ответа")
 
@@ -301,10 +308,15 @@ def plan_rows(docs, slug, default, slugs):
 
 def plan(product=None, *, get=net.get, timeout=net.TIMEOUT, env=None, root=ROOT, runner=subprocess.run,
          docs=None):
-    """Строки плана продукта (SE-237), только чтение (R-1): все `/db/work` постранично → `plan_rows` для продукта.
-    Нет токена или схема не та — отказ источника (R-7). `docs` — готовые документы (тесты и повторное чтение)."""
+    """Строки плана продукта (SE-237), только чтение (R-1): все `work` постранично (`/changes?paged=1`) →
+    `plan_rows` для продукта. Токен — `OQ_TOKEN` продукта по умолчанию: строки `w-<slug>-…` исторически лежат в
+    обычном продукте (у MCP очереди один токен, `product-boards.ts`), и токен одного slug их не видит; нет
+    `OQ_TOKEN` — пробуем токен продукта. Нет токена, `truncated` или схема не та — отказ источника (R-7).
+    `docs` — готовые документы (тесты и повторное чтение)."""
     slug, default, _, base = config(product)
-    value, name, _ = queue_token(slug, default, root=root, env=env, runner=runner)
+    value, name, _ = queue_token(default, default, root=root, env=env, runner=runner)
+    if not value:
+        value, name, _ = queue_token(slug, default, root=root, env=env, runner=runner)
     if not value:
         raise SourceDown("queue", f"нет {name} (env или secret_cmd)")
     try:
