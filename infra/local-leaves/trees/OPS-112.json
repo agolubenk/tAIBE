@@ -1,0 +1,52 @@
+{
+  "key": "OPS-112",
+  "branch": "fix/OPS-112-tree",
+  "model": "hf.co/peculiar-ragdoll/Tiel-Coder-35B-A3B-GGUF:UD-IQ3_S",
+  "defaults": {
+    "max_answer_tokens": 12000,
+    "timeout_min": 15
+  },
+  "notify": "boards",
+  "product": "taibe",
+  "common": {
+    "constraints": [
+      "Use only the Python standard library. Python 3.10 or later.",
+      "Keep the names, the arguments, the constants and the docstrings of the contract file. Replace the body of `precheck` only; keep the rest of the module as it is.",
+      "Remove the mark `# noqa: F401 — leaf …` of an import that the code now uses. Do not add other imports to the contract file, except from the standard library.",
+      "A file has max 500 lines. A function has max 100 lines. A line has max 120 characters.",
+      "Write new comments in English."
+    ]
+  },
+  "leaves": [
+    {
+      "id": "L1",
+      "card": "OPS-112",
+      "after": [],
+      "goal": "Fix the four notes of OPS-112 in `precheck` of `infra/local-leaves/envelope.py`: parse Python files with `ast.parse(text, feature_version=(3, 12))` before compile; turn MemoryError/RecursionError into `<path> is nested too deep`; omit ` line None` when a SyntaxError has no line number.",
+      "context": [
+        {
+          "title": "The contract file `infra/local-leaves/envelope.py` at base_sha",
+          "path": "infra/local-leaves/envelope.py",
+          "lang": "python"
+        }
+      ],
+      "files": [
+        "infra/local-leaves/envelope.py"
+      ],
+      "tests": [
+        "infra/local-leaves/test_envelope.py"
+      ],
+      "constraints": [
+        "The check order stays: test files in the answer, missing leaf files, then parse/compile of each .py file.",
+        "The parse goes before compile and uses `feature_version=(3, 12)`. A SyntaxError of either step gives the same reason text.",
+        "A SyntaxError with `lineno is None` gives `<path> does not compile: <ErrorName>: <message>` without a line part.",
+        "MemoryError and RecursionError from parse or compile give `<path> is nested too deep`."
+      ],
+      "gate": "python3 -I infra/local-leaves/test_envelope.py",
+      "acceptance": [
+        "The gate prints OK (all tests).",
+        "Syntax that Python 3.12 rejects but 3.14 accepts is refused by precheck; a deeply nested expression and a null byte give the named reasons."
+      ]
+    }
+  ]
+}

@@ -104,9 +104,14 @@ def precheck(files: dict, leaf_files: list, tests: list) -> str:
        code files". The test files are in the contract commit: Claude writes them, the model does not change them.
     2. A path of `leaf_files` is not in `files` -> "the answer has no block for <path>: give the full text of each
        file in the list".
-    3. A ".py" file of `files` does not compile (built-in compile(), the code is not run) -> "<path> does not compile:
-       <ErrorName> line <n>: <message>". A ValueError of compile() (a null byte) -> "<path> does not compile:
-       ValueError: <message>".
+    3. A ".py" file of `files` does not parse as Python 3.12 (`ast.parse` with `feature_version=(3, 12)`) or does
+       not compile (built-in compile(), the code is not run) -> "<path> does not compile: <ErrorName> line <n>:
+       <message>". The parse goes first: the dispatcher runs on a newer Python than the gate (3.12), so syntax that
+       only a newer Python accepts must be refused before the gate. A SyntaxError without a line number (a null
+       byte) gives "<path> does not compile: <ErrorName>: <message>" (no "line None"). A ValueError of compile()
+       gives "<path> does not compile: ValueError: <message>".
+    4. `ast.parse` or `compile` raises MemoryError or RecursionError (an expression nested too deep) ->
+       "<path> is nested too deep".
 
     Example: precheck({"a.py": "x = (\\n"}, ["a.py"], []) == "a.py does not compile: SyntaxError line 1: '(' was
     never closed" (the message text is the text of the Python that runs the dispatcher).

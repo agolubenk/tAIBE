@@ -128,6 +128,20 @@ class PrecheckTest(unittest.TestCase):
     def test_only_python_files_compile(self):
         self.assertEqual(m.precheck({"a.ts": "const x = (\n"}, ["a.ts"], []), "")
 
+    def test_newer_python_syntax_is_rejected(self):
+        src = "try:\n    pass\nexcept ValueError, TypeError:\n    pass\n"
+        why = m.precheck({"a.py": src}, ["a.py"], [])
+        self.assertTrue(why.startswith("a.py does not compile: SyntaxError line "), why)
+
+    def test_too_deep_expression_is_named(self):
+        why = m.precheck({"a.py": "x = " + "1+" * 50000 + "1\n"}, ["a.py"], [])
+        self.assertEqual(why, "a.py is nested too deep")
+
+    def test_null_byte_has_no_line_none(self):
+        why = m.precheck({"a.py": "x = 1\x00\n"}, ["a.py"], [])
+        self.assertTrue(why.startswith("a.py does not compile: SyntaxError"), why)
+        self.assertNotIn("line None", why)
+
 
 if __name__ == '__main__':
     unittest.main()
