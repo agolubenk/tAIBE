@@ -353,13 +353,22 @@ class CloudClient:
         store = self.budget_store
         if store is None:
             return {"calls": sum(self._calls_this_run.values()), "tokens": 0, "usd": 0.0}
-        # В общем журнале строка «в полёте» (reserved=1) держит оценку вызова до факта.
-        inflight = " OR reserved = 1" if self.ledger is not None else ""
-        row = store.q1(
-            "SELECT COUNT(*) calls, COALESCE(SUM(tokens_in + tokens_out), 0) tokens, "
-            f"COALESCE(SUM(usd), 0) usd FROM cloud_usage WHERE created_at >= ? AND (ok = 1{inflight})",
-            (since,),
-        ) or {}
+        # В общем журнале строка «в полёте» (reserved=1) держит оценку вызова до факта,
+        # но только до TTL: просроченный резерв считается освобождённым.
+        if self.ledger is not None:
+            cutoff = int(time.time()) - RESERVATION_TTL_SECONDS
+            row = store.q1(
+                "SELECT COUNT(*) calls, COALESCE(SUM(tokens_in + tokens_out), 0) tokens, "
+                "COALESCE(SUM(usd), 0) usd FROM cloud_usage WHERE created_at >= ? "
+                "AND (ok = 1 OR (reserved = 1 AND created_at >= ?))",
+                (since, cutoff),
+            ) or {}
+        else:
+            row = store.q1(
+                "SELECT COUNT(*) calls, COALESCE(SUM(tokens_in + tokens_out), 0) tokens, "
+                "COALESCE(SUM(usd), 0) usd FROM cloud_usage WHERE created_at >= ? AND ok = 1",
+                (since,),
+            ) or {}
         return {"calls": int(row.get("calls") or 0),
                 "tokens": int(row.get("tokens") or 0),
                 "usd": float(row.get("usd") or 0.0)}

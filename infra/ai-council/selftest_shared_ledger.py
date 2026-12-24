@@ -163,6 +163,13 @@ def main() -> int:
     led5.x("INSERT INTO cloud_usage (run_id, product, role, provider, model, tokens_in, tokens_out, usd, "
            "ms, ok, refused, error, created_at, reserved) VALUES ('stuck','unknown','r','zai','glm-5',"
            "10,10,0.0,0,0,'','',?,1)", (int(time.time()) - 7200,))
+    check("TTL резерва: просроченный резерв не держит окно и не запирает эскалацию",
+          c5.spent_in_window()["calls"] == 0)
+    led5.x("INSERT INTO cloud_usage (run_id, product, role, provider, model, tokens_in, tokens_out, usd, "
+           "ms, ok, refused, error, created_at, reserved) VALUES ('live','unknown','r','zai','glm-5',"
+           "10,10,0.0,0,0,'','',?,1)", (int(time.time()),))
+    check("TTL резерва: живой резерв по-прежнему считается",
+          c5.spent_in_window()["calls"] == 1)
     purged = c5._purge_stale_reservations()
     check("TTL резерва: упавший процесс не держит окно дольше часа",
           purged == 1 and led5.q1("SELECT reserved FROM cloud_usage WHERE run_id = 'stuck'")["reserved"] == 0)

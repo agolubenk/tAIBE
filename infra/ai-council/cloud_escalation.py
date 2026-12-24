@@ -237,10 +237,12 @@ class Escalation:
         now_ts = time.time()
         store = getattr(self.cloud, "budget_store", None) or self.store
         has_ledger = getattr(self.cloud, "ledger", None) is not None
-        inflight = " OR reserved = 1" if has_ledger else ""
         cols = "created_at, reserved" if has_ledger else "created_at"
-        rows = store.q(f"SELECT {cols} FROM cloud_usage WHERE (ok = 1{inflight}) "
-                       "AND created_at >= ? ORDER BY created_at", (int(now_ts) - b.window_hours * 3600,))
+        where = "ok = 1 OR (reserved = 1 AND created_at >= ?)" if has_ledger else "ok = 1"
+        params = ((int(now_ts) - RESERVATION_TTL_SECONDS, int(now_ts) - b.window_hours * 3600)
+                  if has_ledger else (int(now_ts) - b.window_hours * 3600,))
+        rows = store.q(f"SELECT {cols} FROM cloud_usage WHERE ({where}) "
+                       "AND created_at >= ? ORDER BY created_at", params)
         excess = len(rows) + need - b.max_calls_per_window
         if excess <= 0 or not rows:
             return now_ts
@@ -252,7 +254,7 @@ class Escalation:
             else:
                 releases.append(created + b.window_hours * 3600)
         releases.sort()
-        return float(releases[min(excess, len(releases)) - 1])
+        return max(float(releases[min(excess, len(releases)) - 1]), now_ts + 1)
 
     def local_reset(self, error: str, provider: str, need: int = 1) -> float | None:
         """Когда отпустит собственный стоп бюджета (cloud.check_budget)."""
@@ -266,10 +268,11 @@ class Escalation:
             minutes = int(m.group(1))
             store = getattr(self.cloud, "budget_store", None) or self.store
             has_ledger = getattr(self.cloud, "ledger", None) is not None
-            inflight = " OR reserved = 1" if has_ledger else ""
+            where = "ok = 1 OR (reserved = 1 AND created_at >= ?)" if has_ledger else "ok = 1"
+            params = ((provider, int(time.time()) - RESERVATION_TTL_SECONDS, int(time.time()) - minutes * 60)
+                      if has_ledger else (provider, int(time.time()) - minutes * 60))
             rows = store.q(f"SELECT created_at FROM cloud_usage WHERE provider = ? "
-                           f"AND (ok = 1{inflight}) AND created_at >= ? ORDER BY created_at",
-                           (provider, int(time.time()) - minutes * 60))
+                           f"AND ({where}) AND created_at >= ? ORDER BY created_at", params)
             return float((rows[0]["created_at"] if rows else time.time()) + minutes * 60)
         return None
 

@@ -384,15 +384,17 @@ def window_free_at(cloud_client, need: int = 1) -> float:
     store = getattr(cloud_client, "budget_store", None) or getattr(cloud_client, "store", None)
     if store is None:
         return now_ts + 600
+    from cloud import RESERVATION_TTL_SECONDS  # noqa: PLC0415 — cloud импортирует glm_mode
     has_ledger = getattr(cloud_client, "ledger", None) is not None
-    inflight = " OR reserved = 1" if has_ledger else ""
     cols = "created_at, reserved" if has_ledger else "created_at"
-    rows = store.q(f"SELECT {cols} FROM cloud_usage WHERE (ok = 1{inflight}) AND created_at >= ? "
-                   "ORDER BY created_at", (int(now_ts) - b.window_hours * 3600,))
+    where = "ok = 1 OR (reserved = 1 AND created_at >= ?)" if has_ledger else "ok = 1"
+    params = ((int(now_ts) - RESERVATION_TTL_SECONDS, int(now_ts) - b.window_hours * 3600)
+              if has_ledger else (int(now_ts) - b.window_hours * 3600,))
+    rows = store.q(f"SELECT {cols} FROM cloud_usage WHERE ({where}) AND created_at >= ? "
+                   "ORDER BY created_at", params)
     excess = len(rows) + need - b.max_calls_per_window
     if excess <= 0 or not rows:
         return now_ts + 60
-    from cloud import RESERVATION_TTL_SECONDS  # noqa: PLC0415 — cloud импортирует glm_mode
     releases = []
     for row in rows:
         created = float(row["created_at"])
