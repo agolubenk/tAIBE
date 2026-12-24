@@ -188,6 +188,32 @@ describe("useFreshSession", () => {
     ).toBeTruthy();
   });
 
+  it("shows only the lock-out text when the password is locked out (TB-275)", async () => {
+    m.post.mockResolvedValue({
+      ok: false,
+      status: 400,
+      code: "INVALID_PASSWORD",
+      methods: [],
+    });
+    start(() => Promise.reject(notFresh(["password"])));
+
+    await confirmWithPassword("wrong");
+
+    const dialog = await reauthWindow();
+    await within(dialog).findByText("auth:reauth.lockedOut");
+    expect(within(dialog).queryByText("auth:reauth.noMethod")).toBeNull();
+    expect(
+      within(dialog).getByRole("button", { name: "common:actions.cancel" }),
+    ).toBeTruthy();
+  });
+
+  it("still explains a missing method when nothing is locked out", async () => {
+    start(() => Promise.reject(notFresh([])));
+    expect(
+      await within(await reauthWindow()).findByText("auth:reauth.noMethod"),
+    ).toBeTruthy();
+  });
+
   it("explains a missing method and impersonation", async () => {
     start(() => Promise.reject(notFresh([], true)));
     expect(

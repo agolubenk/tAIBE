@@ -596,6 +596,7 @@
 				"offline": "No connection to the server. Check your network and try again.",
 				"rateLimited": "Too many tries. Wait a minute and try again.",
 				"rateLimitedFor": "Too many tries. Try again in {{seconds}} s.",
+				"rateLimitedForMinutes": "Too many tries. Try again in {{minutes}} min.",
 				"signedOut": "Your session has ended. Sign in again.",
 				"failed": "Couldn't confirm. Try again.",
 				"stillNotFresh": "The confirmation didn't apply. Try the action again.",
