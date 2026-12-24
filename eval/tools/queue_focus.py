@@ -7,7 +7,8 @@
     python3 -I eval/tools/queue_focus.py --plan --product taibe          # next cards from the owner-queue plan
 
 `--plan` (SE-65, F1): the cards to take next come from the product's plan rows in the owner queue, not from the
-newest signal. Rows: `work/w-<slug>-*` (the default product: every row without another product's prefix), without
+newest signal. Rows: `work/w-<slug>-*` or `work/<slug>-w-*` (the default product: every row without another product's
+prefix), without
 `who: owner`, `blocked` and `done` rows. Row order: `work/focus-<slug>.rows` (TB-107), then `planStart`, `order`, id.
 Inside a row: the board's law below. A card in two rows belongs to the first row by rank. Cards in progress are held
 by a lane and are skipped, except a card marked «без аренды» (TB-106: no lease, no update for 24 h): it comes first.
@@ -189,16 +190,23 @@ def products(root=ROOT):
     return default, slugs
 
 
+def row_product(rid, default, slugs):
+    """The product of a plan row: `w-<slug>-…` or `<slug>-w-…`; the longest slug wins, plain `w-…` is the default."""
+    owners = [s for s in slugs if rid.startswith('w-%s-' % s) or rid.startswith('%s-w-' % s)]
+    if owners:
+        return max(owners, key=len)
+    return default if rid.startswith('w-') else None
+
+
 def plan_rows(docs, product, default, slugs):
-    """The product's open agent rows as (id, data). Prefix `w-<slug>-`; the default product owns unprefixed rows."""
-    others = ['w-%s-' % s for s in slugs if s != default]
+    """The product's open agent rows as (id, data). Prefix `w-<slug>-` or `<slug>-w-`; the default product owns plain
+    `w-…` rows."""
     rows = []
     for doc in docs:
         rid, d = str(doc.get('id') or ''), doc.get('data') or {}
-        if not rid.startswith('w-') or d.get('kind') or d.get('archived'):
+        if d.get('kind') or d.get('archived') or row_product(rid, default, slugs) != product:
             continue
-        own = rid.startswith('w-%s-' % product) if product != default else not any(rid.startswith(p) for p in others)
-        if own and d.get('status') not in NOT_ROWS and d.get('who') != 'owner':
+        if d.get('status') not in NOT_ROWS and d.get('who') != 'owner':
             rows.append((rid, d))
     return rows
 

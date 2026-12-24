@@ -191,7 +191,7 @@ Codex, Continue, Kimi — через свой shell (R-035 в `boards/docs/t-boa
 - **AC-8 (SE-237).** Свободный режим читает план и находит карточку по ключу:
   - `board.card_by_key("SE-162")` резолвит ключ через `GET /api/task/by-ticket-id/{ticketId}?workspaceId=…` и отдаёт
     контекст карточки (ключ не в форме — `ValueError`, схема без `id` — отказ источника);
-  - `queue.plan()` возвращает открытые строки плана продукта (R-4 по префиксу `w-<slug>-`, без `who: owner`,
+  - `queue.plan()` возвращает открытые строки плана продукта (R-4 по префиксу `w-<slug>-` или `<slug>-w-`, без `who: owner`,
     `done`, `blocked`, `archived` и `kind`) в порядке focus-строки, затем `planStart`, `order`, id; только безопасные
     поля (`queue.clean`, R-6; `note` и `link` не читаются); страницы `/changes?col=work&paged=1` с токеном `next`
     (`truncated` — отказ источника), токен — `OQ_TOKEN` (строки `w-<slug>-*` лежат в продукте по умолчанию,

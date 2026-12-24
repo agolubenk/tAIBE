@@ -689,6 +689,7 @@ class Queue(unittest.TestCase):
                 "cards": [{"key": "SE-237", "t": "queue.plan", "st": "to-do", "k": "task", "s": "high"},
                           {"key": "SE-71", "t": "баг", "st": "in-progress", "k": "bug", "s": "critical"}]}},
             {"id": "w-taibe-b", "data": {"title": "B", "status": "planned", "planStart": "2026-12-19", "cards": []}},
+            {"id": "taibe-w-legacy", "data": {"title": "legacy", "status": "planned", "planStart": "2026-12-18", "cards": []}},
             {"id": "w-taibe-done", "data": {"title": "done", "status": "done", "cards": []}},
             {"id": "w-taibe-blocked", "data": {"title": "blocked", "status": "blocked", "cards": []}},
             {"id": "w-taibe-owner", "data": {"title": "owner", "status": "planned", "who": "owner", "cards": []}},
@@ -697,7 +698,7 @@ class Queue(unittest.TestCase):
             {"id": "w-n-ops", "data": {"title": "чужой", "cards": []}},
         ]
         got = queue.plan_rows(docs, "taibe", "hr-helper", ["hr-helper", "taibe"])
-        self.assertEqual([r["id"] for r in got], ["w-taibe-b", "w-taibe-a"])   # focus-строка задаёт порядок
+        self.assertEqual([r["id"] for r in got], ["w-taibe-b", "w-taibe-a", "taibe-w-legacy"])   # focus-строка задаёт порядок
         a = got[1]
         self.assertEqual(set(a), {"id", "title", "track", "status", "who", "planStart", "planEnd", "cards"})
         self.assertEqual(a["title"], "строка A x.example <e-mail> вторая")   # R-6: путь и e-mail не выходят
