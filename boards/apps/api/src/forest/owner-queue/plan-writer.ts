@@ -60,7 +60,8 @@ export class PlanWriter {
     }
   }
 
-  // The queue refused a doc (400/422: schema, size). The same refusal comes
+  // The queue refused a doc (400/422: schema, size; 404: a product the token
+  // does not see). The same refusal comes
   // every run, so the run goes on without that doc (TB-125). Unlike a race or
   // the budget, a refusal does not make the run incomplete: an incomplete
   // hourly or daily part would run again every 5 minutes for nothing.

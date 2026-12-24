@@ -17,6 +17,8 @@ export interface SessionUser {
 export interface AppEnv {
   Variables: {
     user: SessionUser
+    /** SSO-учётка: последняя сверка с платформой закончилась сбоем (OPSP-8). */
+    ssoOutage: boolean
   }
 }
 

@@ -113,6 +113,7 @@ export class SoftPasskey {
       response: {
         clientDataJSON: b64url(this.clientData("webauthn.create", challenge)),
         attestationObject: b64url(attestation),
+        authenticatorData: b64url(authData),
         transports: ["internal"],
       },
       clientExtensionResults: {},
