@@ -386,7 +386,8 @@ def window_free_at(cloud_client, need: int = 1) -> float:
         return now_ts + 600
     has_ledger = getattr(cloud_client, "ledger", None) is not None
     inflight = " OR reserved = 1" if has_ledger else ""
-    rows = store.q(f"SELECT created_at, reserved FROM cloud_usage WHERE (ok = 1{inflight}) AND created_at >= ? "
+    cols = "created_at, reserved" if has_ledger else "created_at"
+    rows = store.q(f"SELECT {cols} FROM cloud_usage WHERE (ok = 1{inflight}) AND created_at >= ? "
                    "ORDER BY created_at", (int(now_ts) - b.window_hours * 3600,))
     excess = len(rows) + need - b.max_calls_per_window
     if excess <= 0 or not rows:

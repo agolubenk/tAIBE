@@ -238,7 +238,8 @@ class Escalation:
         store = getattr(self.cloud, "budget_store", None) or self.store
         has_ledger = getattr(self.cloud, "ledger", None) is not None
         inflight = " OR reserved = 1" if has_ledger else ""
-        rows = store.q(f"SELECT created_at, reserved FROM cloud_usage WHERE (ok = 1{inflight}) "
+        cols = "created_at, reserved" if has_ledger else "created_at"
+        rows = store.q(f"SELECT {cols} FROM cloud_usage WHERE (ok = 1{inflight}) "
                        "AND created_at >= ? ORDER BY created_at", (int(now_ts) - b.window_hours * 3600,))
         excess = len(rows) + need - b.max_calls_per_window
         if excess <= 0 or not rows:
@@ -264,8 +265,10 @@ class Escalation:
         if m:
             minutes = int(m.group(1))
             store = getattr(self.cloud, "budget_store", None) or self.store
-            rows = store.q("SELECT created_at FROM cloud_usage WHERE provider = ? "
-                           "AND (ok = 1 OR reserved = 1) AND created_at >= ? ORDER BY created_at",
+            has_ledger = getattr(self.cloud, "ledger", None) is not None
+            inflight = " OR reserved = 1" if has_ledger else ""
+            rows = store.q(f"SELECT created_at FROM cloud_usage WHERE provider = ? "
+                           f"AND (ok = 1{inflight}) AND created_at >= ? ORDER BY created_at",
                            (provider, int(time.time()) - minutes * 60))
             return float((rows[0]["created_at"] if rows else time.time()) + minutes * 60)
         return None
