@@ -209,9 +209,22 @@ def _review(check, gr) -> None:
                                                 "network", "network", "other"], str(kinds))
 
 
+def _verdicts(check, gr) -> None:
+    check("OPS-49: словарь вердикта один — SYSTEM и шаблон ответа берут его из ALLOWED_VERDICTS",
+          gr.VERDICT_CHOICES == "|".join(gr.ALLOWED_VERDICTS) and gr.VERDICT_CHOICES in gr.SYSTEM
+          and gr.VERDICT_CHOICES in gr.LENS_ANSWER_TEMPLATE, gr.VERDICT_CHOICES)
+    err = gr.no_verdict({"verdict": "needs_work"})
+    check("OPS-49: ошибка вне словаря перечисляет допустимые значения",
+          "допустимо: accept, fail" in err and "не accept/fail" in err, err)
+    check("OPS-49: синонимы сужены до встречавшихся форм, а не любого слова",
+          gr.norm_verdict("Changes") == "fail" and gr.norm_verdict("approved") == "accept"
+          and gr.norm_verdict("needs_work") == "needs_work", gr.norm_verdict("unknown"))
+
+
 def run(tmp: Path, check) -> None:
     import glm_pr_review as gr
     _split(check, gr)
+    _verdicts(check, gr)
     _generated_only(check, gr, tmp)
     _retries(check)
     _review(check, gr)
