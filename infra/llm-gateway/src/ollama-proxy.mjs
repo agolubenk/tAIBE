@@ -126,8 +126,8 @@ export function createOllamaProxy({
           if (parsed && typeof parsed.model === 'string') model = parsed.model
         } catch { /* не JSON — Ollama сам ответит ошибкой */ }
         // Порядок как у консилиума и шлюза: лок L-модели снаружи, лок инференса внутри (OPS-59).
-        if ((await isLarge(model)) && !(await takeLock(largeLockPath, 'L-модели'))) return
-        if (!(await takeLock(lockPath, 'локального инференса'))) return
+        if ((await isLarge(model)) && !(await takeLock(largeLockPath, 'L-модели'))) { finish(); return }
+        if (!(await takeLock(lockPath, 'локального инференса'))) { finish(); return }
       }
       const headers = { ...req.headers, host: up.host }
       if (body.length || req.headers['content-length']) headers['content-length'] = String(body.length)
