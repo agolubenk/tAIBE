@@ -178,9 +178,10 @@ describe("memory-proxy.mjs /api/card-memory", () => {
       createdAt: new Date(T0 + 30 * DAY).toISOString(),
     });
     expect(queue).toMatchObject({ matchedOn: "queue", count: 1 });
-    expect(
-      await ask("?key=auth-refactor"),
-    ).toMatchObject({ status: 200, body: { keys: [{ matchedOn: "backlog" }] } });
+    expect(await ask("?key=auth-refactor")).toMatchObject({
+      status: 200,
+      body: { keys: [{ matchedOn: "backlog" }] },
+    });
     expect(queue.latest[0].project).toBe("other-product");
     expect(id).toEqual({
       key: "g88se9086hag2gzm0fgjul5w",

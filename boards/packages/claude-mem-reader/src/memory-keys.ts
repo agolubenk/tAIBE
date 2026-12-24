@@ -13,7 +13,8 @@ export const MAX_MEMORY_KEYS = 6;
 export const QUEUE_ITEM_ID_PATTERN =
   /^(?=.{3,64}$)(?:(?:taibe|hr-helper)-)?(?:d|s|c|m|i|w|memo|due|focus|notion|cards|track)-[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-export const BACKLOG_ID_PATTERN = /^(?=.{3,64}$)[a-z][a-z0-9]*(?:-[a-z0-9]+){1,7}$/;
+export const BACKLOG_ID_PATTERN =
+  /^(?=.{3,64}$)[a-z][a-z0-9]*(?:-[a-z0-9]+){1,7}$/;
 
 // A board key: the project key (1 to 10 Latin capitals and digits, e.g. «Q»
 // of the queue panel or «TB») and the card number. The project keys of both
