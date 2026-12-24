@@ -21,6 +21,7 @@ export const BOARD_TEXT_TOOLS = new Set([
   "list_notifications",
   "forest_get_context",
   "forest_get_card_memory",
+  "forest_get_memory_summary",
   "notebook_search",
 ]);
 
