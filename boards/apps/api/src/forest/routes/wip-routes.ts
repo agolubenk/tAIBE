@@ -52,5 +52,11 @@ export const wipRoutes = apiRouter<
   BaseVariables & { workspaceId: string }
 >().openapi(wipStatusRoute, async (c) => {
   const { workspaceId } = c.req.valid("param");
-  return c.json(await getWipStatus(workspaceId), 200);
+  return c.json(
+    maskForTokenCaller(
+      c,
+      await getWipStatus(workspaceId, undefined, c.get("userId")),
+    ),
+    200,
+  );
 });
