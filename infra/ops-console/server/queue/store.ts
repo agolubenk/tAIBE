@@ -495,7 +495,11 @@ export async function movePlanDocs(actor: Actor, opts: { dryRun?: boolean } = {}
       const row = await w.doc(move.collection, move.id)
       if (!row || row.product !== move.from) return
       await w.updateDoc(move.collection, move.id, { product: move.to, version: row.version + 1, updatedBy: actor.name })
-      await w.event({ actor: actor.name, collection: move.collection, docId: move.id, action: 'update', beforeJson: row.dataJson, afterJson: row.dataJson, product: move.to })
+      // An event for both products, as changeItemProduct does: the source's
+      // clients get the doc as removed, the destination's as updated.
+      const after = JSON.stringify({ from: move.from, to: move.to, reason: 'TB-211: plan docs in their product lane' })
+      const event = { actor: actor.name, collection: move.collection, docId: move.id, action: 'product', beforeJson: row.dataJson, afterJson: after }
+      await w.event({ ...event, product: move.from }, { ...event, product: move.to })
     })
   }
   return moves
