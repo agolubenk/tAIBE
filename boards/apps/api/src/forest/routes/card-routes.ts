@@ -9,8 +9,14 @@ import { requireWorkspacePermission } from "../../utils/require-workspace-permis
 import { maskForTokenCaller } from "../../utils/token-caller-text";
 import { workspaceAccess } from "../../utils/workspace-access-middleware";
 import { resolveForestActor } from "../actor";
+import { ForestError } from "../forest-error";
 import { readAgentHeaders } from "../agent-guard/agent-headers";
 import { loadCardMeta, toCardMeta } from "../card/card-meta";
+import {
+  journalMissingMetaRevision,
+  MISSING_REVISION_ERROR,
+  missingRevisionState,
+} from "../card/meta-revision-guard";
 import { cardMetaWrite } from "../card/card-patch";
 import { restoreMetaText } from "../card/restore-meta-text";
 import { setCardMeta } from "../card/set-card-meta";
@@ -81,10 +87,19 @@ export const cardRoutes = apiRouter<BaseVariables & { workspaceId: string }>()
     const { workspaceId, taskId } = c.req.valid("param");
     await assertTaskInWorkspace(taskId, workspaceId, c.get("userId"));
     const { expectedMetaRevision, ...patch } = c.req.valid("json");
+    const actor = resolveForestActor(c);
+    // TB-146: an agent writing without the revision is counted, and refused
+    // once its counter stayed 0 for three days; the owner's write is not.
+    if (actor.kind === "agent" && expectedMetaRevision === undefined) {
+      if ((await missingRevisionState(workspaceId, actor)).refused) {
+        throw new ForestError("missing_meta_revision", MISSING_REVISION_ERROR);
+      }
+      await journalMissingMetaRevision(workspaceId, actor, taskId);
+    }
     const meta = await setCardMeta({
       workspaceId,
       taskId,
-      actor: resolveForestActor(c),
+      actor,
       headers: readAgentHeaders(c),
       patch,
       restore: (stored) => restoreMetaText(c, patch, stored),
