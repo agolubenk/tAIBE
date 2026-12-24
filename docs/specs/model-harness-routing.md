@@ -30,7 +30,7 @@
 - Тесты `unittest`, подключение в `eval-ci`. Выход: доля совпадений рекомендации с исходом на эталонном наборе.
 
 ### Фаза 2. Контракт адаптера (1–2 недели)
-- Спека `docs/specs/harness-adapter.md`, contract-тесты, адаптеры Claude Code и Codex.
+- Спека `harness-adapter.md` в `docs/specs/` (файла ещё нет), contract-тесты, адаптеры Claude Code и Codex.
 
 ### Фаза 3. Внешние харнесы в shadow (2–3 недели)
 - Обзор каждого кандидата в `docs/integrations/<name>/` по `_template.md`.

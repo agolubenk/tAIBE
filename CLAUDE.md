@@ -11,7 +11,7 @@
 ## Parts
 
 - `boards/` — **aiBoards**: kanban для людей и ИИ-агентов. pnpm workspace (vite-plus), форк Kaneo (MIT). Свой `CLAUDE.md`/`AGENTS.md` внутри.
-- `eval/` — **eval**: python-stdlib пайплайн команды (Нерв, swarm, капсулы, геномы, `tools/spawn_session.sh`); `evolve/` — версии слоя, бюджет L1 по ролям, дубли, A/B версий, «спросить один раз» (`eval/evolve/README.md`).
+- `eval/` — **eval**: python-stdlib пайплайн команды (Нерв, swarm, капсулы, геномы, `tools/spawn_session.sh`); `evolve/` — версии слоя, бюджет L1 по ролям, дубли, A/B версий, «спросить один раз» (`eval/evolve/README.md`); `router/` — советник «класс → ярус → модель и харнес», исходы карточек (`eval/router/README.md`).
 - `process/` — **слой**: пусковые промпты команды (`SUCCESSOR-PROMPT*`), операционная модель инстанса (`model/`), гайд развёртывания.
 - `.claude/` — функциональный слой: `rules/` (законы, грузятся по `paths:`), `agents/`, `hooks/` (+тесты), `scripts/`, `skills/` (канон), `memory/` (чанки + `capital.json`), `settings.json`.
 - `infra/` — сервисы процесса: ИИ-консилиум, очередь владельца (MCP `oq_*`, бот, ops-консоль), MCP-хаб, llm-gateway, headroom, скрипты ИИ-контура. Роль — `infra/CLAUDE.md`.
