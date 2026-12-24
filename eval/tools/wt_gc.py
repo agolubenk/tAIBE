@@ -200,6 +200,21 @@ def default_branch(repo):
     return out.removeprefix("origin/") if not code else ""
 
 
+VSTORE = re.compile(r'^\s*"?virtualStoreDir"?\s*:\s*"?(?P<v>[^"\n#]*)"?\s*$', re.M)
+
+
+def _modules_yaml_store(path):
+    """.modules.yaml is YAML: pnpm writes it as JSON-like flow or as block style, so read the one line.
+    Stdlib only (no yaml module): the key sits on its own line in both forms."""
+    try:
+        with open(path) as f:
+            text = f.read()
+    except OSError:
+        return ""
+    found = VSTORE.search(text)
+    return (found.group("v").strip() if found else "")
+
+
 def _virtual_store_user(repo, wt_path):
     """Чей-нибудь .modules.yaml смотрит в .pnpm этого worktree: основной checkout или другая копия.
     Такой worktree не удаляем: ссылки на пакеты станут битыми, и MCP-серверы падают (TB-262)."""
@@ -211,10 +226,8 @@ def _virtual_store_user(repo, wt_path):
     for path in candidates:
         if os.path.realpath(os.path.dirname(path)).startswith(os.path.realpath(wt_path) + os.sep):
             continue  # сама эта копия
-        try:
-            with open(path) as f:
-                store = json.load(f).get("virtualStoreDir") or ""
-        except (OSError, ValueError):
+        store = _modules_yaml_store(path)
+        if not store:
             continue
         if not store:
             continue
