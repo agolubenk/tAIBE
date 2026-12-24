@@ -223,10 +223,15 @@ def config_for(slug, shared=None, products=None):
     return cfg
 
 
+OPTIONAL = ("deploy",)   # блок деплоя (SE-60 S60-3): у продукта без мёржа-деплоя его нет
+
+
 def _ordered(cfg):
     out = {}
     for k in TOP:
         if k not in cfg:
+            if k in OPTIONAL:
+                continue
             raise ProductError(f"render: нет поля {k}")
         v = cfg[k]
         if k in NESTED:

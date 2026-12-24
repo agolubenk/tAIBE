@@ -17,7 +17,7 @@
   убирается.
 """
 import json
-from datetime import timedelta
+import time
 
 import sources
 from journal import DIGEST, NERVOUS
@@ -25,9 +25,11 @@ from journal import DIGEST, NERVOUS
 DEFAULT_TIMEOUT = 120
 DEFAULT_START_WAIT = 10
 PROBE_TRIES = 3
-PROBE_WINDOW_S = 120
+PROBE_DELAY_S = 60          # между пробами: 3 попытки за 2 мин в одном проходе, не завися от ночного интервала
 DONE_KEEP_S = 3600
 WORKFLOWS = ".github/workflows/"
+MANUAL_EVENTS = ("workflow_dispatch", "schedule", "repository_dispatch", "workflow_call")
+SLEEP = time.sleep
 
 
 def config(cfg):
@@ -80,7 +82,9 @@ def _runs(repo, workflow, sha=None):
         raise RuntimeError(f"gh api actions/runs: {err.strip()[:200]}")
     runs = json.loads(out).get("workflow_runs") or []
     want = WORKFLOWS + workflow
-    return [r for r in runs if (r.get("path") or "").endswith(want)]
+    # ручной запуск (rollback) имеет head_sha ветки, а не выкаченный ref: доказательство деплоя только push
+    return [r for r in runs if (r.get("path") or "").endswith(want)
+            and (r.get("event") or "push") not in MANUAL_EVENTS]
 
 
 def _latest(runs):
@@ -197,19 +201,23 @@ def _step(ctx, cfg, repo, item):
                 _finish(ctx, item, "ok", f"выкачен прогоном {str(later.get('head_sha'))[:9]}",
                         f"deploy:ok:{item['pr']}:{sha}:{later.get('id')}")
                 return
+            # ждущий прогон могли отменить новым ждущим: потомок ещё может пройти — не красное до тайм-аута
+            started = sources._ts(run.get("run_started_at") or run.get("created_at") or "")
+            if not started or (ctx.now - started).total_seconds() <= cfg["timeout_min"] * 60:
+                return
         _finish(ctx, item, "red", f"прогон {run.get('id')} {conclusion}",
                 f"deploy:red:{item['pr']}:{sha}:{run.get('id')}:{conclusion}")
         return
     if item["state"] == "probes":
-        if not item.get("probe_first"):
-            item["probe_first"] = _iso(ctx)
-        item["probe_tries"] = item.get("probe_tries", 0) + 1
-        ok, why = _probe(ctx, cfg, item)
+        ok, why = False, ""
+        for attempt in range(PROBE_TRIES):
+            ok, why = _probe(ctx, cfg, item)
+            if ok or attempt + 1 == PROBE_TRIES:
+                break
+            SLEEP(PROBE_DELAY_S)
         if ok:
-            _finish(ctx, item, "ok", f"деплой + {len(cfg['probes'])} пробы", f"deploy:ok:{item['pr']}:{sha}:{item.get('run_id')}")
+            _finish(ctx, item, "ok", f"деплой + {len(cfg['probes'])} пробы",
+                    f"deploy:ok:{item['pr']}:{sha}:{item.get('run_id')}")
             return
-        first = sources._ts(item["probe_first"] or "")
-        spent = (ctx.now - first).total_seconds() if first else 0
-        if item["probe_tries"] >= PROBE_TRIES or spent > PROBE_WINDOW_S:
-            _finish(ctx, item, "red", f"проба не прошла: {why}",
-                    f"deploy:red:{item['pr']}:{sha}:{item.get('run_id')}:probe")
+        _finish(ctx, item, "red", f"проба не прошла: {why}",
+                f"deploy:red:{item['pr']}:{sha}:{item.get('run_id')}:probe")
