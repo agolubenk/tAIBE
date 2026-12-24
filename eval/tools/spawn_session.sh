@@ -220,7 +220,7 @@ session_name() {
 # (сразу за меткой линии).
 first_message() {
   local role="$1" lineage="$2" name="$3" launch="${4:-}" num file tag
-  tag=" Линия: $lineage (поколение $(generation "$lineage")) — метка session на карточках и в очереди.$launch Твоё имя в списке сессий и в заголовке окна — $name."
+  tag=" Линия: $lineage (поколение $(generation "$lineage")) — метка session на карточках и в очереди.$launch В начале работы вызови инструмент доски forest_register_session и передай ему метку session и значения строки запуска (genome, prompt, wake, parent) — один раз на сессию. Твоё имя в списке сессий и в заголовке окна — $name."
   if [ -n "$HANDOFF" ]; then
     # Квитанция — последним шагом приёма: по ней сторож снимает предшественника, Monitor и кроны к этому времени свои.
     tag="$tag Последним шагом приёма (после Monitor, если ты его взводишь) выполни: python3 -I $TOOLS/lineage.py ack — по этой квитанции предшественник закроется сам."

@@ -61,11 +61,16 @@ const STATUS: Record<ForestErrorCode, 400 | 403 | 409 | 410 | 413> = {
 };
 
 // Expected forest refusals carry a machine code so agents can branch on it.
+// The code stays at the start of the message and is also the body field
+// `reason` (TB-304); clients read it there instead of parsing the message.
 export class ForestError extends HTTPException {
+  readonly reason: ForestErrorCode;
+
   constructor(
     readonly code: ForestErrorCode,
     message: string,
   ) {
     super(STATUS[code], { message: `${code}: ${message}` });
+    this.reason = code;
   }
 }

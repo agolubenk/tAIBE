@@ -11,6 +11,7 @@ import sys
 from datetime import datetime, timedelta, timezone
 
 import quorum
+import deploy
 import sources
 import train
 import wt_sweep
@@ -136,6 +137,12 @@ def _gh_closed(ctx, repo, known, open_now, fails, gone):
             continue
         if state == "OPEN":
             continue
+        if merged and deploy.config(ctx.cfg):
+            try:
+                deploy.record_merged(ctx, repo, int(n), known[n])   # Ф3: итог деплоя после мёржа
+            except Exception as e:  # noqa: BLE001 — PR остаётся в prs, повтор на следующем проходе
+                fails.append(f"#{n}: deploy: {e}")
+                continue
         word = "влит" if merged else "закрыт"
         ctx.emit(f"gh:closed:{n}:{merged or closed or state}", "pr.closed", DIGEST, ["coord"], f"#{n} {word}",
                  "github")

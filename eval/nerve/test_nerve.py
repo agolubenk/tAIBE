@@ -584,6 +584,8 @@ class FakeGh:
             if "headRefOid" in cmd[cmd.index("--json") + 1].split(","):
                 d["headRefOid"] = self.heads.get(n) or next((p["head"]["sha"] for p in self.open_prs
                                                              if p["number"] == n), None)
+            if "mergeCommit" in cmd[cmd.index("--json") + 1].split(","):
+                d["mergeCommit"] = {"oid": self.heads.get(n) or "c" * 40}
             return 0, json.dumps(d), ""
         raise AssertionError(f"неожиданный вызов: {cmd}")
 

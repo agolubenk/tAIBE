@@ -12,6 +12,11 @@ export const apiErrorSchema = z
         "Stable UPPER_SNAKE_CASE code. Derived from the status unless a more specific code applies, such as VALIDATION_ERROR or MISSING_PERMISSION.",
       example: "NOT_FOUND",
     }),
+    reason: z.string().optional().openapi({
+      description:
+        "Machine code of a forest refusal (ForestError), so a client can branch on it without parsing the message.",
+      example: "approval_required",
+    }),
     issues: z
       .array(
         z.object({
