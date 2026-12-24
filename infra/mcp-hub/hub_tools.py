@@ -19,22 +19,69 @@ import urllib.request
 SEP = "_1mcp_"
 
 
-def parse_rpc(raw: str) -> dict:
-    """Ответ JSON-RPC: обычный JSON или SSE (последнее событие data:). Пустой ответ — {}."""
+def sse_events(text: str) -> list[dict]:
+    """События SSE: строки data: до пустой строки склеиваются через \\n (data: бывает многострочным)."""
+    events: list[dict] = []
+    buf: list[str] = []
+
+    def flush() -> None:
+        payload = "\n".join(buf)
+        buf.clear()
+        if not payload.strip():
+            return
+        try:
+            events.append(json.loads(payload))
+            return
+        except ValueError:
+            pass
+        for part in payload.splitlines():
+            try:
+                events.append(json.loads(part))
+            except ValueError:
+                continue
+
+    for line in text.splitlines():
+        if line.startswith("data:"):
+            buf.append(line[5:].lstrip())
+        elif not line.strip():
+            flush()
+    flush()
+    return events
+
+
+def parse_rpc(raw: str, req_id: int | None = None) -> dict:
+    """Ответ JSON-RPC: обычный JSON или событие SSE с id запроса (OPS-150: уведомление после ответа, например
+    notifications/tools/list_changed, иначе бралось последним и имён не было). id сравнивается текстом: JSON-RPC
+    id бывает и числом, и строкой. Без req_id — последнее событие data:. Пустой ответ или события с id запроса
+    нет — {}."""
     text = raw.strip()
     if not text:
         return {}
     if text.startswith("{"):
-        return json.loads(text)
-    events = [line[5:].strip() for line in text.splitlines() if line.startswith("data:") and line[5:].strip()]
-    return json.loads(events[-1]) if events else {}
+        try:
+            response = json.loads(text)
+        except ValueError:
+            return {}
+        if req_id is not None and str(response.get("id")) != str(req_id):
+            return {}
+        return response
+    last = {}
+    for event in sse_events(text):
+        if req_id is not None and str(event.get("id")) == str(req_id):
+            return event
+        last = event
+    return last if req_id is None else {}
 
 
 def tool_names(response: dict) -> list[str]:
-    """Имена tools из ответа tools/list. Ошибка JSON-RPC — RuntimeError."""
+    """Имена tools из ответа tools/list. Ошибка JSON-RPC или ответ без result — RuntimeError (OPS-150: пустой
+    список имён получался и из ответа без result, и check называл все готовые серверы пустыми)."""
     if "error" in response:
         raise RuntimeError(f"tools/list: {response['error']}")
-    return [t["name"] for t in (response.get("result") or {}).get("tools", []) if isinstance(t, dict) and t.get("name")]
+    result = response.get("result")
+    if not isinstance(result, dict):
+        raise RuntimeError(f"tools/list: в ответе нет result ({response or 'пустое тело'})")
+    return [t["name"] for t in result.get("tools", []) if isinstance(t, dict) and t.get("name")]
 
 
 def tool_counts(names: list[str], servers: list[str]) -> dict[str, int]:
@@ -65,7 +112,8 @@ class Session:
 
     def rpc(self, method: str, params: dict) -> dict:
         self.seq += 1
-        return parse_rpc(self._request("POST", {"jsonrpc": "2.0", "id": self.seq, "method": method, "params": params}))
+        return parse_rpc(self._request("POST", {"jsonrpc": "2.0", "id": self.seq, "method": method, "params": params}),
+                         self.seq)
 
     def notify(self, method: str) -> None:
         self._request("POST", {"jsonrpc": "2.0", "method": method})
