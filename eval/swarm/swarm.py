@@ -4,7 +4,7 @@
 
   python3 -I swarm.py ask "<задача>" файл1 [файл2 …]      файлы — с номерами строк
   some-cmd 2>&1 | python3 -I swarm.py ask "<задача>" -    stdin (лог, дифф)
-    --model free        пул шлюза (по умолчанию free: бесплатные OpenRouter; нет ключей → локальная Ollama)
+    --model free        бесплатные провайдеры из окружения (IDEA-7), затем пул шлюза free (OpenRouter, Ollama)
     --dry-run           показать, что уйдёт наружу после фильтра, без отправки
     --max-chars 60000   потолок контекста (голова + хвост)
 
@@ -25,6 +25,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 import egress  # noqa: E402
+import providers  # noqa: E402
 
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 GW_URL = os.environ.get("SWARM_GW_URL", "http://127.0.0.1:8789/v1/chat/completions")
@@ -113,6 +114,17 @@ def call(model, msgs, timeout):
     return strip_think(msg.get("content") or ""), out.get("model", model), time.time() - t0
 
 
+def call_free(msgs, timeout):
+    """Сначала настроенные бесплатные провайдеры (IDEA-7), затем пул шлюза free."""
+    for p in providers.configured():
+        try:
+            text, model, sec = providers.call(p, msgs, timeout)
+            return strip_think(text), f"{p['id']}:{model}", sec
+        except Exception:  # noqa: BLE001 — провайдер недоступен: идём к следующему
+            continue
+    return call("free", msgs, timeout)
+
+
 THINK_RE = re.compile(r"(<think>|◁think▷).*?(</think>|◁/think▷)\s*", re.S)
 
 
@@ -159,7 +171,10 @@ def main():
         print("рой: выключен в настройках продукта (tAI-Boards → «Pipeline & evolution», swarm) — "
               "задачу делает сама сессия", file=sys.stderr)
         return 3
-    answer, model, sec = call(args.model, msgs, args.timeout)
+    if args.model == "free":
+        answer, model, sec = call_free(msgs, args.timeout)
+    else:
+        answer, model, sec = call(args.model, msgs, args.timeout)
     total, bad = check_refs(answer, blocks)
     print(answer, flush=True)
     print(f"рой: {model}, {sec:.0f} с, ушло {sent} символов, маски {masks or '—'}{', обрезано' if cut else ''}; "

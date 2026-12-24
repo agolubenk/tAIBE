@@ -1,10 +1,13 @@
 # -*- coding: utf-8 -*-
 """Тесты роя на синтетике: python3 -I -m unittest discover -s supertick-eval/swarm -p 'test_*.py'"""
 import io
+import json
 import os
 import sys
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -90,6 +93,69 @@ class SwarmTest(unittest.TestCase):
         ans = "- падает в `apps/backend/src/x.ts:12`\n- и в x.ts:49-50\n- лог stdin:3\n- выдумка y.ts:5\n- x.ts:99"
         self.assertEqual(swarm.check_refs(ans, blocks), (5, 2))
         self.assertEqual(swarm.check_refs("ECONNREFUSED 127.0.0.1:5433", blocks), (0, 0), "IP:порт — не ссылка")
+
+
+class _Handler(BaseHTTPRequestHandler):
+    seen = []
+
+    def do_POST(self):
+        n = int(self.headers.get("content-length") or 0)
+        _Handler.seen.append((self.path, self.headers.get("authorization"), json.loads(self.rfile.read(n))))
+        body = json.dumps({"model": "m-answer", "choices": [{"message": {"content": "<think>хм</think>ок"}}]}).encode()
+        self.send_response(200)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+class ProvidersTest(unittest.TestCase):
+    def test_configured_reads_keys_and_overrides(self):
+        env = {"GROQ_API_KEY": "g", "CEREBRAS_API_KEY": "c", "MISTRAL_MODEL": "m2"}
+        ps = swarm.providers.configured(env)
+        self.assertEqual([p["id"] for p in ps], ["groq", "cerebras"])
+        self.assertEqual(ps[0]["model"], "llama-3.3-70b-versatile")
+        cloud = swarm.providers.configured({"CLOUDFLARE_WORKERS_AI_TOKEN": "t", "CLOUDFLARE_ACCOUNT_ID": "acct"})
+        self.assertEqual(cloud[0]["url"], "https://api.cloudflare.com/client/v4/accounts/acct/ai/v1")
+        self.assertEqual(swarm.providers.configured({"CLOUDFLARE_WORKERS_AI_TOKEN": "t"}), [])
+        self.assertEqual(swarm.providers.configured({"GROQ_API_KEY": "g", "GROQ_MODEL": "m1"})[0]["model"], "m1")
+
+    def test_call_and_fallback(self):
+        server = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{server.server_port}"
+            bad = {"id": "bad", "key": "k0", "url": "http://127.0.0.1:1", "model": "x"}
+            good = {"id": "good", "key": "k1", "url": url, "model": "m1"}
+            msgs = [{"role": "user", "content": "привет"}]
+            _Handler.seen = []
+            orig = swarm.providers.configured
+            swarm.providers.configured = lambda env=None: [bad, good]
+            try:
+                text, model, sec = swarm.call_free(msgs, 5)
+            finally:
+                swarm.providers.configured = orig
+            self.assertEqual(text, "ок")
+            self.assertEqual(model, "good:m-answer")
+            self.assertEqual(_Handler.seen[0][0], "/chat/completions")
+            self.assertEqual(_Handler.seen[0][1], "Bearer k1")
+            self.assertEqual(_Handler.seen[0][2]["model"], "m1")
+            # без провайдеров — прежний путь шлюза
+            called = {}
+            orig_call = swarm.call
+            swarm.call = lambda model, m, t: (called.setdefault("model", model), "free", 0.1)
+            try:
+                self.assertEqual(swarm.call_free(msgs, 5), ("free", "free", 0.1))
+            finally:
+                swarm.call = orig_call
+            self.assertEqual(called["model"], "free")
+        finally:
+            server.shutdown()
+            server.server_close()
 
 
 if __name__ == "__main__":
