@@ -679,6 +679,58 @@ class Queue(unittest.TestCase):
             with self.assertRaises(queue.products.ProductError):
                 queue.config("nope")
 
+    def test_plan_rows_clean_fields_order_and_filter(self):
+        docs = [
+            {"id": "focus-taibe", "data": {"rows": ["w-taibe-b", "w-taibe-a"]}},
+            {"id": "w-taibe-a", "data": {
+                "title": "строка A https://x.example/path a@b.ru\nвторая", "track": "ops", "status": "doing",
+                "who": "plan", "planStart": "2026-12-20", "planEnd": "2026-12-25",
+                "note": "заметка владельца", "link": "https://x.example/private", "linkText": "ссылка",
+                "cards": [{"key": "SE-237", "t": "queue.plan", "st": "to-do", "k": "task", "s": "high"},
+                          {"key": "SE-71", "t": "баг", "st": "in-progress", "k": "bug", "s": "critical"}]}},
+            {"id": "w-taibe-b", "data": {"title": "B", "status": "planned", "planStart": "2026-12-19", "cards": []}},
+            {"id": "w-taibe-done", "data": {"title": "done", "status": "done", "cards": []}},
+            {"id": "w-taibe-blocked", "data": {"title": "blocked", "status": "blocked", "cards": []}},
+            {"id": "w-taibe-owner", "data": {"title": "owner", "status": "planned", "who": "owner", "cards": []}},
+            {"id": "w-taibe-arch", "data": {"title": "arch", "archived": True, "cards": []}},
+            {"id": "w-taibe-kind", "data": {"title": "kind", "kind": "track", "cards": []}},
+            {"id": "w-n-ops", "data": {"title": "чужой", "cards": []}},
+        ]
+        got = queue.plan_rows(docs, "taibe", "hr-helper", ["hr-helper", "taibe"])
+        self.assertEqual([r["id"] for r in got], ["w-taibe-b", "w-taibe-a"])   # focus-строка задаёт порядок
+        a = got[1]
+        self.assertEqual(set(a), {"id", "title", "track", "status", "who", "planStart", "planEnd", "cards"})
+        self.assertEqual(a["title"], "строка A x.example <e-mail> вторая")   # R-6: путь и e-mail не выходят
+        dumped = json.dumps(got, ensure_ascii=False)
+        self.assertNotIn("заметка", dumped)                                  # R-6: note не читается
+        self.assertNotIn("private", dumped)                                  # link не читается
+        self.assertEqual(a["cards"][1], {"key": "SE-71", "title": "баг", "status": "in-progress",
+                                         "severity": "critical", "kind": "bug"})
+        self.assertEqual(a["cards"][0]["priority"], "high")
+        own = queue.plan_rows(docs, "hr-helper", "hr-helper", ["hr-helper", "taibe"])   # строки без чужого префикса
+        self.assertEqual([r["id"] for r in own], ["w-n-ops"])
+
+    def test_plan_pages_and_schema(self):
+        pages = [{"docs": [{"id": "w-taibe-1", "data": {"title": "1"}}], "next_offset": 500},
+                 {"docs": [{"id": "w-taibe-2", "data": {"title": "2"}}], "next_offset": None}]
+        seen = []
+
+        def get(url, *, source, token=None, timeout=None):
+            seen.append((url, source, token))
+            return pages[len(seen) - 1]
+        got = queue.plan(product="taibe", env={"OQ_TOKEN_taibe": TOKEN}, get=get)
+        self.assertEqual([r["id"] for r in got], ["w-taibe-1", "w-taibe-2"])
+        self.assertEqual([u.split("?")[1] for u, _, _ in seen], ["limit=500&offset=0", "limit=500&offset=500"])
+        self.assertTrue(all("/api/oq/v1/db/work?" in u for u, _, _ in seen))
+        self.assertEqual([t for _, _, t in seen], [TOKEN, TOKEN])
+        with self.assertRaises(SourceDown) as e:
+            queue.plan(product="taibe", env={"OQ_TOKEN_taibe": TOKEN}, docs=[{"id": "w-taibe-1", "data": "x"}])
+        self.assertEqual(str(e.exception), "queue: недоступно (схема ответа: TypeError)")
+        with mock.patch.object(queue.keys, "token", return_value=None):
+            with self.assertRaises(SourceDown) as e:
+                queue.plan(product="taibe", env={}, docs=[])
+        self.assertEqual(str(e.exception), "queue: недоступно (нет OQ_TOKEN_taibe (env или secret_cmd))")
+
 
 LABEL = "plan-sweep-2012-glm"
 
@@ -832,6 +884,38 @@ class Board(unittest.TestCase):
         with self.assertRaises(SourceDown) as e:
             board.card("a" * 24, env={}, runner=runner, get=lambda url, **kw: Board.REPLY)
         self.assertEqual(str(e.exception), "board: недоступно (нет T_BOARDS_API_KEY (env или secret_cmd))")
+
+    def test_card_by_key_resolves_then_context(self):
+        seen = []
+
+        def get(url, **kw):
+            seen.append((url, kw))
+            return {"id": "ca65jtqfzgnm9g9ocprvj2ju", "title": "SE-161"} if "/by-ticket-id/" in url else Board.REPLY
+        got = board.card_by_key("SE-161", session="r.8q28", token=TOKEN, get=get, env={})
+        self.assertIs(got, Board.REPLY)
+        self.assertIn("/api/task/by-ticket-id/SE-161?workspaceId=lth89qy6f8j1greiy4c5cn23", seen[0][0])
+        self.assertEqual(seen[0][1], {"source": "board", "session": "r.8q28", "token": TOKEN, "timeout": 2.0})
+        self.assertIn("/cards/ca65jtqfzgnm9g9ocprvj2ju/context", seen[1][0])
+        self.assertEqual(seen[1][1]["token"], TOKEN)
+
+    def test_card_by_key_key_form_is_caller_error(self):
+        for bad in ("SE", "SE-", "-1", "../etc-1", "SE-1/../x", "SE 1-2", 7):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                board.card_by_key(bad, token=TOKEN, env={}, get=lambda url, **kw: Board.REPLY)
+
+    def test_card_by_key_key_is_url_quoted(self):
+        seen = []
+
+        def get(url, **kw):
+            seen.append(url)
+            return {"id": "ca65jtqfzgnm9g9ocprvj2ju"} if "/by-ticket-id/" in url else Board.REPLY
+        board.card_by_key("ЗАДАЧИ-12", token=TOKEN, env={}, get=get)
+        self.assertIn("by-ticket-id/%D0%97%D0%90%D0%94%D0%90%D0%A7%D0%98-12?workspaceId=", seen[0])
+
+    def test_card_by_key_bad_reply_schema(self):
+        with self.assertRaises(SourceDown) as e:
+            board.card_by_key("SE-161", token=TOKEN, env={}, get=lambda url, **kw: {"title": "нет id"})
+        self.assertEqual(str(e.exception), "board: недоступно (схема ответа)")
 
 
 WORK = {"docs": [
@@ -1084,6 +1168,15 @@ class Free(unittest.TestCase):
                                      " mem.work_state('plan')[0]['fields']['task'])")
         self.assertEqual((rc, se), (0, ""))
         self.assertEqual(so, "SE-162 r.8q28 SE-162\n")
+
+    def test_free_plan_and_card_by_key_objects(self):
+        rows = [{"id": "w-taibe-1", "title": "строка", "cards": [{"key": "SE-237"}]}]
+        with mock.patch.object(queue, "plan", lambda product=None: rows), \
+                mock.patch.object(board, "card_by_key", lambda key, **kw: {"task": {"title": key}}):
+            rc, so, se = self.run_cm(["run", "-", "--product", "taibe"],
+                                     "print(queue.plan()[0]['id'], board.card_by_key('SE-237')['task']['title'])")
+        self.assertEqual((rc, se), (0, ""))
+        self.assertEqual(so, "w-taibe-1 SE-237\n\n" + queue.NOTE + "\n")   # R-6a: метка «данные» после queue.plan()
 
     def test_script_catches_source_down_itself(self):
         def down(product=None):

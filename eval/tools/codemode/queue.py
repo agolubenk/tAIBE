@@ -208,3 +208,107 @@ def recipe(product=None, get=net.get, deadline=DEADLINE, now=None, env=None):
     if fell_back:
         s["tokenFallback"] = f"OQ_TOKEN_{slug}"
     return s
+
+
+ROWS_PAGE = 500   # размер страницы `/db/work`, как у brief и queue_focus
+MAX_PAGES = 10    # страховка от вечной разбивки
+NOT_ROWS = ("done", "blocked")   # закрытые строки плана в свободный режим не идут
+
+
+def _slugs(root=ROOT):
+    """slug'и продуктов из `instances/<slug>.json` — для второго рубежа владения строкой (R-4)."""
+    try:
+        return [n[:-5] for n in sorted(os.listdir(os.path.join(root, "instances")))
+                if n.endswith(".json") and not n.startswith("_")]
+    except OSError:
+        return []
+
+
+def row_owns(rid, slug, default, slugs):
+    """R-4 для строк плана: строка `w-<slug>-…` принадлежит продукту; строки без чужого префикса — продукту
+    по умолчанию (та же логика, что у `queue_focus.plan_rows`)."""
+    others = tuple(f"w-{s}-" for s in slugs if s != default)
+    if slug != default:
+        return rid.startswith(f"w-{slug}-")
+    return not any(rid.startswith(p) for p in others)
+
+
+def _work_docs(base, value, get=net.get, timeout=net.TIMEOUT):
+    """Все документы `work` постранично: `?limit=500&offset=N`, без `product` — владение строкой режет клиент
+    (`row_owns`), как у `brief` и `queue_focus.fetch_work`. Схема не та — отказ источника."""
+    docs, offset = [], 0
+    while True:
+        page = get(f"{base.rstrip('/')}/api/oq/v1/db/work?limit={ROWS_PAGE}&offset={offset}",
+                   source="queue", token=value, timeout=timeout)
+        if not isinstance(page, dict) or not isinstance(page.get("docs"), list):
+            raise SourceDown("queue", "схема ответа")
+        docs += page["docs"]
+        if page.get("next_offset") is None:
+            return docs
+        offset = page["next_offset"]
+        if len(docs) > ROWS_PAGE * MAX_PAGES:
+            raise SourceDown("queue", "схема ответа")
+
+
+def _plan_card(c):
+    """Карточка строки плана без сырых полей: key, заголовок ≤ 80, статус, приоритет/ошибка. R-6 — `queue.clean`."""
+    bug = c.get("k") == "bug"
+    return {"key": clean(str(c.get("key") or ""))[:20],
+            "title": clean(str(c.get("t") or ""))[:TITLE],
+            "status": clean(str(c.get("st") or "to-do"))[:20],
+            ("severity" if bug else "priority"): clean(str(c.get("s") or ""))[:20],
+            "kind": "bug" if bug else "task"}
+
+
+def plan_rows(docs, slug, default, slugs):
+    """Открытые строки плана продукта в порядке чтения: focus-строка `focus-<slug>` задаёт порядок, затем
+    `planStart`, `order`, id. Только безопасные поля (R-6): id, заголовок ≤ 80, track, status, who, planStart,
+    planEnd, cards; `note`, `link` и `linkText` не читаются. `kind` и `archived` — не строка; `done`/`blocked` и
+    строки `who: owner` — не наш план."""
+    docs = list(docs)
+    if not all(isinstance(d, dict) for d in docs):
+        raise TypeError("docs")
+    focus = next((d for d in docs if d.get("id") == f"focus-{slug}"), {})
+    order = (focus.get("data") or {}).get("rows") if isinstance(focus.get("data"), dict) else None
+    pos = {rid: n for n, rid in enumerate(order or ()) if isinstance(rid, str)}
+    rows = []
+    for doc in docs:
+        rid = str(doc.get("id") or "")
+        d = doc.get("data") or {}
+        if not isinstance(d, dict):
+            raise TypeError("data")
+        if not rid.startswith("w-") or d.get("kind") or d.get("archived"):
+            continue
+        if not row_owns(rid, slug, default, slugs) or d.get("status") in NOT_ROWS or d.get("who") == "owner":
+            continue
+        rows.append((rid, d, {
+            "id": rid,
+            "title": clean(str(d.get("title") or ""))[:TITLE],
+            "track": clean(str(d.get("track") or ""))[:40],
+            "status": clean(str(d.get("status") or ""))[:20],
+            "who": clean(str(d.get("who") or ""))[:20],
+            "planStart": str(d.get("planStart") or "")[:10],
+            "planEnd": str(d.get("planEnd") or "")[:10],
+            "cards": [_plan_card(c) for c in (d.get("cards") or []) if isinstance(c, dict)],
+        }))
+
+    def num(v):
+        return v if isinstance(v, (int, float)) and not isinstance(v, bool) else 1e9
+    rows.sort(key=lambda r: (pos.get(r[0], len(pos)), str(r[1].get("planStart") or "9999-12-31"),
+                             num(r[1].get("order")), r[0]))
+    return [rec for _, _, rec in rows]
+
+
+def plan(product=None, *, get=net.get, timeout=net.TIMEOUT, env=None, root=ROOT, runner=subprocess.run,
+         docs=None):
+    """Строки плана продукта (SE-237), только чтение (R-1): все `/db/work` постранично → `plan_rows` для продукта.
+    Нет токена или схема не та — отказ источника (R-7). `docs` — готовые документы (тесты и повторное чтение)."""
+    slug, default, _, base = config(product)
+    value, name, _ = queue_token(slug, default, root=root, env=env, runner=runner)
+    if not value:
+        raise SourceDown("queue", f"нет {name} (env или secret_cmd)")
+    try:
+        docs = _work_docs(base, value, get=get, timeout=timeout) if docs is None else docs
+        return plan_rows(docs, slug, default, _slugs(root))
+    except (AttributeError, TypeError, KeyError, ValueError) as e:
+        raise SourceDown("queue", f"схема ответа: {type(e).__name__}") from None
