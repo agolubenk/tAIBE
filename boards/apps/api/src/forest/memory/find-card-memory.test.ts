@@ -162,6 +162,40 @@ describe("createCardMemoryFinder", () => {
     expect(await find(["TB-1"], ROOTS)).toMatchObject({ available: false });
   });
 
+  it("coalesces concurrent calls of the same key set into one proxy call", async () => {
+    let release: (value: CardMemoryAnswer) => void = () => {};
+    const gate = new Promise<CardMemoryAnswer>((resolve) => {
+      release = resolve;
+    });
+    let calls = 0;
+    const client: CardMemoryClient = {
+      async find(keys) {
+        calls += 1;
+        await gate;
+        return { keys: keys.map((key) => result(key, 2)) };
+      },
+    };
+    const find = createCardMemoryFinder(client);
+    const a = find(["TB-1"], ROOTS);
+    const b = find(["TB-1"], ROOTS);
+    await Promise.resolve();
+    release({ keys: [result("TB-1", 2)] });
+    expect((await a).keys[0]?.count).toBe(2);
+    expect((await b).keys[0]?.count).toBe(2);
+    expect(calls).toBe(1);
+  });
+
+  it("does not coalesce different key sets and forgets a finished call", async () => {
+    const clock = clockAt(0);
+    const { client, calls } = scriptedClient([1, 2, 3]);
+    const find = createCardMemoryFinder(client, () => clock.now);
+    await Promise.all([find(["TB-1"], ROOTS), find(["TB-2"], ROOTS)]);
+    expect(calls).toHaveLength(2);
+    clock.tick(FRESH_MS);
+    expect((await find(["TB-1"], ROOTS)).keys[0]?.count).toBe(3);
+    expect(calls).toHaveLength(3);
+  });
+
   // TB-58 (R-002): fail closed, before the cache and the failure pause.
   it("answers no-product-map for a workspace without roots and does not call the proxy", async () => {
     const { client, calls } = scriptedClient([]);
