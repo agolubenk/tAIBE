@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { runInBackground } from "./in-flight";
 import { publishEvent, settleEventHandlers, subscribeToEvent } from "./index";
+import { trackHandler } from "./in-flight";
 
 function deferred() {
   let resolve!: () => void;
@@ -66,6 +67,32 @@ describe("settleEventHandlers", () => {
 
     await publishEvent("settle.bounded", {}, { waitForHandlers: true });
     expect(done).toBe(true);
+  });
+});
+
+describe("settleEventHandlers limits (TB-321)", () => {
+  it("does not leak an unhandled rejection from a failing handler", async () => {
+    const onUnhandled = vi.fn();
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      trackHandler(Promise.reject(new Error("boom")), "test.rejecting");
+      await new Promise((r) => setTimeout(r, 20));
+      expect(onUnhandled).not.toHaveBeenCalled();
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+
+  it("gives up after the timeout and names the stuck event", async () => {
+    let release!: () => void;
+    trackHandler(
+      new Promise<void>((resolve) => {
+        release = resolve;
+      }),
+      "test.stuck",
+    );
+    await expect(settleEventHandlers(10)).rejects.toThrow(/test\.stuck/);
+    release();
   });
 });
 

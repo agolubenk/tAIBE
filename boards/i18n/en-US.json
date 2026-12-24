@@ -4606,7 +4606,10 @@
 				"left_other": "Left for per-item review: {{count}} drafts",
 				"changed": "Nothing was approved: since the list loaded, some drafts changed, were decided, or no longer match a version you approved. The list is refreshed; check it and try again.",
 				"error": "Could not approve the matching drafts."
-			}
+			},
+			"rollbackPushedFailed": "The version was rolled back, but the push to the repository failed: the repository still has the newer version.",
+			"rollbackPushReason": "Reason: {{reason}}",
+			"rollbackFailed": "The rollback did not run."
 		}
 	},
 	"team": {
