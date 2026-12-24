@@ -112,6 +112,21 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
 
+class _EmptyHandler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        n = int(self.headers.get("content-length") or 0)
+        self.rfile.read(n)
+        body = json.dumps({"model": "m", "choices": []}).encode()
+        self.send_response(200)
+        self.send_header("content-type", "application/json")
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
 class ProvidersTest(unittest.TestCase):
     def test_configured_reads_keys_and_overrides(self):
         env = {"GROQ_API_KEY": "g", "CEREBRAS_API_KEY": "c", "MISTRAL_MODEL": "m2"}
@@ -148,11 +163,27 @@ class ProvidersTest(unittest.TestCase):
             called = {}
             orig_call = swarm.call
             swarm.call = lambda model, m, t: (called.setdefault("model", model), "free", 0.1)
+            swarm.providers.configured = lambda env=None: []
             try:
                 self.assertEqual(swarm.call_free(msgs, 5), ("free", "free", 0.1))
             finally:
                 swarm.call = orig_call
+                swarm.providers.configured = orig
             self.assertEqual(called["model"], "free")
+
+            # пустой ответ провайдера не останавливает перебор
+            empty = ThreadingHTTPServer(("127.0.0.1", 0), _EmptyHandler)
+            ethread = threading.Thread(target=empty.serve_forever, daemon=True)
+            ethread.start()
+            try:
+                eurl = f"http://127.0.0.1:{empty.server_port}"
+                blank = {"id": "blank", "key": "k", "url": eurl, "model": "m"}
+                swarm.providers.configured = lambda env=None: [blank, good]
+                self.assertEqual(swarm.call_free(msgs, 5)[0], "ок")
+            finally:
+                swarm.providers.configured = orig
+                empty.shutdown()
+                empty.server_close()
         finally:
             server.shutdown()
             server.server_close()

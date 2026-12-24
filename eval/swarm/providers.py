@@ -6,6 +6,7 @@
 """
 import json
 import os
+import subprocess
 import time
 import urllib.error
 import urllib.request
@@ -52,10 +53,25 @@ def _read_env_file(path):
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 
 
+def main_repo(path=REPO):
+    """Main checkout (where `.git` lives) — from a worktree the shared .env lives there."""
+    try:
+        common = subprocess.run(
+            ["git", "-C", path, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            capture_output=True, text=True, timeout=5,
+        ).stdout.strip()
+        if common:
+            return os.path.dirname(common)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return path
+
+
 def configured(env=None):
     """Провайдеры с ключом в окружении: [{id, key, url, model}] в порядке приоритета."""
     if env is None:
-        env = {**_read_env_file(os.path.join(REPO, "infra", "llm-gateway", ".env")), **os.environ}
+        shared = os.path.join(main_repo(), "infra", "llm-gateway", ".env")
+        env = {**_read_env_file(shared), **os.environ}
     out = []
     for spec in PROVIDERS:
         key = (env.get(spec["key"]) or "").strip()
@@ -96,5 +112,7 @@ def call(provider, messages, timeout):
             out = json.load(r)
     except urllib.error.HTTPError as e:
         raise RuntimeError(f"{provider['id']} {e.code}: {e.read().decode('utf-8', 'replace')[:200]}") from None
+    if out.get("error"):
+        raise RuntimeError(f"{provider['id']}: {str(out['error'])[:200]}")
     msg = (out.get("choices") or [{}])[0].get("message") or {}
     return msg.get("content") or "", out.get("model", provider["model"]), time.time() - t0

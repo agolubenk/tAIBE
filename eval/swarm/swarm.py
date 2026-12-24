@@ -119,7 +119,10 @@ def call_free(msgs, timeout):
     for p in providers.configured():
         try:
             text, model, sec = providers.call(p, msgs, timeout)
-            return strip_think(text), f"{p['id']}:{model}", sec
+            clean = strip_think(text)
+            if not clean.strip():
+                continue
+            return clean, f"{p['id']}:{model}", sec
         except Exception:  # noqa: BLE001 — провайдер недоступен: идём к следующему
             continue
     return call("free", msgs, timeout)
