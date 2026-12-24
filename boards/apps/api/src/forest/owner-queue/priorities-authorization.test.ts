@@ -10,8 +10,12 @@ const item = (data: Record<string, unknown>, version = 3): QueueDoc => ({
 });
 
 const events = (actor: string): QueueEvent[] => [
-  { at: 2, actor: "token:t-boards", action: "update", after: {} },
-  { at: 1, actor, action: "set", after: {} },
+  {
+    at: 1,
+    actor,
+    action: "set",
+    after: { intent: "priorities" },
+  },
 ];
 
 describe("owner priorities item authorization (TB-314)", () => {

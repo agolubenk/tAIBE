@@ -24,14 +24,21 @@ export function ownerPrioritiesItem(
   if (!product) {
     return { ok: false, reason: "workspace has no queue product" };
   }
-  const creator = events[events.length - 1];
-  if (!creator) {
+  if (events.length === 0) {
     return { ok: false, reason: "queue item has no write history" };
   }
-  if (!creator.actor.startsWith("console:")) {
+  const newest = events[0];
+  if (newest?.after?.intent !== "priorities") {
     return {
       ok: false,
-      reason: `queue item was written by ${creator.actor}, not the owner's console session`,
+      reason: "the current item snapshot was not written with intent priorities",
+    };
+  }
+  const foreign = events.find((event) => !event.actor.startsWith("console:"));
+  if (foreign) {
+    return {
+      ok: false,
+      reason: `queue item was written by ${foreign.actor}, not the owner's console session`,
     };
   }
   return { ok: true, version: item.version };

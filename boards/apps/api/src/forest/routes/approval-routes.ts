@@ -15,6 +15,7 @@ import {
 } from "../../utils/token-caller-text";
 import { workspaceAccess } from "../../utils/workspace-access-middleware";
 import { resolveForestActor } from "../actor";
+import { assertTaskInWorkspace } from "../task-scope";
 import {
   type FellAction,
   isGrantApprovalAction,
@@ -199,6 +200,10 @@ export const approvalRoutes = apiRouter<
         throw new HTTPException(400, {
           message: "set_priority needs a value: the new priority",
         });
+      }
+      await assertTaskInWorkspace(body.targetId, workspaceId, userId);
+      if (body.relatedTo) {
+        await assertTaskInWorkspace(body.relatedTo, workspaceId, userId);
       }
       const approval = await grantPriorityFromQueueItem({
         workspaceId,
