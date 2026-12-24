@@ -995,7 +995,7 @@ export function createApp() {
         onOpen(_evt, ws) {
           if (userId) {
             conn = addUserConnection(userId, ws, sessionId);
-            void closeIfSessionRevoked(ws, sessionId, true).then(
+            void closeIfSessionRevoked(ws, userId, sessionId, true).then(
               (closed) => {
                 if (!closed) void syncWorkspaceAccess(userId, ws);
               },
@@ -1064,13 +1064,15 @@ export function createApp() {
             );
             // Registered first, checked after: a revocation in between closes
             // it here (TB-281, TB-274).
-            void closeIfSessionRevoked(ws, sessionId, false).catch(() => {
-              try {
-                ws.close(1011, "Session check failed");
-              } catch {
-                /* Already closed. */
-              }
-            });
+            void closeIfSessionRevoked(ws, userId, sessionId, false).catch(
+              () => {
+                try {
+                  ws.close(1011, "Session check failed");
+                } catch {
+                  /* Already closed. */
+                }
+              },
+            );
           }
         },
         onMessage: handleWebSocketMessage,

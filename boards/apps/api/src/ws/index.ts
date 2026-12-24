@@ -625,20 +625,30 @@ async function deliverToLocalConnections(
  */
 export async function closeIfSessionRevoked(
   ws: WSContext,
+  userId: string,
   sessionId: string | undefined,
   notify: boolean,
 ): Promise<boolean> {
   if (!sessionId) return false;
-  const mode = revokedSession(sessionId);
-  let gone = mode !== null;
-  if (!gone) {
+  let mode = revokedSession(sessionId);
+  if (mode === null) {
     try {
       const [row] = await db
         .select({ id: sessionTable.id })
         .from(sessionTable)
         .where(eq(sessionTable.id, sessionId))
         .limit(1);
-      gone = !row;
+      if (row) return false;
+      // No row and no tombstone: the revocation of another instance may not
+      // have arrived yet. A user with another session lost one of several
+      // («replaced»); with none left, all access was revoked. Guessing the
+      // sign-out is the worse error, so an unknown stays a reconnect.
+      const [other] = await db
+        .select({ id: sessionTable.id })
+        .from(sessionTable)
+        .where(eq(sessionTable.userId, userId))
+        .limit(1);
+      mode = other ? "replaced" : "revoked";
     } catch {
       // Unreadable is not revoked: close so the client retries the opening.
       try {
@@ -649,7 +659,6 @@ export async function closeIfSessionRevoked(
       return true;
     }
   }
-  if (!gone) return false;
   if (mode !== "replaced" && notify) {
     try {
       ws.send(JSON.stringify({ type: "USER_ACCESS_REVOKED" }));

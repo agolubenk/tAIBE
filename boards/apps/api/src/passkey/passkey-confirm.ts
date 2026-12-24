@@ -114,10 +114,10 @@ export async function replaceConfirmedSession(
     previous.session.userId !== fresh.user.id
   )
     return;
-  // The tombstone goes first: a socket that opens between the deletion and
-  // the broadcast below must read «replaced», not «session gone» (TB-281).
-  rememberRevokedSessions([previous.session.id], "replaced");
   await ctx.context.internalAdapter.deleteSession(previous.session.token);
+  // Right after the deletion: the broadcast below writes the same tombstone,
+  // and the shorter gap leaves less for a socket opening in between (TB-281).
+  rememberRevokedSessions([previous.session.id], "replaced");
   // TB-31 R-4: the new session takes the old one's place in an email change.
   await moveEmailChangeInitiator(
     fresh.user.id,
