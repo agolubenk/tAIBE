@@ -15669,9 +15669,12 @@
 										},
 										"queue": {
 											"type": "string"
+										},
+										"backlog": {
+											"type": "string"
 										}
 									},
-									"required": ["id", "key", "queue"]
+									"required": ["id", "key", "queue", "backlog"]
 								}
 							},
 							"required": [

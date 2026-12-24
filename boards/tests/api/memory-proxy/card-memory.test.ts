@@ -178,6 +178,9 @@ describe("memory-proxy.mjs /api/card-memory", () => {
       createdAt: new Date(T0 + 30 * DAY).toISOString(),
     });
     expect(queue).toMatchObject({ matchedOn: "queue", count: 1 });
+    expect(
+      await ask("?key=auth-refactor"),
+    ).toMatchObject({ status: 200, body: { keys: [{ matchedOn: "backlog" }] } });
     expect(queue.latest[0].project).toBe("other-product");
     expect(id).toEqual({
       key: "g88se9086hag2gzm0fgjul5w",
@@ -338,6 +341,22 @@ describe("memory-proxy.mjs /api/card-memory", () => {
 
   it("answers 503 schema_changed for a database it does not recognise", async () => {
     writer = makeDb(dbPath, [{ title: "TB-1", epoch: T0 }], { wal: false });
+    await start();
+    expect(await ask("?key=TB-1")).toEqual({
+      status: 503,
+      body: { error: "schema_changed" },
+    });
+  });
+
+  it("answers 503 schema_changed when the FTS index points at another table or column", async () => {
+    writer = makeDb(dbPath, [{ title: "TB-1", epoch: T0 }]);
+    writer.exec("DROP TABLE observations_fts");
+    writer.exec(`
+      CREATE VIRTUAL TABLE observations_fts USING fts5(
+        title, subtitle, narrative, text, facts, concepts,
+        content='other_observations', content_rowid='id'
+      )
+    `);
     await start();
     expect(await ask("?key=TB-1")).toEqual({
       status: 503,

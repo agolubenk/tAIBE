@@ -3798,7 +3798,8 @@
 				"matched": {
 					"id": "card id",
 					"key": "card key",
-					"queue": "queue item"
+					"queue": "queue item",
+					"backlog": "Backlog ID"
 				}
 			},
 			"historyField": {

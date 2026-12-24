@@ -37,6 +37,9 @@ describe("memoryKeyForm (TB-113)", () => {
     expect(memoryKeyForm("g88se9086hag2gzm0fgjul5w")).toBe("id");
     expect(memoryKeyForm("TB-108")).toBe("key");
     expect(memoryKeyForm("d-tb113-mem-1311")).toBe("queue");
+    expect(memoryKeyForm("w-taibe-tb-backlog")).toBe("queue");
+    expect(memoryKeyForm("auth-refactor")).toBe("backlog");
+    expect(memoryKeyForm("api-key")).toBe("backlog");
   });
 
   // Control lens on 20290bce9: the queue panel's project key is one letter.
