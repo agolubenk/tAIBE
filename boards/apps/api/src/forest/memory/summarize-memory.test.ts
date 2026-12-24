@@ -173,4 +173,59 @@ describe("summarizeCards (TB-113, C-3)", () => {
     expect(result.cards).toEqual([]);
     expect(result.pending).toBe(5);
   });
+
+  it("marks the summary stale when any included card was stale, with the oldest copy", async () => {
+    const find: CardMemoryFinder = async (keys) => ({
+      available: true,
+      reason: null,
+      stale: keys[0] === "t1",
+      fetchedAt:
+        keys[0] === "t1"
+          ? new Date("2026-01-01T00:00:00.000Z")
+          : new Date("2026-02-01T00:00:00.000Z"),
+      keys: [
+        {
+          key: keys[0] as string,
+          matchedOn: "id",
+          count: 1,
+          capped: false,
+          latest: [],
+        },
+      ],
+    });
+    const cards = [card("t1", 0), card("t2", 1)];
+
+    const result = await summarizeCards(cards, {
+      keysFor: async (id) => [id],
+      find,
+      roots,
+    });
+
+    expect(result.answer).toMatchObject({
+      available: true,
+      stale: true,
+      fetchedAt: new Date("2026-01-01T00:00:00.000Z"),
+    });
+  });
+
+  it("returns at the deadline without waiting for a slow lookup", async () => {
+    const find: CardMemoryFinder = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 150));
+      return answer("t1", 1);
+    };
+    const cards = [card("t1", 0)];
+    const started = Date.now();
+
+    const result = await summarizeCards(cards, {
+      keysFor: async (id) => [id],
+      find,
+      roots,
+      budgetMs: 25,
+    });
+    const elapsed = Date.now() - started;
+
+    expect(elapsed).toBeLessThan(100);
+    expect(result.cards).toEqual([]);
+    expect(result.pending).toBe(1);
+  });
 });
