@@ -167,6 +167,25 @@ class VerdictCheckTest(unittest.TestCase):
             self.assertEqual(vc.main(['--repo', self.root, '--base', 'nope', '--head', 'HEAD']), 1)
         self.assertIn('::error title=A/B verdict::проверка вердиктов не выполнена', out.getvalue())
 
+    def test_ab_record_writes_the_acceptance_status_the_gate_reads(self):
+        self.write(SKILL, 'v2\n')
+        v2 = self.commit('v2')
+        import ab
+        res = [{'id': 'c%d' % i, 'winner': 'b'} for i in range(4)]
+        verdict = ab.select(res, 100, 120)
+        row = ab.verdict_line('2026-12-24', SKILL, self.v1, v2, 'instructions', 'gateway:glm', res, verdict)
+        self.assertEqual(row['status'], 'accepted')
+        self.verdicts(row)
+        self.commit('verdict')
+        self.assertEqual(self.check(self.v1)[SKILL][0], 'notice')
+        # a verdict without enough decisive cases is recorded, but never satisfies the gate
+        row = ab.verdict_line('2026-12-24', SKILL, self.v1, v2, 'instructions', 'gateway:glm',
+                              [{'id': 'c0', 'winner': 'tie'}], ab.select([{'id': 'c0', 'winner': 'tie'}], 100, 120))
+        self.assertEqual(row['status'], 'insufficient')
+        self.verdicts(row)
+        self.commit('insufficient')
+        self.assertEqual(self.check(self.v1)[SKILL][0], 'error')
+
     def test_escape(self):
         self.assertEqual(vc.escape('50%\nx: y, z'), '50%25%0Ax: y, z')
         self.assertEqual(vc.escape('a:b,c', prop=True), 'a%3Ab%2Cc')

@@ -184,6 +184,16 @@ def select(results, tokens_a, tokens_b, share=0.6, minimum=2):
             'tokens_a': tokens_a, 'tokens_b': tokens_b}
 
 
+def verdict_line(date, artifact, rev_a, rev_b, mode, judge, results, verdict):
+    """The ledger row `--record` writes; the layer gate (verdict_check.py) reads its `status` and `pick`."""
+    decisive = verdict['wins_a'] + verdict['wins_b']
+    # Only a verdict with at least the minimum of decisive cases and no broken answers counts as evidence; the rest
+    # is recorded as insufficient.
+    status = 'accepted' if decisive >= 2 and not verdict['broken'] else 'insufficient'
+    return {'date': date, 'path': artifact, 'a': rev_a, 'b': rev_b, 'mode': mode, 'judge': judge,
+            'status': status, 'cases': len(results), **verdict}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     ap.add_argument('--root', default=catalog.ROOT)
@@ -210,10 +220,9 @@ def main(argv=None):
     call = fake_call if args.judge == 'fake' else gateway_call(args.root, args.model)
     results = run(call, load_cases(args.cases), text_a, text_b, args.mode)
     verdict = select(results, est_tokens(text_a), est_tokens(text_b))
-    line = {'date': args.date, 'path': args.artifact, 'a': resolve(args.root, args.a), 'b': resolve(args.root, args.b),
-            'mode': args.mode,
-            'judge': args.judge if args.judge == 'fake' else '%s:%s' % (args.judge, args.model),
-            'cases': len(results), **verdict}
+    line = verdict_line(args.date, args.artifact, resolve(args.root, args.a), resolve(args.root, args.b),
+                        args.mode, args.judge if args.judge == 'fake' else '%s:%s' % (args.judge, args.model),
+                        results, verdict)
     print(json.dumps({'results': results, **line}, ensure_ascii=False, indent=1))
     if args.record:
         if args.judge == 'fake':
