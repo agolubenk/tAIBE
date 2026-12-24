@@ -6,6 +6,8 @@
  *   token-revoke <id>                                            — отозвать
  *   merge-token                                                  — токен GitHub для мёржей: читается из stdin
  *   import <папка выгрузки>                                      — история артефакта (checks/ items/ work/ *.json)
+ *   copy <sqlite|pg> <sqlite|pg>                                 — копия хранилища очереди целиком (TB-28, §5.4): sqlite → pg и обратно
+ *   verify <sqlite|pg> <sqlite|pg>                               — сверка двух хранилищ без записи (0 расхождений → код 0)
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -15,6 +17,8 @@ import { getGithubSettings, writeSetting } from '../settings/store'
 import { createToken, listTokens, revokeToken } from './auth'
 import { listProducts } from './products'
 import { COLLECTIONS, importDoc, type Scope } from './store'
+import { copyStore, diffStores, formatReport, reportStore } from './oq-copy'
+import type { Side } from './oq-raw'
 
 async function readStdin(): Promise<string> {
   const chunks: Buffer[] = []
@@ -70,8 +74,34 @@ async function main(): Promise<void> {
       }
       return
     }
+    case 'copy':
+    case 'verify': {
+      const side = (v: string | undefined): Side => {
+        if (v !== 'sqlite' && v !== 'pg') throw new Error(`${cmd} <sqlite|pg> <sqlite|pg> — источник и цель (${v ?? '—'})`)
+        return v
+      }
+      const [from, to] = [side(args[0]), side(args[1])]
+      if (from === to) throw new Error(`${cmd}: источник и цель совпадают`)
+      if (cmd === 'verify') {
+        const [a, b] = await Promise.all([reportStore(from), reportStore(to)])
+        console.log(formatReport(a))
+        console.log(formatReport(b))
+        const d = await diffStores(from, to)
+        console.log(`расхождений: документов нет/различаются ${d.docsMissing.length}/${d.docsDiffer.length}; события ${d.events.differ ? 'различаются' : 'совпадают'} (${d.events.count[0]}/${d.events.count[1]}, max ${d.events.max[0]}/${d.events.max[1]}); вложений различаются ${d.filesDiffer.length}`)
+        if (d.docsMissing.length || d.docsDiffer.length || d.events.differ || d.filesDiffer.length) process.exitCode = 1
+        return
+      }
+      const r = await copyStore(from, to)
+      console.log(formatReport(r.from))
+      console.log(formatReport(r.to))
+      const d = r.after
+      const bad = d.docsMissing.length + d.docsDiffer.length + d.filesDiffer.length + (d.events.differ ? 1 : 0)
+      console.log(bad ? `после копии расхождений: ${bad}` : 'копия сверена: 0 расхождений')
+      if (bad) process.exitCode = 1
+      return
+    }
     default:
-      console.log('Команды: token-create <имя> <области> · token-list · token-revoke <id> · merge-token (stdin) · import <папка>')
+      console.log('Команды: token-create <имя> <области> · token-list · token-revoke <id> · merge-token (stdin) · import <папка> · copy <sqlite|pg> <sqlite|pg> · verify <sqlite|pg> <sqlite|pg>')
   }
 }
 

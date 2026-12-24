@@ -7,6 +7,7 @@
 import { asc, inArray, type SQL } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import { oqDocs, oqProducts } from '../db/schema'
+import { qDocs } from './qstore'
 import { apiError } from '../http-types'
 import { DEFAULT_PRODUCT } from './product-boards'
 
@@ -38,8 +39,8 @@ export function canSee(products: Visibility, product: string): boolean {
 }
 
 /** Условие SQL на продукт документа; undefined — без условия (видит всё). */
-export function productWhere(products: Visibility): SQL | undefined {
-  return products === '*' ? undefined : inArray(oqDocs.product, [...products])
+export function productWhere(products: Visibility, column: typeof oqDocs.product = qDocs().product): SQL | undefined {
+  return products === '*' ? undefined : inArray(column, [...products])
 }
 
 /** Ключ видимости — для ETag и кэша сжатого списка: у разных наборов продуктов разные тела. */
