@@ -167,10 +167,7 @@ describe("API integration: MCP calls journaled from a stdio server", () => {
     const sent = await send(
       forest,
       agent.key,
-      [
-        call("get_task", { taskId: card!.id }),
-        call("list_workspaces", {}),
-      ],
+      [call("get_task", { taskId: card!.id }), call("list_workspaces", {})],
       {
         "x-t-boards-session": "night-2",
         "x-t-boards-genome": "0123456789ab",
