@@ -3552,6 +3552,19 @@
 									},
 									"required": ["label", "hint"]
 								},
+								"models": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"label": {
+											"type": "string"
+										},
+										"hint": {
+											"type": "string"
+										}
+									},
+									"required": ["label", "hint"]
+								},
 								"embedModel": {
 									"type": "object",
 									"additionalProperties": false,
@@ -3585,6 +3598,7 @@
 								"save",
 								"baseUrl",
 								"model",
+								"models",
 								"embedModel",
 								"dailyMax"
 							]
@@ -3651,6 +3665,212 @@
 								"note",
 								"noEncryptionKey",
 								"fileWithheld"
+							]
+						},
+						"chain": {
+							"type": "object",
+							"additionalProperties": false,
+							"properties": {
+								"title": {
+									"type": "string"
+								},
+								"description": {
+									"type": "string"
+								},
+								"main": {
+									"type": "string"
+								},
+								"noModel": {
+									"type": "string"
+								},
+								"fallbacks": {
+									"type": "string"
+								},
+								"calls_one": {
+									"type": "string"
+								},
+								"calls_zero": {
+									"type": "string"
+								},
+								"calls_two": {
+									"type": "string"
+								},
+								"calls_few": {
+									"type": "string"
+								},
+								"calls_many": {
+									"type": "string"
+								},
+								"calls_other": {
+									"type": "string"
+								},
+								"countedAt": {
+									"type": "string"
+								},
+								"fails": {
+									"type": "string"
+								},
+								"skipped": {
+									"type": "string"
+								},
+								"empty": {
+									"type": "string"
+								},
+								"add": {
+									"type": "string"
+								},
+								"full": {
+									"type": "string"
+								},
+								"moveUp": {
+									"type": "string"
+								},
+								"moveDown": {
+									"type": "string"
+								},
+								"moved": {
+									"type": "string"
+								},
+								"actions": {
+									"type": "string"
+								},
+								"edit": {
+									"type": "string"
+								},
+								"removeTitle": {
+									"type": "string"
+								},
+								"removeDescription": {
+									"type": "string"
+								},
+								"form": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"addTitle": {
+											"type": "string"
+										},
+										"editTitle": {
+											"type": "string"
+										},
+										"addDescription": {
+											"type": "string"
+										},
+										"editDescription": {
+											"type": "string"
+										},
+										"baseUrl": {
+											"type": "object",
+											"additionalProperties": false,
+											"properties": {
+												"label": {
+													"type": "string"
+												},
+												"hint": {
+													"type": "string"
+												}
+											},
+											"required": ["label", "hint"]
+										},
+										"model": {
+											"type": "object",
+											"additionalProperties": false,
+											"properties": {
+												"label": {
+													"type": "string"
+												},
+												"hint": {
+													"type": "string"
+												}
+											},
+											"required": ["label", "hint"]
+										},
+										"models": {
+											"type": "object",
+											"additionalProperties": false,
+											"properties": {
+												"label": {
+													"type": "string"
+												},
+												"hint": {
+													"type": "string"
+												}
+											},
+											"required": ["label", "hint"]
+										},
+										"key": {
+											"type": "object",
+											"additionalProperties": false,
+											"properties": {
+												"label": {
+													"type": "string"
+												},
+												"hint": {
+													"type": "string"
+												},
+												"keepHint": {
+													"type": "string"
+												}
+											},
+											"required": ["label", "hint", "keepHint"]
+										},
+										"removeKey": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"addTitle",
+										"editTitle",
+										"addDescription",
+										"editDescription",
+										"baseUrl",
+										"model",
+										"models",
+										"key",
+										"removeKey"
+									]
+								},
+								"keyStatus": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"settings": {
+											"type": "string"
+										},
+										"file": {
+											"type": "string"
+										},
+										"missing": {
+											"type": "string"
+										},
+										"unreadable": {
+											"type": "string"
+										}
+									},
+									"required": ["settings", "file", "missing", "unreadable"]
+								}
+							},
+							"required": [
+								"title",
+								"description",
+								"main",
+								"noModel",
+								"fallbacks",
+								"countedAt",
+								"fails",
+								"skipped",
+								"empty",
+								"add",
+								"full",
+								"moveUp",
+								"moveDown",
+								"moved",
+								"actions",
+								"edit",
+								"removeTitle",
+								"removeDescription",
+								"form",
+								"keyStatus"
 							]
 						},
 						"usage": {
@@ -3738,9 +3958,24 @@
 								},
 								"dailyMax": {
 									"type": "string"
+								},
+								"model": {
+									"type": "string"
+								},
+								"models": {
+									"type": "string"
+								},
+								"keyForNewAddress": {
+									"type": "string"
 								}
 							},
-							"required": ["baseUrl", "dailyMax"]
+							"required": [
+								"baseUrl",
+								"dailyMax",
+								"model",
+								"models",
+								"keyForNewAddress"
+							]
 						},
 						"toast": {
 							"type": "object",
@@ -3757,13 +3992,17 @@
 								},
 								"keyForOldAddress": {
 									"type": "string"
+								},
+								"chainChanged": {
+									"type": "string"
 								}
 							},
 							"required": [
 								"saved",
 								"saveError",
 								"noEncryptionKey",
-								"keyForOldAddress"
+								"keyForOldAddress",
+								"chainChanged"
 							]
 						}
 					},
@@ -3774,6 +4013,7 @@
 						"retry",
 						"fields",
 						"key",
+						"chain",
 						"usage",
 						"validation",
 						"toast"

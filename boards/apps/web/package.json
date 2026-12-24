@@ -108,6 +108,7 @@
 	},
 	"devDependencies": {
 		"@babel/core": "^8.0.6",
+		"@kaneo/forest": "workspace:*",
 		"@kaneo/forms": "workspace:*",
 		"@kaneo/libs": "workspace:*",
 		"@kaneo/permissions": "workspace:*",
