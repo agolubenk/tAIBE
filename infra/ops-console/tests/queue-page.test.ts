@@ -1035,6 +1035,11 @@ describe('шапка, Гант и справка (просьба владель�
     expect(html).not.toContain('hb-short')
   })
 
+  it('телефон: выбор группировки «Хода работ» — строкой ниже, метка «обновлено» не за краем экрана (OPSP-37)', () => {
+    expect(phone).toContain('#agents .sec-head { flex-wrap: wrap; }')
+    expect(phone).toContain('#agents .sec-head .oq-lanes { order: 3; flex-basis: 100%; max-width: 100%; }')
+  })
+
   it('кнопки-значки названы для экранного чтения и подсказкой', () => {
     const bar = html.slice(html.indexOf('<div class="head-bar" id="head-bar">'), html.indexOf('<!-- Форма «Поставить задачу»'))
     expect(bar).toMatch(/id="compose-open"[^>]*aria-label="Поставить задачу" title="Поставить задачу"/)
