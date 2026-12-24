@@ -4,7 +4,9 @@ import { forestKeys } from "./forest-keys";
 
 // no-product-map is configuration (CLAUDE_MEM_PROJECTS): it does not change
 // without a deploy, so polling it wastes 30 requests an hour for every open
-// card (TB-255). A new mount reads it again.
+// card (TB-255). The app turns refetching on mount off by default, so this one
+// is turned on here: a reopened card still notices a redeploy that fixed the
+// map.
 export function memoryRefetchInterval(query: {
   state: { data?: { reason?: string | null } };
 }): number | false {
@@ -18,6 +20,7 @@ function useCardMemory(workspaceId: string, taskId: string, enabled = true) {
     queryKey: [...forestKeys.card(workspaceId, taskId), "memory"],
     queryFn: () => getCardMemory(workspaceId, taskId),
     enabled: enabled && Boolean(workspaceId && taskId),
+    refetchOnMount: true,
     refetchInterval: memoryRefetchInterval,
   });
 }
