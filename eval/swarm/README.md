@@ -31,7 +31,7 @@
 ## Бесплатные провайдеры (IDEA-7)
 
 При `--model free` (по умолчанию) рой сначала спрашивает бесплатных OpenAI-совместимых провайдеров, у которых есть
-ключ в окружении: `GROQ_API_KEY`, `CEREBRAS_API_KEY`, `GOOGLE_AI_STUDIO_API_KEY`, `MISTRAL_API_KEY`,
+ключ в окружении (переменные процесса или `infra/llm-gateway/.env` основной папки): `GROQ_API_KEY`, `CEREBRAS_API_KEY`, `GOOGLE_AI_STUDIO_API_KEY`, `MISTRAL_API_KEY`,
 `GITHUB_MODELS_TOKEN`, `CLOUDFLARE_WORKERS_AI_TOKEN` (+ `CLOUDFLARE_ACCOUNT_ID`), `NVIDIA_NIM_API_KEY`,
 `SAMBANOVA_API_KEY`, `HF_TOKEN`. Модель и адрес провайдера переопределяются `<ID>_MODEL` и `<ID>_BASE_URL`.
 Ключа нет — провайдер пропускается; если не ответил никто, остаётся прежний путь: пул шлюза `free`

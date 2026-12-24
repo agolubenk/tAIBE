@@ -34,9 +34,28 @@ PROVIDERS = (
 )
 
 
+def _read_env_file(path):
+    out = {}
+    try:
+        with open(path, encoding="utf-8") as f:
+            for raw in f:
+                line = raw.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                out[k.strip().removeprefix("export ").strip()] = v.strip().strip('"').strip("'")
+    except OSError:
+        pass
+    return out
+
+
+REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+
+
 def configured(env=None):
     """Провайдеры с ключом в окружении: [{id, key, url, model}] в порядке приоритета."""
-    env = os.environ if env is None else env
+    if env is None:
+        env = {**_read_env_file(os.path.join(REPO, "infra", "llm-gateway", ".env")), **os.environ}
     out = []
     for spec in PROVIDERS:
         key = (env.get(spec["key"]) or "").strip()
