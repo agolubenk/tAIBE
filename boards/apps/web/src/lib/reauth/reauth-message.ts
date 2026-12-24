@@ -10,6 +10,9 @@ export type ReauthMessage = {
   codeGone?: true;
 };
 
+// The longest wait still shown in seconds (TB-276).
+const SECONDS_LIMIT = 120;
+
 const BY_CODE: Record<string, ReauthMessage> = {
   [REAUTH_ERRORS.invalidPassword]: {
     key: "auth:reauth.errors.invalidPassword",
@@ -41,12 +44,19 @@ const BY_CODE: Record<string, ReauthMessage> = {
 export function reauthMessage(failure: Failure): ReauthMessage {
   if (failure.status === 0) return { key: "auth:reauth.errors.offline" };
   if (failure.status === 429) {
-    return failure.retryAfter
-      ? {
-          key: "auth:reauth.errors.rateLimitedFor",
-          values: { seconds: failure.retryAfter },
-        }
-      : { key: "auth:reauth.errors.rateLimited" };
+    if (!failure.retryAfter) return { key: "auth:reauth.errors.rateLimited" };
+    // From two minutes a number of seconds is hard to read («через 3412 с»),
+    // so the text switches to whole minutes, rounded up (TB-276).
+    if (failure.retryAfter >= SECONDS_LIMIT) {
+      return {
+        key: "auth:reauth.errors.rateLimitedForMinutes",
+        values: { minutes: Math.ceil(failure.retryAfter / 60) },
+      };
+    }
+    return {
+      key: "auth:reauth.errors.rateLimitedFor",
+      values: { seconds: failure.retryAfter },
+    };
   }
   const known = BY_CODE[failure.code];
   if (known) return known;
