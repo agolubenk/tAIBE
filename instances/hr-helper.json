@@ -223,6 +223,17 @@
       ]
     ]
   },
+  "deploy": {
+    "workflow": "deploy-contabo.yml",
+    "base_url": "https://app.hrhelper.space",
+    "probes": [
+      {"path": "/api/v1/health/ready", "codes": [200]},
+      {"path": "/", "codes": [200, 301, 302, 303, 307, 308]},
+      {"path": "/login", "codes": [200]}
+    ],
+    "timeout_min": 120,
+    "start_wait_min": 10
+  },
   "council": {
     "file": "docs/ai/council.json"
   }
