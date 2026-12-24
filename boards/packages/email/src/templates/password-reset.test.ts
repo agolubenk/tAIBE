@@ -13,7 +13,7 @@ describe("PasswordResetEmail", () => {
       }),
     );
     expect(html).toContain("Сброс пароля");
-    expect(html).toContain("Письмо безопасности Kaneo");
+    expect(html).toContain("Письмо безопасности tAI-Boards");
     expect(html).not.toContain("Reset your password");
   });
 
@@ -25,6 +25,6 @@ describe("PasswordResetEmail", () => {
       }),
     );
     expect(html).toContain("Reset your password");
-    expect(html).toContain("Kaneo security email");
+    expect(html).toContain("tAI-Boards security email");
   });
 });

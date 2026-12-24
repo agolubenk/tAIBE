@@ -12,7 +12,7 @@ describe("ReauthCodeEmail (TB-31 R-5)", () => {
     expect(html).toContain("Confirm it&#x27;s you");
     expect(html).toContain("This code expires in 10 minutes.");
     // Not the sign-in copy: this code does not sign anyone in.
-    expect(html).not.toContain("Sign in to Kaneo");
+    expect(html).not.toContain("Sign in to tAI-Boards");
   });
 
   it.each([
@@ -41,13 +41,13 @@ describe("ReauthCodeEmail (TB-31 R-5)", () => {
 
   it("puts the code in a subject in the user's language", () => {
     expect(reauthCodeSubject("123456", "ru-RU")).toBe(
-      "123456 — код подтверждения Kaneo",
+      "123456 — код подтверждения tAI-Boards",
     );
     expect(reauthCodeSubject("123456", "de-DE")).toBe(
-      "123456 is your Kaneo confirmation code",
+      "123456 is your tAI-Boards confirmation code",
     );
     expect(reauthCodeSubject("123456", null)).toBe(
-      "123456 is your Kaneo confirmation code",
+      "123456 is your tAI-Boards confirmation code",
     );
   });
 });

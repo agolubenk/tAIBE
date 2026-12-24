@@ -45,43 +45,43 @@ type Locale = "en" | "ru";
 const messages: Record<EmailChangeNoticeKind, Record<Locale, Copy>> = {
   changed: {
     en: {
-      subject: "The email of your Kaneo account was changed",
+      subject: "The email of your tAI-Boards account was changed",
       title: "The email was changed",
       subtitle: (newEmail) =>
         `The account's email is now ${newEmail}. Sign in with the new address.`,
       noteTitle: "Wasn't you?",
-      note: "Other sessions were signed out. If you did not change the email, contact the administrator of this Kaneo instance.",
+      note: "Other sessions were signed out. If you did not change the email, contact the administrator of this tAI-Boards instance.",
     },
     ru: {
-      subject: "Email аккаунта Kaneo изменён",
+      subject: "Email аккаунта tAI-Boards изменён",
       title: "Email изменён",
       subtitle: (newEmail) =>
         `Теперь email аккаунта — ${newEmail}. Входите с новым адресом.`,
       noteTitle: "Это были не вы?",
-      note: "Остальные сессии завершены. Если вы не меняли email, обратитесь к администратору этого экземпляра Kaneo.",
+      note: "Остальные сессии завершены. Если вы не меняли email, обратитесь к администратору этого экземпляра tAI-Boards.",
     },
   },
   "admin-changed": {
     en: {
-      subject: "An administrator changed the email of your Kaneo account",
+      subject: "An administrator changed the email of your tAI-Boards account",
       title: "An administrator changed the email",
       subtitle: (newEmail) =>
-        `An administrator of this Kaneo instance set the account's email to ${newEmail}. Every session was signed out. Sign in with the new address.`,
+        `An administrator of this tAI-Boards instance set the account's email to ${newEmail}. Every session was signed out. Sign in with the new address.`,
       noteTitle: "Didn't ask for this?",
-      note: "Contact the administrator of this Kaneo instance.",
+      note: "Contact the administrator of this tAI-Boards instance.",
     },
     ru: {
-      subject: "Администратор изменил email аккаунта Kaneo",
+      subject: "Администратор изменил email аккаунта tAI-Boards",
       title: "Администратор изменил email",
       subtitle: (newEmail) =>
-        `Администратор этого экземпляра Kaneo сменил email аккаунта на ${newEmail}. Все сессии завершены. Входите с новым адресом.`,
+        `Администратор этого экземпляра tAI-Boards сменил email аккаунта на ${newEmail}. Все сессии завершены. Входите с новым адресом.`,
       noteTitle: "Вы об этом не просили?",
-      note: "Обратитесь к администратору этого экземпляра Kaneo.",
+      note: "Обратитесь к администратору этого экземпляра tAI-Boards.",
     },
   },
   "not-me": {
     en: {
-      subject: "Change the password of your Kaneo account",
+      subject: "Change the password of your tAI-Boards account",
       title: "The email change was stopped",
       subtitle: () =>
         "The request was removed, passkeys and API keys added since it were deleted, and every session was signed out.",
@@ -90,7 +90,7 @@ const messages: Record<EmailChangeNoticeKind, Record<Locale, Copy>> = {
       cta: "Reset the password",
     },
     ru: {
-      subject: "Смените пароль аккаунта Kaneo",
+      subject: "Смените пароль аккаунта tAI-Boards",
       title: "Смена email остановлена",
       subtitle: () =>
         "Запрос удалён, ключи входа и API-ключи, добавленные после него, удалены, все сессии завершены.",
