@@ -59,7 +59,21 @@ PY
 # не обновляет, а выкладка t-boards меняет только сервер (TB-105: 12.11 агенты не могли запросить close_task — в сборке
 # 04.11 не было doneRef). Предупреждение, не ошибка: хаб работает, устарели только схемы инструментов t-boards.
 boards_mcp_warnings() {
-  local pkg="$SERVE_ROOT/boards/packages/mcp" entry newer pid etime days secs started built
+  local pkg="$SERVE_ROOT/boards/packages/mcp" entry newer pid etime days secs started built store
+  # TB-262: node_modules основного checkout не должны смотреть в .pnpm удалённого worktree:
+  # после уборки worktree остаются битые ссылки, и t-boards в хабе падает «outcome unknown».
+  store="$(python3 -I -c 'import json, sys
+try:
+    print(json.load(open(sys.argv[1])).get("virtualStoreDir") or "")
+except Exception:
+    print("")' "$SERVE_ROOT/boards/node_modules/.modules.yaml" 2>/dev/null || true)"
+  case "$store" in
+    *worktrees/*)
+      if [ ! -d "$SERVE_ROOT/boards/node_modules/$store" ]; then
+        echo "  ⚠ t-boards: node_modules основного checkout смотрят в $store, а его нет (worktree удалён) — починка: (cd $SERVE_ROOT/boards && CI=true pnpm install --frozen-lockfile --config.virtual-store-dir=node_modules/.pnpm)"
+      fi
+      ;;
+  esac
   entry="$pkg/dist/index.js"
   [ -f "$entry" ] || return 0
   newer="$(find "$pkg/src" "$SERVE_ROOT/boards/packages/agent-format/src" -type f -newer "$entry" 2>/dev/null | head -1 || true)"
