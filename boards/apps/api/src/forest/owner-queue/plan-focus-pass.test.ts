@@ -15,6 +15,7 @@ import type { OwnerQueueConfig } from "./queue-config";
 const WS = "hr-helper-lavaeon";
 const config: OwnerQueueConfig = {
   url: "https://ops.test",
+  publicUrl: "https://ops.test",
   tokenFile: "/dev/null",
   tokenName: "token:t-boards",
   products: new Map([["ws-lav", "hr-helper"]]),

@@ -6,6 +6,7 @@ import {
   guardRunTable,
 } from "../../apps/api/src/database/forest-schema";
 import { resetTestDatabase } from "./helpers/database";
+import { PERMANENT_MAX } from "../../apps/api/src/forest/read/list-permanent";
 import { addTask, createForest, relate } from "./helpers/forest";
 
 type Forest = Awaited<ReturnType<typeof createForest>>;
@@ -108,6 +109,114 @@ describe("API integration: GET permanent shows the lanes (rule 5)", () => {
       urgency: "review",
     });
     expect(lanes.focus?.[0]).toMatchObject({ taskId: focus.id, urgency: null });
+  });
+});
+
+describe("API integration: GET permanent — last run ties and the total (TB-306)", () => {
+  beforeEach(resetTestDatabase);
+
+  it("picks the last run by attempt, run_id, ran_at and id when run_created_at ties", async () => {
+    const forest = await createForest();
+    const card = await categorize(forest, "Сторож", "check", GUARD);
+    const at = new Date("2026-12-01T10:00:00.000Z");
+    const base = {
+      workspaceId: forest.workspace.id,
+      taskId: card.id,
+      source: "ci" as const,
+      runCreatedAt: at,
+      ranAt: at,
+    };
+    await db.insert(guardRunTable).values([
+      {
+        ...base,
+        id: "run-a1",
+        status: "red",
+        runUrl: "https://example.test/1",
+        attempt: 1,
+        runId: 1,
+      },
+      {
+        ...base,
+        id: "run-a2",
+        status: "red",
+        runUrl: "https://example.test/2",
+        attempt: 1,
+        runId: 2,
+      },
+      {
+        ...base,
+        id: "run-b1",
+        status: "red",
+        runUrl: "https://example.test/3",
+        attempt: 1,
+        runId: 2,
+        ranAt: new Date(at.getTime() + 1000),
+      },
+      {
+        ...base,
+        id: "run-b2",
+        status: "green",
+        runUrl: "https://example.test/4",
+        attempt: 1,
+        runId: 2,
+        ranAt: new Date(at.getTime() + 1000),
+      },
+    ]);
+    const list = async () => {
+      const res = await forest.owner(`/permanent`);
+      expect(res.status).toBe(200);
+      const lanes = res.body.lanes as Record<string, Card[]>;
+      return lanes.check?.find((item) => item.taskId === card.id);
+    };
+    expect((await list())?.lastRun?.status).toBe("green");
+    expect(
+      ((await list())?.lastRun as { runUrl?: string } | null)?.runUrl,
+    ).toBe("https://example.test/4");
+
+    await db.insert(guardRunTable).values({
+      ...base,
+      id: "run-c",
+      status: "red",
+      runUrl: "https://example.test/5",
+      attempt: 2,
+      runId: 0,
+    });
+    expect((await list())?.lastRun?.status).toBe("red");
+    expect(
+      ((await list())?.lastRun as { runUrl?: string } | null)?.runUrl,
+    ).toBe("https://example.test/5");
+  });
+
+  it("counts every permanent card in total beyond the 200-card limit", async () => {
+    const forest = await createForest();
+    const count = PERMANENT_MAX + 1;
+    const tasks = await db
+      .insert(schema.taskTable)
+      .values(
+        Array.from({ length: count }, (_, index) => ({
+          projectId: forest.project.id,
+          title: `Постоянная ${index}`,
+          status: "to-do",
+          number: index + 1,
+          position: index + 1,
+        })),
+      )
+      .returning();
+    await db.insert(cardMetaTable).values(
+      tasks.map((task) => ({
+        taskId: task.id,
+        workspaceId: forest.workspace.id,
+        permanence: "check" as const,
+        permanenceParams: GUARD,
+        updatedBy: forest.ownerId,
+      })),
+    );
+
+    const res = await forest.owner(`/permanent`);
+    expect(res.status).toBe(200);
+    expect(res.body.total).toBe(count);
+    const lanes = res.body.lanes as Record<string, Card[]>;
+    expect(lanes.check).toHaveLength(PERMANENT_MAX);
   });
 });
 

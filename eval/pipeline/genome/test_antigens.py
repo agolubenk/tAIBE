@@ -35,6 +35,12 @@ def bash(command):
 
 
 CASES = {
+    'long-bash-output': {
+        'fire': [bash('cat apps/api/package.json'), bash('git show HEAD:boards/apps/api/src/task/schema.ts'),
+                 bash('rg -n "export " apps/api/src')],
+        'quiet': [bash('cat apps/api/package.json | head -40'), bash('git show HEAD:file > /tmp/x'),
+                  bash('rg -n "export " apps/api/src | head -20'), bash('cat apps/api/package.json | wc -l')],
+    },
     'git-replay': {
         'fire': [bash('git replay --onto main topic')],
         'quiet': [bash('git log --oneline -1\necho replay done')],

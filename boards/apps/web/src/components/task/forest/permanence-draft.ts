@@ -1,3 +1,4 @@
+import { PERMANENCE, type Permanence } from "@kaneo/forest";
 import type { CardMetaPatch } from "@/fetchers/forest/update-card-meta";
 import type { CardMeta } from "./card-types";
 
@@ -5,13 +6,8 @@ import type { CardMeta } from "./card-types";
 // form text. The API checks the params again (400 permanence_invalid); the
 // form marks only what it can see: a required field left empty, a number out
 // of range.
-export const PERMANENCE_CATEGORIES = [
-  "check",
-  "periodic",
-  "focus",
-  "accepted",
-] as const satisfies ReadonlyArray<NonNullable<CardMeta["permanence"]>>;
-export type PermanenceCategory = (typeof PERMANENCE_CATEGORIES)[number];
+export const PERMANENCE_CATEGORIES = PERMANENCE;
+export type PermanenceCategory = Permanence;
 
 export const GUARD_KINDS = ["test", "script", "query", "ci"] as const;
 type GuardKind = (typeof GUARD_KINDS)[number];

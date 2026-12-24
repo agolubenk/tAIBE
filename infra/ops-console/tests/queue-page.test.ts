@@ -1035,6 +1035,11 @@ describe('шапка, Гант и справка (просьба владель�
     expect(html).not.toContain('hb-short')
   })
 
+  it('телефон: выбор группировки «Хода работ» — строкой ниже, метка «обновлено» не за краем экрана (OPSP-37)', () => {
+    expect(phone).toContain('#agents .sec-head { flex-wrap: wrap; }')
+    expect(phone).toContain('#agents .sec-head .oq-lanes { order: 3; flex-basis: 100%; max-width: 100%; }')
+  })
+
   it('кнопки-значки названы для экранного чтения и подсказкой', () => {
     const bar = html.slice(html.indexOf('<div class="head-bar" id="head-bar">'), html.indexOf('<!-- Форма «Поставить задачу»'))
     expect(bar).toMatch(/id="compose-open"[^>]*aria-label="Поставить задачу" title="Поставить задачу"/)
@@ -1298,6 +1303,12 @@ describe('раскладка «Одной очередью» / «По разде
     // В разметке инструкция — в разделе сервера, перед списком; ссылка «как подключиться» ведёт на неё.
     expect(html).toMatch(/<section data-section="server" id="sec-server">[\s\S]*?<div class="howto" id="ssh-howto">[\s\S]*?<div class="list"><\/div>\s*<\/section>/)
     expect(html).toContain('<a href="#ssh-howto">как подключиться</a>')
+    // Сама памятка — в «Памятках» (work/<продукт>-memo-…): в старом блоке только ссылка-кнопка, текста и команд нет.
+    const sshBlock = html.match(/<div class="howto" id="ssh-howto">[\s\S]*?<\/div>/)?.[0] ?? ''
+    expect(sshBlock).toContain('id="ssh-memo-open"')
+    expect(sshBlock).toContain('Памятки')
+    expect(sshBlock).not.toMatch(/ssh root@|ssh-add|~\/\.ssh/)
+    expect(html).toContain("var b = document.getElementById('memos-open');")
     expect(fnSource('paintLayout')).toContain('placeSshHowto(one);')
     const calls: string[] = []
     const howto = { id: 'ssh-howto' }

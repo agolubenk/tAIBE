@@ -14,6 +14,7 @@ import type { OwnerQueueConfig } from "./queue-config";
 const WS = "aiboards-eval";
 const config: OwnerQueueConfig = {
   url: "http://queue.test",
+  publicUrl: "https://queue.hrhelper.space",
   tokenFile: "/dev/null",
   tokenName: "token:t-boards",
   products: new Map([["ws-eval", "hr-helper"]]),

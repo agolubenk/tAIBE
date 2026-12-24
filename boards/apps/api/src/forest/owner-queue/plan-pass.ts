@@ -321,7 +321,7 @@ export async function planPass(
         named: owner.named,
         reverts: owner.reverts,
         products,
-        url: deps.config.url,
+        url: deps.config.publicUrl,
         today: localDate(now),
         now,
       });

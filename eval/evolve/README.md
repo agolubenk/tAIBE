@@ -82,6 +82,15 @@ The merge is done by the owner's scheduled job, not by a Claude session: the ses
 no `gh`, `git push` or `git commit`. A scheduled run outside 03:00–08:00 (a Mac asleep at 05:00 starts the job on
 wake) logs and waits for the next night, so it never spends daytime quota; `--force` runs it now.
 
+Layer CI blocks a layer PR without an accepted A/B verdict for the version it brings (SE-48, owner 24.12,
+`taibe-d-se48-verdict-ci-2412` = B): job `verdicts` runs `verdict_check.py` on every changed artifact of a judged
+kind and looks up its blob among the blobs `verdicts.jsonl` names by commit id. Notice — an accepted win (the current
+version won). Error, and the job fails — no verdict for this version (judge the branch version and record it with
+`ab.py --record` before the merge), an accepted loss, or a verdict that is `brak` / `insufficient`. A changed artifact
+without cases or a new file (no previous version to judge) is only a warning, since no verdict is possible for it; the
+nightly run puts it in the cases queue. The job fetches the history's commits and trees without old blobs
+(`filter: blob:none`, about 6 MB on 26.11).
+
 ### Statuses and thresholds (`quality.py`)
 
 Every verdict is `accepted`, `brak` or `insufficient`, with its reasons. Only `accepted` acts.
