@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
-import { withAgentIdentity } from "./agent-identity.js";
+import { withAgentIdentity, withSession } from "./agent-identity.js";
 import { KaneoClient } from "./client.js";
 import { rememberSessionMeta } from "./session-meta.js";
 
@@ -75,6 +75,38 @@ describe("KaneoClient", () => {
     expect(headers.get("x-t-boards-prompt")).toBe("ba9876543210");
     expect(headers.get("x-t-boards-wake")).toBe("human");
     expect(headers.get("x-t-boards-parent")).toBe("r.abcd.ef01");
+  });
+
+  it("sends the session label as a header only when a header can carry it", async () => {
+    const auth = {
+      getAccessToken: vi.fn().mockResolvedValue("token-123"),
+      clearToken: vi.fn().mockResolvedValue(undefined),
+    };
+    const fetchMock = vi
+      .fn()
+      .mockImplementation(() =>
+        Promise.resolve(
+          new Response(JSON.stringify({ ok: true }), { status: 200 }),
+        ),
+      );
+    globalThis.fetch = fetchMock as typeof fetch;
+    const client = new KaneoClient({
+      baseUrl: "https://api.example.com",
+      auth: auth as never,
+    });
+
+    await withSession("night-1", () => client.json("/api/project"));
+    await withSession("наследник", () => client.json("/api/project"));
+
+    const latin = new Headers(
+      (fetchMock.mock.calls[0] as [string, RequestInit])[1].headers,
+    );
+    const cyrillic = new Headers(
+      (fetchMock.mock.calls[1] as [string, RequestInit])[1].headers,
+    );
+    expect(latin.get("x-t-boards-session")).toBe("night-1");
+    expect(cyrillic.get("x-t-boards-session")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("clears the cached token and retries once after a 401", async () => {

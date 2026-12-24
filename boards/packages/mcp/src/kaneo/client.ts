@@ -113,18 +113,21 @@ export class KaneoClient {
     )) {
       if (!headers.has(name)) headers.set(name, value);
     }
-    let request: RequestInit | undefined =
+    // A server without agent identities tells sessions apart by header; the
+    // label may be Unicode, which a header value cannot carry (ByteString).
+    const label = currentSessionLabel() ?? identity?.session;
+    if (
+      label &&
+      !headers.has("x-t-boards-session") &&
+      [...label].every((char) => (char.codePointAt(0) ?? 0) <= 0xff)
+    ) {
+      headers.set("x-t-boards-session", label);
+    }
+    const request: RequestInit | undefined =
       [...headers.keys()].length > 0 ? { ...init, headers } : init;
     if (identity && this.agentKeys) {
       const res = await this.agentFetch(identity, path, request);
       if (res) return res;
-      // A server without agent identities tells sessions apart by header.
-      // The label may be Unicode, which a header value cannot carry as is;
-      // that path existed only for old servers, which required it.
-      if (identity.session && !headers.has("x-t-boards-session")) {
-        headers.set("x-t-boards-session", identity.session);
-        request = { ...init, headers };
-      }
     }
     const res = await this.send(
       path,
