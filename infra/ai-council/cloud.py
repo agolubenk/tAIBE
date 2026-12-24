@@ -510,7 +510,8 @@ class CloudClient:
             return 0
         slug = self._product_slug()
         key = f"import:{slug}"
-        since = min(int(time.time()) - self.budget.window_hours * 3600, day_start())
+        now_ts = int(time.time())
+        since = min(now_ts - self.budget.window_hours * 3600, day_start(), now_ts - 86400)
         try:
             rows = self.store.q(
                 "SELECT run_id, role, provider, model, tokens_in, tokens_out, usd, ms, ok, refused, "
@@ -626,7 +627,7 @@ class CloudClient:
                 self.log(f"    ⚠ резерв cloud_usage #{reservation} не найден — пишу факт новой строкой")
                 self.ledger.x(
                     "INSERT INTO cloud_usage (run_id, product, role, provider, model, tokens_in, tokens_out, "
-                    "usd, ms, ok, refused, error, created_at, reserved) VALUES (?,?,?,?,?,?,?,?,?,?,?,'',?,0)",
+                    "usd, ms, ok, refused, error, created_at, reserved) VALUES (?,?,?,?,?,?,?,?,?,?,'',?,?,0)",
                     (run_id, self._product_slug(), role, contour, model, result.tokens_in,
                      result.tokens_out, usd, result.ms, 1 if result.ok else 0, result.error, now_ts))
         except Exception as exc:                        # noqa: BLE001 — учёт не роняет прогон

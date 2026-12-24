@@ -95,7 +95,7 @@ class SharedLedger:
         self.conn.executescript(SCHEMA)
         row = self.conn.execute("SELECT MAX(version) v FROM schema_version").fetchone()
         if row["v"] is None:
-            self.conn.execute("INSERT INTO schema_version (version, applied_at) VALUES (?, ?)",
+            self.conn.execute("INSERT OR IGNORE INTO schema_version (version, applied_at) VALUES (?, ?)",
                               (SCHEMA_VERSION, int(time.time())))
 
     def q(self, sql: str, params: tuple = ()) -> list[dict]:
