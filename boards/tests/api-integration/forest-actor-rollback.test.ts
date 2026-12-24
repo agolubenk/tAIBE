@@ -558,6 +558,30 @@ describe("API integration: rollback of one actor (R-023 S43-1)", () => {
     expect((await task(t.id))?.title).toBe("y");
   });
 
+  it("rolls back a meta edit of a card that sits in a final column", async () => {
+    const forest = await createForest();
+    const actor = `key:${await keyId(forest)}`;
+    const t = await addTask(forest.project.id, "x");
+    if (!t) throw new Error("no task");
+    await metaAs(actor, forest.workspace.id, t.id, { branch: "b1" });
+    const since = await dbNow();
+    await metaAs(actor, forest.workspace.id, t.id, { branch: "b2" });
+    await db
+      .update(schema.taskTable)
+      .set({ status: "done" })
+      .where(eq(schema.taskTable.id, t.id));
+    await disableKey(actor.slice(4));
+
+    const res = await rollback(forest, actor, since, 1);
+    expect(res.status).toBe(200);
+    expect(res.body.counts).toMatchObject({ reverted: 1, failed: 0 });
+    const [meta] = await db
+      .select()
+      .from(cardMetaTable)
+      .where(eq(cardMetaTable.taskId, t.id));
+    expect(meta?.branch).toBe("b1");
+  });
+
   it("reports a card whose edits are all conflicts", async () => {
     const forest = await createForest();
     const actor = `key:${await keyId(forest)}`;

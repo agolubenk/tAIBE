@@ -87,7 +87,11 @@ export async function setCardMeta(input: {
     if (permanence && revision === undefined) {
       revision = current ? metaRevision(current.updatedAt) : null;
     }
-    if (input.executor) await assertCategoryFits(input.executor, taskId);
+    // Only a category write moves the card between the board and the project
+    // tree; other meta fields must not hit the final-column guard.
+    if (input.executor && permanence?.permanence) {
+      await assertCategoryFits(input.executor, taskId);
+    }
   } catch (error) {
     if (error instanceof ForestError) await journal("denied", error.message);
     throw error;
