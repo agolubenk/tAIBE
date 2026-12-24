@@ -56,7 +56,6 @@
     ]
   },
   "disabledMcpjsonServers": [
-    "ai-council",
     "notion"
   ],
   "env": {

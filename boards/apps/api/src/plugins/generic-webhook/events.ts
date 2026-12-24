@@ -8,6 +8,7 @@ import {
   userTable,
   workspaceTable,
 } from "../../database/schema";
+import { trackHandler } from "../../events/in-flight";
 import { safeOutboundError } from "../../utils/outbound-request";
 import type {
   PluginContext,
@@ -165,29 +166,33 @@ async function deliverWebhookEvent(
   try {
     await postToGenericWebhook(config.webhookUrl, payload, config.secret);
 
-    void persistWebhookHealth(projectId, (currentConfig) => ({
-      ...currentConfig,
-      health: {
-        ...currentConfig.health,
-        lastSuccessAt: new Date().toISOString(),
-        lastFailureMessage: undefined,
-        lastAttempt: attempt,
-      },
-    }));
+    void trackHandler(
+      persistWebhookHealth(projectId, (currentConfig) => ({
+        ...currentConfig,
+        health: {
+          ...currentConfig.health,
+          lastSuccessAt: new Date().toISOString(),
+          lastFailureMessage: undefined,
+          lastAttempt: attempt,
+        },
+      })),
+    );
     return true;
   } catch (error) {
     const message = safeOutboundError(error);
 
-    void persistWebhookHealth(projectId, (currentConfig) => ({
-      ...currentConfig,
-      health: {
-        ...currentConfig.health,
-        lastFailureAt: new Date().toISOString(),
-        lastFailureMessage: message,
-        failureCount: (currentConfig.health?.failureCount ?? 0) + 1,
-        lastAttempt: attempt,
-      },
-    }));
+    void trackHandler(
+      persistWebhookHealth(projectId, (currentConfig) => ({
+        ...currentConfig,
+        health: {
+          ...currentConfig.health,
+          lastFailureAt: new Date().toISOString(),
+          lastFailureMessage: message,
+          failureCount: (currentConfig.health?.failureCount ?? 0) + 1,
+          lastAttempt: attempt,
+        },
+      })),
+    );
 
     console.error("postToGenericWebhook failed", {
       error: message,

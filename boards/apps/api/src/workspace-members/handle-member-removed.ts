@@ -1,6 +1,7 @@
 import { syncWorkspaceSeats } from "../billing/controllers/sync-seats";
 import { removeOwnerAgents } from "../agent-identity/owner-agents";
 import { publishEvent } from "../events";
+import { runInBackground } from "../events/in-flight";
 import { clearMemberProjectAccess } from "../project-access/clear-member-project-access";
 import { hasInstanceAdminRole } from "../utils/instance-admin-role";
 import { revokeWorkspaceConnections } from "../ws";
@@ -24,7 +25,8 @@ export async function handleMemberRemoved(removal: {
       role: userRole ?? null,
     });
   }
-  void syncWorkspaceSeats(workspaceId).catch((error) => {
-    console.error("Seat sync after member remove failed:", error);
-  });
+  runInBackground(
+    "Seat sync after member remove failed:",
+    syncWorkspaceSeats(workspaceId),
+  );
 }
