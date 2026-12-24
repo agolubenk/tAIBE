@@ -49,9 +49,15 @@ function decide(input: {
 }): Decision | null {
   // An answer not applied yet goes first: a new decision would replace it.
   if (input.open) return null;
+  const allLate = new Set(
+    input.forecastRows
+      .filter((row) => row.lag > 0 && row.open.length > 0)
+      .map((row) => row.id),
+  );
   const late = withBacklogs(
     dueRows(input.forecastRows, input.perDay),
     input.rows,
+    allLate,
   );
   const stateDoc = input.docs.find(
     (doc) => doc.id === dueStateId(input.product),

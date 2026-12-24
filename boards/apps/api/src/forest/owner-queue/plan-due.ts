@@ -169,8 +169,12 @@ export function backlogRow(
 }
 
 // The late rows with the backlog row of each; plan — the rows of the product.
-export function withBacklogs(late: DueRow[], plan: PlanRow[]): DueRow[] {
-  const ids = new Set(late.map((row) => row.id));
+export function withBacklogs(
+  late: DueRow[],
+  plan: PlanRow[],
+  allLate?: ReadonlySet<string>,
+): DueRow[] {
+  const ids = allLate ?? new Set(late.map((row) => row.id));
   return late.map((due) => {
     const row = plan.find((one) => one.id === due.id);
     const to = row ? backlogRow(row, plan, ids)?.id : undefined;
@@ -280,6 +284,8 @@ export function dueItemData(input: {
     moveTo: Object.fromEntries(late.map((row) => [row.id, row.eta])),
     // «Держать срок»: the cut cards the body names; the answer moves these.
     due: late,
+    // Each row's backlog is named or absent: applying never discovers a new one.
+    toNamed: true,
     options,
     added: input.today,
     source: DUE_SOURCE,
