@@ -48,6 +48,8 @@ jobs:
           python3 selftest_owui_client.py
           python3 selftest_lens_cycle.py
           python3 -I test_review_post.py
+      - name: mcp-hub (python)
+        run: python3 -I -m unittest discover -s infra/mcp-hub -p 'test_*.py'
       - name: local-leaves dispatcher
         env:
           LOCAL_LEAVES_DOCKER_TEST: "1"
