@@ -301,7 +301,7 @@ export async function resolveActiveSession(
 ): Promise<SessionResolution | null> {
   const session = await resolveSession(token)
   if (!session) return null
-  const { platformId, ssoCheckedAt, createdAt, ...user } = session
+  const { platformId, ssoCheckedAt, ...user } = session
   if (!platformId) return { user, outage: false, throttled: false }
   const env = getEnv()
   if (!ssoEnabled(env)) return null
@@ -319,7 +319,8 @@ export async function resolveActiveSession(
   if (opts.action) {
     need = now - checkedAt >= SSO_ACTION_FRESH_MS
     if (inOutage && failedAt !== undefined && now < failedAt + SSO_RETRY_ACTION_MS) need = false
-    if (need && !takeActionCheck(user.id, now)) need = false
+    // Лимит сверок перед действиями исчерпан — действие не выполняем без свежего подтверждения: 503.
+    if (need && !takeActionCheck(user.id, now)) return { user, outage: inOutage, throttled: true }
   } else {
     need = now - checkedAt >= SSO_RECHECK_MS
     if (inOutage && failedAt !== undefined && now < failedAt + SSO_RETRY_VIEW_MS) need = false

@@ -34,7 +34,6 @@ export async function createSession(userId: number, ip: string, ttlMs = SESSION_
 export interface SessionRow extends SessionUser {
   platformId: string | null
   ssoCheckedAt: Date | null
-  createdAt: Date
 }
 
 export async function resolveSession(token: string | undefined): Promise<SessionRow | null> {
@@ -49,7 +48,6 @@ export async function resolveSession(token: string | undefined): Promise<Session
       disabled: users.disabled,
       platformId: users.platformId,
       ssoCheckedAt: users.ssoCheckedAt,
-      createdAt: sessions.createdAt,
     })
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
@@ -65,7 +63,6 @@ export async function resolveSession(token: string | undefined): Promise<Session
     sso: u.platformId !== null,
     platformId: u.platformId,
     ssoCheckedAt: u.ssoCheckedAt,
-    createdAt: u.createdAt,
   }
 }
 

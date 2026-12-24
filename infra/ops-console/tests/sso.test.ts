@@ -432,6 +432,19 @@ describe('OPSP-8: сверка на изменяющих действиях и �
     expect(introspects()).toBe(1)
   })
 
+  it('исчерпан лимит сверок перед действиями (20/мин) — действие 503, а не по старой сверке', async () => {
+    const { session } = await ssoLogin(ownerIdentity)
+    const sso = api(app, session ?? '')
+    const general = (await sso.get('/settings')).json.general as Record<string, unknown>
+    product.introspect = { status: 200, body: { active: true, ...ownerIdentity } }
+    for (let i = 0; i < 20; i++) {
+      await checkedAgo(5_000)
+      expect((await sso.put('/settings/general', general)).status).toBe(200)
+    }
+    await checkedAgo(5_000)
+    expect((await sso.put('/settings/general', general)).status).toBe(503)
+  })
+
   it('продукт недоступен на действии: владельцу через платформу — 503, просмотр жив, повтор не сразу', async () => {
     const { session } = await ssoLogin(ownerIdentity)
     const sso = api(app, session ?? '')
