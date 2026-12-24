@@ -187,9 +187,11 @@ def select(results, tokens_a, tokens_b, share=0.6, minimum=2):
 def verdict_line(date, artifact, rev_a, rev_b, mode, judge, results, verdict):
     """The ledger row `--record` writes; the layer gate (verdict_check.py) reads its `status` and `pick`."""
     decisive = verdict['wins_a'] + verdict['wins_b']
-    # Only a verdict with at least the minimum of decisive cases and no broken answers counts as evidence; the rest
-    # is recorded as insufficient.
-    status = 'accepted' if decisive >= 2 and not verdict['broken'] else 'insufficient'
+    winner = max(verdict['wins_a'], verdict['wins_b'])
+    # The evidence bar of the nightly gate (README «Evidence»): at least 6 cases, 4 decisive, the winner at 80 % or
+    # more and no broken answers. A weaker manual run is recorded, but as insufficient — the layer gate refuses it.
+    strong = len(results) >= 6 and decisive >= 4 and not verdict['broken'] and winner * 5 >= decisive * 4
+    status = 'accepted' if strong else 'insufficient'
     return {'date': date, 'path': artifact, 'a': rev_a, 'b': rev_b, 'mode': mode, 'judge': judge,
             'status': status, 'cases': len(results), **verdict}
 

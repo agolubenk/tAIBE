@@ -171,16 +171,17 @@ class VerdictCheckTest(unittest.TestCase):
         self.write(SKILL, 'v2\n')
         v2 = self.commit('v2')
         import ab
-        res = [{'id': 'c%d' % i, 'winner': 'b'} for i in range(4)]
+        res = [{'id': 'c%d' % i, 'winner': 'b'} for i in range(5)] + [{'id': 'c5', 'winner': 'a'}]
         verdict = ab.select(res, 100, 120)
         row = ab.verdict_line('2026-12-24', SKILL, self.v1, v2, 'instructions', 'gateway:glm', res, verdict)
         self.assertEqual(row['status'], 'accepted')
         self.verdicts(row)
         self.commit('verdict')
         self.assertEqual(self.check(self.v1)[SKILL][0], 'notice')
-        # a verdict without enough decisive cases is recorded, but never satisfies the gate
-        row = ab.verdict_line('2026-12-24', SKILL, self.v1, v2, 'instructions', 'gateway:glm',
-                              [{'id': 'c0', 'winner': 'tie'}], ab.select([{'id': 'c0', 'winner': 'tie'}], 100, 120))
+        # below the nightly evidence bar (6 cases, 4 decisive, winner 80 %) is recorded but never satisfies the gate
+        res = [{'id': 'c%d' % i, 'winner': 'b'} for i in range(2)]
+        row = ab.verdict_line('2026-12-24', SKILL, self.v1, v2, 'instructions', 'gateway:glm', res,
+                              ab.select(res, 100, 120))
         self.assertEqual(row['status'], 'insufficient')
         self.verdicts(row)
         self.commit('insufficient')
