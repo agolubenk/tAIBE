@@ -16,7 +16,7 @@ import { encryptSecret } from '../lib/crypto'
 import { getGithubSettings, writeSetting } from '../settings/store'
 import { createToken, listTokens, revokeToken } from './auth'
 import { listProducts } from './products'
-import { COLLECTIONS, importDoc, type Scope } from './store'
+import { type Actor, COLLECTIONS, importDoc, movePlanDocs, type Scope } from './store'
 import { copyStore, diffStores, formatReport, reportStore } from './oq-copy'
 import type { Side } from './oq-raw'
 
@@ -100,8 +100,16 @@ async function main(): Promise<void> {
       if (bad) process.exitCode = 1
       return
     }
+    case 'move-plan-docs': {
+      // TB-211: строки плана и фокус продукта из полосы HR в его полосу. По умолчанию пробный прогон.
+      const owner: Actor = { name: 'oq-cli', scopes: ['owner'], products: '*' }
+      const moves = await movePlanDocs(owner, { dryRun: !args.includes('--apply') })
+      for (const m of moves) console.log(`${m.collection}/${m.id}: ${m.from} → ${m.to}`)
+      console.log(moves.length === 0 ? 'Нечего переносить.' : args.includes('--apply') ? `Перенесено ${moves.length}.` : `К переносу ${moves.length}; повторите с --apply.`)
+      return
+    }
     default:
-      console.log('Команды: token-create <имя> <области> · token-list · token-revoke <id> · merge-token (stdin) · import <папка> · copy <sqlite|pg> <sqlite|pg> · verify <sqlite|pg> <sqlite|pg>')
+      console.log('Команды: token-create <имя> <области> · token-list · token-revoke <id> · merge-token (stdin) · import <папка> · copy <sqlite|pg> <sqlite|pg> · verify <sqlite|pg> <sqlite|pg> · move-plan-docs [--apply]')
   }
 }
 

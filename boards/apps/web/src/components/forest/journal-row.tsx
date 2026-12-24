@@ -1,21 +1,30 @@
-import { Bot, User } from "lucide-react";
+import { Bot, History, User } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { formatDateTime, formatRelativeTime } from "@/lib/format";
+import {
+  type ActorRollbackTarget,
+  rollbackTarget,
+} from "./actor-rollback/actor-rollback-types";
 import { ForestTaskLink } from "./forest-task-link";
 import type { ForestJournalEntry } from "./forest-types";
 
 // One action on the board: who, what, on which card, and whether it was let
-// through. A card that is gone keeps only its target id.
+// through. A card that is gone keeps only its target id. The owner opens the
+// actor's edits from here (R-023): `onRollback` is set for the owner only.
 export function JournalRow({
   workspaceId,
   entry,
+  onRollback,
 }: {
   workspaceId: string;
   entry: ForestJournalEntry;
+  onRollback?: (target: ActorRollbackTarget) => void;
 }) {
   const { t } = useTranslation();
   const denied = entry.outcome === "denied";
+  const actor = onRollback ? rollbackTarget(entry.actorId) : null;
 
   return (
     <li className="flex flex-col gap-1 rounded-lg border bg-card px-3 py-2">
@@ -28,6 +37,22 @@ export function JournalRow({
           )}
           {entry.actorName}
         </span>
+        {actor && onRollback ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            aria-label={t("workspace:forest.actorRollback.open", {
+              name: entry.actorName,
+            })}
+            title={t("workspace:forest.actorRollback.open", {
+              name: entry.actorName,
+            })}
+            onClick={() => onRollback({ actor, name: entry.actorName })}
+          >
+            <History aria-hidden="true" />
+          </Button>
+        ) : null}
         <code className="text-xs">{entry.action}</code>
         {denied ? (
           <Badge variant="error">{t("workspace:forest.journal.denied")}</Badge>

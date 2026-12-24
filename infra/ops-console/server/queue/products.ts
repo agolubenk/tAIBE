@@ -82,8 +82,27 @@ export function notFound(products: Visibility, all: readonly Product[]): never {
  * запрет следует из id, а не из базы — ответ не раскрывает, есть ли документ.
  */
 export function namespaceOf(id: string, all: readonly Product[]): string {
-  const prefixed = all.filter((p) => p.slug !== DEFAULT_PRODUCT && id.startsWith(`${p.slug}-`)).sort((a, b) => b.slug.length - a.slug.length)[0]
-  return prefixed?.slug ?? DEFAULT_PRODUCT
+  return prefixedOf(id, all) ?? DEFAULT_PRODUCT
+}
+
+/**
+ * TB-211: документы строк плана и фокуса продукта: `w-<slug>-…` и `focus-<slug>`.
+ * Их id называют продукт в середине или в конце, а не в начале, поэтому
+ * namespaceOf их не видит и кладёт в HR. Строка `w-…-unplanned` — тоже строка плана.
+ */
+export function planNamespaceOf(id: string, all: readonly Product[]): string | null {
+  const own = all.filter((p) => p.slug !== DEFAULT_PRODUCT)
+  const focus = id.startsWith('focus-') ? id.slice('focus-'.length) : null
+  if (focus !== null) return own.find((p) => p.slug === focus)?.slug ?? null
+  if (!id.startsWith('w-')) return null
+  const row = own.filter((p) => id.startsWith(`w-${p.slug}-`)).sort((a, b) => b.slug.length - a.slug.length)[0]
+  return row?.slug ?? null
+}
+
+function prefixedOf(id: string, all: readonly Product[]): string | undefined {
+  return all
+    .filter((p) => p.slug !== DEFAULT_PRODUCT && id.startsWith(`${p.slug}-`))
+    .sort((a, b) => b.slug.length - a.slug.length)[0]?.slug
 }
 
 /**
@@ -91,7 +110,8 @@ export function namespaceOf(id: string, all: readonly Product[]): string {
  * прочитанный до транзакции записи: чтение другим соединением пула libsql внутри транзакции оставляет блокировку.
  */
 export function productForNew(products: Visibility, id: string, all: readonly Product[]): string {
-  const ns = namespaceOf(id, all)
+  // TB-211: a product's plan rows and focus doc stay in its lane, not HR's.
+  const ns = planNamespaceOf(id, all) ?? namespaceOf(id, all)
   if (!canSee(products, ns)) notFound(products, all)
   return ns
 }

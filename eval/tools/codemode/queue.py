@@ -309,14 +309,13 @@ def plan_rows(docs, slug, default, slugs):
 def plan(product=None, *, get=net.get, timeout=net.TIMEOUT, env=None, root=ROOT, runner=subprocess.run,
          docs=None):
     """Строки плана продукта (SE-237), только чтение (R-1): все `work` постранично (`/changes?paged=1`) →
-    `plan_rows` для продукта. Токен — `OQ_TOKEN` продукта по умолчанию: строки `w-<slug>-…` исторически лежат в
-    обычном продукте (у MCP очереди один токен, `product-boards.ts`), и токен одного slug их не видит; нет
-    `OQ_TOKEN` — пробуем токен продукта. Нет токена, `truncated` или схема не та — отказ источника (R-7).
-    `docs` — готовые документы (тесты и повторное чтение)."""
+    `plan_rows` для продукта. Токен — `OQ_TOKEN_<slug>` продукта, а основной `OQ_TOKEN` только запасной (TB-211:
+    строки `w-<slug>-…` и фокус лежат в полосе своего продукта, и токен одного slug их теперь видит). Нет токена,
+    `truncated` или схема не та — отказ источника (R-7). `docs` — готовые документы (тесты и повторное чтение)."""
     slug, default, _, base = config(product)
-    value, name, _ = queue_token(default, default, root=root, env=env, runner=runner)
+    value, name, _ = queue_token(slug, default, root=root, env=env, runner=runner)
     if not value:
-        value, name, _ = queue_token(slug, default, root=root, env=env, runner=runner)
+        value, name, _ = queue_token(default, default, root=root, env=env, runner=runner)
     if not value:
         raise SourceDown("queue", f"нет {name} (env или secret_cmd)")
     try:
