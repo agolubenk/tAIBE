@@ -1,12 +1,4 @@
 export {
-  type CardBinding,
-  type MatchedOn,
-  type MatchSource,
-  matchObservationToCards,
-  type ObservationCardMatch,
-  type ObservationLike,
-} from "./bind.js";
-export {
   CARD_MEMORY_PATH,
   type CardMemoryAnswer,
   type CardMemoryClient,
@@ -16,6 +8,7 @@ export {
   parseCardMemory,
 } from "./card-memory.js";
 export {
+  BACKLOG_ID_PATTERN,
   BOARD_KEY_PATTERN,
   isMemoryProjectRoot,
   MAX_MEMORY_KEYS,

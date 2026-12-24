@@ -19,9 +19,10 @@ const memoryLineSchema = z.object({
 
 const memoryKeySchema = z.object({
   key: z.string().openapi({
-    description: "The card id, card key (TB-108) or owner-queue item id.",
+    description:
+      "The card id, card key (TB-108), Backlog ID or owner-queue item id.",
   }),
-  matchedOn: z.enum(["id", "key", "queue"]),
+  matchedOn: z.enum(["id", "key", "queue", "backlog"]),
   count: z.number().int().openapi({
     description:
       "Observations of the workspace's claude-mem projects that name the key exactly, at most 500.",
