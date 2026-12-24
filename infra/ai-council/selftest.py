@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+os.environ.setdefault("AI_COUNCIL_LEDGER", "0")   # самопроверка не трогает общий журнал Mac
 import re
 import subprocess
 import sys

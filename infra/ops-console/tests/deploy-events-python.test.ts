@@ -35,13 +35,17 @@ interface Run {
 /** Помощник как его зовёт библиотека деплоя; stdin остаётся открытым — читай он его, завис бы до дедлайна. */
 function runHelper(args: string[]): Promise<Run> {
   return new Promise((resolve) => {
-    const start = Date.now()
+    const start = performance.now()
     const child = spawn('python3', ['-I', HELPER, ...args])
+    const kill = setTimeout(() => child.kill('SIGKILL'), 9_000)
     let stdout = ''
     let stderr = ''
     child.stdout.on('data', (d: Buffer) => (stdout += d.toString()))
     child.stderr.on('data', (d: Buffer) => (stderr += d.toString()))
-    child.on('close', (code) => resolve({ code, stdout, stderr, ms: Date.now() - start }))
+    child.on('close', (code) => {
+      clearTimeout(kill)
+      resolve({ code, stdout, stderr, ms: Math.round(performance.now() - start) })
+    })
   })
 }
 
@@ -92,7 +96,9 @@ describe.skipIf(!hasPython)('ops-deploy-event.py ↔ консоль', () => {
     const t0 = Math.floor(Date.now() / 1000) - 30
     const first = await runHelper([...eventArgs(t0, 1, 'deploy_start'), '--env-file', env])
     expect(first).toMatchObject({ code: 0, stdout: '', stderr: '' })
-    expect(first.ms).toBeLessThan(2500)
+    // Не ждёт stdin: этот пайп открыт и пуст, читай помощник его — его убил бы собственный дедлайн (4 с), и код
+    // выше уже был бы не 0. Время по часам включает старт python и зависит от нагрузки раннера: предел с большим запасом.
+    expect(first.ms).toBeLessThan(10_000)
     const done = await runHelper([...eventArgs(t0, 2, 'deploy_done', ['--rc', '0']), '--env-file', env])
     expect(done.code).toBe(0)
     const [row] = await cards(t0)
@@ -100,7 +106,7 @@ describe.skipIf(!hasPython)('ops-deploy-event.py ↔ консоль', () => {
     const summary = JSON.parse(row!.summaryJson)
     expect(summary.phases).toEqual([{ key: 'preflight', status: 'ok', startedAt: t0, endedAt: t0 + 4, rc: 0 }])
     expect(summary.checks).toEqual([{ key: 'spa', url: 'https://app.example.test/', status: 'ok', rc: 0, startedAt: t0 + 5, endedAt: t0 + 6 }])
-  })
+  }, 12_000)
 
   it('чужая подпись и чужой агент — консоль отклоняет (401), карточки нет', async () => {
     const t0 = Math.floor(Date.now() / 1000) - 20
