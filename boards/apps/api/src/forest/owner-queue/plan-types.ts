@@ -8,6 +8,9 @@ export type BoardCard = {
   // The column slug, or the virtual «archived».
   status: string;
   final: boolean;
+  // TB-271: a bug's severity or a task's P0–P3, as cards[].s; absent when
+  // the caller's board has no level (an older caller or a card without one).
+  level?: string;
   // When the card entered a final column; null outside one.
   closedAt: Date | null;
 };

@@ -19085,6 +19085,15 @@
 								"changed",
 								"error"
 							]
+						},
+						"rollbackPushedFailed": {
+							"type": "string"
+						},
+						"rollbackPushReason": {
+							"type": "string"
+						},
+						"rollbackFailed": {
+							"type": "string"
 						}
 					},
 					"required": [
@@ -19100,7 +19109,10 @@
 						"loadError",
 						"draftChanged",
 						"kind",
-						"approveMatching"
+						"approveMatching",
+						"rollbackPushedFailed",
+						"rollbackPushReason",
+						"rollbackFailed"
 					]
 				}
 			},

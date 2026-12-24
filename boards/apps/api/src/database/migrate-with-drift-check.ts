@@ -1,5 +1,9 @@
 import { migrate } from "drizzle-orm/node-postgres/migrator";
-import { checkMigrationDrift, type MigrationDrift } from "./migration-drift";
+import {
+  checkMigrationDrift,
+  checkSkippedMigrations,
+  type MigrationDrift,
+} from "./migration-drift";
 
 type Database = Parameters<typeof migrate>[0] &
   Parameters<typeof checkMigrationDrift>[0];
@@ -10,6 +14,7 @@ type Steps = {
     config: { migrationsFolder: string },
   ) => Promise<void>;
   checkDrift?: typeof checkMigrationDrift;
+  checkSkipped?: typeof checkSkippedMigrations;
   env?: { NODE_ENV?: string };
   logError?: (message: string) => void;
 };
@@ -25,11 +30,18 @@ export async function migrateWithDriftCheck(
   {
     migrate: runMigrate = migrate,
     checkDrift = checkMigrationDrift,
+    checkSkipped = checkSkippedMigrations,
     env = process.env,
     logError,
   }: Steps = {},
 ): Promise<MigrationDrift[]> {
   await runMigrate(db, { migrationsFolder });
+  // TB-250 first: an entry skipped for its `when` has no row, so the drift
+  // check cannot see it.
+  await checkSkipped(db, migrationsFolder, {
+    production: env.NODE_ENV === "production",
+    ...(logError ? { logError } : {}),
+  });
   return checkDrift(db, migrationsFolder, {
     production: env.NODE_ENV === "production",
     ...(logError ? { logError } : {}),
