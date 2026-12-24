@@ -149,15 +149,16 @@ class McpServersOffTest(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(SystemExit):
                 build.product_off({'genome': {'disabledMcpjsonServers': bad}}, 's')
 
-    def test_taibe_turns_the_council_off_in_every_role(self):
-        """Until OPS-23 Ф3 the tAIBE host has no council data (CouncilDbMissing): no role starts it there."""
+    def test_taibe_does_not_turn_the_council_off_for_the_product(self):
+        """After OPS-23 Ф3 the tAIBE host has its council data: the product no longer disables the server;
+        only roles that deny it by deny stay without the server."""
         for slug, out, _root, _reflex, off in build.products():
             if slug != 'taibe':
                 continue
-            self.assertEqual(off, ('ai-council',))
-            for role in NEEDED:
+            self.assertEqual(off, ())
+            for role in ('plan', 'release'):
                 with self.subTest(role=role), open(os.path.join(out, f'{role}.json'), encoding='utf-8') as f:
-                    self.assertIn('ai-council', json.load(f)['disabledMcpjsonServers'])
+                    self.assertNotIn('ai-council', json.load(f)['disabledMcpjsonServers'])
             return
         self.fail('instances/ has no taibe')
 

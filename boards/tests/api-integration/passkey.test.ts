@@ -116,6 +116,22 @@ describe("TB-31 R-6: passkeys", () => {
     await expectError(finished, 401, "USER_VERIFICATION_REQUIRED");
   });
 
+  it("refuses a key without UV even when the readable copy of the flag is missing or forged (TB-330)", async () => {
+    const { app } = createApp();
+    const ivan = await person(app);
+    for (const authenticatorData of [
+      undefined,
+      Buffer.alloc(37, 0xff).toString("base64url"),
+    ]) {
+      const refused = await register(app, ivan.cookies, new SoftPasskey(), {
+        uv: false,
+        authenticatorData,
+      });
+      await expectError(refused, 400, "FAILED_TO_VERIFY_REGISTRATION");
+    }
+    expect(await keyNames(ivan.userId)).toHaveLength(0);
+  });
+
   it("asks a stale session to confirm adding and removing a key; offers the key (R-5)", async () => {
     const { app } = createApp();
     const ivan = await person(app);
