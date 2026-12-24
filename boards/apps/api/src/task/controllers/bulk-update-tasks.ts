@@ -4,7 +4,6 @@ import { HTTPException } from "hono/http-exception";
 import db from "../../database";
 import {
   assetTable,
-  columnTable,
   labelTable,
   projectTable,
   taskTable,
@@ -19,11 +18,8 @@ import { removeLabelFromGitlab } from "../../plugins/gitlab/utils/sync-label-to-
 import { assertAssignableUser } from "../../utils/assert-assignable-user";
 import { publishTaskMutation } from "./task-mutation-effects";
 import { getSubtaskParentProjects } from "../get-subtask-parent-projects";
-import {
-  assertValidPriority,
-  assertValidTaskStatus,
-} from "../validate-task-fields";
-import { assertStatusMayChange } from "../../forest/permanence/permanent-status";
+import { assertValidPriority } from "../validate-task-fields";
+import { bulkUpdateStatus } from "./bulk-update-status";
 
 type BulkOperation =
   | "updateStatus"
@@ -107,115 +103,7 @@ async function bulkUpdateTasks({
       if (!value) {
         throw new HTTPException(400, { message: "Status value is required" });
       }
-      const projectIds = [...new Set(tasks.map((t) => t.projectId))];
-
-      // Validate every project's destination before the first write.
-      const destinations = new Map<string, string | null>();
-      for (const projectId of projectIds) {
-        await assertValidTaskStatus(value, projectId);
-        const column = await db.query.columnTable.findFirst({
-          where: and(
-            eq(columnTable.projectId, projectId),
-            eq(columnTable.slug, value),
-          ),
-        });
-        destinations.set(projectId, column?.id ?? null);
-      }
-      const { updatedTasks, beforeById } = await db.transaction(async (tx) => {
-        const before = await tx
-          .select({ id: taskTable.id, status: taskTable.status })
-          .from(taskTable)
-          .where(inArray(taskTable.id, foundIds))
-          .orderBy(asc(taskTable.id))
-          .for("update");
-        const beforeById = new Map(before.map((task) => [task.id, task]));
-        await assertStatusMayChange(
-          tx,
-          before.map((task) => ({
-            taskId: task.id,
-            from: task.status,
-            to: value,
-          })),
-        );
-        // Brevna guards (spec R-007, D-011): bulk moves obey the same rules —
-        // into closed only from done, and closed cards never move again.
-        if (value === "closed") {
-          const offender = before.find(
-            (task) => task.status !== "done" && task.status !== "closed",
-          );
-          if (offender) {
-            throw new HTTPException(409, {
-              message: "Брёвна принимают только из Done",
-            });
-          }
-        } else {
-          const offender = before.find((task) => task.status === "closed");
-          if (offender) {
-            throw new HTTPException(409, {
-              message: "Карточка в Брёвнах — терминальный статус",
-            });
-          }
-        }
-        const result: Array<{
-          id: string;
-          projectId: string;
-          status: string;
-          title: string;
-          userId: string | null;
-        }> = [];
-        for (const projectId of projectIds) {
-          const projectTaskIds = tasks
-            .filter((task) => task.projectId === projectId)
-            .map((task) => task.id);
-          const changed = await tx
-            .update(taskTable)
-            .set({
-              status: value,
-              columnId: destinations.get(projectId) ?? null,
-            })
-            .where(
-              and(
-                inArray(taskTable.id, projectTaskIds),
-                eq(taskTable.projectId, projectId),
-              ),
-            )
-            .returning({
-              id: taskTable.id,
-              projectId: taskTable.projectId,
-              status: taskTable.status,
-              title: taskTable.title,
-              userId: taskTable.userId,
-            });
-          if (changed.length !== projectTaskIds.length)
-            throw new HTTPException(409, {
-              message: "Tasks changed projects; retry the operation",
-            });
-          result.push(...changed);
-        }
-        return { updatedTasks: result, beforeById };
-      });
-      updatedCount = updatedTasks.length;
-      const parentProjects = await getSubtaskParentProjects(foundIds);
-      await publishEvent("subtask-parents.refresh", {
-        projects: parentProjects,
-      });
-      for (const updatedTask of updatedTasks) {
-        const before = beforeById.get(updatedTask.id)!;
-        await publishTaskMutation(before, updatedTask, userId, {
-          fields: ["status"],
-          skipRelationRefresh: true,
-
-          skipSubtaskParentRefresh: true,
-        });
-        if (before.status === updatedTask.status)
-          await publishEvent("task.updated", {
-            taskId: updatedTask.id,
-            projectId: updatedTask.projectId,
-            userId,
-          });
-      }
-      for (const projectId of projectIds)
-        await publishEvent("task-relation.refresh", { projectId, userId });
+      updatedCount = await bulkUpdateStatus({ tasks, value, userId });
       break;
     }
 

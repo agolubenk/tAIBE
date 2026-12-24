@@ -27,6 +27,7 @@ const NOW = new Date("2026-11-13T12:00:00Z");
 // product of aiBoards&eval is taibe (OQ_PLAN_PRODUCTS).
 const config: OwnerQueueConfig = {
   url: "http://queue.test",
+  publicUrl: "https://queue.hrhelper.space",
   tokenFile: "/dev/null",
   tokenName: "token:t-boards",
   products: new Map([
