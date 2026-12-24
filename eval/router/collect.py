@@ -6,9 +6,10 @@
 Источники: расход — транскрипты Claude Code этого Mac (spend.scan и attribution), карточки — REST досок
 (codemode.board), PR, вердикты линз и прогоны CI — gh. Поэтому набор пересобирается только на Mac с транскриптами.
 
-В набор входит карточка: закрыта; размечена в labels.json; все её PR с кодом открыты не раньше начала окна и влиты;
-в заголовке такого PR нет ключа другой карточки; у каждого есть расход. PR `docs(done)` не считаются: строка
-закрытия — накладные процесса, и часто одна на много карточек.
+В набор входит карточка: закрыта; размечена в labels.json; все её PR с кодом открыты не раньше начала окна и влиты
+(PR, закрытый без мёржа, не влит — карточка не входит); в заголовке такого PR нет ключа другой карточки; у каждого
+есть расход. PR `docs(done)` не считаются: строка закрытия — накладные процесса, и часто одна на много карточек.
+Расход, отнесённый к самой карточке (work_state или lease без PR), прибавляется к расходу её PR.
 """
 import argparse
 import json
@@ -55,23 +56,26 @@ class Ledger(attribution.Ledger):
         self.usage.append(self._last)
 
     def by_pr(self, repo):
-        """{номер PR: {calls, usd, context, output, models}} одного репозитория."""
-        lines, out = {}, {}
+        """({номер PR: {calls, usd, context, output, models}}, {id карточки: то же}) одного репозитория."""
+        lines, by_pr, by_task = {}, {}, {}
         for (sid, sub, t, product, usd), (model, u) in zip(self.calls, self.usage):
             if (sid, sub) not in lines:
                 parent = self.lines.get((sid, None), attribution.Timeline())
                 lines[sid, sub] = (attribution.Timeline().build(parent, self.leads) if sub is None else
                                    attribution._merged(parent, self.lines.get((sid, sub)), self.leads))
             goal = self.target(lines[sid, sub], t, self.by_slug.get(product))
-            if goal[0] != 'pr' or goal[1] != repo:
+            if goal[0] == 'pr' and goal[1] == repo:
+                a = by_pr.setdefault(goal[2], {'calls': 0, 'usd': 0.0, 'context': 0, 'output': 0, 'models': {}})
+            elif goal[0] == 'task':
+                a = by_task.setdefault(goal[1], {'calls': 0, 'usd': 0.0, 'context': 0, 'output': 0, 'models': {}})
+            else:
                 continue
-            a = out.setdefault(goal[2], {'calls': 0, 'usd': 0.0, 'context': 0, 'output': 0, 'models': {}})
             a['calls'] += 1
             a['usd'] += usd
             a['context'] += prices.context_tokens(u)
             a['output'] += u.get('output_tokens', 0) or 0
             a['models'][model] = a['models'].get(model, 0) + 1
-        return out
+        return by_pr, by_task
 
 
 def gh(*args):
@@ -121,7 +125,7 @@ def select(prs, known, labels, spent, since):
     for key, items in by.items():
         landed = [p for p, _ in items if p['mergedAt']]
         reason = ('не закрыта' if known[key].get('status') not in ('done', 'closed') else
-                  'есть открытый PR или нет влитого' if not landed or any(p['state'] == 'OPEN' for p, _ in items) else
+                  'есть невлитый PR' if len(landed) < len(items) else
                   'начата до окна' if min(p['createdAt'] for p in landed) < since else
                   'PR на несколько карточек' if any(n > 1 for _, n in items) else
                   'нет расхода' if any(p['number'] not in spent for p in landed) else
@@ -162,8 +166,8 @@ def total(values):
     return None if any(v is None for v in values) else sum(values)
 
 
-def record(key, card, landed, spent, seen, runs, label):
-    parts = [spent[p['number']] for p in landed]
+def record(key, card, landed, spent, seen, runs, label, task=None):
+    parts = [spent[p['number']] for p in landed] + ([task] if task else [])
     models = {}
     for a in parts:
         for m, n in a['models'].items():
@@ -208,13 +212,14 @@ def main(argv=None):
         scan = pool.submit(spend.scan, datetime.fromisoformat(a.since), datetime.fromisoformat(a.until), sink=ledger)
         prs, known = board_and_prs(repo)
         scan.result()
-    spent = ledger.by_pr(repo)
+    spent, tasks = ledger.by_pr(repo)
     chosen, why = select(prs, known, labels, spent, a.since)
     flat = {p['number']: p for landed in chosen.values() for p in landed}
     seen = reviews(repo, sorted(flat))
     with ThreadPoolExecutor(4) as pool:
         runs = dict(zip(flat, pool.map(lambda p: failed_runs(repo, p['headRefName']), flat.values())))
-    rows = [record(k, known[k], chosen[k], spent, seen, runs, labels[k]) for k in sorted(chosen)]
+    rows = [record(k, known[k], chosen[k], spent, seen, runs, labels[k], tasks.get(known[k].get('id')))
+            for k in sorted(chosen)]
     bad = [f"{r['card']}: {e}" for r in rows for e in outcome.errors(r)]
     if bad:
         raise SystemExit('\n'.join(bad))

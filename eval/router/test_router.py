@@ -5,6 +5,7 @@ import os
 import sys
 import tempfile
 import unittest
+from datetime import datetime
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -80,7 +81,8 @@ class Collect(unittest.TestCase):
     def test_rejects(self):
         for prs, kw in (([pr(1, 'TB-2')], {}), ([pr(1, 'TB-1, TB-2')], {}), ([pr(1, 'TB-1')], {'spent': ()}),
                         ([pr(1, 'TB-1')], {'labels': ()}), ([pr(1, 'TB-1', createdAt='2026-11-01T00:00:00Z')], {}),
-                        ([pr(1, 'TB-1'), pr(2, 'TB-1', state='OPEN', mergedAt=None)], {})):
+                        ([pr(1, 'TB-1'), pr(2, 'TB-1', state='OPEN', mergedAt=None)], {}),
+                        ([pr(1, 'TB-1'), pr(2, 'TB-1', state='CLOSED', mergedAt=None)], {})):
             with self.subTest(prs=prs, kw=kw):
                 chosen, why = self.pick(prs, **kw)
                 self.assertNotIn('TB-1', chosen)
@@ -96,6 +98,22 @@ class Collect(unittest.TestCase):
                            {1: (3, 1), 2: (3, 0)}, {1: 1, 2: None}, 'feature')
         self.assertEqual(outcome.errors(r), [])
         self.assertEqual((r['calls'], r['costUsd'], r['hours'], r['gates']['failed_runs']), (4, 2.0, 2.0, None))
+
+    def test_task_spend_goes_to_card(self):
+        ledger = collect.Ledger({'taibe': 'o/r'}, {'o/r': []})
+        line = collect.attribution.Timeline()
+        line.add(datetime(2026, 12, 1), 'state', ('task-id', None))
+        ledger.lines['s', None] = line
+        ledger.calls.append(('s', None, datetime(2026, 12, 1, 1), 'taibe', 2.0))
+        ledger.usage.append(('m', {'input_tokens': 100, 'output_tokens': 7}))
+        spent, tasks = ledger.by_pr('o/r')
+        self.assertEqual(spent, {})
+        self.assertEqual(tasks['task-id'], {'calls': 1, 'usd': 2.0, 'context': 100, 'output': 7, 'models': {'m': 1}})
+        pr_spent = {1: {'calls': 2, 'usd': 1.0, 'context': 10, 'output': 1, 'models': {'m': 2}}}
+        r = collect.record('TB-1', {'title': 'Экран', 'id': 'task-id'}, [pr(1, 'a')], pr_spent, {1: (1, 0)}, {1: 0},
+                           'feature', tasks['task-id'])
+        self.assertEqual(outcome.errors(r), [])
+        self.assertEqual((r['calls'], r['costUsd'], r['models']), (3, 3.0, {'m': 3}))
 
 
 class Advise(unittest.TestCase):
