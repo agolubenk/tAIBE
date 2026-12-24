@@ -3,6 +3,9 @@ import { createRevocationDelivery } from "./revocation-delivery";
 import {
   closeSessionConnections,
   readSessionsRevoked,
+  rememberRevokedSessions,
+  revokedSession,
+  SESSION_REPLACED_CODE,
   type SessionRevokeMode,
   sessionsRevokedMessage,
 } from "./session-connections";
@@ -12,6 +15,7 @@ import type { WSContext } from "hono/ws";
 import db from "../database";
 import {
   projectTable,
+  sessionTable,
   userTable,
   workspaceUserTable,
 } from "../database/schema";
@@ -106,6 +110,9 @@ function deliverToLocalUserConnections(
 ) {
   const sessions = readSessionsRevoked(message);
   if (sessions) {
+    // A socket opened after the broadcast would never hear it; onOpen reads
+    // this window instead (TB-281, TB-274).
+    rememberRevokedSessions(sessions.sessionIds, sessions.mode);
     for (const [projectId, connections] of projectConnections) {
       closeSessionConnections(connections, sessions, false, (conn) => {
         return conn.userId === userId;
@@ -608,6 +615,46 @@ async function deliverToLocalConnections(
       removeConnection(projectId, conn);
     }
   }
+}
+
+/**
+ * A socket whose session died between the handshake and onOpen never hears the
+ * revocation broadcast (TB-281, TB-274). Registering first and asking after
+ * closes it: the tombstone of a partial revocation, or the session row itself
+ * being gone for a full one. One read per opening, none per message.
+ */
+export async function closeIfSessionRevoked(
+  ws: WSContext,
+  sessionId: string | undefined,
+  notify: boolean,
+): Promise<boolean> {
+  if (!sessionId) return false;
+  const mode = revokedSession(sessionId);
+  let gone = mode !== null;
+  if (!gone) {
+    const [row] = await db
+      .select({ id: sessionTable.id })
+      .from(sessionTable)
+      .where(eq(sessionTable.id, sessionId))
+      .limit(1);
+    gone = !row;
+  }
+  if (!gone) return false;
+  if (mode !== "replaced" && notify) {
+    try {
+      ws.send(JSON.stringify({ type: "USER_ACCESS_REVOKED" }));
+    } catch {
+      /* A dead socket still gets the close. */
+    }
+  }
+  try {
+    if (mode === "replaced")
+      ws.close(SESSION_REPLACED_CODE, "Session replaced");
+    else ws.close(1008, "User access revoked");
+  } catch {
+    /* Already closed. */
+  }
+  return true;
 }
 
 export function addConnection(

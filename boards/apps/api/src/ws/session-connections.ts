@@ -50,6 +50,52 @@ export function readSessionsRevoked(
 }
 
 /**
+ * Sessions revoked in the last few minutes, kept per instance so that a socket
+ * opened between the handshake check and the revocation broadcast still gets
+ * closed (TB-281, TB-274). The window is short: a connection registers in
+ * `onOpen` milliseconds after its handshake.
+ */
+const REVOKED_TTL_MS = 5 * 60 * 1000;
+const recentlyRevoked = new Map<
+  string,
+  { until: number; mode: SessionRevokeMode }
+>();
+
+export function rememberRevokedSessions(
+  sessionIds: Iterable<string>,
+  mode: SessionRevokeMode = "revoked",
+): void {
+  const until = Date.now() + REVOKED_TTL_MS;
+  for (const id of sessionIds) recentlyRevoked.set(id, { until, mode });
+  if (recentlyRevoked.size <= 1000) return;
+  // Bounded: expired ids first, then the oldest.
+  for (const [id, { until: expires }] of recentlyRevoked)
+    if (expires <= Date.now()) recentlyRevoked.delete(id);
+  for (const id of recentlyRevoked.keys())
+    if (recentlyRevoked.size > 1000) recentlyRevoked.delete(id);
+    else break;
+}
+
+/** The revocation of this session, if it happened within the window. */
+export function revokedSession(
+  sessionId: string | undefined,
+): SessionRevokeMode | null {
+  if (!sessionId) return null;
+  const found = recentlyRevoked.get(sessionId);
+  if (found === undefined) return null;
+  if (found.until <= Date.now()) {
+    recentlyRevoked.delete(sessionId);
+    return null;
+  }
+  return found.mode;
+}
+
+/** Test hook: the window starts empty. */
+export function forgetRevokedSessions(): void {
+  recentlyRevoked.clear();
+}
+
+/**
  * Removes the connections of the listed sessions from `connections` and
  * closes them. A connection without a session (an API key) stays.
  * `notify`: a user socket gets `USER_ACCESS_REVOKED` before 1008.
