@@ -105,7 +105,9 @@ describe("KaneoClient", () => {
       (fetchMock.mock.calls[1] as [string, RequestInit])[1].headers,
     );
     expect(latin.get("x-t-boards-session")).toBe("night-1");
-    expect(cyrillic.get("x-t-boards-session")).toBeNull();
+    expect(cyrillic.get("x-t-boards-session")).toBe(
+      encodeURIComponent("наследник"),
+    );
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 

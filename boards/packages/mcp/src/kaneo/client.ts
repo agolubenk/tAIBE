@@ -114,20 +114,32 @@ export class KaneoClient {
       if (!headers.has(name)) headers.set(name, value);
     }
     // A server without agent identities tells sessions apart by header; the
-    // label may be Unicode, which a header value cannot carry (ByteString).
+    // label may be Unicode, which a header value cannot carry (ByteString),
+    // so such a label travels percent-encoded and the API decodes it.
     const label = currentSessionLabel() ?? identity?.session;
-    if (
-      label &&
-      !headers.has("x-t-boards-session") &&
-      [...label].every((char) => (char.codePointAt(0) ?? 0) <= 0xff)
-    ) {
-      headers.set("x-t-boards-session", label);
+    const latin1 = label
+      ? [...label].every((char) => (char.codePointAt(0) ?? 0) <= 0xff)
+      : true;
+    const encodedLabel = label
+      ? latin1
+        ? label
+        : encodeURIComponent(label)
+      : label;
+    if (encodedLabel && !headers.has("x-t-boards-session")) {
+      headers.set("x-t-boards-session", encodedLabel);
     }
     const request: RequestInit | undefined =
       [...headers.keys()].length > 0 ? { ...init, headers } : init;
     if (identity && this.agentKeys) {
       const res = await this.agentFetch(identity, path, request);
       if (res) return res;
+      // An old server cannot read an encoded label; fail loudly rather than
+      // silently sharing one lease between sessions.
+      if (!latin1) {
+        throw new Error(
+          "kaneo-mcp: the server cannot carry this session label; use a Latin-1 label or update the server",
+        );
+      }
     }
     const res = await this.send(
       path,

@@ -76,7 +76,16 @@ export function parseSessionContext(
 // credential's actor; it never changes whose credential it is.
 export function parseSessionLabel(header: string | undefined): string | null {
   const raw = header?.trim();
-  return raw && SESSION_LABEL_PATTERN.test(raw) ? raw : null;
+  if (!raw) return null;
+  let value = raw;
+  if (!SESSION_LABEL_PATTERN.test(raw) && raw.includes("%")) {
+    try {
+      value = decodeURIComponent(raw);
+    } catch {
+      return null;
+    }
+  }
+  return SESSION_LABEL_PATTERN.test(value) ? value : null;
 }
 
 function sessionLabel(c: Context): string | null {
