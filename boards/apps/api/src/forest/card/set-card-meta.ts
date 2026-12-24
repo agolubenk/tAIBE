@@ -38,24 +38,29 @@ export async function setCardMeta(input: {
   restore?: (stored: CardMetaRow | undefined) => Promise<CardMetaPatch>;
   // TB-142: the revision the writer read; undefined — no check.
   expectedRevision?: string | null;
+  // Runs the checks and the write inside this transaction, so a caller that
+  // writes a task row too gets one transaction per card (R-023 rule 6).
+  executor?: Tx;
 }) {
   const { workspaceId, taskId, actor, expectedRevision } = input;
   const fields = patchFields(input.patch);
   let patch = input.patch;
   let permanence: PermanenceValues | undefined;
   let revision = expectedRevision;
-  const journal = (outcome: "allowed" | "denied", detail: string) =>
-    actor.kind === "agent"
-      ? writeJournal({
-          workspaceId,
-          actor,
-          action: CARD_META_ACTION,
-          targetType: "task",
-          targetId: taskId,
-          outcome,
-          detail,
-        })
-      : Promise.resolve();
+  const executor = input.executor;
+  const journal = (outcome: "allowed" | "denied", detail: string) => {
+    if (actor.kind !== "agent") return Promise.resolve();
+    const entry = {
+      workspaceId,
+      actor,
+      action: CARD_META_ACTION,
+      targetType: "task",
+      targetId: taskId,
+      outcome,
+      detail,
+    };
+    return executor ? writeJournal(entry, executor) : writeJournal(entry);
+  };
 
   try {
     if (actor.kind === "agent") {
@@ -82,6 +87,11 @@ export async function setCardMeta(input: {
     if (permanence && revision === undefined) {
       revision = current ? metaRevision(current.updatedAt) : null;
     }
+    // Only a category write moves the card between the board and the project
+    // tree; other meta fields must not hit the final-column guard.
+    if (input.executor && permanence?.permanence) {
+      await assertCategoryFits(input.executor, taskId);
+    }
   } catch (error) {
     if (error instanceof ForestError) await journal("denied", error.message);
     throw error;
@@ -98,12 +108,15 @@ export async function setCardMeta(input: {
     });
   let row: Awaited<ReturnType<typeof write>>;
   try {
-    row = permanence?.permanence
-      ? await db.transaction(async (tx) => {
-          await assertCategoryFits(tx, taskId);
-          return write(tx);
-        })
-      : await write();
+    row =
+      executor !== undefined
+        ? await write(executor)
+        : permanence?.permanence
+          ? await db.transaction(async (tx) => {
+              await assertCategoryFits(tx, taskId);
+              return write(tx);
+            })
+          : await write();
   } catch (error) {
     if (error instanceof ForestError) await journal("denied", error.message);
     throw error;
@@ -115,7 +128,7 @@ export async function setCardMeta(input: {
     throw error;
   }
   await journal("allowed", fields.join(","));
-  if (permanence) await publishCategoryChange(taskId, actor.id);
+  if (permanence && !executor) await publishCategoryChange(taskId, actor.id);
   return toCardMeta(taskId, row);
 }
 
