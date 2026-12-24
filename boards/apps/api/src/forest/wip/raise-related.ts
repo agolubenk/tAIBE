@@ -1,9 +1,10 @@
-import { eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import db from "../../database";
 import { projectTable, taskTable } from "../../database/schema";
 import type { ForestActor } from "../actor";
 import { writeJournal } from "../journal";
-import { raisesPriority } from "./wip-limit";
+import { publishTaskMutation } from "../../task/controllers/task-mutation-effects";
+import { priorityRank, raisesPriority } from "./wip-limit";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -31,6 +32,8 @@ export async function relatedCards(
     id: string;
     priority: string;
     number: number | null;
+    title: string;
+    project_id: string;
   }>(sql`
     WITH RECURSIVE
       anc(id) AS (
@@ -83,7 +86,7 @@ export async function relatedCards(
         JOIN tree ON r.source_task_id = tree.id
         WHERE r.relation_type = 'subtask'
       )
-    SELECT DISTINCT t.id, t.priority, t.number
+    SELECT t.id, t.priority, t.number, t.title, t.project_id
     FROM tree
     JOIN task t ON t.id = tree.id
     JOIN project p ON p.id = t.project_id
@@ -91,11 +94,14 @@ export async function relatedCards(
       AND t.id <> ${taskId}
       AND t.status <> 'closed'
     LIMIT ${RELATED_MAX + 1}
+    FOR UPDATE OF t SKIP LOCKED
   `);
   return [...result.rows].slice(0, RELATED_MAX).map((row) => ({
     id: row.id,
     priority: row.priority,
     number: row.number === null ? null : Number(row.number),
+    title: row.title,
+    projectId: row.project_id,
   }));
 }
 
@@ -111,12 +117,26 @@ export async function raiseRelatedPriorities(
   if (!project) return [];
   const related = await relatedCards(taken.id, project.workspaceId, tx);
   const raised: { id: string; from: string; to: string }[] = [];
+  const lowerPriorityValues = [
+    "urgent",
+    "high",
+    "medium",
+    "low",
+    "no-priority",
+  ].filter((value) => priorityRank(value) > priorityRank(taken.priority));
   for (const card of related) {
     if (!raisesPriority(card.priority, taken.priority)) continue;
-    await tx
+    const [updated] = await tx
       .update(taskTable)
       .set({ priority: taken.priority })
-      .where(eq(taskTable.id, card.id));
+      .where(
+        and(
+          eq(taskTable.id, card.id),
+          inArray(taskTable.priority, lowerPriorityValues),
+        ),
+      )
+      .returning();
+    if (!updated) continue;
     await writeJournal(
       {
         workspaceId: project.workspaceId,
@@ -128,6 +148,17 @@ export async function raiseRelatedPriorities(
         detail: `card ${taken.id} taken into «в работе»: priority ${card.priority} → ${taken.priority}`,
       },
       tx,
+    );
+    await publishTaskMutation(
+      {
+        id: card.id,
+        projectId: card.projectId,
+        title: card.title,
+        priority: card.priority,
+      },
+      updated,
+      undefined,
+      { fields: ["priority"] },
     );
     raised.push({ id: card.id, from: card.priority, to: taken.priority });
   }

@@ -16,6 +16,8 @@ import { resolveDestinationStatus } from "../resolve-destination-status";
 import { claimTaskNumber } from "./claim-task-numbers";
 import { nextTaskPosition } from "./next-task-position";
 import { assertStatusMayChange } from "../../forest/permanence/permanent-status";
+import { assertWipEnteringCount } from "../../forest/wip/wip-guard";
+import { raiseRelatedPriorities } from "../../forest/wip/raise-related";
 
 function isSameProjectMove(
   sourceProjectId: string,
@@ -111,6 +113,10 @@ async function moveTask({
         to: resolvedColumn.slug,
       },
     ]);
+    const entering =
+      resolvedColumn.slug === "in-progress" &&
+      (locked?.status ?? existingTask.status) !== "in-progress";
+    if (entering) await assertWipEnteringCount(tx, destinationProjectId, 1);
     const nextTaskNumber = await claimTaskNumber(destinationProjectId, tx);
     const nextPosition = await nextTaskPosition(
       tx,
@@ -141,6 +147,7 @@ async function moveTask({
         message: "Task was moved concurrently, please try again",
       });
     }
+    if (entering) await raiseRelatedPriorities(tx, updatedTask);
 
     let movedTask = updatedTask;
     const assigneeId = updatedTask.userId;

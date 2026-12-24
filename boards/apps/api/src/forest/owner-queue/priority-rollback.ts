@@ -63,41 +63,61 @@ export async function rollbackForItem(
   if (!check) return 0;
   const events = await client.history("checks", itemId);
   if (!rollbackRequested(check, events)) return 0;
-  let rolled = 0;
+  const byTask = new Map<string, ApprovalRow[]>();
   for (const approval of approvals) {
-    const previous = approval.params?.previousPriority;
-    const granted = approval.params?.priority;
-    if (!previous || !granted) continue;
-    const actor = await ownerQueueActor(approval.workspaceId);
+    byTask.set(approval.targetId, [
+      ...(byTask.get(approval.targetId) ?? []),
+      approval,
+    ]);
+  }
+  let rolled = 0;
+  for (const [taskId, grants] of byTask) {
+    // The chain goes back to the priority before the first grant of this item;
+    // each grant is marked rolled back so no step repeats.
+    const ordered = [...grants].sort(
+      (a, b) =>
+        (a.createdAt?.getTime() ?? 0) - (b.createdAt?.getTime() ?? 0) ||
+        a.id.localeCompare(b.id),
+    );
+    const first = ordered[0];
+    const latest = ordered[ordered.length - 1];
+    const original = first?.params?.previousPriority;
+    const lastGranted = latest?.params?.priority;
+    if (!first || !original || !lastGranted) continue;
+    const actor = await ownerQueueActor(first.workspaceId);
     if (!actor) continue;
     const outcome = await db.transaction(async (tx) => {
       const [task] = await tx
         .select()
         .from(taskTable)
-        .where(eq(taskTable.id, approval.targetId))
+        .where(eq(taskTable.id, taskId))
         .for("update");
       if (!task) return null;
-      const [claimed] = await tx
-        .update(ownerApprovalTable)
-        .set({ queueSyncedStatus: "rolled_back" })
-        .where(
-          and(
-            eq(ownerApprovalTable.id, approval.id),
-            eq(ownerApprovalTable.queueSyncedStatus, ACTIVE),
-          ),
-        )
-        .returning({ id: ownerApprovalTable.id });
-      if (!claimed) return null;
-      if (task.priority !== granted) {
+      let claimed = 0;
+      for (const approval of ordered) {
+        const [row] = await tx
+          .update(ownerApprovalTable)
+          .set({ queueSyncedStatus: "rolled_back" })
+          .where(
+            and(
+              eq(ownerApprovalTable.id, approval.id),
+              eq(ownerApprovalTable.queueSyncedStatus, ACTIVE),
+            ),
+          )
+          .returning({ id: ownerApprovalTable.id });
+        if (row) claimed += 1;
+      }
+      if (claimed === 0) return null;
+      if (task.priority !== lastGranted) {
         await writeJournal(
           {
-            workspaceId: approval.workspaceId,
+            workspaceId: first.workspaceId,
             actor,
             action: "approval.rollback_skipped",
             targetType: "task",
             targetId: task.id,
             outcome: "denied",
-            detail: `approval ${approval.id}: priority is ${task.priority}, not ${granted}`,
+            detail: `priority is ${task.priority}, not ${lastGranted}`,
           },
           tx,
         );
@@ -105,19 +125,19 @@ export async function rollbackForItem(
       }
       const [after] = await tx
         .update(taskTable)
-        .set({ priority: previous })
+        .set({ priority: original })
         .where(eq(taskTable.id, task.id))
         .returning();
       if (!after) return null;
       await writeJournal(
         {
-          workspaceId: approval.workspaceId,
+          workspaceId: first.workspaceId,
           actor,
           action: "approval.rolled_back_by_queue_item",
           targetType: "task",
           targetId: task.id,
           outcome: "allowed",
-          detail: `approval ${approval.id} set_priority ${task.priority} → ${previous} by «вернуть» on item ${itemId}`,
+          detail: `set_priority ${task.priority} → ${original} by «вернуть» on item ${itemId}`,
         },
         tx,
       );

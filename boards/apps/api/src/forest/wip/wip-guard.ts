@@ -2,7 +2,7 @@ import { sql } from "drizzle-orm";
 import db from "../../database";
 import { taskTable } from "../../database/schema";
 import { ForestError } from "../forest-error";
-import { getWipStatus } from "./wip-store";
+import { getWipStatus, workspaceOfProject } from "./wip-store";
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -51,4 +51,27 @@ export async function assertCanTakeForLease(
   if (task.status === "in-progress") return;
   await lockWorkspace(task.workspaceId, tx);
   await assertWipRoom(task.workspaceId, tx);
+}
+
+// Batch paths (drag-and-drop, bulk status, full card update): entering cards
+// are counted together against the same limit under the workspace lock.
+export async function assertWipEnteringCount(
+  tx: Tx,
+  projectId: string,
+  entering: number,
+) {
+  if (entering <= 0) return;
+  const workspaceId = await workspaceOfProject(projectId, tx);
+  if (!workspaceId) return;
+  await lockWorkspace(workspaceId, tx);
+  const status = await getWipStatus(workspaceId, tx);
+  if (status.count + entering <= status.limit) return;
+  const first = status.queue[0];
+  const next = first
+    ? `first in order: #${first.number ?? first.id} (${first.id})`
+    : "no card in progress";
+  throw new ForestError(
+    "wip_limit",
+    `entering ${entering} card(s) into «в работе» would exceed the limit (${status.count} of ${status.limit}, mode ${status.mode}); ${next}`,
+  );
 }

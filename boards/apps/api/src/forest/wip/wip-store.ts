@@ -1,6 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import db from "../../database";
 import { projectTable, taskTable } from "../../database/schema";
+import { projectAccessCondition } from "../../project-access/project-access-condition";
 import { readPipelineSettings } from "../../pipeline-settings/store";
 import { type WipCard, wipStatus } from "./wip-limit";
 
@@ -11,6 +12,7 @@ const blockingExpression = sql<boolean>`exists (select 1 from task_relation r wh
 export async function inProgressCards(
   workspaceId: string,
   executor: Executor = db,
+  userId?: string,
 ): Promise<WipCard[]> {
   const rows = await executor
     .select({
@@ -25,6 +27,7 @@ export async function inProgressCards(
       and(
         eq(projectTable.workspaceId, workspaceId),
         eq(taskTable.status, "in-progress"),
+        userId ? projectAccessCondition(userId, projectTable.id) : undefined,
       ),
     );
   return rows.map((row) => ({ ...row, blocking: Boolean(row.blocking) }));
@@ -50,12 +53,20 @@ export async function countInProgress(
 export async function getWipStatus(
   workspaceId: string,
   executor: Executor = db,
+  userId?: string,
 ) {
-  const [settings, cards] = await Promise.all([
+  const [settings, all, cards] = await Promise.all([
     readPipelineSettings(workspaceId, executor),
     inProgressCards(workspaceId, executor),
+    userId
+      ? inProgressCards(workspaceId, executor, userId)
+      : Promise.resolve(null),
   ]);
-  return wipStatus(cards, settings.wip);
+  const visible = cards ?? all;
+  const status = wipStatus(visible, settings.wip);
+  // The count is the workspace's own (never filtered); the queue names only
+  // cards the caller may open.
+  return { ...status, count: all.length, allowed: all.length < status.limit };
 }
 
 export async function workspaceOfProject(
