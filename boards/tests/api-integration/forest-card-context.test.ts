@@ -75,6 +75,36 @@ describe("API integration: card context pack (R-031)", () => {
     expect(res.body.history[0]).not.toHaveProperty("changes");
   });
 
+  it("shows sessions whose t-boards work state names this card (TB-113)", async () => {
+    const forest = await createForest();
+    const card = await addTask(forest.project.id, "Working on me");
+    if (!card) throw new Error("fixture");
+    const put = await forest.agentApi(
+      "PUT",
+      `/forest/${forest.workspace.id}/work-state`,
+      {
+        step: "Пишу сводку памяти",
+        taskId: card.id,
+        branch: "feat/tb113-memory-summary",
+        waiting: "ревью",
+      },
+      {},
+      "dev #1",
+    );
+    expect(put.status).toBe(200);
+
+    const res = await forest.owner(context(card.id));
+    expect(res.status).toBe(200);
+    expect(res.body.workState).toMatchObject([
+      {
+        actorName: "dev #1",
+        step: "Пишу сводку памяти",
+        branch: "feat/tb113-memory-summary",
+        waiting: "ревью",
+      },
+    ]);
+  });
+
   it("masks secrets in every free-text field for a token caller; the web session reads them as stored (TB-141, TB-143)", async () => {
     const forest = await createForest();
     const card = await addTask(forest.project.id, `Rotate ${SECRET}`);

@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { sanitizeTg } from '../tg-html.mjs';
 import {
   backNotice, connReason, itemMessages, keyOf, localNotice, menuFingerprint, menuView, nextOpen, optKey, pack, searchView,
-  sectionView, verOf, workMessages,
+  sectionView, sshMessages, verOf, workMessages,
 } from '../view.mjs';
 
 const item = (over = {}) => ({
@@ -259,4 +259,19 @@ test('держатель входящего (карточка HR xuc5csrv): «м
   assert.doesNotMatch(card(online), /<b>🟢/);
   assert.doesNotMatch(card(plain), /Держатель/);
   for (const it of [silent, online, plain]) for (const m of itemMessages(it)) assertTelegramHtml(m.text);
+});
+
+test('памятка «Вход и выход на сервер»: справка ssh в Telegram берётся из памятки, без дубля на странице', () => {
+  const s = {
+    ...snapOf([]), sshGuide: 'Памятка переехала в «Памятки»',
+    memos: [{ id: 'taibe-memo-server-login', title: 'Вход и выход на сервер', body: 'Шаг 1.\n\nШаг 2.', cmds: [{ label: 'Войти', cmd: 'ssh root@host' }, { label: 'Выйти', cmd: 'exit' }] }],
+  };
+  const text = sshMessages(s).map((m) => m.text).join('\n');
+  assertTelegramHtml(text);
+  assert.match(text, /Вход и выход на сервер/);
+  assert.match(text, /Шаг 2\./);
+  assert.match(text, /<pre><code[^>]*>ssh root@host<\/code><\/pre>/);
+  assert.match(text, /<pre><code[^>]*>exit<\/code><\/pre>/);
+  // Без памятки — прежний текст блока ssh-howto.
+  assert.match(sshMessages({ ...snapOf([]), sshGuide: 'Старая инструкция' })[0].text, /Старая инструкция/);
 });

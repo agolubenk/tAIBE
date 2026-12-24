@@ -776,15 +776,8 @@ dialog.cards-dlg::backdrop { background: rgba(15, 19, 25, .45); }
     <div class="sec-head"><h2 class="sec">На сервере</h2><span class="sec-count" data-count></span></div>
     <p class="sec-note">Агентам ssh на прод закрыт. Всё, кроме очистки диска и установки агента, — только чтение. Вывод вставляйте в поле под командой.</p>
     <div class="howto" id="ssh-howto">
-      <h2>Как подключиться к серверу с вашего Mac</h2>
-      <ol>
-        <li>Откройте «Терминал» (⌘ Пробел → «Терминал») или терминал в VS Code.</li>
-        <li>Выполните <code>ssh root@173.212.238.170</code> (это тот же сервер, что <code>hrhrm-v2.com</code>). Ключ <code>~/.ssh/id_ed25519</code> и его пароль уже сохранены в связке ключей macOS, сервер уже в списке известных — вопросов быть не должно.</li>
-        <li>Приглашение сменится на <code>root@…:~#</code> — вы на сервере. В пункте ниже нажмите «Копировать», в Терминале — ⌘V и Enter.</li>
-        <li>Скопируйте вывод: выделите текст мышью и нажмите ⌘C. Для длинного вывода — <code>cat /tmp/hrh-disk-diag.txt</code> (блок диагностики сохраняет вывод в этот файл) или заберите файл на Mac из нового окна Терминала: <code>scp root@173.212.238.170:/tmp/hrh-disk-diag.txt ~/Desktop/</code>. Вставьте вывод в поле под пунктом.</li>
-        <li>Выйти с сервера: <code>exit</code>.</li>
-      </ol>
-      <p class="sec-note" style="margin: 0">Если не пускает: «Permission denied (publickey)» — ключ не загружен, выполните <code>ssh-add --apple-use-keychain ~/.ssh/id_ed25519</code> (один раз спросит пароль ключа) и повторите шаг 2. «Connection timed out» — проверьте интернет или VPN. «REMOTE HOST IDENTIFICATION HAS CHANGED» — ничего не подтверждайте и напишите мне.</p>
+      <h2>Вход и выход на сервер с вашего Mac</h2>
+      <p class="sec-note" style="margin: 0">Памятка переехала в раздел «Памятки» (кнопка в шапке): там актуальные шаги входа и выхода и команды с кнопкой «Скопировать». <button class="memo-btn" id="ssh-memo-open" type="button">Открыть памятку</button></p>
     </div>
     <div class="list"></div>
   </section>
@@ -1121,6 +1114,12 @@ work/memo-&lt;id&gt;  памятка владельцу (окно «Памятк
   // Инструкция ssh живёт в разделе «На сервере»; «одной очередью» он скрыт, и ссылка «как подключиться» вела бы в
   // невидимый узел. Поэтому инструкция переезжает в конец общего списка (команды сервера теперь там) и обратно.
   var sshHowto = document.getElementById('ssh-howto');
+  // Памятка «Вход и выход на сервер» живёт в «Памятках» (page-memos.ts, work/<продукт>-memo-…); старый блок — ссылка.
+  var sshMemoBtn = document.getElementById('ssh-memo-open');
+  if (sshMemoBtn) sshMemoBtn.addEventListener('click', function () {
+    var b = document.getElementById('memos-open');
+    if (b) b.click();
+  });
   function placeSshHowto(one) {
     var sec = document.getElementById(one ? 'sec-queue' : 'sec-server');
     // Нет узла (правка разметки) — инструкция не переезжает, но переключатель раскладки работает.
