@@ -1,13 +1,18 @@
+import { eq } from "drizzle-orm";
+import { HTTPException } from "hono/http-exception";
 import db from "../../database";
+import { taskTable } from "../../database/schema";
+
+type TaskRow = typeof taskTable.$inferSelect;
 import type { ForestActor } from "../actor";
 import type { AgentHeaders } from "../agent-guard/agent-headers";
 import { decideAndApply } from "../approval/decide-and-apply";
 import { cardMetaPatch } from "../card/card-patch";
+import { publishCategoryChange } from "../permanence/publish-category-change";
 import { loadCardMeta, toCardMeta } from "../card/card-meta";
 import { setCardMeta } from "../card/set-card-meta";
 import { ForestError } from "../forest-error";
 import { writeJournal } from "../journal";
-import { withLockedTask } from "../../task/controllers/with-locked-task";
 import { actorStatus, pendingApprovals } from "./actor-trace";
 import {
   ACTOR_ROLLBACK_ACTION,
@@ -25,7 +30,7 @@ import {
 import { currentMetaFields, currentTaskFields } from "./history-fields";
 import { type ActorEdit, type PlannedEdit, planCard } from "./plan-edits";
 import { defaultFields } from "./restore-meta";
-import { applyTaskRestore, publishTaskRestore } from "./restore-task";
+import { applyTaskRestore, publishTaskRestore, type Tx } from "./restore-task";
 import { loadCardRefs } from "./card-refs";
 import { ROLLBACK_ACTION } from "./rollback-card";
 
@@ -186,24 +191,30 @@ type CardRollback = {
 };
 
 // The card is planned again with its values now: the plan the owner saw may
-// be old (rule 6).
+// be old (rule 6). One transaction per card (rule 6): a failure writes none of
+// it, so the answer and `remaining` never miss a committed part.
 async function rollbackCardOf(input: CardRollback): Promise<CardOutcome> {
   const { taskId } = input;
   const written: PlannedEdit[] = [];
   try {
-    const taskEdits = await rollbackTaskPart(input, written);
-    const metaEdits = await rollbackMetaPart(input, written);
-    return { taskId, ok: true, edits: [...taskEdits, ...metaEdits] };
+    const { task, meta } = await db.transaction(async (tx) => {
+      const task = await rollbackTaskPart(input, written, tx);
+      const meta = await rollbackMetaPart(input, written, tx);
+      await journalReverted(input, written, tx);
+      return { task, meta };
+    });
+    // Live updates only after the card's transaction committed.
+    if (task.before && task.changed) {
+      await publishTaskRestore(task.before, task.changed, input.caller);
+    }
+    if (meta.permanence) await publishCategoryChange(taskId, input.caller.id);
+    return { taskId, ok: true, edits: [...task.edits, ...meta.edits] };
   } catch (error) {
-    // A failed card counts none of its edits; the ones written before the
-    // failure are still journaled, and the next call sees them as already.
     return {
       taskId,
       ok: false,
       error: error instanceof Error ? error.message : String(error),
     };
-  } finally {
-    await journalReverted(input, written);
   }
 }
 
@@ -211,41 +222,51 @@ async function rollbackCardOf(input: CardRollback): Promise<CardOutcome> {
 async function rollbackTaskPart(
   input: CardRollback,
   written: PlannedEdit[],
-): Promise<PlannedEdit[]> {
+  tx: Tx,
+): Promise<{
+  edits: PlannedEdit[];
+  before: TaskRow | null;
+  changed: TaskRow | null;
+}> {
   const { workspaceId, taskId, caller } = input;
   const edits = input.edits.filter((edit) => edit.kind === "task");
-  if (edits.length === 0) return [];
-  const { before, after } = await withLockedTask(taskId, async (tx, row) => {
-    const fields = await currentTaskFields(tx, taskId);
-    const plan = planCard(taskId, edits, { task: fields, meta: {} });
-    const changed =
-      Object.keys(plan.restore.task).length > 0
-        ? await applyTaskRestore(
-            tx,
-            row,
-            plan.restore.task,
-            workspaceId,
-            caller,
-          )
-        : null;
-    return { plan, changed };
-  });
-  written.push(...reverted(after.plan.edits));
-  if (after.changed) await publishTaskRestore(before, after.changed, caller);
-  return after.plan.edits;
+  if (edits.length === 0) return { edits: [], before: null, changed: null };
+  const row = await tx
+    .select()
+    .from(taskTable)
+    .where(eq(taskTable.id, taskId))
+    .for("update");
+  const before = row[0];
+  if (!before) throw new HTTPException(404, { message: "Task not found" });
+  const fields = await currentTaskFields(tx, taskId);
+  const plan = planCard(taskId, edits, { task: fields, meta: {} });
+  const changed =
+    Object.keys(plan.restore.task).length > 0
+      ? await applyTaskRestore(
+          tx,
+          before,
+          plan.restore.task,
+          workspaceId,
+          caller,
+        )
+      : null;
+  written.push(...reverted(plan.edits));
+  return { edits: plan.edits, before, changed };
 }
 
 // The card fields: setCardMeta against the revision read before the values,
-// so a write in between fails this card instead of being overwritten.
+// so a write in between fails this card instead of being overwritten. It runs
+// in the card's transaction, so a failure undoes the task part too.
 async function rollbackMetaPart(
   input: CardRollback,
   written: PlannedEdit[],
-): Promise<PlannedEdit[]> {
+  tx: Tx,
+): Promise<{ edits: PlannedEdit[]; permanence: boolean }> {
   const { workspaceId, taskId, caller } = input;
   const edits = input.edits.filter((edit) => edit.kind === "meta");
-  if (edits.length === 0) return [];
+  if (edits.length === 0) return { edits: [], permanence: false };
   const stored = await loadCardMeta(taskId);
-  const fields = (await currentMetaFields(db, taskId)) ?? defaultFields(taskId);
+  const fields = (await currentMetaFields(tx, taskId)) ?? defaultFields(taskId);
   const plan = planCard(taskId, edits, { task: {}, meta: fields });
   if (Object.keys(plan.restore.meta).length > 0) {
     const patch = cardMetaPatch.safeParse(plan.restore.meta);
@@ -262,25 +283,37 @@ async function rollbackMetaPart(
       headers: input.headers,
       patch: patch.data,
       expectedRevision: toCardMeta(taskId, stored).revision,
+      executor: tx,
     });
   }
   written.push(...reverted(plan.edits));
-  return plan.edits;
+  // The category write publishes its board change after the commit.
+  const permanence =
+    "permanence" in plan.restore.meta ||
+    "permanenceParams" in plan.restore.meta;
+  return { edits: plan.edits, permanence };
 }
 
 const reverted = (edits: readonly PlannedEdit[]) =>
   edits.filter((edit) => edit.verdict === "revert");
 
-async function journalReverted(input: CardRollback, edits: PlannedEdit[]) {
+async function journalReverted(
+  input: CardRollback,
+  edits: PlannedEdit[],
+  tx: Tx,
+) {
   for (const edit of edits) {
-    await writeJournal({
-      workspaceId: input.workspaceId,
-      actor: input.caller,
-      action: ROLLBACK_ACTION,
-      targetType: "task",
-      targetId: input.taskId,
-      outcome: "allowed",
-      detail: `history ${edit.historyId}: ${edit.fields.join(",")}${edit.autofillId ? `; autofill ${edit.autofillId}` : ""}; actor ${input.actorBase}`,
-    });
+    await writeJournal(
+      {
+        workspaceId: input.workspaceId,
+        actor: input.caller,
+        action: ROLLBACK_ACTION,
+        targetType: "task",
+        targetId: input.taskId,
+        outcome: "allowed",
+        detail: `history ${edit.historyId}: ${edit.fields.join(",")}${edit.autofillId ? `; autofill ${edit.autofillId}` : ""}; actor ${input.actorBase}`,
+      },
+      tx,
+    );
   }
 }

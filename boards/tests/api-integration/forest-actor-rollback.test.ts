@@ -532,6 +532,32 @@ describe("API integration: rollback of one actor (R-023 S43-1)", () => {
     expect(again.body.counts).toMatchObject({ reverted: 0 });
   });
 
+  it("writes nothing of a card whose meta restore fails after its task restore", async () => {
+    const forest = await createForest();
+    const actor = `key:${await keyId(forest)}`;
+    const t = await addTask(forest.project.id, "x");
+    const other = await addTask(forest.project.id, "o");
+    if (!t || !other) throw new Error("no task");
+    await metaAs(actor, forest.workspace.id, t.id, { backlogId: "A" });
+    const since = await dbNow();
+    await editAs(actor, t.id, { title: "y" });
+    await metaAs(actor, forest.workspace.id, t.id, { backlogId: "B" });
+    // The owner, not the actor, takes A: restoring A now fails on the unique index.
+    await metaAs(forest.ownerId, forest.workspace.id, other.id, {
+      backlogId: "A",
+    });
+    await disableKey(actor.slice(4));
+
+    const res = await rollback(forest, actor, since, 2);
+    expect(res.status).toBe(200);
+    const card = (res.body.cards as { taskId: string; ok: boolean }[]).find(
+      (c) => c.taskId === t.id,
+    );
+    expect(card?.ok).toBe(false);
+    // The documented contract: a failed card wrote nothing, its title included.
+    expect((await task(t.id))?.title).toBe("y");
+  });
+
   it("reports a card whose edits are all conflicts", async () => {
     const forest = await createForest();
     const actor = `key:${await keyId(forest)}`;
