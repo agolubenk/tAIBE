@@ -97,8 +97,10 @@ Backend HR Helper в Docker ходит не в Ollama напрямую, а на 
 `/api/embeddings`) берёт тот же машинный flock, что шлюз и консилиум; `/api/tags` и прочие метаданные идут без
 замка. Для L-модели сначала берётся лок L-модели, затем лок инференса — как у шлюза (OPS-59). Настройки:
 `OLLAMA_PROXY_PORT` (11435), `OLLAMA_PROXY_HOST` (127.0.0.1), `OLLAMA_PROXY_URL`, `OLLAMA_PROXY_WAIT_MS` (180000).
-На Linux-хосте имя `host.docker.internal` в контейнере задаётся через `extra_hosts: host.docker.internal:host-gateway`;
-Docker Desktop (macOS/Windows) разрешает его сам.
+Целевая среда — Docker Desktop (macOS/Windows): он сам разрешает `host.docker.internal` в loopback хоста. На
+Linux-хосте `host.docker.internal:host-gateway` ведёт на IP моста, а не на `127.0.0.1`: либо слушать прокси на
+интерфейсе моста (`OLLAMA_PROXY_HOST=172.17.0.1` или `0.0.0.0` с firewall на 11435), либо запускать контейнер в
+хост-сети. Прод с `OLLAMA_ENABLED=false` прокси не нужен.
 
 ## Как работает ротация
 
