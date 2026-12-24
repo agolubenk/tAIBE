@@ -63,6 +63,15 @@ export async function assertWipEnteringCount(
   if (entering <= 0) return;
   const workspaceId = await workspaceOfProject(projectId, tx);
   if (!workspaceId) return;
+  await assertWipEnteringCountForWorkspace(tx, workspaceId, entering);
+}
+
+export async function assertWipEnteringCountForWorkspace(
+  tx: Tx,
+  workspaceId: string,
+  entering: number,
+) {
+  if (entering <= 0) return;
   await lockWorkspace(workspaceId, tx);
   const status = await getWipStatus(workspaceId, tx);
   if (status.count + entering <= status.limit) return;

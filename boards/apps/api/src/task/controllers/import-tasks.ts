@@ -15,6 +15,7 @@ import {
   getValidTaskStatuses,
 } from "../validate-task-fields";
 import { claimTaskNumber } from "./claim-task-numbers";
+import { assertWipEnteringCount } from "../../forest/wip/wip-guard";
 import { nextTaskPosition } from "./next-task-position";
 
 export type ImportTask = {
@@ -93,6 +94,9 @@ async function importTasks(
       });
 
       const createdTask = await db.transaction(async (tx) => {
+        if (status === "in-progress") {
+          await assertWipEnteringCount(tx, projectId, 1);
+        }
         const taskNumber = await claimTaskNumber(projectId, tx);
         const position = await nextTaskPosition(
           tx,

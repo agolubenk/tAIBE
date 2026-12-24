@@ -28,6 +28,7 @@ import {
   assertValidTaskStatus,
 } from "../validate-task-fields";
 import { claimTaskNumber } from "./claim-task-numbers";
+import { assertWipEnteringCount } from "../../forest/wip/wip-guard";
 import { nextTaskPosition } from "./next-task-position";
 
 async function discardCopiedObjects(objectKeys: string[]) {
@@ -283,6 +284,9 @@ async function duplicateTask({
 
   try {
     duplicated = await db.transaction(async (tx) => {
+      if (sourceTask.status === "in-progress") {
+        await assertWipEnteringCount(tx, sourceTask.projectId, 1);
+      }
       const taskNumber = await claimTaskNumber(sourceTask.projectId, tx);
       const nextPosition = await nextTaskPosition(
         tx,
