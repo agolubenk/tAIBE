@@ -519,6 +519,10 @@ dialog.cards-dlg::backdrop { background: rgba(15, 19, 25, .45); }
   #head-bar .oq-product-pick { flex: 1 1 0; width: 0; min-width: 0; max-width: none; }
   .jump-n { padding: 1px 6px; }
   .jump { position: static; }
+  /* «Ход работ» на телефоне: выбор группировки — отдельной строкой под заголовком и меткой «обновлено»:
+     в одну строку он выталкивал метку за край экрана на 390 px (OPSP-37). */
+  #agents .sec-head { flex-wrap: wrap; }
+  #agents .sec-head .oq-lanes { order: 3; flex-basis: 100%; max-width: 100%; }
   .jump-list { left: 16px; right: 16px; min-width: 0; }
   dialog.sheet { inset: 0; width: 100%; height: 100%; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0; padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px); }
 }
