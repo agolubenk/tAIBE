@@ -59,6 +59,14 @@ export const listTasksQuery = z.object({
     description:
       "Permanent questions (TB-45): none — cards without a category, any — cards with one, or one category.",
   }),
+  fingerprint: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional()
+    .openapi({
+      description:
+        "The cards of one CI or review finding (TB-170): its sha256 fingerprint, closed cards included.",
+    }),
 });
 
 export const bulkUpdateBody = z.object({

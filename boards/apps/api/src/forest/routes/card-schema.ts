@@ -33,6 +33,14 @@ export const cardMetaSchema = z
       description:
         "When the scheduler acts on the card next. Read-only; not in the history.",
     }),
+    fingerprint: z.string().nullable().openapi({
+      description:
+        "A finding's fingerprint (TB-170): sha256 of the tool, the rule, the path and the normalised fragment. Set once by the finding route; read-only.",
+    }),
+    findingSource: z.string().nullable().openapi({
+      description:
+        "The tool that found it, e.g. react-doctor or review-chain. Improver agents drop react-doctor findings (N-005).",
+    }),
     updatedBy: z.string().nullable(),
     updatedAt: nullableResponseTimestamp,
     revision: z.string().nullable().openapi({
