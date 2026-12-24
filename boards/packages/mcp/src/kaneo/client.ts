@@ -1,5 +1,9 @@
 import type { AuthService } from "../auth/auth-service.js";
-import { type AgentIdentity, currentAgentIdentity } from "./agent-identity.js";
+import {
+  type AgentIdentity,
+  currentAgentIdentity,
+  currentSessionLabel,
+} from "./agent-identity.js";
 import { AgentKeys } from "./agent-keys.js";
 import { sessionMetaHeaders } from "./session-meta.js";
 
@@ -105,20 +109,22 @@ export class KaneoClient {
     const identity = currentAgentIdentity();
     const headers = new Headers(init?.headers);
     for (const [name, value] of Object.entries(
-      sessionMetaHeaders(identity?.session),
+      sessionMetaHeaders(currentSessionLabel() ?? identity?.session),
     )) {
       if (!headers.has(name)) headers.set(name, value);
     }
-    // A server without agent identities tells sessions apart by header; with
-    // them it is harmless and keeps the label visible to every route.
-    if (identity?.session && !headers.has("x-t-boards-session")) {
-      headers.set("x-t-boards-session", identity.session);
-    }
-    const request: RequestInit | undefined =
+    let request: RequestInit | undefined =
       [...headers.keys()].length > 0 ? { ...init, headers } : init;
     if (identity && this.agentKeys) {
       const res = await this.agentFetch(identity, path, request);
       if (res) return res;
+      // A server without agent identities tells sessions apart by header.
+      // The label may be Unicode, which a header value cannot carry as is;
+      // that path existed only for old servers, which required it.
+      if (identity.session && !headers.has("x-t-boards-session")) {
+        headers.set("x-t-boards-session", identity.session);
+        request = { ...init, headers };
+      }
     }
     const res = await this.send(
       path,

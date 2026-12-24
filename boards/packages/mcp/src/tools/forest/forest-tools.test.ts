@@ -24,7 +24,10 @@ function setup(answer: unknown = { ok: true }) {
     ),
   };
   const client = { json: vi.fn().mockResolvedValue(answer) };
-  registerTools(server as never, { client: client as never });
+  registerTools(server as never, {
+    client: client as never,
+    sessionMeta: true,
+  });
   const call = (name: string, args: Record<string, unknown>) => {
     const tool = tools.get(name);
     if (!tool) throw new Error(`no tool ${name}`);

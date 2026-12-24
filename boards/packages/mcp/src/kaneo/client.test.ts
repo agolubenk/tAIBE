@@ -75,7 +75,6 @@ describe("KaneoClient", () => {
     expect(headers.get("x-t-boards-prompt")).toBe("ba9876543210");
     expect(headers.get("x-t-boards-wake")).toBe("human");
     expect(headers.get("x-t-boards-parent")).toBe("r.abcd.ef01");
-    expect(headers.get("x-t-boards-session")).toBe("journal-client");
   });
 
   it("clears the cached token and retries once after a 401", async () => {

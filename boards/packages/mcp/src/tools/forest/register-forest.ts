@@ -9,10 +9,13 @@ import { registerForestWriteTools } from "./write-tools.js";
 export function registerForestTools(
   registerTool: RegisterTool,
   client: ToolClient,
+  options: { sessionMeta?: boolean } = {},
 ) {
   registerForestReadTools(registerTool, client);
   registerForestWriteTools(registerTool, client);
   registerForestCardTools(registerTool, client);
   registerForestWorkStateTools(registerTool, client);
-  registerForestSessionTools(registerTool);
+  // TB-295: the remote /mcp has its own session and does not carry these
+  // headers, so the registration tool is exposed by the stdio server only.
+  if (options.sessionMeta) registerForestSessionTools(registerTool);
 }
