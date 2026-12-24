@@ -41,6 +41,8 @@ from ollama import Completion  # noqa: E402  — один тип результ�
 
 DOWN_TTL = 300           # сек: после сетевого сбоя не долбим провайдера на каждом вызове
 MAX_RETRIES_429 = 3      # экспоненциальный backoff + jitter (лимиты у обоих провайдеров — RPM)
+RESERVATION_TTL_SECONDS = 3600   # резерв упавшего процесса держит оценку не дольше часа (окно — 5 ч)
+_AUTO_LEDGER = object()          # build(..., ledger=...) по умолчанию открывает журнал по env
 
 # Где искать ключи: env → файл ключа → .continue/.env (там же их читает Continue).
 KEY_SOURCES = {
@@ -370,7 +372,25 @@ class CloudClient:
         """То же за скользящее окно плана — главная метрика на подписке."""
         return self._used_since(int(time.time()) - self.budget.window_hours * 3600)
 
+    def _purge_stale_reservations(self) -> int:
+        """Снять пометку reserved с резервов старше RESERVATION_TTL_SECONDS (упавший процесс)."""
+        if self.ledger is None:
+            return 0
+        cutoff = int(time.time()) - RESERVATION_TTL_SECONDS
+        try:
+            row = self.ledger.q1("SELECT COUNT(*) n FROM cloud_usage WHERE reserved = 1 AND created_at < ?",
+                                 (cutoff,))
+            if not row or not int(row.get("n") or 0):
+                return 0
+            cur = self.ledger.x(
+                "UPDATE cloud_usage SET reserved = 0, refused = 'резерв устарел' "
+                "WHERE reserved = 1 AND created_at < ?", (cutoff,))
+            return int(cur.rowcount or 0)
+        except Exception:                               # noqa: BLE001 — уборка не роняет вызов
+            return 0
+
     def check_budget(self, run_id: str, model: str) -> tuple[bool, str]:
+        self._purge_stale_reservations()
         b = self.budget
         used_run = self._calls_this_run.get(run_id, 0)
         allowance = self.run_allowance()
@@ -490,16 +510,16 @@ class CloudClient:
             return 0
         slug = self._product_slug()
         key = f"import:{slug}"
-        since = int(time.time()) - self.budget.window_hours * 3600
+        since = min(int(time.time()) - self.budget.window_hours * 3600, day_start())
+        try:
+            rows = self.store.q(
+                "SELECT run_id, role, provider, model, tokens_in, tokens_out, usd, ms, ok, refused, "
+                "error, created_at FROM cloud_usage WHERE created_at >= ?", (since,))
+        except Exception as exc:                        # noqa: BLE001 — импорт не роняет вызов
+            self.log(f"    ! перенос окна в общий журнал не удался: {exc}")
+            return 0
         with self.ledger.immediate() as conn:
             if conn.execute("SELECT 1 FROM council_state WHERE key = ?", (key,)).fetchone():
-                return 0
-            try:
-                rows = self.store.q(
-                    "SELECT run_id, role, provider, model, tokens_in, tokens_out, usd, ms, ok, refused, "
-                    "error, created_at FROM cloud_usage WHERE created_at >= ?", (since,))
-            except Exception as exc:                    # noqa: BLE001 — импорт не роняет вызов
-                self.log(f"    ! перенос окна в общий журнал не удался: {exc}")
                 return 0
             for row in rows:
                 conn.execute(
@@ -597,11 +617,18 @@ class CloudClient:
             self._calls_this_run[run_id] = self._calls_this_run.get(run_id, 0) + 1
         now_ts = int(time.time())
         try:
-            self.ledger.x(
+            cur = self.ledger.x(
                 "UPDATE cloud_usage SET run_id=?, role=?, provider=?, model=?, tokens_in=?, tokens_out=?, "
                 "usd=?, ms=?, ok=?, refused='', error=?, reserved=0 WHERE id=?",
                 (run_id, role, contour, model, result.tokens_in, result.tokens_out, usd,
                  result.ms, 1 if result.ok else 0, result.error, reservation))
+            if int(cur.rowcount or 0) == 0:             # строки резерва уже нет — факт не теряем
+                self.log(f"    ⚠ резерв cloud_usage #{reservation} не найден — пишу факт новой строкой")
+                self.ledger.x(
+                    "INSERT INTO cloud_usage (run_id, product, role, provider, model, tokens_in, tokens_out, "
+                    "usd, ms, ok, refused, error, created_at, reserved) VALUES (?,?,?,?,?,?,?,?,?,?,?,'',?,0)",
+                    (run_id, self._product_slug(), role, contour, model, result.tokens_in,
+                     result.tokens_out, usd, result.ms, 1 if result.ok else 0, result.error, now_ts))
         except Exception as exc:                        # noqa: BLE001 — учёт не роняет прогон
             self.log(f"    ! не удалось завершить резерв cloud_usage: {exc}")
         if self.store is not None:
@@ -1190,18 +1217,16 @@ def _to_gemini_schema(schema: dict) -> dict:
     return out
 
 
-def build(cfg, store=None, logger=None, ledger=None) -> CloudClient:
+def build(cfg, store=None, logger=None, ledger=_AUTO_LEDGER) -> CloudClient:
     """Собрать клиент из config.Config. Ключи читаются здесь — не хранятся в конфиге.
-    `ledger` — общий журнал аккаунта (`ledger.SharedLedger` / None выключить); по умолчанию
+    `ledger` — общий журнал аккаунта (`SharedLedger`; `None` выключает явно); не задан —
     открывается по env (`AI_COUNCIL_SHARED_LEDGER` / `AI_COUNCIL_LEDGER=0` для отката)."""
-    if ledger is None:
+    if ledger is _AUTO_LEDGER:
         try:
             import ledger as shared_ledger
             ledger = shared_ledger.open_from_env()
-            if ledger is not None:
-                logger_fn = logger if callable(logger) else None
-                if logger_fn is not None:
-                    logger_fn(f"    журнал аккаунта: {ledger.path}")
+            if ledger is not None and callable(logger):
+                logger(f"    журнал аккаунта: {ledger.path}")
         except Exception as exc:                        # noqa: BLE001 — журнал не роняет конфиг
             if callable(logger):
                 logger(f"    ! общий журнал недоступен: {exc}")
@@ -1250,12 +1275,14 @@ def build(cfg, store=None, logger=None, ledger=None) -> CloudClient:
             "providers": list(cfg.get("models.cloud.headroom.providers", ["zai"]) or []),
         },
     )
-    if client.ledger is not None and client.store is not None:
+    if client.ledger is not None:
         try:
-            client.ensure_import()
+            if client.store is not None:
+                client.ensure_import()
+            client._purge_stale_reservations()
         except Exception as exc:                        # noqa: BLE001 — импорт не роняет конфиг
             if callable(logger):
-                logger(f"    ! общий журнал: перенос окна не удался: {exc}")
+                logger(f"    ! общий журнал: импорт окна не удался: {exc}")
     return client
 
 

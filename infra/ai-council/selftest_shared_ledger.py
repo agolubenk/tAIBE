@@ -154,6 +154,24 @@ def main() -> int:
     led3.close()
     store3.close()
 
+    # 7b. TTL резерва упавшего процесса и факт без строки резерва.
+    led5 = ledger.SharedLedger(tmp / "ledger5.db")
+    store5 = Store(tmp / "e.db")
+    c5 = client(store5, led5, cloud.Budget(enabled=True, window_hours=5, max_calls_per_window=10,
+                                           max_calls_per_day=100, max_tokens_per_day=100_000,
+                                           max_usd_per_day=0))
+    led5.x("INSERT INTO cloud_usage (run_id, product, role, provider, model, tokens_in, tokens_out, usd, "
+           "ms, ok, refused, error, created_at, reserved) VALUES ('stuck','unknown','r','zai','glm-5',"
+           "10,10,0.0,0,0,'','',?,1)", (int(time.time()) - 7200,))
+    purged = c5._purge_stale_reservations()
+    check("TTL резерва: упавший процесс не держит окно дольше часа",
+          purged == 1 and led5.q1("SELECT reserved FROM cloud_usage WHERE run_id = 'stuck'")["reserved"] == 0)
+    c5._finalize(999999, "run-5", "role", "glm-5", "zai", Completion(True, "{}", None, "glm-5", 0, 1, 1, ""))
+    check("факт без строки резерва не теряется",
+          led5.q1("SELECT COUNT(*) n FROM cloud_usage WHERE run_id = 'run-5' AND ok = 1")["n"] == 1)
+    led5.close()
+    store5.close()
+
     # 8. Путь по env: отключение и свой файл.
     check("env: AI_COUNCIL_LEDGER=0 выключает журнал", ledger.path_from_env({"AI_COUNCIL_LEDGER": "0"}) is None)
     check("env: свой путь журнала", str(ledger.path_from_env({"AI_COUNCIL_SHARED_LEDGER": str(tmp / "x.db")}))
