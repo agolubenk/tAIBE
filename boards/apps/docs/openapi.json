@@ -11185,7 +11185,8 @@
           },
           {
             "schema": {
-              "type": "string"
+              "type": "string",
+              "format": "date-time"
             },
             "required": false,
             "name": "dueBefore",
@@ -11193,7 +11194,8 @@
           },
           {
             "schema": {
-              "type": "string"
+              "type": "string",
+              "format": "date-time"
             },
             "required": false,
             "name": "dueAfter",
@@ -16286,7 +16288,8 @@
           },
           {
             "schema": {
-              "type": "string"
+              "type": "string",
+              "format": "date-time"
             },
             "required": false,
             "name": "dueBefore",
@@ -16294,7 +16297,8 @@
           },
           {
             "schema": {
-              "type": "string"
+              "type": "string",
+              "format": "date-time"
             },
             "required": false,
             "name": "dueAfter",
