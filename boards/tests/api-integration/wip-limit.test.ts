@@ -4,6 +4,7 @@ import db, { schema } from "../../apps/api/src/database";
 import * as forestSchema from "../../apps/api/src/database/forest-schema";
 import { acquireLease } from "../../apps/api/src/forest/lease/acquire-lease";
 import updateTaskStatus from "../../apps/api/src/task/controllers/update-task-status";
+import importTasks from "../../apps/api/src/task/controllers/import-tasks";
 import { resetTestDatabase } from "./helpers/database";
 import {
   createProjectFixture,
@@ -234,6 +235,40 @@ describe("WIP limit of the product (TB-268)", () => {
       .where(eq(forestSchema.agentJournalTable.action, "wip.raise_priority"));
     expect(journal.map((row) => row.targetId).sort()).toEqual(
       [child.id, neighbourRoot.id].sort(),
+    );
+  });
+});
+
+describe("WIP limit on import (TB-268)", () => {
+  it("refuses only the in-progress rows at the limit and imports the rest", async () => {
+    const { user, workspace } = await createWorkspaceMember({ role: "admin" });
+    const { project } = await createProjectFixture({
+      workspaceId: workspace.id,
+    });
+    await setWip(workspace.id, { limit: 1 });
+    await db.insert(schema.taskTable).values({
+      projectId: project.id,
+      title: "Already in progress",
+      status: "in-progress",
+      number: 5,
+    });
+    const outcome = await importTasks(
+      project.id,
+      [
+        { title: "Blocked by WIP", status: "in-progress" },
+        { title: "Open row", status: "to-do" },
+      ],
+      user.id,
+    );
+    expect(outcome.results.successful).toBe(1);
+    expect(outcome.results.failed).toBe(1);
+    const failed = outcome.results.tasks.find((row) => !row.success);
+    expect(failed && "error" in failed ? failed.error : "").toMatch(
+      /wip_limit:/,
+    );
+    const imported = outcome.results.tasks.find((row) => row.success);
+    expect(imported && "task" in imported ? imported.task.status : "").toBe(
+      "to-do",
     );
   });
 });
