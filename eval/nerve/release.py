@@ -7,6 +7,7 @@ Contract for leaf L-C (`docs/specs/local-leaves.md`).
 """
 import os
 
+import deploy
 import gh_source
 import quorum
 import release_doc
@@ -68,9 +69,14 @@ def poll_release(ctx):
                 release_route.route(ctx, int(n), p)
             except Exception as e:  # one PR must not stop the document of the others
                 fails.append(f"#{n}: {e}")
+    try:
+        dep = deploy.poll(ctx, known)
+    except Exception as e:  # один деплой не должен ронять документ остальных строк
+        fails.append(f"deploy: {e}")
+        dep = {}
     mm = release_route.merge_mode(ctx.cfg)
     doc = release_doc.build(known, decisions, mode_text(mm), lambda p: ci_of(ctx, p),
-                            ctx.cfg["github"]["min_lenses"], mm["key"])
+                            ctx.cfg["github"]["min_lenses"], mm["key"], dep)
     if release_doc.changed(old, doc):
         doc["version"] = release_doc.next_version(old["version"] if old else None, int(ctx.now.timestamp()))
         release_doc.write_doc(path, doc)

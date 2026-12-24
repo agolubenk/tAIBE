@@ -171,6 +171,7 @@ describe("httpQueueClient status mapping (TB-110)", () => {
     writeFileSync(tokenFile, "test-token");
     return httpQueueClient({
       url: "https://ops.test",
+      publicUrl: "https://queue.hrhelper.space",
       tokenFile,
       tokenName: "token:t-boards",
       products: new Map([["ws1", "hr-helper"]]),

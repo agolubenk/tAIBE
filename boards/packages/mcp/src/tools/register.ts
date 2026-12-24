@@ -897,7 +897,7 @@ export function registerTools(
     async () => run(() => client.json("/api/notification")),
   );
 
-  registerForestTools(registerTool, client);
+  registerForestTools(registerTool, client, { sessionMeta: hooks.sessionMeta });
   registerFormTools(registerTool, client);
   registerNotebookTools(registerTool, client);
   registerSsrTools(registerTool, client);
