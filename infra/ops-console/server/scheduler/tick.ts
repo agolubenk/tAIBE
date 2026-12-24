@@ -11,6 +11,7 @@ import { expireStaleCommands } from '../containers/commands'
 import { runDueChecks } from '../monitors/checks'
 import { checkTlsCertificates } from '../monitors/tls'
 import { syncGithubDeploysOnce } from '../deploys/sync-once'
+import { autoAssignRelease } from '../release/auto'
 import { pruneDeployProgress } from '../deploys/progress'
 import { evaluateDeploySlow } from '../deploys/alerts'
 import { evaluateAgentSilence } from '../agents/silence'
@@ -157,6 +158,7 @@ export async function runTick(opts: { light?: boolean } = {}): Promise<TickSumma
     tasks.heartbeat = await every('heartbeat', 55_000, now, pingHeartbeat)
     if (!opts.light) {
       tasks.github = await every('github', 120_000, now, syncGithubDeploysOnce)
+      tasks.releaseAuto = await every('release-auto', 120_000, now, () => autoAssignRelease(now))
       tasks.tls = await every('tls', 6 * 3_600_000, now, checkTlsCertificates)
       tasks.cleanup = await every('cleanup', DAY, now, cleanup)
       tasks.oqFiles = await every('oq-files', DAY, now, () => sweepFiles(now))
