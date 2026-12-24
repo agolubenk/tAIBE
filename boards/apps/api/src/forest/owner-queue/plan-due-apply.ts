@@ -10,10 +10,15 @@ import { cardRef, cardUid, type PlanRow, rowProduct } from "./plan-types";
 import type { PlanWriter } from "./plan-writer";
 import { type QueueDoc, QueueRejected } from "./queue-client";
 
-// agentNote of a check: the queue refuses a longer one (checkSchema, 422).
-const NOTE_MAX = 2000;
-const clip = (note: string) =>
-  note.length <= NOTE_MAX ? note : `${note.slice(0, NOTE_MAX - 1)}…`;
+// The queue refuses a longer text with 422: agentNote of a check (checkSchema)
+// and note of a work doc (workSchema).
+const AGENT_NOTE_MAX = 2000;
+const WORK_NOTE_MAX = 600;
+// In a note about many rows: one long title or reason hides no other row.
+const TITLE_MAX = 80;
+const REASON_MAX = 200;
+const clip = (text: string, max: number) =>
+  text.length <= max ? text : `${text.slice(0, max - 1)}…`;
 
 export type RowPatch = {
   id: string;
@@ -117,10 +122,15 @@ export function keepWrites(answer: Answer) {
 export function moveWrites(answer: Answer) {
   const own = ownRows(answer);
   const writes: RowPatch[] = [];
+  // Rows of the decision that are not in the plan any more.
+  const gone: string[] = [];
   let done = 0;
   for (const due of answer.due) {
     const row = own.get(due.id);
-    if (!row) continue;
+    if (!row) {
+      gone.push(due.id);
+      continue;
+    }
     const planEnd =
       typeof row.data.planEnd === "string" ? row.data.planEnd.slice(0, 10) : "";
     const refs = Array.isArray(row.data.dueRefs) ? row.data.dueRefs : [];
@@ -134,7 +144,7 @@ export function moveWrites(answer: Answer) {
       patch: { planEnd: due.eta, dueRef: answer.item.id },
     });
   }
-  return { writes, done };
+  return { writes, done, gone };
 }
 
 // A missing or archived item needs no write.
@@ -152,38 +162,87 @@ export async function archiveItem(writer: PlanWriter, id: string) {
 
 const rowTitle = (rows: PlanRow[], id: string) => {
   const title = rows.find((row) => row.id === id)?.data.title;
-  return typeof title === "string" ? `«${title}»` : id;
+  return typeof title === "string" ? `«${clip(title, TITLE_MAX)}»` : id;
 };
 const titleOf = (answer: Answer, id: string) => rowTitle(answer.rows, id);
 
-// The moves; a 409 is either a race (the row changed: the next run tries
-// again) or the queue refused the move itself (the row did not change).
+// Which rule of the first move the queue follows. A queue before TB-112 part 1
+// knows no dueRef and takes the first move of a row only with basePlanEnd = its
+// former planEnd (TB-315: 7 rows of 12 stayed); a newer one sets basePlanEnd
+// itself and refuses a sent one. Unknown until a row without basePlanEnd tells.
+type MoveRule = { base?: boolean };
+type MoveResult = "moved" | "race" | "left" | { refused: string };
+
+// One row. A 409 is either a race (the row changed: the next run tries again)
+// or a refusal of the move itself (the row did not change); a 422 is a refusal.
+async function moveRow(
+  writer: PlanWriter,
+  write: RowPatch,
+  data: Record<string, unknown>,
+  rule: MoveRule,
+): Promise<MoveResult> {
+  const first = data.basePlanEnd === undefined && data.planEnd !== undefined;
+  const forms = !first
+    ? [false]
+    : rule.base === undefined
+      ? [false, true]
+      : [rule.base];
+  let reason = "";
+  for (const base of forms) {
+    const patch = base
+      ? { ...write.patch, basePlanEnd: data.planEnd }
+      : write.patch;
+    const result = await writer.unlessRefused(`move ${write.id}`, () =>
+      writer.patch("work", write.id, patch, write.version),
+    );
+    if (result === "left") return "left";
+    if (result === "refused") return { refused: writer.reason };
+    if (result !== "skipped") {
+      if (first) rule.base = base;
+      return "moved";
+    }
+    reason = writer.reason;
+    const row = await writer.client.get("work", write.id);
+    if (row?.version !== write.version) return "race";
+  }
+  // Neither form: the refusal is not about basePlanEnd, one try per row now.
+  if (forms.length > 1) rule.base = false;
+  return { refused: reason };
+}
+
+// «Перенести»: a row the queue refuses does not stop the others; the owner
+// reads which rows kept their term and why.
 async function applyMove(writer: PlanWriter, answer: Answer) {
-  const { writes, done } = moveWrites(answer);
+  const { writes, done, gone } = moveWrites(answer);
+  const own = ownRows(answer);
   const refused: string[] = [];
+  const reasons = new Set<string>();
+  const rule: MoveRule = {};
+  let moved = done;
   let complete = true;
   for (const write of writes) {
-    const result = await writer.patch(
-      "work",
-      write.id,
-      write.patch,
-      write.version,
-    );
+    const data = own.get(write.id)?.data ?? {};
+    const result = await moveRow(writer, write, data, rule);
     if (result === "left") return { complete: false, note: "" };
-    if (result !== "skipped") {
+    if (result === "race") {
+      complete = false;
+    } else if (result === "moved") {
       answer.written.push(write.id);
-      continue;
+      moved += 1;
+    } else {
+      refused.push(write.id);
+      reasons.add(clip(result.refused, REASON_MAX));
+      console.warn(
+        `owner-queue due: ${answer.item.id} row ${write.id} not moved: ${result.refused}`,
+      );
     }
-    const row = await writer.client.get("work", write.id);
-    if (row?.version === write.version) refused.push(write.id);
-    else complete = false;
   }
-  const moved = done + writes.length - refused.length;
   const note = [
     `Перенесено строк: ${moved}.`,
     refused.length > 0
-      ? `Очередь не приняла перенос: ${refused.map((id) => titleOf(answer, id)).join(", ")} — срок остался прежним.`
+      ? `Очередь не приняла перенос: ${refused.map((id) => titleOf(answer, id)).join(", ")} — срок остался прежним. Причина: ${[...reasons][0]}`
       : "",
+    gone.length > 0 ? `Уже нет в плане: ${gone.join(", ")}.` : "",
   ];
   return { complete, note: note.filter(Boolean).join(" ") };
 }
@@ -247,7 +306,7 @@ async function applyOne(
   if (done.note) {
     const noted = await writer.patch("checks", answer.item.id, {
       agentStatus: "done",
-      agentNote: clip(done.note),
+      agentNote: clip(done.note, AGENT_NOTE_MAX),
     });
     if (typeof noted === "string") return false;
   }
@@ -257,7 +316,7 @@ async function applyOne(
   return closeState(
     writer,
     doc,
-    { choice, ...(done.note ? { note: clip(done.note) } : {}) },
+    { choice, ...(done.note ? { note: clip(done.note, WORK_NOTE_MAX) } : {}) },
     now,
   );
 }
@@ -283,15 +342,13 @@ async function refuseAnswer(
     written.length > 0
       ? `До отказа уже изменены строки: ${[...new Set(written)].map((id) => rowTitle(rows, id)).join(", ")}; остальные — нет.`
       : "Срок и строки не менялись.";
-  const note = clip(
-    `Ответ не применён: очередь отказала в записи (${reason}). ${changed} Ежедневный проход спросит заново, если строки всё ещё не успевают к сроку.`,
-  );
+  const note = `Ответ не применён: очередь отказала в записи (${reason}). ${changed} Ежедневный проход спросит заново, если строки всё ещё не успевают к сроку.`;
   // A second refusal skips its own step, not the others.
   await writer.unlessRefused(`due ${itemId} note`, async () => {
     if (await writer.client.get("checks", itemId)) {
       await writer.patch("checks", itemId, {
         agentStatus: "done",
-        agentNote: note,
+        agentNote: clip(note, AGENT_NOTE_MAX),
       });
     }
   });
@@ -299,7 +356,7 @@ async function refuseAnswer(
     archiveItem(writer, itemId),
   );
   await writer.unlessRefused(`due ${itemId} state`, () =>
-    closeState(writer, doc, { rows: [], note }, now),
+    closeState(writer, doc, { rows: [], note: clip(note, WORK_NOTE_MAX) }, now),
   );
 }
 
