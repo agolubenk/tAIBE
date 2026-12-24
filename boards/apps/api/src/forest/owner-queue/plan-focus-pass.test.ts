@@ -8,6 +8,7 @@ import {
   type QueueCollection,
   QueueConflict,
   type QueueDoc,
+  QueueRejected,
 } from "./queue-client";
 import type { OwnerQueueConfig } from "./queue-config";
 
@@ -218,6 +219,41 @@ describe("TB-107 in the plan pass", () => {
     await run(queue, new Date("2026-11-15T07:00:00Z"), true);
     expect(queue.data("work", "focus-hr-helper").rows).toEqual(["w-n-b"]);
     expect(queue.data("items", "d-hr-focus-20261115").kind).toBe("decision");
+  });
+
+  // TB-278: a refused revert doc must not stop the run.
+  it("goes on when the queue refuses the revert doc", async () => {
+    const queue = setup();
+    inbox(queue, "i-1", "сделайте APP-9 и APP-1", "2026-11-13T10:00:00Z");
+    await run(queue, DAY1, true);
+    queue.set("checks", "d-hr-focus-20261114", {
+      done: true,
+      choice: "revert",
+      ownerAt: "2026-11-14T07:00:00.000Z",
+    });
+    const client = queue.client();
+    const put = client.put;
+    client.put = async (collection, id, data, ifVersion) => {
+      if (collection === "work" && id === "focus-hr-helper") {
+        throw new QueueRejected("HTTP 422 reverted.moved", 422);
+      }
+      return put(collection, id, data, ifVersion);
+    };
+    const result = await planPass(
+      { client, config, store, now: () => new Date("2026-11-14T07:05:00Z") },
+      { hourly: false, daily: false },
+    );
+    expect(result.refused).toBe(1);
+    // The refusal skips the doc, not the run: the day is not marked applied,
+    // so the next run retries it, and the item stays for the retry.
+    expect(queue.data("work", "focus-hr-helper").day).toMatchObject({
+      date: "2026-11-14",
+    });
+    const day = queue.data("work", "focus-hr-helper").day as
+      | { applied?: boolean }
+      | undefined;
+    expect(day?.applied).toBeUndefined();
+    expect(queue.data("items", "d-hr-focus-20261114").archived).toBeUndefined();
   });
 
   it("closes the hand-made day of 13.11: restores nothing, its revert still holds the inputs", async () => {

@@ -63,15 +63,17 @@ export async function applyReverts(
         .filter((row) => rowProduct(row.id, products) === product)
         .map((row) => row.id),
     );
-    const put = await writer.write(() =>
-      writer.client.put(
-        "work",
-        doc.id,
-        revertedDoc(focus, day, answer.offered, own),
-        doc.version,
+    const put = await writer.unlessRefused(`revert ${doc.id}`, () =>
+      writer.write(() =>
+        writer.client.put(
+          "work",
+          doc.id,
+          revertedDoc(focus, day, answer.offered, own),
+          doc.version,
+        ),
       ),
     );
-    if (answer.item && typeof put !== "string") {
+    if (answer.item && typeof put === "object") {
       await archiveItem(writer, answer.item.id);
     }
   }
@@ -200,13 +202,15 @@ export function withInputs(
 export async function writeFocus(writer: PlanWriter, plans: FocusPlan[]) {
   for (const { item, focus, archive } of plans) {
     if (!item || !focus) continue;
-    const put = await writer.write(() =>
-      writer.client.put("items", item.id, item.data, 0),
+    const put = await writer.unlessRefused(`focus item ${item.id}`, () =>
+      writer.write(() => writer.client.put("items", item.id, item.data, 0)),
     );
     if (put === "left") continue;
     if (archive) await archiveItem(writer, archive);
-    await writer.write(() =>
-      writer.client.put("work", focus.id, focus.data, focus.version),
+    await writer.unlessRefused(`focus ${focus.id}`, () =>
+      writer.write(() =>
+        writer.client.put("work", focus.id, focus.data, focus.version),
+      ),
     );
   }
 }
