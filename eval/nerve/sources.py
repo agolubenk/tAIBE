@@ -217,7 +217,8 @@ def poll_queue(ctx):
         if _delivered(ctx, key):
             continue
         target = ctx.for_item(c["id"], product.get(c["id"]))
-        role = route_source(str(it.get("source", "")), target.cfg["queue"]["source_roles"])
+        role = ("release" if str(c["id"]).startswith("c-backup-")
+                else route_source(str(it.get("source", "")), target.cfg["queue"]["source_roles"]))
         # Роль-автор без сессии (сверх доли владельца — d-team-surplus-1711 — или закрыта), а другие роли продукта живы:
         # ответ и координатору, иначе его никто не прочтёт. Живых нет вовсе (ночь, CI) — как раньше, только роли.
         live = active_roles(target) if role != "coord" else []
@@ -244,6 +245,15 @@ def poll_queue(ctx):
                          f"входящее {iid}: стоп/откат от владельца — прочитать oq_get", "queue")
         _emit_to(ctx, own or ctx, f"oq:inbox:{iid}", "owner.inbox", NERVOUS if urgent else DIGEST, ["coord"],
                  f"входящее {iid} ({meta})", "queue")
+    # SE-35: сбой ночной или недельной копии баз — пункт c-backup-…-failed-… — один сигнал release; ключ по id,
+    # повторный опрос того же пункта второй раз не шлёт.
+    for iid, it in items.items():
+        if it.get("kind") != "check" or it.get("archived") or not str(iid).startswith("c-backup-") \
+                or "-failed" not in str(iid):
+            continue
+        own = ctx.for_item(iid, product.get(iid)) if product.get(iid) else ctx
+        _emit_to(ctx, own, f"oq:backup:{iid}", "backup.failed", NERVOUS, ["release"],
+                 f"сбой копии {iid}: прочитать oq_get, журнал /var/log/hrhelper-backup.log", "queue")
 
 
 def _delivered(ctx, key):
