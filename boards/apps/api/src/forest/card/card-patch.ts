@@ -58,7 +58,7 @@ export const cardMetaWrite = z
     ...cardMetaFields,
     expectedMetaRevision: z.iso.datetime().nullable().optional().openapi({
       description:
-        "The revision from the read. If the fields changed since, the write is refused with 409 revision_conflict and the current revision. null: write only if the card has no fields yet. Omitted: no check.",
+        "The revision from the read. If the fields changed since, the write is refused with 409 revision_conflict and the current revision. null: write only if the card has no fields yet. Omitted: no check, but an agent that omits it is counted, and refused with 400 missing_meta_revision once it has gone three days without sending it; the owner is not.",
     }),
   })
   .strict()
