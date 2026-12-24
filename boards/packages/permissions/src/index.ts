@@ -116,9 +116,14 @@ export {
   isPipelineEnabled,
   normalizePipelineSettings,
   PIPELINE_TOGGLE_NAMES,
+  normalizeWipSettings,
   type PipelineSettings,
   type PipelineToggle,
   pipelineToggles,
+  WIP_DEFAULT_LIMIT,
+  WIP_LIMIT_MAX,
+  type WipMode,
+  type WipSettings,
 } from "./pipeline-toggles.js";
 
 export {

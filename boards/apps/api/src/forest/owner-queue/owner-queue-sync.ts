@@ -2,6 +2,7 @@ import { expiryPass } from "./expiry-pass";
 import { planCheckIn, planPass } from "./plan-pass";
 import { planStore } from "./plan-store";
 import { localDate, localTime } from "./plan-types";
+import { priorityRollbackPass } from "./priority-rollback";
 import { journalQueue } from "./queue-actor";
 import { httpQueueClient } from "./queue-client";
 import { readOwnerQueueConfig } from "./queue-config";
@@ -33,11 +34,13 @@ export async function ownerQueueTick(now: number = Date.now()) {
   const config = await configOrSkip();
   if (!config || now < resumeAt) return;
   try {
+    const client = httpQueueClient(config);
     await syncPass({
-      client: httpQueueClient(config),
+      client,
       config,
       now: () => new Date(),
     });
+    await priorityRollbackPass({ client, config });
     backoffStep = -1;
     resumeAt = 0;
   } catch (error) {

@@ -23,6 +23,7 @@ import {
   isCustomFieldValueEmpty,
 } from "../validate-task-fields";
 import { claimTaskNumber } from "./claim-task-numbers";
+import { assertWipEnteringCount } from "../../forest/wip/wip-guard";
 import { nextTaskPosition } from "./next-task-position";
 
 type CustomFieldInput = {
@@ -137,6 +138,9 @@ async function createTask({
   });
 
   const createdTask = await db.transaction(async (tx) => {
+    if (resolvedStatus === "in-progress") {
+      await assertWipEnteringCount(tx, projectId, 1);
+    }
     const taskNumber = await claimTaskNumber(projectId, tx);
     const nextPosition = await nextTaskPosition(
       tx,

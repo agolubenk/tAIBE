@@ -111,6 +111,24 @@ export function registerForestWriteTools(
           .describe(
             "set_permanence (targetId = the task): the category and its params as forest_set_card_meta takes them; null and null remove the category. Use it for the owner's three changes: entering, leaving or changing accepted, removing a category, the schedule of periodic.",
           ),
+        queueItemId: z
+          .string()
+          .trim()
+          .min(1)
+          .max(200)
+          .optional()
+          .describe(
+            "set_priority (TB-314): the owner queue item with intent «priorities» written by the owner's console session. The server applies the raise at once when that item authorizes it.",
+          ),
+        relatedTo: z
+          .string()
+          .trim()
+          .min(1)
+          .max(200)
+          .optional()
+          .describe(
+            "set_priority with queueItemId: the card the owner named. A related card may only be raised up to that card's priority.",
+          ),
         reason,
         session: sessionField.optional(),
       }),

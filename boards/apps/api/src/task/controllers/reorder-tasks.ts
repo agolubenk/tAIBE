@@ -7,6 +7,8 @@ import { assertValidTaskStatus } from "../validate-task-fields";
 import { assertTaskPosition } from "./next-task-position";
 import { publishTaskMutation } from "./task-mutation-effects";
 import { assertStatusMayChange } from "../../forest/permanence/permanent-status";
+import { assertWipEnteringCount } from "../../forest/wip/wip-guard";
+import { raiseRelatedPriorities } from "../../forest/wip/raise-related";
 
 type Reorder = { id: string; position: number; status?: string };
 export default async function reorderTasks(
@@ -123,6 +125,14 @@ export default async function reorderTasks(
         });
       }
     }
+    const enteringTasks = tasks.filter(
+      (task) =>
+        task.status === "in-progress" &&
+        priorById.get(task.id)?.status !== "in-progress",
+    );
+    if (enteringTasks.length > 0) {
+      await assertWipEnteringCount(tx, projectId, enteringTasks.length);
+    }
     const values = tasks.map((task) => ({
       id: task.id,
       position: task.position,
@@ -154,11 +164,17 @@ export default async function reorderTasks(
         projectId: taskTable.projectId,
         title: taskTable.title,
         userId: taskTable.userId,
+        priority: taskTable.priority,
       });
     if (after.length !== tasks.length)
       throw new HTTPException(409, {
         message: "Task changed projects; retry the move",
       });
+    const enteringIds = new Set(enteringTasks.map((task) => task.id));
+    for (const updated of after) {
+      if (enteringIds.has(updated.id))
+        await raiseRelatedPriorities(tx, updated);
+    }
     return { before, after };
   });
   const beforeById = new Map(before.map((task) => [task.id, task]));

@@ -4,6 +4,9 @@ import db from "../../database";
 import { columnTable, taskTable } from "../../database/schema";
 import { publishEvent } from "../../events";
 import { assertStatusMayChange } from "../../forest/permanence/permanent-status";
+import { assertWipEnteringCountForWorkspace } from "../../forest/wip/wip-guard";
+import { raiseRelatedPriorities } from "../../forest/wip/raise-related";
+import { workspaceOfProject } from "../../forest/wip/wip-store";
 import { assertValidTaskStatus } from "../validate-task-fields";
 import { getSubtaskParentProjects } from "../get-subtask-parent-projects";
 import { publishTaskMutation } from "./task-mutation-effects";
@@ -58,6 +61,21 @@ export async function bulkUpdateStatus({
         to: value,
       })),
     );
+    if (value === "in-progress") {
+      const enteringByWorkspace = new Map<string, number>();
+      for (const task of tasks) {
+        if (beforeById.get(task.id)?.status === "in-progress") continue;
+        const workspaceId = await workspaceOfProject(task.projectId, tx);
+        if (!workspaceId) continue;
+        enteringByWorkspace.set(
+          workspaceId,
+          (enteringByWorkspace.get(workspaceId) ?? 0) + 1,
+        );
+      }
+      for (const [workspaceId, count] of enteringByWorkspace) {
+        await assertWipEnteringCountForWorkspace(tx, workspaceId, count);
+      }
+    }
     // Brevna guards (spec R-007, D-011): bulk moves obey the same rules —
     // into closed only from done, and closed cards never move again.
     if (value === "closed") {
@@ -83,6 +101,7 @@ export async function bulkUpdateStatus({
       status: string;
       title: string;
       userId: string | null;
+      priority: string;
     }> = [];
     for (const projectId of projectIds) {
       const projectTaskIds = tasks
@@ -106,7 +125,15 @@ export async function bulkUpdateStatus({
           status: taskTable.status,
           title: taskTable.title,
           userId: taskTable.userId,
+          priority: taskTable.priority,
         });
+      if (value === "in-progress") {
+        for (const task of changed) {
+          if (beforeById.get(task.id)?.status !== "in-progress") {
+            await raiseRelatedPriorities(tx, task);
+          }
+        }
+      }
       if (changed.length !== projectTaskIds.length)
         throw new HTTPException(409, {
           message: "Tasks changed projects; retry the operation",

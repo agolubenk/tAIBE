@@ -1,3 +1,4 @@
+import { HTTPException } from "hono/http-exception";
 import type { Context } from "hono";
 import {
   apiRouter,
@@ -14,6 +15,7 @@ import {
 } from "../../utils/token-caller-text";
 import { workspaceAccess } from "../../utils/workspace-access-middleware";
 import { resolveForestActor } from "../actor";
+import { assertTaskInWorkspace } from "../task-scope";
 import {
   type FellAction,
   isGrantApprovalAction,
@@ -27,6 +29,11 @@ import { grantApprovalTarget } from "../approval/grant-target";
 import { permanenceApprovalTarget } from "../approval/permanence-approval";
 import { requestApproval } from "../approval/request-approval";
 import { taskApprovalTarget } from "../approval/task-approval-target";
+import { ownerPrioritiesItem } from "../owner-queue/priorities-authorization";
+import { productOfItemId } from "../owner-queue/item-product";
+import { grantPriorityFromQueueItem } from "../owner-queue/priority-grant";
+import { httpQueueClient } from "../owner-queue/queue-client";
+import { readOwnerQueueConfig } from "../owner-queue/queue-config";
 import { loadApprovalTargets } from "../read/approval-targets";
 import { listApprovals } from "../read/list-approvals";
 import {
@@ -167,6 +174,49 @@ export const approvalRoutes = apiRouter<
     const { workspaceId } = c.req.valid("param");
     const body = c.req.valid("json");
     const userId = c.get("userId");
+    // TB-314: a set_priority that points at the owner's priorities item is
+    // applied at once when that item authorizes it.
+    if (body.action === "set_priority" && body.queueItemId) {
+      const config = readOwnerQueueConfig();
+      const product = config?.products.get(workspaceId) ?? null;
+      if (!config || !product) {
+        throw new HTTPException(400, {
+          message:
+            "the owner queue is not configured for this workspace, so the item cannot be checked",
+        });
+      }
+      const client = httpQueueClient(config);
+      const item = await client.get("items", body.queueItemId);
+      const events = await client.history("items", body.queueItemId);
+      const check = ownerPrioritiesItem(item, events, product);
+      if (!check.ok) throw new HTTPException(403, { message: check.reason });
+      const known = [...new Set(config.products.values())];
+      if (productOfItemId(body.queueItemId, known) !== product) {
+        throw new HTTPException(403, {
+          message: "the queue item belongs to another product",
+        });
+      }
+      if (!body.value) {
+        throw new HTTPException(400, {
+          message: "set_priority needs a value: the new priority",
+        });
+      }
+      await assertTaskInWorkspace(body.targetId, workspaceId, userId);
+      if (body.relatedTo) {
+        await assertTaskInWorkspace(body.relatedTo, workspaceId, userId);
+      }
+      const approval = await grantPriorityFromQueueItem({
+        workspaceId,
+        userId,
+        targetId: body.targetId,
+        value: body.value,
+        actor: resolveForestActor(c),
+        queueItemId: body.queueItemId,
+        queueItemVersion: check.version,
+        relatedTo: body.relatedTo ?? null,
+      });
+      return c.json(maskForTokenCaller(c, toPublicApproval(approval)), 200);
+    }
     const done = closingDoneRef(body.action, body.doneRef, body.doneReason);
     const target =
       body.action === "close_task" && body.taskIds

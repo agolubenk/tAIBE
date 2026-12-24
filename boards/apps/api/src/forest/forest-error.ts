@@ -29,7 +29,9 @@ export type ForestErrorCode =
   | "ci_card"
   | "run_in_future"
   // A2: a guard-runs key writes only for the repos it was made for.
-  | "repo_not_allowed";
+  | "repo_not_allowed"
+  // TB-268: the product already has N cards «в работе».
+  | "wip_limit";
 
 const STATUS: Record<ForestErrorCode, 400 | 403 | 409 | 410 | 413> = {
   not_ready: 409,
@@ -58,6 +60,7 @@ const STATUS: Record<ForestErrorCode, 400 | 403 | 409 | 410 | 413> = {
   ci_card: 409,
   run_in_future: 400,
   repo_not_allowed: 403,
+  wip_limit: 409,
 };
 
 // Expected forest refusals carry a machine code so agents can branch on it.

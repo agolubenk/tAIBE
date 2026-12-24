@@ -15,6 +15,8 @@ import { boardDescription, descriptionDeferred } from "../description-pages";
 import { assertValidTaskStatus } from "../validate-task-fields";
 import { assertTaskPosition } from "./next-task-position";
 import { assertStatusMayChange } from "../../forest/permanence/permanent-status";
+import { assertWipEnteringCount } from "../../forest/wip/wip-guard";
+import { raiseRelatedPriorities } from "../../forest/wip/raise-related";
 
 async function updateTask(
   id: string,
@@ -118,6 +120,9 @@ async function updateTask(
     await assertStatusMayChange(tx, [
       { taskId: id, from: locked.status, to: status },
     ]);
+    const entering =
+      status === "in-progress" && locked.status !== "in-progress";
+    if (entering) await assertWipEnteringCount(tx, projectId, 1);
 
     const [task] = await tx
       .update(taskTable)
@@ -139,13 +144,15 @@ async function updateTask(
         description: boardDescription,
         descriptionDeferred,
       });
-    if (task)
+    if (task) {
       await recordTaskMutation(
         tx,
         existingTask,
         { title, dueDate: dueDate ?? null },
         currentUserId,
       );
+      if (entering) await raiseRelatedPriorities(tx, task);
+    }
     return task;
   });
 

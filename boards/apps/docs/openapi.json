@@ -7309,6 +7309,63 @@
           "items"
         ]
       },
+      "ForestWipStatus": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "number"
+          },
+          "limit": {
+            "type": "number"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "strict"
+            ]
+          },
+          "allowed": {
+            "type": "boolean"
+          },
+          "queue": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "number": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "priority": {
+                  "type": "string"
+                },
+                "blocking": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "number",
+                "priority",
+                "blocking"
+              ]
+            }
+          }
+        },
+        "required": [
+          "count",
+          "limit",
+          "mode",
+          "allowed",
+          "queue"
+        ]
+      },
       "PermanentQuestions": {
         "type": "object",
         "properties": {
@@ -11171,6 +11228,9 @@
             ],
             "description": "Automated parts of the process, each enforced where it runs (API, the layer's hooks and tools)."
           },
+          "wip": {
+            "$ref": "#/components/schemas/WipSettings"
+          },
           "updatedAt": {
             "type": [
               "string",
@@ -11187,9 +11247,34 @@
         "required": [
           "automation",
           "toggles",
+          "wip",
           "updatedAt",
           "updatedBy"
         ]
+      },
+      "WipSettings": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 50,
+            "description": "Most cards «в работе» at once in normal mode; 5 by default (TB-268)."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "normal",
+              "strict"
+            ],
+            "description": "normal — the workspace limit; strict — one card until the resources and the quota recover."
+          }
+        },
+        "required": [
+          "limit",
+          "mode"
+        ],
+        "description": "The product's WIP limit: at most N cards «в работе» (default 5)."
       },
       "UpdatePipelineSettings": {
         "type": "object",
@@ -11235,6 +11320,26 @@
               },
               "cardAutofill": {
                 "type": "boolean"
+              }
+            },
+            "additionalProperties": false
+          },
+          "wip": {
+            "type": "object",
+            "properties": {
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 50,
+                "description": "Most cards «в работе» at once in normal mode; 5 by default (TB-268)."
+              },
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "normal",
+                  "strict"
+                ],
+                "description": "normal — the workspace limit; strict — one card until the resources and the quota recover."
               }
             },
             "additionalProperties": false
@@ -27451,6 +27556,18 @@
                         ],
                         "description": "close_task without a done entry: duplicate, obsolete or import (R-9)."
                       },
+                      "queueItemId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "description": "set_priority: the owner queue item with intent «priorities» written by the owner's console session (TB-314). The server applies the raise without another «да» when the item authorizes it."
+                      },
+                      "relatedTo": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "description": "set_priority with queueItemId: the card the owner named. A related card may only be raised up to that card's priority."
+                      },
                       "permanence": {
                         "type": "object",
                         "properties": {
@@ -27560,6 +27677,18 @@
                           "import"
                         ],
                         "description": "close_task without a done entry: duplicate, obsolete or import (R-9)."
+                      },
+                      "queueItemId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "description": "set_priority: the owner queue item with intent «priorities» written by the owner's console session (TB-314). The server applies the raise without another «да» when the item authorizes it."
+                      },
+                      "relatedTo": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "description": "set_priority with queueItemId: the card the owner named. A related card may only be raised up to that card's priority."
                       },
                       "permanence": {
                         "type": "object",
@@ -30605,6 +30734,61 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ForestFires"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing task:read permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/ApiKeyRateLimited"
+          }
+        }
+      }
+    },
+    "/forest/{workspaceId}/wip-status": {
+      "get": {
+        "operationId": "getForestWipStatus",
+        "tags": [
+          "Forest"
+        ],
+        "summary": "What is «в работе» and whether the WIP limit allows another card",
+        "description": "The product's WIP limit (TB-268): how many cards are in progress, the effective limit and mode, whether one more may be taken, and the cards in the order they must be finished (blocking first, then priority, then the lower number).",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "workspaceId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The product's WIP status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForestWipStatus"
                 }
               }
             }
