@@ -52,6 +52,7 @@
     "ai-council:rubric": "python3 infra/ai-council/learning.py --suggestions",
     "ai-council:gateway": "python3 infra/ai-council/gateway.py",
     "ai-council:ui": "open http://127.0.0.1:8790 || echo 'Gateway: http://127.0.0.1:8790'",
+    "ollama:proxy": "node infra/llm-gateway/src/ollama-proxy.mjs",
     "ollama:warmup": "bash infra/scripts/dev-ai/ollama-warmup.sh",
     "ollama:tiel-coder": "bash infra/scripts/dev-ai/ollama-setup-tiel-coder.sh",
     "ollama:extra-models": "bash infra/scripts/dev-ai/ollama-setup-extra-models.sh",
