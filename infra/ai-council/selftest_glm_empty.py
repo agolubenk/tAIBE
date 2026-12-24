@@ -7,8 +7,10 @@
 """
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
+os.environ.setdefault("AI_COUNCIL_LEDGER", "0")   # самопроверка не трогает общий журнал Mac
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))

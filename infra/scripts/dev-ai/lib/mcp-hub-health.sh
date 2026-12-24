@@ -16,15 +16,18 @@ serena_kinds_on() { # [running]
   fi
 }
 
-# Отвечают ли эти serena (initialize по MCP) и хаб (/health/mcp). Код 1 — если хоть один не ответил.
+# Отвечают ли эти serena (initialize по MCP) и хаб (/health/mcp), и есть ли у каждого готового сервера хаба
+# хоть один tool в tools/list (AUTO-97: Notion без входа — «готов», но 0 tools). Код 1 — если хоть одно не так.
 probe_http() { # <serena|serena-taibe>…
   local kind specs=()
   for kind in "$@"; do specs+=("$kind=$(port_of "$kind")"); done
-  python3 - "$HUB_PORT" "${specs[@]}" <<'PY'
+  python3 - "$HUB_PORT" "$ROOT/infra/mcp-hub" "${specs[@]}" <<'PY'
 import json, sys, urllib.request
 hub_port = sys.argv[1]
+sys.path.insert(0, sys.argv[2])
+import hub_tools
 ok = True
-for name, serena_port in (spec.split("=", 1) for spec in sys.argv[2:]):
+for name, serena_port in (spec.split("=", 1) for spec in sys.argv[3:]):
     try:
         req = urllib.request.Request(
             f"http://127.0.0.1:{serena_port}/mcp", method="POST",
@@ -50,7 +53,18 @@ try:
         print("      → авторизовать: npm run mcp-hub:auth")
 except Exception as e:
     ok = False
+    by_state = {}
     print(f"  ✗ хаб :{hub_port}: {e}")
+if by_state.get("ready"):
+    try:
+        names = hub_tools.fetch_tool_names(f"http://127.0.0.1:{hub_port}/mcp", timeout=30)
+    except Exception as e:
+        ok = False
+        print(f"  ✗ хаб tools/list: {e}")
+    else:
+        for server in hub_tools.zero_tool_servers(by_state["ready"], names):
+            ok = False
+            print(f"  ✗ {server}: подключён, но инструментов 0 — npm run mcp-hub:auth")
 sys.exit(0 if ok else 1)
 PY
 }

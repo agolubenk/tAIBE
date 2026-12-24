@@ -159,7 +159,11 @@ class MemQueue {
     }
     if (this.refused.has(key)) throw new QueueConflict("refused");
     if (this.rejected.has(key)) {
-      throw new QueueRejected(`HTTP 422 ${key} is too large`, 422);
+      // As httpQueueClient words it.
+      throw new QueueRejected(
+        `owner queue PATCH /db/${key}: HTTP 422 too large`,
+        422,
+      );
     }
     if (this.races.delete(key)) {
       const moved = this.doc(collection, id);
@@ -913,7 +917,8 @@ describe("TB-315: «перенести» for 12 rows with long titles", () => {
     const note = String(queue.data("checks", ITEM).agentNote);
     expect(note).toContain("Перенесено строк: 11.");
     expect(note).toContain(ids[3]);
-    expect(note).toContain("HTTP 422");
+    expect(note).toContain("Причина: too large");
+    expect(note).not.toContain("HTTP");
   });
 
   it("twelve refused rows close in one run: one probe, then one try a row", async () => {
@@ -924,12 +929,91 @@ describe("TB-315: «перенести» for 12 rows with long titles", () => {
     expect(queue.data("work", "taibe-due").applied).toBe(true);
   });
 
+  it("names the rows of each reason", async () => {
+    const queue = twelve(false);
+    queue.refuse("work", ids[1] as string);
+    queue.reject("work", ids[2] as string);
+    queue.reject("work", ids[4] as string);
+    await run(queue);
+    const parts = String(queue.data("checks", ITEM).agentNote).split(
+      "Очередь не приняла перенос: ",
+    );
+    expect(parts).toHaveLength(3);
+    expect(parts[1]).toMatch(new RegExp(`${ids[1]}.*Причина: refused`));
+    expect(parts[2]).toMatch(
+      new RegExp(`${ids[2]}.*${ids[4]}.*Причина: too large`),
+    );
+  });
+
   it("a row that left the plan is named", async () => {
     const queue = twelve(false);
     queue.docs.delete(`work/${ids[7]}`);
     await run(queue);
     expect(queue.data("checks", ITEM).agentNote).toBe(
-      `Перенесено строк: 11. Уже нет в плане: ${ids[7]}.`,
+      `Перенесено строк: 11. Уже нет в плане строк: ${ids[7]}.`,
     );
+  });
+});
+
+// 27.11: «Держать срок» was recommended for five rows of hr-helper, moved no
+// card, and the decision closed: the rows stayed late and nobody asked again.
+describe("TB-269: «Держать срок» that leaves rows late", () => {
+  const ITEM = "taibe-d-due-20261113";
+  const NEXT = "taibe-d-due-20261114";
+  const optionIds = (queue: MemQueue, id: string) =>
+    (queue.data("items", id).options as { id: string }[]).map((o) => o.id);
+  const allTasks = (queue: MemQueue) =>
+    queue.set("work", "w-taibe-all", {
+      title: "Доски: задачи — без срока",
+      track: "taibe-boards",
+      status: "planned",
+      who: "agent",
+      cards: [],
+    });
+
+  it("is not offered in a direction without a backlog row", async () => {
+    const queue = new MemQueue();
+    plan(queue);
+    await daily(queue, DAY1);
+    expect(optionIds(queue, ITEM)).toEqual(["move", "red"]);
+  });
+
+  it("moves the tail to a row that is a backlog by its title", async () => {
+    const queue = new MemQueue();
+    plan(queue);
+    allTasks(queue);
+    await daily(queue, DAY1);
+    expect(optionIds(queue, ITEM)[0]).toBe("keep");
+    expect(queue.data("items", ITEM).due).toMatchObject([
+      { id: "w-taibe-a", to: "w-taibe-all" },
+    ]);
+    queue.answer(ITEM, "keep");
+    await daily(queue, DAY2);
+    expect(queue.data("work", "w-taibe-all").cards).toHaveLength(5);
+    expect(queue.data("work", "w-taibe-a").cards).toHaveLength(1);
+  });
+
+  it("applied in part: the next day asks again and says what is left", async () => {
+    const queue = new MemQueue();
+    plan(queue);
+    allTasks(queue);
+    await daily(queue, DAY1);
+    // The backlog row closed between the question and the answer.
+    queue.set("work", "w-taibe-all", {
+      ...queue.data("work", "w-taibe-all"),
+      status: "done",
+    });
+    queue.answer(ITEM, "keep");
+    await daily(queue, DAY2);
+    expect(queue.data("work", "w-taibe-a").cards).toHaveLength(6);
+    expect(queue.data("items", ITEM).archived).toBe(true);
+    expect(queue.data("work", "taibe-due")).toMatchObject({
+      item: NEXT,
+      applied: false,
+    });
+    expect(String(queue.data("items", NEXT).body)).toMatch(
+      /^Прошлый ответ применён не полностью\. .*Нет строки бэклога/,
+    );
+    expect(optionIds(queue, NEXT)).toEqual(["move", "red"]);
   });
 });

@@ -218,3 +218,8 @@ table.top td {
 .releaseWarn p {
   margin: 0 0 6px;
 }
+
+/* История версий: под таблицей — «Показать ещё N версий» (OPS-32). */
+.historyToggle {
+  margin: 8px 0 0 6px;
+}
