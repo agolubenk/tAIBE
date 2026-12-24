@@ -65,6 +65,7 @@
 - **TB-304 — код отказа леса в поле тела `body.reason`** (2026-12-24 · `e4f45435c` (#703) · TB-304) — `ForestError` отдаёт `{message, code, reason}` (403/409/400), OpenAPI знает `reason`, `HttpError` и `forestRefusal` в вебе берут код из `body.reason`; MCP сообщение не парсит. #bug
 - **TB-306 — замечания линзы release по цепочке S45-1** (2026-12-24 · `063a06bc3` (#706) · TB-306) — путь «да» владельца публикует `task.updated`, `assertRootsAreTrees` читает категории родителей под `FOR SHARE`, тесты тай-брейков `lastRun` и `total` при 200+ карточках. #bug
 - **TB-302 — `import-issues.ts` и `bulk-update-tasks.ts` ниже 500 строк** (2026-12-24 · `cbc1ae1e8` (#707) · TB-302) — вынесены `import-issue-page/status/paging.ts` и `bulk-update-status.ts`; поведение и guard-тест сохранены. #refactor
+- **TB-293 — TB-31 смена email: чужой резерв R-4 и заметки к релизу** (2026-12-24 · `96c8d272f` (#710) · TB-293) — админская смена email отклоняет адрес из чужого живого резерва R-4 (`400 EMAIL_CHANGE_EMAIL_RESERVED`); канал проверки адреса через GET status оставлен, формулировка в заметках к релизу TB-31. #security
 - **IDEA-1 — антиген «длинный вывод Bash»** (2026-12-24 · `3d58f1f55` (#708) · IDEA-1) — антиген `long-bash-output` в `eval/pipeline/genome/antigens.json`: ограничивать вывод команд чтения (`| head`, `rg -l`, файл). #ci
 ### 2026-11
 
