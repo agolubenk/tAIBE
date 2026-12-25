@@ -18,11 +18,16 @@ import sys
 TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 
 
-def target_path(tool_input):
+def target_path(tool_input, cwd=""):
     if not isinstance(tool_input, dict):
         return ""
     p = tool_input.get("file_path") or tool_input.get("notebook_path") or ""
-    return p if isinstance(p, str) and os.path.isabs(p) else ""
+    if not isinstance(p, str) or not p:
+        return ""
+    p = os.path.expanduser(p)
+    if not os.path.isabs(p):
+        p = os.path.join(cwd or os.getcwd(), p)
+    return p
 
 
 def git(dir_, *args):
@@ -48,7 +53,8 @@ def reason(data):
         return None
     if data.get("tool_name") not in TOOLS:
         return None
-    path = target_path(data.get("tool_input"))
+    cwd = data.get("cwd") if isinstance(data.get("cwd"), str) else ""
+    path = target_path(data.get("tool_input"), cwd)
     if not path:
         return None
     d = existing_dir(path)
@@ -68,7 +74,8 @@ def reason(data):
     if os.path.commonpath([top, target]) != top:
         return None
     rel = os.path.relpath(target, top)
-    rc, _ = git(d, "ls-files", "--error-unmatch", "--", rel)
+    # pathspec — от корня (rel посчитан от top), поэтому git запускается в top, а не в каталоге файла
+    rc, _ = git(top, "ls-files", "--error-unmatch", "--", rel)
     if rc != 0:
         return None
     return (f"main-checkout-guard: {rel} — отслеживаемый файл главного checkout. Правки — в worktree "
