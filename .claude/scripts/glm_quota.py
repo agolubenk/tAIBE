@@ -142,6 +142,9 @@ def parse_quota(raw: str) -> dict:
     by several names, and a shape we do not know raises ValueError with a raw preview (OPS-125)."""
     try:
         d = json.loads(raw)
+    except json.JSONDecodeError as e:
+        raise ValueError(f"unknown answer shape (JSONDecodeError: {e}) raw={raw[:200]!r}") from e
+    try:
         if not isinstance(d, dict):
             raise ValueError("answer is not an object")
         if d.get("success") is False:
@@ -160,17 +163,18 @@ def parse_quota(raw: str) -> dict:
             total = _first(lim, "usage", "total", "limit", "max", "totalCredits")
             if used is None or total is None:
                 continue
-            used, total = int(used), int(total)
-            left = _first(lim, "remaining", "left", "available", "remainingCredits")
-            left = int(left) if left is not None else total - used
-            pct = _first(lim, "percentage", "pct", "percent")
-            out[name] = {"used": used, "total": total, "left": left,
-                         "pct": int(pct) if pct is not None else (round(used * 100 / total) if total else 0),
+            try:
+                used, total = int(used), int(total)
+                left = _first(lim, "remaining", "left", "available", "remainingCredits")
+                left = int(left) if left is not None else total - used
+                pct = _first(lim, "percentage", "pct", "percent")
+                pct = int(pct) if pct is not None else (round(used * 100 / total) if total else 0)
+            except (TypeError, ValueError):
+                continue
+            out[name] = {"used": used, "total": total, "left": left, "pct": pct,
                          # окно 5 ч ещё не начато (0 потрачено) — без nextResetTime: сброса нет (16.12)
                          "reset": _reset_at(lim)}
-    except ValueError:
-        raise
-    except (KeyError, TypeError, AttributeError, json.JSONDecodeError) as e:
+    except (KeyError, TypeError, AttributeError) as e:
         raise ValueError(f"unknown answer shape ({type(e).__name__}: {e}) raw={raw[:200]!r}") from e
     if "h5" not in out or "week" not in out:
         raise ValueError(f"no 5-hour or weekly limit in the answer, raw={raw[:200]!r}")
