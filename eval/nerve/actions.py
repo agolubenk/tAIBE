@@ -103,7 +103,7 @@ def poll_budget(ctx):
         if now_l >= _dt(lim["resume"]) or early:
             why = "запросы снова проходят — похоже, сменили аккаунт" if early and now_l < _dt(lim["resume"]) \
                 else f"сброс {lim['reset'][11:16]}"
-            roles = sources.active_roles(ctx) or ["coord"]
+            roles = wake.resume_roles(ctx, lim["hit"])
             ctx.emit_account(f"limit:resume:{lim['reset']}", "limit.resume", NERVOUS, roles,
                      f"лимит снят ({why}): продолжай с work_state", "budget")
             st["limit"] = None

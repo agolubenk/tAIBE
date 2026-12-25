@@ -1625,7 +1625,9 @@ class ProductsTest(unittest.TestCase):
         """R-5: одно событие — в оба журнала с тем же ключом; у tAIBE budget.warn и limit.hit — только coord,
         limit.resume — живые роли tAIBE; роли HR — как раньше."""
         ctx = self.peered()
-        with mock.patch.object(sources, "active_roles", return_value=["boards", "coord"]):
+        import wake  # OPS-119: у другого продукта на limit.resume — только роли с открытым назначением
+        with mock.patch.object(sources, "active_roles", return_value=["boards", "coord"]), \
+                mock.patch.object(wake, "open_roles", return_value=({"boards"}, 0)):
             ctx.emit_account("budget:warn:x", "budget.warn", NERVOUS, ["coord", "backend"], "окно 80 %", "budget")
             ctx.emit_account("limit:hit:y", "limit.hit", NERVOUS, ["coord"], "лимит", "budget")
             ctx.emit_account("limit:resume:y", "limit.resume", NERVOUS, ["coord", "frontend"], "лимит снят", "budget")
@@ -1636,6 +1638,17 @@ class ProductsTest(unittest.TestCase):
         self.assertEqual(tb["budget.warn"], (["coord"], "budget:warn:x"))
         self.assertEqual(tb["limit.hit"][0], ["coord"])
         self.assertEqual(tb["limit.resume"][0], ["boards", "coord"])
+
+    def test_resume_roles_only_with_open_task(self):
+        """OPS-119: limit.resume будит роли с открытым назначением и coord; остальные спят до assign."""
+        import wake
+        ctx = self.peered()
+        with mock.patch.object(sources, "active_roles", return_value=["boards", "backend", "coord"]), \
+                mock.patch.object(wake, "open_roles", return_value=(set(), 0)):
+            self.assertEqual(wake.resume_roles(ctx, "2026-12-08T12:00:00+00:00"), ["coord"])
+        with mock.patch.object(sources, "active_roles", return_value=["boards", "backend", "coord"]), \
+                mock.patch.object(wake, "open_roles", return_value=({"backend", "frontend"}, 0)):
+            self.assertEqual(wake.resume_roles(ctx, "2026-12-08T12:00:00+00:00"), ["backend", "coord"])
 
     def test_account_event_to_unseeded_product_wakes_nobody(self):
         ctx = self.peered(seeded=False)
