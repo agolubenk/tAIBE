@@ -77,7 +77,7 @@ def ref_write(sub, rest, conf, env_config=False):
         cmd = pos[0] if pos else ""
         if cmd in ("add", "rename", "remove", "rm", "set-branches", "set-url"):
             return ANCHOR_WRITE  # конфиг remote и его refs/remotes/*/HEAD
-        write = any(x in ("-a", "--auto", "-d", "--delete") for x in rest[1:])
+        write = any(x in ("-a", "-d") or _long(x, "--auto") or _long(x, "--delete") for x in rest[1:])
         return ANCHOR_WRITE if cmd == "set-head" and (write or len(pos) > 2) else None
     if sub in ("fetch", "pull"):
         if _fetch_anchor(rest) or any(ANCHOR_KEY.match(c.partition("=")[0]) for c in conf):
@@ -115,23 +115,35 @@ def refspec_dst(refspec):
     return x.partition(":")[2] if ":" in x else x
 
 
+def _flat(blob):
+    """Текст без кавычек, `+`, `\\` и пробелов: склейка строк в коде даёт те же слова (`'refs/' + 'remotes'`)."""
+    return re.sub(r"[\"'+\\\s]", "", blob)
+
+
 def interp_anchor(blob):
-    """Код python/node сам запускает git к якорю: update-ref/symbolic-ref/fast-import с refs/remotes, fetch/pull/push
-    с `:refs/remotes/`, remote set-head (SE-141)."""
+    """Код python/node сам запускает git к якорю (SE-141): refs/remotes в update-ref/symbolic-ref/fast-import/fetch/
+    pull/push, запись remote/config (set-url, remote.*.fetch|url), в том числе склейкой строк."""
     if not re.search(r"\bgit\b", blob):
         return False
-    if "refs/remotes" in blob and re.search(r"\b(update-ref|symbolic-ref|fast-import)\b", blob):
+    flat = _flat(blob)
+    if re.search(r"\b(update-ref|symbolic-ref|fast-import|fetch|pull|push)\b", blob) and "refs/remotes" in flat:
         return True
-    if re.search(r"\bremote\b[\s\"',`)]+set-head", blob):
+    if re.search(r"\bremote\b", blob) and re.search(r"\b(add|rename|remove|rm|set-url|set-head|set-branches)\b", blob):
         return True
-    return bool(re.search(r"\b(fetch|pull|push)\b", blob) and ":refs/remotes/" in blob.replace(" ", ""))
+    if re.search(r"\bconfig\b", flat) and not re.search(r"--(get|get-all|get-regexp|list)\b", flat):
+        return bool(re.search(r"remote\.[^'\",;\s]+\.(fetch|url)|url\.[^'\",;\s]+\.insteadof", flat, re.I))
+    return False
+
+
+CONCAT_GIT = re.compile(r"\.git/[\w./-]+")
 
 
 def git_file_findings(chunk, cwd, roots, protected, found):
-    """Записи в файлы git из кода python/node (интерпретатор): пути и собранные из частей (SE-141)."""
-    out = []
-    for m in GIT_PATH.finditer(chunk):
-        p = protected(m.group(0), cwd, roots)
+    """Записи в файлы git из кода python/node: готовый путь и собранный склейкой строк (SE-141)."""
+    out, paths = [], [m.group(0) for m in GIT_PATH.finditer(chunk)]
+    paths += [os.path.normpath(m.group(0)) for m in CONCAT_GIT.finditer(_flat(chunk))]
+    for path in paths:
+        p = protected(path, cwd, roots)
         if p and all(p != q for k, q in list(found) + out if k == "file"):
             out.append(("file", p))
     if JOINED_GIT.search(chunk) and not out and all(k != "file" for k, _ in found):

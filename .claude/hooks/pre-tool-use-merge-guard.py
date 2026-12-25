@@ -390,7 +390,7 @@ def classify_bash(cmd, cwd, roots, depth=0, git_env=False, disk=False, written=N
             (st, env), cwd = saved[floor], saved[floor][0]["ds"][0]
             del saved[floor:]
         saved += [(copy_state(st), dict(env)) for _ in range(level - len(saved))]
-        found += write_target_findings(targets, cwd, roots, protected_path, whole[4][1], whole[0])
+        found += write_target_findings(targets, cwd, roots, protected_path, whole[4][1], whole[0], env)
         note_vars(argv, env)
         expanded, overflow = expand_vars(argv, env)
         braced, head = brace_argv(argv), strip_prefix(argv)  # скобки shell раскрывает до запуска: `{gh,pr,merge,1}`
