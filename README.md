@@ -130,7 +130,10 @@ Third-party foundations:
   **[react-doctor](https://github.com/millionco/react-doctor)** (Modified MIT) — the oxlint plugin
   `oxlint-plugin-react-doctor` with a narrow rule set (own Accessibility and Bugs rules, `use-lazy-motion`) → a
   report-only step of `boards-ci`, `boards/scripts/react-doctor.mjs` (TB-168; findings never feed a model, N-005;
-  review — [`docs/integrations/react-doctor/`](docs/integrations/react-doctor/README.md)).
+  review — [`docs/integrations/react-doctor/`](docs/integrations/react-doctor/README.md));
+  **[ai-memory](https://github.com/akitaonrails/ai-memory)** (MIT) — secret-sanitizer regex templates (Google auth /
+  OAuth, Meta, GHL, Slack app, base64 JSON, Telegram, env suffixes) → `boards/packages/redact/src/ai-memory.ts`
+  (IDEA-63; review — [`docs/integrations/ai-memory/`](docs/integrations/ai-memory/README.md)).
 - The MCP hub runs [1mcp](https://github.com/1mcp-app/agent); the AI council and the gateway use local
   [Ollama](https://ollama.com) models and hosted providers (GLM Z.AI, OpenRouter) through their public APIs.
 
