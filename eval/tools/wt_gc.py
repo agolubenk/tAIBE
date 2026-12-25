@@ -200,6 +200,50 @@ def default_branch(repo):
     return out.removeprefix("origin/") if not code else ""
 
 
+VSTORE = re.compile(r'^\s*"?virtualStoreDir"?\s*:\s*"?(?P<v>[^"\n#]*?)"?,?\s*$', re.M)
+
+
+def _modules_yaml_store(path):
+    """.modules.yaml: pnpm writes it as JSON (its writer ends with JSON.stringify), other tools may
+    write block YAML, so accept both. Stdlib only (no yaml module)."""
+    try:
+        with open(path) as f:
+            text = f.read()
+    except OSError:
+        return ""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        data = None
+    if isinstance(data, dict):
+        return str(data.get("virtualStoreDir") or "").strip()
+    found = VSTORE.search(text)
+    return (found.group("v").strip() if found else "")
+
+
+def _virtual_store_user(repo, wt_path):
+    """Чей-нибудь .modules.yaml смотрит в .pnpm этого worktree: основной checkout или другая копия.
+    Такой worktree не удаляем: ссылки на пакеты станут битыми, и MCP-серверы падают (TB-262)."""
+    target = os.path.join(os.path.realpath(wt_path), "boards", "node_modules", ".pnpm")
+    main = os.path.join(os.path.realpath(repo), "boards", "node_modules", ".modules.yaml")
+    candidates = [main]
+    for other in worktrees(repo):
+        candidates.append(os.path.join(other["path"], "boards", "node_modules", ".modules.yaml"))
+    for path in candidates:
+        if os.path.realpath(os.path.dirname(path)).startswith(os.path.realpath(wt_path) + os.sep):
+            continue  # сама эта копия
+        store = _modules_yaml_store(path)
+        if not store:
+            continue
+        if not store:
+            continue
+        resolved = os.path.realpath(os.path.join(os.path.dirname(path), store))
+        if resolved == os.path.realpath(target) or resolved.startswith(os.path.realpath(target) + os.sep):
+            base = os.path.dirname(os.path.dirname(os.path.dirname(path)))  # <checkout>/boards/node_modules/.modules.yaml
+            return base
+    return None
+
+
 def why_not(wt, repo, cwds, refs, head=None, base=None):
     """Причина не удалять worktree или None — можно. Порядок — от дешёвых проверок к дорогим."""
     p = wt["path"]
@@ -221,6 +265,9 @@ def why_not(wt, repo, cwds, refs, head=None, base=None):
     src = _referenced(p, refs)
     if src:
         return f"на него ссылается {src.replace(os.path.expanduser('~'), '~')}"
+    user = _virtual_store_user(repo, p)
+    if user:
+        return f"node_modules {user} смотрят в его .pnpm: после удаления у {user} останутся битые ссылки (TB-262)"
     # --no-optional-locks: status не обновляет index, иначе каждый проход уборки сам продлевал бы «работали N мин назад».
     code, out, err = _run(["git", "--no-optional-locks", "status", "--porcelain"], cwd=p)
     if code:

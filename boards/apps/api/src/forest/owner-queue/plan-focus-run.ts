@@ -22,7 +22,12 @@ import {
   rowProduct,
 } from "./plan-types";
 import type { PlanWriter } from "./plan-writer";
-import { listAll, type QueueClient, type QueueDoc } from "./queue-client";
+import {
+  listAll,
+  type QueueClient,
+  type QueueDoc,
+  QueueRejected,
+} from "./queue-client";
 
 // What one product's open day decides: null — the owner has not answered
 // (nothing to do yet); a revert — the item to restore from (offered null:
@@ -63,15 +68,17 @@ export async function applyReverts(
         .filter((row) => rowProduct(row.id, products) === product)
         .map((row) => row.id),
     );
-    const put = await writer.write(() =>
-      writer.client.put(
-        "work",
-        doc.id,
-        revertedDoc(focus, day, answer.offered, own),
-        doc.version,
+    const put = await writer.unlessRefused(`revert ${doc.id}`, () =>
+      writer.write(() =>
+        writer.client.put(
+          "work",
+          doc.id,
+          revertedDoc(focus, day, answer.offered, own),
+          doc.version,
+        ),
       ),
     );
-    if (answer.item && typeof put !== "string") {
+    if (answer.item && typeof put === "object") {
       await archiveItem(writer, answer.item.id);
     }
   }
@@ -196,17 +203,45 @@ export function withInputs(
 }
 
 // A changed order: the day's item first (409 — it exists: the day was run
-// already), then the last unanswered one archived, then the focus doc.
-export async function writeFocus(writer: PlanWriter, plans: FocusPlan[]) {
-  for (const { item, focus, archive } of plans) {
-    if (!item || !focus) continue;
-    const put = await writer.write(() =>
-      writer.client.put("items", item.id, item.data, 0),
+// already), then the last unanswered one archived, then the focus doc. A row
+// that only left the order has no item: the doc alone is written.
+async function writeProductFocus(writer: PlanWriter, plan: FocusPlan) {
+  const { item, focus, archive } = plan;
+  if (!focus) return;
+  if (item) {
+    const put = await writer.unlessRefused(`focus item ${item.id}`, () =>
+      writer.write(() => writer.client.put("items", item.id, item.data, 0)),
     );
-    if (put === "left") continue;
-    if (archive) await archiveItem(writer, archive);
-    await writer.write(() =>
+    // A budgeted item is not there: the next run plans the day again. A
+    // refused one leaves no order pointing to it, and its open decision is
+    // archived so the owner does not answer into nothing.
+    if (put === "left") return;
+    if (put === "refused") {
+      // The same refusal may hide the item itself (a product the token does
+      // not see): there is nothing to archive then.
+      await archiveItem(writer, item.id).catch((error) => {
+        if (!(error instanceof QueueRejected)) throw error;
+      });
+      return;
+    }
+  }
+  if (archive) await archiveItem(writer, archive);
+  const written = await writer.unlessRefused(`focus ${focus.id}`, () =>
+    writer.write(() =>
       writer.client.put("work", focus.id, focus.data, focus.version),
+    ),
+  );
+  // The decision is open but no document points to it: the owner's answer
+  // would never be applied, so it is archived as writeDecision does.
+  if (item && written === "refused") await archiveItem(writer, item.id);
+}
+
+// A product whose focus item the queue refuses keeps its order: the owner was
+// not told about the new one. The other products go on (TB-270).
+export async function writeFocus(writer: PlanWriter, plans: FocusPlan[]) {
+  for (const plan of plans) {
+    await writer.unlessRefused(`focus of ${plan.product}`, () =>
+      writeProductFocus(writer, plan),
     );
   }
 }

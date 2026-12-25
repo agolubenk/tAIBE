@@ -37,6 +37,7 @@ class ClaudeMemPath(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as fh:
             fh.write("process.stdout.write(__filename)\n")
         if mtime is not None:
+            os.utime(path, (mtime, mtime))
             os.utime(os.path.dirname(path), (mtime, mtime))
         return path
 

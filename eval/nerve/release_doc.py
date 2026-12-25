@@ -111,16 +111,32 @@ def order(rows, decisions, known):
         when = d.get("at") if kind == "first" else (known.get(str(pr)) or {}).get("quorum_at")
         return rank, when or "~", pr
 
-    prs = [r["pr"] for r in rows if "wait" not in r and (decisions.get(str(r["pr"])) or {}).get("d") != "hold"]
+    prs = [r["pr"] for r in rows if "wait" not in r
+           and not ("deploy" in r and "head" not in r)
+           and (decisions.get(str(r["pr"])) or {}).get("d") != "hold"]
     return sorted(prs, key=sort_key)
 
 
-def build(known, decisions, mode, ci_of, min_lenses, key):
+def build(known, decisions, mode, ci_of, min_lenses, key, deploy=None):
     """The document without "version": {"mode": mode, "order": order(...), "rows": [...], "decisions": {...}}.
     Rows — make_row for each number from pick, in that order, with ci = ci_of(p). Decisions — only for numbers in
-    known (a closed PR drops its decision). Do not change known or decisions."""
+    known (a closed PR drops its decision). Do not change known or decisions.
+
+    deploy — {номер str: {"text", "outcome"}} итога деплоя (S60-3): строка влитого PR остаётся в документе
+    («deploy» = текст итога) до конца отслеживания; в порядок мёржа она не входит."""
     rows = [make_row(int(num), known[num], ci_of(known[num]), min_lenses, key)
             for num in pick(known, decisions, min_lenses)]
+    for num, info in sorted((deploy or {}).items(), key=lambda kv: int(kv[0])):
+        n, text = int(num), (info or {}).get("text") or ""
+        found = [r for r in rows if r["pr"] == n]
+        if found:
+            if text:
+                found[0]["deploy"] = text
+            continue
+        row = {"pr": n}
+        if text:
+            row["deploy"] = text
+        rows.append(row)
     kept = {num: dict(d) for num, d in decisions.items() if num in known}
     return {"mode": mode, "order": order(rows, kept, known), "rows": rows, "decisions": kept}
 

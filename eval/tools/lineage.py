@@ -32,6 +32,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
@@ -482,14 +483,30 @@ def cmd_line(sx, a):
     return 0
 
 
+def ack_sandbox(e, path):
+    """OPS-148: в песочнице Bash (Claude Code) `ps` и запись в ~/.claude/lineage закрыты — вместо трейсбека одна
+    строка с командой повтора вне песочницы; квитанции нет, сторож предшественника ждёт."""
+    what = f"запись {path}" if path else "ps"
+    return die(f"не удалось выполнить {what}: {e} — квитанция не записана; если это песочница Bash (Claude Code), "
+               f"повтори вне песочницы: python3 -I {shlex.quote(os.path.realpath(__file__))} ack "
+               f"(Bash с dangerouslyDisableSandbox)")
+
+
 def cmd_ack(sx, a):
-    me = ancestor_claude(sx.procs(), os.getpid())
+    try:
+        me = ancestor_claude(sx.procs(), os.getpid())
+    except (OSError, subprocess.SubprocessError) as e:
+        return ack_sandbox(e, None)
     if me is None:
         return die("не под claude: квитанцию пишет сама сессия-наследник из своего Bash")
     line = os.environ.get("TAIBE_LINEAGE", "") or session_line(sx, me) or ""
     if not valid_line(line):
         return die("нет линии (TAIBE_LINEAGE, первый промпт) — сессию открыл не spawn_session.sh, квитанция не нужна")
-    write_json(lfile(line, ".ack"), {"line": line, "pid": me.pid, "start": me.start, "at": stamp()})
+    path = lfile(line, ".ack")
+    try:
+        write_json(path, {"line": line, "pid": me.pid, "start": me.start, "at": stamp()})
+    except OSError as e:
+        return ack_sandbox(e, path)
     print(f"ack: линия {line}, claude {me.pid} — предшественника снимет его сторож")
     return 0
 

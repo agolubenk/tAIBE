@@ -64,8 +64,18 @@ def row_text(row, decision, full):
     4. merge (MERGEABLE, CONFLICTING or UNKNOWN).
     5. If row has "wait": f"ждёт: {wait}". Else: "вливает Контроль" if via is "control", else f"m-пункт: {why}".
     6. If row has "after": "после мёржа: раздел PR".
-    7. If decision: f"{d} ({by}: {why})".
+    7. If row has "deploy": f"деплой: {deploy}".
+    8. If decision: f"{d} ({by}: {why})".
+
+    A row of a merged PR (S60-3) has no "head": f"#{pr} · деплой: {deploy}" (+ decision).
     """
+    if "head" not in row:
+        parts = [f"#{row['pr']}"]
+        if row.get("deploy"):
+            parts.append(f"деплой: {row['deploy']}")
+        if decision:
+            parts.append(f"{decision['d']} ({decision['by']}: {decision['why']})")
+        return " · ".join(parts)
     head = row["head"] if full else row["head"][:9]
     lenses = row.get("lenses") or []
     parts = [f"#{row['pr']} {head}",
@@ -79,6 +89,8 @@ def row_text(row, decision, full):
         parts.append(f"m-пункт: {row.get('why', '')}")
     if row.get("after"):
         parts.append("после мёржа: раздел PR")
+    if row.get("deploy"):
+        parts.append(f"деплой: {row['deploy']}")
     if decision:
         parts.append(f"{decision['d']} ({decision['by']}: {decision['why']})")
     return " · ".join(parts)
