@@ -78,8 +78,10 @@ async function getGitHubContext(taskId: string) {
 
   let octokit: Awaited<ReturnType<typeof getVerifiedInstallationOctokit>>;
   try {
-    octokit = await getVerifiedInstallationOctokit(config);
-  } catch {
+    // The bounded App client caps each call (including the token fetch) at 10 s.
+    octokit = await getVerifiedInstallationOctokit(config, true);
+  } catch (error) {
+    console.error("Failed to prepare GitHub client for label sync:", error);
     return null;
   }
 
@@ -110,26 +112,32 @@ export async function syncLabelToGitHub(
       repo,
       name: labelName,
     });
-  } catch {
-    try {
-      const created = await dispatchIssueWrite(
-        ctx.externalLink,
-        ctx.expectedConfig,
-        () =>
-          octokit.rest.issues.createLabel({
-            owner,
-            repo,
-            name: labelName,
-            color,
-          }),
-      );
-      if (!created) return;
-    } catch (createError) {
+  } catch (lookupError) {
+    if ((lookupError as { status?: unknown } | null)?.status !== 404) {
       console.error(
-        `Failed to create label "${labelName}" in GitHub:`,
-        createError,
+        `Failed to look up label "${labelName}" in GitHub:`,
+        lookupError,
       );
-      return;
+    } else {
+      try {
+        const created = await dispatchIssueWrite(
+          ctx.externalLink,
+          ctx.expectedConfig,
+          () =>
+            octokit.rest.issues.createLabel({
+              owner,
+              repo,
+              name: labelName,
+              color,
+            }),
+        );
+        if (!created) return;
+      } catch (createError) {
+        console.error(
+          `Failed to create label "${labelName}" in GitHub:`,
+          createError,
+        );
+      }
     }
   }
 
