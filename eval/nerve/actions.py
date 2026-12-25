@@ -145,11 +145,13 @@ def poll_budget(ctx):
     if (share5 is not None and share5 >= b["warn_at"] and not lim
             and (not warned or now_l - warned >= timedelta(hours=5))):
         roles = sources.active_roles(ctx) or ["coord"]
+        warn_roles = sorted(set(roles + [r for p in (getattr(ctx, "peers", None) or {}).values()
+                                         for r in sources.active_roles(p)]))
         warn_text = (f"окно 5 ч израсходовано на {round(share5 * 100)}% (${used:.0f} из ~${q:.0f} до прошлых "
                      f"сбоев): допиши шаг, запиши work_state, тяжёлое не начинай")
         ctx.emit_account(f"budget:warn:{_iso(now_l)}", "budget.warn", NERVOUS, roles, warn_text, "budget")
         st["warned"] = _iso(now_l)
-        _write_budget_warn(roles, warn_text, _iso(now_l))
+        _write_budget_warn(warn_roles, warn_text, _iso(now_l))
     wake.step(ctx, st, now_l, share5 is not None and share5 >= b["warn_at"])
     mode = budget.decide_mode(now_l, share5, _dt(lim["resume"]) if lim else None, cfg)
     mode.update(quota5=round(q, 1), used5=round(used, 1), window_from=_iso(ws),
