@@ -133,20 +133,6 @@ CODE_EXT = (".py", ".pyc", ".pyo", ".pth", ".so", ".sh")  # новое имя р
 _clean = {}  # (папка, ls-tree, lstat имён) → чиста ли: цикл `for t in …` спрашивает о той же папке на каждый тест
 
 
-def _ref_entries(d):
-    """{имя: блоб} папки d на `refs/remotes/origin/HEAD` (ls-tree из самой папки, без пути); None — папки на ветке нет,
-    в ней подпапка, ссылка, подмодуль или режим не 100644/100755."""
-    listing = git_out(d, "ls-tree", "-z", "refs/remotes/origin/HEAD")
-    out = {}
-    for entry in filter(None, listing.split("\0")):
-        meta, _, name = entry.partition("\t")
-        mode, kind, oid = (meta.split() + ["", "", ""])[:3]
-        if kind != "blob" or mode not in ("100644", "100755"):
-            return None
-        out[name] = oid
-    return out or None
-
-
 def _read_regular(p):
     """Байты обычного файла p (не ссылки, не FIFO, не больше FILE_MAX) или None — тот же дескриптор, что проверен."""
     try:
@@ -160,18 +146,20 @@ def _read_regular(p):
 
 def clean_dir(d):
     """Папка d (realpath) — ровно её дерево на основной ветке origin репозитория хука или его worktree (как same_blob):
-    имена папки без `__pycache__` — имена на `refs/remotes/origin/HEAD`, каждый — обычный файл с тем же блобом;
-    `__pycache__` — папка, в ней только обычные файлы. Нет — лишний, изменённый или удалённый файл, ссылка, подпапка,
-    папки нет на ветке, репозиторий чужой, git не ответил вовремя (GitTimeout), ошибка чтения."""
+    все обычные файлы папки и её вложенных каталогов — пути на `refs/remotes/origin/HEAD` с тем же блобом;
+    `__pycache__` (в любой папке) — папка, в ней только обычные файлы. Нет — лишний, изменённый или удалённый файл,
+    ссылка, подмодуль, папки нет на ветке, репозиторий чужой, git не ответил вовремя (GitTimeout), ошибка чтения."""
     try:
         home = {c for c in map(_common_dir, HOME_REPOS) if c}
         if _common_dir(d) not in home:
             return False
-        names = sorted(os.listdir(d))
-        sig = (d, git_out(d, "ls-tree", "-z", "refs/remotes/origin/HEAD"),
-               tuple((n, _sig(os.lstat(os.path.join(d, n)))) for n in names))
+        listing = git_out(d, "ls-tree", "-r", "-z", "refs/remotes/origin/HEAD")
+        entries = _local_entries(d)
+        if entries is None:
+            return False
+        sig = (d, listing, tuple((rel, _sig(st)) for rel, (st, _) in sorted(entries.items())))
         if sig not in _clean:
-            _clean[sig] = _clean_now(d, names)
+            _clean[sig] = _clean_now(entries, listing)
         return _clean[sig]
     except (GitTimeout, OSError):
         return False
@@ -181,15 +169,42 @@ def _sig(st):  # без atime: чтение для хеша его меняет
     return st.st_mode, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
 
 
-def _clean_now(d, names):
-    ref, cache = _ref_entries(d), os.path.join(d, "__pycache__")
-    if ref is None or set(names) - {"__pycache__"} != set(ref):
+def _local_entries(d):
+    """{относительный путь: (lstat, путь)} обычных файлов d, включая вложенные папки; `__pycache__` с обычными файлами
+    пропускается; None — ссылка, особый файл, нечитаемая папка."""
+    out = {}
+
+    def walk(base, prefix):
+        for n in os.listdir(base):
+            full, rel = os.path.join(base, n), prefix + n
+            st = os.lstat(full)
+            if stat.S_ISDIR(st.st_mode):
+                if n == "__pycache__":
+                    if not all(stat.S_ISREG(os.lstat(os.path.join(full, x)).st_mode) for x in os.listdir(full)):
+                        return False
+                elif not walk(full, rel + "/"):
+                    return False
+            elif stat.S_ISREG(st.st_mode):
+                out[rel] = (st, full)
+            else:
+                return False
+        return True
+
+    return out if walk(d, "") else None
+
+
+def _clean_now(entries, listing):
+    out = {}
+    for entry in filter(None, listing.split("\0")):
+        meta, _, name = entry.partition("\t")
+        mode, kind, oid = (meta.split() + ["", "", ""])[:3]
+        if kind != "blob" or mode not in ("100644", "100755"):
+            return False
+        out[name] = oid
+    if not out or set(entries) != set(out):
         return False
-    if "__pycache__" in names and not (stat.S_ISDIR(os.lstat(cache).st_mode) and all(
-            stat.S_ISREG(os.lstat(os.path.join(cache, n)).st_mode) for n in os.listdir(cache))):
-        return False
-    for name, oid in ref.items():
-        data = _read_regular(os.path.join(d, name))
+    for name, oid in out.items():
+        data = _read_regular(entries[name][1])
         if data is None or blob_id(data, len(oid)) != oid:
             return False
     return True
