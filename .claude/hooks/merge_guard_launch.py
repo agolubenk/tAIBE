@@ -12,7 +12,7 @@ import re
 
 from merge_guard_files import open_regular
 from merge_guard_git import same_blob
-from merge_guard_shell import CURRENT, LOST, SUBST, device, is_lost, words
+from merge_guard_shell import CURRENT, LOST, SUBST, command_name, device, is_lost, strip_prefix, words
 
 PKG_TOOLS = {"npm", "pnpm", "yarn", "bun", "turbo"}
 RUN = {"run", "run-script", "rum", "urn"}
@@ -79,12 +79,16 @@ MAKE_ENV = ("MAKEFILES", "VPATH", "GPATH")  # в окружении хука —
 # make 3.82+ берёт из окружения и эти (SHELL — нет): флаги shell рецептов, префикс рецепта, пререквизиты всех целей.
 # Отказ, как у MAKE_ENV: `make check` по рецептам (SE-127) верит, что рецепт выполнит `/bin/sh -c`.
 MAKE_ENV += (".SHELLFLAGS", ".RECIPEPREFIX", ".EXTRA_PREREQS")
-# Команды, которые читают имя из IMPLIED_VAR, и какое имя: невидимо заданное имя (BLIND) → отказ (SE-136).
-_MAKE_READS = {"makefiles", "vpath", "gpath", "makeflags", "gnumakeflags", ".shellflags", ".recipeprefix", ".extra_prereqs"}
-IMPLIED_READS = {"make": _MAKE_READS, "gmake": _MAKE_READS, "bash": {"bash_env"}, "sh": {"env"}, "node": {"node_options"},
-                 **{t: {"node_options", "npm_config_node_options", "npm_config_script_shell"}
+# Команды, которые читают окружение с IMPLIED_VAR (или переразбирают свой код с ним): невидимо заданное имя
+# (BLIND, SE-136) → отказ. Сюда же eval/source: их код наследует окружение, а у нас он переразбирается без BLIND.
+IMPLIED_READERS = {"make", "gmake", "bash", "sh", "node", "npm", "pnpm", "yarn", "npx", "bun", "eval", "source", "."}
+IMPLIED_READS = {"make": {"MAKEFILES", "VPATH", "GPATH", "MAKEFLAGS", "GNUMAKEFLAGS", ".SHELLFLAGS", ".RECIPEPREFIX",
+                          ".EXTRA_PREREQS"}, "gmake": {"MAKEFLAGS", "GNUMAKEFLAGS"},
+                 "bash": {"BASH_ENV"}, "sh": {"ENV"}, "node": {"NODE_OPTIONS"},
+                 **{t: {"NODE_OPTIONS", "npm_config_node_options", "npm_config_script_shell"}
                     for t in ("npm", "pnpm", "yarn", "npx", "bun")}}
-HIDDEN_WHY = "имя из IMPLIED_VAR задано невидимо (read, printf -v, mapfile, eval, source): значение не видно"
+HIDDEN_WHY = ("переменная make/bash/node (MAKEFLAGS, BASH_ENV, NODE_OPTIONS, …) задана невидимо "
+              "(read, printf -v, mapfile, eval, source) — передайте её явно")
 APPEND_ARG = "\0append"  # `ИМЯ+=…` у IMPLIED_VAR: прежнее значение по слову не видно (линза backend #398)
 NODE_PRELOAD = {"-r", "--require", "--import", "--loader", "--experimental-loader"}
 
@@ -411,14 +415,28 @@ def implied_commands(argvs):
     return [list(v) for v in dict.fromkeys(tuple(v) for v in out if v[0] and v[-1])]
 
 
-def hidden_implied(variants, blind):
-    """[(причина, команда)]: команда из variants читает имя IMPLIED_VAR, заданное невидимо (blind — env[BLIND]; `*` —
-    любое имя). `read MAKEFLAGS; make x` — make прочтёт значение, которого разбор не видит (SE-136)."""
-    if not blind:
+def hidden_implied(variants, blind, inner=()):
+    """[(причина, команда)]: имя IMPLIED_VAR задано невидимо (blind — снимок env[BLIND] до команды; `*` — любое из
+    eval/source), а команда из variants читает его (свой набор имён; у bash/sh — ещё код/аргумент дочернего shell).
+    `read MAKEFLAGS; make x` (SE-136)."""
+    from merge_guard_vars import IMPLIED_NAMES
+    wild, specific = "*" in blind, set(blind) & IMPLIED_NAMES
+    names = set(IMPLIED_NAMES) if wild else specific
+    if not names:
         return []
-    names, any_name = {n.lower() for n in blind if n != "*"}, "*" in blind
-    return [(HIDDEN_WHY, " ".join(a)[:120]) for a, _ in variants
-            if (reads := IMPLIED_READS.get(a[0])) and (any_name or reads & names)]
+    out = []
+    for a, _ in variants:
+        cmd, reads = a[0], IMPLIED_READS.get(a[0])
+        code = " ".join(a[1:])
+        if cmd in ("bash", "sh"):
+            hit = bool(specific & reads) or any(re.search(rf"\b{re.escape(c)}\b", code) for c in IMPLIED_READERS)
+        elif cmd in ("eval", "source", "."):
+            hit = True
+        else:
+            hit = bool(names & (reads or set()))
+        if hit:
+            out.append((HIDDEN_WHY, " ".join(a)[:120]))
+    return out
 
 
 def make_flags(val):
@@ -434,7 +452,7 @@ def make_flags(val):
     локали kk_KZ.PT154 make 3.81 считает 0xA0 пробелом), и метка подстановки shell (`$(…)`, `` `…` `` разбор уже
     заменил меткой без `$`). Опция make 4.x со значением (MAKE_4X_VALUED) и `-O` в связке — отказ (линза Claude
     #398)."""
-    if re.search(r"[\"'\\$]", val) or NOT_ASCII.search(val) or SUBST in val or CURRENT in val:
+    if re.search(r"[\"'\\$]", val) or NOT_ASCII.search(val) or SUBST in val or CURRENT in val or "{}" in val:
         return [["make", MAKEFLAGS_ARG]]
     ws = [w for w in re.split(r"[ \t]+", val) if w]
     if ws and not ws[0].startswith("-") and "=" not in ws[0]:

@@ -47,7 +47,17 @@ for form in (
         "declare -x MAKEFLAGS; make x",
         "export MAKEFLAGS; make x",
         "read npm_config_script_shell <<< './m.sh'; npm test",
-        "printf -v GNUMAKEFLAGS %s -Iinc; make x"):
+        "printf -v GNUMAKEFLAGS %s -Iinc; make x",
+        "command export MAKEFLAGS; make x",
+        "time read MAKEFLAGS <<< '-Iinc'; make x",
+        "time printf -v MAKEFLAGS %s -Iinc; make x",
+        "X=; read MAKEFLAGS$X <<< '-Iinc'; make x",
+        "X=; printf -v MAKEFLAGS$X %s -Iinc; make x",
+        "read MAKEFLAGS <<< '-Iinc'; bash -c 'make x'",
+        "read MAKEFLAGS <<< '-Iinc'; sh -ce 'make x'",
+        "read MAKEFLAGS <<< '-Iinc'; eval make x",
+
+        "printf '%s\\n' '-Iinc' | xargs -I{} sh -c 'export MAKEFLAGS={}; make x'"):
     bash(f"SE-136: отказ — {form!r}", form, True, cwd=d)
 
 why = run("Bash", {"command": "printf -v MAKEFLAGS %s -Iinc; make x"}, cwd=d) or ""
@@ -67,6 +77,10 @@ for form in (
         "printf -v MAKEFLAGS %s -Iinc",
         "export X=1; make x",
         "declare -x X; make x",
+        "MAKEFLAGS=-s; export MAKEFLAGS; make x",
+        "read makeflags; make x",
+        "read -p MAKEFLAGS; make x",
+        "printf -- -v MAKEFLAGS %s x; make x",
         "git status"):
     bash(f"SE-136: проход — {form!r}", form, False, cwd=d)
 

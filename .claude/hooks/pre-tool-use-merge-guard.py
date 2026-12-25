@@ -391,7 +391,7 @@ def classify_bash(cmd, cwd, roots, depth=0, git_env=False, disk=False, written=N
             del saved[floor:]
         saved += [(copy_state(st), dict(env)) for _ in range(level - len(saved))]
         found += write_target_findings(targets, cwd, roots, protected_path, whole[4][1], whole[0], env)
-        note_vars(argv, env)
+        prior = list(env.get(BLIND, ())); note_vars(argv, env)
         expanded, overflow = expand_vars(argv, env)
         braced, head = brace_argv(argv), strip_prefix(argv)  # скобки shell раскрывает до запуска: `{gh,pr,merge,1}`
         if braced is None and (FALLBACK.search(" ".join(argv)) or head and re.search(r"^(gh|git)$|[{$]", command_name(head[0]))):
@@ -417,7 +417,7 @@ def classify_bash(cmd, cwd, roots, depth=0, git_env=False, disk=False, written=N
             else:
                 cwd = new
             dir_vars(env, cwd, st["old"])
-        found += hidden_implied(variants, env.get(BLIND, ()))
+        found += hidden_implied(variants, prior, inner) if not alt else []
         for a, exe in ((v, e) for v, e in variants if v[0] not in DIR_CMDS):
             found += classify_argv(a, cwd, roots, depth, git_env, whole, exe, stdin_files, procs, env.get(BLIND, ()))
     return found
