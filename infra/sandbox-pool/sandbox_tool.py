@@ -12,11 +12,15 @@ version: 0.1.0
 # a run or after LIFE minutes in total, and --rm removes the container. PID 1 is `timeout -s KILL LIFE+1m`: user code
 # cannot stop it, so a stopped watchdog cannot hold a slot; the tool also reaps containers older than LIFE+5 min.
 # A run goes in by `docker exec -i <name> python3 -c RUNNER`; the code goes over stdin, never on a command line.
+# Runs of one user queue in the site process: one `docker exec` per container name at a time (asyncio.Lock, waiters in
+# arrival order, the event loop waits instead of a worker thread); the flock inside the container stays for a second
+# process of the site.
 # At most MAX containers run at once. A user without a container waits up to QUEUE_WAIT seconds: the chat shows
 # "Запрос в очереди, место N"; if no slot frees, the model gets "песочница занята" and tells the user.
 # The tool runs inside the Open WebUI process: docker calls go to a worker thread, the event loop of the chat never
 # blocks. Tests: infra/sandbox-pool/test_sandbox_tool.py. Install: infra/sandbox-pool/deploy.py.
 import asyncio
+import contextlib
 import hashlib
 import json
 import os
@@ -170,6 +174,33 @@ def _run(args, stdin_text, timeout_s):
 
 _CREATE = asyncio.Lock()   # count + create is one step: two users cannot both take the last slot
 _WAITING: list = []        # tickets of users without a container, oldest first
+_RUNS: dict = {}           # container name -> [asyncio.Lock, runs that hold or wait for it] in this site process
+
+
+def _run_done(name, entry, held):
+    if held:
+        entry[0].release()
+    entry[1] -= 1
+    if entry[1] == 0 and _RUNS.get(name) is entry:
+        del _RUNS[name]
+
+
+@contextlib.asynccontextmanager
+async def _run_guard(name):
+    """One `docker exec` per container in this site process; waiters wake in arrival order, in the event loop."""
+    entry = _RUNS.get(name)
+    if entry is None:
+        entry = _RUNS[name] = [asyncio.Lock(), 0]
+    entry[1] += 1
+    try:
+        await entry[0].acquire()
+    except BaseException:
+        _run_done(name, entry, False)
+        raise
+    try:
+        yield
+    finally:
+        _run_done(name, entry, True)
 
 
 class Tools:
@@ -300,16 +331,35 @@ class Tools:
             await status("Песочница: " + why, True)
             return ("Песочница: " + why + ". Скажи пользователю, что запрос в очереди, "
                     "и повтори вызов через минуту.")
-        await status("Песочница: выполняю код", False)
         v = self.valves
-        rc, out, err = await self._docker("exec", "-i", name, "python3", "-c", RUNNER, str(v.run_timeout),
-                                          str(v.output_limit), stdin_text=code,
-                                          timeout_s=2 * v.run_timeout + 60)  # lock wait + ready + run + SIGINT
-        if rc != 0 or '"killed": true' in (out.strip().splitlines() or [""])[-1]:
-            # the kernel is dead or busy for good: free the slot now, the next call starts a clean sandbox
-            await self._docker("rm", "-f", name)
+
+        async def exec_once():
+            return await self._docker("exec", "-i", name, "python3", "-c", RUNNER, str(v.run_timeout),
+                                      str(v.output_limit), stdin_text=code,
+                                      timeout_s=2 * v.run_timeout + 60)  # lock wait + ready + run + SIGINT
+
+        recreated = False
+        async with _run_guard(name):
+            await status("Песочница: выполняю код", False)
+            rc, out, err = await exec_once()
+            if rc != 0 and "No such container" in err:
+                # the previous run removed this container (killed kernel) or its life ended: take a slot again
+                ok, why = await self._slot(name, status)
+                if not ok:
+                    await status("Песочница: " + why, True)
+                    return ("Песочница: " + why + ". Скажи пользователю, что запрос в очереди, "
+                            "и повтори вызов через минуту.")
+                rc, out, err = await exec_once()
+                recreated = True
+            if rc != 0 or '"killed": true' in (out.strip().splitlines() or [""])[-1]:
+                # the kernel is dead or busy for good: free the slot now, the next call starts a clean sandbox
+                await self._docker("rm", "-f", name)
         await status("Песочница: готово", True)
-        return format_result(rc, out, err, v.run_timeout)
+        text = format_result(rc, out, err, v.run_timeout)
+        if recreated and rc == 0:
+            text += ("\n[песочница была пересоздана: прошлый запуск остановил её — переменные и файлы потеряны, "
+                     "следующий вызов начнёт с чистой песочницы]")
+        return text
 
 
 def format_result(rc, out, err, run_timeout):
