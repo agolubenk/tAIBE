@@ -18,6 +18,9 @@ DECLARE = {"export", "local", "declare", "readonly", "typeset"}
 SETTERS = DECLARE | {"read", "unset", "mapfile", "readarray", "getopts", "select", "vared", "zparseopts", "printf"}
 RUN_TEXT = {"eval", "source", "."}  # чужой текст в этом же shell: присвоить может что угодно
 READERS = {"read", "mapfile", "readarray", "vared", "getopts", "select", "zparseopts"}  # значение — из ввода
+# Имена, которые оболочка читает сама (IMP LIED_VAR в merge_guard_launch): значение, заданное невидимо, — отказ (SE-136).
+IMPLIED_NAMES = frozenset(n.lower() for n in """BASH_ENV ENV MAKEFILES VPATH GPATH MAKEFLAGS GNUMAKEFLAGS
+    NODE_OPTIONS .SHELLFLAGS .RECIPEPREFIX .EXTRA_PREREQS npm_config_node_options npm_config_script_shell""".split())
 BLIND = "\0blind"  # ключ env: имена, заданные невидимо (`read G`), "*" — любые (`source e.sh`): догадка строже
 ASSIGN = re.compile(r"([^\W\d]\w*)(\[.*\])?(\+?)=(.*)", re.S)  # `A=…`, `A+=…`, `a[1]=…`; в zsh имя — и не ASCII
 VAR = re.compile(r"\$\{?([^\W\d]\w*)")
@@ -98,6 +101,8 @@ def declared(a, env):
             add(env, m.group(1), substitute(m.group(4), env))
         elif m or not plain:
             unknown(env, [m.group(1) if m else t])
+        elif t.lower() in IMPLIED_NAMES:  # `export MAKEFLAGS` — значение из окружения, разбору не видно (SE-136)
+            env[BLIND] = list(dict.fromkeys(env.get(BLIND, []) + [t]))
 
 
 def note_vars(argv, env):
@@ -129,6 +134,12 @@ def note_vars(argv, env):
         return unknown(env, list(env))
     if rest[:1] and rest[0] in READERS:  # `read G S < f`: значения этих имён не видны
         env[BLIND] = env.get(BLIND, []) + [t for t in rest[1:] if re.fullmatch(r"[^\W\d]\w*", t)]
+    if rest[:1] in (["printf"], ["print"]):  # `printf -v NAME …`: значение имени не видно (SE-136)
+        for x, y in zip(rest, rest[1:] + [""]):
+            n = (x[2:] or y) if x.startswith("-v") else ""
+            if re.fullmatch(r"[^\W\d]\w*", n):
+                env[BLIND] = list(dict.fromkeys(env.get(BLIND, []) + [n]))
+                unknown(env, [n])
     unknown(env, mentioned(list(env), argv, rest))
 
 

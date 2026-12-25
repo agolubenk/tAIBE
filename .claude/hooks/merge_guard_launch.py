@@ -79,6 +79,12 @@ MAKE_ENV = ("MAKEFILES", "VPATH", "GPATH")  # в окружении хука —
 # make 3.82+ берёт из окружения и эти (SHELL — нет): флаги shell рецептов, префикс рецепта, пререквизиты всех целей.
 # Отказ, как у MAKE_ENV: `make check` по рецептам (SE-127) верит, что рецепт выполнит `/bin/sh -c`.
 MAKE_ENV += (".SHELLFLAGS", ".RECIPEPREFIX", ".EXTRA_PREREQS")
+# Команды, которые читают имя из IMPLIED_VAR, и какое имя: невидимо заданное имя (BLIND) → отказ (SE-136).
+_MAKE_READS = {"makefiles", "vpath", "gpath", "makeflags", "gnumakeflags", ".shellflags", ".recipeprefix", ".extra_prereqs"}
+IMPLIED_READS = {"make": _MAKE_READS, "gmake": _MAKE_READS, "bash": {"bash_env"}, "sh": {"env"}, "node": {"node_options"},
+                 **{t: {"node_options", "npm_config_node_options", "npm_config_script_shell"}
+                    for t in ("npm", "pnpm", "yarn", "npx", "bun")}}
+HIDDEN_WHY = "имя из IMPLIED_VAR задано невидимо (read, printf -v, mapfile, eval, source): значение не видно"
 APPEND_ARG = "\0append"  # `ИМЯ+=…` у IMPLIED_VAR: прежнее значение по слову не видно (линза backend #398)
 NODE_PRELOAD = {"-r", "--require", "--import", "--loader", "--experimental-loader"}
 
@@ -403,6 +409,16 @@ def implied_commands(argvs):
             if x == "--script-shell" and k + 1 < len(a) or x.startswith("--script-shell="):
                 out.append([a[k + 1] if x == "--script-shell" else x.partition("=")[2], "-c", "true"])
     return [list(v) for v in dict.fromkeys(tuple(v) for v in out if v[0] and v[-1])]
+
+
+def hidden_implied(variants, blind):
+    """[(причина, команда)]: команда из variants читает имя IMPLIED_VAR, заданное невидимо (blind — env[BLIND]; `*` —
+    любое имя). `read MAKEFLAGS; make x` — make прочтёт значение, которого разбор не видит (SE-136)."""
+    if not blind:
+        return []
+    names, any_name = {n.lower() for n in blind if n != "*"}, "*" in blind
+    return [(HIDDEN_WHY, " ".join(a)[:120]) for a, _ in variants
+            if (reads := IMPLIED_READS.get(a[0])) and (any_name or reads & names)]
 
 
 def make_flags(val):
