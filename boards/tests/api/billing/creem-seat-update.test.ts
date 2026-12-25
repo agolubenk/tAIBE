@@ -233,7 +233,9 @@ describe("updateSubscriptionSeats deadlines", () => {
             );
           });
         return Response.json(
-          subscription([{ id: "sitem_team", product_id: "prod_team", units: 1 }]),
+          subscription([
+            { id: "sitem_team", product_id: "prod_team", units: 1 },
+          ]),
         );
       },
     ) as typeof fetch;

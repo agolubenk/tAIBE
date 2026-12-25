@@ -57,7 +57,10 @@ const request = vi.fn<typeof fetch>();
 type Routed = {
   method?: string;
   match: string;
-  respond: (url: string, signal?: AbortSignal | null) => Response | Promise<Response>;
+  respond: (
+    url: string,
+    signal?: AbortSignal | null,
+  ) => Response | Promise<Response>;
 };
 
 let routes: Routed[] = [];
@@ -116,9 +119,8 @@ afterEach(() => {
 });
 
 async function importLabelSync() {
-  const { syncLabelToGitHub } = await import(
-    "../../../apps/api/src/plugins/github/utils/sync-label-to-github"
-  );
+  const { syncLabelToGitHub } =
+    await import("../../../apps/api/src/plugins/github/utils/sync-label-to-github");
   return syncLabelToGitHub;
 }
 
@@ -143,9 +145,8 @@ const installedBase: Routed[] = [
 
 async function warmGitHubAuth() {
   routes = [...installedBase];
-  const { getVerifiedInstallationOctokit } = await import(
-    "../../../apps/api/src/plugins/github/utils/github-app"
-  );
+  const { getVerifiedInstallationOctokit } =
+    await import("../../../apps/api/src/plugins/github/utils/github-app");
   await getVerifiedInstallationOctokit(config, true);
 }
 

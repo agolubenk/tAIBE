@@ -163,7 +163,9 @@ describe("API integration: seat reconciliation", () => {
       new Error("Request timed out"),
     );
 
-    await expect(reconcileWorkspaceSeats()).resolves.toEqual({ degraded: true });
+    await expect(reconcileWorkspaceSeats()).resolves.toEqual({
+      degraded: true,
+    });
     expect(await seatsOf(owner.workspace.id)).toBe(1);
 
     await expect(reconcileWorkspaceSeats()).resolves.toEqual({
