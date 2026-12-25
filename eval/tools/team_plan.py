@@ -56,6 +56,7 @@ _SENT = {}             # последняя отметка этого запус
 STATE_API = "/team"     # PUT /api/oq/v1/team: настройка консоли, не документ очереди (infra/ops-console/server/queue/team.ts)
 RAISE_GAP = 8        # п.п. памяти сверх mem_warn, чтобы вернуть полный состав
 PAUSE_AFTER = 15     # с между ролями: MCP и первый ход предыдущей успевают взять память
+LATE_CHECK_S = 45    # OPS-120: пауза перед вторичной проверкой живой роли — сессия могла подняться позже 90 с
 RETRY = 600          # с до повтора роли, чья сессия не поднялась; дальше — вдвое, до RETRY_MAX
 RETRY_MAX = 6 * 3600
 FAILS_NOTICE = 3
@@ -401,7 +402,17 @@ def _run(st, limit, log, team, warn, crit, roles, roots):
             st.update(pause="mac" if pause_path().exists() else "queue", hold=holdup(list(roles))[1])
             log("команда: пауза владельца — остальные роли не открываю")
             break
-        if spawn(s, r, log):
+        ok = spawn(s, r, log)
+        if not ok:
+            # OPS-120: сессия могла подняться позже 90 с — перед повтором смотрим ещё раз, дубль не открываем.
+            time.sleep(LATE_CHECK_S)
+            later, _ = live_set(roots, log)
+            if (s, r) in later:
+                log(f"  {s}/{r}: сессия поднялась позже — дубль не открываю")
+                live.add((s, r))
+                tries.pop(key, None)
+                ok = True
+        if ok:
             live.add((s, r))
             tries.pop(key, None)
         else:
