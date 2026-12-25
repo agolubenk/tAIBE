@@ -182,6 +182,7 @@ const has = (a: Actor, s: Scope) => a.scopes.includes('owner') || a.scopes.inclu
 
 const B64_REF = '{{b64}}'
 const B64_RUN = /[A-Za-z0-9+/]{200,}={0,2}/g
+const B64_MAX = 8000
 
 /** Дубликат Base64 из cmd и cmd2 хранится один раз полем b64 (OPS-18, AC-2). */
 export function packB64(data: Record<string, unknown>): Record<string, unknown> {
@@ -197,9 +198,12 @@ export function unpackB64(data: Record<string, unknown>): Record<string, unknown
   const b64 = data.b64
   if (typeof b64 !== 'string') return data
   const { b64: _b64, ...rest } = data
+  if (b64.length > B64_MAX) return rest
   for (const key of ['cmd', 'cmd2']) {
     const value = rest[key]
-    if (typeof value === 'string') rest[key] = value.split(B64_REF).join(b64)
+    if (typeof value !== 'string') continue
+    const parts = value.split(B64_REF)
+    if (parts.length > 1 && value.length + (parts.length - 1) * (b64.length - B64_REF.length) <= B64_MAX) rest[key] = parts.join(b64)
   }
   return rest
 }
@@ -263,8 +267,9 @@ function authorize(actor: Actor, collection: Collection, before: Record<string, 
     if (ownerChange && !owner) throw apiError(403, 'Ответ владельца (done, choice, note, at) меняет только владелец; агенту — agentStatus и agentNote')
     // Захват входящего сессией (кооперативный: имя присылает сама сессия — docs/specs/owner-queue.md). Пока пункт не
     // «сделано» и сессия писала в него за последние 12 ч, статус и заметку меняет только она — иначе другая сессия
-    // сняла бы захват через planned/blocked/done и взяла пункт. Обычные пункты (d-/m-/s-/c-) сессии ведут совместно,
-    // в том числе старым MCP без session: на них захват не действует.
+    // сняла бы захват через planned/blocked/done и взяла пункт. У серверных пунктов (kind: server) — то же (OPS-18 AC-5),
+    // но blocked захват снимает: пункт снова свободен для ответа владельца. Обычные пункты (d-/m-/c-) сессии ведут
+    // совместно, в том числе старым MCP без session: на них захват не действует.
     if (!owner && (ctx.inbox || ctx.server)) {
       const by = typeof incoming.agentBy === 'string' ? incoming.agentBy : ''
       const prevBy = typeof before?.agentBy === 'string' ? before.agentBy : ''
@@ -372,7 +377,10 @@ export async function writeDocIn(
       throw apiError(409, 'Ответ уже изменён в другом месте (другая вкладка, телефон или бот) — показан сохранённый')
     }
   }
-  const merged: Record<string, unknown> = opts.merge ? { ...(before ?? {}), ...data } : { ...data }
+  const logicalItem = collection === 'items'
+  const incoming = logicalItem ? (({ b64: _b64, ...rest }) => rest)(data) : data
+  const base = opts.merge ? (logicalItem && before ? unpackB64(before) : before ?? {}) : {}
+  const merged: Record<string, unknown> = opts.merge ? { ...base, ...incoming } : { ...incoming }
   for (const [k, v] of Object.entries(merged)) if (v === null && collection !== 'checks') delete merged[k]
   const at = w.now
   if (collection === 'checks') {
@@ -386,7 +394,7 @@ export async function writeDocIn(
   // открывает пункт владельцу (open-rule.ts, changedAt > ownerAt).
   const itemData = itemRow ? (JSON.parse(itemRow.dataJson) as Record<string, unknown>) : null
   if (collection === 'checks' && owner && itemData && OWNER_FIELDS.some((k) => k in data)) {
-    merged.answerCmdHash = cmdFingerprint(itemData)
+    merged.answerCmdHash = cmdFingerprint(unpackB64(itemData))
     delete merged.cmdChangedAt
   }
   // Входящее ли это — по пункту items/<id>: захват сессией действует только на входящие.
@@ -422,7 +430,7 @@ export async function writeDocIn(
   if (collection === 'items' && checkRow) {
     const checkData = JSON.parse(checkRow.dataJson) as Record<string, unknown>
     if (typeof checkData.ownerAt === 'string' && typeof checkData.answerCmdHash === 'string') {
-      const nextHash = cmdFingerprint(parsed.data as Record<string, unknown>)
+      const nextHash = cmdFingerprint(unpackB64(parsed.data as Record<string, unknown>))
       if (nextHash !== checkData.answerCmdHash) {
         const nextCheck = { ...checkData, answerCmdHash: nextHash, cmdChangedAt: at.toISOString() }
         const nextJson = JSON.stringify(nextCheck)
@@ -458,6 +466,19 @@ export async function deleteDoc(actor: Actor, collection: Collection, id: string
     if (!row || !canSee(actor.products, row.product)) throw apiError(404, 'Нет такого документа')
     await w.deleteDoc(collection, id)
     await w.event({ actor: actor.name, collection, docId: id, action: 'delete', beforeJson: row.dataJson, product: row.product })
+    if (collection === 'items') {
+      const check = await w.doc('checks', id)
+      if (check) {
+        const data = JSON.parse(check.dataJson) as Record<string, unknown>
+        if ('cmdChangedAt' in data || 'answerCmdHash' in data) {
+          delete data.cmdChangedAt
+          delete data.answerCmdHash
+          const json = JSON.stringify(data)
+          await w.updateDoc('checks', id, { dataJson: json, version: check.version + 1, updatedBy: actor.name })
+          await w.event({ actor: actor.name, collection: 'checks', docId: id, action: 'update', beforeJson: check.dataJson, afterJson: json, product: check.product })
+        }
+      }
+    }
   })
   // Вложения удалённого пункта: строки — сразу, файлы — следом (уборщик — только подстраховка). Сбой диска здесь
   // не превращает уже выполненное удаление в 500: файлы подберёт уборка (линза GLM #313).
