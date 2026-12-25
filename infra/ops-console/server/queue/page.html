@@ -1940,6 +1940,8 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     ['agentStatus', 'agentNote', 'agentAt'].forEach(function (k) { if (typeof data[k] === 'string') e[k] = data[k]; });
     if (typeof data.agentBy === 'string') e.agentBy = data.agentBy; else delete e.agentBy;
     if (typeof data.blockedAt === 'string') e.blockedAt = data.blockedAt; else delete e.blockedAt;
+    if (typeof data.cmdChangedAt === 'string') e.cmdChangedAt = data.cmdChangedAt; else delete e.cmdChangedAt;
+    if (typeof data.answerCmdHash === 'string') e.answerCmdHash = data.answerCmdHash; else delete e.answerCmdHash;
     return e;
   }
   // Ответ владельца из снимка checks — в запись страницы, вместе с ownerAt: серверное время сохранения ответа, его
@@ -1958,6 +1960,7 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
   function markOwnAnswer(e) {
     e.at = new Date().toISOString();
     delete e.ownerAt;
+    delete e.cmdChangedAt;
     return e;
   }
   function holderState(relay, e, now, product) {
