@@ -223,10 +223,10 @@ predecessor_line() {
   if [ -n "$HANDOFF" ]; then
     line="${TAIBE_LINEAGE:-}"
     [ -n "$line" ] || line="$(python3 -I "$TOOLS/lineage.py" line 2>/dev/null)" || line=""
-    case "$line" in r.*) printf '%s' "$line"; return ;; esac
+    case "$line" in r.*) ;; *) line="" ;; esac
   fi
-  python3 -I "$TOOLS/lineage.py" predecessor ${role:+--role "$role"} ${PRODUCT:+--product "$PRODUCT"} \
-    ${TAIBE_LINEAGE:+--exclude "$TAIBE_LINEAGE"} 2>/dev/null || true
+  python3 -I "$TOOLS/lineage.py" predecessor ${line:+--line "$line"} ${role:+--role "$role"} \
+    ${PRODUCT:+--product "$PRODUCT"} ${TAIBE_LINEAGE:+--exclude "$TAIBE_LINEAGE"} 2>/dev/null || true
 }
 
 # Первое сообщение новой сессии → stdout. $2 — id линии новой сессии, $3 — её имя (session_name), $4 — строка запуска
