@@ -17,6 +17,8 @@
 # Пропуск (OPS-82): перед каждой ролью team_status.py gate — свободно памяти < system.mem_warn или сессий Claude на Mac
 # ≥ system.max_sessions (instances/_shared.json) → роль и следующие не открываются, причина с цифрами — в итог.
 # SPAWN_GATE=off — открыть всё равно. --handoff пропуск не проверяет: наследник сменяет предшественника.
+# Кроме --handoff из самой сессии (OPS-143): там heir.py проверяет пропуск всегда, SPAWN_GATE его не выключает (код 6),
+# и открывает одного наследника на сессию (код 7). Какой вызов роли пускает хук — .claude/hooks/merge_guard_heir.py.
 # (в инстансе HR_Helper-v2 скрипт лежит в supertick-eval/tools/ — работает так же; корень дерева берётся из его места)
 # Продукт (OPS-25): --product SLUG, иначе $TAIBE_PRODUCT (его ставит геном роли — наследник берёт продукт
 # предшественника), иначе продукт по умолчанию из instances/. У продукта не по умолчанию — геном
@@ -340,6 +342,7 @@ spawn_one() {
     record "$lineage" print "" "" "$role"
     return
   fi
+  trap - EXIT  # дальше окно может открыться: метку наследника снимает только явный отказ (SPAWN_FAILED)
   osa=0
   if [ "$TERMINAL" = tmux ]; then
     out="$(python3 -I "$TOOLS/tmux_host.py" open --product "${PRODUCT:-$(basename "$CWD")}" --name "$name" --cwd "$CWD" \
@@ -416,6 +419,12 @@ record() {
 # Одна роль в --launch: живую пропустить, иначе открыть и дождаться её сессии. Итог — строкой в SUMMARY.
 SUMMARY="" SPAWN_FAILED=0 GATE_CLOSED=0
 note() { SUMMARY="$SUMMARY$(printf '\n  %s' "$*")"; }
+# Окно не открылось — место наследника снова свободно. Ключ отмены знает только этот вызов.
+HEIR_KEY=""
+heir_release() {
+  [ -z "$HEIR_KEY" ] || printf '%s' "$HEIR_KEY" | python3 -I "$TOOLS/heir.py" release || true
+  HEIR_KEY=""
+}
 launch_role() {
   local r="$1" live rc got
   role_num "$r" >/dev/null || die "неизвестная роль: $r ($ROLE_LIST)"
@@ -518,8 +527,12 @@ elif [ -n "$HANDOFF" ]; then
       exit 5
     fi
   fi
+  if [ -n "${CLAUDECODE:-}" ] && [ "$DRY" = 0 ]; then  # вызвала сама сессия (OPS-143)
+    HEIR_KEY="$(python3 -I "$TOOLS/heir.py" claim --role "$ROLE")" || exit $?
+    trap heir_release EXIT
+  fi
   spawn_one "$ROLE"
-  [ "$SPAWN_FAILED" = 0 ] || exit 4  # наследника нет — предшественник остаётся, сторож не нужен
+  [ "$SPAWN_FAILED" = 0 ] || { heir_release; exit 4; }  # наследника нет — предшественник остаётся, сторож не нужен
   # Предшественник уходит сам: сторож ждёт квитанцию наследника и проверяет его, модель в этом не участвует.
   if [ "$DRY" = 0 ] && [ "$RETIRE" != off ]; then
     # --guard: если предшественник — Контроль, сторож впишет наследника в список Контроля этих папок (IS-233).

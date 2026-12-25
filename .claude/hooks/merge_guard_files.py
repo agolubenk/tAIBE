@@ -11,6 +11,7 @@ import shlex
 import stat
 import time
 
+from merge_guard_home import find_deletes
 from merge_guard_vars import ASSIGN, DECLARE, SUBST, computed
 
 
@@ -415,6 +416,8 @@ def link_findings(a, cwd, roots, protected, home, whole=("", "", False, None, ("
     папку (rm, chmod, git rm) или переписывает её копией папки и распаковкой. protected — protected_path хука; whole —
     как у classify_argv (whole[2] — Disk у скрипта с диска), bodies — тексты $(…), hid — BLIND. Невидимый путь: у
     ссылки, mv и GONE — в команде, которую набрал агент, и в скрипте без коммита (B1). Маска шире предела — отказ."""
+    if a[0] in ("find", "gfind"):  # реестр сессий и метки наследника (OPS-143)
+        return [("file", p) for p in find_deletes(a, cwd, home)]
     if gnu(a[0]) not in FAMILY | {"git"}:
         return []
     try:

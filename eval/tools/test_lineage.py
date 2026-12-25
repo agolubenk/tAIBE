@@ -34,7 +34,7 @@ LONG_PARENT = "r" + "".join(f".{i:04d}" for i in range(59))
 LONG_CHILD = LONG_PARENT + ".zz99"
 # Продукт и линия живой сессии роли не идут в подпроцессы тестов: spawn взял бы продукт сессии и её линию как
 # родителя, ps -E увидел бы их у поддельного claude (SE-129). Общий для тестов eval/tools.
-SESSION_ENV = ("TAIBE_PRODUCT", "TAIBE_LINEAGE")
+SESSION_ENV = ("TAIBE_PRODUCT", "TAIBE_LINEAGE", "CLAUDECODE")
 
 
 def clean_env(**extra):

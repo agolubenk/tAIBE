@@ -40,3 +40,32 @@ def home_protected(f, home_claude):
     dots = {os.path.realpath(os.path.expanduser(d)).casefold()
             for d in ("~", os.environ.get("ZDOTDIR") or "~", os.path.dirname(os.path.realpath(home_claude)))}
     return os.path.basename(f) in SHELL_INIT and os.path.dirname(f) in dots
+
+
+FIND_RUN = {"-exec", "-execdir", "-ok", "-okdir"}
+FIND_READ = {"cat", "grep", "egrep", "rg", "ls", "stat", "head", "tail", "wc", "file", "echo", "printf", "jq", "basename",
+             "dirname", "md5", "shasum", "du", "test"}  # остальные команды с `{}` могут стереть найденное
+
+
+def find_deletes(a, cwd, home_claude):
+    """Папки, откуда `find` стирает файлы реестра (OPS-143): `-delete` или `-exec` не для чтения, а начальная папка — в
+    GUARDED_HOME_DIRS или над ними. Имя файла (`-name`) не разбирается: отказ и тогда, когда оно о другом."""
+    runs = [a[k + 1] if k + 1 < len(a) else "" for k, x in enumerate(a) if x in FIND_RUN]
+    if "-delete" not in a and all(os.path.basename(x) in FIND_READ for x in runs):
+        return []
+    tops = []
+    for w in a[1:]:
+        if w in ("-H", "-L", "-P", "-E", "-X", "-d", "-s", "-x", "-f", "--"):
+            continue
+        if w.startswith("-") or w in ("(", "!"):
+            break
+        tops.append(w)
+    home = os.path.realpath(home_claude)
+    guarded = [os.path.join(h, d).casefold() for h in (home, os.path.join(os.path.dirname(home), ".glm-code"))
+               for d in GUARDED_HOME_DIRS]
+    out = []
+    for w in tops or ["."]:
+        f = os.path.realpath(os.path.join(cwd, os.path.expanduser(w))).casefold()
+        if any(_under(f, g) or _under(g, f.rstrip("/")) for g in guarded):
+            out.append(f"{w} (find стирает файлы реестра сессий)")
+    return out
