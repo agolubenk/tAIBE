@@ -206,11 +206,15 @@ export async function deleteFileRow(side: Side, id: string): Promise<void> {
  * Под той же advisory-блокировкой, что и запись очереди (ревью TB-28): setval не должен пересечься с чужим INSERT.
  */
 export async function setPgEventSequence(): Promise<void> {
-  const { max, count } = await eventRange('pg')
   const client = await getPgPool().connect()
   try {
     await client.query('BEGIN')
     await client.query('SELECT pg_advisory_xact_lock($1)', [OQ_LOCK_KEY])
+    // max(id) читаем уже под блокировкой: иначе между чтением и setval чужая запись успеет занять id, и setval
+    // откатит последовательность назад (ревью субагента, medium).
+    const range = await client.query(`SELECT count(*) AS n, coalesce(max(id), 0) AS max FROM ${tableName('pg', 'events')}`)
+    const max = Number(range.rows[0]?.max ?? 0)
+    const count = Number(range.rows[0]?.n ?? 0)
     await client.query(`SELECT setval('oq.events_id_seq', GREATEST($1, 1), $2)`, [max, count > 0])
     await client.query('COMMIT')
   } catch (err) {

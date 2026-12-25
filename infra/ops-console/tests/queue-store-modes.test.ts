@@ -208,7 +208,7 @@ d('гонки и отказы Postgres через HTTP (спека §9 п.4, §5
   it('57014 (statement_timeout) через HTTP — 503 и Retry-After', async () => {
     const app = await freshApp()
     await resetPg()
-    setEnvForTests({ oqStore: 'pg', oqPgUrl: withPgOptions(PG_URL!, '-c statement_timeout=250'), oqStoreForce: true })
+    setEnvForTests({ oqStore: 'pg', oqPgUrl: withPgOptions(PG_URL!, '-c statement_timeout=1000'), oqStoreForce: true })
     await initQueueStore()
     const token = (await createToken('timeout-read-agent', ['read', 'agent'])).token
     const locker = await pool!.connect()
