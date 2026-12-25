@@ -50,7 +50,7 @@ from merge_guard_gate import gate_tail  # noqa: E402  отдельной стр�
 from merge_guard_tmux import TMUX, classify_tmux  # noqa: E402  окна сессий в tmux — только владелец (OPS-82)
 from merge_guard_crash import crash_verdict  # noqa: E402  сбой decide — роли отказ (SE-152); сбой разбора — в settled
 from merge_guard_home import HOME_WRITE, MORE_WRITES, home_protected  # noqa: E402  файлы ~, которые shell выполняет до команды (SE-98)
-from merge_guard_line import GUARDED_CLAUDE_DIRS, GUARDED_CLAUDE_FILES, lineage_path  # noqa: E402  линия сессии и код линии (TB-120)
+from merge_guard_line import GUARDED_CLAUDE_DIRS, GUARDED_CLAUDE_FILES, JOINED_LINEAGE, lineage_path  # noqa: E402  линия сессии и код линии (TB-120)
 
 
 FALLBACK = re.compile(  # разбор упал — защищённой считается команда, где есть хоть один из этих признаков
@@ -134,6 +134,8 @@ def interp_found(text, cwd, roots, by_line=False):
                 found.append(("file", p))
         if JOINED_CLAUDE.search(chunk):
             found.append(("file", ".claude/… (путь собран из частей — правьте через Edit)"))
+        if JOINED_LINEAGE.search(chunk):
+            found.append(("file", "eval/tools/lineage… (путь собран из частей — правьте через Edit)"))
         found += git_file_findings(chunk, cwd, roots, protected_path, found)
         if (m := HOME_WRITE.search(chunk)) and not any(k == "file" for k, _ in found):
             found.append(("file", f"{m.group(0)} (файл, который shell выполняет до команды)"))

@@ -1,9 +1,10 @@
 """Линия сессии для merge-guard (OPS-88, TB-120): своё чтение первого промпта транскрипта и защита кода линии.
 
 Своё чтение в защищённой папке хуков: merge-guard не исполняет `eval/tools/lineage.py` основной папки — правка
-этого файла меняла бы вердикт хука. Правила те же, что у `lineage.first_prompt_line` (паритет —
-`test_merge_guard_line.py`). Код линии (`eval/tools/lineage.py`, `lineage_*.py`) в основной папке хук не даёт
-править мимо PR; копию в worktree — можно: хук её не исполняет.
+этого файла меняла бы вердикт хука. Правила те же, что у `lineage_prompt.first_prompt_line` (TB-242; паритет —
+`test_merge_guard_line.py`), включая строгий потолок: строка транскрипта длиннее PROMPT_MAX_BYTES любого типа —
+None без чтения хвоста. Код линии (`eval/tools/lineage.py`, `lineage_*.py`) в основной папке хук не даёт править
+мимо PR; копию в worktree — можно: хук её не исполняет.
 """
 import fnmatch
 import json
@@ -15,6 +16,8 @@ GUARDED_CLAUDE_FILES = {"settings.json", "settings.local.json", "merge-guard.jso
 GUARDED_CLAUDE_DIRS = ("rules", "hooks")
 LINEAGE_FILES = ("lineage.py",)
 LINEAGE_GLOB = "lineage_*.py"
+# Путь к коду линии собран из частей: 'eval', 'tools', 'lineage.py' (os.path.join, склейка строк) — как JOINED_CLAUDE.
+JOINED_LINEAGE = re.compile(r"""['"](?:eval|tools)[^\n]{0,160}?lineage[\w]*\.py['"]""", re.S | re.I)
 
 # Линия в первом сообщении spawn_session.sh: « Линия: <линия> (поколение N) — метка session …». Якорь на хвост: цитата
 # чужой линии («Линия: r.x» из handoff) без него не совпадает (TB-122, как HR #602).

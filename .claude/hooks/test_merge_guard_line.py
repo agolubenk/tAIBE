@@ -62,6 +62,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for attr in ("SPAWN_HEAD_RE", "LINE_ARG_RE"):
         same(f"паритет шаблона {attr}", getattr(GL, attr).pattern == getattr(L, attr).pattern)
     same("паритет потолка PROMPT_MAX_BYTES", GL.PROMPT_MAX_BYTES == L.PROMPT_MAX_BYTES)
+    same("паритет потолка TRANSCRIPT_MAX_BYTES", GL.TRANSCRIPT_MAX_BYTES == L.TRANSCRIPT_MAX_BYTES)
 
     cases = {
         "роль": [user(ROLE.format(MINE, 2))],
@@ -113,6 +114,8 @@ with tempfile.TemporaryDirectory() as tmp:
     bash("Write lineage.py основной папки", "echo x > eval/tools/lineage.py", True)
     bash("запись lineage_*.py основной папки", "echo x > eval/tools/lineage_prompt.py", True)
     bash("python пишет lineage.py", "python3 -c \"open('eval/tools/lineage.py','w').write('x')\"", True)
+    bash("python склеивает путь lineage.py", "python3 -c \"open('eval/tools/'+'lineage.py','w').write('x')\"", True)
+    bash("os.path.join lineage.py", "python3 -c \"import os; open(os.path.join('eval','tools','lineage.py'),'w').write('x')\"", True)
     bash("правка lineage.py в worktree проходит", "echo x > worktrees/fix/y/eval/tools/lineage.py", False)
     bash("запись соседнего файла eval/tools проходит", "echo x > eval/tools/other.py", False)
     bash("чтение lineage.py проходит", "cat eval/tools/lineage.py", False)
