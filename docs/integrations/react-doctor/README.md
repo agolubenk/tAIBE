@@ -1,5 +1,7 @@
 # react-doctor — разбор встраивания
 
+> **Статус (2026-12-25):** вторая выборка (S23-2, 19.12) разобрана — настоящих 5 из 20, ложных 6, шум 7;
+> шесть правил выключены в `scripts/react-doctor.mjs`, переход к блоку «high» отложен (ниже §«Вторая выборка»).
 > **Статус (2026-12-11):** ✅ встроен — шаг `boards-ci` (задача `lint`), только отчёт, TB-168 (S23-2):
 > `boards/scripts/react-doctor.mjs`, 426 правил (ошибки 368, доступность 57, `use-lazy-motion`), на `board-agents`
 > 11.12 — 326 находок по 27 правилам за 3 с. Вторая выборка 20 — через неделю отчёта.
@@ -70,6 +72,59 @@
 4. **«Дубли» правил досок — 42 находки:** 35 из них (`no-autofocus` 26, `prefer-tag-over-role` 6,
    `control-has-associated-label` 3) — правила, которые доски выключили явно (`boards/vite.config.ts:79-82`). Это не
    дубли, а решения досок: конфиг react-doctor наследует их «off».
+
+## Вторая выборка (S23-2, 19.12)
+
+Прогоны за неделю после отчёта (артефакты `react-doctor` шага `boards-ci`, хранятся 14 дней):
+[48956980743](https://github.com/agolubenk/tAIBE/actions/runs/48956980743) (12.12, `61f995538a`),
+[49791847318](https://github.com/agolubenk/tAIBE/actions/runs/49791847318) (16.12, `297ec57409`),
+[50510436118](https://github.com/agolubenk/tAIBE/actions/runs/50510436118) (19.12, `90e4ba912d`). Все три дают одно и то же:
+**326 находок по 27 правилам**, счётчики по правилам совпадают до единицы — базовая линия узкого набора (426 правил
+включено) за неделю не сдвинулась. Других прогонов с `apps/web` за 12–19.12 с артефактами нет.
+
+**Выборка 20** (по одной находке на правило среди 19 правил, которых не было в первой выборке, и одна вторая находка
+`no-loading-flag-reset-outside-finally`; разметка по коду `90e4ba912d`, 25.12):
+
+| # | Правило | Где | Итог |
+|---|---|---|---|
+| 1 | `no-ungated-tailwind-animation` | `kanban-board/index.tsx:258` | настоящая — `animate-pulse` скелета не закрыт глобальным блоком `prefers-reduced-motion` в `index.css` (там только `transition-property` у `data-slot`); нужен `motion-safe:` или правило для animation |
+| 2 | `no-unguarded-browser-global-in-render-or-hook-init` | `passkey-alert-page.tsx:55` | ложная — приложение клиентское (SPA, `index.html` + `@tanstack/react-router`), серверного рендера нет |
+| 3 | `effect-needs-cleanup` | `create-workspace-modal.tsx:40` | шум — таймер 100 мс не гасится, но колбэк только фокусирует `inputRef` (после размонтирования там null), поведение не меняется |
+| 4 | `no-hover-only-reveal` | `property-value.tsx:27` | шум — подсказка клавиши декоративная и `aria-hidden`, обязательного контента не скрывает |
+| 5 | `no-enter-submit-without-ime-composition-guard` | `label-rule-editor.tsx:169` | настоящая — Enter добавляет метку без проверки `isComposing` (в `create-task-modal` такая проверка есть): CJK-ввод подтвердит кандидата и отправит недописанную метку |
+| 6 | `no-prop-callback-in-render` | `gitlab-project-picker.tsx:79` | ложная — вызов в обычном обработчике `use(project)`, правило приняло имя `use` за хук; с именем `pick` находка исчезает |
+| 7 | `no-floating-then-in-jsx-handler` | `reauth-passkey.test.tsx:55` | шум — тестовый харнесс, не продуктовый код; правилу стоит пропускать `*.test.tsx` |
+| 8 | `no-impure-state-updater` | `task-description.tsx:1117` | шум — `setIsCodeCopied(false)` внутри апдейтера идемпотентен, двойной вызов в StrictMode ничего не ломает |
+| 9 | `no-side-effect-in-state-updater-function` | `task-description.tsx:1119` | шум — то же место, что № 8 |
+| 10 | `no-locale-format-in-render` | `version-row.tsx:123` | ложная — SSR не рендерит страницу, hydration mismatch невозможен |
+| 11 | `no-prop-callback-in-effect` | `invite-step.tsx:38` | шум — `onEmailsChange` это `setInviteEmails` (стабильный сеттер), синхронизация намеренная |
+| 12 | `motion-animate-presence-must-outlive-child` | `list-column-section.tsx:122` | настоящая — `AnimatePresence` внутри `{isExpanded && …}`, при сворачивании колонки уходит вместе с детьми и exit-анимация не играет |
+| 13 | `no-derived-useState` | `gitlab-change-token.tsx:24` | спорная — `tokenType` копируется из `integration.tokenType`; компонент монтируется под уже загруженную интеграцию и проп под ним не меняется |
+| 14 | `no-transitioned-focus-ring` | `theme-picker.tsx:37` | настоящая — `transition-shadow` анимирует и `focus-visible:ring-2` (кольцо на `box-shadow`), фокус появляется с задержкой |
+| 15 | `prefer-useReducer` | `create-task-modal.tsx:149` | шум — предложение по стилю, поведение не меняет |
+| 16 | `form-control-requires-name` | `create-task-modal.tsx:778` | ложная — форма отправляется через React `onSubmit`, `FormData` и нативная отправка не используются |
+| 17 | `no-nonresizable-textarea` | `create-task-modal.tsx:778` | ложная — поле однострочное по замыслу (`stripLineBreaks`, Enter отправляет), resize не нужен |
+| 18 | `no-array-index-as-key` | `invite-step.tsx:128` | спорная — значения контролируются родителем, но ключи производные от индекса: при удалении поля React переиспользует узлы по сдвинутым индексам, возможна потеря фокуса (не данных) |
+| 19 | `no-unguarded-browser-global-at-module-scope` | `constants/urls.ts:1` | ложная — клиентский SPA, модуль не идёт в серверную сборку |
+| 20 | `no-loading-flag-reset-outside-finally` | `reauth-steps.tsx:31` | настоящая — если `send()` отклонит промис, `busy` останется `true` (нет `try/finally`) |
+
+**Итог выборки:** настоящих 5 из 20 (25 %), ложных 6, спорных 2, шум 7. По категориям: доступность — 2 настоящие
+(`no-ungated-tailwind-animation`, `no-transitioned-focus-ring`); ошибки — 3 настоящие (`no-enter-submit-…`,
+`motion-animate-presence-…`, `no-loading-flag-…`); ложные — все три SSR-правила плюс `form-control-requires-name`,
+`no-nonresizable-textarea` и одно срабатывание `no-prop-callback-in-render` на имени `use`.
+
+**Решение по правилам:** выключить в `boards/scripts/react-doctor.mjs` (`OFF`, с причиной) правила, которые дали
+ложные находки на нашем SPA: `no-unguarded-browser-global-in-render-or-hook-init`,
+`no-unguarded-browser-global-at-module-scope`, `no-locale-format-in-render`, `form-control-requires-name`,
+`no-nonresizable-textarea`, `prefer-useReducer`. Пять настоящих — в отдельные карточки-правки; после них выборка
+повторяется на тех же правилах.
+
+**Решение по блоку «high»:** пока рано. Ложных и спорных 8 из 20 (40 %) при пороге ≤ 30 %, шум — 7 из 20, а настоящих
+всего 5, и все — мелкие правки доступности/поведения. Сначала фикс настоящих и выключение ложных правил, затем
+отдельный PR с тремя линзами.
+
+**Попутно:** пустой stdout `oxlint` (процесс упал или не увидел файлов) больше не даёт молча «0 находок» и
+`error: null` — шаг пишет `::warning` и `error` в `react-doctor.json` (`boards/scripts/react-doctor.mjs`).
 
 ## Риски и открытые вопросы
 

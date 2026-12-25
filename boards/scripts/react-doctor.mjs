@@ -18,8 +18,19 @@ const SOURCE = "react-doctor";
 const PLUGIN = "oxlint-plugin-react-doctor";
 const CATEGORIES = new Set(["Accessibility", "Bugs"]);
 const EXTRA = new Set(["use-lazy-motion"]);
-// A rule with false findings goes here, with the reason (S23-2: second sample).
-const OFF = {};
+// A rule with false findings goes here, with the reason (S23-2: second sample,
+// docs/integrations/react-doctor/README.md §"Вторая выборка").
+const OFF = {
+  // SSR-only rules: the web app is a client SPA (index.html + @tanstack/react-router).
+  "no-unguarded-browser-global-in-render-or-hook-init":
+    "false: no server render",
+  "no-unguarded-browser-global-at-module-scope": "false: no server render",
+  "no-locale-format-in-render": "false: no hydration, client only",
+  // Narrow set noise: React onSubmit/FormData is not used, single-line title field.
+  "form-control-requires-name": "false: React onSubmit, no FormData",
+  "no-nonresizable-textarea": "false: intentional single-line title",
+  "prefer-useReducer": "noise: style suggestion",
+};
 
 // Both are direct devDependencies, so pnpm links them into boards/node_modules.
 const version = (name) =>
@@ -94,15 +105,20 @@ function ruleOf(code) {
 function report(input, out, configPath) {
   const raw = readFileSync(input, "utf8").trim();
   let data;
-  try {
-    data = raw ? JSON.parse(raw) : {};
-  } catch {
-    // Report only: a broken run is a warning on the PR, not a failed job.
-    console.log(
-      `::warning title=react-doctor::oxlint gave no JSON: ${raw.slice(0, 200)}`,
-    );
-    data = { error: raw.slice(0, 2000) };
-  }
+  if (!raw) {
+    // S23-2 nit: empty stdout is a failed run (crash, nothing matched), not "0 findings".
+    console.log("::warning title=react-doctor::oxlint gave empty JSON output");
+    data = { error: "oxlint gave empty JSON output" };
+  } else
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      // Report only: a broken run is a warning on the PR, not a failed job.
+      console.log(
+        `::warning title=react-doctor::oxlint gave no JSON: ${raw.slice(0, 200)}`,
+      );
+      data = { error: raw.slice(0, 2000) };
+    }
   const diagnostics = Array.isArray(data) ? data : (data.diagnostics ?? []);
   const findings = diagnostics.map((d) => {
     const label = d.labels?.[0]?.span;
