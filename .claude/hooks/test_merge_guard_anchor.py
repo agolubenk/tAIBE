@@ -6,11 +6,13 @@
 останавливать; обычные `git fetch` / `git pull` при этом проходят.
 Запуск: python3 -I .claude/hooks/test_merge_guard_anchor.py
 """
+import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from merge_guard_testkit import D9, ROOT, bash, check, finish, run  # noqa: E402
+import merge_guard_git as mgit  # noqa: E402
+from merge_guard_testkit import D9, ROOT, TMP, bash, check, finish, repo_on, run  # noqa: E402
 
 SHA = "0" * 40
 
@@ -24,11 +26,17 @@ for form in (
         f"git update-ref -m 'move anchor' refs/remotes/origin/board-agents {SHA}",
         "git update-ref --stdin",
         "git update-ref --batch-updates",
+        "git update-ref -0",
+        f"git update-ref -- refs/remotes/origin/board-agents {SHA}",
+        f"git push . refs/heads/main:refs/remotes/origin/board-agents",
+        "git push . --delete refs/remotes/origin/board-agents",
+        "git push . HEAD:refs/remotes/origin/board-agents",
         "git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/board-agents",
         "git symbolic-ref refs/remotes/origin/HEAD refs/heads/main",
         "git symbolic-ref --short refs/remotes/origin/HEAD refs/heads/main",
         "git symbolic-ref -d refs/remotes/origin/HEAD",
         "git remote set-head origin board-agents",
+        "git remote set-url origin /tmp/fake.git",
         "git remote set-head origin -a",
         "git remote set-head origin -d",
         "git fetch origin board-agents:refs/remotes/origin/board-agents",
@@ -39,12 +47,16 @@ for form in (
         "git fetch --refmap +refs/heads/x:refs/remotes/origin/board-agents origin",
         "git pull origin fix/a:refs/remotes/origin/board-agents",
         "git config remote.origin.fetch +refs/heads/x:refs/remotes/origin/board-agents",
+        "git config remote.origin.url /tmp/fake.git",
+        "git config url./tmp/fake/.insteadOf https://git.capy.ai/",
         "git config --add remote.origin.fetch +refs/heads/x:refs/remotes/origin/board-agents",
         "git -c remote.origin.fetch=+refs/heads/x:refs/remotes/origin/board-agents fetch origin",
         "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.fetch "
         "GIT_CONFIG_VALUE_0=+refs/heads/x:refs/remotes/origin/board-agents git fetch origin",
         "python3 -c \"open('.git/refs/remotes/origin/board-agents', 'w').write('x')\"",
         "python3 -c \"open('.git/packed-refs', 'w').write('x')\"",
+        "python3 -c \"import os; open(os.path.join('.git', 'packed-refs'), 'w').write('x')\"",
+        "git symbolic-ref -m why refs/remotes/origin/HEAD refs/heads/main",
 ):
     bash(f"SE-141: отказ git — {form!r}", form, True)
 
@@ -65,11 +77,31 @@ for form in ("git fetch", "git fetch origin", "git fetch origin board-agents", "
              "git pull origin fix/a", "git symbolic-ref --short refs/remotes/origin/HEAD",
              "git remote -v", "git remote show origin", "git status", "git log --oneline -5",
              "git config user.name x", "git config --get remote.origin.url", "git rev-parse refs/remotes/origin/HEAD",
-             "git update-ref refs/heads/fix/a HEAD", "git symbolic-ref HEAD refs/heads/fix/a"):
+             "git update-ref refs/heads/fix/a HEAD", "git symbolic-ref HEAD refs/heads/fix/a",
+             "git update-ref -m 'refs/remotes/origin/HEAD' refs/heads/feat HEAD",
+             "git remote set-head origin", "git fetch https://host/org:repo fix/a",
+             "rm -f .git/index.lock", "git replace -d abc"):
     bash(f"SE-141: проход — {form!r}", form, False)
 
 # 4. Контроль, как и с push, ведёт якорь сам (не блокируется)
 bash("SE-141: Контроль update-ref — проход",
      f"git update-ref refs/remotes/origin/board-agents {SHA}", False, who=D9)
+
+# 5. `git replace` не подменит дерево якоря: same_blob читает настоящие объекты (GIT_NO_REPLACE_OBJECTS)
+rv = repo_on("main", prefix="replace-")
+git = lambda *a: subprocess.run(["git", "-C", str(rv), "-c", "user.email=t@t", "-c", "user.name=t", *a],
+                                check=True, capture_output=True)
+(rv / "f.txt").write_text("one\n")
+git("add", "-A"); git("commit", "-q", "-m", "one")
+first = git("rev-parse", "HEAD").stdout.decode().strip()
+(rv / "f.txt").write_text("two\n")
+git("commit", "-q", "-am", "two")
+git("update-ref", "refs/remotes/origin/main", first)
+git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+git("replace", first, git("rev-parse", "HEAD").stdout.decode().strip())
+mgit.HOME_REPOS.append(str(rv))
+mgit.start_budget()
+check("SE-141: git replace не даёт доверия подменённому дереву",
+      None if mgit.same_blob(str(rv / "f.txt"), b"two\n") is False else "same_blob поверил replace", False)
 
 finish(" — якорь доверия refs/remotes/origin/HEAD, SE-141")

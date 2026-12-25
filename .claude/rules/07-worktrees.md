@@ -61,6 +61,9 @@ make wt-rm TRACK=fix NAME=candidate-merge-n-plus-one
 обычные файлы), а команда — простой запуск теста или цикл по ним. В worktree с правкой этих папок и в инстансе без
 `eval/tools` (HR: тест взял бы код по `$TAIBE_ROOT`) — отказ, гейт — CI. `make check`/`make check-layer` при Makefile с основной ветки хук
 разбирает по командам рецептов; пока тесты `eval/tools` с признаками (SE-138) их останавливают — команды напрямую.
+Якорь доверия — `refs/remotes/origin/HEAD`: хук не даёт его сдвинуть (`git update-ref`, `git symbolic-ref`,
+`git remote set-head`, `fetch`/`pull` с refspec в `refs/remotes`, запись файлов под `.git/`) — SE-141; обычные
+`git fetch`/`git pull` проходят.
 
 ```bash
 mkdir -p worktrees/fix                                                    # make wt-fix NAME=<topic>
