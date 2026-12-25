@@ -37,7 +37,7 @@ function csp(    connect, api, socket, storage, policy) {
     policy = "default-src 'self'"
     policy = policy "; script-src 'self' https://challenges.cloudflare.com"
     policy = policy "; style-src 'self' 'unsafe-inline'"
-    policy = policy "; img-src 'self' data: blob: https://avatars.githubusercontent.com https://*.googleusercontent.com https://cdn.discordapp.com https://secure.gravatar.com https://gitlab.com"
+    policy = policy "; img-src 'self' data: blob: https://avatars.githubusercontent.com https://*.googleusercontent.com https://cdn.discordapp.com https://secure.gravatar.com https://gitlab.com https://prod-files-secure.s3.us-west-2.amazonaws.com"
     policy = policy "; font-src 'self' data:"
     policy = policy "; connect-src " connect
     policy = policy "; media-src 'self' blob:"

@@ -125,6 +125,7 @@ describe("Content-Security-Policy (OPS-65)", () => {
       "https://cdn.discordapp.com",
       "https://secure.gravatar.com",
       "https://gitlab.com",
+      "https://prod-files-secure.s3.us-west-2.amazonaws.com",
     ]);
     expect(policy["script-src"]).toEqual([
       "'self'",
