@@ -4,7 +4,7 @@
  */
 
 /** Поля ответа владельца: их пишет только владелец. */
-export const OWNER_FIELDS = ['done', 'choice', 'note', 'at'] as const
+export const OWNER_FIELDS = ['done', 'choice', 'note', 'dates', 'at'] as const
 /** Поля агента в checks: замена документа владельцем (PUT) их не стирает (ревью #324, п. 5). */
 export const AGENT_FIELDS = ['agentStatus', 'agentNote', 'agentBy', 'agentAt', 'blockedAt'] as const
 

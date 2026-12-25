@@ -79,6 +79,11 @@ const inboxSchema = z
 // Формат пунктов — протокол «Для агентов» со страницы артефакта; лишние поля (pr, deploy и будущие) допускаются.
 // Настоящий день календаря: 2026-13-01 и 2026-02-30 — не дата.
 const realDay = (v: string): boolean => !Number.isNaN(Date.parse(v)) && new Date(v).toISOString().slice(0, 10) === v
+const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(realDay, { message: 'дата календаря (YYYY-MM-DD)' })
+// Диапазон или одна дата ответа владельца: from — начало/конкретная, to — конец/«до».
+const answerDates = z.object({ from: day.optional(), to: day.optional() }).strict()
+  .refine((d) => d.from !== undefined || d.to !== undefined, { message: 'dates — хотя бы одна дата' })
+  .refine((d) => !d.from || !d.to || d.from <= d.to, { message: 'dates: «от» не позже «до»' })
 const itemSchema = z
   .object({
     kind: z.enum(['decision', 'merge', 'server', 'check', 'inbox']),
@@ -95,6 +100,10 @@ const itemSchema = z
     options: z.array(z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/), label: z.string().max(300), hint: z.string().max(300).optional() })).max(5).optional(),
     chips: z.array(z.array(z.string().max(200)).min(1).max(2)).max(8).optional(),
     links: z.array(httpsLink).max(40).optional(),
+    // Grilling-карточка: заранее подготовленные прототипы и примеры. Страница открывает их в модальном окне с iframe.
+    prototypes: z.array(httpsLink).max(20).optional(),
+    // Поле выбора дат у пункта: интервал (from и to), «до» (until) или конкретная дата (on).
+    dates: z.object({ mode: z.enum(['range', 'until', 'on']), label: z.string().max(120).optional() }).strict().optional(),
     added: z.string().max(10).optional(),
     source: z.string().max(SESSION_MAX).optional(),
     archived: z.boolean().optional(),
@@ -151,6 +160,7 @@ const checkSchema = z
     done: z.boolean().optional(),
     choice: z.string().max(40).nullable().optional(),
     note: z.string().max(20_000).optional(),
+    dates: answerDates.nullable().optional(),
     at: z.string().max(40).optional(),
     agentStatus: z.enum(AGENT_STATUSES).optional(),
     agentNote: z.string().max(2000).optional(),

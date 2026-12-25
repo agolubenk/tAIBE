@@ -99,6 +99,35 @@ describe('документы и права', () => {
     expect(noCsrf.status).toBe(403)
   })
 
+describe('grilling-карточки: прототипы в iframe и поле выбора дат (Q-48)', () => {
+  const base = { kind: 'decision', title: 'Grilling', body: 'Вопрос', options: [{ id: 'a', label: 'Да', hint: 'рекомендую' }] }
+
+  it('пункт хранит прототипы и режим дат; не-https и неверный режим — 422', async () => {
+    const a = bearer(agent)
+    const ok = await a.put('/db/items/d-grill-1', { data: { ...base, prototypes: [{ href: 'https://proto.example/demo', text: 'Прототип' }], dates: { mode: 'range', label: 'Когда запускать' } } })
+    expect(ok.status).toBe(200)
+    const doc = await a.get('/db/items/d-grill-1')
+    expect(doc.json.data.prototypes).toEqual([{ href: 'https://proto.example/demo', text: 'Прототип' }])
+    expect(doc.json.data.dates).toEqual({ mode: 'range', label: 'Когда запускать' })
+    expect((await a.put('/db/items/d-grill-bad', { data: { ...base, prototypes: [{ href: 'http://proto.example' }] } })).status).toBe(422)
+    for (const mode of ['week', '', 'RANGE']) {
+      expect((await a.put(`/db/items/d-grill-bad-${mode || 'empty'}`, { data: { ...base, dates: { mode } } })).status).toBe(422)
+    }
+  })
+
+  it('ответ владельца с датами сохраняет их; неверная дата и «от» позже «до» — 422, агент даты не пишет', async () => {
+    await bearer(agent).put('/db/items/d-grill-2', { data: { ...base, dates: { mode: 'range' } } })
+    expect((await bearer(agent).patch('/db/checks/d-grill-2', { data: { dates: { from: '2026-12-25', to: '2026-12-27' } } })).status).toBe(403)
+    const ownerApi = bearer(owner)
+    expect((await ownerApi.patch('/db/checks/d-grill-2', { data: { done: true, dates: { from: '2026-12-25', to: '2026-12-27' } } })).status).toBe(200)
+    expect((await ownerApi.get('/db/checks/d-grill-2')).json.data.dates).toEqual({ from: '2026-12-25', to: '2026-12-27' })
+    expect((await ownerApi.patch('/db/checks/d-grill-2', { data: { dates: { from: '2026-02-30' } } })).status).toBe(422)
+    expect((await ownerApi.patch('/db/checks/d-grill-2', { data: { dates: { from: '2026-12-28', to: '2026-12-27' } } })).status).toBe(422)
+    expect((await ownerApi.patch('/db/checks/d-grill-2', { data: { dates: {} } })).status).toBe(422)
+    expect((await ownerApi.patch('/db/checks/d-grill-2', { data: { dates: null } })).status).toBe(200)
+  })
+})
+
   it('устаревшая версия — 409, неверный документ — 422, только чтение — 403, отозванный токен — 401', async () => {
     const a = bearer(agent)
     expect((await a.patch('/db/items/d-test', { data: { title: 'Новое' }, ifVersion: 1 })).status).toBe(200)

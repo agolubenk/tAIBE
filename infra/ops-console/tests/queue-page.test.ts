@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest'
 import { OPEN_RULE_JS, oqItemState } from '../server/queue/open-rule'
 import { PRODUCTS_JS } from '../server/queue/page-products'
 import { ENHANCE_JS, SHIM_JS } from '../server/queue/page-scripts'
+import { queueCsp } from '../server/queue/page'
 
 const html = readFileSync(join(__dirname, '../server/queue/page.html'), 'utf8')
 
@@ -34,6 +35,9 @@ type Pure = {
   inboxConflictOutcome: (existing: unknown, item: Record<string, unknown>, retried: boolean) => 'same' | 'stale' | 'foreign'
   inboxCreateOnce: (db: FakeDb, item: Record<string, unknown>, state: { draftId: string | null; draftSent: boolean }, newId: () => string) => Promise<string | null>
   linkHostNote: (label: string, href: string) => string
+  prototypesOf: (d: Record<string, unknown>) => { href: string; text: string }[]
+  dateSpecOf: (d: Record<string, unknown>) => { mode: string; label: string } | null
+  datesSummary: (spec: { mode: string; label: string }, dates: { from?: string; to?: string } | null) => string
   revealInvisible: (s: string) => string
   snapshotIsStale: (rowVersion: number | null, savedVersion: number | undefined) => boolean
   inboxHotkey: (e: Partial<Record<'code' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey', string | boolean>>, mac: boolean) => [string, string] | null
@@ -47,6 +51,7 @@ type Pure = {
   holderState: (relay: unknown, e: Record<string, unknown> | undefined, now: number, product?: string) => null | { k: 'online' | 'silent'; session: string; hours?: number }
   agentFieldsInto: (e: Record<string, unknown>, data: Record<string, unknown>) => Record<string, unknown>
   ownerFieldsInto: (e: Record<string, unknown>, data: Record<string, unknown>) => Record<string, unknown>
+  ownerAnswerOf: (e: Record<string, unknown>) => Record<string, unknown>
   markOwnAnswer: (e: Record<string, unknown>) => Record<string, unknown>
   tipHtml: (s: string) => string
   roadmapLabelMode: (pxPerWeek: number) => 'weeks' | 'months'
@@ -86,9 +91,10 @@ function pure(): Pure {
     etaLate: fn('etaLate'), etaLateTag: fn('etaLateTag'),
     classifyOwnText: fn('classifyOwnText'), inboxTitleOf: fn('inboxTitleOf'), inboxDraftId: fn('inboxDraftId'), inboxItemOf: fn('inboxItemOf'),
     inboxConflictOutcome: fn('inboxConflictOutcome'), inboxCreateOnce: fn('inboxCreateOnce'), linkHostNote: fn('linkHostNote'),
+    prototypesOf: fn('prototypesOf'), dateSpecOf: fn('dateSpecOf'), datesSummary: fn('datesSummary'),
     revealInvisible: fn('revealInvisible'), inboxHotkey: fn('inboxHotkey'), snapshotIsStale: fn('snapshotIsStale'),
     itemState: fn('itemState'), isDone: fn('isDone'), orderItems: fn('orderItems'), listOfKind: fn('listOfKind'), layoutOf: fn('layoutOf'), relayItemState: fn('relayItemState'), holderState: fn('holderState'), agentFieldsInto: fn('agentFieldsInto'), ownerSnapshotApplies: fn('ownerSnapshotApplies'),
-    ownerFieldsInto: fn('ownerFieldsInto'), markOwnAnswer: fn('markOwnAnswer'),
+    ownerFieldsInto: fn('ownerFieldsInto'), ownerAnswerOf: fn('ownerAnswerOf'), markOwnAnswer: fn('markOwnAnswer'),
     tipHtml: fn('tipHtml'), roadmapLabelMode: fn('roadmapLabelMode'), rmWindowWeeks: fn('rmWindowWeeks'), roadmapMonthLabel: fn('roadmapMonthLabel'),
     placeRoadmapLabels: fn('placeRoadmapLabels'), roadmapBefore: fn('roadmapBefore'), targetFromHash: fn('targetFromHash'), itemIdHtml: fn('itemIdHtml'),
     lineTail: fn('lineTail'), lineHtml: fn('lineHtml'), devTiles: fn('devTiles'),
@@ -813,6 +819,59 @@ describe('форма «Поставить задачу»: те же правил
   })
 })
 
+describe('grilling-карточки: прототипы в iframe и поле выбора дат (Q-48)', () => {
+  it('прототипы: только https-адреса, подпись обрезается; страница несёт модалку и CSP для iframe', () => {
+    const { prototypesOf } = pure()
+    const list = prototypesOf({ prototypes: [
+      { href: 'https://proto.example/a?x=1', text: 'Прототип' },
+      { href: 'http://evil.example', text: 'нет' },
+      { href: 'javascript:alert(1)' },
+      { href: 'https://proto.example/' + 'x'.repeat(2100) },
+      { href: 'https://proto.example/b', text: 'я'.repeat(200) },
+    ] })
+    expect(list).toEqual([
+      { href: 'https://proto.example/a?x=1', text: 'Прототип' },
+      { href: 'https://proto.example/b', text: 'я'.repeat(120) },
+    ])
+    expect(prototypesOf({ prototypes: 'nope' })).toEqual([])
+    expect(prototypesOf({})).toEqual([])
+    expect(html).toContain('id="proto-dlg"')
+    expect(html).toContain('<iframe class="proto-frame" id="proto-frame"')
+    expect(html).toContain('class="proto-btn"')
+    expect(queueCsp("'self'", 'hash')).toContain("frame-src 'none'")
+    expect(queueCsp("'self'", 'hash', ['https://proto.example'])).toContain('frame-src https://proto.example')
+    expect(html).toContain("protoDlg.setAttribute('open', '')")
+  })
+
+  it('режимы поля дат: интервал, «до» или конкретная дата', () => {
+    const { dateSpecOf, datesSummary } = pure()
+    expect(dateSpecOf({ dates: { mode: 'range', label: 'Период' } })).toEqual({ mode: 'range', label: 'Период' })
+    expect(dateSpecOf({ dates: { mode: 'until' } })).toEqual({ mode: 'until', label: '' })
+    expect(dateSpecOf({ dates: { mode: 'on' } })).toEqual({ mode: 'on', label: '' })
+    expect(dateSpecOf({ dates: { mode: 'week' } })).toBeNull()
+    expect(dateSpecOf({})).toBeNull()
+    expect(datesSummary({ mode: 'range', label: '' }, { from: '2026-12-25', to: '2026-12-31' })).toBe('25.12.2026 – 31.12.2026')
+    expect(datesSummary({ mode: 'until', label: '' }, { to: '2027-01-15' })).toBe('до 15.01.2027')
+    expect(datesSummary({ mode: 'on', label: '' }, { from: '2027-01-20' })).toBe('20.01.2027')
+    expect(datesSummary({ mode: 'range', label: '' }, null)).toBe('')
+  })
+
+  it('даты ответа переживают снимок и сохраняются в ответе владельца', () => {
+    const { ownerFieldsInto, ownerAnswerOf } = pure() as unknown as {
+      ownerFieldsInto: (e: Record<string, unknown>, data: Record<string, unknown>) => Record<string, unknown>
+      ownerAnswerOf: (e: Record<string, unknown>) => Record<string, unknown>
+    }
+    const e: Record<string, unknown> = {}
+    ownerFieldsInto(e, { done: true, dates: { from: '2026-12-25', to: '2026-12-27' } })
+    expect(e.dates).toEqual({ from: '2026-12-25', to: '2026-12-27' })
+    const answer = ownerAnswerOf(e)
+    expect(answer.dates).toEqual({ from: '2026-12-25', to: '2026-12-27' })
+    ownerFieldsInto(e, { done: true })
+    expect(e.dates).toBeUndefined()
+    expect(ownerAnswerOf({}).dates).toBeUndefined()
+  })
+})
+
 describe('ссылки в пунктах: подпись не выдаёт себя за другой адрес (GLM-ревью #213)', () => {
   const CASES: [string, string][] = [
     ['github.com', 'https://ithub.com/x'],
@@ -1240,6 +1299,8 @@ describe('порядок пунктов: от старых к новым (про
       // Таяние ответа (#337): тающих пунктов нет — applyItems перемонтирует все, как раньше.
       MELT: {}, itemEl: () => null,
     })
+    runInContext(fnSource('prototypesOf'), ctx)
+    runInContext(fnSource('dateSpecOf'), ctx)
     runInContext(fnSource('itemFromDb'), ctx)
     runInContext(fnSource('applyItems'), ctx)
     return { apply: (rows: unknown) => runInContext('applyItems', ctx)(rows), mounted }
