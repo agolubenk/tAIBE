@@ -332,34 +332,16 @@ class Tools:
             return ("Песочница: " + why + ". Скажи пользователю, что запрос в очереди, "
                     "и повтори вызов через минуту.")
         v = self.valves
-
-        async def exec_once():
-            return await self._docker("exec", "-i", name, "python3", "-c", RUNNER, str(v.run_timeout),
-                                      str(v.output_limit), stdin_text=code,
-                                      timeout_s=2 * v.run_timeout + 60)  # lock wait + ready + run + SIGINT
-
-        recreated = False
         async with _run_guard(name):
             await status("Песочница: выполняю код", False)
-            rc, out, err = await exec_once()
-            if rc != 0 and "No such container" in err:
-                # the previous run removed this container (killed kernel) or its life ended: take a slot again
-                ok, why = await self._slot(name, status)
-                if not ok:
-                    await status("Песочница: " + why, True)
-                    return ("Песочница: " + why + ". Скажи пользователю, что запрос в очереди, "
-                            "и повтори вызов через минуту.")
-                rc, out, err = await exec_once()
-                recreated = True
+            rc, out, err = await self._docker("exec", "-i", name, "python3", "-c", RUNNER, str(v.run_timeout),
+                                              str(v.output_limit), stdin_text=code,
+                                              timeout_s=2 * v.run_timeout + 60)  # lock wait + ready + run + SIGINT
             if rc != 0 or '"killed": true' in (out.strip().splitlines() or [""])[-1]:
                 # the kernel is dead or busy for good: free the slot now, the next call starts a clean sandbox
                 await self._docker("rm", "-f", name)
         await status("Песочница: готово", True)
-        text = format_result(rc, out, err, v.run_timeout)
-        if recreated and rc == 0:
-            text += ("\n[песочница была пересоздана: прошлый запуск остановил её — переменные и файлы потеряны, "
-                     "следующий вызов начнёт с чистой песочницы]")
-        return text
+        return format_result(rc, out, err, v.run_timeout)
 
 
 def format_result(rc, out, err, run_timeout):
