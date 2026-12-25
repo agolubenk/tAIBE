@@ -18,6 +18,11 @@ DECLARE = {"export", "local", "declare", "readonly", "typeset"}
 SETTERS = DECLARE | {"read", "unset", "mapfile", "readarray", "getopts", "select", "vared", "zparseopts", "printf"}
 RUN_TEXT = {"eval", "source", "."}  # чужой текст в этом же shell: присвоить может что угодно
 READERS = {"read", "mapfile", "readarray", "vared", "getopts", "select", "zparseopts"}  # значение — из ввода
+# Имена, которые оболочка читает сама (IMPLIED_VAR в merge_guard_launch): значение, заданное невидимо, — отказ (SE-136).
+IMPLIED_NAMES = frozenset("""BASH_ENV ENV MAKEFILES VPATH GPATH MAKEFLAGS GNUMAKEFLAGS
+    NODE_OPTIONS .SHELLFLAGS .RECIPEPREFIX .EXTRA_PREREQS npm_config_node_options npm_config_script_shell""".split())
+READ_VALUE = {"read": {"-p", "-d", "-i", "-n", "-N", "-t", "-u"},  # опции со значением, не имя переменной
+              "mapfile": {"-d", "-n", "-O", "-s", "-u", "-C", "-c"}, "readarray": {"-d", "-n", "-O", "-s", "-u", "-C", "-c"}}
 BLIND = "\0blind"  # ключ env: имена, заданные невидимо (`read G`), "*" — любые (`source e.sh`): догадка строже
 ASSIGN = re.compile(r"([^\W\d]\w*)(\[.*\])?(\+?)=(.*)", re.S)  # `A=…`, `A+=…`, `a[1]=…`; в zsh имя — и не ASCII
 VAR = re.compile(r"\$\{?([^\W\d]\w*)")
@@ -98,6 +103,8 @@ def declared(a, env):
             add(env, m.group(1), substitute(m.group(4), env))
         elif m or not plain:
             unknown(env, [m.group(1) if m else t])
+        elif t in IMPLIED_NAMES and not env.get(t):  # `export MAKEFLAGS` без значения (SE-136)
+            env[BLIND] = list(dict.fromkeys(env.get(BLIND, []) + [t]))
 
 
 def note_vars(argv, env):
@@ -123,12 +130,43 @@ def note_vars(argv, env):
             add(env, m.group(1), substitute(m.group(4), env))
     if a[:1] == ["for"] and len(a) > 2 and a[2] == "in":
         return add(env, a[1], [v for x in a[3:] for v in substitute(x, env)] or [""])
-    rest = list(itertools.dropwhile(lambda t: t in ("command", "builtin", "noglob", "exec"), a[k:]))
+    rest = list(itertools.dropwhile(lambda t: t in ("command", "builtin", "noglob", "exec", "time"), a[k:]))
+    if rest[:1] and rest[0] in DECLARE:  # `command export MAKEFLAGS` — обёртка снята (SE-136)
+        unknown(env, mentioned(list(env), argv, []))
+        return declared(rest, env)
     if rest[:1] and rest[0] in RUN_TEXT or computed(rest):
         env[BLIND] = ["*"]
         return unknown(env, list(env))
     if rest[:1] and rest[0] in READERS:  # `read G S < f`: значения этих имён не видны
-        env[BLIND] = env.get(BLIND, []) + [t for t in rest[1:] if re.fullmatch(r"[^\W\d]\w*", t)]
+        skip = False
+        for t in rest[1:]:
+            if skip:
+                skip = False
+                continue
+            if t == "--":
+                continue
+            if t.startswith("-"):
+                skip = t in READ_VALUE.get(rest[0], ())
+                continue
+            if re.fullmatch(r"[^\W\d]\w*", t):
+                env[BLIND] = list(dict.fromkeys(env.get(BLIND, []) + [t]))
+            elif "$" in t or SUBST in t:  # `read MAKEFLAGS$X` — имя не видно (SE-136)
+                env[BLIND] = ["*"]
+    if rest[:1] in (["printf"], ["print"]):  # `printf -v NAME …`: значение имени не видно (SE-136)
+        k = 1
+        while k < len(rest):
+            x = rest[k]
+            if x == "--":
+                break
+            n = (x[2:] or (rest[k + 1] if k + 1 < len(rest) else "")) if x.startswith("-v") else ""
+            if n:
+                if re.fullmatch(r"[^\W\d]\w*", n):
+                    env[BLIND] = list(dict.fromkeys(env.get(BLIND, []) + [n]))
+                    unknown(env, [n])
+                elif "$" in n or SUBST in n:
+                    env[BLIND] = ["*"]
+                break
+            k += 1
     unknown(env, mentioned(list(env), argv, rest))
 
 
