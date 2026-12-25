@@ -32,6 +32,8 @@
 - **OPS-60 — opencode: линза корректности видит весь дифф до порога** (2026-12-24 · `fb15b15f7` (#763) · OPS-60) — `plan_calls(..., backend="opencode")` не делит дифф до `OPENCODE_WHOLE_MAX` (60 000 симв.), выше — прежние части; GLM не тронут. Тесты для обоих бэкендов. #infra
 - **OPS-66 — замок opencode: честный FIFO, брошенные метки, ожидание 2× тайм-аута** (2026-12-24 · `961804434` (#764) · OPS-66) — уступка считается только по свободному замку (`LOCK_NB` + `LOCK_UN`); метка старше 2 × timeout с мёртвым pid убирается; `wait_timeout` = 2 × timeout; метки по `monotonic_ns`. Тест 3×4 на процессах — `ABCABCABCABC`. #bug
 - **OPS-58 — команда списка влитых веток; удаление по явному списку и «да» владельца** (2026-12-24 · `76f182240` (#766) · OPS-58) — `infra/scripts/dev/merged-branches.py`: таблица групп (число, дата, открытый PR, worktree) только на чтение; удаление — `--delete <ветки…> --owner-yes`, защищённые ветки и ветки с PR/worktree не трогает. #infra
+- **OPS-23 Ф1 — общий журнал облачных вызовов консилиума** (2026-12-24 · `ec7aaa134` (#738) · OPS-23) — `ledger.py` (`_shared/council/ledger.db` в WAL): расход, отметки квот и резервы под `BEGIN IMMEDIATE`; `CloudClient` читает `budget_store`, пишет факт двойной записью в журнал и базу продукта, просроченный резерв (TTL 1 ч) не держит окно и эскалацию; откат — `AI_COUNCIL_LEDGER=0`. #infra
+- **OPS-23 Ф3 — хост tAIBE для сессий и консилиум в геноме** (2026-12-24 · `98b0d167b` (#753) · OPS-23) — `host_root` без `TAIBE_HOST_ROOT` берёт основную папку checkout (`git rev-parse --git-common-dir`), поэтому worktree tAIBE открывает ту же базу; `ai-council` снят с `genome.disabledMcpjsonServers` в `instances/taibe.json`, геномы перерендерены. #infra
 
 ### 2026-11
 

@@ -27776,6 +27776,530 @@
         }
       }
     },
+    "/forest/{workspaceId}/line-packet": {
+      "get": {
+        "operationId": "getForestLinePacket",
+        "tags": [
+          "Forest"
+        ],
+        "summary": "Get a line's handoff packet",
+        "description": "What a line (an actor: agent, key or bearer, with its session label) leaves for its successor: its state, up to 10 cards (live leases first, its work-state card, cards it commented on in the last 24 h), its open approval requests, and a ready owner-queue oq_list call. Only cards of projects the reader can open are named; the rest are counted. Text is redacted before hashing and returning; the packet is untrusted data. Section fingerprints and a total fingerprint do not change with updatedAt or remaining lease time. The server stores no packet.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "workspaceId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 3,
+              "maxLength": 200,
+              "description": "The line (actor) to hand over: agent:<user id>, key:<key id>[:label] or bearer:<user id>[:label]."
+            },
+            "required": true,
+            "description": "The line (actor) to hand over: agent:<user id>, key:<key id>[:label] or bearer:<user id>[:label].",
+            "name": "line",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The line's handoff packet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "version": {
+                      "type": "integer"
+                    },
+                    "untrusted": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "builtAt": {
+                      "type": "string"
+                    },
+                    "line": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "agent",
+                            "key",
+                            "bearer"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "kind"
+                      ]
+                    },
+                    "state": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "step": {
+                          "type": "string"
+                        },
+                        "branch": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "waiting": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "taskId": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "updatedAt": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "step",
+                        "branch",
+                        "waiting",
+                        "taskId",
+                        "updatedAt"
+                      ]
+                    },
+                    "cards": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "taskId": {
+                                "type": "string"
+                              },
+                              "key": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "projectId": {
+                                "type": "string"
+                              },
+                              "live": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "taskId",
+                              "key",
+                              "title",
+                              "projectId",
+                              "live"
+                            ]
+                          }
+                        },
+                        "total": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "total"
+                      ]
+                    },
+                    "approvals": {
+                      "type": "object",
+                      "properties": {
+                        "items": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "action": {
+                                "type": "string"
+                              },
+                              "targetId": {
+                                "type": "string"
+                              },
+                              "reason": {
+                                "type": [
+                                  "string",
+                                  "null"
+                                ]
+                              },
+                              "createdAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "action",
+                              "targetId",
+                              "reason",
+                              "createdAt"
+                            ]
+                          }
+                        },
+                        "total": {
+                          "type": "integer"
+                        }
+                      },
+                      "required": [
+                        "items",
+                        "total"
+                      ]
+                    },
+                    "queue": {
+                      "type": "object",
+                      "properties": {
+                        "tool": {
+                          "type": "string",
+                          "enum": [
+                            "oq_list"
+                          ]
+                        },
+                        "args": {
+                          "type": "object",
+                          "properties": {
+                            "collection": {
+                              "type": "string",
+                              "enum": [
+                                "items"
+                              ]
+                            },
+                            "session": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "collection",
+                            "session"
+                          ]
+                        },
+                        "note": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "tool",
+                        "args",
+                        "note"
+                      ]
+                    },
+                    "sections": {
+                      "type": "object",
+                      "properties": {
+                        "line": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string"
+                        },
+                        "cards": {
+                          "type": "string"
+                        },
+                        "approvals": {
+                          "type": "string"
+                        },
+                        "queue": {
+                          "type": "string"
+                        },
+                        "total": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "line",
+                        "state",
+                        "cards",
+                        "approvals",
+                        "queue",
+                        "total"
+                      ]
+                    },
+                    "fingerprint": {
+                      "type": "string"
+                    },
+                    "lastAck": {
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "at": {
+                          "type": "string"
+                        },
+                        "actorId": {
+                          "type": "string"
+                        },
+                        "actorName": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "at",
+                        "actorId",
+                        "actorName"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "untrusted",
+                    "builtAt",
+                    "line",
+                    "state",
+                    "cards",
+                    "approvals",
+                    "queue",
+                    "sections",
+                    "fingerprint",
+                    "lastAck"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not an actor id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing task:read permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/ApiKeyRateLimited"
+          }
+        }
+      }
+    },
+    "/forest/{workspaceId}/line-packet/ack": {
+      "post": {
+        "operationId": "ackForestLinePacket",
+        "tags": [
+          "Forest"
+        ],
+        "summary": "Acknowledge a line's handoff packet",
+        "description": "Confirms that the caller read the line's handoff packet. The server rebuilds the packet now and compares the section fingerprints; a changed section returns status stale with changed sections and since (the builtAt sent back, or the current one). On a match it writes handoff.ack to the journal on each named card and on the line actor; a repeated ack by the same caller with the same fingerprint writes nothing. Leases are never changed.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "workspaceId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "line": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 200,
+                    "description": "The line (actor) to hand over: agent:<user id>, key:<key id>[:label] or bearer:<user id>[:label]."
+                  },
+                  "fingerprint": {
+                    "type": "string",
+                    "minLength": 16,
+                    "maxLength": 128
+                  },
+                  "sections": {
+                    "type": "object",
+                    "properties": {
+                      "line": {
+                        "type": "string"
+                      },
+                      "state": {
+                        "type": "string"
+                      },
+                      "cards": {
+                        "type": "string"
+                      },
+                      "approvals": {
+                        "type": "string"
+                      },
+                      "queue": {
+                        "type": "string"
+                      },
+                      "total": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "builtAt": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "line",
+                  "fingerprint"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The acknowledgment result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "ok"
+                          ]
+                        },
+                        "acknowledged": {
+                          "type": "integer"
+                        },
+                        "repeated": {
+                          "type": "boolean"
+                        },
+                        "fingerprint": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "acknowledged",
+                        "repeated",
+                        "fingerprint"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "type": "string",
+                          "enum": [
+                            "stale"
+                          ]
+                        },
+                        "changed": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "since": {
+                          "type": "string"
+                        },
+                        "fingerprint": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "changed",
+                        "since",
+                        "fingerprint"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not an actor id",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing task:update permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/ApiKeyRateLimited"
+          }
+        }
+      }
+    },
     "/forest/{workspaceId}/approvals": {
       "post": {
         "operationId": "requestForestApproval",

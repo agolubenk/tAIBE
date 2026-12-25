@@ -41,6 +41,11 @@ CASES = {
         'quiet': [bash('cat apps/api/package.json | head -40'), bash('git show HEAD:file > /tmp/x'),
                   bash('rg -n "export " apps/api/src | head -20'), bash('cat apps/api/package.json | wc -l')],
     },
+    'git-quotepath': {
+        'fire': [bash('git diff --name-only HEAD~1'), bash('git status --porcelain'), bash('git ls-files')],
+        'quiet': [bash('git -c core.quotePath=false diff --name-only HEAD~1'), bash('git diff -z --name-only'),
+                  bash('git status')],
+    },
     'git-replay': {
         'fire': [bash('git replay --onto main topic')],
         'quiet': [bash('git log --oneline -1\necho replay done')],

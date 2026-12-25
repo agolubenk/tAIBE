@@ -9,6 +9,7 @@ export { looksLikePassphrase, looksLikeSecret } from "./value-shape.js";
 
 import { NAME_PATTERNS } from "./names.js";
 import { pem } from "./pem.js";
+import { aiMemoryDetectors, envSuffixSecretPattern } from "./ai-memory.js";
 
 export type SecretKind =
   | "api_key"
@@ -441,6 +442,15 @@ const base64Blob: Detector = (text) => {
   return hits;
 };
 
+// IDEA-63: a `*_PASSPHRASE` value is often a hyphenated phrase, which the
+// generic passphrase filter leaves open as a words-joined name.
+function envSuffixValue(value: string, next: string): boolean {
+  return (
+    looksLikePassphrase(value, next) ||
+    /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+){2,}$/.test(value)
+  );
+}
+
 // Order matters: earlier detectors win overlaps (a PEM body is also a valid
 // base64 blob, a JWT inside a Bearer header stays one hit).
 const detectors: Detector[] = [
@@ -457,6 +467,13 @@ const detectors: Detector[] = [
   secretAssignment,
   passphraseAssignment,
   ...nameAssignments,
+  ...aiMemoryDetectors,
+  collectGroup(
+    envSuffixSecretPattern,
+    "password_assignment",
+    1,
+    envSuffixValue,
+  ),
   base64Blob,
 ];
 

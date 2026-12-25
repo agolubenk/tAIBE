@@ -9,6 +9,7 @@ import { graphRoutes } from "./routes/graph-routes";
 import { guardRunRoutes } from "./routes/guard-run-routes";
 import { historyRoutes } from "./routes/history-routes";
 import { leaseRoutes } from "./routes/lease-routes";
+import { linePacketRoutes } from "./routes/line-packet-routes";
 import { memoryRoutes } from "./routes/memory-routes";
 import { mirrorRoutes } from "./routes/mirror-routes";
 import { ownerQueueRoutes } from "./routes/owner-queue-routes";
@@ -28,6 +29,7 @@ import { workStateRoutes } from "./routes/work-state-routes";
 // a card and its bugs, and what agents spent on a card (R-036).
 const forest = apiRouter<BaseVariables & { workspaceId: string }>()
   .route("/", leaseRoutes)
+  .route("/", linePacketRoutes)
   .route("/", approvalRoutes)
   .route("/", fellRoutes)
   .route("/", readRoutes)

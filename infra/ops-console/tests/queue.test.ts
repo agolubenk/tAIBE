@@ -207,9 +207,8 @@ describe('документы и права', () => {
     // Решение изменили после ответа — ответ не годится, пока владелец не ответит на новый текст.
     expect((await a.put('/db/items/d-t-due-3', { data: { ...due, body: 'Задача — на 27.10', moveTo: { 'w-t': '2026-10-27' } } })).status).toBe(200)
     expect((await answer('d-t-due-3', 'move', '2026-10-18T10:07:00.000Z')).status).toBe(200)
-    // Разные миллисекунды: правка пункта должна быть строго позже ответа (updatedAt > ownerAt), иначе правило ответа
-    // ещё не видит изменения, и при быстром прогоне тест ложно получал 200 вместо 409.
-    await new Promise((r) => setTimeout(r, 2))
+    // ownerAt и updatedAt хранятся в миллисекундах: правка пункта в ту же мс не отличима от ответа (TB-261).
+    await new Promise((r) => setTimeout(r, 5))
     expect((await a.patch('/db/items/d-t-due-3', { data: { body: 'Задача — на 30.11', moveTo: { 'w-t': '2026-11-30' } } })).status).toBe(200)
     const stale = await a.patch('/db/work/w-t', { data: { planEnd: '2026-11-30', dueRef: 'd-t-due-3' } })
     expect(stale.status).toBe(409)
@@ -697,7 +696,7 @@ describe('ответ владельца со страницы не стирае�
     expect(doc.json.data).toEqual({
       done: true, choice: 'yes', note: 'проверил', at: '2026-10-23T06:00:00.000Z',
       agentStatus: 'taken', agentNote: 'беру', agentBy: 'hr-helper-v2-5f', agentAt: took.json.data.agentAt,
-      ownerAt: expect.any(String),
+      ownerAt: expect.any(String), answerCmdHash: expect.any(String),
     })
     // Захват входящего пережил ответ владельца: другая сессия пункт не берёт.
     expect((await bearer(agent).patch(`/db/checks/${id}`, { data: { agentStatus: 'taken', agentBy: 'hr-helper-v2-44' } })).status).toBe(409)
@@ -1208,5 +1207,54 @@ describe('мёрж из очереди', () => {
     expect(lastPut!.body).toEqual({ sha: SHA, merge_method: 'squash', commit_title: 'feat(oq): пункт мёржа (#162)', commit_message: '* feat(oq): поля мёржа\n\n* test: squash\n\n тело' })
     expect(res.json.message).toContain('squash')
     expect(res.json.message).toContain('запущен деплой прода')
+  })
+})
+
+
+describe('OPS-18 AC-3: правка команды после ответа возвращает пункт владельцу', () => {
+  it('cmd/cmd2/after после ответа — «ждёт вас снова», повторный ответ закрывает', async () => {
+    const a = bearer(agent)
+    const o = bearer(owner)
+    await o.put('/db/items/s-cmd-reopen', { data: { kind: 'server', title: 'Серверная команда', cmd: 'echo old', after: 'старое', source: 'test' } })
+    const answered = await o.patch('/db/checks/s-cmd-reopen', { data: { done: true, at: '2026-10-22T10:00:00.000Z', ownerAt: '2026-10-22T10:00:00.000Z' } })
+    expect(answered.status).toBe(200)
+    const afterAnswer = await a.get('/db/checks/s-cmd-reopen')
+    expect(afterAnswer.json.data.answerCmdHash).toBeTruthy()
+    expect(oqItemState('server', afterAnswer.json.data)).toBe('done')
+
+    const changed = await a.patch('/db/items/s-cmd-reopen', { data: { cmd: 'echo new' } })
+    expect(changed.status).toBe(200)
+    const check = await a.get('/db/checks/s-cmd-reopen')
+    expect(check.json.data.cmdChangedAt).toBeTruthy()
+    expect(oqItemState('server', check.json.data)).toBe('again')
+    const open = await a.get('/db/items?open=1')
+    expect((open.json.docs as Array<{ id: string }>).map((d) => d.id)).toContain('s-cmd-reopen')
+
+    const again = await o.patch('/db/checks/s-cmd-reopen', { data: { done: true, at: '2026-10-22T10:10:00.000Z' } })
+    expect(again.status).toBe(200)
+    expect(again.json.data.cmdChangedAt).toBeUndefined()
+    expect(oqItemState('server', again.json.data)).toBe('done')
+
+    const changedAfter = await a.patch('/db/items/s-cmd-reopen', { data: { after: 'новое' } })
+    expect(changedAfter.status).toBe(200)
+    expect(oqItemState('server', (await a.get('/db/checks/s-cmd-reopen')).json.data)).toBe('again')
+  })
+})
+
+
+describe('OPS-18 AC-5: второй исполнитель серверного пункта получает отказ с именем держателя', () => {
+  it('s-пункт занимается сессией; blocked/done снимают захват', async () => {
+    const o = bearer(owner)
+    const a = bearer(agent)
+    await o.put('/db/items/s-claim', { data: { kind: 'server', title: 'Серверный пункт', cmd: 'echo hi', source: 'test' } })
+    const st = (data: Record<string, unknown>) => a.patch('/db/checks/s-claim', { data })
+    expect((await st({ agentStatus: 'doing', agentBy: 'r.a' })).status).toBe(200)
+    const busy = await st({ agentStatus: 'doing', agentBy: 'r.b' })
+    expect(busy.status).toBe(409)
+    expect(busy.json.error).toContain('r.a')
+    expect((await st({ agentStatus: 'blocked', agentBy: 'r.a', agentNote: 'жду ответа' })).status).toBe(200)
+    expect((await st({ agentStatus: 'doing', agentBy: 'r.b' })).status).toBe(200)
+    expect((await st({ agentStatus: 'done', agentBy: 'r.b' })).status).toBe(200)
+    expect((await st({ agentStatus: 'doing', agentBy: 'r.c' })).status).toBe(200)
   })
 })
