@@ -68,11 +68,27 @@ for name, ok in [
      any(re.fullmatch(r"export TAIBE_LINEAGE='r\.ab12\.[a-z0-9]{4}'", ln) for ln in lines)),
     ("first message names the lineage and generation 2", re.search(r"Линия: r\.ab12\.[a-z0-9]{4} \(поколение 2\)", proc.stdout)
      is not None),
+    ("first message names the predecessor line, not the packet", "Предшественник: линия r.ab12." in proc.stdout),
 ]:
     if not ok:
         failed += 1
         print("FAIL:", name)
         print(proc.stdout, proc.stderr, sep="\n")
+
+# SE-100: --launch names the predecessor of the same role and product from the line record.
+with tempfile.TemporaryDirectory() as tmp:
+    ldir = Path(tmp) / "lin"
+    ldir.mkdir()
+    (ldir / "r.old1.json").write_text(
+        '{"line": "r.old1", "role": "plan", "product": "taibe", "at": "x"}', encoding="utf-8")
+    env = clean_env(TMPDIR=tmp, TAIBE_LINEAGE_DIR=str(ldir), CLAUDE_SESSIONS_DIR=str(Path(tmp) / "sess"),
+                    NERVE_PLIST=str(Path(tmp) / "none.plist"), TAIBE_PRODUCT="taibe")
+    launch = subprocess.run(["bash", str(SCRIPT), "--launch", "--role", "plan", "--dry-run", "--force", "--cwd", tmp],
+                            capture_output=True, text=True, env=env, timeout=60)
+    if "Предшественник: линия r.old1." not in launch.stdout:
+        failed += 1
+        print("FAIL: launch names the predecessor line")
+        print(launch.stdout, launch.stderr, sep="\n")
 
 # OPS-24: --launch в пустом каталоге сессий открывает роли по порядку и печатает итог; --status — «нет» у каждой роли.
 with tempfile.TemporaryDirectory() as tmp:
