@@ -1716,6 +1716,15 @@ class ProductsTest(unittest.TestCase):
         self.assertIn("c-backup-daily-failed-2026-11-01", recs[0]["text"])
         self.assertFalse([r for r in recs if "c-backup-pull" in r["text"]], "забор копии — не сбой")
 
+    def test_answered_backup_failure_is_not_signalled_again(self):
+        """SE-35: уже отвеченный владельцем сбой копии (checks done/choice) — сигнала нет (исторические пункты)."""
+        ctx = self.peered()
+        items = [{"id": "c-backup-failed-2026-11-08", "data": {"kind": "check", "source": "сервер (backup-cron)"}}]
+        checks = [{"id": "c-backup-failed-2026-11-08", "data": {"done": True, "at": "2026-11-08T13:42:28Z"}}]
+        with mock.patch.object(sources, "_oq_get", side_effect=lambda c, col: (items if col == "items" else checks, {})):
+            sources.poll_queue(ctx)
+        self.assertEqual([r for r in self.records() if r["kind"] == "backup.failed"], [])
+
     def test_backup_item_answer_goes_to_release(self):
         """SE-35: ответ владельца на пункт c-backup-* — роли release по префиксу id, а не coord по умолчанию."""
         ctx = self.peered()
