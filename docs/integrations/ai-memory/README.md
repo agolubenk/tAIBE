@@ -1,7 +1,9 @@
 # ai-memory — разбор встраивания
 
-> **Статус (2026-11-01):** 🔍 разобран (2026-11-01). Источник — [akitaonrails/ai-memory](https://github.com/akitaonrails/ai-memory),
-> прочитан коммит `1c50622` (2026-10-31, workspace-версия `3.3.1`). Индекс и правила — [`../README.md`](../README.md).
+> **Статус (2026-12-24):** ✅ взято частично — IDEA-63, шаблоны санитайзера `sanitize.rs` (MIT, коммит `1c50622`)
+> перенесены в `boards/packages/redact/src/ai-memory.ts`; разбор от 2026-11-01 — ниже. Источник —
+> [akitaonrails/ai-memory](https://github.com/akitaonrails/ai-memory), прочитан коммит `1c50622`
+> (2026-10-31, workspace-версия `3.3.1`). Индекс и правила — [`../README.md`](../README.md).
 
 ## Что это
 
