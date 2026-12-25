@@ -4,6 +4,9 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { eq } from 'drizzle-orm'
+import { getDb } from '../server/db/client'
+import { oqDocs } from '../server/db/schema'
 import { createContext, runInContext } from 'node:vm'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { api, freshApp, login } from './helpers'
@@ -62,6 +65,23 @@ describe('документы и права', () => {
     expect(list.json.docs.map((d: any) => d.id)).toContain('d-test')
     const again = await a.get('/db/items', { 'If-None-Match': list.headers.get('etag')! })
     expect(again.status).toBe(304)
+  })
+
+  it('OPS-18 AC-2: общая Base64 из cmd и cmd2 хранится один раз, а чтение отдаёт обе команды целиком', async () => {
+    const b64 = Buffer.from('x'.repeat(3000)).toString('base64')
+    const cmd = `echo ${b64} | base64 -d | bash`
+    const cmd2 = `echo ${b64} | base64 -d | bash -s -- --rollback`
+    const a = bearer(agent)
+    expect((await a.put('/db/items/s-b64-ref', { data: { kind: 'server', title: 'Общая Base64', cmd, cmd2 } })).status).toBe(200)
+    const doc = await a.get('/db/items/s-b64-ref')
+    expect(doc.json.data).toMatchObject({ cmd, cmd2 })
+    expect(doc.json.data.b64).toBeUndefined()
+    const list = await a.get('/db/items')
+    expect(list.json.docs.find((d: any) => d.id === 's-b64-ref').data).toMatchObject({ cmd, cmd2 })
+    const row = await getDb().query.oqDocs.findFirst({ where: eq(oqDocs.id, 's-b64-ref') })
+    const raw = JSON.parse(row!.dataJson)
+    expect(raw).toMatchObject({ b64, cmd: 'echo {{b64}} | base64 -d | bash', cmd2: 'echo {{b64}} | base64 -d | bash -s -- --rollback' })
+    expect(row!.dataJson.split(b64)).toHaveLength(2)
   })
 
   it('агент пишет свой статус, но не ответ владельца и не set по checks', async () => {
