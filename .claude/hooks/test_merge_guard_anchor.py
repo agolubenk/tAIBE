@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""
+Проверка merge-guard: якорь доверия refs/remotes/origin/HEAD (SE-141).
+Доверие к тексту основной ветки (`same_blob`, `clean_dir`/`reviewed_test`) и список защищённых веток remote опираются
+на локальную ссылку `refs/remotes/origin/HEAD`. Её двигают локальные команды git и запись файлов git — хук обязан их
+останавливать; обычные `git fetch` / `git pull` при этом проходят.
+Запуск: python3 -I .claude/hooks/test_merge_guard_anchor.py
+"""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from merge_guard_testkit import D9, ROOT, bash, check, finish, run  # noqa: E402
+
+SHA = "0" * 40
+
+# 1. git-команды, пишущие в refs/remotes/* и refs/remotes/*/HEAD
+for form in (
+        f"git update-ref refs/remotes/origin/board-agents {SHA}",
+        f"git update-ref refs/remotes/origin/HEAD {SHA}",
+        f"git update-ref --no-deref refs/remotes/origin/HEAD {SHA}",
+        "git update-ref refs/remotes/origin/board-agents refs/heads/main",
+        "git update-ref -d refs/remotes/origin/HEAD",
+        f"git update-ref -m 'move anchor' refs/remotes/origin/board-agents {SHA}",
+        "git update-ref --stdin",
+        "git update-ref --batch-updates",
+        "git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/board-agents",
+        "git symbolic-ref refs/remotes/origin/HEAD refs/heads/main",
+        "git symbolic-ref --short refs/remotes/origin/HEAD refs/heads/main",
+        "git symbolic-ref -d refs/remotes/origin/HEAD",
+        "git remote set-head origin board-agents",
+        "git remote set-head origin -a",
+        "git remote set-head origin -d",
+        "git fetch origin board-agents:refs/remotes/origin/board-agents",
+        "git fetch origin +refs/heads/fix/a:refs/remotes/origin/board-agents",
+        "git fetch origin refs/heads/fix/a:refs/remotes/origin/board-agents",
+        "git fetch -f origin fix/a:refs/remotes/origin/board-agents",
+        "git fetch --refmap=+refs/heads/x:refs/remotes/origin/board-agents origin",
+        "git fetch --refmap +refs/heads/x:refs/remotes/origin/board-agents origin",
+        "git pull origin fix/a:refs/remotes/origin/board-agents",
+        "git config remote.origin.fetch +refs/heads/x:refs/remotes/origin/board-agents",
+        "git config --add remote.origin.fetch +refs/heads/x:refs/remotes/origin/board-agents",
+        "git -c remote.origin.fetch=+refs/heads/x:refs/remotes/origin/board-agents fetch origin",
+        "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=remote.origin.fetch "
+        "GIT_CONFIG_VALUE_0=+refs/heads/x:refs/remotes/origin/board-agents git fetch origin",
+        "python3 -c \"open('.git/refs/remotes/origin/board-agents', 'w').write('x')\"",
+        "python3 -c \"open('.git/packed-refs', 'w').write('x')\"",
+):
+    bash(f"SE-141: отказ git — {form!r}", form, True)
+
+# 2. файлы git через Write/Edit (git dir) и shell-запись
+for tool, rel in (("Write", ".git/refs/remotes/origin/board-agents"), ("Edit", ".git/packed-refs"),
+                  ("Write", ".git/refs/remotes/origin/HEAD"), ("Write", ".git/config"),
+                  ("Write", ".git/worktrees/x/refs/remotes/origin/board-agents"), ("Write", ".git/HEAD")):
+    inp = {"file_path": str(ROOT / rel), "content": "x", "old_string": "a", "new_string": "b"}
+    check(f"SE-141: {tool} в {rel}", run(tool, inp, cwd=ROOT), True)
+for form in ("echo x > .git/refs/remotes/origin/board-agents", "echo x >> .git/packed-refs",
+             "cp x .git/packed-refs", f"printf '%s\\n' x > .git/refs/remotes/origin/HEAD",
+             "ln -s x .git/refs/remotes/origin/board-agents"):
+    bash(f"SE-141: отказ записи файла — {form!r}", form, True)
+
+# 3. обычный fetch/pull и прочие команды git не ломаются
+for form in ("git fetch", "git fetch origin", "git fetch origin board-agents", "git fetch --all --prune",
+             "git fetch origin fix/a", "git pull", "git pull --rebase", "git pull origin board-agents",
+             "git pull origin fix/a", "git symbolic-ref --short refs/remotes/origin/HEAD",
+             "git remote -v", "git remote show origin", "git status", "git log --oneline -5",
+             "git config user.name x", "git config --get remote.origin.url", "git rev-parse refs/remotes/origin/HEAD",
+             "git update-ref refs/heads/fix/a HEAD", "git symbolic-ref HEAD refs/heads/fix/a"):
+    bash(f"SE-141: проход — {form!r}", form, False)
+
+# 4. Контроль, как и с push, ведёт якорь сам (не блокируется)
+bash("SE-141: Контроль update-ref — проход",
+     f"git update-ref refs/remotes/origin/board-agents {SHA}", False, who=D9)
+
+finish(" — якорь доверия refs/remotes/origin/HEAD, SE-141")
