@@ -1499,6 +1499,6 @@ describe('зависимости пунктов (dependsOn)', () => {
     expect(html).toContain('class="chip chip-dep"')
     expect(html).toContain("el.classList.toggle('is-blocked', blocked.length > 0)")
     expect(html).toContain('.item.is-blocked')
-    expect(ENHANCE_JS).toContain("closest('.item').classList.contains('is-blocked')")
+    expect(ENHANCE_JS).toContain("host.classList.contains('is-blocked')")
   })
 })
