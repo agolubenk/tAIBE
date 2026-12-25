@@ -30,6 +30,7 @@
 
 - **TB-211 — строки плана `w-taibe-*` и фокус `work/focus-taibe` — в полосу taibe очереди задач** (2026-12-24 · `45cad929d` (#739) · TB-211) — `planNamespaceOf` для `<slug>-…`/`focus-<slug>`, `move-plan-docs [--apply]` в oq-cli, чтение токеном `OQ_TOKEN_<slug>`, события для обоих продуктов; см. также `done/boards.md`. #bug
 - **OPSP-20 — done-index.py: `[A]` внутри «Lav[A]eon» не даёт ложный тег `A-` в DONE.md** (2026-12-25 · `61ddb5d07` (#805) · OPSP-20) — `TAG` в `infra/scripts/misc/done-index.py` требует, чтобы перед `[` не было буквы или цифры; тест `infra/scripts/misc/test_done_index.py`: бренд не даёт тег, `[FAB]` и `[ONB-WS]` по-прежнему дают. #bug
+- **IDEA-64 — пункт очереди: действие первым, один следующий шаг, без пересказа** (2026-12-25 · PR #840 · IDEA-64) — `docs/specs/owner-queue.md`: первая строка `body` — действие владельца, затем один следующий шаг; `title` — действие, факты ссылками. #decision
 ### 2026-11
 
 - **OPS-35 — Очередь задач: takeover по линии** (2026-11-07 · `50746f8` · OPS-35) — наследник линии берёт входящее предшественника; release держателя (tAIBE #102, зеркало HR #521). #bug
