@@ -21,6 +21,7 @@ describe('хранилище очереди недоступно', () => {
   it('таймаут соединения пула pg (чёрная дыра, без code) распознаётся как недоступность', () => {
     expect(isDbUnavailableError(new Error('Connection terminated due to connection timeout'))).toBe(true)
     expect(isDbUnavailableError(Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }))).toBe(true)
+    expect(isDbUnavailableError(Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' }))).toBe(true)
     expect(isDbUnavailableError(Object.assign(new Error('boom'), { code: '42P01' }))).toBe(false)
   })
 })

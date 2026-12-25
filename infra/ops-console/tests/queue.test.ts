@@ -227,9 +227,8 @@ describe('документы и права', () => {
     // Решение изменили после ответа — ответ не годится, пока владелец не ответит на новый текст.
     expect((await a.put('/db/items/d-t-due-3', { data: { ...due, body: 'Задача — на 27.10', moveTo: { 'w-t': '2026-10-27' } } })).status).toBe(200)
     expect((await answer('d-t-due-3', 'move', '2026-10-18T10:07:00.000Z')).status).toBe(200)
-    // Разные миллисекунды: правка пункта должна быть строго позже ответа (updatedAt > ownerAt), иначе правило ответа
-    // ещё не видит изменения, и при быстром прогоне тест ложно получал 200 вместо 409.
-    await new Promise((r) => setTimeout(r, 2))
+    // ownerAt и updatedAt хранятся в миллисекундах: правка пункта в ту же мс не отличима от ответа (TB-261).
+    await new Promise((r) => setTimeout(r, 5))
     expect((await a.patch('/db/items/d-t-due-3', { data: { body: 'Задача — на 30.11', moveTo: { 'w-t': '2026-11-30' } } })).status).toBe(200)
     const stale = await a.patch('/db/work/w-t', { data: { planEnd: '2026-11-30', dueRef: 'd-t-due-3' } })
     expect(stale.status).toBe(409)

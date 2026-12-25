@@ -2996,9 +2996,10 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
   jumpQ.addEventListener('click', function (ev) {
     var b = ev.target.closest && ev.target.closest('.jump-act');
     if (!b) return;
+    // Тему видно сразу — меню остаётся, можно листать дальше. Не src.click(): кнопка вне меню, её клик закрыл бы его (Q-45).
+    if (b.dataset.proxy === 'theme-btn') { nextTheme(); paintProxies(); return; }
     var src = document.getElementById(b.dataset.proxy);
     if (src) src.click();
-    if (b.dataset.proxy === 'theme-btn') { paintProxies(); return; } // тему видно сразу — меню остаётся, можно листать дальше
     jumpQ.open = false;
   });
   document.querySelectorAll('details.jump').forEach(function (d) { d.addEventListener('toggle', function () { if (d.open) closeJumps(d); }); });
@@ -3042,13 +3043,14 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     themeBtn.setAttribute('aria-label', 'Тема: ' + THEME_NAME[t] + '. Нажмите — ' + THEME_NAME[themeNext(t)]);
     themeBtn.title = 'Тема: ' + THEME_NAME[t] + ' → ' + THEME_NAME[themeNext(t)];
   }
-  themeBtn.addEventListener('click', function () {
+  function nextTheme() {
     var t = themeNext(themeNow());
     if (t === 'auto') rootEl.removeAttribute('data-theme'); else rootEl.setAttribute('data-theme', t);
     try { if (t === 'auto') localStorage.removeItem(THEME_KEY); else localStorage.setItem(THEME_KEY, t); } catch (e) { /* приватное окно — до перезагрузки */ }
     paintTheme();
     scheduleDash();
-  });
+  }
+  themeBtn.addEventListener('click', nextTheme);
   paintTheme();
 
   // Автопередача входящих сессии (server/queue/relay.ts, входящее владельца 9654): процесс под Monitor сессии
