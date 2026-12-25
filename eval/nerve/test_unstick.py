@@ -512,6 +512,18 @@ class StuckTest(unittest.TestCase):
 class PollBudgetTest(unittest.TestCase):
     """The trigger is the lift in the daemon itself (S4): a `limit.resume` written by `nerve.py emit` calls nothing."""
 
+    def setUp(self):
+        self._warn_dir = tempfile.TemporaryDirectory()
+        self._warn_old = os.environ.get("CTX_BUDGET_DIR")
+        os.environ["CTX_BUDGET_DIR"] = self._warn_dir.name
+
+    def tearDown(self):
+        if self._warn_old is None:
+            os.environ.pop("CTX_BUDGET_DIR", None)
+        else:
+            os.environ["CTX_BUDGET_DIR"] = self._warn_old
+        self._warn_dir.cleanup()
+
     def poll(self, ctx, limit, at=datetime(2026, 10, 28, 14, 41, tzinfo=MSK), spent=0.0, keep=False):
         ctx.now = at.astimezone(timezone.utc)
         if not keep:
