@@ -151,6 +151,7 @@ describe('продукт нового документа и id', () => {
     expect((await call(both, 'PUT', '/db/work/w-taibe-unplanned', { data: { status: 'doing', cards: [] } })).json).toMatchObject({ product: 'taibe' })
     // Q-47: старые направления track-<slug>-… — тоже полоса slug.
     expect((await call(both, 'PUT', '/db/work/track-taibe-goals', { data: { kind: 'track', name: 'Цели', order: 1 } })).json).toMatchObject({ product: 'taibe' })
+    expect((await call(both, 'PUT', '/db/work/track-taibe', { data: { kind: 'track', name: 'tAIBE', order: 1 } })).json).toMatchObject({ product: 'taibe' })
     expect((await call(both, 'PUT', '/db/work/track-core', { data: { kind: 'track', name: 'Ядро', order: 2 } })).json).toMatchObject({ product: 'hr-helper' })
     // HR остаётся прежним: w-… без префикса и focus-hr-helper.
     expect((await call(both, 'PUT', '/db/work/w-n-a', { data: { title: 'A', status: 'planned', cards: [] } })).json).toMatchObject({ product: 'hr-helper' })

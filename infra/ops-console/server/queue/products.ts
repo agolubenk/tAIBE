@@ -96,7 +96,8 @@ export function planNamespaceOf(id: string, all: readonly Product[]): string | n
   if (focus !== null) return own.find((p) => p.slug === focus)?.slug ?? null
   const track = id.startsWith('track-') ? id.slice('track-'.length) : null
   if (track !== null) {
-    const row = own.filter((p) => track.startsWith(`${p.slug}-`)).sort((a, b) => b.slug.length - a.slug.length)[0]
+    const row = own.filter((p) => track === p.slug || track.startsWith(`${p.slug}-`))
+      .sort((a, b) => b.slug.length - a.slug.length)[0]
     return row?.slug ?? null
   }
   if (!id.startsWith('w-')) return null
