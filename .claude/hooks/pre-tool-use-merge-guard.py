@@ -31,7 +31,7 @@ from merge_guard_dirs import DIR_CMDS, copy_state, dir_step, dir_steps, new_stat
 from merge_guard_files import BLIND_RUN, Disk, command_writes, link_findings, opaque, rewritten, write_targets  # noqa: E402
 from merge_guard_targets import write_target_findings  # noqa: E402
 from merge_guard_gh import VISIBILITY, classify_gh, classify_http, classify_interp, hooks_off  # noqa: E402
-from merge_guard_launch import (awk_programs, implied_commands, make_files, package_scripts,  # noqa: E402
+from merge_guard_launch import (awk_programs, hidden_implied, implied_commands, make_files, package_scripts,  # noqa: E402
                                 read_names)
 from merge_guard_mcp import WRITE_OP, classify_mcp, mcp_op, mcp_paths, oq_identity, oq_merge_write  # noqa: E402
 from merge_guard_expand import NAMES_MAX, brace_argv, qualifier_code  # noqa: E402
@@ -391,7 +391,7 @@ def classify_bash(cmd, cwd, roots, depth=0, git_env=False, disk=False, written=N
             del saved[floor:]
         saved += [(copy_state(st), dict(env)) for _ in range(level - len(saved))]
         found += write_target_findings(targets, cwd, roots, protected_path, whole[4][1], whole[0], env)
-        note_vars(argv, env)
+        prior = list(env.get(BLIND, ())); note_vars(argv, env)
         expanded, overflow = expand_vars(argv, env)
         braced, head = brace_argv(argv), strip_prefix(argv)  # скобки shell раскрывает до запуска: `{gh,pr,merge,1}`
         if braced is None and (FALLBACK.search(" ".join(argv)) or head and re.search(r"^(gh|git)$|[{$]", command_name(head[0]))):
@@ -417,6 +417,7 @@ def classify_bash(cmd, cwd, roots, depth=0, git_env=False, disk=False, written=N
             else:
                 cwd = new
             dir_vars(env, cwd, st["old"])
+        found += hidden_implied(variants, prior, inner) if not alt else []
         for a, exe in ((v, e) for v, e in variants if v[0] not in DIR_CMDS):
             found += classify_argv(a, cwd, roots, depth, git_env, whole, exe, stdin_files, procs, env.get(BLIND, ()))
     return found
