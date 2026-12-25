@@ -18,10 +18,11 @@ describe('хранилище очереди недоступно', () => {
     await resetPgForTests()
   })
 
-  it('таймаут соединения пула pg (чёрная дыра, без code) распознаётся как недоступность', () => {
+  it('классификация недоступности: таймаут пула, сетевые коды, 57014 (statement_timeout) и 25P03 (idle_in_transaction_session_timeout)', () => {
     expect(isDbUnavailableError(new Error('Connection terminated due to connection timeout'))).toBe(true)
     expect(isDbUnavailableError(Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }))).toBe(true)
     expect(isDbUnavailableError(Object.assign(new Error('canceling statement due to statement timeout'), { code: '57014' }))).toBe(true)
+    expect(isDbUnavailableError(Object.assign(new Error('terminating connection due to idle-in-transaction timeout'), { code: '25P03' }))).toBe(true)
     expect(isDbUnavailableError(Object.assign(new Error('boom'), { code: '42P01' }))).toBe(false)
   })
 })

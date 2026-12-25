@@ -5,6 +5,7 @@
  */
 import { getRawClient } from '../db/client'
 import { getPgPool } from '../db/pg-client'
+import { OQ_LOCK_KEY } from './qstore'
 
 export type Side = 'sqlite' | 'pg'
 
@@ -200,10 +201,24 @@ export async function deleteFileRow(side: Side, id: string): Promise<void> {
   await rawExec(side, `DELETE FROM ${tableName(side, 'files')} WHERE id = ${placeholders(side, 1)}`, [id])
 }
 
-/** После копии или зеркала: последовательность событий Postgres — на max(id), иначе первая вставка даст 23505. */
+/**
+ * После копии или зеркала: последовательность событий Postgres — на max(id), иначе первая вставка даст 23505.
+ * Под той же advisory-блокировкой, что и запись очереди (ревью TB-28): setval не должен пересечься с чужим INSERT.
+ */
 export async function setPgEventSequence(): Promise<void> {
   const { max, count } = await eventRange('pg')
-  await rawExec('pg', `SELECT setval('oq.events_id_seq', GREATEST($1, 1), $2)`, [max, count > 0])
+  const client = await getPgPool().connect()
+  try {
+    await client.query('BEGIN')
+    await client.query('SELECT pg_advisory_xact_lock($1)', [OQ_LOCK_KEY])
+    await client.query(`SELECT setval('oq.events_id_seq', GREATEST($1, 1), $2)`, [max, count > 0])
+    await client.query('COMMIT')
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => undefined)
+    throw err
+  } finally {
+    client.release()
+  }
 }
 
 /** Удаляет из цели строки, которых нет в источнике (документы, события, вложения) — для полной копии. */
