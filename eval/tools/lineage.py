@@ -2,8 +2,11 @@
 """Линия сессий: предшественник уходит сам после проверенного приёма, закончившиеся сессии убираются по списку.
 
   lineage.py record --line L --terminal terminal|iterm|tmux|print [--window-id N] [--tty /dev/ttysNNN] [--role K]
-                    [--pane %N --pane-pid PID --server PID:START]
+                    [--product S] [--pane %N --pane-pid PID --server PID:START]
       spawn_session.sh при открытии окна: id окна и tty вкладки (у tmux — и панели) → <каталог>/<L>.json
+  lineage.py predecessor [--role K] [--product S] [--line L] [--exclude L]
+      последняя запись линии той же роли и продукта (кроме линии --exclude и её потомков) — имя предшественника;
+      --line L — своя линия при --handoff, если её роль и продукт совпали
   lineage.py line
       своя линия: TAIBE_LINEAGE → «Линия:» в аргументах claude → первый промпт транскрипта (сессия после --resume)
   lineage.py ack
@@ -38,6 +41,7 @@ import subprocess
 import sys
 import time
 from collections import namedtuple
+from datetime import datetime
 from pathlib import Path
 
 _TOOLS = os.path.dirname(os.path.realpath(__file__))  # python3 -I и exec_module хука: папки скрипта в sys.path нет
@@ -334,7 +338,7 @@ def cmd_record(sx, a):
     if not valid_line(a.line):
         return die(f"плохая линия: {a.line!r}")
     rec = {"line": a.line, "terminal": a.terminal, "window_id": a.window_id or None, "tty": a.tty or None,
-           "role": a.role or None, "at": stamp()}
+           "role": a.role or None, "product": a.product or None, "at": stamp()}
     if a.terminal == "tmux":  # панель закрывается, только если все три совпали (tmux_host.close_pane)
         rec.update(pane=a.pane or None, pane_pid=a.pane_pid or None, server=a.server or None)
     write_json(lfile(a.line, ".json"), rec)
@@ -348,6 +352,48 @@ def cmd_line(sx, a):
     if not valid_line(line):
         return 1
     print(line)
+    return 0
+
+
+def record_time(rec, path):
+    """Время записи линии: «at» (не двигается, когда lineage.py exited дописывает код выхода), иначе mtime."""
+    raw = rec.get("at")
+    if isinstance(raw, str):
+        try:
+            stamp = raw.strip().replace("Z", "+00:00")
+            if re.search(r"[+-]\d{4}$", stamp):
+                stamp = stamp[:-2] + ":" + stamp[-2:]
+            return datetime.fromisoformat(stamp).timestamp()
+        except ValueError:
+            pass
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0
+
+
+def cmd_predecessor(sx, a):
+    """Последняя запись линии той же роли и продукта: имя предшественника для первого сообщения новой сессии."""
+    if a.line:
+        rec = read_json(lfile(a.line, ".json")) or {}
+        if not a.role or rec.get("role") == a.role:
+            if not a.product or rec.get("product") in (None, a.product):
+                print(a.line)
+                return 0
+    found = []
+    for line, path in line_records():
+        launcher = a.exclude or ""
+        if launcher and (line == launcher or line.startswith(launcher + ".")):
+            continue
+        rec = read_json(path) or {}
+        if a.role and rec.get("role") != a.role:
+            continue
+        if a.product and rec.get("product") != a.product:
+            continue
+        found.append((record_time(rec, path), line))
+    if not found:
+        return 1
+    print(max(found)[1])
     return 0
 
 
@@ -395,11 +441,17 @@ def main(argv=None, sx=None):
     r.add_argument("--window-id", default="")
     r.add_argument("--tty", default="")
     r.add_argument("--role", default="")
+    r.add_argument("--product", default="")
     r.add_argument("--pane", default="", help="tmux: id панели (%%N)")
     r.add_argument("--pane-pid", default="", help="tmux: pid пусковой оболочки панели")
     r.add_argument("--server", default="", help="tmux: pid:start_time сервера")
     sub.add_parser("ack")
     sub.add_parser("line")
+    pr = sub.add_parser("predecessor")
+    pr.add_argument("--role", default="")
+    pr.add_argument("--product", default="")
+    pr.add_argument("--line", default="", help="своя линия: она и есть предшественник, если роль и продукт совпали")
+    pr.add_argument("--exclude", default="", help="не брать эту линию и её потомков")
     sp = sub.add_parser("surplus")
     sp.add_argument("--handoff", default="")
     sp.add_argument("--role", default="")
@@ -426,7 +478,8 @@ def main(argv=None, sx=None):
     add_seat_args(sub.add_parser("seat"))
     a = ap.parse_args(argv)
     sx = sx or Sys()
-    return {"record": cmd_record, "ack": cmd_ack, "line": cmd_line, "surplus": cmd_surplus, "retire": cmd_retire,
+    return {"record": cmd_record, "ack": cmd_ack, "line": cmd_line, "predecessor": cmd_predecessor,
+            "surplus": cmd_surplus, "retire": cmd_retire,
             "reap": cmd_reap, "autoclose": cmd_autoclose, "exited": cmd_exited, "seat": cmd_seat}[a.cmd](sx, a)
 
 

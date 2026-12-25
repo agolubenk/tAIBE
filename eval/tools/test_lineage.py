@@ -445,6 +445,55 @@ class CommandsTest(Base):
             self.assertEqual(L.main(["surplus", "--coord-done"], coord), 2)  # и без роли — тоже
             self.assertFalse((L.ldir() / f"{CHILD}.surplus").exists())
 
+    def test_predecessor_latest_same_role_and_product(self):
+        """SE-100: предшественник — последняя запись линии той же роли и продукта; исключены линия запуска и её потомки."""
+        L.ldir().mkdir(parents=True)
+        for i, (line, role, product) in enumerate([
+            ("r.a1", "backend", "taibe"), ("r.a2", "backend", "taibe"), ("r.b1", "coord", "taibe"),
+            ("r.c1", "backend", "hr"), ("r.a2.d3", "backend", "taibe"),
+        ]):
+            L.write_json(L.lfile(line, ".json"), {"line": line, "role": role, "product": product, "at": "x"})
+            os.utime(L.lfile(line, ".json"), (1000 + i, 1000 + i))
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            self.assertEqual(L.main(["predecessor", "--role", "backend", "--product", "taibe"], FakeSys([])), 0)
+        self.assertEqual(out.getvalue().strip(), "r.a2.d3")
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            self.assertEqual(L.main(["predecessor", "--role", "backend", "--product", "taibe", "--exclude", "r.a2"],
+                                    FakeSys([])), 0)
+        self.assertEqual(out.getvalue().strip(), "r.a1")
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            self.assertEqual(L.main(["predecessor", "--role", "release", "--product", "taibe"], FakeSys([])), 1)
+        self.assertEqual(out.getvalue(), "")
+
+    def test_predecessor_line_and_record_time(self):
+        """SE-100: --line своей линии; при смене роли — поиск по role; время записи — at, а не mtime."""
+        L.ldir().mkdir(parents=True)
+        recs = [
+            ("r.a1", "2026-12-25T10:00:00+0300", "backend", "taibe"),
+            ("r.a2", "2026-12-25T11:00:00+0300", "backend", "taibe"),
+            ("r.c1", "2026-12-25T12:00:00+0300", "coord", "taibe"),
+        ]
+        for i, (line, at, role, product) in enumerate(recs):
+            L.write_json(L.lfile(line, ".json"), {"line": line, "role": role, "product": product, "at": at})
+            os.utime(L.lfile(line, ".json"), (900 + i, 900 + i))  # mtime обратный порядку at
+        os.utime(L.lfile("r.a2", ".json"), (1, 1))
+
+        def run(args):
+            out = io.StringIO()
+            with mock.patch("sys.stdout", out):
+                rc = L.main(args, FakeSys([]))
+            return rc, out.getvalue().strip()
+
+        self.assertEqual(run(["predecessor", "--line", "r.a1", "--role", "backend", "--product", "taibe"]),
+                         (0, "r.a1"))
+        self.assertEqual(run(["predecessor", "--line", "r.c1", "--role", "backend", "--product", "taibe"]),
+                         (0, "r.a2"))
+        self.assertEqual(run(["predecessor", "--role", "backend", "--product", "taibe", "--exclude", "r.a2"]),
+                         (0, "r.a1"))
+
     def test_retire_refuses_foreign_child_line(self):
         with mock.patch.dict(os.environ, {"TAIBE_LINEAGE": PARENT}), mock.patch("sys.stderr", io.StringIO()):
             self.assertEqual(L.main(["retire", "--child", "r.other.x1y2", "--foreground"], FakeSys([])), 2)
