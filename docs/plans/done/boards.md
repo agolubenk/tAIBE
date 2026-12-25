@@ -86,6 +86,7 @@
 - **OPS-5 — Облачная модель блокнота: ключ файлом и дневной лимит** (2026-12-24 · `87ca732b9` (TB-67) · OPS-5) — закрыто как дубль TB-67: модель, ключ из файла и дневной лимит на сервер задаёт админ экземпляра (`NOTEBOOK_LLM_MODEL`, `NOTEBOOK_LLM_KEY_FILE`, `NOTEBOOK_LLM_DAILY_MAX`, `NOTEBOOK_LLM_THINKING`); без ключа блокнот отвечает только источниками. #decision
 - **OPS-6 — Удалённый git для форка t-boards** (2026-12-25 · без коммита · OPS-6) — потеряло смысл после выделения tAIBE: форк живёт как `boards/` в репозитории `agolubenk/tAIBE` (origin — GitHub), коммиты уходят через PR в `board-agents`; на VPS код доставляется образом (`boards/deploy/vps/bundle.sh`, `install.sh`), не через git; отдельного форка с локальными коммитами нет. #decision
 - **OPS-68 — CSP переведён с Report-Only на enforce** (2026-12-25 · `05edbe68a` (#834) · OPS-68) — `boards/apps/web/env.awk` отдаёт `Content-Security-Policy`, тесты и `selftest.sh` обновлены; политика прежняя. Образ `t-boards:ops68-6d10d2806` выкачен на d4dev, заголовок и `/api/health` проверены. #security
+- **TB-332 — пределы ожидания у меток GitHub, мест Creem и удаления в S3** (2026-12-25 · `4e07887` (#863) · TB-332) — метки GitHub идут через bounded App transport (10 с на вызов, включая токен; retry/throttle off), `repos.get` в верификации — `signal + retries: 0` вместо мёртвого `timeout`, ошибка поиска метки не путается с 404; Creem — `timeoutMs: 10_000` и read-back после `RequestTimeoutError` (места сходятся с подпиской); `deleteS3Object` — `AbortSignal.timeout(10_000)`. #bug
 
 ### 2026-11
 
