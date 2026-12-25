@@ -7,7 +7,7 @@
     python3 -I eval/tools/cm.py run - [--product <slug>] [--session <метка>] <<'PY' … PY
 
 `pr <n>` — голова, сводка проверок и вердикт каждой линзы на голове (C-1, SE-159). Текст — до 1000 символов (R-3);
-`inbox` — открытые пункты очереди владельца: id, заголовок ≤ 80 знаков, возраст, `agentStatus` (C-2, SE-160);
+`inbox` — открытые пункты очереди задач: id, заголовок ≤ 80 знаков, возраст, `agentStatus` (C-2, SE-160);
 `brief <метка>` — сводка смены сессии: свой work state, work state доски, план и свои пункты очереди (C-3, SE-161),
 до 1500 символов. `run -` — свободный режим (C-4, SE-162): скрипт агента на stdin получает объекты `board`, `queue`,
 `mem`, `gh` только с чтением, печатает итог через `print`, потолок 4000 знаков (R-3). В свободном режиме
@@ -33,7 +33,7 @@ def main(argv=None):
     p.add_argument("--json", action="store_true", help="полный итог JSON, без потолка вывода")
     p.add_argument("--product", help="slug продукта (по умолчанию $TAIBE_PRODUCT, иначе продукт по умолчанию)")
     p.add_argument("--repo", help="owner/repo вместо github.repo продукта")
-    b = sub.add_parser("inbox", help="открытые пункты очереди владельца")
+    b = sub.add_parser("inbox", help="открытые пункты очереди задач")
     b.add_argument("--json", action="store_true", help="полный итог JSON, без потолка вывода")
     b.add_argument("--product", help="slug продукта (по умолчанию $TAIBE_PRODUCT, иначе продукт по умолчанию)")
     f = sub.add_parser("brief", help="сводка смены сессии: work state, доска, план, свои пункты очереди")

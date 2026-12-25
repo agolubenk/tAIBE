@@ -199,12 +199,12 @@ describe('продукт пункта на странице', () => {
   it('заголовок вкладки — выбранный продукт; доски продуктов — в подмену базы', async () => {
     const p = mountPage({ filter: 'taibe' })
     await p.flush()
-    expect(p.title()).toBe('Очередь владельца · tAIBE')
+    expect(p.title()).toBe('Очередь задач · tAIBE')
     expect(p.window.__oqBoards).toHaveBeenCalledWith(PRODUCTS)
     const pick = p.picker()!
     pick.value = ''
     pick.fire('change')
-    expect(p.title()).toBe('Очередь владельца')
+    expect(p.title()).toBe('Очередь задач')
   })
 
   it('вернуть прежний продукт можно сразу, до нового снимка', async () => {

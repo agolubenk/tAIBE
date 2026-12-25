@@ -3,7 +3,7 @@
 /* Тема до первой отрисовки: выбор владельца (кнопка в шапке) лежит в localStorage, «авто» — системная. DOM не трогает. */
 try { var oqTheme = localStorage.getItem('owner-queue-theme'); if (oqTheme === 'light' || oqTheme === 'dark') document.documentElement.setAttribute('data-theme', oqTheme); } catch (e) { /* приватное окно */ }
 </script>
-<title>Очередь владельца</title>
+<title>Очередь задач</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Unbounded:wght@600&family=JetBrains+Mono:wght@400;500&display=swap">
@@ -551,7 +551,7 @@ dialog.cards-dlg::backdrop { background: rgba(15, 19, 25, .45); }
 <main class="wrap">
   <header class="page-head">
     <a class="skip" href="#queue-data">К пунктам очереди: решения, мёржи, сервер, проверки</a>
-    <h1>Очередь владельца</h1>
+    <h1>Очередь задач</h1>
     <p class="lede">Здесь только то, что требует вас: решения, мёржи (агентам автоматика не даёт вливать код в main), команды на сервере и ручные проверки.</p>
   </header>
 
@@ -813,7 +813,7 @@ dialog.cards-dlg::backdrop { background: rgba(15, 19, 25, .45); }
   Продукт — hr-helper (Lavaeon (HR Helper): id без префикса) или taibe (tAIBE: id начинается с «taibe-», taibe-m-93).
   Продукт пункта меняет только владелец (выбор «Продукт:» у пункта).
   {kind: 'decision'|'merge'|'server'|'check', title, body, cmd, after, cmd2,
-   options: [{id, label, hint}]   // только decision; рекомендуемый первым, hint: 'рекомендую'
+   options: [{id, label, hint}]   // только decision; ОБЯЗАТЕЛЬНО: рекомендуемый первым, hint — короткое пояснение, почему он
    chips: [['деплой','deploy'] | ['ssh','ssh'] | ['после #N','wait'] | ['текст','']],
    links: [{href: 'https://…', text}], added: 'YYYY-MM-DD', source: '&lt;имя сессии&gt;', archived: false}
   body — простой текст: абзацы через пустую строку, строки «- » — список, «1. » — нумерованный.
@@ -2353,7 +2353,7 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
       med ? { t: 'Медиана за ' + OWNER_MED_DAYS + ' дн. и прогноз на ' + OWNER_AHEAD + ' дн. (правая ось)', c: 'var(--c5)', cls: 'ln dash' }
         : { t: 'Медиана и прогноз: мало данных — дата есть у ' + dated + ' ' + plural(dated, 'пункта', 'пунктов', 'пунктов') + ', нужно хотя бы ' + REP.FORECAST_MIN }]);
     lineChart(document.getElementById('ch-owner'), {
-      label: 'Очередь владельца по дням: поставлено и закрыто нарастающим итогом; справа — пунктов за день и медиана с прогнозом на месяц',
+      label: 'Очередь задач по дням: поставлено и закрыто нарастающим итогом; справа — пунктов за день и медиана с прогнозом на месяц',
       days: days, todayIdx: past - 1, title: 'всего',
       series: [{ name: 'Поставлено', color: 'var(--c1)', vals: added }, { name: 'Закрыто', color: 'var(--c3)', vals: done }],
       right: { title: 'в день', series: [{ name: 'За день', color: 'var(--c5)', vals: perDay }].concat(med ? [{ name: 'Медиана', color: 'var(--c5)', vals: med, dash: true }] : []) },

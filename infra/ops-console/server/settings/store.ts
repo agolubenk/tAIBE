@@ -12,7 +12,7 @@ export const githubSettingsSchema = z.object({
   repo: z.string().default('agolubenk/HR_Helper-v2'),
   workflow: z.string().default('deploy-contabo.yml'),
   tokenEnc: z.string().nullable().default(null),
-  /** Отдельный токен с правом записи — мёржи и деплой из очереди владельца (server/queue/github.ts). */
+  /** Отдельный токен с правом записи — мёржи и деплой из очереди задач (server/queue/github.ts). */
   mergeTokenEnc: z.string().nullable().default(null),
 })
 

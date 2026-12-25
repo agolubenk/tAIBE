@@ -1,5 +1,5 @@
 /**
- * Схема очереди владельца в Postgres досок (TB-28, docs/specs/owner-queue-move.md §5.1): `oq.docs`, `oq.events`,
+ * Схема очереди задач в Postgres досок (TB-28, docs/specs/owner-queue-move.md §5.1): `oq.docs`, `oq.events`,
  * `oq.files`. Колонки — как в schema-queue.ts, время — bigint мс, data_json — text. Схему создаёт миграция досок
  * (0085_t_boards_oq_schema.sql); консоль пишет в неё под ролью `oq_console`.
  */
