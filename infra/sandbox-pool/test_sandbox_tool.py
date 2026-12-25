@@ -170,14 +170,13 @@ class ToolTest(unittest.TestCase):
         self.assertEqual(fake.exec_max, 1)
         self.assertEqual(st._RUNS, {})
 
-    def test_a_container_removed_by_a_killed_run_is_recreated_for_the_waiter(self):
+    def test_a_container_removed_by_a_killed_run_is_not_revived_for_the_waiter(self):
         fake = FakeDocker()
         t = tool(fake)
         call(t)  # the container is up
         fake.exec_delay = 0.05
         fake.exec_script = [json.dumps({"stdout": "", "error": "", "cut": False, "interrupted": False,
-                                        "killed": True}),
-                            json.dumps({"stdout": "42\n", "error": "", "cut": False, "interrupted": False})]
+                                        "killed": True})]
 
         async def two():
             first = asyncio.create_task(t.run_python("print('A')", __user__={"id": "u-1"}))
@@ -186,9 +185,23 @@ class ToolTest(unittest.TestCase):
             return await first, second
         first, second = asyncio.run(two())
         self.assertIn("песочница перезапущена", first)
-        self.assertIn("42", second)
-        self.assertIn("песочница была пересоздана", second)
-        self.assertEqual(len(fake.runs()), 2)
+        self.assertIn("No such container", second)
+        self.assertIn("Песочница снята", second)
+        self.assertEqual(len(fake.runs()), 1)  # the queued run is not executed on the lost state
+        self.assertEqual(st._RUNS, {})
+
+    def test_the_run_registry_holds_under_concurrent_acquire_and_release(self):
+        fake = FakeDocker()
+        t = tool(fake)
+        call(t)
+        fake.exec_delay = 0.005
+
+        async def burst():
+            for _ in range(2):
+                await asyncio.gather(*[t.run_python("print(1)", __user__={"id": "u-1"}) for _ in range(20)])
+        asyncio.run(burst())
+        self.assertEqual(fake.exec_max, 1)
+        self.assertEqual(st._RUNS, {})
 
     def test_a_busy_sandbox_keeps_the_container(self):
         fake = FakeDocker()
