@@ -1324,5 +1324,39 @@ check("SE-82 comment_readings: второе прочтение — без ком
 check("SE-82 comment_readings: в самом втором прочтении третьего нет",
       comment_readings('echo `a`\n# say "hi\nb', NONE, True)[1], False)
 
+# SE-223: инструмент под другим именем — ссылка или копия бинарника. Бинарник git — свой ELF-файл (в контейнере
+# /usr/bin/git — обёртка-скрипт): ссылка `bin/swiftc → fixbin/git`, копия, жёсткая ссылка, PATH-форма и ссылка,
+# созданная той же командой. Имя цели git даёт git-разбор; безобидные аргументы и обычный скрипт — проход.
+se223 = repo_on("main", "se223")
+(se223 / "fixbin").mkdir()
+(se223 / "fixbin" / "git").write_bytes(b"\x7fELF\x02\x01\x01" + b"\0" * 64 + b"se223-elf-fixture" * 64)
+(se223 / "bin").mkdir()
+(se223 / "bin" / "swiftc").symlink_to(se223 / "fixbin" / "git")
+(se223 / "bin" / "copy").write_bytes((se223 / "fixbin" / "git").read_bytes())
+os.link(se223 / "fixbin" / "git", se223 / "bin" / "hard")
+(se223 / "bin" / "tool.sh").write_text("#!/bin/sh\necho hi\n")
+(se223 / "bin" / "launcher").symlink_to(se223 / "bin" / "tool.sh")  # чужое имя цели: разбор идёт по имени команды
+(se223 / "bin" / "other").write_bytes(b"\x7fELF\x02\x01\x01" + b"\0" * 64 + b"another-elf" * 64)
+old_path = os.environ.get("PATH", "")
+os.environ["PATH"] = f"{se223 / 'fixbin'}{os.pathsep}{old_path}"
+try:
+    for cmd in ("./bin/swiftc push origin HEAD:main", f"{se223}/bin/swiftc push origin HEAD:main",
+                "D=./bin; $D/swiftc push origin HEAD:main", "cd bin && ./swiftc push origin HEAD:main",
+                'PATH="$PWD/bin:$PATH" swiftc push origin HEAD:main',
+                "ln -sf fixbin/git bin/w && ./bin/w push origin HEAD:main",
+                "cp fixbin/git bin/tool.sh && ./bin/tool.sh push origin HEAD:main",
+                "cd bin && PATH=.:$PATH swiftc push origin HEAD:main",
+                "./bin/copy push origin HEAD:main", "./bin/hard push origin HEAD:main"):
+        bash(f"SE-223: ссылка/копия бинарника git — отказ: {cmd!r}", cmd, True, cwd=se223)
+    for cmd in ("./bin/swiftc --version", "./bin/swiftc -typecheck a.swift", "./bin/swiftc push origin feature/x",
+                "./bin/tool.sh push origin HEAD:main", "./bin/launcher push origin HEAD:main",
+                "./bin/other push origin HEAD:main",
+                "ln -sf fixbin/git bin/w2 && ./bin/w2 --version", "$D/swiftc push origin HEAD:main"):
+        bash(f"SE-223: не git или без защищённой цели — проход: {cmd!r}", cmd, False, cwd=se223)
+    bash("SE-223: невидимое значение пути — прежняя догадка (SE-78)",
+         "read D < d.txt; $D/swiftc push origin HEAD:main", True, cwd=se223)
+finally:
+    os.environ["PATH"] = old_path
+
 if __name__ == "__main__":
     finish(" — формы shell")
