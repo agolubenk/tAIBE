@@ -89,6 +89,9 @@
 | `oq_tokens` | `id`, `name` (сессия, аккаунт, клиент), `hash` (sha256), `scopes`, `products` (JSON slug, по умолчанию `["hr-helper"]`), `createdAt`, `lastUsedAt`, `revokedAt`, `expiresAt` | Ключ показывается один раз (правило репозитория для MCP-ключей) |
 | `oq_products` | `slug` (PK), `name`, `isDefault` | Продукты очереди (v2-lite, миграции 0014–0015): `hr-helper` (по умолчанию), `taibe`, `lavaeon`. Строки — миграцией, правки через API нет |
 
+**Текст пункта (IDEA-64, интеграции №8).** Первой строкой `body` — действие владельца («Влейте …», «Ответьте …»);
+за ним один следующий шаг. Историю и пересказ не пиши: факт — ссылкой. `title` — действие, а не тема.
+
 **Продукты (v2-lite, часть 1).** Источник — `infra/ops-console/server/queue/products.ts`, матрица —
 `infra/ops-console/tests/queue-products.test.ts`.
 - У документа и события — столбец `product`; в ответе API он рядом с `data`. Новое поле `product` в `data` — 422.
