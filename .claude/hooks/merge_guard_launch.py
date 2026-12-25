@@ -431,7 +431,7 @@ def hidden_implied(variants, blind, inner=()):
         if cmd in ("bash", "sh"):
             hit = bool(specific & reads) or any(re.search(rf"\b{re.escape(c)}\b", code) for c in IMPLIED_READERS)
         elif cmd in ("eval", "source", "."):
-            hit = True
+            hit = bool(specific)
         else:
             hit = bool(names & (reads or set()))
         if hit:
