@@ -1,3 +1,5 @@
+import type { Permanence } from "@kaneo/forest";
+
 type TaskLabel = {
   id: string;
   name: string;
@@ -45,7 +47,7 @@ type Task = {
   customFieldValues?: TaskCustomFieldValue[];
   // The category of a permanent question (TB-45); the board lists only
   // cards without one.
-  permanence?: "check" | "periodic" | "focus" | "accepted" | null;
+  permanence?: Permanence | null;
 };
 
 export default Task;

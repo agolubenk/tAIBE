@@ -1,5 +1,5 @@
 import { and, desc, eq } from "drizzle-orm";
-import { AUTOFILL_FIELDS } from "./decide-rollback";
+import { isAutofillOf } from "./decide-rollback";
 import { HTTPException } from "hono/http-exception";
 import db from "../../database";
 import { cardHistoryTable } from "../../database/forest-schema";
@@ -34,21 +34,11 @@ export async function loadHistoryEntry(taskId: string, historyId: string) {
 
 type HistoryRow = typeof cardHistoryTable.$inferSelect;
 
-// The autofill an agent's move caused: the very next task row (revision + 1,
-// so no other write came between), by the same agent, touching only the
-// autofill fields. Kaneo's own routes write rows without an actor, so a
-// person's edit never counts as an agent's autofill.
+// The autofill an agent's move caused (isAutofillOf).
 export async function loadAutofillOf(
   entry: HistoryRow,
 ): Promise<HistoryRow | null> {
-  if (
-    entry.kind !== "task" ||
-    !entry.actorId ||
-    entry.revision === null ||
-    !("status" in entry.changes)
-  ) {
-    return null;
-  }
+  if (entry.kind !== "task" || entry.revision === null) return null;
   const [next] = await db
     .select()
     .from(cardHistoryTable)
@@ -60,10 +50,5 @@ export async function loadAutofillOf(
       ),
     )
     .limit(1);
-  if (!next || next.actorId !== entry.actorId) return null;
-  const fields = Object.keys(next.changes);
-  return fields.length > 0 &&
-    fields.every((field) => AUTOFILL_FIELDS.has(field))
-    ? next
-    : null;
+  return next && isAutofillOf(next, entry) ? next : null;
 }

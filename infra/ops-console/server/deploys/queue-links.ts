@@ -15,7 +15,7 @@
  */
 import { and, asc, eq, gt, inArray } from 'drizzle-orm'
 import { getDb } from '../db/client'
-import { oqDocs, oqEvents } from '../db/schema'
+import { qDocs, qEvents, queueDb } from '../queue/qstore'
 import { mergePlan } from '../queue/github'
 import { oqItemState } from '../queue/open-rule'
 import { collectionTag, listDocs } from '../queue/list'
@@ -149,15 +149,16 @@ const MERGES_KEPT = 5000
 let mergeCache: { db: unknown; lastId: number; merged: Map<string, string> } | null = null
 
 async function mergedFromQueue(): Promise<Map<string, string>> {
-  const db = getDb()
+  const db = queueDb()
+  const events = qEvents()
   if (mergeCache?.db !== db) mergeCache = { db, lastId: 0, merged: new Map() }
   const cache = mergeCache
   for (;;) {
     const rows = await db
-      .select({ id: oqEvents.id, collection: oqEvents.collection, docId: oqEvents.docId, afterJson: oqEvents.afterJson })
-      .from(oqEvents)
-      .where(and(gt(oqEvents.id, cache.lastId), eq(oqEvents.action, 'merge')))
-      .orderBy(asc(oqEvents.id))
+      .select({ id: events.id, collection: events.collection, docId: events.docId, afterJson: events.afterJson })
+      .from(events)
+      .where(and(gt(events.id, cache.lastId), eq(events.action, 'merge')))
+      .orderBy(asc(events.id))
       .limit(500)
     for (const r of rows) {
       cache.lastId = Math.max(cache.lastId, r.id)
@@ -201,10 +202,11 @@ export async function queueLinksForDeploys(deploys: DeployRef[], repo = ''): Pro
   const ids = [...new Set([...linked.values()].flat().map((r) => r.id))]
   const answers = new Map<string, Record<string, unknown>>()
   for (let i = 0; i < ids.length; i += 500) {
-    const rows = await getDb()
-      .select({ id: oqDocs.id, dataJson: oqDocs.dataJson })
-      .from(oqDocs)
-      .where(and(eq(oqDocs.collection, 'checks'), inArray(oqDocs.id, ids.slice(i, i + 500))))
+    const docs = qDocs()
+    const rows = await queueDb()
+      .select({ id: docs.id, dataJson: docs.dataJson })
+      .from(docs)
+      .where(and(eq(docs.collection, 'checks'), inArray(docs.id, ids.slice(i, i + 500))))
     for (const r of rows) answers.set(r.id, JSON.parse(r.dataJson) as Record<string, unknown>)
   }
   for (const [deployId, hits] of linked) {

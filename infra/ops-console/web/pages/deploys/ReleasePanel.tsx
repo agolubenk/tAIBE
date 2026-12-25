@@ -182,8 +182,14 @@ function ReleaseForm({ data }: { data: ReleaseResponse }) {
   )
 }
 
-function ReleaseHistory({ history }: { history: ReleaseEntry[] }) {
+/** Сколько последних версий видно сразу; остальные — под кнопкой (решение владельца 27.11, OPS-32). */
+export const HISTORY_OPEN = 4
+
+export function ReleaseHistory({ history }: { history: ReleaseEntry[] }) {
+  const [expanded, setExpanded] = useState(false)
   if (history.length === 0) return null
+  const hidden = history.length - HISTORY_OPEN
+  const rows = expanded || hidden <= 0 ? history : history.slice(0, HISTORY_OPEN)
   return (
     <section aria-label="История версий">
       <h3 className={s.subTitle}>История</h3>
@@ -198,8 +204,8 @@ function ReleaseHistory({ history }: { history: ReleaseEntry[] }) {
               <th>Заметка</th>
             </tr>
           </thead>
-          <tbody>
-            {history.map((h) => (
+          <tbody id="release-history-rows">
+            {rows.map((h) => (
               <tr key={`${h.version}-${h.setAt}`}>
                 <td>{h.version}</td>
                 <td>
@@ -213,6 +219,18 @@ function ReleaseHistory({ history }: { history: ReleaseEntry[] }) {
           </tbody>
         </table>
       </div>
+      {hidden > 0 ? (
+        <Button
+          small
+          variant="ghost"
+          className={s.historyToggle}
+          aria-expanded={expanded}
+          aria-controls="release-history-rows"
+          onClick={() => setExpanded((v) => !v)}
+        >
+          {expanded ? 'Свернуть' : `Показать ещё ${plural(hidden, ['версию', 'версии', 'версий'])}`}
+        </Button>
+      ) : null}
     </section>
   )
 }
@@ -226,7 +244,7 @@ export function ReleasePanel() {
   return (
     <Panel
       title="Версия продукта"
-      hint="Одна версия для подвалов продукта, страницы входа и меню профиля. Привязана к коммиту деплоя и держится до следующей."
+      hint="Одна версия для подвалов продукта, страницы входа и меню профиля. Первую версию задают вручную, дальше каждый успешный деплой main получает следующую сам; владелец может поправить её вручную."
       action={
         <Button small variant="ghost" icon="refresh" busy={q.isFetching} onClick={() => void q.refetch()}>
           Проверить ещё раз

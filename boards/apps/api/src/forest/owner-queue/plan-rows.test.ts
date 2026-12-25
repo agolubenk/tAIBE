@@ -73,6 +73,17 @@ describe("planWrites (TB-106)", () => {
     ]);
   });
 
+  // TB-271: the row keeps the card's priority fresh, not only its status.
+  it("follows the card's level into cards[].s", () => {
+    const { writes } = plan(
+      [row("w-a", { cards: [entry("TB-1", { s: "P2" })] })],
+      [[uid("TB-1"), { ...at("to-do"), level: "P1" }]],
+    );
+    expect(writes.map((write) => write.patch)).toEqual([
+      { cards: [entry("TB-1", { s: "P1" })] },
+    ]);
+  });
+
   it("writes nothing when nothing changed", () => {
     const { writes } = plan(
       [

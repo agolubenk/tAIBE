@@ -8,6 +8,9 @@ export type BoardCard = {
   // The column slug, or the virtual «archived».
   status: string;
   final: boolean;
+  // TB-271: a bug's severity or a task's P0–P3, as cards[].s; absent when
+  // the caller's board has no level (an older caller or a card without one).
+  level?: string;
   // When the card entered a final column; null outside one.
   closedAt: Date | null;
 };
@@ -65,7 +68,8 @@ export const cardUid = (ws: string, key: string) =>
   `${ws}/${key.toUpperCase()}`;
 
 export const offPlanRowId = (product: string) => `w-${product}-unplanned`;
-export const isOffPlanRow = (id: string) => /^w-[a-z0-9-]+-unplanned$/.test(id);
+export const isOffPlanRow = (id: string) =>
+  /^(?:[a-z0-9-]+-)?w-(?:[a-z0-9-]+-)?unplanned$/.test(id);
 
 // The default product owns the rows without another product's prefix, as
 // eval/tools/queue_focus.py plan_rows reads them.
@@ -74,16 +78,21 @@ export const DEFAULT_PLAN_PRODUCT = "hr-helper";
 export const itemTag = (product: string) =>
   product === DEFAULT_PLAN_PRODUCT ? "hr" : product;
 
-// The plan product of a row w-<product>-…; the longest prefix wins. null — not
-// a plan row of these products.
+// A row id has two accepted orders: w-<product>-… and <product>-w-… (e.g.
+// taibe-w-1 from the older product-prefixed queue ids).
+const rowOwnedBy = (id: string, product: string) =>
+  id.startsWith(`w-${product}-`) || id.startsWith(`${product}-w-`);
+
+// The plan product of a row w-<product>-… or <product>-w-…; the longest
+// product wins. null — not a plan row of these products.
 export function rowProduct(id: string, products: string[]): string | null {
-  if (!id.startsWith("w-")) return null;
   const owner = products
-    .filter((product) => product !== DEFAULT_PLAN_PRODUCT)
-    .filter((product) => id.startsWith(`w-${product}-`))
+    .filter((product) => rowOwnedBy(id, product))
     .sort((a, b) => b.length - a.length)[0];
   if (owner) return owner;
-  return products.includes(DEFAULT_PLAN_PRODUCT) ? DEFAULT_PLAN_PRODUCT : null;
+  return id.startsWith("w-") && products.includes(DEFAULT_PLAN_PRODUCT)
+    ? DEFAULT_PLAN_PRODUCT
+    : null;
 }
 
 // The row dates are the owner's local dates, as the rest of the module shows

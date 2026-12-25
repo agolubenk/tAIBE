@@ -17,6 +17,7 @@
   одна, её умолчание — `opencode_client.ATTEMPT_TIMEOUT` (OPS-53: opencode отвечает дольше 330 с);
 * линза с `"split": true` (по умолчанию — корректность) идёт частями по файлам: ядро отдельно от тестов и UI,
   часть не больше `--chunk-chars` символов; сгенерированное (lock-файлы, снапшоты) не отправляется ни одной линзе;
+  у `--backend opencode` окно больше — дифф до `OPENCODE_WHOLE_MAX` символов линза видит одним вызовом (OPS-60);
 * квота подписки, лимит бюджета, ошибка конфигурации или недоступная сеть — ревью останавливается сразу;
 * `--breaker` ответа 5xx подряд в одной линзе — оставшиеся части этой линзы не идут, остальные линзы идут
   (502 на длинной генерации — беда линзы, а не GLM целиком);
@@ -64,15 +65,23 @@ DEFAULT_LENSES: dict = {
     "безопасность и контракт": "доступ между компаниями и ролями, ввод извне (тела запросов, файлы, вебхуки), "
                                "секреты и персональные данные в логах и ответах, контракт API и типы",
 }
+ALLOWED_VERDICTS = ("accept", "fail")
+VERDICT_CHOICES = "|".join(ALLOWED_VERDICTS)
+LENS_ANSWER_TEMPLATE = (
+    '{"verdict":"' + VERDICT_CHOICES + '","findings":[{"severity":"critical|major|minor","where":"файл:строка",'
+    '"scenario":"...","fix":"..."}],"checked":["..."]}'
+)
 SYSTEM = (
     "Ты — независимый рецензент PR с одной линзой. Ищи дефекты ТОЛЬКО по строкам диффа; каждая находка — с файлом и "
     "строкой из диффа и конкретным сценарием отказа. Не придумывай файлы и код, которого нет в диффе. Если тебе дана "
     "часть диффа, отсутствие кода из других частей дефектом не считай. Если по линзе дефектов нет — перечисли "
     "проверенные оси. Будь краток: не больше 6 находок, без пересказа диффа. Ответ строго JSON: "
-    '{"verdict":"accept|fail","findings":[{"severity":"critical|major|minor","where":"файл:строка",'
-    '"scenario":"...","fix":"..."}],"checked":["..."]}'
+    + LENS_ANSWER_TEMPLATE
 )
 BODY_CHARS = 5000
+# OPS-60: opencode держит в окне больший дифф, а вызовы идут по одному на весь Mac под общим замком. До этого порога
+# линзу с делением не дробим; выше — прежние части. Замер OPS-53: 44,3 тыс. симв. — 374 с, ошибок шлюза нет.
+OPENCODE_WHOLE_MAX = 60000
 GLM_ATTEMPT_TIMEOUT = 330  # дольше обрыва Z.AI (~300 с): приходит его 502, а не локальный таймаут
 EXIT_OK, EXIT_START, EXIT_NOT_PASSED, EXIT_LIMIT = 0, 1, 2, 3
 
@@ -200,14 +209,16 @@ def normalize_lenses(raw: dict) -> dict:
     return out
 
 
-def plan_calls(lenses: dict, diff: str, chunk_chars: int) -> tuple[list[Call], list[str], str]:
+def plan_calls(lenses: dict, diff: str, chunk_chars: int, backend: str = "glm") -> tuple[list[Call], list[str], str]:
     """(вызовы, пропущенные сгенерированные файлы, дифф без них — для линз без деления)."""
     parts, skipped = plan_parts(diff, chunk_chars)
     whole = "".join(section for path, section in split_diff(diff) if file_group(path) != "generated")
+    # У opencode до порога весь дифф — одним вызовом: деление умножает вызовы под общим машинным замком (OPS-60).
+    split_allowed = not (backend == "opencode" and len(diff) <= OPENCODE_WHOLE_MAX)
     calls: list[Call] = []
     for name, spec in normalize_lenses(lenses).items():
         mine = [p for p in parts if p.group not in spec["skip"]] or parts  # всё пропущено — линза видит всё
-        if spec["split"] and len(parts) > 1:
+        if spec["split"] and split_allowed and len(parts) > 1:
             calls.extend(Call(name, spec["focus"], p) for p in mine)
         else:
             calls.append(Call(name, spec["focus"]))
@@ -258,8 +269,8 @@ def parse_answer(res) -> dict:
 
 # Синонимы вердикта: файлы линз пишут «accept|changes» (как ревью команды), SYSTEM просит accept|fail. 12.11 линза
 # корректности ответила валидным JSON с verdict «changes» — и трижды ушла в брак с пустым raw (OPS-47).
-VERDICT_SYNONYMS = {"changes": "fail", "request_changes": "fail", "changes_requested": "fail", "reject": "fail",
-                    "rejected": "fail", "approve": "accept", "approved": "accept", "pass": "accept"}
+VERDICT_SYNONYMS = {"changes": "fail", "request_changes": "fail", "reject": "fail",
+                    "approve": "accept", "approved": "accept"}
 
 
 def norm_verdict(value) -> str:
@@ -273,7 +284,8 @@ def no_verdict(parsed: dict) -> str:
         return "ответ не JSON — см. raw"
     if "verdict" not in parsed:
         return f"в JSON нет verdict (ключи: {', '.join(sorted(map(str, parsed)))[:150]}) — см. raw"
-    return f"verdict «{str(parsed.get('verdict'))[:40]}» — не accept/fail — см. raw"
+    return (f"verdict «{str(parsed.get('verdict'))[:40]}» — не {'/'.join(ALLOWED_VERDICTS)} "
+            f"(допустимо: {', '.join(ALLOWED_VERDICTS)}) — см. raw")
 
 
 def _lens_record() -> dict:
@@ -349,7 +361,7 @@ def run_review(client, calls: list, *, pr: str, model: str, prompt_of, max_token
         part["seconds"] = round(clock() - t0)
         parsed = parse_answer(res) if res.ok else {}
         verdict = norm_verdict(parsed.get("verdict"))
-        if res.ok and verdict in ("accept", "fail"):
+        if res.ok and verdict in ALLOWED_VERDICTS:
             in_row[call.lens] = 0
             part.update(ok=True, verdict=verdict)
             for f in parsed.get("findings") or []:
@@ -432,7 +444,7 @@ def main(argv=None) -> int:
         lenses = {k: {**v, "split": True} for k, v in normalize_lenses(lenses).items()} if args.backend == "owui" else lenses
         repo = pr_repo.resolve_repo(args.repo, probe=not args.diff_file)
         diff, body = pr_repo.pr_inputs(args.pr, repo, diff_file=args.diff_file, body_file=args.body_file)
-        calls, skipped, whole = plan_calls(lenses, diff, max(args.chunk_chars, 2000))
+        calls, skipped, whole = plan_calls(lenses, diff, max(args.chunk_chars, 2000), args.backend)
         # Линзы одним вызовом — первыми: потолок --deadline-min обрывает хвост, и это хвост частей большой линзы, а
         # не три линзы целиком (08.12 #617: 10 частей корректности съели 45 мин и ~1000 кредитов, вышла одна линза).
         calls.sort(key=lambda c: c.part is not None)

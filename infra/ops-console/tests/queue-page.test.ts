@@ -55,6 +55,7 @@ type Pure = {
   placeRoadmapLabels: (items: { x: number; prio: number }[], laneW: number, labelW: number, gap: number) => ('up' | 'dn' | null)[]
   roadmapBefore: <T extends Row>(late: T[], ms: T[], a: Date) => T[]
   targetFromHash: (hash: string) => string
+  itemIdHtml: (id: string, origin: string) => string
   lineTail: (s: string, max: number) => string
   lineHtml: (s: string) => string
   devTiles: (products: unknown, view: string, names: Record<string, string> | null, nowMs: number) => [string, string, boolean][]
@@ -89,7 +90,7 @@ function pure(): Pure {
     itemState: fn('itemState'), isDone: fn('isDone'), orderItems: fn('orderItems'), listOfKind: fn('listOfKind'), layoutOf: fn('layoutOf'), relayItemState: fn('relayItemState'), holderState: fn('holderState'), agentFieldsInto: fn('agentFieldsInto'), ownerSnapshotApplies: fn('ownerSnapshotApplies'),
     ownerFieldsInto: fn('ownerFieldsInto'), markOwnAnswer: fn('markOwnAnswer'),
     tipHtml: fn('tipHtml'), roadmapLabelMode: fn('roadmapLabelMode'), rmWindowWeeks: fn('rmWindowWeeks'), roadmapMonthLabel: fn('roadmapMonthLabel'),
-    placeRoadmapLabels: fn('placeRoadmapLabels'), roadmapBefore: fn('roadmapBefore'), targetFromHash: fn('targetFromHash'),
+    placeRoadmapLabels: fn('placeRoadmapLabels'), roadmapBefore: fn('roadmapBefore'), targetFromHash: fn('targetFromHash'), itemIdHtml: fn('itemIdHtml'),
     lineTail: fn('lineTail'), lineHtml: fn('lineHtml'), devTiles: fn('devTiles'),
   }
 }
@@ -1005,6 +1006,21 @@ describe('роадмап по неделям: подписи не налезаю
 })
 
 describe('переход к пункту по ссылке «#item=<id>» (колонка «Связь» на /deploys)', () => {
+
+  it('id пункта на карточке: код, копия id и ссылка, которую открывает #item= (владелец 19.12)', () => {
+    const { itemIdHtml, targetFromHash } = pure()
+    const h = itemIdHtml('d-20261219-worktrees', 'https://ops.example')
+    expect(h).toContain('<code>d-20261219-worktrees</code>')
+    expect(h).toContain('data-copy="https://ops.example/queue#item=d-20261219-worktrees"')
+    expect(h.match(/class="copy"/g)).toHaveLength(2)
+    const odd = itemIdHtml('m-1:a@b+c', 'https://ops.example')
+    const link = /data-copy="([^"]+)"/.exec(odd)?.[1] ?? ''
+    expect(targetFromHash(new URL(link).hash)).toBe('m-1:a@b+c')
+    expect(itemIdHtml('<x>"', '')).not.toMatch(/<x>|"<|""/)
+    // Карточка рисует строку id после заголовка, вне .chips и .item-body (их читает бот); копия берёт data-copy
+    expect(html).toContain("esc(it.title) + '</h3>' + itemIdHtml(it.id, location.origin) +")
+    expect(html).toContain("var text = b.dataset.copy || (code ? code.textContent : '');")
+  })
   it('id из хэша — только по шаблону id документа: кавычки и скобки не попадут в селектор', () => {
     const { targetFromHash } = pure()
     expect(targetFromHash('#item=c-404-login')).toBe('c-404-login')
@@ -1033,6 +1049,11 @@ describe('шапка, Гант и справка (просьба владель�
     expect(phone).toMatch(/\.hb-long, #jump-dash \{ display: none; \}/)
     expect(phone).toMatch(/#head-bar \.oq-product-pick \{[^}]*width: 0;[^}]*min-width: 0;/)
     expect(html).not.toContain('hb-short')
+  })
+
+  it('телефон: выбор группировки «Хода работ» — строкой ниже, метка «обновлено» не за краем экрана (OPSP-37)', () => {
+    expect(phone).toContain('#agents .sec-head { flex-wrap: wrap; }')
+    expect(phone).toContain('#agents .sec-head .oq-lanes { order: 3; flex-basis: 100%; max-width: 100%; }')
   })
 
   it('кнопки-значки названы для экранного чтения и подсказкой', () => {
@@ -1298,6 +1319,12 @@ describe('раскладка «Одной очередью» / «По разде
     // В разметке инструкция — в разделе сервера, перед списком; ссылка «как подключиться» ведёт на неё.
     expect(html).toMatch(/<section data-section="server" id="sec-server">[\s\S]*?<div class="howto" id="ssh-howto">[\s\S]*?<div class="list"><\/div>\s*<\/section>/)
     expect(html).toContain('<a href="#ssh-howto">как подключиться</a>')
+    // Сама памятка — в «Памятках» (work/<продукт>-memo-…): в старом блоке только ссылка-кнопка, текста и команд нет.
+    const sshBlock = html.match(/<div class="howto" id="ssh-howto">[\s\S]*?<\/div>/)?.[0] ?? ''
+    expect(sshBlock).toContain('id="ssh-memo-open"')
+    expect(sshBlock).toContain('Памятки')
+    expect(sshBlock).not.toMatch(/ssh root@|ssh-add|~\/\.ssh/)
+    expect(html).toContain("var b = document.getElementById('memos-open');")
     expect(fnSource('paintLayout')).toContain('placeSshHowto(one);')
     const calls: string[] = []
     const howto = { id: 'ssh-howto' }

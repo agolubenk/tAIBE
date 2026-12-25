@@ -12,6 +12,7 @@ export interface GeneralSettings {
   privateEgressHosts: string
   timezone: string
   heartbeatUrl: string
+  ssoOutageMaxMin: number
 }
 
 export interface SettingsResponse {

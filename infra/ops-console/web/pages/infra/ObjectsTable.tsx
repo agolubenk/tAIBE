@@ -16,13 +16,13 @@ import { Input, Select, Tabs } from '../../ui/Controls'
 import { Icon, type IconName } from '../../ui/Icon'
 import { Empty, Panel, Skeleton } from '../../ui/Glass'
 import { DomainsNote } from './DomainsNote'
+import { Pager } from '../../ui/Pager'
+import { useFitPage, usePaging } from '../../lib/paging'
+import { CLIENT_PAGE_MAX, pageSlice } from '../../../shared/paging'
 import ui from '../../ui/styles'
 import s from '../pages.module.css'
 
 export type ObjectType = 'host' | 'container' | 'service' | 'domain'
-
-/** Больше строк браузер слабого телефона рисует заметно дольше; остальное — через поиск и вкладки. */
-const ROW_LIMIT = 300
 
 const TYPE_LABEL: Record<ObjectType, string> = { host: 'Хост', container: 'Контейнер', service: 'Сервис', domain: 'Домен' }
 const TYPE_ICON: Record<ObjectType, IconName> = { host: 'server', container: 'box', service: 'globe', domain: 'shield' }
@@ -164,6 +164,10 @@ export function ObjectsTable({
       (!filters.status || (filters.status === 'problem' ? r.status === 'critical' || r.status === 'warning' : r.status === filters.status)),
   )
   const count = (t: ObjectType) => rows.filter((r) => r.type === t).length
+  // Вкладка, поиск или состояние сменились — снова первая страница (проблемные — всегда сверху).
+  const paging = usePaging('infra-objects', `${filters.type}|${q}|${filters.status}`, CLIENT_PAGE_MAX)
+  // Список сжался между опросами (проблемы закрылись) — открыта последняя существующая страница, и в состоянии тоже.
+  useFitPage(paging, agents ? shown.length : undefined)
   return (
     <>
       <Tabs
@@ -196,7 +200,9 @@ export function ObjectsTable({
           <option value="unknown">Нет данных</option>
         </Select>
       </div>
-      {filters.type === 'domain' ? <DomainsNote agents={agents ?? []} certs={certs.data?.certificates ?? []} hosted={hosted.data?.domains ?? []} /> : null}
+      {filters.type === 'domain' ? (
+        <DomainsNote agents={agents ?? []} certs={certs.data?.certificates ?? []} hosted={hosted.data?.domains ?? []} />
+      ) : null}
       <Panel flush>
         {!agents ? (
           <div style={{ padding: 20 }}>
@@ -207,59 +213,57 @@ export function ObjectsTable({
             {rows.length ? 'Ослабьте фильтры или очистите поиск.' : 'Объектов пока нет — подключите сервер или добавьте проверку.'}
           </Empty>
         ) : (
-          <div className={ui.tableWrap}>
-            <table className={ui.table}>
-              <thead>
-                <tr>
-                  <th>Объект</th>
-                  <th>Тип</th>
-                  <th>Состояние</th>
-                  <th>Нагрузка</th>
-                  <th>Связанные проблемы</th>
-                  <th>Обновлено</th>
-                </tr>
-              </thead>
-              <tbody>
-                {shown.slice(0, ROW_LIMIT).map((r) => (
-                  <tr key={r.key}>
-                    <td>
-                      <span className={s.objectCell}>
-                        <span className={s.objectIcon}>
-                          <Icon name={TYPE_ICON[r.type]} size={15} />
-                        </span>
-                        <span>
-                          <Link className={ui.rowLink} to={r.to}>
-                            {r.name}
-                          </Link>
-                          <span className={ui.cellSub}>{r.sub}</span>
-                        </span>
-                      </span>
-                    </td>
-                    <td>{TYPE_LABEL[r.type]}</td>
-                    <td>
-                      <StatusBadge status={r.status} />
-                    </td>
-                    <td className={ui.num}>{r.load}</td>
-                    <td>
-                      {r.issues.length ? (
-                        <Link to={`/alerts?focus=${r.issues[0]!.id}`} className={s.critical}>
-                          {r.issues.length === 1 ? r.issues[0]!.title : `${r.issues.length} алерта · ${r.issues[0]!.title}`}
-                        </Link>
-                      ) : (
-                        '—'
-                      )}
-                    </td>
-                    <td className={ui.num}>{r.updatedAt ? timeAgo(r.updatedAt) : '—'}</td>
+          <>
+            <div className={ui.tableWrap}>
+              <table className={ui.table}>
+                <thead>
+                  <tr>
+                    <th>Объект</th>
+                    <th>Тип</th>
+                    <th>Состояние</th>
+                    <th>Нагрузка</th>
+                    <th>Связанные проблемы</th>
+                    <th>Обновлено</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-            {shown.length > ROW_LIMIT ? (
-              <p className={ui.cellSub} style={{ padding: '10px 16px' }}>
-                Показаны первые {ROW_LIMIT} из {shown.length} (проблемные — всегда сверху) — сузьте поиск или выберите тип объектов.
-              </p>
-            ) : null}
-          </div>
+                </thead>
+                <tbody>
+                  {pageSlice(shown, paging.page, paging.pageSize).map((r) => (
+                    <tr key={r.key}>
+                      <td>
+                        <span className={s.objectCell}>
+                          <span className={s.objectIcon}>
+                            <Icon name={TYPE_ICON[r.type]} size={15} />
+                          </span>
+                          <span>
+                            <Link className={ui.rowLink} to={r.to}>
+                              {r.name}
+                            </Link>
+                            <span className={ui.cellSub}>{r.sub}</span>
+                          </span>
+                        </span>
+                      </td>
+                      <td>{TYPE_LABEL[r.type]}</td>
+                      <td>
+                        <StatusBadge status={r.status} />
+                      </td>
+                      <td className={ui.num}>{r.load}</td>
+                      <td>
+                        {r.issues.length ? (
+                          <Link to={`/alerts?focus=${r.issues[0]!.id}`} className={s.critical}>
+                            {r.issues.length === 1 ? r.issues[0]!.title : `${r.issues.length} алерта · ${r.issues[0]!.title}`}
+                          </Link>
+                        ) : (
+                          '—'
+                        )}
+                      </td>
+                      <td className={ui.num}>{r.updatedAt ? timeAgo(r.updatedAt) : '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <Pager paging={paging} total={shown.length} label="объекты" />
+          </>
         )}
       </Panel>
     </>

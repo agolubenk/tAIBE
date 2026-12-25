@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
-import { rowProduct } from "./plan-types";
-import { itemIdPrefix, planDocId, readOwnerQueueConfig } from "./queue-config";
+import { isOffPlanRow, rowProduct } from "./plan-types";
+import {
+  itemIdPrefix,
+  planDocId,
+  queuePublicUrl,
+  readOwnerQueueConfig,
+} from "./queue-config";
 
 const base = {
   OQ_URL: "https://ops.test",
@@ -45,6 +50,48 @@ describe("OQ_PLAN_PRODUCTS (TB-106)", () => {
   });
 });
 
+describe("queuePublicUrl (Q-3)", () => {
+  it("uses the short queue address by default, QUEUE_DOMAIN when set, OPS_DOMAIN when it is empty", () => {
+    expect(queuePublicUrl(base, "https://ops.test")).toBe(
+      "https://queue.hrhelper.space",
+    );
+    expect(
+      queuePublicUrl({ ...base, QUEUE_DOMAIN: "q.test" }, "https://ops.test"),
+    ).toBe("https://q.test");
+    expect(
+      queuePublicUrl(
+        { ...base, QUEUE_DOMAIN: "", OPS_DOMAIN: "ops.admin.hrhelper.space" },
+        "https://ops.test",
+      ),
+    ).toBe("https://ops.admin.hrhelper.space");
+    expect(
+      queuePublicUrl(
+        { ...base, QUEUE_DOMAIN: "", OPS_DOMAIN: "" },
+        "https://ops.test",
+      ),
+    ).toBe("https://ops.test");
+    expect(
+      queuePublicUrl(
+        {
+          ...base,
+          OQ_PUBLIC_URL: "https://public.test/",
+          QUEUE_DOMAIN: "q.test",
+        },
+        "https://ops.test",
+      ),
+    ).toBe("https://public.test");
+  });
+
+  it("puts the short address into the queue URL of the config", () => {
+    expect(readOwnerQueueConfig(base)?.publicUrl).toBe(
+      "https://queue.hrhelper.space",
+    );
+    expect(
+      readOwnerQueueConfig({ ...base, QUEUE_DOMAIN: "q.test" })?.publicUrl,
+    ).toBe("https://q.test");
+  });
+});
+
 describe("rowProduct (TB-106, queue_focus.py plan_rows)", () => {
   const products = ["hr-helper", "taibe"];
 
@@ -55,12 +102,31 @@ describe("rowProduct (TB-106, queue_focus.py plan_rows)", () => {
     expect(rowProduct("w-hr-helper-unplanned", products)).toBe("hr-helper");
   });
 
+  it("reads both id orders: w-<product>-… and <product>-w-…", () => {
+    expect(rowProduct("taibe-w-1", products)).toBe("taibe");
+    expect(rowProduct("taibe-w-taibe-unplanned", products)).toBe("taibe");
+    expect(rowProduct("taibe-x-w-1", ["hr-helper", "taibe", "taibe-x"])).toBe(
+      "taibe-x",
+    );
+    expect(rowProduct("nope-w-1", products)).toBeNull();
+  });
+
   it("takes the longest prefix and skips docs that are not rows", () => {
     expect(rowProduct("w-taibe-x-1", ["hr-helper", "taibe", "taibe-x"])).toBe(
       "taibe-x",
     );
     expect(rowProduct("cards-stats", products)).toBeNull();
     expect(rowProduct("w-n-high", ["taibe"])).toBeNull();
+  });
+});
+
+describe("isOffPlanRow (F8)", () => {
+  it("reads both id orders of the off-plan row", () => {
+    expect(isOffPlanRow("w-taibe-unplanned")).toBe(true);
+    expect(isOffPlanRow("taibe-w-taibe-unplanned")).toBe(true);
+    expect(isOffPlanRow("taibe-w-unplanned")).toBe(true);
+    expect(isOffPlanRow("w-taibe-focus")).toBe(false);
+    expect(isOffPlanRow("w-taibe-unplanned-extra")).toBe(false);
   });
 });
 

@@ -22,10 +22,19 @@ export interface OqFilesConfig {
   kinds: string[]
 }
 
+export type OqStoreMode = 'sqlite' | 'dual-sqlite' | 'dual-pg' | 'pg'
+const OQ_STORE_MODES: readonly OqStoreMode[] = ['sqlite', 'dual-sqlite', 'dual-pg', 'pg']
+
 export interface OpsEnv {
   isProduction: boolean
   databaseUrl: string
   databaseAuthToken: string | undefined
+  /** Хранилище очереди владельца (TB-28, docs/specs/owner-queue-move.md §5.3). По умолчанию sqlite. */
+  oqStore: OqStoreMode
+  /** Postgres досок для очереди (`oq_console`); в режиме sqlite не читается. */
+  oqPgUrl: string | undefined
+  /** Принудительный старт первичной при отставании второго хранилища (§5.3) — только шаг ранбука. */
+  oqStoreForce: boolean
   /** 32 байта для AES-256-GCM (из base64/hex/любой строки — нормализуется sha256). */
   encryptionKey: Buffer
   /** Bearer для /api/cron/tick (Vercel Cron шлёт `Authorization: Bearer $CRON_SECRET`). */
@@ -99,16 +108,30 @@ function oqFilesDir(explicit: string | undefined, databaseUrl: string): string |
   return resolve(dirname(databaseUrl.slice('file:'.length)), 'oq-files')
 }
 
+/** Режим хранилища очереди: пусто — sqlite; неизвестное значение — ошибка конфигурации, а не молчаливый откат. */
+function readOqStore(raw: string | undefined): OqStoreMode {
+  const v = (raw ?? '').trim()
+  if (!v) return 'sqlite'
+  if ((OQ_STORE_MODES as readonly string[]).includes(v)) return v as OqStoreMode
+  throw new Error(`OQ_STORE=${v}: допустимо ${OQ_STORE_MODES.join(', ')}`)
+}
+
 let cached: OpsEnv | null = null
 
 export function getEnv(): OpsEnv {
   if (cached) return cached
   const e = process.env
   const isProduction = e.NODE_ENV === 'production' || Boolean(e.VERCEL)
+  const oqStore = readOqStore(e.OQ_STORE)
+  // Vercel-функция не проходит стартовые проверки хранилища (server/local.ts): режимы с Postgres досок там запрещены.
+  if (e.VERCEL && oqStore !== 'sqlite') throw new Error(`OQ_STORE=${oqStore} на Vercel не поддерживается: переезд — на VPS досок (docs/specs/owner-queue-move.md)`)
   cached = {
     isProduction,
     databaseUrl: e.OPS_DATABASE_URL || e.TURSO_DATABASE_URL || 'file:./data/ops.db',
     databaseAuthToken: e.OPS_DATABASE_AUTH_TOKEN || e.TURSO_AUTH_TOKEN || undefined,
+    oqStore,
+    oqPgUrl: e.OQ_PG_URL?.trim() || undefined,
+    oqStoreForce: e.OQ_STORE_FORCE === '1' || e.OQ_STORE_FORCE === 'true',
     encryptionKey: readKey(e.OPS_ENCRYPTION_KEY, isProduction),
     cronSecret: e.OPS_CRON_SECRET || e.CRON_SECRET || undefined,
     bootstrapEmail: e.OPS_ADMIN_EMAIL?.trim().toLowerCase() || undefined,
