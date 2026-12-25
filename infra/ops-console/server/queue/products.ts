@@ -86,14 +86,19 @@ export function namespaceOf(id: string, all: readonly Product[]): string {
 }
 
 /**
- * TB-211: документы строк плана и фокуса продукта: `w-<slug>-…` и `focus-<slug>`.
- * Их id называют продукт в середине или в конце, а не в начале, поэтому
+ * TB-211, Q-47: документы строк плана, фокуса и направлений продукта: `w-<slug>-…`, `focus-<slug>` и
+ * `track-<slug>-…`. Их id называют продукт в середине или в конце, а не в начале, поэтому
  * namespaceOf их не видит и кладёт в HR. Строка `w-…-unplanned` — тоже строка плана.
  */
 export function planNamespaceOf(id: string, all: readonly Product[]): string | null {
   const own = all.filter((p) => p.slug !== DEFAULT_PRODUCT)
   const focus = id.startsWith('focus-') ? id.slice('focus-'.length) : null
   if (focus !== null) return own.find((p) => p.slug === focus)?.slug ?? null
+  const track = id.startsWith('track-') ? id.slice('track-'.length) : null
+  if (track !== null) {
+    const row = own.filter((p) => track.startsWith(`${p.slug}-`)).sort((a, b) => b.slug.length - a.slug.length)[0]
+    return row?.slug ?? null
+  }
   if (!id.startsWith('w-')) return null
   const row = own.filter((p) => id.startsWith(`w-${p.slug}-`)).sort((a, b) => b.slug.length - a.slug.length)[0]
   return row?.slug ?? null
