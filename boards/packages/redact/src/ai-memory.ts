@@ -38,12 +38,12 @@ export const googleOAuthRefresh = collect(
   "api_key",
 );
 
-// Meta / Facebook Graph API access tokens: `EAA` + 60+ base62 characters
-// (issued tokens are 100+ chars). The length bar and the right boundary keep
-// identifiers that merely start with EAA (EAAccessoryManager,
+// Meta / Facebook Graph API access tokens: `EAA` + 40+ base62 characters
+// (issued tokens are 50-250 chars). The length bar and the right boundary
+// keep identifiers that merely start with EAA (EAAccessoryManager,
 // EAAuthenticationProviderManagerFactory) readable.
 export const metaToken = collect(
-  /(?<![A-Za-z0-9_])EAA[A-Za-z0-9]{60,}(?![A-Za-z0-9_])/g,
+  /(?<![A-Za-z0-9_])EAA[A-Za-z0-9]{40,}(?![A-Za-z0-9_])/g,
   "api_key",
 );
 
@@ -56,7 +56,7 @@ export const ghlToken = collect(
 // Slack app-level tokens: `xapp-<version>-<app-id>-<team-id>-<secret>`.
 // The issued shape keeps `xapp-feature-1234567890` readable.
 export const slackAppToken = collect(
-  /(?<![A-Za-z0-9-])xapp-[0-9]+-[A-Z0-9]{9,}-[0-9]{9,}-[A-Za-z0-9]{32,}(?![A-Za-z0-9-])/g,
+  /(?<![A-Za-z0-9-])xapp-[0-9]+-[A-Z0-9]{9,}-[0-9]{9,}-[A-Za-z0-9]{16,}(?![A-Za-z0-9-])/g,
   "api_key",
 );
 

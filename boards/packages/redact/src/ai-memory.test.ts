@@ -32,6 +32,12 @@ const cases: Array<{
     kind: "api_key",
   },
   {
+    id: "meta-token-short",
+    before: "token ",
+    value: join("EA", "A", "bCdEfGhIjKlMnOpQrStUvWxYz123456789012345678"),
+    kind: "api_key",
+  },
+  {
     id: "ghl-private-token",
     before: "token ",
     value: join("pit-", "12345678-1234-1234-1234-123456789abc"),
@@ -44,6 +50,12 @@ const cases: Array<{
       "xapp-",
       "1-A0123456789-1234567890123-abcdef0123456789abcdef0123456789abcdef",
     ),
+    kind: "api_key",
+  },
+  {
+    id: "slack-app-token-short-secret",
+    before: "token ",
+    value: join("xapp-", "1-A0123456789-1234567890123-abcdef0123456789abcdef"),
     kind: "api_key",
   },
   {
@@ -156,6 +168,19 @@ describe("ai-memory templates", () => {
     expect(redact("GPG_PASSPHRASE=correct-horse-fake").text).toBe(
       "GPG_PASSPHRASE=[REDACTED:password_assignment]",
     );
+    expect(redact("GPG_PASSPHRASE=foo-bar-baz").text).toBe(
+      "GPG_PASSPHRASE=[REDACTED:password_assignment]",
+    );
+  });
+
+  it("masks a UUID or hyphenated key material under the env suffixes", () => {
+    for (const text of [
+      "PASSWORD_SALT=550e8400-e29b-41d4-a716-446655440000",
+      "JWT_SIGNING_KEY=abcd1234-efgh5678-ijkl9012",
+      "LITESTREAM_ACCESS_KEY_ID=9fce4bb0-6e5a-4b0a-a3f1-3a2a1c5c9d10",
+    ]) {
+      expect(redact(text).text).toContain("[REDACTED:password_assignment]");
+    }
   });
 
   it("still masks a private key name from the existing rules", () => {
