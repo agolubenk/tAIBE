@@ -22,7 +22,8 @@ const EXTRA = new Set(["use-lazy-motion"]);
 // docs/integrations/react-doctor/README.md §"Вторая выборка").
 const OFF = {
   // SSR-only rules: the web app is a client SPA (index.html + @tanstack/react-router).
-  "no-unguarded-browser-global-in-render-or-hook-init": "false: no server render",
+  "no-unguarded-browser-global-in-render-or-hook-init":
+    "false: no server render",
   "no-unguarded-browser-global-at-module-scope": "false: no server render",
   "no-locale-format-in-render": "false: no hydration, client only",
   // Narrow set noise: React onSubmit/FormData is not used, single-line title field.
@@ -106,19 +107,18 @@ function report(input, out, configPath) {
   let data;
   if (!raw) {
     // S23-2 nit: empty stdout is a failed run (crash, nothing matched), not "0 findings".
-    console.log(
-      "::warning title=react-doctor::oxlint gave empty JSON output",
-    );
+    console.log("::warning title=react-doctor::oxlint gave empty JSON output");
     data = { error: "oxlint gave empty JSON output" };
-  } else try {
-    data = JSON.parse(raw);
-  } catch {
-    // Report only: a broken run is a warning on the PR, not a failed job.
-    console.log(
-      `::warning title=react-doctor::oxlint gave no JSON: ${raw.slice(0, 200)}`,
-    );
-    data = { error: raw.slice(0, 2000) };
-  }
+  } else
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      // Report only: a broken run is a warning on the PR, not a failed job.
+      console.log(
+        `::warning title=react-doctor::oxlint gave no JSON: ${raw.slice(0, 200)}`,
+      );
+      data = { error: raw.slice(0, 2000) };
+    }
   const diagnostics = Array.isArray(data) ? data : (data.diagnostics ?? []);
   const findings = diagnostics.map((d) => {
     const label = d.labels?.[0]?.span;
