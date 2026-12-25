@@ -85,6 +85,7 @@
 - **TB-312 — dompurify 3.4.17 → 3.5.1: закрыты high GHSA-hrxw-jjj6-2g2j и GHSA-qm7q-q8h9-jg8q** (2026-12-05 · `0060a83f7` (#608) · TB-312) — `boards/apps/web/package.json` и lockfile: dompurify 3.4.17 → 3.5.1; гейт «dependency advisories» снова зелёный на PR досок. #security #bug
 - **OPS-5 — Облачная модель блокнота: ключ файлом и дневной лимит** (2026-12-24 · `87ca732b9` (TB-67) · OPS-5) — закрыто как дубль TB-67: модель, ключ из файла и дневной лимит на сервер задаёт админ экземпляра (`NOTEBOOK_LLM_MODEL`, `NOTEBOOK_LLM_KEY_FILE`, `NOTEBOOK_LLM_DAILY_MAX`, `NOTEBOOK_LLM_THINKING`); без ключа блокнот отвечает только источниками. #decision
 - **OPS-6 — Удалённый git для форка t-boards** (2026-12-25 · без коммита · OPS-6) — потеряло смысл после выделения tAIBE: форк живёт как `boards/` в репозитории `agolubenk/tAIBE` (origin — GitHub), коммиты уходят через PR в `board-agents`; на VPS код доставляется образом (`boards/deploy/vps/bundle.sh`, `install.sh`), не через git; отдельного форка с локальными коммитами нет. #decision
+- **OPS-68 — CSP переведён с Report-Only на enforce** (2026-12-25 · `05edbe68a` (#834) · OPS-68) — `boards/apps/web/env.awk` отдаёт `Content-Security-Policy`, тесты и `selftest.sh` обновлены; политика прежняя. Образ `t-boards:ops68-6d10d2806` выкачен на d4dev, заголовок и `/api/health` проверены. #security
 
 ### 2026-11
 
