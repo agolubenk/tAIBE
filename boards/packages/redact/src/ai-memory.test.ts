@@ -28,7 +28,7 @@ const cases: Array<{
   {
     id: "meta-token",
     before: "token ",
-    value: join("EA", "A", "bCdEfGhIjKlMnOpQrStUvWxYz123456"),
+    value: join("EA", "A", "bCdEfGhIjKlMnOpQrStUvWxYz0123456789".repeat(2)),
     kind: "api_key",
   },
   {
@@ -60,6 +60,17 @@ const cases: Array<{
     before: "bot ",
     value: join("123456:", "ABC-DEF1234ghIkl-zyx57W2v1u123ew11"),
     kind: "api_key",
+  },
+  {
+    id: "telegram-documented-url",
+    before: "https://api.telegram.org/bot",
+    value: join(
+      "123456789:",
+      "ABC-DEF1234ghIkl-zyx57W2v1u123ew11",
+      "/sendMessage",
+    ),
+    kind: "api_key",
+    expected: "https://api.telegram.org/bot[REDACTED:api_key]/sendMessage end",
   },
   {
     id: "env-key-id",
@@ -115,12 +126,42 @@ describe("ai-memory templates", () => {
       "the signing key is in the vault",
       "Key ID: abc",
       "EAA is an airport code",
+      "EAAccessoryManager",
+      "EAAuthenticationProviderManagerFactory",
+      "xapp-feature-1234567890",
       "eyJhIjoi short blob",
       "const JWT_SIGNING_KEY: string = process.env.KEY;",
       "type Cfg = { PASSWORD_SALT: string; HASH_PEPPER: string };",
     ]) {
       expect(redact(text).hits).toEqual([]);
     }
+  });
+
+  it("keeps hyphenated identifiers under the env suffixes readable", () => {
+    for (const text of [
+      'const API_KEY_ID = "import-linear-api-key";',
+      "S3_ACCESS_KEY_ID=test-access-key",
+      "S3_ACCESS_KEY_ID: local-test-access",
+      "JWT_SIGNING_KEY=utf-8-encoded",
+      "PASSWORD_SALT=parameters.json",
+    ]) {
+      expect(redact(text).hits).toEqual([]);
+    }
+  });
+
+  it("masks a hyphenated passphrase value", () => {
+    expect(redact("DEPLOY_PASSPHRASE=correct-horse-battery-staple").text).toBe(
+      "DEPLOY_PASSPHRASE=[REDACTED:password_assignment]",
+    );
+    expect(redact("GPG_PASSPHRASE=correct-horse-fake").text).toBe(
+      "GPG_PASSPHRASE=[REDACTED:password_assignment]",
+    );
+  });
+
+  it("still masks a private key name from the existing rules", () => {
+    expect(redact("TLS_PRIVATE_KEY=supersecretvalue12345").text).toBe(
+      "TLS_PRIVATE_KEY=[REDACTED:password_assignment]",
+    );
   });
 
   it("masks only the value when it repeats the name", () => {

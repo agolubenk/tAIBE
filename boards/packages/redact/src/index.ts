@@ -9,7 +9,11 @@ export { looksLikePassphrase, looksLikeSecret } from "./value-shape.js";
 
 import { NAME_PATTERNS } from "./names.js";
 import { pem } from "./pem.js";
-import { aiMemoryDetectors, envSuffixSecretPattern } from "./ai-memory.js";
+import {
+  aiMemoryDetectors,
+  envPassphraseSecretPattern,
+  envSuffixSecretPattern,
+} from "./ai-memory.js";
 
 export type SecretKind =
   | "api_key"
@@ -442,12 +446,21 @@ const base64Blob: Detector = (text) => {
   return hits;
 };
 
+const HYPHENATED_PHRASE = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+){2,}$/;
+
+// IDEA-63: for the env suffixes outside `*_PASSPHRASE` a hyphenated value is
+// an identifier (import-linear-api-key, test-access-key, utf-8-encoded), not
+// a secret, so the passphrase filter runs without the hyphenated branch.
+function envSuffixValue(value: string, next: string): boolean {
+  return looksLikePassphrase(value, next) && !HYPHENATED_PHRASE.test(value);
+}
+
 // IDEA-63: a `*_PASSPHRASE` value is often a hyphenated phrase, which the
 // generic passphrase filter leaves open as a words-joined name.
-function envSuffixValue(value: string, next: string): boolean {
+function envPassphraseValue(value: string, next: string): boolean {
   return (
     looksLikePassphrase(value, next) ||
-    /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+){2,}$/.test(value)
+    (value.length >= 12 && HYPHENATED_PHRASE.test(value))
   );
 }
 
@@ -473,6 +486,12 @@ const detectors: Detector[] = [
     "password_assignment",
     1,
     envSuffixValue,
+  ),
+  collectGroup(
+    envPassphraseSecretPattern,
+    "password_assignment",
+    1,
+    envPassphraseValue,
   ),
   base64Blob,
 ];

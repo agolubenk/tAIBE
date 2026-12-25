@@ -6,10 +6,12 @@
 // Ported shapes: Google auth / OAuth refresh, Meta, GHL, Slack app, base64
 // JSON, Telegram documented, and env suffixes (KEY_ID, PASSPHRASE,
 // SIGNING_KEY, PEPPER, SALT). Existing detectors in index.ts cover PEM,
-// bearer, sk-, GitHub, AWS, Slack xox*, JWTs, URL credentials and the generic
-// env assignment rules. Deliberately out of scope from upstream: kebab
-// auth-header names, credential paths (.ssh/.aws/.kube) and the generic
-// *_CREDENTIAL(S) / *_PRIVATE_KEY env rule.
+// bearer, sk-, GitHub, AWS, Slack xox*, JWTs, URL credentials, private keys
+// (credentialAssignment matches `*_PRIVATE_KEY=` by name) and the uppercase
+// `*_API_KEY` / `*_TOKEN` / `*_SECRET` / `*_PASSWORD` env rules. Deliberately
+// out of scope from upstream: kebab auth-header names, credential paths
+// (.ssh/.aws/.kube) and its generic `*_KEY` / `*_CREDENTIAL(S)` env rule —
+// a generic `*_KEY=` assignment stays readable.
 import type { Detector, RedactHit } from "./index.js";
 
 type Kind = RedactHit["kind"];
@@ -36,9 +38,12 @@ export const googleOAuthRefresh = collect(
   "api_key",
 );
 
-// Meta / Facebook Graph API access tokens.
+// Meta / Facebook Graph API access tokens: `EAA` + 60+ base62 characters
+// (issued tokens are 100+ chars). The length bar and the right boundary keep
+// identifiers that merely start with EAA (EAAccessoryManager,
+// EAAuthenticationProviderManagerFactory) readable.
 export const metaToken = collect(
-  /(?<![A-Za-z0-9_])EAA[A-Za-z0-9]{20,}/g,
+  /(?<![A-Za-z0-9_])EAA[A-Za-z0-9]{60,}(?![A-Za-z0-9_])/g,
   "api_key",
 );
 
@@ -48,9 +53,10 @@ export const ghlToken = collect(
   "api_key",
 );
 
-// Slack app-level tokens.
+// Slack app-level tokens: `xapp-<version>-<app-id>-<team-id>-<secret>`.
+// The issued shape keeps `xapp-feature-1234567890` readable.
 export const slackAppToken = collect(
-  /(?<![A-Za-z0-9-])xapp-[A-Za-z0-9-]{10,}/g,
+  /(?<![A-Za-z0-9-])xapp-[0-9]+-[A-Z0-9]{9,}-[0-9]{9,}-[A-Za-z0-9]{32,}(?![A-Za-z0-9-])/g,
   "api_key",
 );
 
@@ -62,18 +68,29 @@ export const base64JsonToken = collect(
 );
 
 // Telegram's documented bot-token shape without the `AA` anchor (the existing
-// telegramToken detector covers `AA…` and the long-tail form).
+// telegramToken detector covers `AA…` and the long-tail form). Only a digit
+// may not precede it, so the token inside `https://api.telegram.org/bot<id>:<token>/…`
+// is masked too.
 export const telegramDocumented = collect(
-  /\b[0-9]{6,10}:(?:AA[A-Za-z0-9_-]{30,}|[A-Za-z0-9_-]{34,35})(?![A-Za-z0-9_-])/g,
+  /(?<![0-9])[0-9]{6,10}:(?:AA[A-Za-z0-9_-]{30,}|[A-Za-z0-9_-]{34,35})(?![A-Za-z0-9_-])/g,
   "api_key",
 );
 
 // Environment suffixes one step outside `*_KEY`/`*_TOKEN`/`*_SECRET`:
-// `*_KEY_ID`, `*_PASSPHRASE`, `*_SIGNING_KEY`, `*_PEPPER`, `*_SALT`.
+// `*_KEY_ID`, `*_SIGNING_KEY`, `*_PEPPER`, `*_SALT`; `*_PASSPHRASE` has its
+// own pattern so the hyphenated-phrase branch stays with passphrases only.
 // Matched through index.ts's collectGroup so the value filter, annotation
 // context and second-pass guard stay shared with the other assignments.
-export const envSuffixSecretPattern =
-  /(?<![A-Z0-9_])[A-Z][A-Z0-9_]*_(?:KEY_ID|PASSPHRASE|SIGNING_KEY|PEPPER|SALT)["']?[ \t]*(?::=|=>|=(?!=+(?:[\s"'`]|$))|:)[ \t]*["'`]?(?!\[REDACTED|\$)([^"'`\s,;]+)/g;
+const envAssignment = String.raw`(?<![A-Z0-9_])[A-Z][A-Z0-9_]*`;
+const envSeparator = String.raw`["']?[ \t]*(?::=|=>|=(?!=+(?:[\s"'\x60]|$))|:)[ \t]*["'\x60]?(?!\[REDACTED|\$)([^"'\x60\s,;]+)`;
+export const envSuffixSecretPattern = new RegExp(
+  `${envAssignment}_(?:KEY_ID|SIGNING_KEY|PEPPER|SALT)${envSeparator}`,
+  "g",
+);
+export const envPassphraseSecretPattern = new RegExp(
+  `${envAssignment}_PASSPHRASE${envSeparator}`,
+  "g",
+);
 
 export const aiMemoryDetectors: Detector[] = [
   googleAuthKey,
