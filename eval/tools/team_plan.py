@@ -22,6 +22,8 @@
   python3 -I eval/tools/team_plan.py plan      что должно быть открыто и что открыто (ничего не запускает)
   python3 -I eval/tools/team_plan.py up [N]    открыть недостающие роли (не больше N за запуск; «ВКЛ», вход, сторож)
   python3 -I eval/tools/team_plan.py pause     сторож и «ВКЛ» не открывают роли (resume — снова открывают)
+  python3 -I eval/tools/team_plan.py focus SLUG[,SLUG]|off   на glm-code места потолка — только этим продуктам, по
+                                               рангу ролей (владелец 19.12: 4 места GLM — HR); файл Mac, не git
   python3 -I eval/tools/team_plan.py keep SLUG ROLE   код 0 — роль в доле, наследник открывается; 3 — роль сверх
                                                доли владельца: наследника нет (spawn_session.sh --handoff, решение
                                                d-team-surplus-1711); сбой и роль вне команды — 0
@@ -45,8 +47,10 @@ sys.path.insert(0, str(TOOLS.parent / "nerve"))
 import harness as H  # noqa: E402
 import products as P  # noqa: E402
 import queue_focus as Q  # noqa: E402
+import team_focus as F  # noqa: E402
 import team_status as TS  # noqa: E402
 import tmux_host as T  # noqa: E402
+from team_focus import capped, plan  # noqa: E402
 
 ORDER = TS.ORDER  # один список ролей с team_status: роль, которой нет в нём, сторож не открыл бы (#477, backend-3)
 DEFAULTS = {"total": 12, "floor": 10, "min_per_product": 2, "split_item": "d-team-split"}
@@ -161,14 +165,6 @@ def allocate(split, roles):
         alloc[s] += add
         left -= add
     return alloc
-
-
-def plan(alloc, roles):
-    """[(продукт, роль)] вперемешку по рангу: при потолке у каждого продукта остаются главные роли."""
-    out = []
-    for i in range(max(alloc.values() or [0])):
-        out += [(s, roles[s][i]) for s in alloc if i < alloc[s]]
-    return out
 
 
 def live_set(roots, log=lambda m: None):
@@ -373,7 +369,7 @@ def _run(st, limit, log, team, warn, crit, roles, roots):
     # Владелец 16.12: на glm-code — только первые hcap ролей плана по приоритету, как в keep(): роль дальше не
     # открывается и наследника не получает. Потолок памяти (cap, его сохранение и записки владельцу) — отдельно.
     hcap = H.role_cap(H.current())
-    todo = steps[:hcap] if hcap else steps
+    todo = capped(steps, hcap, roles)
     log("команда: " + " · ".join(f"{s} {n}" for s, n in split.items()) + f" ({src}), открыто "
         f"{len([x for x in steps if x in live])}, потолок {cap}" + (f", GLM Code — до {hcap}" if hcap else ""))
     tries, now, blocked = st.setdefault("roles", {}), time.time(), []
@@ -443,6 +439,7 @@ def show():
     print("доли: " + " · ".join(f"{s} {n}" for s, n in split.items()) + f" ({src}); всего {team['total']}, при "
           f"свободной памяти < {warn}% — {team['floor']}, обратно от {warn + RAISE_GAP}%{paused}")
     tries = load_state().get("roles") or {}
+    F.note(H.role_cap(H.current()), roles)
     for s, r in plan(allocate(split, roles), roles):
         t = tries.get(f"{s}/{r}")
         retry = f"  (не поднялась {t['fails']} раз, повтор после {time.strftime('%H:%M', time.localtime(t['next']))})" \
@@ -462,7 +459,7 @@ def keep(slug, role, log=lambda m: None):
         split, _ = local_split(team, list(roles))
         alloc = allocate(split, roles)
         steps, hcap = plan(alloc, roles), H.role_cap(H.current())  # glm-code: роль вне первых hcap — без наследника
-        return (slug, role) in (steps[:hcap] if hcap else steps), " · ".join(f"{s} {n}" for s, n in alloc.items())
+        return (slug, role) in capped(steps, hcap, roles), " · ".join(f"{s} {n}" for s, n in alloc.items())
     except Exception as exc:  # noqa: BLE001 — сбой не должен оставить роль без наследника
         log(f"keep: {exc.__class__.__name__} — роль оставляю")
         return True, ""
@@ -478,6 +475,8 @@ def main(argv):
         return up(int(argv[2]) if len(argv) == 3 and argv[2].isdigit() else None)
     if cmd == "plan" and len(argv) == 2:
         return show()
+    if cmd == "focus" and len(argv) == 3:
+        return F.command(argv[2], lambda: config()[4])
     if cmd in ("pause", "resume") and len(argv) == 2:
         T.conf_dir().mkdir(parents=True, exist_ok=True)
         if cmd == "pause":
