@@ -4,8 +4,9 @@
   lineage.py record --line L --terminal terminal|iterm|tmux|print [--window-id N] [--tty /dev/ttysNNN] [--role K]
                     [--product S] [--pane %N --pane-pid PID --server PID:START]
       spawn_session.sh при открытии окна: id окна и tty вкладки (у tmux — и панели) → <каталог>/<L>.json
-  lineage.py predecessor [--role K] [--product S] [--exclude L]
-      последняя запись линии той же роли и продукта (кроме линии --exclude и её потомков) — имя предшественника
+  lineage.py predecessor [--role K] [--product S] [--line L] [--exclude L]
+      последняя запись линии той же роли и продукта (кроме линии --exclude и её потомков) — имя предшественника;
+      --line L — своя линия при --handoff, если её роль и продукт совпали
   lineage.py line
       своя линия: TAIBE_LINEAGE → «Линия:» в аргументах claude → первый промпт транскрипта (сессия после --resume)
   lineage.py ack
@@ -40,6 +41,7 @@ import subprocess
 import sys
 import time
 from collections import namedtuple
+from datetime import datetime
 from pathlib import Path
 
 _TOOLS = os.path.dirname(os.path.realpath(__file__))  # python3 -I и exec_module хука: папки скрипта в sys.path нет
@@ -353,8 +355,31 @@ def cmd_line(sx, a):
     return 0
 
 
+def record_time(rec, path):
+    """Время записи линии: «at» (не двигается, когда lineage.py exited дописывает код выхода), иначе mtime."""
+    raw = rec.get("at")
+    if isinstance(raw, str):
+        try:
+            stamp = raw.strip().replace("Z", "+00:00")
+            if re.search(r"[+-]\d{4}$", stamp):
+                stamp = stamp[:-2] + ":" + stamp[-2:]
+            return datetime.fromisoformat(stamp).timestamp()
+        except ValueError:
+            pass
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0
+
+
 def cmd_predecessor(sx, a):
     """Последняя запись линии той же роли и продукта: имя предшественника для первого сообщения новой сессии."""
+    if a.line:
+        rec = read_json(lfile(a.line, ".json")) or {}
+        if not a.role or rec.get("role") == a.role:
+            if not a.product or rec.get("product") in (None, a.product):
+                print(a.line)
+                return 0
     found = []
     for line, path in line_records():
         launcher = a.exclude or ""
@@ -365,10 +390,7 @@ def cmd_predecessor(sx, a):
             continue
         if a.product and rec.get("product") != a.product:
             continue
-        try:
-            found.append((path.stat().st_mtime, line))
-        except OSError:
-            continue
+        found.append((record_time(rec, path), line))
     if not found:
         return 1
     print(max(found)[1])
@@ -428,6 +450,7 @@ def main(argv=None, sx=None):
     pr = sub.add_parser("predecessor")
     pr.add_argument("--role", default="")
     pr.add_argument("--product", default="")
+    pr.add_argument("--line", default="", help="своя линия: она и есть предшественник, если роль и продукт совпали")
     pr.add_argument("--exclude", default="", help="не брать эту линию и её потомков")
     sp = sub.add_parser("surplus")
     sp.add_argument("--handoff", default="")
