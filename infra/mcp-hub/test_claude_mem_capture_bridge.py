@@ -29,6 +29,28 @@ class Bridge(unittest.TestCase):
         self.calls.append((path, payload))
         return {"status": "queued"}
 
+    def test_default_paths_follow_platform_and_env(self):
+        self.assertEqual(
+            self.mod.default_vscode_storage("darwin", {}, "/Users/u"),
+            "/Users/u/Library/Application Support/Code/User/workspaceStorage",
+        )
+        self.assertEqual(
+            self.mod.default_vscode_storage("win32", {"APPDATA": "C:/Users/u/AppData/Roaming"}, "C:/Users/u"),
+            "C:/Users/u/AppData/Roaming/Code/User/workspaceStorage",
+        )
+        self.assertEqual(
+            self.mod.default_vscode_storage("linux", {}, "/home/u"),
+            "/home/u/.config/Code/User/workspaceStorage",
+        )
+        self.assertEqual(
+            self.mod.default_goose_db("win32", {"APPDATA": "C:/Users/u/AppData/Roaming"}, "C:/Users/u"),
+            "C:/Users/u/AppData/Roaming/Block/goose/sessions/sessions.db",
+        )
+        self.assertEqual(
+            self.mod.default_continue_dir("/home/u", {"CLAUDE_MEM_CONTINUE_DIR": "/custom"}),
+            "/custom",
+        )
+
     def test_continue_skips_history_then_forwards_new_session(self):
         sessions = os.path.join(self.tmp.name, "continue")
         os.makedirs(sessions)

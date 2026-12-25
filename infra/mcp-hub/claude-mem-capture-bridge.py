@@ -21,7 +21,54 @@ import urllib.parse
 import urllib.request
 
 DEFAULT_WORKER = os.environ.get("CLAUDE_MEM_WORKER_URL", "http://127.0.0.1:37701")
-DEFAULT_STATE = os.path.expanduser("~/.claude-mem/capture-bridge-state.json")
+DEFAULT_STATE = os.path.join(os.path.expanduser("~"), ".claude-mem", "capture-bridge-state.json")
+
+
+def default_continue_dir(home=None, env=None):
+    env = os.environ if env is None else env
+    if env.get("CLAUDE_MEM_CONTINUE_DIR"):
+        return env["CLAUDE_MEM_CONTINUE_DIR"]
+    home = home or os.path.expanduser("~")
+    return os.path.join(home, ".continue", "sessions")
+
+
+def default_goose_db(platform=None, env=None, home=None):
+    env = os.environ if env is None else env
+    if env.get("CLAUDE_MEM_GOOSE_DB"):
+        return env["CLAUDE_MEM_GOOSE_DB"]
+    platform = platform or sys.platform
+    home = home or os.path.expanduser("~")
+    if platform == "win32":
+        appdata = env.get("APPDATA") or os.path.join(home, "AppData", "Roaming")
+        candidates = [
+            os.path.join(appdata, "Block", "goose", "sessions", "sessions.db"),
+            os.path.join(home, ".local", "share", "goose", "sessions", "sessions.db"),
+        ]
+    elif platform == "darwin":
+        candidates = [
+            os.path.join(home, ".local", "share", "goose", "sessions", "sessions.db"),
+            os.path.join(home, "Library", "Application Support", "Block", "goose", "sessions", "sessions.db"),
+        ]
+    else:
+        candidates = [
+            os.path.join(home, ".local", "share", "goose", "sessions", "sessions.db"),
+            os.path.join(home, ".config", "goose", "sessions", "sessions.db"),
+        ]
+    return next((candidate for candidate in candidates if os.path.exists(candidate)), candidates[0])
+
+
+def default_vscode_storage(platform=None, env=None, home=None):
+    env = os.environ if env is None else env
+    if env.get("CLAUDE_MEM_VSCODE_STORAGE"):
+        return env["CLAUDE_MEM_VSCODE_STORAGE"]
+    platform = platform or sys.platform
+    home = home or os.path.expanduser("~")
+    if platform == "win32":
+        appdata = env.get("APPDATA") or os.path.join(home, "AppData", "Roaming")
+        return os.path.join(appdata, "Code", "User", "workspaceStorage")
+    if platform == "darwin":
+        return os.path.join(home, "Library", "Application Support", "Code", "User", "workspaceStorage")
+    return os.path.join(home, ".config", "Code", "User", "workspaceStorage")
 
 
 def worker_post(base_url, path, payload, timeout=15.0):
@@ -51,7 +98,10 @@ def path_from_file_uri(value):
     if not value:
         return ""
     if value.startswith("file://"):
-        return urllib.parse.unquote(urllib.parse.urlparse(value).path)
+        path = urllib.parse.unquote(urllib.parse.urlparse(value).path)
+        if os.name == "nt":
+            path = urllib.request.url2pathname(path)
+        return path
     return value
 
 
@@ -341,9 +391,9 @@ def main(argv=None):
     ap.add_argument("--interval", type=float, default=30.0)
     ap.add_argument("--url", default=DEFAULT_WORKER)
     ap.add_argument("--state", default=DEFAULT_STATE)
-    ap.add_argument("--continue-dir", default=os.path.expanduser("~/.continue/sessions"))
-    ap.add_argument("--goose-db", default=os.path.expanduser("~/.local/share/goose/sessions/sessions.db"))
-    ap.add_argument("--vscode-storage", default=os.path.expanduser("~/Library/Application Support/Code/User/workspaceStorage"))
+    ap.add_argument("--continue-dir", default=default_continue_dir())
+    ap.add_argument("--goose-db", default=default_goose_db())
+    ap.add_argument("--vscode-storage", default=default_vscode_storage())
     args = ap.parse_args(argv)
 
     while True:
