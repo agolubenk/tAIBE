@@ -1,3 +1,4 @@
+import { oneLine } from "./one-line";
 import { type OpenCard, PACE_DAYS, type RowForecast } from "./plan-eta";
 import type { PlanRow } from "./plan-types";
 import { planDocId } from "./queue-config";
@@ -265,7 +266,7 @@ export function dueItemData(input: {
     ? "«Держать срок» — хвосты строк уходят в строку бэклога того же направления, она названа у каждой строки. "
     : "";
   const lines = late.map((row) => {
-    return `- ${input.titles.get(row.id) ?? row.id} — срок ${day(row.planEnd)}, прогноз ${day(row.eta)}, опаздывает на ${row.lag} дн.; ${keepText(row, input.titles)}`;
+    return `- ${oneLine(input.titles.get(row.id) ?? row.id)} — срок ${day(row.planEnd)}, прогноз ${day(row.eta)}, опаздывает на ${row.lag} дн.; ${keepText(row, input.titles)}`;
   });
   return {
     kind: "decision",

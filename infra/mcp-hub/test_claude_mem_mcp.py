@@ -47,8 +47,9 @@ class ClaudeMemPath(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as fh:
             json.dump({"version": 2, "plugins": {"claude-mem@thedotmack": [entry]}}, fh)
 
-    def run_script(self):
+    def run_script(self, extra_env=None):
         env = {"CLAUDE_CONFIG_DIR": self.conf, "HOME": self.home, "PATH": self.bin + ":/usr/bin:/bin"}
+        env.update(extra_env or {})
         r = subprocess.run(["sh", SCRIPT], capture_output=True, text=True, env=env, timeout=30)
         return r.returncode, r.stdout, r.stderr
 
@@ -81,6 +82,22 @@ class ClaudeMemPath(unittest.TestCase):
         code, out, err = self.run_script()
         self.assertEqual((code, out), (1, ""))
         self.assertIn("не найден", err)
+
+    def test_codex_cache_without_claude_plugin(self):
+        path = os.path.join(self.home, ".codex", "plugins", "cache", "claude-mem-local",
+                            "claude-mem", "17.19.0", "scripts", "mcp-server.cjs")
+        os.makedirs(os.path.dirname(path))
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("process.stdout.write(__filename)\n")
+        self.assertEqual(self.run_script()[1], path)
+
+    def test_explicit_plugin_root(self):
+        root = os.path.join(self.tmp, "neutral")
+        path = os.path.join(root, "scripts", "mcp-server.cjs")
+        os.makedirs(os.path.dirname(path))
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("process.stdout.write(__filename)\n")
+        self.assertEqual(self.run_script({"CLAUDE_MEM_PLUGIN_ROOT": root})[1], path)
 
 
 if __name__ == "__main__":
