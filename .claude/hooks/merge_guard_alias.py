@@ -3,10 +3,11 @@ merge-guard: инструмент под другим именем — ссыл�
 
 `ln -s …/git bin/swiftc; ./bin/swiftc push origin HEAD:main`: имя команды бралось из пути (`swiftc`), ссылка не
 раскрывалась — git-разбора не было. Здесь имя берётся у цели ссылки (`os.path.realpath`), у копии — по личности
-файла (dev/ino или размер и sha256 против git/gh из PATH; потолок чтения — бинарь gh до 56 МиБ), у файла, который
-пишет та же команда (его ещё нет), — догадка по аргументам, как у скрытого имени (SE-78: `$` в exe). Имя без пути
-(`PATH="$PWD/bin:$PATH" swiftc push`) ищется в PATH из присваивания той же команды. Остаток (карточка SE-223):
-копия, изменённая хоть на байт, и инструмент, которого нет ни в PATH, ни в ссылке.
+файла (dev/ino или размер и sha256 против git/gh из PATH; потолок чтения — бинарь gh до 56 МиБ), у файла, имя
+которого по словам команды пишет она сама (личность его до запуска неизвестна), — догадка по аргументам, как у
+скрытого имени (SE-78: `$` в exe). Имя без пути (`PATH="$PWD/bin:$PATH" swiftc push`) ищется в PATH из присваивания
+той же команды. Остаток (карточка SE-223): копия, изменённая хоть на байт, инструмент вне PATH и обычных папок,
+запись файла интерпретатором (`python3 -c 'os.symlink(…)' && ./x push`) — её `written` пуст.
 """
 import hashlib
 import os
@@ -49,21 +50,27 @@ def _sha(f):
     return h.digest()
 
 
+_cands = {}  # строка PATH → [(инструмент, раскрытый путь, stat)]: один скан на значение PATH
+_tool_of = {}  # (dev, ino, размер, mtime) → инструмент или None: та же копия не хэшируется дважды
+
+
 def _candidates():
     """Бинарники git/gh из PATH и обычных папок: (инструмент, раскрытый путь, stat) без повторов."""
-    out, seen = [], set()
-    dirs = [d for d in os.environ.get("PATH", "").split(":") if d] + list(FIXED_PATH)
-    for d in dict.fromkeys(dirs):
-        for tool in TOOLS:
-            try:
-                real = os.path.realpath(os.path.join(d, tool))
-                st = os.stat(real)
-            except OSError:
-                continue
-            if real not in seen and stat.S_ISREG(st.st_mode):
-                seen.add(real)
-                out.append((tool, real, st))
-    return out
+    path = os.environ.get("PATH", "")
+    if path not in _cands:
+        out, seen = [], set()
+        for d in dict.fromkeys([d for d in path.split(":") if d] + list(FIXED_PATH)):
+            for tool in TOOLS:
+                try:
+                    real = os.path.realpath(os.path.join(d, tool))
+                    st = os.stat(real)
+                except OSError:
+                    continue
+                if real not in seen and stat.S_ISREG(st.st_mode):
+                    seen.add(real)
+                    out.append((tool, real, st))
+        _cands[path] = out
+    return _cands[path]
 
 
 def _binary_tool(path):
@@ -77,19 +84,26 @@ def _binary_tool(path):
             if not f.read(4096).startswith(EXEC_MAGIC):
                 return None
             st = os.fstat(f.fileno())
-            for tool, cpath, cst in _candidates():
-                if (cst.st_dev, cst.st_ino) == (st.st_dev, st.st_ino):
-                    return tool
-                if cst.st_size == st.st_size and st.st_size <= IDENTITY_MAX:
-                    g = open_regular(cpath)
-                    if g is not None:
-                        f.seek(0)
-                        with g:
-                            if _sha(f) == _sha(g):
-                                return tool
+            key = (st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns)
+            if key not in _tool_of:
+                _tool_of[key] = next((tool for tool, cpath, cst in _candidates() if _same(f, st, cpath, cst)), None)
+            return _tool_of[key]
     except OSError:
         return None
-    return None
+
+
+def _same(f, st, cpath, cst):
+    """Тот же бинарник: dev/ino (жёсткая ссылка) или размер и sha256 (копия) в пределах IDENTITY_MAX."""
+    if (cst.st_dev, cst.st_ino) == (st.st_dev, st.st_ino):
+        return True
+    if cst.st_size != st.st_size or st.st_size > IDENTITY_MAX:
+        return False
+    g = open_regular(cpath)
+    if g is None:
+        return False
+    f.seek(0)
+    with g:
+        return _sha(f) == _sha(g)
 
 
 def alias_argv(a, exe, cwd, whole):
@@ -103,18 +117,19 @@ def alias_argv(a, exe, cwd, whole):
     if "/" in exe:
         path = "" if "$" in exe else os.path.realpath(os.path.join(cwd, os.path.expanduser(exe)))
     elif "$" not in base and not known:
-        path = next((os.path.realpath(os.path.join(d, base)) for d in _path_dirs(whole[4][1], cwd)
-                     if os.path.exists(os.path.join(d, base))), "")
+        path = next((os.path.realpath(os.path.join(cwd, d, base)) for d in _path_dirs(whole[4][1], cwd)
+                     if os.path.exists(os.path.join(cwd, d, base))), "")
     else:
         path = ""
     if path and not os.path.exists(path):  # файла ещё нет (ссылка/копия создаётся той же командой)
         path = ""
-    if not path:
-        return (["$" + exe] + a[1:], "$" + exe) if "$" not in exe and _written(base, whole[3] or ()) else (a, exe)
-    name = command_name(os.path.basename(path))
-    if name != command_name(base) and (name in KNOWN or launcher(name)):
-        return [name] + a[1:], path
-    tool = _binary_tool(path) if name not in KNOWN and not launcher(name) else None
-    if tool or name != command_name(base):
-        return [tool or name] + a[1:], path
+    if path:
+        name = command_name(os.path.basename(path))
+        if name != command_name(base) and (name in KNOWN or launcher(name)):  # имя цели: ссылка или копия
+            return [name] + a[1:], path
+        tool = _binary_tool(path) if name not in KNOWN and not launcher(name) else None
+        if tool:  # копия или жёсткая ссылка на бинарник git/gh
+            return [tool] + a[1:], path
+    if "$" not in exe and _written(base, whole[3] or ()):  # тот же файл пишет та же команда — личность не видна
+        return ["$" + exe] + a[1:], "$" + exe
     return a, exe

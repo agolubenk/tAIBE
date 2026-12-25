@@ -1335,6 +1335,7 @@ se223 = repo_on("main", "se223")
 (se223 / "bin" / "copy").write_bytes((se223 / "fixbin" / "git").read_bytes())
 os.link(se223 / "fixbin" / "git", se223 / "bin" / "hard")
 (se223 / "bin" / "tool.sh").write_text("#!/bin/sh\necho hi\n")
+(se223 / "bin" / "launcher").symlink_to(se223 / "bin" / "tool.sh")  # чужое имя цели: разбор идёт по имени команды
 (se223 / "bin" / "other").write_bytes(b"\x7fELF\x02\x01\x01" + b"\0" * 64 + b"another-elf" * 64)
 old_path = os.environ.get("PATH", "")
 os.environ["PATH"] = f"{se223 / 'fixbin'}{os.pathsep}{old_path}"
@@ -1343,10 +1344,13 @@ try:
                 "D=./bin; $D/swiftc push origin HEAD:main", "cd bin && ./swiftc push origin HEAD:main",
                 'PATH="$PWD/bin:$PATH" swiftc push origin HEAD:main',
                 "ln -sf fixbin/git bin/w && ./bin/w push origin HEAD:main",
+                "cp fixbin/git bin/tool.sh && ./bin/tool.sh push origin HEAD:main",
+                "cd bin && PATH=.:$PATH swiftc push origin HEAD:main",
                 "./bin/copy push origin HEAD:main", "./bin/hard push origin HEAD:main"):
         bash(f"SE-223: ссылка/копия бинарника git — отказ: {cmd!r}", cmd, True, cwd=se223)
     for cmd in ("./bin/swiftc --version", "./bin/swiftc -typecheck a.swift", "./bin/swiftc push origin feature/x",
-                "./bin/tool.sh push origin HEAD:main", "./bin/other push origin HEAD:main",
+                "./bin/tool.sh push origin HEAD:main", "./bin/launcher push origin HEAD:main",
+                "./bin/other push origin HEAD:main",
                 "ln -sf fixbin/git bin/w2 && ./bin/w2 --version", "$D/swiftc push origin HEAD:main"):
         bash(f"SE-223: не git или без защищённой цели — проход: {cmd!r}", cmd, False, cwd=se223)
     bash("SE-223: невидимое значение пути — прежняя догадка (SE-78)",
