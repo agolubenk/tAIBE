@@ -21,10 +21,10 @@ export const INBOX_PROTOCOL = 'ВХОДЯЩИЕ: items/i-<дата>-<время>
   + 'новое входящее своего продукта приходит строкой «Возьми входящее <id>», один раз; пока процесс жив, /queue и бот говорят владельцу, что вставлять '
   + 'ничего не нужно, а три минуты без него — что автопередача продукта не работает. Токен продукта не hr-helper — OQ_TOKEN_<slug> (Keychain).';
 /** Описание очереди для инструментов; note — предупреждение об откате токена или неверном продукте (FALLBACK_NOTE). */
-export const protocolText = (note = '') => 'Очередь владельца (ops-консоль), продукты hr-helper (Lavaeon и HR Helper — один продукт) и taibe. items/<id> — пункт владельцу: id d-… решение, m-… мёрж, s-… сервер, '
+export const protocolText = (note = '') => 'Очередь задач (ops-консоль), продукты hr-helper (Lavaeon и HR Helper — один продукт) и taibe. items/<id> — пункт владельцу: id d-… решение, m-… мёрж, s-… сервер, '
   + 'c-… ручная проверка; у продукта не hr-helper id начинается с его slug (taibe-m-93) — продукт нового пункта берётся из id, у документа — поле product; '
   + 'сменить продукт пункта может только владелец (страница /queue); '
-  + 'поля {kind, title, body (простой текст: абзацы через пустую строку, «- » список, «1. » нумерованный), cmd, cmd2, after, options[{id,label,hint}] (только decision, рекомендуемый первым, hint «рекомендую»), '
+  + 'поля {kind, title, body (простой текст: абзацы через пустую строку, «- » список, «1. » нумерованный), cmd, cmd2, after, options[{id,label,hint}] (только decision; ОБЯЗАТЕЛЬНО: рекомендуемый вариант первым, в его hint — «рекомендую — <короткое пояснение, почему он>», например «рекомендую — дешевле и проверено»), '
   + 'chips[[текст, deploy|ssh|wait|""]], links[{href https, text}], added YYYY-MM-DD, source <имя сессии>, archived, pr (номер PR), deploy deploy|skip|none, sha + base (мёрж, вердикт «Контроля»: полный 40-символьный SHA головы PR и ветка-база, для которой он дан; без обоих «Влить» неактивна, голова или база PR другие — сервер откажет), repo owner/name (мёрж: PR не из репозитория консоли — «Влить» откажет, вливать в терминале), mergeMethod merge|squash, subject (мёрж: заголовок коммита одной строкой, до 300)}. '
   + 'checks/<id> — ответ владельца {done, choice, note, at}: читать, НЕ менять (сервер ответит 403); свой статус — oq_agent_status. '
   + 'work/<id> — задача агента {title, track tails|providers|council|secfront|ops|<id из work/track-<id>>, status, who agent|owner, session, planStart, planEnd, start, end, milestone, note, link, linkText, order, '
