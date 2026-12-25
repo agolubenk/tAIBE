@@ -94,7 +94,7 @@ export const eventRoutes = new Hono<AppEnv>()
         limit: 14,
       }),
     ])
-    // Очередь владельца — только роли owner: у остальных ролей прав на очередь нет (server/queue/auth.ts).
+    // Очередь задач — только роли owner: у остальных ролей прав на очередь нет (server/queue/auth.ts).
     const owner = c.get('user').role === 'owner'
     const ghSettings = getGithubSettings()
     const [linked, gh, sync, queue] = await Promise.all([

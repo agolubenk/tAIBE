@@ -65,7 +65,7 @@ export function createApp() {
   app.route('/api/public', publicRoutes)
   // Вебхук Telegram и ввод пароля из Mini App — до api: requireSession их бы закрыл (401 → ретраи).
   app.route('/api/telegram', telegramPublicRoutes)
-  // Очередь владельца — до api: туда ходят и агенты/бот по токену, без сессии консоли.
+  // Очередь задач — до api: туда ходят и агенты/бот по токену, без сессии консоли.
   app.route('/api/oq/v1', queueRoutes)
   app.get('/queue', queuePage)
   app.get('/queue/assets/:name', queueAsset)

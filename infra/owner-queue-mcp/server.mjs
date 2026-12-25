@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// MCP-сервер очереди владельца (stdio, без зависимостей): инструменты oq_* поверх API ops-консоли
+// MCP-сервер очереди задач (stdio, без зависимостей): инструменты oq_* поверх API ops-консоли
 // (/api/oq/v1). Им пользуются агенты любых аккаунтов Claude и любые ИИ-клиенты через общий хаб :3050.
 // Токен — OQ_TOKEN из окружения или Keychain (infra/scripts/dev-ai/mcp-secret.sh OQ_TOKEN), адрес — OQ_URL.
 // В stdout — только JSON-RPC; диагностика — в stderr.

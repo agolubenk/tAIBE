@@ -72,7 +72,7 @@ const BOARDS = {
   [TB]: {
     kind: 'boards', ws: TB, at: '2026-11-10T20:00:00Z',
     projects: [{ slug: 'OPS', name: 'Инфраструктура' }, { slug: 'TB', name: 't-boards' }],
-    sectors: [{ id: 's1', name: 'Очередь владельца', keys: ['OPS-2'] }, { id: 's2', name: 'Доски', keys: ['TB-5', 'OPS-1'] }],
+    sectors: [{ id: 's1', name: 'Очередь задач', keys: ['OPS-2'] }, { id: 's2', name: 'Доски', keys: ['TB-5', 'OPS-1'] }],
   },
 }
 const ROWS: Row[] = [
@@ -134,7 +134,7 @@ describe('группировка «Хода работ» по проектам �
 
   it('сектор — первый по карте доски, в дерево которого входит карточка строки; вне секторов — последней', () => {
     const r = mount().lanes.lanesOf(ROWS, 'sector', BOARDS)!
-    expect(r.tracks.map((t) => [t.id, t.name])).toEqual([[`${TB}#s1`, 'Очередь владельца'], [`${TB}#s2`, 'Доски'], ['~', 'Вне секторов']])
+    expect(r.tracks.map((t) => [t.id, t.name])).toEqual([[`${TB}#s1`, 'Очередь задач'], [`${TB}#s2`, 'Доски'], ['~', 'Вне секторов']])
     expect(r.rows.map((w) => [w.id, w.track])).toEqual([['a', `${TB}#s1`], ['c', `${TB}#s2`], ['b', '~'], ['d', '~'], ['e', '~']])
   })
 
@@ -157,7 +157,7 @@ describe('группировка «Хода работ» по проектам �
     p.sel!.fire('change')
     expect(change).toHaveBeenCalledTimes(1)
     expect(p.store['oq-lanes']).toBe('sector')
-    expect(p.lanes.apply(ROWS)!.tracks[0]!.name).toBe('Очередь владельца')
+    expect(p.lanes.apply(ROWS)!.tracks[0]!.name).toBe('Очередь задач')
   })
 
   it('карты ещё нет — секторы недоступны, сохранённый выбор секторов — направления', () => {
@@ -207,7 +207,7 @@ describe('разрезы по продуктам (просьба владель�
   it('внутри продукта — секторы (вне секторов — последним), блоки или ничего', () => {
     const { lanes } = mount()
     expect(lanes.cardsBy(CROWS, 'sector', BOARDS, { today: TODAY })[0]!.groups.map((g) => [g.name, g.total])).toEqual([
-      ['Доски', 2], ['Очередь владельца', 1], ['Вне секторов', 1],
+      ['Доски', 2], ['Очередь задач', 1], ['Вне секторов', 1],
     ])
     const tr = lanes.cardsBy(CROWS, 'track', BOARDS, { today: TODAY, trackName: (id) => 'Блок ' + id })
     expect(tr[0]!.groups.map((g) => [g.name, g.total])).toEqual([['Блок t1', 3], ['Блок t2', 1]])

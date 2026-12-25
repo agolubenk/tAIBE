@@ -15,7 +15,7 @@ import { DEFAULT_PRODUCT } from './product-boards'
 
 export const PRODUCTS_JS = String.raw`(function () {
   'use strict';
-  var DEFAULT = ${JSON.stringify(DEFAULT_PRODUCT)}, KEY = 'oq-product-filter', TITLE = 'Очередь владельца';
+  var DEFAULT = ${JSON.stringify(DEFAULT_PRODUCT)}, KEY = 'oq-product-filter', TITLE = 'Очередь задач';
   var css = document.createElement('style');
   css.textContent = '.item.oq-off { display: none !important; }' +
     '.item-product { justify-self: start; display: inline-flex; gap: 6px; align-items: center; font-size: 12px; color: var(--muted); }' +

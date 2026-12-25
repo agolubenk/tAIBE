@@ -1,5 +1,5 @@
 /**
- * Выбор хранилища очереди владельца по режиму `OQ_STORE` (TB-28, docs/specs/owner-queue-move.md §5.3):
+ * Выбор хранилища очереди задач по режиму `OQ_STORE` (TB-28, docs/specs/owner-queue-move.md §5.3):
  *   sqlite       — SQLite консоли, как до переезда
  *   dual-sqlite  — первичное SQLite, зеркало Postgres
  *   dual-pg      — первичное Postgres, зеркало SQLite
