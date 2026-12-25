@@ -28,6 +28,8 @@ import { SESSIONS_JS } from './page-sessions'
 import { MEMOS_JS } from './page-memos'
 import { PLAN_NOW_JS } from './page-plan-now'
 import { OPEN_RULE_JS } from './open-rule'
+import { listDocs } from './list'
+import type { Visibility } from './products'
 
 export const QUEUE_ASSETS = '/queue/assets/'
 
@@ -93,7 +95,7 @@ function cspHost(c: Context): string {
   return /^([a-z0-9-]+(\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])(:\d{1,5})?$/.test(host) ? host : "'self'"
 }
 
-export function queueCsp(host: string, themeHash: string): string {
+export function queueCsp(host: string, themeHash: string, frameOrigins: string[] = []): string {
   const scripts = host === "'self'" ? "'self'" : `${host}${QUEUE_ASSETS}`
   return [
     "default-src 'none'",
@@ -102,17 +104,33 @@ export function queueCsp(host: string, themeHash: string): string {
     "font-src https://fonts.gstatic.com",
     "img-src 'self' data:",
     "connect-src 'self'",
+    `frame-src ${frameOrigins.length ? frameOrigins.join(' ') : "'none'"}`,
     "base-uri 'none'",
     "form-action 'none'",
     "frame-ancestors 'none'",
   ].join('; ')
 }
 
+/** Источники прототипов из видимых пунктов: iframe разрешён только им, а не всему https. */
+async function prototypeOrigins(products: Visibility): Promise<string[]> {
+  const origins = new Set<string>()
+  for (const d of (await listDocs('items', products)).docs) {
+    if (!Array.isArray(d.data.prototypes)) continue
+    for (const p of d.data.prototypes) {
+      const href = p && typeof p === 'object' ? (p as { href?: unknown }).href : undefined
+      if (typeof href !== 'string' || !/^https:\/\//.test(href)) continue
+      try { origins.add(new URL(href).origin) } catch { /* некорректный адрес — не источник */ }
+    }
+  }
+  return [...origins].slice(0, 50)
+}
+
 export async function queuePage(c: Context) {
   const actor = await resolveActor(c.req.header('authorization'), getCookie(c, SESSION_COOKIE))
   if (!actor || notifyOnly(actor)) return c.redirect('/login?next=%2Fqueue', 302)
   const { html, themeHash } = queuePageBuild()
-  c.header('Content-Security-Policy', queueCsp(cspHost(c), themeHash))
+  const origins = await prototypeOrigins(actor.products).catch(() => [])
+  c.header('Content-Security-Policy', queueCsp(cspHost(c), themeHash, origins))
   c.header('Cache-Control', 'no-store')
   c.header('Referrer-Policy', 'no-referrer')
   c.header('X-Frame-Options', 'DENY')

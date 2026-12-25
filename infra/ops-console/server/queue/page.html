@@ -255,6 +255,24 @@ code { font-family: var(--font-mono); font-size: 13px; background: var(--code-bg
 .field { font: inherit; font-size: 14px; width: 100%; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; }
 textarea.field { min-height: 84px; font-family: var(--font-mono); font-size: 12.5px; resize: vertical; }
 .field::placeholder { color: var(--muted); }
+.dates { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: end; margin: 0; padding: 0; border: 0; min-width: 0; }
+.dates legend { padding: 0; font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 2px; }
+.date-field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
+.date-input { font: inherit; font-size: 14px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+.protos { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.proto-btn { font: inherit; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; color: var(--accent); background: var(--accent-soft); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; cursor: pointer; text-align: left; max-width: 100%; text-decoration: none; }
+.proto-btn:hover { border-color: var(--accent); }
+.proto-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.proto-btn svg { flex: none; }
+.proto-btn span { overflow-wrap: anywhere; }
+dialog.proto-dlg { width: min(1100px, calc(100vw - 24px)); height: min(820px, calc(100dvh - 24px)); max-width: none; max-height: none; margin: auto; padding: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); overflow: hidden; }
+dialog.proto-dlg[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+dialog.proto-dlg::backdrop { background: rgba(15, 19, 25, .55); }
+.proto-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.proto-head h3 { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+.proto-close { font: inherit; font-size: 13px; color: var(--accent); background: none; border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+.proto-frame { width: 100%; height: 100%; border: 0; background: #fff; }
+@media (max-width: 600px) { dialog.proto-dlg { width: 100vw; height: 100dvh; border: 0; border-radius: 0; } }
 /* Форма «Поставить задачу» — окно из шапки, пишет во «Входящие» (тот же поток, что пересылка боту). */
 .compose { display: grid; gap: 10px; padding: 14px 16px 18px; }
 .compose textarea.field { font-family: var(--font-body); font-size: 15px; min-height: 120px; }
@@ -317,7 +335,7 @@ textarea.field { min-height: 84px; font-family: var(--font-mono); font-size: 12.
 .saved { font-size: 12px; color: var(--muted); min-height: 1.6em; min-height: 1lh; }
 .saved.err { color: var(--warn); }
 .item.is-done:not(.is-melting) .answer { border-top: 0; padding-top: 0; }
-.item.is-done:not(.is-melting) .answer .field, .item.is-done:not(.is-melting) .answer .options { display: none; }
+.item.is-done:not(.is-melting) .answer .field, .item.is-done:not(.is-melting) .answer .options, .item.is-done:not(.is-melting) .answer .dates { display: none; }
 .summary-answer { font-size: 13px; color: var(--done); display: none; }
 .item.is-done:not(.is-melting) .summary-answer { display: block; }
 .reopen { font: inherit; font-size: 12px; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; width: fit-content; display: none; }
@@ -737,7 +755,7 @@ dialog.cards-dlg::backdrop { background: rgba(15, 19, 25, .45); }
       <details class="howto-d" id="howto-d" open>
       <summary><h2>Как пользоваться</h2></summary>
       <ol>
-        <li><b>Решения</b> — нажмите кнопку с нужным вариантом. Этого достаточно: пункт считается решённым, я увижу выбор. Мелкая строка под вариантом — подсказка, рекомендация — в тексте пункта. Комментарий — по желанию.</li>
+        <li><b>Решения</b> — нажмите кнопку с нужным вариантом. Этого достаточно: пункт считается решённым, я увижу выбор. Мелкая строка под вариантом — подсказка, рекомендация — в тексте пункта. Комментарий — по желанию. У grilling-карточки кнопка с иконкой открывает прототип в отдельном окне, а поле дат просит интервал, «до» или конкретную дату — так, как нужно задаче.</li>
         <li><b>Мёржи</b> — «Влить» вливает PR из пункта: кнопка доступна, когда у пункта есть вердикт «Контроля», в подтверждении видны PR, SHA, база и будет ли деплой. Можно и командой из пункта — тогда поставьте галочку «Влил». «Перезапустить деплой» в заголовке раздела запускает деплой main заново (около 3 минут сайт отвечает 502).</li>
         <li><b>Команды на сервере</b> — подключитесь по ssh (<a href="#ssh-howto">как подключиться</a>), нажмите «Копировать» у блока, выполните его, вставьте вывод в поле под ним и поставьте галочку «Выполнил».</li>
         <li><b>Проверить руками</b> — пройдите шаги из пункта и поставьте «Проверил»; что не сработало — в поле под галочкой, пусто — значит, всё в порядке.</li>
@@ -825,10 +843,12 @@ dialog.cards-dlg::backdrop { background: rgba(15, 19, 25, .45); }
    options: [{id, label, hint}]   // только decision; ОБЯЗАТЕЛЬНО: рекомендуемый первым, hint — короткое пояснение, почему он
    chips: [['деплой','deploy'] | ['ssh','ssh'] | ['после #N','wait'] | ['текст','']],
    links: [{href: 'https://…', text}], added: 'YYYY-MM-DD', source: '&lt;имя сессии&gt;', archived: false,
+   prototypes: [{href: 'https://…', text}]   // grilling-карточка: кнопка с иконкой открывает прототип в модальном окне с iframe
+   dates: {mode: 'range'|'until'|'on', label}   // поле выбора дат: интервал (от и до), «до» или конкретная дата
    dependsOn: [&lt;id пункта&gt;]}   // пока пункт-зависимость не решён (done/choice), карточка дизейблится; жёлтая метка-ссылка ведёт к нему
   body — простой текст: абзацы через пустую строку, строки «- » — список, «1. » — нумерованный.
 
-checks/&lt;id&gt;  ответ владельца {done, choice, note, at} — читать, НЕ менять.
+checks/&lt;id&gt;  ответ владельца {done, choice, note, dates: {from, to}, at} — читать, НЕ менять.
   Свой статус по пункту — update полей {agentStatus: 'taken'|'doing'|'blocked'|'done'|'planned', agentNote}.
 
 work/&lt;id&gt;  задача агента для отчёта, Ганта и роадмапа
@@ -867,6 +887,11 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
   </div>
   </div>
 </main>
+
+<dialog class="proto-dlg" id="proto-dlg" aria-labelledby="proto-title">
+  <div class="proto-head"><h3 id="proto-title">Прототип</h3><button type="button" class="proto-close" id="proto-close">Закрыть</button></div>
+  <iframe class="proto-frame" id="proto-frame" title="Прототип" sandbox="allow-scripts allow-forms allow-popups" referrerpolicy="no-referrer" loading="lazy"></iframe>
+</dialog>
 
 <script>
 (function () {
@@ -1073,6 +1098,12 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     var chips = (it.kind === 'decision' ? [['решение', 'decision']] : []).concat(it.chips || []);
     var chipsHtml = chips.map(function (c) { return c[1] === 'decision' ? '<span class="chip chip-decision">решение</span>' : chipHtml(c); }).join('');
     var body = (it.body || '') + (it.cmd ? cmdHtml(it.cmd) : '') + (it.after || '') + (it.cmd2 ? cmdHtml(it.cmd2) : '') + (it.after2 || '');
+    var protosHtml = (it.prototypes || []).map(function (p) {
+      return '<a class="proto-btn" href="' + esc(p.href) + '" target="_blank" rel="noopener" data-proto="' + esc(p.href) + '" data-proto-title="' + esc(p.text || it.title) + '">' +
+        '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>' +
+        '<span>' + esc(p.text || 'Открыть прототип') + '</span></a>';
+    }).join('');
+    if (protosHtml) protosHtml = '<div class="protos">' + protosHtml + '</div>';
     var answer = '<div class="answer">';
     if (it.kind === 'decision') {
       answer += '<span class="answer-label">Ваш выбор</span><div class="options" role="group" aria-label="Варианты решения">' +
@@ -1081,6 +1112,14 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
         }).join('') + '</div>';
     } else {
       answer += '<label class="done-row"><input type="checkbox" class="cb" id="cb-' + it.id + '"> ' + esc(lab.done) + '</label>';
+    }
+    if (it.dateSpec) {
+      var ds = it.dateSpec;
+      var dateInput = function (part, label) {
+        return '<label class="date-field"><span>' + esc(label) + '</span><input type="date" class="date-input" id="date-' + part + '-' + it.id + '" data-part="' + part + '"></label>';
+      };
+      var dateFields = ds.mode === 'range' ? dateInput('from', 'с') + dateInput('to', 'по') : ds.mode === 'until' ? dateInput('to', 'до') : dateInput('from', 'дата');
+      answer += '<fieldset class="dates"><legend>' + esc(ds.label || 'Даты') + '</legend>' + dateFields + '</fieldset>';
     }
     var fieldLabel = it.field || lab.field;
     var ph = it.placeholder || lab.placeholder;
@@ -1093,7 +1132,7 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     var filesHtml = it.kind === 'inbox' && FILES ? FILES.cardHtml(it) : '';
     var kindHtml = KIND_NAME[it.kind] ? '<span class="item-kind">' + KIND_NAME[it.kind] + '</span>' : '';
     return '<article class="item" data-id="' + it.id + '" data-kind="' + esc(it.kind) + '"><div class="item-head">' + kindHtml + '<h3 class="item-title">' + esc(it.title) + '</h3>' + itemIdHtml(it.id, location.origin) +
-      '<div class="chips">' + chipsHtml + '<span class="deps"></span></div></div>' + (body ? '<div class="item-body">' + body + '</div>' : '') + filesHtml + answer + '</article>';
+      '<div class="chips">' + chipsHtml + '<span class="deps"></span></div></div>' + (body || protosHtml ? '<div class="item-body">' + body + protosHtml + '</div>' : '') + filesHtml + answer + '</article>';
   }
   // Метка «ждёт вас снова» — первым чипом (строку чипов читает и бот очереди), только пока пункт снова ждёт владельца.
   function markAgain(el, on) {
@@ -1323,7 +1362,7 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
         var depHtml = blocked.map(function (id) { return depChipHtml(id); }).join('');
         if (depsBox.__html !== depHtml) { depsBox.innerHTML = depHtml; depsBox.__html = depHtml; }
       }
-      el.querySelectorAll('.answer .opt, .answer .cb, .answer .field, .answer .reopen').forEach(function (n) { n.disabled = blocked.length > 0; });
+      el.querySelectorAll('.answer .opt, .answer .cb, .answer .field, .answer .date-input, .answer .reopen').forEach(function (n) { n.disabled = blocked.length > 0; });
       if (!d) delete MELT[it.id]; // ответ снят или «ждёт вас снова» — таять нечему
       el.classList.toggle('is-melting', !!MELT[it.id]);
       markAgain(el, again);
@@ -1331,10 +1370,14 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
       // «Ждёт вас снова» — галочка снята: одно нажатие «Сделано» и есть новый ответ (at позже записи агента).
       var cb = el.querySelector('.cb'); if (cb) cb.checked = !!e.done && !again;
       var f = el.querySelector('.field'); if (f && document.activeElement !== f) f.value = e.note || '';
+      el.querySelectorAll('.date-input').forEach(function (n) {
+        if (document.activeElement !== n) n.value = (e.dates && typeof e.dates === 'object' && e.dates[n.dataset.part]) || '';
+      });
       var sum = el.querySelector('.summary-answer');
       if (sum) {
         var opt = it.options && it.options.filter(function (o) { return o.id === e.choice; })[0];
-        sum.textContent = d ? ('✓ ' + (opt ? opt.label : (LABELS[it.kind].done || 'Сделано')) + (e.note ? ' — ' + e.note.slice(0, 140) : '')) : '';
+        var dsText = datesSummary(it.dateSpec, e.dates);
+        sum.textContent = d ? ('✓ ' + (opt ? opt.label : (LABELS[it.kind].done || 'Сделано')) + (dsText ? ' · ' + dsText : '') + (e.note ? ' — ' + e.note.slice(0, 140) : '')) : '';
       }
       paintRelayItem(el, it, e, d);
       var ag = el.querySelector('.agent-status');
@@ -1435,8 +1478,32 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
 
   function itemOf(node) { var el = node.closest && node.closest('.item[data-id]'); return el ? el.dataset.id : null; }
 
+  var protoDlg = document.getElementById('proto-dlg'), protoFrame = document.getElementById('proto-frame'), protoTitle = document.getElementById('proto-title');
+  function closeProtoModal() {
+    if (!protoDlg) return;
+    if (typeof protoDlg.close === 'function') protoDlg.close();
+    else { protoDlg.removeAttribute('open'); if (protoFrame) protoFrame.removeAttribute('src'); }
+  }
+  if (protoDlg && protoFrame) {
+    protoDlg.addEventListener('close', function () { protoFrame.removeAttribute('src'); });
+    protoDlg.addEventListener('click', function (ev) { if (ev.target === protoDlg) closeProtoModal(); });
+  }
+  var protoClose = document.getElementById('proto-close');
+  if (protoClose) protoClose.addEventListener('click', closeProtoModal);
+
   document.addEventListener('click', function (ev) {
     var t = ev.target;
+    var pb = t.closest && t.closest('.proto-btn');
+    if (pb) {
+      var href = pb.dataset.proto || '';
+      if (/^https:\/\/[^\s"<>]+$/.test(href) && protoDlg && protoFrame) {
+        ev.preventDefault();
+        if (protoTitle) protoTitle.textContent = pb.dataset.protoTitle || 'Прототип';
+        protoFrame.src = href;
+        if (typeof protoDlg.showModal === 'function') protoDlg.showModal(); else protoDlg.setAttribute('open', '');
+      }
+      return;
+    }
     var opt = t.closest && t.closest('.opt');
     if (opt) {
       var id = itemOf(opt); if (!id) return;
@@ -1464,6 +1531,20 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     var e = entry(id);
     if (t.classList.contains('cb')) { e.done = t.checked; markOwnAnswer(e); }
     else if (t.classList.contains('field')) { e.note = t.value.slice(0, 20000); markOwnAnswer(e); }
+    else if (t.classList.contains('date-input')) {
+      var dv = e.dates && typeof e.dates === 'object' ? { from: e.dates.from, to: e.dates.to } : {};
+      if (t.value) dv[t.dataset.part] = t.value; else delete dv[t.dataset.part];
+      var dit = itemById(id), dspec = dit && dit.dateSpec;
+      if (dspec && dspec.mode === 'range' && dv.from && dv.to && dv.from > dv.to) {
+        t.value = (e.dates && e.dates[t.dataset.part]) || '';
+        if (t.setCustomValidity) t.setCustomValidity('Дата «с» должна быть не позже «по»');
+        if (t.reportValidity) t.reportValidity();
+        return;
+      }
+      if (t.setCustomValidity) t.setCustomValidity('');
+      e.dates = dv.from || dv.to ? dv : null;
+      markOwnAnswer(e);
+    }
     else return;
     // persist до render: строка «Сохранено» показывает «Сохраняю…» (pending), а не время до записи (Claude-линза #337).
     markMelt(id); persist(id); render();
@@ -1550,6 +1631,10 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     if (typeof d.cmd2 === 'string' && d.cmd2) it.cmd2 = d.cmd2.slice(0, 8000);
     if (typeof d.field === 'string') it.field = d.field.slice(0, 120);
     if (typeof d.placeholder === 'string') it.placeholder = d.placeholder.slice(0, 120);
+    var protos = prototypesOf(d);
+    if (protos.length) it.prototypes = protos;
+    var dateSpec = dateSpecOf(d);
+    if (dateSpec) it.dateSpec = dateSpec;
     if (Array.isArray(d.dependsOn)) it.dependsOn = d.dependsOn.filter(function (x) { return typeof x === 'string' && /^[A-Za-z0-9_.~:@+-]{1,80}$/.test(x); }).slice(0, 8);
     if (d.kind === 'inbox') {
       // Входящее из Telegram: текст — как прислан владельцем (пересланное может быть чужим), только как текст.
@@ -1734,6 +1819,31 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
       else if (c && c.strong) other = true;
     });
     return other && !names ? ' (⚠️ ведёт на ' + url.host + ')' : ' (' + url.host + ')';
+  }
+  // Прототипы grilling-карточки: только https, подпись обрезается; из базы в iframe попадает только проверенный адрес.
+  function prototypesOf(d) {
+    if (!d || !Array.isArray(d.prototypes)) return [];
+    return d.prototypes.slice(0, 20).map(function (p) {
+      if (!p || typeof p.href !== 'string' || !/^https:\/\/[^\s"<>]+$/.test(p.href) || p.href.length > 2000) return null;
+      return { href: p.href, text: typeof p.text === 'string' && p.text ? p.text.slice(0, 120) : '' };
+    }).filter(Boolean);
+  }
+  // Поле выбора дат у пункта: интервал, «до» или конкретная дата (режим задаёт агент, значения — владелец).
+  function dateSpecOf(d) {
+    var spec = d && d.dates;
+    if (!spec || typeof spec !== 'object' || ['range', 'until', 'on'].indexOf(spec.mode) < 0) return null;
+    return { mode: spec.mode, label: typeof spec.label === 'string' && spec.label ? spec.label.slice(0, 120) : '' };
+  }
+  function fmtYmd(s) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || ''));
+    return m ? m[3] + '.' + m[2] + '.' + m[1] : '';
+  }
+  function datesSummary(spec, dates) {
+    if (!spec || !dates || typeof dates !== 'object') return '';
+    var from = fmtYmd(dates.from), to = fmtYmd(dates.to);
+    if (spec.mode === 'range') return from && to ? from + ' – ' + to : from ? 'с ' + from : to ? 'до ' + to : '';
+    if (spec.mode === 'until') return to ? 'до ' + to : '';
+    return from ? from : to || '';
   }
   // Незакрытые карточки строк плана: со сроком (у строки есть planEnd), без срока, ждут владельца (строка владельца).
   function cardsInPlan(rows) {
@@ -1989,6 +2099,7 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     if (typeof data.done === 'boolean') e.done = data.done;
     if (typeof data.choice === 'string' || data.choice === null) e.choice = data.choice;
     if (typeof data.note === 'string') e.note = data.note;
+    if (data.dates && typeof data.dates === 'object' && !Array.isArray(data.dates)) e.dates = data.dates; else delete e.dates;
     if (typeof data.at === 'string') e.at = data.at;
     if (typeof data.ownerAt === 'string') e.ownerAt = data.ownerAt; else delete e.ownerAt;
     return e;
@@ -2029,12 +2140,19 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
   // agentBy — захват входящего сессией — и agentAt; а поля агента из снимка (apply() копирует их в state) вернули бы
   // поверх нового статуса старый.
   function ownerAnswerOf(e) {
-    return {
+    var out = {
       done: !!(e && e.done),
       choice: e && typeof e.choice === 'string' ? e.choice : null,
       note: e && typeof e.note === 'string' ? e.note : '',
       at: e && typeof e.at === 'string' ? e.at : '',
     };
+    if (e && Object.prototype.hasOwnProperty.call(e, 'dates')) {
+      var dates = e.dates && typeof e.dates === 'object' ? e.dates : null;
+      out.dates = dates && (dates.from || dates.to)
+        ? { from: typeof dates.from === 'string' ? dates.from : undefined, to: typeof dates.to === 'string' ? dates.to : undefined }
+        : null;
+    }
+    return out;
   }
   function saveOwnerAnswer(db, id, e, base) {
     return db.doc('checks/' + id).update(ownerAnswerOf(e), { ifAnswerAt: typeof base === 'string' ? base : '' });
