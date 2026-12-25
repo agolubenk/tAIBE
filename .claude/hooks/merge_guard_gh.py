@@ -9,6 +9,7 @@ import re
 import shlex
 
 from merge_guard_files import GH_MOVED, GH_WRITTEN, open_regular, rewritten
+from merge_guard_anchor import ANCHOR_WRITE, interp_anchor
 from merge_guard_git import MAIN_WRITE, is_protected, mentions_protected
 from merge_guard_mcp import DEPLOY, MERGE
 from merge_guard_shell import SUBST, device
@@ -394,6 +395,8 @@ def classify_interp(a, cwd="."):
     if GIT_PUSH.search(blob) and (re.search(r"(?<![\w-])--(all|mirror)\b", blob) or
                                   mentions_protected(blob, cwd)):
         return MAIN_WRITE
+    if interp_anchor(blob):
+        return ANCHOR_WRITE
     return None
 
 
