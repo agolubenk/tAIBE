@@ -9,7 +9,8 @@
 `--plan` (SE-65, F1): the cards to take next come from the product's plan rows in the owner queue, not from the
 newest signal. Rows: `work/w-<slug>-*` or `work/<slug>-w-*` (the default product: every row without another product's
 prefix), without
-`who: owner`, `blocked` and `done` rows. Row order: `work/focus-<slug>.rows` (TB-107), then `planStart`, `order`, id.
+`who: owner`, `blocked` and `done` rows, and rows whose `planStart` is after today (SE-246: they are deferred, not
+proposed). Row order: `work/focus-<slug>.rows` (TB-107), then `planStart`, `order`, id.
 Inside a row: the board's law below. A card in two rows belongs to the first row by rank. Cards in progress are held
 by a lane and are skipped, except a card marked «без аренды» (TB-106: no lease, no update for 24 h): it comes first.
 Open critical/high bugs of any row come before the rows' own order (SE-101, TB-107 Q-2): by severity, then by the
@@ -32,6 +33,7 @@ import argparse
 import json
 import os
 import sys
+from datetime import date
 
 FINAL = {'done', 'closed', 'archived', 'брёвна', 'бревна', 'выполненные', 'завершённые', 'завершенные', 'закрыто'}
 ACTIVE = {'in-progress', 'in-review', 'в работе', 'на ревью', 'review'}
@@ -314,21 +316,39 @@ def fetch_work(root=ROOT, product=None):
         offset = page['next_offset']
 
 
-def plan(product=None, top=5, root=ROOT, docs=None):
+def deferred(plan_start, today):
+    """SE-246: the row starts after `today` (ISO dates); an absent or unreadable date never hides a row."""
+    if not plan_start:
+        return False
+    try:
+        return date.fromisoformat(str(plan_start)[:10]) > date.fromisoformat(today)
+    except ValueError:
+        return False
+
+
+def plan(product=None, top=5, root=ROOT, docs=None, today=None):
     default, slugs = products(root)
     product = product or os.environ.get('TAIBE_PRODUCT') or default
     docs = fetch_work(root, product=product) if docs is None else docs
+    today = today or date.today().isoformat()
     order = next(((d.get('data') or {}).get('rows') or [] for d in docs if d.get('id') == 'focus-%s' % product), [])
-    rows = rank_rows(plan_rows(docs, product, default, slugs), order)
-    return {'product': product, 'rows': len(rows), 'next': plan_next(rows, top)}
+    rows, late = [], 0
+    for rid, d in plan_rows(docs, product, default, slugs):
+        if deferred(d.get('planStart'), today):
+            late += 1
+        else:
+            rows.append((rid, d))
+    rows = rank_rows(rows, order)
+    return {'product': product, 'rows': len(rows), 'deferred': late, 'next': plan_next(rows, top)}
 
 
 def render_plan(result):
+    late = '; ждут planStart %d' % result['deferred'] if result.get('deferred') else ''
     if not result['next']:
-        return ('План %s: свободных карточек в строках нет (%d строк). Не бери работу вне плана — спроси координатора.'
-                % (result['product'], result['rows']))
-    lines = ['Следующее по плану %s (строк %d; возьми первое, аренда занята — следующее):' % (result['product'],
-                                                                                             result['rows'])]
+        return ('План %s: свободных карточек в строках нет (%d строк%s). Не бери работу вне плана — спроси координатора.'
+                % (result['product'], result['rows'], late))
+    lines = ['Следующее по плану %s (строк %d%s; возьми первое, аренда занята — следующее):'
+             % (result['product'], result['rows'], late)]
     for i in result['next']:
         lines.append('  %s · %s · %s · строка %s (#%d) · %s' % (i['key'], i['why'], i['status'], i['row'], i['rank'],
                                                               i['title'][:70]))

@@ -171,10 +171,31 @@ class PlanTest(unittest.TestCase):
     def test_plan_reads_the_focus_doc_order_and_says_when_empty(self):
         docs = [row('w-taibe-a', [card('TB-1')], planStart='2026-11-01'), row('w-taibe-b', [card('TB-2')], planStart='2026-11-02'),
                 {'id': 'focus-taibe', 'data': {'kind': 'focus', 'rows': ['w-taibe-b']}}]
-        res = q.plan('taibe', root=os.path.join(HERE, '..', '..'), docs=docs)
+        res = q.plan('taibe', root=os.path.join(HERE, '..', '..'), docs=docs, today='2026-12-25')
         self.assertEqual([i['key'] for i in res['next']], ['TB-2', 'TB-1'])
-        empty = q.plan('taibe', root=os.path.join(HERE, '..', '..'), docs=[row('w-taibe-a', [card('TB-1', st='done')])])
+        empty = q.plan('taibe', root=os.path.join(HERE, '..', '..'), docs=[row('w-taibe-a', [card('TB-1', st='done')])],
+                       today='2026-12-25')
         self.assertIn('Не бери работу вне плана', q.render_plan(empty))
+
+    def test_plan_defers_rows_starting_after_today(self):
+        """SE-246: a row with planStart in the future is not proposed, even with an urgent bug; today's row is."""
+        docs = [row('w-taibe-now', [card('TB-1')], planStart='2026-12-25'),
+                row('w-taibe-later', [card('SE-1', k='bug', s='critical')], planStart='2027-01-12'),
+                row('w-taibe-today', [card('TB-2')], planStart='2026-12-25')]
+        res = q.plan('taibe', root=os.path.join(HERE, '..', '..'), docs=docs, today='2026-12-25')
+        self.assertEqual([i['key'] for i in res['next']], ['TB-1', 'TB-2'])
+        self.assertEqual((res['rows'], res['deferred']), (2, 1))
+        self.assertIn('ждут planStart 1', q.render_plan(res))
+        only_later = q.plan('taibe', root=os.path.join(HERE, '..', '..'),
+                            docs=[row('w-taibe-later', [card('SE-1')], planStart='2027-01-12')], today='2026-12-25')
+        self.assertEqual(only_later['next'], [])
+        self.assertIn('Не бери работу вне плана', q.render_plan(only_later))
+
+    def test_plan_keeps_a_row_with_an_unreadable_plan_start(self):
+        res = q.plan('taibe', root=os.path.join(HERE, '..', '..'),
+                     docs=[row('w-taibe-a', [card('TB-1')], planStart='soon')], today='2026-12-25')
+        self.assertEqual([i['key'] for i in res['next']], ['TB-1'])
+        self.assertEqual(res['deferred'], 0)
 
 
 if __name__ == '__main__':
