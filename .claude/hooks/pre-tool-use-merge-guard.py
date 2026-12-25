@@ -39,10 +39,10 @@ from merge_guard_vars import BLIND, VAR, visible_name, words  # noqa: E402
 from merge_guard_identity import MAIN_ROOT, control_verdict, live_sessions, load_control  # noqa: E402,F401 MAIN_ROOT — тесту
 from merge_guard_shell import (LOST, PROC, SCRIPT_EXT, SHELLS, SUBST, cat_files, command_name, cut_heredocs,  # noqa: E402
                                cut_substitutions, device, dir_vars, expand_vars, expand_word, is_lost, launch_args,
-                               launcher, normalize, note_vars, proc_files, read_script, split_commands, CHANGED, strip_prefix, subst_code, SUBST_AT, syntax_only, comment_readings, uncommented)
+                               launcher, normalize, note_vars, proc_files, read_script, split_commands, CHANGED, strip_prefix,
+                               subst_code, SUBST_AT, syntax_only, comment_readings, uncommented, heredoc_text, join_lines)
 from merge_guard_alias import alias_argv  # noqa: E402  инструмент под другим именем: ссылка, копия (SE-223)
 from merge_guard_comments import comment_char_may_change, comment_char_seen, zsh_interactive  # noqa: E402  SE-77
-from merge_guard_shell import heredoc_text, join_lines  # noqa: E402  SE-83
 from merge_guard_partial import PARTIAL, settle, settled, tokens_before_error  # noqa: E402  разбор до ошибки (SE-76)
 from merge_guard_zsh import zsh_group  # noqa: E402  `(…)` на месте слова у записи (SE-194)
 from merge_guard_make import make_hint, make_option, trusted_make  # noqa: E402
@@ -95,7 +95,7 @@ JOINED_CLAUDE = re.compile(r"""['"]\.claude['"].{0,80}?['"](rules|hooks|settings
 
 # ---------- решение ----------
 
-def is_interp(word): return launcher(word) not in (None, "sh")  # noqa
+def is_interp(word): return launcher(word) not in (None, "sh")
 
 
 # Присваивание пути переменной (python, js, perl): `p = '.claude/settings.json'`, `const S = path.join(…)`.
