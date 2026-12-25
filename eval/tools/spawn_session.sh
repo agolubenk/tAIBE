@@ -216,11 +216,25 @@ session_name() {
     | tr 'A-Z_ ' 'a-z--' | LC_ALL=C tr -cd 'a-z0-9.-'
 }
 
+# Линия предшественника той же роли и продукта: своя линия при --handoff, иначе последняя запись линии
+# (lineage.py predecessor). Только имя линии: текста пакета в первом сообщении нет — его читает наследник.
+predecessor_line() {
+  local role="$1" line=""
+  if [ -n "$HANDOFF" ]; then
+    line="${TAIBE_LINEAGE:-}"
+    [ -n "$line" ] || line="$(python3 -I "$TOOLS/lineage.py" line 2>/dev/null)" || line=""
+    case "$line" in r.*) printf '%s' "$line"; return ;; esac
+  fi
+  python3 -I "$TOOLS/lineage.py" predecessor ${role:+--role "$role"} ${PRODUCT:+--product "$PRODUCT"} \
+    ${TAIBE_LINEAGE:+--exclude "$TAIBE_LINEAGE"} 2>/dev/null || true
+}
+
 # Первое сообщение новой сессии → stdout. $2 — id линии новой сессии, $3 — её имя (session_name), $4 — строка запуска
-# (сразу за меткой линии).
+# (сразу за меткой линии), $5 — линия предшественника (если есть).
 first_message() {
-  local role="$1" lineage="$2" name="$3" launch="${4:-}" num file tag
+  local role="$1" lineage="$2" name="$3" launch="${4:-}" pred="${5:-}" num file tag
   tag=" Линия: $lineage (поколение $(generation "$lineage")) — метка session на карточках и в очереди.$launch В начале работы вызови инструмент доски forest_register_session и передай ему метку session и значения строки запуска (genome, prompt, wake, parent) — один раз на сессию. Твоё имя в списке сессий и в заголовке окна — $name."
+  [ -z "$pred" ] || tag="$tag Предшественник: линия $pred."
   if [ -n "$HANDOFF" ]; then
     # Квитанция — последним шагом приёма: по ней сторож снимает предшественника, Monitor и кроны к этому времени свои.
     tag="$tag Последним шагом приёма (после Monitor, если ты его взводишь) выполни: python3 -I $TOOLS/lineage.py ack — по этой квитанции предшественник закроется сам. В песочнице Bash ack не пройдёт (ps и ~/.claude/lineage закрыты) — запусти его с выключенной песочницей (Claude Code: dangerouslyDisableSandbox) или из окна терминала."
@@ -250,8 +264,9 @@ alias_note() {
 
 # Одна сессия: пусковой скрипт в $TMPDIR, затем окно терминала (или печать команды).
 spawn_one() {
-  local role="$1" msg tmpl line genome="" dir launcher cmd lineage out="" wid tty osa name args pane ppid server att
+  local role="$1" msg tmpl line genome="" dir launcher cmd lineage out="" wid tty osa name args pane ppid server att pred
   lineage="$(child_lineage)"
+  pred="$(predecessor_line "$role")"
   SPAWNED_LINE="$lineage"
   SPAWNED_TTY=""
   name="$(session_name "$role" "$lineage")"
@@ -263,9 +278,9 @@ spawn_one() {
   fi
   # Шаблон — первое сообщение с линией «-» (поколение 0) и именем <name>: без линии, хвоста линии в имени и строки
   # запуска; нет пускового файла — стоп здесь.
-  tmpl="$(first_message "$role" "-" "<name>")"
+  tmpl="$(first_message "$role" "-" "<name>" "" "$pred")"
   line="$(launch_line "$genome" "$lineage" "$role" "$tmpl")" || die "строка запуска не собрана (launch_line.py)"
-  msg="$(first_message "$role" "$lineage" "$name" "$line")"
+  msg="$(first_message "$role" "$lineage" "$name" "$line" "$pred")"
   # Сервер tmux не отвечает (нет tmux, LaunchAgent не поднялся) — окно Terminal, как до OPS-82 (README, PR 2 п. 4).
   if [ "$TERMINAL" = tmux ] && [ "$DRY" = 0 ] && ! python3 -I "$TOOLS/tmux_host.py" ensure >&2; then
     TERMINAL=terminal
@@ -409,7 +424,7 @@ launcher_started() {
 # Сбой — предупреждение: окно уже открыто.
 record() {
   python3 -I "$TOOLS/lineage.py" record --line "$1" --terminal "$2" --window-id "$3" --tty "$4" --role "$5" \
-    ${6:+--pane "$6"} ${7:+--pane-pid "$7"} ${8:+--server "$8"} \
+    ${PRODUCT:+--product "$PRODUCT"} ${6:+--pane "$6"} ${7:+--pane-pid "$7"} ${8:+--server "$8"} \
     || echo "# spawn_session: запись линии $1 не сохранена — окно закроется только по tty" >&2
 }
 
