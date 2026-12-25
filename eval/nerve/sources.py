@@ -32,6 +32,19 @@ def run(cmd, stdin=None, timeout=30):
 _OQ_CACHE = {}
 # RFC 9110 etagc: без пробелов и управляющих символов — тег уходит обратно строкой заголовка в stdin curl.
 _OQ_TAG_RE = re.compile(r'^(W/)?"[\x21\x23-\x7e]*"$')
+# OPS-80: полный список (~1,6 МБ gzip) на медленном канале не дочитывается за 20 с — у полного свой таймаут (как OPS-79
+# в MCP), дельта и мелкие запросы остаются на 20 с. Обрыв тела — сбой с текстом, а не UnicodeDecodeError.
+_OQ_FULL_TIMEOUT_S = int(os.environ.get("NERVE_OQ_FULL_TIMEOUT_S", "") or 120)
+_OQ_SMALL_TIMEOUT_S = 20
+
+
+def _oq_run(cmd, stdin, timeout):
+    try:
+        return run(cmd, stdin=stdin, timeout=timeout + 5)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"очередь: таймаут {timeout} с")
+    except UnicodeDecodeError as e:
+        raise RuntimeError(f"очередь: обрыв тела ответа ({e})")
 
 
 def _oq_get(ctx, collection):
@@ -40,9 +53,9 @@ def _oq_get(ctx, collection):
     url = f"{ctx.cfg['queue']['url'].rstrip('/')}/api/oq/v1/db/{collection}"
     cached = _OQ_CACHE.get(url)
     headers = f"Authorization: Bearer {ctx.oq_token()}\n" + (f"If-None-Match: {cached[0]}\n" if cached else "")
-    code, out, err = run(["curl", "-sS", "-f", "--compressed", "-m", "20", "-H", "@-",
-                          "-w", "\n%{http_code} %{size_download} %{size_header} %{size_request} %header{etag}", url],
-                         stdin=headers)
+    code, out, err = _oq_run(["curl", "-sS", "-f", "--compressed", "-m", str(_OQ_FULL_TIMEOUT_S), "-H", "@-",
+                              "-w", "\n%{http_code} %{size_download} %{size_header} %{size_request} %header{etag}", url],
+                             headers, _OQ_FULL_TIMEOUT_S)
     if code != 0:
         raise RuntimeError(f"очередь {collection}: {err.strip()[:120]}")
     body, _, tail = out.rpartition("\n")
@@ -72,11 +85,13 @@ _OQ_FULL_EVERY = 12 * 3600      # полный список раз в 12 ч — 
 _OQ_DELTA_BACKOFF = 1800        # /changes не ответил (не 410) — 30 мин прежний список, потом новая попытка
 
 
-def _oq_curl(ctx, url):
-    """(HTTP-код, тело) одного запроса к очереди; байты — в счётчик. Без -f: 410 — ответ консоли, а не сбой curl."""
-    code, out, err = run(["curl", "-sS", "--compressed", "-m", "20", "-H", "@-",
-                          "-w", "\n%{http_code} %{size_download} %{size_header} %{size_request}", url],
-                         stdin=f"Authorization: Bearer {ctx.oq_token()}\n")
+def _oq_curl(ctx, url, full=False):
+    """(HTTP-код, тело) одного запроса к очереди; байты — в счётчик. Без -f: 410 — ответ консоли, а не сбой curl.
+    full=True — полный список: таймаут _OQ_FULL_TIMEOUT_S (OPS-80), иначе 20 с."""
+    timeout = _OQ_FULL_TIMEOUT_S if full else _OQ_SMALL_TIMEOUT_S
+    code, out, err = _oq_run(["curl", "-sS", "--compressed", "-m", str(timeout), "-H", "@-",
+                              "-w", "\n%{http_code} %{size_download} %{size_header} %{size_request}", url],
+                             f"Authorization: Bearer {ctx.oq_token()}\n", timeout)
     if code != 0:
         raise RuntimeError(f"очередь /changes: {err.strip()[:120]}")
     body, _, tail = out.rpartition("\n")
@@ -105,7 +120,7 @@ def _oq_delta(ctx, now):
             return _oq_view(st)
         if status != "410":
             raise RuntimeError(f"очередь /changes: HTTP {status}")
-    status, body = _oq_curl(ctx, base)
+    status, body = _oq_curl(ctx, base, full=True)
     if status != "200":
         raise RuntimeError(f"очередь /changes (полный список): HTTP {status}")
     j = json.loads(body)

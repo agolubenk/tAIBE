@@ -207,6 +207,24 @@ class QueuePollTest(unittest.TestCase):
         self.assertFalse(any("If-None-Match" in (stdin or "") for _, stdin, _ in fake.calls))
         self.assertEqual(sources._OQ_CACHE, {})
 
+    def test_full_list_uses_long_timeout(self):
+        seen = []
+        fake = FakeCurl({"items": [], "checks": []})
+        sources.run = lambda cmd, stdin=None, timeout=30: (seen.append((cmd[cmd.index("-m") + 1], timeout)),
+                                                           fake(cmd, stdin, timeout))[1]
+        sources.poll_queue(self.ctx)
+        self.assertTrue(seen)
+        self.assertTrue(all(m == str(sources._OQ_FULL_TIMEOUT_S) for m, _ in seen))
+        self.assertTrue(all(t == sources._OQ_FULL_TIMEOUT_S + 5 for _, t in seen))
+
+    def test_body_break_is_a_failure_not_unicode_error(self):
+        def broken(cmd, stdin=None, timeout=30):
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+        sources.run = broken
+        with self.assertRaises(RuntimeError) as cm:
+            sources._oq_get(self.ctx, "items")
+        self.assertIn("обрыв тела", str(cm.exception))
+
 
 if __name__ == "__main__":
     unittest.main()
