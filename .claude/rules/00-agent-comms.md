@@ -25,14 +25,3 @@ products.
 
 ✅ `GOAL: Find the cause of the 401 on POST /auth/login. CONTEXT: The errors start at a1b2c3 (verified).
 RETURN: the cause and file:line.`
-
-## Waiting subscriptions
-
-- Subscribe to an idle (`notify_when_idle`, an idle Monitor) only for one named expected result.
-- Remove the subscription after that result.
-- Do not open an idle subscription without a named result.
-
-## Live facts
-
-- Do not write the head SHA of an open PR or a task status into text files: role state, handoff, work_state, notes.
-- Write the PR link, and read the live value (`gh pr view`, the board card).
