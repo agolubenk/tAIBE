@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { ToolClient } from "../register.js";
 import { type RegisterTool, run } from "../register-tool.js";
-import { forestCall, id } from "./request.js";
+import { forestCall, id, sessionField } from "./request.js";
 
 const line = z
   .string()
@@ -40,13 +40,19 @@ export function registerForestLineTools(
         "Acknowledge that you read the line's handoff packet. Send back the packet's fingerprint and section fingerprints (and its builtAt); a changed section returns stale with the changed sections and since. A match writes handoff.ack to the journal on each named card and the line actor; a repeated ack writes nothing. Leases are never changed.",
       inputSchema: z.object({
         workspaceId: id,
+        session: sessionField,
         line,
         fingerprint: z.string().min(16).max(128),
         sections,
         builtAt: z.string().optional(),
       }),
     },
-    ({ workspaceId, ...body }) =>
-      run(() => forestCall(client, workspaceId, "/line-packet/ack", { body })),
+    ({ workspaceId, session, ...body }) =>
+      run(() =>
+        forestCall(client, workspaceId, "/line-packet/ack", {
+          body,
+          session,
+        }),
+      ),
   );
 }

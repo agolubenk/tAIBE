@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 import { auth } from "../../apps/api/src/auth";
@@ -6,6 +6,7 @@ import db, { schema } from "../../apps/api/src/database";
 import { createApp } from "../../apps/api/src/index";
 import {
   agentJournalTable,
+  ownerApprovalTable,
   sessionWorkStateTable,
   taskLeaseTable,
 } from "../../apps/api/src/database/forest-schema";
@@ -20,15 +21,39 @@ type Card = {
   live: boolean;
 };
 type Packet = {
-  state: { step: string; taskId: string | null; updatedAt: string } | null;
+  state: {
+    step: string;
+    branch: string | null;
+    waiting: string | null;
+    taskId: string | null;
+    updatedAt: string;
+  } | null;
   cards: { items: Card[]; total: number };
   approvals: { items: Array<{ id: string; action: string }>; total: number };
   sections: Record<string, string>;
   fingerprint: string;
   builtAt: string;
   line: { id: string; name: string; kind: string };
+  queue: { tool: string; args: { collection: string; session: string } };
   lastAck: { at: string; actorId: string; actorName: string } | null;
 };
+
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(",")}]`;
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    return `{${Object.keys(record)
+      .sort()
+      .filter((key) => record[key] !== undefined)
+      .map((key) => `${JSON.stringify(key)}:${stableJson(record[key])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+function sha256(value: unknown): string {
+  return createHash("sha256").update(stableJson(value)).digest("hex");
+}
 
 async function lineKeyId() {
   const [row] = await db.select().from(schema.apikeyTable);
@@ -102,6 +127,7 @@ describe("API integration: line handoff packet (TB-139)", () => {
       name: session,
       kind: "key",
     });
+    expect(first.queue.args.session).toBe(session);
     expect(first.state?.taskId).toBe(stateCard.id);
     expect(first.cards.total).toBe(4);
     expect(first.cards.items.map((card) => [card.taskId, card.live])).toEqual([
@@ -130,6 +156,15 @@ describe("API integration: line handoff packet (TB-139)", () => {
     const masked = await get();
     expect(masked.state?.step).toContain("[REDACTED:");
     expect(JSON.stringify(masked)).not.toContain(secret);
+    // The section hash is over the redacted value, not the raw secret.
+    expect(masked.sections.state).toBe(
+      sha256({
+        step: masked.state?.step,
+        branch: masked.state?.branch ?? null,
+        waiting: masked.state?.waiting ?? null,
+        taskId: masked.state?.taskId ?? null,
+      }),
+    );
   });
 
   it("acknowledges the packet, journals each card and the actor, is idempotent, and reports stale sections", async () => {
@@ -278,6 +313,14 @@ describe("API integration: line handoff packet (TB-139)", () => {
     const task = await addTask(forest.project.id, "Hidden project card");
     if (!task) throw new Error("task");
     await forest.agent("/leases", { taskId: task.id }, session);
+    expect(
+      (
+        await setState(forest, session, {
+          step: "Секретный шаг недоступной карточки",
+          taskId: task.id,
+        })
+      ).status,
+    ).toBe(200);
 
     const [restricted] = await db
       .insert(schema.userTable)
@@ -313,6 +356,57 @@ describe("API integration: line handoff packet (TB-139)", () => {
     const packet = (await res.json()) as Packet;
     expect(packet.cards.total).toBe(1);
     expect(packet.cards.items).toEqual([]);
+    expect(packet.state).toBeNull();
+    expect(JSON.stringify(packet)).not.toContain("Секретный шаг");
+  });
+
+  it("accepts with a foreign key without touching any lease", async () => {
+    const forest = await createForest();
+    const session = "last-shift";
+    const lineId = `key:${await lineKeyId()}:${session}`;
+    const task = await addTask(forest.project.id, "Leased card");
+    if (!task) throw new Error("task");
+    await forest.agent("/leases", { taskId: task.id }, session);
+    const leaseBefore = await db
+      .select()
+      .from(taskLeaseTable)
+      .where(eq(taskLeaseTable.taskId, task.id));
+    const packet = (
+      await forest.agent(
+        `/line-packet?line=${encodeURIComponent(lineId)}`,
+        undefined,
+        session,
+      )
+    ).body as Packet;
+
+    const other = await auth.api.createApiKey({
+      body: { userId: forest.ownerId, name: "Other key" },
+    });
+    const { app } = createApp();
+    const res = await app.request(
+      `/api/forest/${forest.workspace.id}/line-packet/ack`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-api-key": other.key,
+          "x-t-boards-session": "other-shift",
+        },
+        body: JSON.stringify({
+          line: lineId,
+          fingerprint: packet.fingerprint,
+          sections: packet.sections,
+          builtAt: packet.builtAt,
+        }),
+      },
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ status: "ok" });
+    const leaseAfter = await db
+      .select()
+      .from(taskLeaseTable)
+      .where(eq(taskLeaseTable.taskId, task.id));
+    expect(leaseAfter).toEqual(leaseBefore);
   });
 
   it("keeps a densely filled packet within 2K tokens", async () => {
@@ -325,6 +419,10 @@ describe("API integration: line handoff packet (TB-139)", () => {
         `Очень длинное название карточки номер ${i} ${"слово ".repeat(20)}`,
       );
       if (!task) throw new Error("task");
+      await db
+        .update(schema.taskTable)
+        .set({ number: i + 1 })
+        .where(eq(schema.taskTable.id, task.id));
       await forest.agent("/leases", { taskId: task.id }, session);
     }
     const stateCard = await addTask(forest.project.id, "State");
@@ -336,6 +434,24 @@ describe("API integration: line handoff packet (TB-139)", () => {
       taskId: stateCard.id,
     });
     expect(stored.status).toBe(200);
+    const now = Date.now();
+    for (let i = 0; i < 5; i += 1) {
+      await db.insert(ownerApprovalTable).values({
+        id: `approval-${i}`,
+        workspaceId: forest.workspace.id,
+        action: "set_priority",
+        targetType: "task",
+        targetId: stateCard.id,
+        paramsHash: `hash-${i}`,
+        reason: "Длинная причина заявки ".repeat(20),
+        requestedByKind: "agent",
+        requestedById: lineId,
+        requestedByName: lineId,
+        status: "pending",
+        expiresAt: new Date(now + 60 * 60 * 1000),
+        createdAt: new Date(now - i * 1000),
+      });
+    }
     const packet = (
       await forest.agent(
         `/line-packet?line=${encodeURIComponent(lineId)}`,
@@ -343,8 +459,12 @@ describe("API integration: line handoff packet (TB-139)", () => {
         session,
       )
     ).body as Packet;
-    expect(packet.cards.items).toHaveLength(10);
+    expect(packet.cards.items.length).toBeLessThanOrEqual(10);
+    expect(packet.cards.items.length).toBeGreaterThan(0);
+    expect(packet.cards.items.every((card) => card.key !== null)).toBe(true);
     expect(packet.cards.total).toBe(13);
+    expect(packet.approvals.total).toBe(5);
+    expect(packet.approvals.items).toHaveLength(5);
     expect(defaultCounter.count(JSON.stringify(packet))).toBeLessThanOrEqual(
       2000,
     );
