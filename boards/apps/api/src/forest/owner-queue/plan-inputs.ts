@@ -12,7 +12,7 @@ import type { QueueDoc } from "./queue-client";
 export const INPUT_DAYS = 7;
 export const INPUT_MS = INPUT_DAYS * 24 * 60 * 60 * 1000;
 const CARD_KEY = /\b[A-Z][A-Z0-9]{1,9}-\d{1,6}\b/g;
-const ROW_ID = /\bw-[a-z0-9-]+\b/g;
+const ROW_ID = /\b(?:[a-z0-9-]+-)?w-[a-z0-9-]+\b/g;
 const ANSWERED_KINDS = new Set(["decision", "check"]);
 
 export const inputsRowId = (product: string) =>

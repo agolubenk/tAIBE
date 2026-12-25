@@ -106,12 +106,13 @@ class PlanTest(unittest.TestCase):
     """SE-65 (F1): the next card comes from the product's plan rows, in row order, the board's law inside a row."""
 
     def test_rows_of_a_product_and_of_the_default_product(self):
-        docs = [row('w-taibe-a'), row('w-n-high'), row('w-taibe-owner', who='owner'), row('w-taibe-b', status='blocked'),
-                row('w-taibe-c', status='done'), {'id': 'w-taibe-focus-doc', 'data': {'kind': 'focus'}},
-                row('track-x'), row('w-taibe-old', archived=True)]
+        docs = [row('w-taibe-a'), row('taibe-w-b'), row('w-n-high'), row('w-taibe-owner', who='owner'),
+                row('w-taibe-b', status='blocked'), row('w-taibe-c', status='done'),
+                {'id': 'w-taibe-focus-doc', 'data': {'kind': 'focus'}}, row('track-x'), row('w-taibe-old', archived=True),
+                row('nope-w-1')]
         taibe = [r for r, _ in q.plan_rows(docs, 'taibe', 'hr-helper', ['hr-helper', 'taibe'])]
         hr = [r for r, _ in q.plan_rows(docs, 'hr-helper', 'hr-helper', ['hr-helper', 'taibe'])]
-        self.assertEqual(taibe, ['w-taibe-a'])
+        self.assertEqual(taibe, ['w-taibe-a', 'taibe-w-b'])
         self.assertEqual(hr, ['w-n-high'])
 
     def test_rank_focus_order_first_then_plan_start_then_undated_last(self):

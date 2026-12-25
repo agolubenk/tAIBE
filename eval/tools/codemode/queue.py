@@ -225,12 +225,12 @@ def _slugs(root=ROOT):
 
 
 def row_owns(rid, slug, default, slugs):
-    """R-4 для строк плана: строка `w-<slug>-…` принадлежит продукту; строки без чужого префикса — продукту
-    по умолчанию (та же логика, что у `queue_focus.plan_rows`)."""
-    others = tuple(f"w-{s}-" for s in slugs if s != default)
-    if slug != default:
-        return rid.startswith(f"w-{slug}-")
-    return not any(rid.startswith(p) for p in others)
+    """R-4 для строк плана: строка `w-<slug>-…` или `<slug>-w-…` принадлежит продукту (побеждает самый длинный
+    slug); строки `w-…` без чужого префикса — продукту по умолчанию (та же логика, что у `queue_focus.plan_rows`)."""
+    owners = [s for s in slugs if rid.startswith(f"w-{s}-") or rid.startswith(f"{s}-w-")]
+    if owners:
+        return max(owners, key=len) == slug
+    return slug == default and rid.startswith("w-")
 
 
 def _work_docs(base, value, get=net.get, timeout=net.TIMEOUT):
@@ -284,7 +284,7 @@ def plan_rows(docs, slug, default, slugs):
         d = doc.get("data") or {}
         if not isinstance(d, dict):
             raise TypeError("data")
-        if not rid.startswith("w-") or d.get("kind") or d.get("archived"):
+        if d.get("kind") or d.get("archived"):
             continue
         if not row_owns(rid, slug, default, slugs) or d.get("status") in NOT_ROWS or d.get("who") == "owner":
             continue
