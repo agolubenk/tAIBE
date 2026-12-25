@@ -23,7 +23,9 @@ import {
   shutdownWebSocketAdapter,
 } from "../../../apps/api/src/ws/index";
 import {
+  forgetRevokedSessions,
   readSessionsRevoked,
+  revokedSession,
   SESSION_REPLACED_CODE,
   SESSIONS_REVOKED,
 } from "../../../apps/api/src/ws/session-connections";
@@ -140,6 +142,20 @@ describe("revokeSessionConnections — TB-31 R-5 «Сокеты»", () => {
     expect(mine.close).toHaveBeenCalled();
     expect(theirs.close).not.toHaveBeenCalled();
     expect(theirProject.close).not.toHaveBeenCalled();
+  });
+
+  it("remembers a revoked session so a socket opened late still closes (TB-281)", async () => {
+    forgetRevokedSessions();
+    expect(revokedSession("s-gone")).toBeNull();
+
+    await revokeSessionConnections("user-1", ["s-gone"], "revoked");
+    expect(revokedSession("s-gone")).toBe("revoked");
+
+    await revokeSessionConnections("user-1", ["s-replaced"], "replaced");
+    expect(revokedSession("s-replaced")).toBe("replaced");
+    expect(revokedSession("s-other")).toBeNull();
+    expect(revokedSession(undefined)).toBeNull();
+    forgetRevokedSessions();
   });
 
   it("an empty list closes nothing", async () => {
