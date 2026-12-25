@@ -423,6 +423,9 @@ details.sess > summary:focus-visible { outline: 2px solid var(--accent); outline
 .sess-other { display: grid; gap: 6px; }
 .sess-stale { margin: 0; color: var(--warn); font-size: 14px; }
 .sess-asof { margin: 0; font-size: 12px; font-weight: 400; }
+.sess-health { margin: 0; font-size: 13px; color: var(--muted); }
+.sess-health .is-over { color: var(--warn); font-weight: 600; }
+.sess-health.is-none { color: var(--muted); }
 .rep-wrap { overflow-x: auto; }
 table.rep { width: 100%; border-collapse: collapse; font-size: 13px; min-width: 640px; }
 table.rep th, table.rep td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }

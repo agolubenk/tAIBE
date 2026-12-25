@@ -13,6 +13,7 @@
  */
 export const SESS_PURE = String.raw`
 var OQS_STALE_S = 600, OQS_HANDOFF = 0.85, OQS_POLL_MS = 60000;
+var OQS_HEALTH_STALE_S = 7200, OQS_ROLE_NORM = 2;
 var OQS_STATUS = { busy: 'работает', idle: 'простаивает', waiting: 'ждёт ввода', shell: 'оболочка' };
 var OQS_ACK = { ack: 'наследник принял', wait: 'ждёт приёма', gone: 'предшественник закрыт' };
 function oqsEsc(s) {
@@ -62,6 +63,23 @@ function oqsSession(s, offMin) {
       : '<span class="sess-pct sess-none">контекст: нет данных</span>') +
     '</div>';
 }
+/** Строка здоровья продукта (SE-102): «сессии: роль → n» по живым сессиям снимка; роль выше нормы (2) — красным;
+ *  отметка старше 2 ч — серым «нет данных». */
+function oqsHealth(p, nowMs) {
+  var at = p && typeof p.at === 'string' ? Date.parse(p.at) : NaN;
+  if (!isFinite(at) || nowMs - at > OQS_HEALTH_STALE_S * 1000) return '<p class="sess-health is-none">сессии: нет данных</p>';
+  var counts = {}, n = 0;
+  (p.roles || []).forEach(function (r) {
+    var live = (r.chain || []).filter(function (s) { return !s.end; }).length;
+    if (live) { counts[r.role] = (counts[r.role] || 0) + live; n += live; }
+  });
+  var other = (p.other || []).length, keys = Object.keys(counts).sort(), parts = [];
+  keys.forEach(function (k) {
+    parts.push('<span class="' + (counts[k] > OQS_ROLE_NORM ? 'is-over' : '') + '">' + oqsEsc(k) + ' → ' + counts[k] + '</span>');
+  });
+  if (other) parts.push('<span class="is-unknown">без роли → ' + other + '</span>');
+  return '<p class="sess-health">сессии: ' + (parts.length ? parts.join(' · ') : 'нет живых') + '</p>';
+}
 function oqsHand(h, offMin) {
   var t = ['передача ' + oqsHM(h.at, offMin)];
   if (h.why === 'ctx') t.push('порог контекста');
@@ -86,6 +104,7 @@ function oqsRender(view, nowMs, offMin) {
     html += '<div class="sess-prod' + (fresh.state === 'ok' ? '' : ' is-stale') + '"><h3>' + oqsEsc(p.slug) +
       ' <span class="sess-asof">снимок ' + oqsHM(fresh.at, offMin) + '</span></h3>';
     if (fresh.state !== 'ok') html += '<p class="sess-stale">Нет данных с ' + (oqsHM(fresh.at, offMin) || '—') + ' — Mac не на связи, ниже последний снимок.</p>';
+    html += oqsHealth(p, nowMs);
     if (coord) html += '<ul class="sess-tree">' + oqsRole(coord, offMin).replace(/<\/li>$/, rest ? '<ul class="sess-tree">' + rest + '</ul></li>' : '</li>') + '</ul>';
     else if (rest) html += '<ul class="sess-tree">' + rest + '</ul>';
     if (other.length) html += '<h4>Сессии без роли</h4><div class="sess-other">' + other.map(function (s) { return oqsSession(s, offMin); }).join('') + '</div>';
