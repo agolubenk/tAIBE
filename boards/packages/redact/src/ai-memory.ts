@@ -1,9 +1,15 @@
 // IDEA-63: secret templates ported from akitaonrails/ai-memory
 // (MIT, Copyright (c) 2026 Fabio Akita), crates/ai-memory-core/src/sanitize.rs,
-// commit 1c50622 (2026-10-31). Only the missing shapes are ported; the
-// existing detectors in index.ts already cover the shared ones (PEM, bearer,
-// sk-, GitHub, AWS, Slack xox*, JWTs, URL credentials, and the generic env
-// assignment rules).
+// commit 1c50622 (2026-10-31). The full MIT notice is in
+// LICENSE.ai-memory next to this file.
+//
+// Ported shapes: Google auth / OAuth refresh, Meta, GHL, Slack app, base64
+// JSON, Telegram documented, and env suffixes (KEY_ID, PASSPHRASE,
+// SIGNING_KEY, PEPPER, SALT). Existing detectors in index.ts cover PEM,
+// bearer, sk-, GitHub, AWS, Slack xox*, JWTs, URL credentials and the generic
+// env assignment rules. Deliberately out of scope from upstream: kebab
+// auth-header names, credential paths (.ssh/.aws/.kube) and the generic
+// *_CREDENTIAL(S) / *_PRIVATE_KEY env rule.
 import type { Detector, RedactHit } from "./index.js";
 
 type Kind = RedactHit["kind"];
@@ -15,20 +21,6 @@ function collect(pattern: RegExp, kind: Kind): Detector {
     for (const match of text.matchAll(pattern)) {
       const start = match.index;
       hits.push({ kind, start, end: start + match[0].length });
-    }
-    return hits;
-  };
-}
-
-function collectGroup(pattern: RegExp, kind: Kind, group: number): Detector {
-  return (text) => {
-    const hits: RedactHit[] = [];
-    pattern.lastIndex = 0;
-    for (const match of text.matchAll(pattern)) {
-      const value = match[group];
-      if (value === undefined) continue;
-      const start = match.index + match[0].indexOf(value);
-      hits.push({ kind, start, end: start + value.length });
     }
     return hits;
   };
@@ -72,17 +64,16 @@ export const base64JsonToken = collect(
 // Telegram's documented bot-token shape without the `AA` anchor (the existing
 // telegramToken detector covers `AA…` and the long-tail form).
 export const telegramDocumented = collect(
-  /(?<![0-9])[0-9]{6,10}:(?:AA[A-Za-z0-9_-]{30,}|[A-Za-z0-9_-]{34,35})(?![A-Za-z0-9_-])/g,
+  /\b[0-9]{6,10}:(?:AA[A-Za-z0-9_-]{30,}|[A-Za-z0-9_-]{34,35})(?![A-Za-z0-9_-])/g,
   "api_key",
 );
 
 // Environment suffixes one step outside `*_KEY`/`*_TOKEN`/`*_SECRET`:
 // `*_KEY_ID`, `*_PASSPHRASE`, `*_SIGNING_KEY`, `*_PEPPER`, `*_SALT`.
-export const envSuffixSecret = collectGroup(
-  /(?<![A-Z0-9_])[A-Z][A-Z0-9_]*_(?:KEY_ID|PASSPHRASE|SIGNING_KEY|PEPPER|SALT)["']?[ \t]*(?::=|=>|=(?!=+(?:[\s"'`]|$))|:)[ \t]*["'`]?(?!\[REDACTED|\$)([^"'`\s,;]+)/g,
-  "password_assignment",
-  1,
-);
+// Matched through index.ts's collectGroup so the value filter, annotation
+// context and second-pass guard stay shared with the other assignments.
+export const envSuffixSecretPattern =
+  /(?<![A-Z0-9_])[A-Z][A-Z0-9_]*_(?:KEY_ID|PASSPHRASE|SIGNING_KEY|PEPPER|SALT)["']?[ \t]*(?::=|=>|=(?!=+(?:[\s"'`]|$))|:)[ \t]*["'`]?(?!\[REDACTED|\$)([^"'`\s,;]+)/g;
 
 export const aiMemoryDetectors: Detector[] = [
   googleAuthKey,
@@ -92,5 +83,4 @@ export const aiMemoryDetectors: Detector[] = [
   slackAppToken,
   base64JsonToken,
   telegramDocumented,
-  envSuffixSecret,
 ];

@@ -114,11 +114,39 @@ describe("ai-memory templates", () => {
       "pit-stop-strategy-analysis",
       "the signing key is in the vault",
       "Key ID: abc",
+      "EAA is an airport code",
+      "eyJhIjoi short blob",
+      "const JWT_SIGNING_KEY: string = process.env.KEY;",
+      "type Cfg = { PASSWORD_SALT: string; HASH_PEPPER: string };",
     ]) {
-      expect(redact(text).hits.filter((h) => h.kind === "api_key")).toEqual([]);
-      expect(
-        redact(text).hits.filter((h) => h.kind === "password_assignment"),
-      ).toEqual([]);
+      expect(redact(text).hits).toEqual([]);
     }
+  });
+
+  it("masks only the value when it repeats the name", () => {
+    expect(redact("PASSWORD_SALT=PASSWORD").text).toBe(
+      "PASSWORD_SALT=[REDACTED:password_assignment]",
+    );
+    expect(redact("DEPLOY_PASSPHRASE = PASSPHRASE_1").text).toBe(
+      "DEPLOY_PASSPHRASE = [REDACTED:password_assignment]",
+    );
+  });
+
+  it("does not change on a second pass", () => {
+    for (const text of [
+      "A_PEPPER := 1234567890",
+      "A_PEPPER => 1234567890",
+      "PASSWORD_SALT: abcdef123456",
+      "FOO_SALT=SALT",
+    ]) {
+      const once = redact(text).text;
+      expect(redact(once).text).toBe(once);
+    }
+  });
+
+  it("masks a colon-separated env value", () => {
+    expect(redact("PASSWORD_SALT: abcdef123456").text).toBe(
+      "PASSWORD_SALT: [REDACTED:password_assignment]",
+    );
   });
 });
