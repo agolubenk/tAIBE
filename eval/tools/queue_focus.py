@@ -332,26 +332,31 @@ def plan(product=None, top=5, root=ROOT, docs=None, today=None):
     docs = fetch_work(root, product=product) if docs is None else docs
     today = today or date.today().isoformat()
     order = next(((d.get('data') or {}).get('rows') or [] for d in docs if d.get('id') == 'focus-%s' % product), [])
-    rows, late = [], 0
+    rows, late = [], []
     for rid, d in plan_rows(docs, product, default, slugs):
         if deferred(d.get('planStart'), today):
-            late += 1
+            late.append({'row': rid, 'planStart': str(d.get('planStart') or '')[:10]})
         else:
             rows.append((rid, d))
+    late.sort(key=lambda r: (r['planStart'], r['row']))
     rows = rank_rows(rows, order)
-    return {'product': product, 'rows': len(rows), 'deferred': late, 'next': plan_next(rows, top)}
+    return {'product': product, 'rows': len(rows), 'deferred': len(late), 'deferredRows': late,
+            'next': plan_next(rows, top)}
 
 
 def render_plan(result):
-    late = '; ждут planStart %d' % result['deferred'] if result.get('deferred') else ''
+    late = '; ждут planStart %d' % result.get('deferred') if result.get('deferred') else ''
     if not result['next']:
-        return ('План %s: свободных карточек в строках нет (%d строк%s). Не бери работу вне плана — спроси координатора.'
-                % (result['product'], result['rows'], late))
-    lines = ['Следующее по плану %s (строк %d%s; возьми первое, аренда занята — следующее):'
-             % (result['product'], result['rows'], late)]
-    for i in result['next']:
-        lines.append('  %s · %s · %s · строка %s (#%d) · %s' % (i['key'], i['why'], i['status'], i['row'], i['rank'],
-                                                              i['title'][:70]))
+        lines = ['План %s: свободных карточек в строках нет (%d строк%s). Не бери работу вне плана — спроси координатора.'
+                 % (result['product'], result['rows'], late)]
+    else:
+        lines = ['Следующее по плану %s (строк %d%s; возьми первое, аренда занята — следующее):'
+                 % (result['product'], result['rows'], late)]
+        for i in result['next']:
+            lines.append('  %s · %s · %s · строка %s (#%d) · %s' % (i['key'], i['why'], i['status'], i['row'],
+                                                                  i['rank'], i['title'][:70]))
+    for r in result.get('deferredRows') or []:
+        lines.append('  отложено до %s: строка %s' % (r['planStart'], r['row']))
     return '\n'.join(lines)
 
 

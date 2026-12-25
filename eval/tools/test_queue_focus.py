@@ -185,7 +185,9 @@ class PlanTest(unittest.TestCase):
         res = q.plan('taibe', root=os.path.join(HERE, '..', '..'), docs=docs, today='2026-12-25')
         self.assertEqual([i['key'] for i in res['next']], ['TB-1', 'TB-2'])
         self.assertEqual((res['rows'], res['deferred']), (2, 1))
+        self.assertEqual(res['deferredRows'], [{'row': 'w-taibe-later', 'planStart': '2027-01-12'}])
         self.assertIn('ждут planStart 1', q.render_plan(res))
+        self.assertIn('отложено до 2027-01-12: строка w-taibe-later', q.render_plan(res))
         only_later = q.plan('taibe', root=os.path.join(HERE, '..', '..'),
                             docs=[row('w-taibe-later', [card('SE-1')], planStart='2027-01-12')], today='2026-12-25')
         self.assertEqual(only_later['next'], [])
