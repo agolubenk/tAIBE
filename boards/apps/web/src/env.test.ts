@@ -73,7 +73,7 @@ describe("runtime environment and the asset cache", () => {
 
     run();
     expect(readFileSync(cspInclude, "utf8")).toContain(
-      "add_header Content-Security-Policy-Report-Only ",
+      "add_header Content-Security-Policy ",
     );
     const expected = "location = /assets/auth-a1.js { expires epoch; }";
     expect(readFileSync(include, "utf8")).toContain(expected);
@@ -102,7 +102,7 @@ function renderCsp(env: Record<string, string>) {
   );
   const line = output.split("\n").find((row) => row.startsWith("add_header"));
   const match = line?.match(
-    /^add_header Content-Security-Policy-Report-Only "([^"]*)" always;$/,
+    /^add_header Content-Security-Policy "([^"]*)" always;$/,
   );
   if (!match) throw new Error(`unexpected nginx line: ${output}`);
   return Object.fromEntries(
