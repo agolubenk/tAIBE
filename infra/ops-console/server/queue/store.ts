@@ -87,6 +87,8 @@ const itemSchema = z
     after: z.string().max(12_000).optional(),
     cmd: z.string().max(8000).optional(),
     cmd2: z.string().max(8000).optional(),
+    // Общая Base64-основа команд cmd и cmd2: в хранилище один раз, в ответах — как раньше (OPS-18, AC-2).
+    b64: z.string().max(8000).optional(),
     field: z.string().max(120).optional(),
     placeholder: z.string().max(120).optional(),
     // Подписи и подсказки хранятся целиком, страница сама обрезает при показе (label 120, hint 60, метка 40).
@@ -178,9 +180,34 @@ export function isCollection(v: string): v is Collection {
 
 const has = (a: Actor, s: Scope) => a.scopes.includes('owner') || a.scopes.includes(s)
 
+const B64_REF = '{{b64}}'
+const B64_RUN = /[A-Za-z0-9+/]{200,}={0,2}/g
+
+/** Дубликат Base64 из cmd и cmd2 хранится один раз полем b64 (OPS-18, AC-2). */
+export function packB64(data: Record<string, unknown>): Record<string, unknown> {
+  const { cmd, cmd2 } = data
+  if (typeof cmd !== 'string' || typeof cmd2 !== 'string') return data
+  const shared = (cmd.match(B64_RUN) ?? []).filter((run) => cmd2.includes(run)).sort((a, b) => b.length - a.length)[0]
+  if (!shared) return data
+  return { ...data, b64: shared, cmd: cmd.split(shared).join(B64_REF), cmd2: cmd2.split(shared).join(B64_REF) }
+}
+
+/** Развёртка b64 обратно в cmd и cmd2: страница и бот видят прежние команды целиком. */
+export function unpackB64(data: Record<string, unknown>): Record<string, unknown> {
+  const b64 = data.b64
+  if (typeof b64 !== 'string') return data
+  const { b64: _b64, ...rest } = data
+  for (const key of ['cmd', 'cmd2']) {
+    const value = rest[key]
+    if (typeof value === 'string') rest[key] = value.split(B64_REF).join(b64)
+  }
+  return rest
+}
+
 export function parseDoc(row: typeof oqDocs.$inferSelect): Doc {
+  const data = JSON.parse(row.dataJson) as Record<string, unknown>
   return {
-    id: row.id, data: JSON.parse(row.dataJson) as Record<string, unknown>, version: row.version,
+    id: row.id, data: row.collection === 'items' ? unpackB64(data) : data, version: row.version,
     updatedAt: row.updatedAt.getTime(), createdAt: row.createdAt.getTime(), product: row.product,
   }
 }
@@ -382,7 +409,8 @@ export async function writeDocIn(
   }
   const parsed = SCHEMAS[collection].safeParse(merged)
   if (!parsed.success) throw apiError(422, `Неверный документ: ${parsed.error.issues.map((i) => `${i.path.join('.') || '—'}: ${i.message}`).join('; ').slice(0, 400)}`)
-  const json = JSON.stringify(parsed.data)
+  const stored = collection === 'items' ? packB64(parsed.data as Record<string, unknown>) : parsed.data
+  const json = JSON.stringify(stored)
   if (Buffer.byteLength(json) > MAX_DOC_BYTES) throw apiError(422, 'Документ больше 48 КБ')
   authorize(actor, collection, before, parsed.data as Record<string, unknown>, data, { inbox, server: !owner && serverItem, now: at.getTime(), takeover: opts.takeover, release: opts.release })
   const version = (row?.version ?? 0) + 1
@@ -404,7 +432,7 @@ export async function writeDocIn(
       }
     }
   }
-  return { id, data: parsed.data as Record<string, unknown>, version, updatedAt: at.getTime(), createdAt: (row?.createdAt ?? at).getTime(), product }
+  return { id, data: collection === 'items' ? unpackB64(stored as Record<string, unknown>) : parsed.data as Record<string, unknown>, version, updatedAt: at.getTime(), createdAt: (row?.createdAt ?? at).getTime(), product }
 }
 
 type Row = typeof oqDocs.$inferSelect
@@ -553,7 +581,7 @@ export async function importDoc(collection: Collection, id: string, data: Record
   if (!DOC_ID.test(id)) return 'invalid'
   const parsed = SCHEMAS[collection].safeParse(data)
   if (!parsed.success) return 'invalid'
-  const json = JSON.stringify(parsed.data)
+  const json = JSON.stringify(collection === 'items' ? packB64(parsed.data as Record<string, unknown>) : parsed.data)
   const pairCol = collection === 'checks' ? 'items' : collection === 'items' ? 'checks' : null
   // Справочник — до транзакции (внутри неё чтения только через w); проверка «уже есть» — внутри, рядом со вставкой.
   const products = all ?? (await listProducts())
