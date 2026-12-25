@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { defaultCounter } from "@kaneo/agent-format";
 import { redactDeep } from "@kaneo/redact/restore";
 import { and, desc, eq, gt, gte, inArray, sql } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
@@ -27,6 +28,7 @@ export const LINE_PACKET_VERSION = 1;
 export const LINE_PACKET_CARDS_MAX = 10;
 export const LINE_PACKET_APPROVALS_MAX = 5;
 export const LINE_PACKET_WINDOW_MS = 24 * 60 * 60 * 1000;
+export const LINE_PACKET_TOKEN_BUDGET = 2000;
 
 const TEXT_MAX = {
   name: 80,
@@ -36,6 +38,7 @@ const TEXT_MAX = {
   waiting: 200,
   reason: 200,
 } as const;
+type Caps = { [K in keyof typeof TEXT_MAX]: number };
 
 const SECTIONS = ["line", "state", "cards", "approvals", "queue"] as const;
 export type LinePacketSection = (typeof SECTIONS)[number];
@@ -254,10 +257,12 @@ export async function buildLinePacket({
         )
     : [];
 
-  const stateAccessible = stateRow?.taskId
-    ? knownTasks.some(
-        (task) => task.taskId === stateRow.taskId && task.accessible,
-      )
+  const stateAccessible = stateRow
+    ? stateRow.taskId
+      ? knownTasks.some(
+          (task) => task.taskId === stateRow.taskId && task.accessible,
+        )
+      : true
     : false;
 
   const rank = (taskId: string) => {
@@ -283,7 +288,7 @@ export async function buildLinePacket({
         task.number != null
           ? `${task.projectSlug.toUpperCase()}-${task.number}`
           : null,
-      title: clip(task.title, TEXT_MAX.title) ?? "",
+      title: task.title,
       projectId: task.projectId,
       live: leasesById.get(task.taskId)?.live ?? false,
     }));
@@ -307,15 +312,13 @@ export async function buildLinePacket({
     )
     .orderBy(desc(ownerApprovalTable.createdAt));
 
-  const approvalItems = approvalRows
-    .slice(0, LINE_PACKET_APPROVALS_MAX)
-    .map((row) => ({
-      id: row.id,
-      action: row.action,
-      targetId: row.targetId,
-      reason: clip(row.reason, TEXT_MAX.reason),
-      createdAt: row.createdAt.toISOString(),
-    }));
+  const approvalItems = approvalRows.map((row) => ({
+    id: row.id,
+    action: row.action,
+    targetId: row.targetId,
+    reason: row.reason,
+    createdAt: row.createdAt.toISOString(),
+  }));
 
   const lineName =
     stateRow?.actorName ||
@@ -328,20 +331,27 @@ export async function buildLinePacket({
     builtAt: now.toISOString(),
     line: {
       id: lineId,
-      name: clip(lineName, TEXT_MAX.name) ?? ref.base,
+      name: lineName ?? ref.base,
       kind: ref.kind,
     },
-    state: stateRow
-      ? {
-          step: clip(stateRow.step, TEXT_MAX.step) ?? "",
-          branch: clip(stateRow.branch, TEXT_MAX.branch),
-          waiting: clip(stateRow.waiting, TEXT_MAX.waiting),
-          taskId: stateAccessible ? stateRow.taskId : null,
-          updatedAt: stateRow.updatedAt.toISOString(),
-        }
-      : null,
+    state:
+      stateAccessible && stateRow
+        ? {
+            step: stateRow.step,
+            branch: stateRow.branch,
+            waiting: stateRow.waiting,
+            taskId: stateRow.taskId,
+            updatedAt: stateRow.updatedAt.toISOString(),
+          }
+        : null,
     cards: {
-      items: cards,
+      items: cards.map((card) => ({
+        taskId: card.taskId,
+        key: card.key,
+        title: card.title,
+        projectId: card.projectId,
+        live: card.live,
+      })),
       total: knownTasks.length,
     },
     approvals: {
@@ -350,7 +360,10 @@ export async function buildLinePacket({
     },
     queue: {
       tool: "oq_list" as const,
-      args: { collection: "items" as const, session: lineId },
+      args: {
+        collection: "items" as const,
+        session: ref.label ?? ref.base,
+      },
       note: "Pass this call through the owner-queue MCP; the board does not read the queue.",
     },
   };
@@ -373,19 +386,97 @@ export async function buildLinePacket({
     )
     .orderBy(desc(agentJournalTable.createdAt))
     .limit(1);
-  const redacted = redactDeep(raw);
-  const prints = fingerprints(redacted);
+
+  const safe = redactDeep(raw);
+  const lastAck = ackRow
+    ? {
+        at: ackRow.createdAt.toISOString(),
+        actorId: ackRow.actorId,
+        actorName: ackRow.actorName,
+      }
+    : null;
+
+  let scale = 1;
+  let cardLimit = LINE_PACKET_CARDS_MAX;
+  let approvalLimit = LINE_PACKET_APPROVALS_MAX;
+  let packet = renderPacket(
+    safe,
+    capsFor(scale),
+    cardLimit,
+    approvalLimit,
+    lastAck,
+  );
+  let guard = 0;
+  while (
+    defaultCounter.count(JSON.stringify(packet)) > LINE_PACKET_TOKEN_BUDGET &&
+    guard < 40
+  ) {
+    guard += 1;
+    if (scale > 0.125) scale = Math.max(0.125, scale * 0.8);
+    else if (approvalLimit > 0) approvalLimit -= 1;
+    else if (cardLimit > 0) cardLimit -= 1;
+    else scale = Math.max(0.01, scale * 0.5);
+    packet = renderPacket(
+      safe,
+      capsFor(scale),
+      cardLimit,
+      approvalLimit,
+      lastAck,
+    );
+  }
+  return packet;
+}
+
+function capsFor(scale: number): Caps {
   return {
-    ...redacted,
-    lastAck: ackRow
+    name: Math.max(8, Math.floor(TEXT_MAX.name * scale)),
+    title: Math.max(8, Math.floor(TEXT_MAX.title * scale)),
+    step: Math.max(8, Math.floor(TEXT_MAX.step * scale)),
+    branch: Math.max(8, Math.floor(TEXT_MAX.branch * scale)),
+    waiting: Math.max(8, Math.floor(TEXT_MAX.waiting * scale)),
+    reason: Math.max(8, Math.floor(TEXT_MAX.reason * scale)),
+  };
+}
+
+function renderPacket(
+  safe: Omit<LinePacket, "fingerprint" | "sections" | "lastAck">,
+  caps: Caps,
+  cardLimit: number,
+  approvalLimit: number,
+  lastAck: LinePacket["lastAck"],
+): LinePacket {
+  const packet: Omit<LinePacket, "fingerprint" | "sections" | "lastAck"> = {
+    ...safe,
+    line: {
+      ...safe.line,
+      name: clip(safe.line.name, caps.name) ?? safe.line.id,
+    },
+    state: safe.state
       ? {
-          at: ackRow.createdAt.toISOString(),
-          actorId: ackRow.actorId,
-          actorName: ackRow.actorName,
+          step: clip(safe.state.step, caps.step) ?? "",
+          branch: clip(safe.state.branch, caps.branch),
+          waiting: clip(safe.state.waiting, caps.waiting),
+          taskId: safe.state.taskId,
+          updatedAt: safe.state.updatedAt,
         }
       : null,
-    ...prints,
+    cards: {
+      items: safe.cards.items.slice(0, cardLimit).map((card) => ({
+        ...card,
+        title: clip(card.title, caps.title) ?? "",
+      })),
+      total: safe.cards.total,
+    },
+    approvals: {
+      items: safe.approvals.items.slice(0, approvalLimit).map((approval) => ({
+        ...approval,
+        reason: clip(approval.reason, caps.reason),
+      })),
+      total: safe.approvals.total,
+    },
   };
+  const prints = fingerprints(packet);
+  return { ...packet, lastAck, ...prints };
 }
 
 export type LinePacketAckBody = {
