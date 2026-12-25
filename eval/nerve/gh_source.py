@@ -365,7 +365,10 @@ def poll_github(ctx):
     # (Claude #397, п. 2).
     if not fails and not fresh and not stale and open_now and open_now >= set(known):
         st.pop("backfill", None)   # дальше каждый новый PR — «открыт»
-    wt_sweep.poll(ctx, {pr["branch"] for pr in prs if pr.get("branch")})   # раз в час, OPS-81; сбой — внутри
+    # OPS-81: список открытых PR полон — можно убирать лишние worktree (--extras). Пустой список при пустом known —
+    # тоже полон: без открытых PR ни одна ветка не под PR (SE-123, Контроль #393).
+    complete = bool(not fails and not fresh and not stale and open_now >= set(known) and (open_now or not known))
+    wt_sweep.poll(ctx, {pr["branch"] for pr in prs if pr.get("branch")}, complete)   # раз в час, OPS-81; сбой — внутри
     _raise_fails(fails)
 
 

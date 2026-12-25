@@ -18,15 +18,18 @@ SWEEP_CFG = dict(CFG, repo_root="/r", github=dict(CFG["github"], wt_sweep_minute
 
 
 class Sweeper:
-    """Подмена sources.run: wt_gc.py sweep отвечает ответами по очереди (список словарей или исключение)."""
+    """Подмена sources.run: wt_gc.py sweep отвечает ответами по очереди (список словарей или исключение), count —
+    числом worktree продукта."""
 
-    def __init__(self, *answers, gh=None):
-        self.answers, self.calls, self.gh = list(answers), [], gh
+    def __init__(self, *answers, gh=None, count="0"):
+        self.answers, self.calls, self.gh, self.count = list(answers), [], gh, count
 
     def __call__(self, cmd, timeout=None, **kw):
         if "wt_gc.py" not in " ".join(cmd):
             return self.gh(cmd, timeout=timeout, **kw)
         self.calls.append(cmd)
+        if "count" in cmd:
+            return (0, self.count, "")
         a = self.answers.pop(0) if self.answers else []
         if isinstance(a, Exception):
             raise a
@@ -44,10 +47,10 @@ class SweepTest(unittest.TestCase):
     def events(self):
         return [(r["key"], r["to"], r["text"]) for r in read_from(os.path.join(self.d, "j.jsonl"), 0)[0]]
 
-    def sweep(self, run, after=timedelta(0), branches=()):
+    def sweep(self, run, after=timedelta(0), branches=(), complete=False):
         sources.run = run
         self.ctx.now += after
-        wt_sweep.poll(self.ctx, set(branches))
+        wt_sweep.poll(self.ctx, set(branches), complete)
 
     def test_kept_for_fresh_work_is_removed_next_hour(self):
         """Приёмка 1: оставленный «работали N мин назад» уходит следующим проходом после окна в 1 ч."""
@@ -86,6 +89,54 @@ class SweepTest(unittest.TestCase):
         self.assertEqual([cmd[i + 1] for i, a in enumerate(cmd) if a == "--skip"], ["feat/x", "fix/open"])
         self.assertIn("--budget", cmd)
         self.assertEqual(cmd[cmd.index("--limit") + 1], str(wt_sweep.LIMIT))
+
+    def test_extras_events_use_their_own_keys(self):
+        """OPS-81 (владелец 25.12): лишний worktree (не под открытым PR) — оставлен: координатору один раз, удалён:
+        запись в журнал без доставки; --extras идёт только при полном списке открытых PR."""
+        run = Sweeper([])
+        self.sweep(run, branches={"fix/open"})
+        self.assertNotIn("--extras", run.calls[0])
+        kept = {"path": "/r/worktrees/fix/x", "branch": "fix/x", "removed": False, "extra": True,
+                "reason": "в нём работали 5 мин назад"}
+        gone = {"path": "/r/worktrees/fix/y", "branch": "fix/y", "removed": True, "extra": True}
+        run2 = Sweeper([kept, gone], [kept, gone], count="3")
+        self.sweep(run2, timedelta(hours=1), {"fix/open"}, complete=True)
+        self.assertIn("--extras", run2.calls[0])
+        self.sweep(run2, timedelta(hours=1), {"fix/open"}, complete=True)   # тот же ключ — повтора нет
+        self.assertEqual([(k, to) for k, to, _ in self.events()], [
+            ("wt:extra:kept:/r/worktrees/fix/x", ["coord"]),
+            ("wt:extra:removed:/r/worktrees/fix/y", [])])
+        text = next(t for k, _, t in self.events() if k.startswith("wt:extra:kept:"))
+        self.assertIn("не под открытым PR", text)
+        self.assertIn("fix/x", text)
+
+    def test_overlimit_notice_once_a_day(self):
+        """worktree больше предела 10 (владелец 25.12) — координатору раз в сутки, при полном списке открытых PR."""
+        run = Sweeper([], [], [], [], count="12")
+        for h in range(3):
+            self.sweep(run, timedelta(hours=1) if h else timedelta(0), {"fix/open"}, complete=True)
+        self.sweep(run, timedelta(days=1), {"fix/open"}, complete=True)
+        keys = [k for k, to, _ in self.events() if to == ["coord"]]
+        self.assertEqual(keys, ["wt:overlimit::2026-10-28", "wt:overlimit::2026-10-29"])
+        self.assertIn("worktree 12 при открытых PR 1 — предел 10",
+                      next(t for k, _, t in self.events() if k.startswith("wt:overlimit:")))
+        off = Sweeper([], count="12")
+        self.sweep(off, timedelta(days=1), {"fix/open"})
+        self.assertEqual(len([k for k, _, _ in self.events() if k.startswith("wt:overlimit:")]), 2,
+                         "список не полон — предела не касаемся")
+
+    def test_github_pass_enables_extras_only_on_complete_list(self):
+        """Проход GitHub шлёт --extras только на полном списке открытых PR: первый проход (PR новый, догон) — нет."""
+        gh = FakeGh([dict(_pr(470, "a" * 40), branch="fix/open", base="main")])
+        run = Sweeper([], gh=gh, count="0")
+        sources.run = run
+        gh_source.poll_github(self.ctx)
+        self.assertNotIn("--extras", run.calls[-1])
+        self.ctx.now += timedelta(hours=2)
+        run2 = Sweeper([], gh=gh, count="0")
+        sources.run = run2
+        gh_source.poll_github(self.ctx)
+        self.assertIn("--extras", run2.calls[0])
 
     def test_failure_reaches_coord_once_a_day_and_waits_an_hour(self):
         run = Sweeper(TimeoutError("300 s"), (1, "", "gh pr list не ответил"), [])

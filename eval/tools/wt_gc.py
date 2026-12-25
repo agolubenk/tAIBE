@@ -20,6 +20,7 @@ wt-limit-armed в общей папке .git, обратно не снимает
     python3 -I eval/tools/wt_gc.py branch <repo_root> <branch> [--head SHA] [--base REF] [--json]  # Нерв после мёржа
     python3 -I eval/tools/wt_gc.py sweep <repo_root> [--dry-run] [--json]  # все worktree с влитыми PR (gh)
         [--skip BRANCH]... [--budget SEC] [--limit N]  # Нерв раз в час (OPS-81): ветки открытых PR, срок, окно мёржей
+        [--extras]  # ещё и лишние — не под открытым PR (нужен --skip: ветки открытых PR), после EXTRAS_S простоя
     python3 -I eval/tools/wt_gc.py check-limit <repo_root>                # 3 — остановка, 4 — только предупреждение
 """
 import json
@@ -47,6 +48,9 @@ ENFORCE_FROM = "2026-11-20"
 ARMED_FILE = "wt-limit-armed"
 # Работа в worktree за это время — повод оставить его (сессия Claude продолжает связанную задачу в той же копии).
 ACTIVE_S = 3600
+# Лишний worktree (ветка не под открытым PR и не влита, OPS-81) уходит после стольких секунд без работы в нём: свежая
+# копия до открытия PR (spike, задача в работе) не трогается.
+EXTRAS_S = 72 * 3600
 # Игнорируемое, которое восстанавливается установкой или сборкой: с ним копию можно удалить.
 REGEN = re.compile(r"(^|/)(node_modules|dist|build|out|\.turbo|\.next|\.vite|coverage|test-results|playwright-report|"
                    r"storybook-static|generated|__pycache__|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.venv|\.cache|"
@@ -186,9 +190,10 @@ def _odd_ignored(path, repo):
         src, dst = os.path.join(repo, rel), os.path.join(path, rel)
         if os.path.isfile(dst) and os.path.isfile(src):
             try:
-                with open(src, "rb") as a, open(dst, "rb") as b:
-                    if a.read() == b.read():
-                        continue  # копия из основного checkout (.worktreeinclude)
+                if os.path.getsize(src) == os.path.getsize(dst):
+                    with open(src, "rb") as a, open(dst, "rb") as b:
+                        if a.read() == b.read():
+                            continue  # копия из основного checkout (.worktreeinclude)
             except OSError:
                 pass
         odd.append(rel)
@@ -244,7 +249,7 @@ def _virtual_store_user(repo, wt_path):
     return None
 
 
-def why_not(wt, repo, cwds, refs, head=None, base=None):
+def why_not(wt, repo, cwds, refs, head=None, base=None, active_s=None):
     """Причина не удалять worktree или None — можно. Порядок — от дешёвых проверок к дорогим."""
     p = wt["path"]
     if not os.path.isdir(p):
@@ -260,7 +265,7 @@ def why_not(wt, repo, cwds, refs, head=None, base=None):
     if _inside(p, cwds):
         return "в нём работает процесс"
     age = _active_recently(p)
-    if age is not None and age < ACTIVE_S:
+    if age is not None and age < (ACTIVE_S if active_s is None else active_s):
         return f"в нём работали {int(age // 60)} мин назад"
     src = _referenced(p, refs)
     if src:
@@ -283,15 +288,15 @@ def why_not(wt, repo, cwds, refs, head=None, base=None):
     return None
 
 
-def remove(repo, wt, cwds, refs, head=None, base=None):
+def remove(repo, wt, cwds, refs, head=None, base=None, active_s=None, timeout=240):
     try:
-        reason = why_not(wt, repo, cwds, refs, head, base)
+        reason = why_not(wt, repo, cwds, refs, head, base, active_s)
     except GitError as e:
         reason = str(e)
     if reason:
         return {"path": wt["path"], "branch": wt["branch"], "removed": False, "reason": reason}
     # Бюджет меньше таймаута Нерва на весь вызов (300 с): иначе Нерв убьёт процесс посреди удаления.
-    code, _, err = _run(["git", "worktree", "remove", wt["path"]], cwd=repo, timeout=240)
+    code, _, err = _run(["git", "worktree", "remove", wt["path"]], cwd=repo, timeout=timeout)
     if code:
         return {"path": wt["path"], "branch": wt["branch"], "removed": False, "reason": f"git отказал: {err[:160]}"}
     return {"path": wt["path"], "branch": wt["branch"], "removed": True}
@@ -322,30 +327,50 @@ def merged_prs(repo, limit=2000):
     return res
 
 
-def sweep(repo, dry_run=False, skip=(), budget=None, limit=None):
+def sweep(repo, dry_run=False, skip=(), budget=None, limit=None, extras=False):
     """Все worktree, чья ветка влита PR: удалить безопасные. Для пропущенных Нервом мёржей (демон стоял) и для
     оставленных после мёржа из-за свежей работы (Нерв раз в час, OPS-81). skip — ветки открытых PR: ветку взяли
     заново, её worktree не трогается. budget — секунд на проход: после него новое удаление не начинается (Нерв
-    ждёт вызов не дольше 300 с, одно удаление — до 240 с). limit — окно последних мёржей для gh (None — 2000)."""
+    ждёт вызов не дольше 300 с, одно удаление — до 240 с). limit — окно последних мёржей для gh (None — 2000).
+    extras — ещё и лишние (OPS-81, владелец 25.12): worktree с веткой не из влитых и не из skip — тот же remove без
+    головы PR, простой не меньше EXTRAS_S; в ответе такие записи с "extra": True, без номера PR. Ветка остаётся."""
+    start = time.monotonic()
+    deadline = None if budget is None else start + budget
     merged = merged_prs(repo) if limit is None else merged_prs(repo, limit)
-    cwds, refs, start = _real(busy_paths()), external_refs(), time.monotonic()
+    cwds, refs = _real(busy_paths()), external_refs()
     res = []
-    for wt in worktrees(repo):
-        if not wt["branch"] or wt["branch"] not in merged or wt["branch"] in skip:
-            continue
-        if budget is not None and time.monotonic() - start > budget:
-            break  # остальные — следующим проходом
-        head, base, *num = merged[wt["branch"]]
-        pr = {"pr": num[0]} if num and num[0] else {}
+
+    def tick(wt, pr, extra, head=None, base=None, active_s=None):
         if dry_run:
             try:
-                reason = why_not(wt, repo, cwds, refs, head, base)
+                reason = why_not(wt, repo, cwds, refs, head, base, active_s)
             except GitError as e:
                 reason = str(e)
-            res.append({"path": wt["path"], "branch": wt["branch"], "removed": False, "reason": reason or "dry-run: удалился бы",
-                        **pr})
+            r = {"path": wt["path"], "branch": wt["branch"], "removed": False,
+                 "reason": reason or "dry-run: удалился бы"}
         else:
-            res.append({**remove(repo, wt, cwds, refs, head, base), **pr})
+            left = 240 if deadline is None else max(1, min(240, int(deadline - time.monotonic())))
+            r = remove(repo, wt, cwds, refs, head, base, active_s, left)
+        r.update(pr)
+        if extra:
+            r["extra"] = True
+        res.append(r)
+
+    wts = worktrees(repo)
+    for wt in wts:
+        if not wt["branch"] or wt["branch"] not in merged or wt["branch"] in skip:
+            continue
+        if deadline is not None and time.monotonic() > deadline:
+            break  # остальные — следующим проходом
+        head, base, *num = merged[wt["branch"]]
+        tick(wt, {"pr": num[0]} if num and num[0] else {}, False, head, base)
+    if extras:
+        for wt in wts:
+            if not wt["branch"] or wt["branch"] in merged or wt["branch"] in skip:
+                continue
+            if deadline is not None and time.monotonic() > deadline:
+                break
+            tick(wt, {}, True, active_s=EXTRAS_S)
     return res
 
 
@@ -388,8 +413,9 @@ def limit_text(repo, today=None):
     if not mode:
         return None, None
     text = (f"Предел worktree продукта — {LIMIT} (решение владельца 13.11), сейчас {n}. Сначала закончите или "
-            f"объедините работу: связанные задачи сектора — в одном worktree. Влитые удаляет "
-            f"`python3 -I eval/tools/wt_gc.py sweep {repo}`; список — `git worktree list`.")
+            f"объедините работу: связанные задачи сектора — в одном worktree. Влитые и лишние (не под открытым PR, "
+            f"после {EXTRAS_S // 3600} ч простоя) удаляет `python3 -I eval/tools/wt_gc.py sweep {repo} --extras "
+            f"--skip <ветка открытого PR>…` (перечисли все ветки открытых PR); список — `git worktree list`.")
     if mode == "warn":
         d = _enforce_from()
         text = (f"Предупреждение: worktree создаётся, но продукт выше предела. Остановка включится сама "
@@ -422,9 +448,15 @@ def main(argv):
                 return 2
             res = gc_branch(repo, argv[3], head=_opt(argv, "--head"), base=_opt(argv, "--base"))
         else:
-            skip = {argv[i + 1] for i, a in enumerate(argv[:-1]) if a == "--skip"}
+            skip_given = "--skip" in argv
+            skip = {argv[i + 1] for i, a in enumerate(argv[:-1]) if a == "--skip" and argv[i + 1]}
+            extras = "--extras" in argv
+            if extras and not skip_given:
+                print("sweep --extras: нужен список веток открытых PR — --skip <ветка>… "
+                      "(открытых PR нет — --skip \"\")", file=sys.stderr)
+                return 2
             budget, limit = _opt(argv, "--budget"), _opt(argv, "--limit")
-            res = sweep(repo, "--dry-run" in argv, skip, budget and float(budget), limit and int(limit))
+            res = sweep(repo, "--dry-run" in argv, skip, budget and float(budget), limit and int(limit), extras)
     except (GitError, RuntimeError, ValueError) as e:  # ValueError — пустая ветка, нечисловой --budget или --limit
         print(f"wt_gc: {e}", file=sys.stderr)
         return 1
