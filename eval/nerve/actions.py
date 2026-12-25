@@ -149,7 +149,7 @@ def poll_budget(ctx):
                                          for r in sources.active_roles(p)]))
         warn_text = (f"окно 5 ч израсходовано на {round(share5 * 100)}% (${used:.0f} из ~${q:.0f} до прошлых "
                      f"сбоев): допиши шаг, запиши work_state, тяжёлое не начинай")
-        ctx.emit_account(f"budget:warn:{_iso(now_l)}", "budget.warn", NERVOUS, roles, warn_text, "budget")
+        ctx.emit_account(f"budget:warn:{_iso(now_l)}", "budget.warn", NERVOUS, ["coord"], warn_text, "budget")
         st["warned"] = _iso(now_l)
         _write_budget_warn(warn_roles, warn_text, _iso(now_l))
     wake.step(ctx, st, now_l, share5 is not None and share5 >= b["warn_at"])
