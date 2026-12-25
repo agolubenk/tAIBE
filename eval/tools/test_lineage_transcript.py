@@ -110,6 +110,26 @@ class FirstPromptLineTest(unittest.TestCase):
         big = json.dumps(user("x" * (L.PROMPT_MAX_BYTES + 10))).encode() + b"\n"
         self.assertIsNone(self.line(user(ROLE.format(MINE, 2)), raw=big))
 
+    def test_oversized_assistant_row_is_none(self):
+        """Строгая граница (TB-242): строка транскрипта > PROMPT_MAX_BYTES — None, и не-user тоже: хвост не читается."""
+        big = json.dumps({"type": "assistant", "pad": "y" * (L.PROMPT_MAX_BYTES + 10)}).encode() + b"\n"
+        self.assertIsNone(self.line(user(ROLE.format(MINE, 2)), raw=big))
+
+    def test_read_peak_bounded_by_prompt_max(self):
+        """Память чтения строки — не больше PROMPT_MAX_BYTES + 1 байт, а не длина строки (10 МБ хвоста)."""
+        import tracemalloc
+        path = self.dir / "big.jsonl"
+        with open(path, "wb") as fh:
+            fh.write(b'{"type":"assistant","pad":"' + b"y" * (10 << 20) + b'"}\n')
+            fh.write(json.dumps(user(ROLE.format(MINE, 2)), ensure_ascii=False).encode() + b"\n")
+        tracemalloc.start()
+        try:
+            self.assertIsNone(L.first_prompt_line(path))
+            _, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+        self.assertLessEqual(peak, L.PROMPT_MAX_BYTES + 512 * 1024, peak)
+
     def test_read_ceiling(self):
         filler = (json.dumps({"type": "assistant", "pad": "y" * 900_000}) + "\n").encode() * 10
         self.assertIsNone(self.line(user(ROLE.format(MINE, 2)), raw=filler))
