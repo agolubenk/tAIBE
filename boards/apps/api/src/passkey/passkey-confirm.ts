@@ -52,8 +52,8 @@ function impersonated(session: object): boolean {
 /**
  * `authentication.afterVerification`: runs after the signature check, before
  * the counter update and the new session. The UV flag comes from the signed
- * authenticator data, so it cannot be forged (the plugin itself checks with
- * `requireUserVerification: false`). With a live session in the cookie the
+ * authenticator data, so it cannot be forged; the plugin checks it too, since
+ * 1.7.16 (TB-330). With a live session in the cookie the
  * key confirms that session (R-5): it must be the same user's key. A refused
  * key creates no session and sets no cookie.
  */

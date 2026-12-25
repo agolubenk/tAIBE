@@ -147,6 +147,7 @@ describe("TaskStatusPopover", () => {
             message:
               "permanent: a permanent question does not change status: remove its category first",
             code: "CONFLICT",
+            reason: "permanent",
           }),
       }),
     );

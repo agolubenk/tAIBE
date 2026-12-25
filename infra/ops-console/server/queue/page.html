@@ -83,6 +83,7 @@ header { display: grid; gap: 14px; }
 h1 { font-family: var(--font-display); font-weight: 600; font-size: clamp(22px, 4vw, 30px); line-height: 1.2; margin: 0; text-wrap: balance; letter-spacing: -0.01em; }
 .lede { margin: 0; color: var(--muted); max-width: 66ch; }
 .howto { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; display: grid; gap: 8px; }
+.howto[hidden] { display: none; }
 .howto h2 { font-size: 15px; margin: 0; }
 .howto ol { margin: 0; padding-left: 20px; display: grid; gap: 4px; max-width: 72ch; }
 .howto a { overflow-wrap: anywhere; }
@@ -204,6 +205,10 @@ body.hide-done .item.is-melting .saved:empty::after { content: "Уберётся
 body.hide-done .item.is-target.is-done { display: grid; }
 .item.is-target.is-done .item-body { display: grid; }
 .item-head { display: grid; gap: 6px; }
+/* Id пункта (владелец 19.12): моноширинным, копия id и ссылки /queue#item=<id>. Вне .chips и .item-body — их читает бот. */
+.item-id { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.item-id code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; user-select: all; }
+.item-id .copy { padding: 1px 7px; }
 /* Вид пункта — только «одной очередью» (#sec-queue); в разделах его называет заголовок раздела. Метка — вне .chips:
    строку чипов читает бот очереди. «решение» среди чипов там повторяло бы метку. */
 .item-kind { display: none; }
@@ -519,6 +524,10 @@ dialog.cards-dlg::backdrop { background: rgba(15, 19, 25, .45); }
   #head-bar .oq-product-pick { flex: 1 1 0; width: 0; min-width: 0; max-width: none; }
   .jump-n { padding: 1px 6px; }
   .jump { position: static; }
+  /* «Ход работ» на телефоне: выбор группировки — отдельной строкой под заголовком и меткой «обновлено»:
+     в одну строку он выталкивал метку за край экрана на 390 px (OPSP-37). */
+  #agents .sec-head { flex-wrap: wrap; }
+  #agents .sec-head .oq-lanes { order: 3; flex-basis: 100%; max-width: 100%; }
   .jump-list { left: 16px; right: 16px; min-width: 0; }
   dialog.sheet { inset: 0; width: 100%; height: 100%; height: 100dvh; max-height: none; margin: 0; border: 0; border-radius: 0; padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px); }
 }
@@ -776,15 +785,8 @@ dialog.cards-dlg::backdrop { background: rgba(15, 19, 25, .45); }
     <div class="sec-head"><h2 class="sec">На сервере</h2><span class="sec-count" data-count></span></div>
     <p class="sec-note">Агентам ssh на прод закрыт. Всё, кроме очистки диска и установки агента, — только чтение. Вывод вставляйте в поле под командой.</p>
     <div class="howto" id="ssh-howto">
-      <h2>Как подключиться к серверу с вашего Mac</h2>
-      <ol>
-        <li>Откройте «Терминал» (⌘ Пробел → «Терминал») или терминал в VS Code.</li>
-        <li>Выполните <code>ssh root@173.212.238.170</code> (это тот же сервер, что <code>hrhrm-v2.com</code>). Ключ <code>~/.ssh/id_ed25519</code> и его пароль уже сохранены в связке ключей macOS, сервер уже в списке известных — вопросов быть не должно.</li>
-        <li>Приглашение сменится на <code>root@…:~#</code> — вы на сервере. В пункте ниже нажмите «Копировать», в Терминале — ⌘V и Enter.</li>
-        <li>Скопируйте вывод: выделите текст мышью и нажмите ⌘C. Для длинного вывода — <code>cat /tmp/hrh-disk-diag.txt</code> (блок диагностики сохраняет вывод в этот файл) или заберите файл на Mac из нового окна Терминала: <code>scp root@173.212.238.170:/tmp/hrh-disk-diag.txt ~/Desktop/</code>. Вставьте вывод в поле под пунктом.</li>
-        <li>Выйти с сервера: <code>exit</code>.</li>
-      </ol>
-      <p class="sec-note" style="margin: 0">Если не пускает: «Permission denied (publickey)» — ключ не загружен, выполните <code>ssh-add --apple-use-keychain ~/.ssh/id_ed25519</code> (один раз спросит пароль ключа) и повторите шаг 2. «Connection timed out» — проверьте интернет или VPN. «REMOTE HOST IDENTIFICATION HAS CHANGED» — ничего не подтверждайте и напишите мне.</p>
+      <h2>Вход и выход на сервер с вашего Mac</h2>
+      <p class="sec-note" style="margin: 0">Памятка переехала в раздел «Памятки» (кнопка в шапке): там актуальные шаги входа и выхода и команды с кнопкой «Скопировать». <button class="memo-btn" id="ssh-memo-open" type="button">Открыть памятку</button></p>
     </div>
     <div class="list"></div>
   </section>
@@ -842,6 +844,10 @@ work/cards-stats  сводка сверки с t-boards {kind: 'stats', at, bugs
 work/memo-&lt;id&gt;  памятка владельцу (окно «Памятки» в шапке) {kind: 'memo', title, body (простой текст: абзацы через
   пустую строку), cmds: [{label, cmd}] (команды с кнопкой «Скопировать»), order, added, source, archived}. Пишет агент,
   когда владелец просит «вынеси в памятки»; скрывает владелец (archived: true). Не пункт: ни счётчиков, ни бота.
+
+items/i-&lt;…&gt; с intent: 'priorities'  изменение приоритетов из поля «Изменить приоритеты» (карточка «План сейчас»
+  в «Ходе работ»), срочность «сейчас». Протокол — в body пункта: на каждую карточку запросить «да» владельца
+  (forest_request_approval), связанные в лесах и секторах поднять так же (только вверх, не выше названной), итог «было → стало» — в статус агента; ответ владельца «вернуть» — откат по нему.
 
 Кнопка «Роли» в шапке: ответ на пункт d-team-split — доля «8-4» или «pause» (новые роли не открываются); состояние
   команды ролей Mac — GET /api/oq/v1/team (отметка сторожа eval/tools/team_plan.py раз в 10 мин).</pre>
@@ -1056,7 +1062,7 @@ work/memo-&lt;id&gt;  памятка владельцу (окно «Памятк
     // Вложения — вне .item-body: бот очереди переносит тело пункта в сообщение, список файлов ему не нужен.
     var filesHtml = it.kind === 'inbox' && FILES ? FILES.cardHtml(it) : '';
     var kindHtml = KIND_NAME[it.kind] ? '<span class="item-kind">' + KIND_NAME[it.kind] + '</span>' : '';
-    return '<article class="item" data-id="' + it.id + '" data-kind="' + esc(it.kind) + '"><div class="item-head">' + kindHtml + '<h3 class="item-title">' + esc(it.title) + '</h3>' +
+    return '<article class="item" data-id="' + it.id + '" data-kind="' + esc(it.kind) + '"><div class="item-head">' + kindHtml + '<h3 class="item-title">' + esc(it.title) + '</h3>' + itemIdHtml(it.id, location.origin) +
       '<div class="chips">' + chipsHtml + '</div></div>' + (body ? '<div class="item-body">' + body + '</div>' : '') + filesHtml + answer + '</article>';
   }
   // Метка «ждёт вас снова» — первым чипом (строку чипов читает и бот очереди), только пока пункт снова ждёт владельца.
@@ -1121,6 +1127,12 @@ work/memo-&lt;id&gt;  памятка владельцу (окно «Памятк
   // Инструкция ssh живёт в разделе «На сервере»; «одной очередью» он скрыт, и ссылка «как подключиться» вела бы в
   // невидимый узел. Поэтому инструкция переезжает в конец общего списка (команды сервера теперь там) и обратно.
   var sshHowto = document.getElementById('ssh-howto');
+  // Памятка «Вход и выход на сервер» живёт в «Памятках» (page-memos.ts, work/<продукт>-memo-…); старый блок — ссылка.
+  var sshMemoBtn = document.getElementById('ssh-memo-open');
+  if (sshMemoBtn) sshMemoBtn.addEventListener('click', function () {
+    var b = document.getElementById('memos-open');
+    if (b) b.click();
+  });
   function placeSshHowto(one) {
     var sec = document.getElementById(one ? 'sec-queue' : 'sec-server');
     // Нет узла (правка разметки) — инструкция не переезжает, но переключатель раскладки работает.
@@ -1402,9 +1414,9 @@ work/memo-&lt;id&gt;  памятка владельцу (окно «Памятк
     var b = t.closest && t.closest('.copy');
     if (b) {
       var code = b.parentElement.querySelector('code');
-      var text = code ? code.textContent : '';
+      var text = b.dataset.copy || (code ? code.textContent : '');
       var ok = function () { b.classList.add('ok'); var old = b.textContent; b.textContent = 'Скопировано'; setTimeout(function () { b.classList.remove('ok'); b.textContent = old; }, 1400); };
-      var fallback = function () { if (!code) return; var rg = document.createRange(); rg.selectNodeContents(code); var s = window.getSelection(); s.removeAllRanges(); s.addRange(rg); };
+      var fallback = function () { if (b.dataset.copy) { window.prompt('Скопируйте ссылку', b.dataset.copy); return; } if (!code) return; var rg = document.createRange(); rg.selectNodeContents(code); var s = window.getSelection(); s.removeAllRanges(); s.addRange(rg); };
       try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok, fallback); else fallback(); } catch (err) { fallback(); }
     }
   });
@@ -2060,6 +2072,14 @@ work/memo-&lt;id&gt;  памятка владельцу (окно «Памятк
   }
   // Ссылка «#item=<id>» из колонки «Связь» на /deploys → id пункта или ''. Шаблон — DOC_ID сервера (store.ts): без
   // кавычек и скобок, поэтому id можно подставить в селектор [data-id="…"].
+  // Id пункта на карточке (владелец 19.12): «Копировать» берёт id из <code>, «Ссылка» — data-copy с /queue#item=<id>
+  // (её открывает targetFromHash). origin — location.origin страницы.
+  function itemIdHtml(id, origin) {
+    var link = origin + '/queue#item=' + encodeURIComponent(id);
+    return '<div class="item-id"><code>' + esc(id) + '</code>' +
+      '<button type="button" class="copy" aria-label="Копировать id ' + esc(id) + '">Копировать</button>' +
+      '<button type="button" class="copy" data-copy="' + esc(link) + '" aria-label="Копировать ссылку на пункт">Ссылка</button></div>';
+  }
   function targetFromHash(hash) {
     var m = /^#item=(.+)$/.exec(hash || '');
     if (!m) return '';
@@ -2086,6 +2106,8 @@ work/memo-&lt;id&gt;  памятка владельцу (окно «Памятк
     });
   }
   /* oq-pure:end */
+  // То же «ровно один раз» — полю «Изменить приоритеты» (page-plan-now.ts): дубль пункта применил бы изменения дважды.
+  window.__oqInboxCreateOnce = inboxCreateOnce;
   // Окно роадмапа (rmWindowWeeks) или весь горизонт — выбор в этом браузере (oq-roadmap-range).
   var RM_RANGE_KEY = 'oq-roadmap-range', RM_RANGE = 'window';
   try { RM_RANGE = localStorage.getItem(RM_RANGE_KEY) === 'all' ? 'all' : 'window'; } catch (e) { RM_RANGE = 'window'; }
@@ -2974,9 +2996,10 @@ work/memo-&lt;id&gt;  памятка владельцу (окно «Памятк
   jumpQ.addEventListener('click', function (ev) {
     var b = ev.target.closest && ev.target.closest('.jump-act');
     if (!b) return;
+    // Тему видно сразу — меню остаётся, можно листать дальше. Не src.click(): кнопка вне меню, её клик закрыл бы его (Q-45).
+    if (b.dataset.proxy === 'theme-btn') { nextTheme(); paintProxies(); return; }
     var src = document.getElementById(b.dataset.proxy);
     if (src) src.click();
-    if (b.dataset.proxy === 'theme-btn') { paintProxies(); return; } // тему видно сразу — меню остаётся, можно листать дальше
     jumpQ.open = false;
   });
   document.querySelectorAll('details.jump').forEach(function (d) { d.addEventListener('toggle', function () { if (d.open) closeJumps(d); }); });
@@ -3020,13 +3043,14 @@ work/memo-&lt;id&gt;  памятка владельцу (окно «Памятк
     themeBtn.setAttribute('aria-label', 'Тема: ' + THEME_NAME[t] + '. Нажмите — ' + THEME_NAME[themeNext(t)]);
     themeBtn.title = 'Тема: ' + THEME_NAME[t] + ' → ' + THEME_NAME[themeNext(t)];
   }
-  themeBtn.addEventListener('click', function () {
+  function nextTheme() {
     var t = themeNext(themeNow());
     if (t === 'auto') rootEl.removeAttribute('data-theme'); else rootEl.setAttribute('data-theme', t);
     try { if (t === 'auto') localStorage.removeItem(THEME_KEY); else localStorage.setItem(THEME_KEY, t); } catch (e) { /* приватное окно — до перезагрузки */ }
     paintTheme();
     scheduleDash();
-  });
+  }
+  themeBtn.addEventListener('click', nextTheme);
   paintTheme();
 
   // Автопередача входящих сессии (server/queue/relay.ts, входящее владельца 9654): процесс под Monitor сессии

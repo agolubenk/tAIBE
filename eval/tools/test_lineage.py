@@ -395,6 +395,33 @@ class CommandsTest(Base):
         a = L.read_json(L.ldir() / f"{CHILD}.ack")
         self.assertEqual((a["pid"], a["start"]), (700, ST))
 
+    def test_ack_in_sandbox_prints_one_line_to_rerun_outside(self):
+        """OPS-148: в песочнице Bash `ps` даёт PermissionError — одна строка с командой повтора вне песочницы, код 2."""
+        class Blocked(FakeSys):
+            def procs(self):
+                raise PermissionError(1, "Operation not permitted", "ps")
+
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, {"TAIBE_LINEAGE": CHILD}), mock.patch("sys.stderr", err):
+            self.assertEqual(L.main(["ack"], Blocked([])), 2)
+        text = err.getvalue()
+        self.assertEqual(text.count("\n"), 1, text)
+        self.assertIn("песочница", text)
+        self.assertIn("lineage.py ack", text)
+        self.assertIn("dangerouslyDisableSandbox", text)
+        self.assertFalse((L.ldir() / f"{CHILD}.ack").exists(), "квитанции нет — предшественник не снят")
+
+    def test_ack_write_blocked_outside_allowlist_prints_the_same_line(self):
+        me = os.getpid()
+        sx = FakeSys([P(700, 1, 700, "ttys001", "claude"), P(me, 700, me, "??", "python3 lineage.py ack")])
+        err = io.StringIO()
+        blocked = PermissionError(1, "Operation not permitted", str(L.ldir() / f"{CHILD}.ack"))
+        with mock.patch.dict(os.environ, {"TAIBE_LINEAGE": CHILD}), mock.patch("sys.stderr", err), \
+                mock.patch.object(L, "write_json", side_effect=blocked):
+            self.assertEqual(L.main(["ack"], sx), 2)
+        self.assertIn("песочница", err.getvalue())
+        self.assertEqual(err.getvalue().count("\n"), 1, err.getvalue())
+
     def test_surplus_mark_only_on_that_role(self):
         """d-team-surplus-1711: метка сверх доли — только на claude той самой роли; повтор — 4, затем 3 после coord."""
         me = os.getpid()

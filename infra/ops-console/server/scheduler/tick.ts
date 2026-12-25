@@ -11,6 +11,7 @@ import { expireStaleCommands } from '../containers/commands'
 import { runDueChecks } from '../monitors/checks'
 import { checkTlsCertificates } from '../monitors/tls'
 import { syncGithubDeploysOnce } from '../deploys/sync-once'
+import { autoAssignRelease } from '../release/auto'
 import { pruneDeployProgress } from '../deploys/progress'
 import { evaluateDeploySlow } from '../deploys/alerts'
 import { evaluateAgentSilence } from '../agents/silence'
@@ -27,6 +28,8 @@ import { httpRequest } from '../lib/http'
 import { getEgressAllowlist } from '../settings/store'
 import { pruneTelegramTables, sweepSsoSubscriptions, telegramTick } from '../telegram/bot'
 import { sweepFiles, sweepTmp } from '../queue/files/sweep'
+import { hasMirror } from '../queue/qstore'
+import { kickMirror, reconcileQueue } from '../queue/oq-mirror'
 
 /**
  * «Пульс» наружу (healthchecks.io и т. п.): консоль сама не может сообщить о своей смерти или
@@ -156,11 +159,21 @@ export async function runTick(opts: { light?: boolean } = {}): Promise<TickSumma
     )
     tasks.heartbeat = await every('heartbeat', 55_000, now, pingHeartbeat)
     if (!opts.light) {
-      tasks.github = await every('github', 120_000, now, syncGithubDeploysOnce)
+      tasks.github = await every('github', 120_000, now, async () => {
+        const r = await syncGithubDeploysOnce()
+        // Автоназначение — только по свежему успешному опросу: устаревшая таблица может не знать о ручном откате.
+        if (r === 'ok') await autoAssignRelease(now)
+      })
       tasks.tls = await every('tls', 6 * 3_600_000, now, checkTlsCertificates)
       tasks.cleanup = await every('cleanup', DAY, now, cleanup)
       tasks.oqFiles = await every('oq-files', DAY, now, () => sweepFiles(now))
       tasks.oqFilesTmp = await every('oq-files-tmp', 3_600_000, now, () => sweepTmp(now))
+      if (hasMirror()) {
+        // Зеркало очереди (TB-28, §5.3–5.4): догон по журналу событий, сверка окна раз в 15 мин, полная — раз в сутки.
+        tasks.oqMirror = await every('oq-mirror', 5_000, now, () => kickMirror())
+        tasks.oqReconcile = await every('oq-reconcile', 15 * 60_000, now, () => reconcileQueue('window'))
+        tasks.oqReconcileFull = await every('oq-reconcile-full', DAY, now, () => reconcileQueue('full'))
+      }
       tasks.telegram = await every('telegram', 5 * 60_000, now, telegramTick)
       tasks.telegramSso = await every('telegram-sso', 15 * 60_000, now, sweepSsoSubscriptions)
       const hourOk = new Date(now).getUTCHours() >= (await getReportSettings()).hourUtc

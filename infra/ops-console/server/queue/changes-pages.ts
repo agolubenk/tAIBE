@@ -15,8 +15,7 @@
 import { createHash } from 'node:crypto'
 import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
-import { getDb } from '../db/client'
-import { oqDocs } from '../db/schema'
+import { dataBytes, qDocs, queueDb } from './qstore'
 import { apiError } from '../http-types'
 import { BOOT, cursorOf, eventCursor, type Resync } from './changes'
 import { collectionCount, listLimitsNow, type DocList } from './list'
@@ -85,16 +84,17 @@ function decode(raw: string, cols: readonly Collection[], products: Visibility):
  * Экспорт — для теста плана запроса (EXPLAIN QUERY PLAN без SCAN).
  */
 export function keysAfter(col: Collection, products: Visibility, u: number | null, id: string | null, limit: number) {
-  const after = u === null ? undefined : sql`${oqDocs.updatedAt} <= ${u} and (${oqDocs.updatedAt} < ${u} or ${oqDocs.id} < ${id})`
-  return getDb()
+  const docs = qDocs()
+  const after = u === null ? undefined : sql`${docs.updatedAt} <= ${u} and (${docs.updatedAt} < ${u} or ${docs.id} < ${id})`
+  return queueDb()
     .select({
-      id: oqDocs.id,
-      u: sql<number>`${oqDocs.updatedAt}`.mapWith(Number),
-      len: sql<number>`length(cast(${oqDocs.dataJson} as blob))`.mapWith(Number),
+      id: docs.id,
+      u: sql<number>`${docs.updatedAt}`.mapWith(Number),
+      len: dataBytes(docs.dataJson).mapWith(Number),
     })
-    .from(oqDocs)
-    .where(and(eq(oqDocs.collection, col), productWhere(products), after))
-    .orderBy(desc(oqDocs.updatedAt), desc(oqDocs.id))
+    .from(docs)
+    .where(and(eq(docs.collection, col), productWhere(products, docs.product), after))
+    .orderBy(desc(docs.updatedAt), desc(docs.id))
     .limit(limit)
 }
 
@@ -103,7 +103,8 @@ async function bodies(col: Collection, products: Visibility, ids: string[]): Pro
   const byId = new Map<string, Doc>()
   for (let i = 0; i < ids.length; i += 500) {
     const part = ids.slice(i, i + 500)
-    const rows = await getDb().select().from(oqDocs).where(and(eq(oqDocs.collection, col), inArray(oqDocs.id, part), productWhere(products)))
+    const docs = qDocs()
+    const rows = await queueDb().select().from(docs).where(and(eq(docs.collection, col), inArray(docs.id, part), productWhere(products, docs.product)))
     for (const r of rows) byId.set(r.id, parseDoc(r))
   }
   return ids.flatMap((id) => byId.get(id) ?? [])

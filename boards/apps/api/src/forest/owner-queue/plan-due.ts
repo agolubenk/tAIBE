@@ -1,5 +1,6 @@
 import { oneLine } from "./one-line";
 import { type OpenCard, PACE_DAYS, type RowForecast } from "./plan-eta";
+import type { PlanRow } from "./plan-types";
 import { planDocId } from "./queue-config";
 
 // F7.2: one owner decision per product about the rows that miss their term.
@@ -21,6 +22,8 @@ export type DueRow = {
   lag: number;
   // Keys of the open cards «держать срок» moves to the backlog row.
   cut: string[];
+  // The backlog row they go to; none — the direction has no such row.
+  to?: string;
 };
 
 export type DueState = {
@@ -32,6 +35,8 @@ export type DueState = {
   appliedAt?: string;
   choice?: DueChoice;
   note?: string;
+  // The answer left some rows late: the next decision tells it.
+  partial?: boolean;
 };
 
 // The state doc stays small (≤ 3 KB): the first rows by rank, 10 cut keys each.
@@ -64,7 +69,8 @@ const isDueRow = (row: unknown): row is DueRow => {
     DATE.test(one.eta) &&
     typeof one.lag === "number" &&
     Array.isArray(one.cut) &&
-    one.cut.every((key) => typeof key === "string")
+    one.cut.every((key) => typeof key === "string") &&
+    (one.to === undefined || typeof one.to === "string")
   );
 };
 
@@ -129,6 +135,54 @@ export function cutList(open: OpenCard[], lag: number, perDay: number) {
   return tail.slice(0, Math.ceil(lag * perDay)).map((card) => card.key);
 }
 
+const BACKLOG_TITLE = /бэклог|без срока/i;
+const isBacklog = (row: PlanRow) =>
+  row.id.endsWith("-backlog") ||
+  (typeof row.data.title === "string" && BACKLOG_TITLE.test(row.data.title));
+
+// The open backlog row of the row's direction: by the id (…-backlog) or, as
+// HR names it, by the title («задачи — без срока», TB-269). rows are of one
+// product: a card never goes into another product's plan. A late row takes no
+// tail of another one. named — the row the owner read: that one or none, never
+// a row the item did not name.
+export function backlogRow(
+  row: PlanRow,
+  rows: Iterable<PlanRow>,
+  late: ReadonlySet<string>,
+  named?: string,
+): PlanRow | null {
+  const track = row.data.track;
+  if (typeof track !== "string") return null;
+  const rank = (one: PlanRow) => (one.id.endsWith("-backlog") ? 0 : 1);
+  return (
+    [...rows]
+      .filter(
+        (other) =>
+          other.id !== row.id &&
+          (named === undefined || other.id === named) &&
+          !late.has(other.id) &&
+          other.data.track === track &&
+          other.data.status !== "done" &&
+          isBacklog(other),
+      )
+      .sort((a, b) => rank(a) - rank(b) || a.id.localeCompare(b.id))[0] ?? null
+  );
+}
+
+// The late rows with the backlog row of each; plan — the rows of the product.
+export function withBacklogs(
+  late: DueRow[],
+  plan: PlanRow[],
+  allLate?: ReadonlySet<string>,
+): DueRow[] {
+  const ids = allLate ?? new Set(late.map((row) => row.id));
+  return late.map((due) => {
+    const row = plan.find((one) => one.id === due.id);
+    const to = row ? backlogRow(row, plan, ids)?.id : undefined;
+    return to ? { ...due, to } : due;
+  });
+}
+
 // The at-risk rows as the state keeps them: late and with work left.
 export function dueRows(rows: RowForecast[], perDay: number): DueRow[] {
   const late = rows
@@ -162,6 +216,40 @@ export function needsDecision(prev: DueState | null, late: DueRow[]) {
 
 const day = (date: string) => `${date.slice(8, 10)}.${date.slice(5, 7)}`;
 
+// «Держать срок» helps a row only with cards to cut and a row to take them.
+const canKeep = (row: DueRow) => row.cut.length > 0 && row.to !== undefined;
+
+const BACKLOG_TITLE_MAX = 60;
+const clip = (title: string) =>
+  title.length > BACKLOG_TITLE_MAX
+    ? `${title.slice(0, BACKLOG_TITLE_MAX - 1)}…`
+    : title;
+
+// The backlog row is named: found by its title, it may be a wrong guess, and
+// the owner's yes covers only what the item says.
+function keepText(row: DueRow, titles: ReadonlyMap<string, string>) {
+  if (row.cut.length === 0) return "держать срок нечем — всё в работе";
+  if (!row.to) return "держать срок нечем — в направлении нет строки бэклога";
+  return `держать срок — в «${clip(titles.get(row.to) ?? row.to)}»: ${row.cut.join(", ")}`;
+}
+
+// The first option is the recommended one: «держать срок» only when it helps
+// every row, and it is not offered when it helps none (TB-269).
+function dueOptions(late: DueRow[]) {
+  const kept = late.filter(canKeep).length;
+  const keep = { id: "keep", label: "Держать срок — хвосты строк в бэклог" };
+  const move = { id: "move", label: "Перенести сроки на прогноз" };
+  const red = { id: "red", label: "Оставить красными" };
+  const hint = "рекомендую";
+  if (kept === late.length) return [{ ...keep, hint }, move, red];
+  if (kept === 0) return [{ ...move, hint }, red];
+  return [
+    { ...move, hint },
+    { ...keep, hint: `поможет строкам: ${kept} из ${late.length}` },
+    red,
+  ];
+}
+
 export function dueItemData(input: {
   product: string;
   closed: number;
@@ -169,20 +257,27 @@ export function dueItemData(input: {
   late: DueRow[];
   titles: ReadonlyMap<string, string>;
   today: string;
+  // What the previous answer left undone.
+  before?: string;
 }): Record<string, unknown> {
   const { late } = input;
+  const options = dueOptions(late);
+  const keepHelp = options.some((option) => option.id === "keep")
+    ? "«Держать срок» — хвосты строк уходят в строку бэклога того же направления, она названа у каждой строки. "
+    : "";
   const lines = late.map((row) => {
-    const cut =
-      row.cut.length > 0 ? row.cut.join(", ") : "нечего — всё в работе";
-    return `- ${oneLine(input.titles.get(row.id) ?? row.id)} — срок ${day(row.planEnd)}, прогноз ${day(row.eta)}, опаздывает на ${row.lag} дн.; держать срок — в бэклог: ${cut}`;
+    return `- ${oneLine(input.titles.get(row.id) ?? row.id)} — срок ${day(row.planEnd)}, прогноз ${day(row.eta)}, опаздывает на ${row.lag} дн.; ${keepText(row, input.titles)}`;
   });
   return {
     kind: "decision",
     title: `Сроки ${input.product}: ${late.length} строк не успевают по текущему темпу`,
     body: [
+      ...(input.before
+        ? [`Прошлый ответ применён не полностью. ${input.before}`]
+        : []),
       `Темп: ${input.perDay.toFixed(1)} карточки в день — закрыто ${input.closed} за ${PACE_DAYS} дней. Строки идут по порядку фокуса, каждая после предыдущих.`,
       lines.join("\n"),
-      "«Держать срок» — хвосты строк уходят в строку бэклога того же направления. «Перенести» — срок строки станет датой прогноза. «Оставить красными» — ничего не меняется. Молчание — ничего не меняется; новый вопрос — только если строки или отставание изменятся. Статус этого пункта ведёт только t-boards.",
+      `${keepHelp}«Перенести» — срок строки станет датой прогноза. «Оставить красными» — ничего не меняется. Молчание — ничего не меняется; новый вопрос — если изменятся строки или отставание либо ответ применится не полностью. Статус этого пункта ведёт только t-boards.`,
     ].join("\n\n"),
     rows: late.map((row) => row.id),
     // «Перенести»: the date of each row the body names; the queue server lets
@@ -190,15 +285,9 @@ export function dueItemData(input: {
     moveTo: Object.fromEntries(late.map((row) => [row.id, row.eta])),
     // «Держать срок»: the cut cards the body names; the answer moves these.
     due: late,
-    options: [
-      {
-        id: "keep",
-        label: "Держать срок — хвосты строк в бэклог",
-        hint: "рекомендую",
-      },
-      { id: "move", label: "Перенести сроки на прогноз" },
-      { id: "red", label: "Оставить красными" },
-    ],
+    // Each row's backlog is named or absent: applying never discovers a new one.
+    toNamed: true,
+    options,
     added: input.today,
     source: DUE_SOURCE,
   };

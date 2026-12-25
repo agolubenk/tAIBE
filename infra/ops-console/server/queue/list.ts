@@ -4,8 +4,7 @@
  */
 import { createHash } from 'node:crypto'
 import { and, desc, eq, inArray, lte, sql } from 'drizzle-orm'
-import { getDb } from '../db/client'
-import { oqDocs } from '../db/schema'
+import { dataBytes, qDocs, queueDb } from './qstore'
 import { oqItemState } from './open-rule'
 import { productWhere, visibilityKey, type Visibility } from './products'
 import { parseDoc, type Collection, type Doc } from './store'
@@ -33,7 +32,10 @@ export const listLimitsNow = (): Readonly<typeof LIST_LIMITS_DEFAULT> => listLim
  */
 export type DocList = { docs: Doc[]; capped?: { total: number; limit: number } }
 
-const visible = (collection: Collection, products: Visibility) => and(eq(oqDocs.collection, collection), productWhere(products))
+const visible = (collection: Collection, products: Visibility) => {
+  const docs = qDocs()
+  return and(eq(docs.collection, collection), productWhere(products, docs.product))
+}
 
 export async function listDocs(collection: Collection, products: Visibility): Promise<DocList> {
   const { max, bytes } = listLimits
@@ -41,21 +43,23 @@ export async function listDocs(collection: Collection, products: Visibility): Pr
   // запросом: тела читаются только у документов в пределах потолка, total согласован с выборкой. Порядок — updated_at,
   // при равенстве id: иначе порядок документов с одним временем решало бы хранилище (SQLite и Postgres — по-разному,
   // TB-153), и потолок и страницы /changes резали бы коллекцию на разных документах.
-  const w = getDb()
+  const docsTable = qDocs()
+  const db = queueDb()
+  const w = db
     .select({
-      id: oqDocs.id,
-      run: sql<number>`sum(length(cast(${oqDocs.dataJson} as blob))) over (order by ${oqDocs.updatedAt} desc, ${oqDocs.id} desc rows unbounded preceding)`.as('run'),
-      total: sql<number>`count(*) over ()`.as('total'),
+      id: docsTable.id,
+      run: sql<number>`sum(${dataBytes(docsTable.dataJson)}) over (order by ${docsTable.updatedAt} desc, ${docsTable.id} desc rows unbounded preceding)`.mapWith(Number).as('run'),
+      total: sql<number>`count(*) over ()`.mapWith(Number).as('total'),
     })
-    .from(oqDocs)
+    .from(docsTable)
     .where(visible(collection, products))
     .as('w')
-  const rows = await getDb()
-    .select({ doc: oqDocs, total: w.total })
-    .from(oqDocs)
-    .innerJoin(w, and(eq(oqDocs.collection, collection), eq(oqDocs.id, w.id)))
+  const rows = await db
+    .select({ doc: docsTable, total: w.total })
+    .from(docsTable)
+    .innerJoin(w, and(eq(docsTable.collection, collection), eq(docsTable.id, w.id)))
     .where(lte(w.run, bytes))
-    .orderBy(desc(oqDocs.updatedAt), desc(oqDocs.id))
+    .orderBy(desc(docsTable.updatedAt), desc(docsTable.id))
     .limit(max)
   const docs = rows.map((r) => parseDoc(r.doc))
   // Пусто, а коллекция нет — самый свежий документ больше потолка объёма: total — отдельным count.
@@ -69,11 +73,12 @@ export async function collectionCount(collection: Collection, products: Visibili
 }
 
 async function collectionStats(collection: Collection, products: Visibility) {
-  const [row] = await getDb()
-    .select({ n: sql<number>`count(*)`, last: sql<number>`coalesce(max(${oqDocs.updatedAt}), 0)`, v: sql<number>`coalesce(sum(${oqDocs.version}), 0)` })
-    .from(oqDocs)
+  const docsTable = qDocs()
+  const [row] = await queueDb()
+    .select({ n: sql<number>`count(*)`, last: sql<number>`coalesce(max(${docsTable.updatedAt}), 0)`, v: sql<number>`coalesce(sum(${docsTable.version}), 0)` })
+    .from(docsTable)
     .where(visible(collection, products))
-  return { n: row?.n ?? 0, last: row?.last ?? 0, v: row?.v ?? 0 }
+  return { n: Number(row?.n ?? 0), last: Number(row?.last ?? 0), v: Number(row?.v ?? 0) }
 }
 
 /**
@@ -101,7 +106,8 @@ export async function listOpenItems(products: Visibility): Promise<DocList> {
   const answers = new Map<string, Record<string, unknown>>()
   for (let i = 0; i < items.length; i += 500) {
     const ids = items.slice(i, i + 500).map((d) => d.id)
-    const rows = await getDb().select().from(oqDocs).where(and(eq(oqDocs.collection, 'checks'), inArray(oqDocs.id, ids)))
+    const docsTable = qDocs()
+    const rows = await queueDb().select().from(docsTable).where(and(eq(docsTable.collection, 'checks'), inArray(docsTable.id, ids)))
     for (const r of rows) answers.set(r.id, JSON.parse(r.dataJson) as Record<string, unknown>)
   }
   const open = items.filter((d) => oqItemState(d.data.kind, answers.get(d.id)) !== 'done')
