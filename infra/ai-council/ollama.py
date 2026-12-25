@@ -479,8 +479,11 @@ class OllamaClient:
                 "num_ctx": self.num_ctx,
                 **(options or {}),
             },
-            **(extra or {}),
         }
+        for k, v in (extra or {}).items():
+            # OPS-144: keep_alive — политика выгрузки из конфига, extra агента её не переопределяет.
+            if k != "keep_alive":
+                body[k] = v
         if schema is not None:
             body["format"] = schema
 
