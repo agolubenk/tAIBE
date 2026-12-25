@@ -211,10 +211,12 @@ export const ENHANCE_JS = String.raw`(function () {
   function syncButton(btn, id) {
     if (btn.dataset.busy) return;
     var ok = hasVerdict(id);
-    btn.disabled = !ok;
+    var host = typeof btn.closest === 'function' ? btn.closest('.item') : null;
+    var blocked = !!(host && host.classList && host.classList.contains('is-blocked'));
+    btn.disabled = !ok || blocked;
     // Только при изменении: запись textContent — мутация childList, и наблюдатель ниже будил бы себя каждый кадр.
-    var label = ok ? 'Влить сейчас…' : 'Ждёт вердикта «Контроля»';
-    var title = ok ? '' : 'В пункте нет вердикта «Контроля» (поля sha и base) — вливать нельзя';
+    var label = blocked ? 'Ждёт созависимую задачу' : ok ? 'Влить сейчас…' : 'Ждёт вердикта «Контроля»';
+    var title = blocked ? 'Пока не решён пункт-зависимость — вливать нельзя' : ok ? '' : 'В пункте нет вердикта «Контроля» (поля sha и base) — вливать нельзя';
     if (btn.textContent !== label) btn.textContent = label;
     if (btn.title !== title) btn.title = title;
   }
