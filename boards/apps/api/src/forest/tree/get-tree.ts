@@ -12,6 +12,7 @@ type BranchRow = {
   number: number | null;
   title: string;
   status: string;
+  status_name: string | null;
   project_id: string;
 };
 
@@ -33,7 +34,12 @@ export async function getTreeBranches(
       WHERE r.relation_type = 'subtask' AND tree.depth < ${DEPTH_MAX}
     )
     SELECT DISTINCT ON (t.id) t.id, tree.parent_id, tree.depth, t.number,
-      t.title, t.status, t.project_id
+      t.title, t.status, t.project_id,
+      (SELECT c.name FROM "column" c
+       WHERE c.project_id = t.project_id AND c.slug = t.status
+       ORDER BY CASE WHEN c.id = t.column_id THEN 0 ELSE 1 END,
+         c.position, c.created_at, c.id
+       LIMIT 1) AS status_name
     FROM tree
     JOIN task t ON t.id = tree.task_id
     JOIN project p ON p.id = t.project_id
@@ -54,6 +60,7 @@ export async function getTreeBranches(
       number: row.number === null ? null : Number(row.number),
       title: row.title,
       status: row.status,
+      statusName: row.status_name ?? null,
       projectId: row.project_id,
     })),
     truncated: rows.length > BRANCHES_MAX,
