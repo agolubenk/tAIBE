@@ -115,7 +115,7 @@ function ReauthBody({
           {view === "password" ? <PasswordStep onReply={onReply} /> : null}
           {view === "passkey" ? <PasskeyStep onReply={onReply} /> : null}
           {view === "emailCode" ? <CodeStep onReply={onReply} /> : null}
-          {view === undefined ? (
+          {view === undefined && !lockedOut ? (
             <p role="status" className="text-sm">
               {request.impersonated
                 ? t("auth:reauth.impersonated")

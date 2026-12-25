@@ -38,6 +38,27 @@ describe("reauthMessage", () => {
     );
   });
 
+  it("reads a long wait in minutes, rounded up (TB-276)", () => {
+    expect(
+      reauthMessage(failure(429, "RATE_LIMITED", { retryAfter: 90 })),
+    ).toEqual({
+      key: "auth:reauth.errors.rateLimitedFor",
+      values: { seconds: 90 },
+    });
+    expect(
+      reauthMessage(failure(429, "RATE_LIMITED", { retryAfter: 120 })),
+    ).toEqual({
+      key: "auth:reauth.errors.rateLimitedForMinutes",
+      values: { minutes: 2 },
+    });
+    expect(
+      reauthMessage(failure(429, "RATE_LIMITED", { retryAfter: 3412 })),
+    ).toEqual({
+      key: "auth:reauth.errors.rateLimitedForMinutes",
+      values: { minutes: 57 },
+    });
+  });
+
   it("tells no answer, a lost session and a refused window apart", () => {
     expect(reauthMessage(failure(0)).key).toBe("auth:reauth.errors.offline");
     expect(reauthMessage(failure(401)).key).toBe(
