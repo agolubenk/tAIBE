@@ -35,6 +35,8 @@
 - **OPS-23 Ф3 — хост tAIBE для сессий и консилиум в геноме** (2026-12-24 · `98b0d167b` (#753) · OPS-23) — `host_root` без `TAIBE_HOST_ROOT` берёт основную папку checkout (`git rev-parse --git-common-dir`), поэтому worktree tAIBE открывает ту же базу; `ai-council` снят с `genome.disabledMcpjsonServers` в `instances/taibe.json`, геномы перерендерены. #infra
 - **OPS-28 — backend HR Helper в Docker ходит в Ollama через хост-прокси замка** (2026-12-25 · `1215483ca` (#743), HR #1069 `7456f24ca`, HR #1084 `6449a5b60` · OPS-28) — хост-прокси слушает 11435 и делит машинный замок консилиума; backend переписывает localhost/127.0.0.1/0.0.0.0/[::1] и host.docker.internal:11434 на host.docker.internal:11435 с сохранением path; open-webui переведён через прокси; health-check различает «прокси не слушает» и «Ollama недоступна»; регрессионный тест нормализации. #infra
 
+- **OPS-124 — local-leaves: чаты сервиса через /api/v1/runs вместо удалённого /api/tasks** (2026-12-25 · `c83a5420e` (#815) · OPS-124) — в Open WebUI 0.14 маршрут `/api/tasks` удалён, SPA-фолбэк отдавал HTML; `owui.active_chats()` спрашивает `/api/v1/runs` (`runs`), старый `/api/tasks` — запасной; 3 теста в `test_owui.py`. #bug
+
 ### 2026-11
 
 - **OPS-38 — сводка карточек t-boards для «Хода работ» очереди задач** (2026-11-09 · `956bf43b9`, tAIBE #118 · OPS-38) — `infra/ai-council/cards_stats.py` пишет `work/cards-stats` (ошибки по severity, задачи P0–P3, «в плане» по ключам карточек открытых строк, история по дням) вместо замороженной сводки Notion; только GET к доскам ключом продукта, запись с `ifVersion`; первая сводка 08.11: ошибок 33, задач 890, в плане 522. Сбой сети — одна строка и код 1, прошлая сводка читается по id. Входящее владельца i-20261105-144934-67e7. #ops #queue
