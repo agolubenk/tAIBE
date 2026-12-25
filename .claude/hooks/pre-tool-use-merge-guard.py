@@ -50,14 +50,12 @@ from merge_guard_gate import gate_tail  # noqa: E402  отдельной стр�
 from merge_guard_tmux import TMUX, classify_tmux  # noqa: E402  окна сессий в tmux — только владелец (OPS-82)
 from merge_guard_crash import crash_verdict  # noqa: E402  сбой decide — роли отказ (SE-152); сбой разбора — в settled
 from merge_guard_home import HOME_WRITE, MORE_WRITES, home_protected  # noqa: E402  файлы ~, которые shell выполняет до команды (SE-98)
+from merge_guard_line import GUARDED_CLAUDE_DIRS, GUARDED_CLAUDE_FILES, JOINED_LINEAGE, lineage_path  # noqa: E402  линия сессии и код линии (TB-120)
 
-
-GUARDED_CLAUDE_FILES = {"settings.json", "settings.local.json", "merge-guard.json", "merge-guard.local.json"}
-GUARDED_CLAUDE_DIRS = ("rules", "hooks")
 
 FALLBACK = re.compile(  # разбор упал — защищённой считается команда, где есть хоть один из этих признаков
     r"gh\s+pr\s+merge|gh\s+workflow\s+run|gh\s+run\s+rerun|\bgit\b[^\n;|&]*\bpush\b|/merge\b|mergePullRequest"
-    r"|/dispatches|\.claude/(rules|hooks|settings|merge-guard)|" + HOME_WRITE.pattern, re.I  # HOME_WRITE: SE-98
+    r"|/dispatches|\.claude/(rules|hooks|settings|merge-guard)|eval/tools/lineage|" + HOME_WRITE.pattern, re.I  # HOME_WRITE: SE-98
 )  # re.I: APFS не различает регистр — `.CLAUDE/rules` (SE-94, HR IS-245)
 # Конфиг git из окружения: его содержимое хук не видит.
 GIT_ENV = re.compile(r"\b(GIT_CONFIG\w*|GIT_DIR|GIT_COMMON_DIR|HOME|XDG_CONFIG_HOME)=")
@@ -83,7 +81,7 @@ def protected_path(path_str, cwd, roots):
         return p
     for root in roots:
         claude = os.path.join(os.path.realpath(root), ".claude").casefold()
-        if os.path.dirname(f) == claude and os.path.basename(f) in GUARDED_CLAUDE_FILES:
+        if (os.path.dirname(f) == claude and os.path.basename(f) in GUARDED_CLAUDE_FILES) or lineage_path(root, f):
             return p
         if any(f == os.path.join(claude, d) or f.startswith(os.path.join(claude, d) + "/") for d in GUARDED_CLAUDE_DIRS):
             return p
@@ -112,7 +110,7 @@ def path_vars(lines, cwd, roots):
     for ln in lines:
         m = PATH_VAR.match(ln)
         if m and not READS.search(ln) and (JOINED_CLAUDE.search(ln) or any(
-                protected_path(x.group(0), cwd, roots) for x in re.finditer(r"[\w./~-]*\.claude/[\w./-]+", ln, re.I))):
+                protected_path(x.group(0), cwd, roots) for x in re.finditer(r"[\w./~-]*(\.claude/[\w./-]+|eval/tools/lineage[\w./-]*)", ln, re.I))):
             names.add(m.group(1))
     return names
 
@@ -130,12 +128,14 @@ def interp_found(text, cwd, roots, by_line=False):
         hit = next((n for n in names if re.search(rf"(?<![\w.]){re.escape(n)}\b", chunk)), None)
         if hit:
             found.append(("file", f".claude/… (путь в переменной {hit} — правьте через Edit)"))
-        for m in re.finditer(r"[\w./~-]*\.claude/[\w./-]+", chunk, re.I):
+        for m in re.finditer(r"[\w./~-]*(\.claude/[\w./-]+|eval/tools/lineage[\w./-]*)", chunk, re.I):
             p = protected_path(m.group(0), cwd, roots)
             if p:
                 found.append(("file", p))
         if JOINED_CLAUDE.search(chunk):
             found.append(("file", ".claude/… (путь собран из частей — правьте через Edit)"))
+        if JOINED_LINEAGE.search(chunk):
+            found.append(("file", "eval/tools/lineage… (путь собран из частей — правьте через Edit)"))
         found += git_file_findings(chunk, cwd, roots, protected_path, found)
         if (m := HOME_WRITE.search(chunk)) and not any(k == "file" for k, _ in found):
             found.append(("file", f"{m.group(0)} (файл, который shell выполняет до команды)"))

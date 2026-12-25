@@ -57,15 +57,12 @@ def mcp_paths(inp):
 
 
 def own_line(sid):
-    """Линия сессии (r.<…>) из первого промпта её транскрипта — его пишет spawn_session.sh. Код линии берётся из
-    основного checkout: копию в worktree могли изменить. None — линии нет или её не прочесть."""
-    import importlib.util
-    from merge_guard_identity import MAIN_ROOT
+    """Линия сессии (r.<…>) из первого промпта её транскрипта — его пишет spawn_session.sh. Код чтения — в
+    защищённой папке хуков (merge_guard_line, TB-120): eval/tools/lineage.py основной папки хук не исполняет.
+    None — линии нет или её не прочесть."""
+    from merge_guard_line import transcript_line
     try:
-        spec = importlib.util.spec_from_file_location("lineage", MAIN_ROOT / "eval" / "tools" / "lineage.py")
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        return mod.transcript_line(sid)
+        return transcript_line(sid)
     except Exception:  # noqa: BLE001 — любой сбой = линии нет, значит отказ, а не проход хука
         return None
 
