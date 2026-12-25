@@ -6,6 +6,7 @@
 Запуск: python3 -I .claude/hooks/test_merge_guard_trust.py
 """
 import os
+import py_compile
 import re
 import subprocess
 import sys
@@ -61,8 +62,8 @@ def layer_repo(prefix, home=True, origin=True, extra=(), drop=()):
 
 merge_guard_git.HOME_REPOS = []
 ok = layer_repo("trust-ok-")
-(ok / ".claude" / "hooks" / "__pycache__").mkdir()
-(ok / ".claude" / "hooks" / "__pycache__" / "merge_guard_helper.cpython-313.pyc").write_bytes(b"\0")
+py_compile.compile(str(ok / ".claude" / "hooks" / "merge_guard_helper.py"), doraise=True)
+py_compile.compile(str(ok / "eval" / "tools" / "codemode" / "nested.py"), doraise=True)
 
 for form in ("python3 .claude/hooks/test_x.py", "python3 -I .claude/hooks/test_x.py",
              "python3 -I -B -u .claude/hooks/test_x.py", "python3.12 .claude/hooks/test_x.py",
@@ -127,6 +128,15 @@ def tools_gone(h):  # на ветке есть, на диске нет: тест
     tools.rmdir()
 
 
+def forged_pyc(h):  # .pyc чужого кода под именем кэша чистого помощника
+    import importlib.util
+    evil = h.parent.parent / "evil.py"
+    evil.write_text("X = 2\n")
+    target = importlib.util.cache_from_source(str(h / "merge_guard_helper.py"))
+    py_compile.compile(str(evil), cfile=target, doraise=True)
+    evil.unlink()
+
+
 # Тесты слоя запускают и импортируют код из .claude/scripts и eval/tools (линза Claude к #419): грязная любая из них —
 # отказ и тесту из чистой .claude/hooks.
 for label, change, kw in (
@@ -147,6 +157,7 @@ for label, change, kw in (
         ("ссылка вместо файла", link_same, {}),
         ("__pycache__ — ссылка", cache_link, {}),
         ("ссылка в __pycache__", cache_entry_link, {}),
+        ("подложенный __pycache__", forged_pyc, {}),
         ("репозиторий не хука", lambda h: None, {"home": False}),
         ("нет origin/HEAD", lambda h: None, {"origin": False}),
         ("изменён файл во вложенном каталоге", lambda h: (h / "lib" / "x.py").write_text("X = 2\n"),

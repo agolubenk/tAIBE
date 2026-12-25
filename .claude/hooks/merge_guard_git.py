@@ -9,6 +9,8 @@
 reviewed_test и clean_dir — тесты слоя из папки, равной её дереву на ветке (SE-127).
 """
 import hashlib
+import importlib.util
+import marshal
 import os
 import re
 import shlex
@@ -170,8 +172,8 @@ def _sig(st):  # без atime: чтение для хеша его меняет
 
 
 def _local_entries(d):
-    """{относительный путь: (lstat, путь)} обычных файлов d, включая вложенные папки; `__pycache__` с обычными файлами
-    пропускается; None — ссылка, особый файл, нечитаемая папка."""
+    """{относительный путь: (lstat, путь)} обычных файлов d, включая вложенные папки и файлы `__pycache__`; None —
+    ссылка, особый файл, подпапка в `__pycache__` или нечитаемая папка."""
     out = {}
 
     def walk(base, prefix):
@@ -180,8 +182,12 @@ def _local_entries(d):
             st = os.lstat(full)
             if stat.S_ISDIR(st.st_mode):
                 if n == "__pycache__":
-                    if not all(stat.S_ISREG(os.lstat(os.path.join(full, x)).st_mode) for x in os.listdir(full)):
-                        return False
+                    for x in os.listdir(full):
+                        p = os.path.join(full, x)
+                        sx = os.lstat(p)
+                        if not stat.S_ISREG(sx.st_mode):
+                            return False
+                        out[rel + "/" + x] = (sx, p)
                 elif not walk(full, rel + "/"):
                     return False
             elif stat.S_ISREG(st.st_mode):
@@ -193,6 +199,28 @@ def _local_entries(d):
     return out if walk(d, "") else None
 
 
+def _pyc_ok(rel, pyc, src):
+    """Кэш `rel` — байткод ровно исходника src (перекомпиляция текущим Python): подложенный .pyc с чужим кодом
+    отклоняется, даже если его заголовок подогнан под mtime/size исходника."""
+    parts = rel.split("/")
+    if len(parts) < 2 or parts[-2] != "__pycache__" or not parts[-1].endswith(".pyc"):
+        return False
+    stem = parts[-1].partition(".")[0]
+    src_rel = "/".join(parts[:-2] + [stem + ".py"])
+    if parts[-1] != os.path.basename(importlib.util.cache_from_source(src_rel)):
+        return False
+    raw = _read_regular(pyc[1])
+    data = _read_regular(src[1]) if src else None
+    if raw is None or data is None or len(raw) < 16:
+        return False
+    try:
+        code = marshal.loads(raw[16:])
+        want = compile(data, code.co_filename, "exec")
+        return marshal.dumps(code) == marshal.dumps(want)
+    except (ValueError, TypeError, EOFError, SyntaxError, AttributeError):
+        return False
+
+
 def _clean_now(entries, listing):
     out = {}
     for entry in filter(None, listing.split("\0")):
@@ -201,11 +229,20 @@ def _clean_now(entries, listing):
         if kind != "blob" or mode not in ("100644", "100755"):
             return False
         out[name] = oid
-    if not out or set(entries) != set(out):
+    files = {rel: v for rel, v in entries.items() if "/__pycache__/" not in "/" + rel}
+    caches = {rel: v for rel, v in entries.items() if "/__pycache__/" in "/" + rel}
+    if not out or set(files) != set(out):
         return False
     for name, oid in out.items():
-        data = _read_regular(entries[name][1])
+        data = _read_regular(files[name][1])
         if data is None or blob_id(data, len(oid)) != oid:
+            return False
+    for rel, pyc in caches.items():
+        parts = rel.split("/")
+        src_rel = "/".join(parts[:-2] + [parts[-1].partition(".")[0] + ".py"])
+        if src_rel not in files:
+            return False
+        if not _pyc_ok(rel, pyc, files[src_rel]):
             return False
     return True
 
