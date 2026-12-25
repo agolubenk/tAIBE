@@ -64,11 +64,29 @@ class QuotaTest(unittest.TestCase):
             self.assertEqual(gq.main(["quota", "--json"]), 1)
         self.assertEqual(json.loads(out.getvalue()), {"error": "quota unknown"})
 
+    def test_parse_other_field_names(self):
+        alt = {"code": 200, "success": True, "data": {"plan": "pro", "quotas": [
+            {"name": "5h", "used": 10, "total": 100, "left": 90, "pct": 10, "resetTime": "1796704464"},
+            {"name": "weekly", "used": 40, "limit": 200}]}}
+        q = gq.parse_quota(json.dumps(alt))
+        self.assertEqual((q["level"], q["h5"]["left"], q["h5"]["reset"]), ("pro", 90, 1796704464.0))
+        self.assertEqual((q["week"]["total"], q["week"]["left"], q["week"]["pct"]), (200, 160, 20))
+        self.assertIsNone(q["week"]["reset"])
+
+    def test_parse_no_reset_time(self):
+        no_reset = {"success": True, "data": {"level": "pro", "limits": [
+            {"unit": 3, "usage": 1000, "currentValue": 0, "remaining": 1000, "percentage": 0},
+            {"unit": 6, "usage": 5000, "currentValue": 5000, "remaining": 0, "percentage": 100}]}}
+        q = gq.parse_quota(json.dumps(no_reset))
+        self.assertIsNone(q["h5"]["reset"])
+        self.assertEqual(q["week"]["left"], 0)
+
     def test_parse_errors(self):
         with self.assertRaises(ValueError):
             gq.parse_quota(json.dumps({"success": False, "msg": "token expired"}))
-        with self.assertRaises(ValueError):
+        with self.assertRaises(ValueError) as cm:
             gq.parse_quota(json.dumps({"success": True, "data": {"limits": []}}))
+        self.assertIn("raw=", str(cm.exception))
         with self.assertRaises(ValueError):
             gq.parse_quota("<html>")
         with self.assertRaises(ValueError):  # success without data: KeyError inside -> ValueError
@@ -304,7 +322,12 @@ class RunLockedTest(unittest.TestCase):
         self.assertEqual(gq.ledger_rows(self.ledger), [])
 
     def test_unknown_quota_runs_without_ledger(self):
-        self.assertEqual(self.run_job(None), 0)
+        self.assertEqual(self.run_job(None), 3)  # OPS-125: a batch kind does not start without a quota answer
+        self.assertEqual(self.ran, [])
+        rc = gq.run_locked(["job"], "work", "glm-overdue", 1000, 0, False, lambda: None, lambda: TUE_NIGHT,
+                           lock_path=self.lock, wait_s=5.0, ledger=self.ledger,
+                           call=lambda cmd: self.ran.append(cmd) or 0)
+        self.assertEqual(rc, 0)  # an interactive kind still runs with the note
         self.assertEqual(self.ran, [["job"]])
         self.assertEqual(gq.ledger_rows(self.ledger), [])
 
