@@ -7,6 +7,8 @@ The answer format (packet.RETURN_TEXT): for each file a line "=== FILE: <path> =
 did not come at all, whole files passed the gate at the first try. The dispatcher makes the diff with git.
 """
 
+import ast
+
 START = "=== FILE: "
 END = "=== END FILE ==="
 
@@ -126,8 +128,13 @@ def precheck(files: dict, leaf_files: list, tests: list) -> str:
         if not path.endswith(".py"):
             continue
         try:
+            ast.parse(text, filename=path, feature_version=(3, 12))
             compile(text, path, "exec", dont_inherit=True)
+        except (MemoryError, RecursionError):
+            return f"{path} is nested too deep"
         except SyntaxError as e:
+            if e.lineno is None:
+                return f"{path} does not compile: {type(e).__name__}: {e.msg}"
             return f"{path} does not compile: {type(e).__name__} line {e.lineno}: {e.msg}"
         except ValueError as e:
             return f"{path} does not compile: ValueError: {e}"
