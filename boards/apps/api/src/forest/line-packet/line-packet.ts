@@ -257,10 +257,12 @@ export async function buildLinePacket({
         )
     : [];
 
-  const stateAccessible = stateRow?.taskId
-    ? knownTasks.some(
-        (task) => task.taskId === stateRow.taskId && task.accessible,
-      )
+  const stateAccessible = stateRow
+    ? stateRow.taskId
+      ? knownTasks.some(
+          (task) => task.taskId === stateRow.taskId && task.accessible,
+        )
+      : true
     : false;
 
   const rank = (taskId: string) => {

@@ -358,6 +358,16 @@ describe("API integration: line handoff packet (TB-139)", () => {
     expect(packet.cards.items).toEqual([]);
     expect(packet.state).toBeNull();
     expect(JSON.stringify(packet)).not.toContain("Секретный шаг");
+
+    // A state without a card is not tied to any project and stays readable.
+    expect(
+      (await setState(forest, session, { step: "Без карточки" })).status,
+    ).toBe(200);
+    const next = await app.request(
+      `/api/forest/${forest.workspace.id}/line-packet?line=${encodeURIComponent(lineId)}`,
+      { headers: { "x-api-key": restrictedKey.key } },
+    );
+    expect(((await next.json()) as Packet).state?.step).toBe("Без карточки");
   });
 
   it("accepts with a foreign key without touching any lease", async () => {
