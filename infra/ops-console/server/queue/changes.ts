@@ -9,8 +9,7 @@
  * раз, поэтому событие с меньшим id не появится в журнале позже события с большим.
  */
 import { and, eq, gt, inArray, lte, sql } from 'drizzle-orm'
-import { getDb } from '../db/client'
-import { oqDocs, oqEvents } from '../db/schema'
+import { qDocs, qEvents, queueDb } from './qstore'
 import { listDocs, type DocList } from './list'
 import { DEFAULT_PRODUCT, productWhere, type Visibility } from './products'
 import { parseDoc, type Collection, type Doc } from './store'
@@ -48,7 +47,8 @@ export type Resync = { resync: string }
  * по кругу (линза Контроля #623).
  */
 export async function eventCursor(): Promise<number> {
-  const [row] = await getDb().select({ id: sql<number>`coalesce(max(${oqEvents.id}), 0)` }).from(oqEvents)
+  const events = qEvents()
+  const [row] = await queueDb().select({ id: sql<number>`coalesce(max(${events.id}), 0)` }).from(events)
   return Number(row?.id ?? 0)
 }
 
@@ -76,17 +76,19 @@ export async function changesSince(cols: readonly Collection[], products: Visibi
   const changes: Changes['changes'] = {}
   for (const col of cols) changes[col] = { docs: [], removed: [] }
   if (products !== '*' && products.length === 0) return { cursor: cursorOf(cur), changes }
-  const own = products === '*' ? undefined : inArray(sql`coalesce(${oqEvents.product}, ${DEFAULT_PRODUCT})`, [...products])
-  const rows = await getDb()
-    .selectDistinct({ col: oqEvents.collection, id: oqEvents.docId })
-    .from(oqEvents)
-    .where(and(gt(oqEvents.id, since), lte(oqEvents.id, cur), inArray(oqEvents.collection, [...cols]), own))
+  const events = qEvents()
+  const docsTable = qDocs()
+  const own = products === '*' ? undefined : inArray(sql`coalesce(${events.product}, ${DEFAULT_PRODUCT})`, [...products])
+  const rows = await queueDb()
+    .selectDistinct({ col: events.collection, id: events.docId })
+    .from(events)
+    .where(and(gt(events.id, since), lte(events.id, cur), inArray(events.collection, [...cols]), own))
     .limit(changesLimits.docs + 1)
   if (rows.length > changesLimits.docs) return { resync: `после курсора изменено больше ${changesLimits.docs} документов` }
   for (const col of cols) {
     const ids = rows.filter((r) => r.col === col).map((r) => r.id)
     if (!ids.length) continue
-    const docs = (await getDb().select().from(oqDocs).where(and(eq(oqDocs.collection, col), inArray(oqDocs.id, ids), productWhere(products)))).map(parseDoc)
+    const docs = (await queueDb().select().from(docsTable).where(and(eq(docsTable.collection, col), inArray(docsTable.id, ids), productWhere(products, docsTable.product)))).map(parseDoc)
     const present = new Set(docs.map((d) => d.id))
     changes[col] = { docs, removed: ids.filter((id) => !present.has(id)) }
   }

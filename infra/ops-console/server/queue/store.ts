@@ -9,14 +9,14 @@
  */
 import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm'
 import { z } from 'zod'
-import { getDb } from '../db/client'
-import { oqDocs, oqEvents } from '../db/schema'
+import { oqDocs } from '../db/schema'
+import { qDocs, qEvents, queueDb } from './qstore'
 import { apiError } from '../http-types'
 import { OWNER_FIELDS, stampCheck } from './check-stamps'
 import { removeItemFiles } from './files/remove'
 import { oqWrite, type OqWriter } from './oq-write'
 import { guardPlanEnd, moveToUnseen } from './plan-end'
-import { canSee, DEFAULT_PRODUCT, listProducts, namespaceOf, notFound, productForNew, type Product, type Visibility } from './products'
+import { canSee, DEFAULT_PRODUCT, listProducts, namespaceOf, notFound, planNamespaceOf, productForNew, type Product, type Visibility } from './products'
 
 export const COLLECTIONS = ['checks', 'items', 'work'] as const
 export type Collection = (typeof COLLECTIONS)[number]
@@ -184,7 +184,8 @@ export function parseDoc(row: typeof oqDocs.$inferSelect): Doc {
 
 /** Документ в видимости актора; чужого продукта — null, как несуществующий. */
 export async function getDoc(collection: Collection, id: string, products: Visibility): Promise<Doc | null> {
-  const row = await getDb().query.oqDocs.findFirst({ where: and(eq(oqDocs.collection, collection), eq(oqDocs.id, id)) })
+  const docs = qDocs()
+  const row = await queueDb().query.oqDocs.findFirst({ where: and(eq(docs.collection, collection), eq(docs.id, id)) })
   return row && canSee(products, row.product) ? parseDoc(row) : null
 }
 
@@ -442,14 +443,15 @@ function parseEventAfter(raw: string | null): unknown {
  * (history-view.ts).
  */
 export async function docHistory(collection: Collection, id: string, products: Visibility, limit = 50, before?: number) {
-  const own = products === '*' ? undefined : inArray(sql`coalesce(${oqEvents.product}, ${DEFAULT_PRODUCT})`, [...products])
-  const older = before === undefined ? undefined : lt(oqEvents.id, before)
+  const eventsT = qEvents()
+  const own = products === '*' ? undefined : inArray(sql`coalesce(${eventsT.product}, ${DEFAULT_PRODUCT})`, [...products])
+  const older = before === undefined ? undefined : lt(eventsT.id, before)
   const lim = Math.min(limit, 100)
-  const rows = await getDb()
+  const rows = await queueDb()
     .select()
-    .from(oqEvents)
-    .where(and(eq(oqEvents.collection, collection), eq(oqEvents.docId, id), own, older))
-    .orderBy(desc(oqEvents.id))
+    .from(eventsT)
+    .where(and(eq(eventsT.collection, collection), eq(eventsT.docId, id), own, older))
+    .orderBy(desc(eventsT.id))
     .limit(lim + 1)
   const page = rows.slice(0, lim)
   // Смена продукта пишет событие в оба продукта; кто видит оба (владелец), получает одно.
@@ -472,6 +474,40 @@ export async function docHistory(collection: Collection, id: string, products: V
  * Импорт выгрузки артефакта: документ кладётся как есть (версия 1), существующий не перезаписывается. Продукт — как у
  * записи: ответ — продукта пункта, иначе пространство id. `all` — справочник продуктов один раз на весь импорт.
  */
+/**
+ * TB-211: перенос строк плана и документа фокуса продукта из полосы HR в его полосу (решение владельца 24.12: «оба» —
+ * правило для новых id и перенос старых). Токен продукта или владелец; `dryRun` (по умолчанию) только перечисляет.
+ * Идемпотентно: после переноса документы уже в нужном продукте и в список не попадают.
+ */
+export async function movePlanDocs(actor: Actor, opts: { dryRun?: boolean } = {}): Promise<Array<{ collection: Collection; id: string; from: string; to: string }>> {
+  const all = await listProducts()
+  const dryRun = opts.dryRun ?? true
+  const docs = qDocs()
+  const rows = await queueDb()
+    .select({ collection: docs.collection, id: docs.id, product: docs.product })
+    .from(docs)
+  const moves = rows
+    .map((row) => ({ collection: row.collection as Collection, id: row.id, from: row.product, to: planNamespaceOf(row.id, all) }))
+    .filter((m): m is { collection: Collection; id: string; from: string; to: string } => !!m.to && m.from !== m.to)
+  for (const move of moves) {
+    if (!canSee(actor.products, move.from) || !canSee(actor.products, move.to)) notFound(actor.products, all)
+  }
+  if (dryRun) return moves
+  for (const move of moves) {
+    await oqWrite(async (w) => {
+      const row = await w.doc(move.collection, move.id)
+      if (!row || row.product !== move.from) return
+      await w.updateDoc(move.collection, move.id, { product: move.to, version: row.version + 1, updatedBy: actor.name })
+      // An event for both products, as changeItemProduct does: the source's
+      // clients get the doc as removed, the destination's as updated.
+      const after = JSON.stringify({ from: move.from, to: move.to, reason: 'TB-211: plan docs in their product lane' })
+      const event = { actor: actor.name, collection: move.collection, docId: move.id, action: 'product', beforeJson: row.dataJson, afterJson: after }
+      await w.event({ ...event, product: move.from }, { ...event, product: move.to })
+    })
+  }
+  return moves
+}
+
 export async function importDoc(collection: Collection, id: string, data: Record<string, unknown>, source: string, all?: readonly Product[]): Promise<'added' | 'kept' | 'invalid'> {
   if (!DOC_ID.test(id)) return 'invalid'
   const parsed = SCHEMAS[collection].safeParse(data)

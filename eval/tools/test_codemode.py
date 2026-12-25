@@ -689,6 +689,7 @@ class Queue(unittest.TestCase):
                 "cards": [{"key": "SE-237", "t": "queue.plan", "st": "to-do", "k": "task", "s": "high"},
                           {"key": "SE-71", "t": "баг", "st": "in-progress", "k": "bug", "s": "critical"}]}},
             {"id": "w-taibe-b", "data": {"title": "B", "status": "planned", "planStart": "2026-12-19", "cards": []}},
+            {"id": "taibe-w-legacy", "data": {"title": "legacy", "status": "planned", "planStart": "2026-12-18", "cards": []}},
             {"id": "w-taibe-done", "data": {"title": "done", "status": "done", "cards": []}},
             {"id": "w-taibe-blocked", "data": {"title": "blocked", "status": "blocked", "cards": []}},
             {"id": "w-taibe-owner", "data": {"title": "owner", "status": "planned", "who": "owner", "cards": []}},
@@ -697,7 +698,7 @@ class Queue(unittest.TestCase):
             {"id": "w-n-ops", "data": {"title": "чужой", "cards": []}},
         ]
         got = queue.plan_rows(docs, "taibe", "hr-helper", ["hr-helper", "taibe"])
-        self.assertEqual([r["id"] for r in got], ["w-taibe-b", "w-taibe-a"])   # focus-строка задаёт порядок
+        self.assertEqual([r["id"] for r in got], ["w-taibe-b", "w-taibe-a", "taibe-w-legacy"])   # focus-строка задаёт порядок
         a = got[1]
         self.assertEqual(set(a), {"id", "title", "track", "status", "who", "planStart", "planEnd", "cards"})
         self.assertEqual(a["title"], "строка A x.example <e-mail> вторая")   # R-6: путь и e-mail не выходят
@@ -727,8 +728,8 @@ class Queue(unittest.TestCase):
         self.assertTrue(seen[0][0].endswith("/api/oq/v1/changes?col=work&paged=1"))
         self.assertTrue(seen[1][0].endswith("/api/oq/v1/changes?col=work&page=tok-2"))
         self.assertEqual([s for _, s, _ in seen], ["queue", "queue"])
-        # w-taibe-* строки исторически лежат в продукте по умолчанию — токен OQ_TOKEN, не taibe-только
-        self.assertEqual([t for _, _, t in seen], [TOKEN, TOKEN])
+        # TB-211: строки w-taibe-* и фокус лежат в полосе taibe — сначала её токен, OQ_TOKEN только запасной
+        self.assertEqual([t for _, _, t in seen], ["other", "other"])
         with self.assertRaises(SourceDown) as e:
             queue.plan(product="taibe", env={"OQ_TOKEN": TOKEN}, docs=[{"id": "w-taibe-1", "data": "x"}])
         self.assertEqual(str(e.exception), "queue: недоступно (схема ответа: TypeError)")
@@ -750,11 +751,18 @@ class Queue(unittest.TestCase):
         with mock.patch.object(queue.keys, "token", side_effect=lambda name, **kw:
                                None if name == "OQ_TOKEN" else TOKEN):
             queue.plan(product="taibe", env={}, get=get)
-        self.assertEqual(seen, [TOKEN])   # OQ_TOKEN нет — пробуем секрет продукта
+        self.assertEqual(seen, [TOKEN])   # OQ_TOKEN_taibe есть в keys — берётся токен продукта
+        # Запасной путь: токена продукта нет, есть основной OQ_TOKEN.
+        seen.clear()
+        with mock.patch.object(queue.keys, "token", side_effect=lambda name, **kw:
+                               TOKEN if name == "OQ_TOKEN" else None):
+            queue.plan(product="taibe", env={}, get=get)
+        self.assertEqual(seen, [TOKEN])
         with mock.patch.object(queue.keys, "token", return_value=None):
             with self.assertRaises(SourceDown) as e:
                 queue.plan(product="taibe", env={}, docs=[])
-        self.assertEqual(str(e.exception), "queue: недоступно (нет OQ_TOKEN_taibe (env или secret_cmd))")
+        # нет обоих токенов: план сначала просит токен продукта, затем основной, и называет последний спрошенный
+        self.assertEqual(str(e.exception), "queue: недоступно (нет OQ_TOKEN (env или secret_cmd))")
 
 
 LABEL = "plan-sweep-2012-glm"

@@ -129,6 +129,36 @@ describe("API integration: batch close_task (TB-108)", () => {
     expect(await journal("approval.applied", a.id)).toHaveLength(1);
   });
 
+  // TB-252: the target column loses isFinal after the owner was asked, so
+  // the «да» must not move the cards into an open column.
+  it("skips the cards when the approved column no longer closes", async () => {
+    const forest = await createForest();
+    const [a, b] = await Promise.all([
+      addTask(forest.project.id, "A"),
+      addTask(forest.project.id, "B"),
+    ]);
+    if (!a || !b) throw new Error("tasks");
+    const asked = await askBatch(forest, [a.id, b.id]);
+    expect(asked.status).toBe(200);
+    await db
+      .update(schema.columnTable)
+      .set({ isFinal: false })
+      .where(
+        and(
+          eq(schema.columnTable.projectId, forest.project.id),
+          eq(schema.columnTable.slug, "done"),
+        ),
+      );
+
+    const decided = await approve(forest, asked.body.id);
+    expect(decided.status).toBe(200);
+    expect(await statusOf(a.id)).toBe("to-do");
+    expect(await statusOf(b.id)).toBe("to-do");
+    const [report] = await journal("approval.batch_report", asked.body.id);
+    expect(report?.detail).toMatch(/^закрыто 0 из 2/);
+    expect(report?.detail).toContain("целевая колонка больше не закрывает");
+  });
+
   // Control lens on #160: a card another write holds is skipped after the
   // lock wait, and the other cards still close.
   it("skips a card another transaction holds, after the lock wait", async () => {

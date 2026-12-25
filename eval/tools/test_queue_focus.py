@@ -106,12 +106,13 @@ class PlanTest(unittest.TestCase):
     """SE-65 (F1): the next card comes from the product's plan rows, in row order, the board's law inside a row."""
 
     def test_rows_of_a_product_and_of_the_default_product(self):
-        docs = [row('w-taibe-a'), row('w-n-high'), row('w-taibe-owner', who='owner'), row('w-taibe-b', status='blocked'),
-                row('w-taibe-c', status='done'), {'id': 'w-taibe-focus-doc', 'data': {'kind': 'focus'}},
-                row('track-x'), row('w-taibe-old', archived=True)]
+        docs = [row('w-taibe-a'), row('taibe-w-b'), row('w-n-high'), row('w-taibe-owner', who='owner'),
+                row('w-taibe-b', status='blocked'), row('w-taibe-c', status='done'),
+                {'id': 'w-taibe-focus-doc', 'data': {'kind': 'focus'}}, row('track-x'), row('w-taibe-old', archived=True),
+                row('nope-w-1')]
         taibe = [r for r, _ in q.plan_rows(docs, 'taibe', 'hr-helper', ['hr-helper', 'taibe'])]
         hr = [r for r, _ in q.plan_rows(docs, 'hr-helper', 'hr-helper', ['hr-helper', 'taibe'])]
-        self.assertEqual(taibe, ['w-taibe-a'])
+        self.assertEqual(taibe, ['w-taibe-a', 'taibe-w-b'])
         self.assertEqual(hr, ['w-n-high'])
 
     def test_rank_focus_order_first_then_plan_start_then_undated_last(self):
@@ -125,10 +126,10 @@ class PlanTest(unittest.TestCase):
                                      card('TB-3', st='in-progress', mark='без аренды'), card('TB-4', st='done')]}),
                 ('w-t-2', {'cards': [card('TB-2'), card('SE-9', k='bug', s='high')]})]
         out = q.plan_next(rows)
-        self.assertEqual([i['key'] for i in out], ['TB-3', 'TB-2', 'SE-9'])
-        self.assertEqual([i['row'] for i in out], ['w-t-1', 'w-t-1', 'w-t-2'])
-        self.assertIn('брошена', out[0]['why'])
-        self.assertEqual(out[2]['why'], 'ошибка high')
+        self.assertEqual([i['key'] for i in out], ['SE-9', 'TB-3', 'TB-2'])  # SE-101: high bug of row 2 first
+        self.assertEqual([i['row'] for i in out], ['w-t-2', 'w-t-1', 'w-t-1'])
+        self.assertEqual(out[0]['why'], 'ошибка high')
+        self.assertIn('брошена', out[1]['why'])
 
     def test_abandoned_is_read_from_mark_not_from_the_legacy_code(self):
         # TB-106 F9 writes cards[].mark; cards[].c holds the legacy card code and never marks a card abandoned.
@@ -147,6 +148,25 @@ class PlanTest(unittest.TestCase):
         rows = [('w-t-1', {'cards': [card('TB-%d' % n, s='urgent') for n in range(1, 7)] + [card('SE-1', k='bug', s='low')]})]
         out = q.plan_next(rows, top=3)
         self.assertEqual([i['key'] for i in out], ['SE-1', 'TB-1', 'TB-2'])
+
+    def test_critical_bug_of_a_late_row_beats_the_first_rows_tasks(self):
+        """SE-101: an open critical bug in row 3 goes before the tasks of row 1."""
+        rows = [('w-t-1', {'cards': [card('TB-1', s='urgent'), card('TB-2', s='high')]}),
+                ('w-t-2', {'cards': [card('SE-2', s='high')]}),
+                ('w-t-3', {'cards': [card('SE-1', k='bug', s='critical'), card('SE-9', k='bug', s='medium')]})]
+        out = q.plan_next(rows, top=5)
+        self.assertEqual([i['key'] for i in out], ['SE-1', 'TB-1', 'TB-2', 'SE-2', 'SE-9'])
+        self.assertEqual(out[1]['row'], 'w-t-1')
+        self.assertEqual(out[4]['row'], 'w-t-3', 'a medium bug stays inside its row')
+
+    def test_two_urgent_bugs_of_different_rows_go_by_the_row_rank(self):
+        """SE-101: two critical bugs — by the rank of their rows; a high bug after a critical one."""
+        rows = [('w-t-1', {'cards': [card('TB-1', s='low')]}),
+                ('w-t-2', {'cards': [card('SE-2', k='bug', s='high')]}),
+                ('w-t-3', {'cards': [card('SE-1', k='bug', s='critical')]}),
+                ('w-t-4', {'cards': [card('SE-3', k='bug', s='critical')]})]
+        self.assertEqual([i['key'] for i in q.plan_next(rows, top=3)], ['SE-1', 'SE-3', 'SE-2'])
+        self.assertEqual([i['rank'] for i in q.plan_next(rows, top=3)], [3, 4, 2])
 
     def test_plan_reads_the_focus_doc_order_and_says_when_empty(self):
         docs = [row('w-taibe-a', [card('TB-1')], planStart='2026-11-01'), row('w-taibe-b', [card('TB-2')], planStart='2026-11-02'),

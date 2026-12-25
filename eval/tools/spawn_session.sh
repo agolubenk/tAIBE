@@ -223,7 +223,7 @@ first_message() {
   tag=" Линия: $lineage (поколение $(generation "$lineage")) — метка session на карточках и в очереди.$launch В начале работы вызови инструмент доски forest_register_session и передай ему метку session и значения строки запуска (genome, prompt, wake, parent) — один раз на сессию. Твоё имя в списке сессий и в заголовке окна — $name."
   if [ -n "$HANDOFF" ]; then
     # Квитанция — последним шагом приёма: по ней сторож снимает предшественника, Monitor и кроны к этому времени свои.
-    tag="$tag Последним шагом приёма (после Monitor, если ты его взводишь) выполни: python3 -I $TOOLS/lineage.py ack — по этой квитанции предшественник закроется сам."
+    tag="$tag Последним шагом приёма (после Monitor, если ты его взводишь) выполни: python3 -I $TOOLS/lineage.py ack — по этой квитанции предшественник закроется сам. В песочнице Bash ack не пройдёт (ps и ~/.claude/lineage закрыты) — запусти его с выключенной песочницей (Claude Code: dangerouslyDisableSandbox) или из окна терминала."
     if [ -n "$role" ]; then
       num="$(role_num "$role")" || die "неизвестная роль: $role ($ROLE_LIST)"
       printf 'Сборка Т3, ключ реестра %s, роль %s, наследник. Handoff: %s — прочитай его первым, сверь факты с живыми источниками (скилл successor-handoff) и действуй по нему. Предшественнику не пиши: квитанция приёма — lineage.py ack (SE-41).%s%s' "$role" "$num" "$HANDOFF" "$(alias_note "$role")" "$tag"

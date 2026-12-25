@@ -1,5 +1,6 @@
 import { BotIcon, LockIcon } from "lucide-react";
 import { useTranslation } from "react-i18next";
+import { useActorRollback } from "@/components/forest/actor-rollback/use-actor-rollback";
 import { SettingsCard } from "@/components/settings/settings-card";
 import { SettingsEmpty } from "@/components/settings/settings-empty";
 import { SettingsNote } from "@/components/settings/settings-note";
@@ -7,6 +8,7 @@ import { SettingsPage } from "@/components/settings/settings-page";
 import { SettingsRowsSkeleton } from "@/components/settings/settings-rows-skeleton";
 import { SettingsSection } from "@/components/settings/settings-section";
 import useAgents from "@/hooks/queries/agent-identity/use-agents";
+import useActiveWorkspace from "@/hooks/queries/workspace/use-active-workspace";
 import { AgentRow } from "./agent-row";
 import { ArchivedAgents } from "./archived-agents";
 import { groupAgents } from "./group-agents";
@@ -21,6 +23,9 @@ export function AgentsSettings() {
   const agentsQuery = useAgents();
   const { active, archived, disabled } = groupAgents(agentsQuery.data ?? []);
   const listed = [...active, ...disabled];
+  const { data: workspace } = useActiveWorkspace();
+  // R-023: the agent's edits in the active workspace; actor = agent:<userId>.
+  const rollback = useActorRollback(workspace?.id);
 
   const renderAgents = () => {
     if (agentsQuery.isPending) {
@@ -58,7 +63,19 @@ export function AgentsSettings() {
         {listed.length ? (
           <SettingsCard>
             {listed.map((agent) => (
-              <AgentRow key={agent.id} agent={agent} />
+              <AgentRow
+                key={agent.id}
+                agent={agent}
+                onRollback={
+                  rollback.open
+                    ? () =>
+                        rollback.open?.({
+                          actor: `agent:${agent.id}`,
+                          name: agent.name,
+                        })
+                    : undefined
+                }
+              />
             ))}
           </SettingsCard>
         ) : null}
@@ -82,6 +99,7 @@ export function AgentsSettings() {
       </SettingsSection>
       <ToolSetsSection />
       <ModelSection />
+      {rollback.sheet}
     </SettingsPage>
   );
 }

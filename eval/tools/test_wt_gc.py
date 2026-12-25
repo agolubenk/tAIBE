@@ -63,6 +63,33 @@ class WtGcTest(unittest.TestCase):
         out = subprocess.run(["git", "branch", "--list", "fix/done"], cwd=self.repo, capture_output=True, text=True).stdout
         self.assertIn("fix/done", out)
 
+    def test_worktree_whose_pnpm_others_use_is_kept(self):
+        path = self.wt("fix/store-owner")
+        # Основной checkout смотрит в .pnpm этого worktree (TB-262): удалять нельзя.
+        os.makedirs(os.path.join(path, "boards", "node_modules", ".pnpm"), exist_ok=True)
+        main_nm = os.path.join(self.repo, "boards", "node_modules")
+        os.makedirs(main_nm, exist_ok=True)
+        with open(os.path.join(main_nm, ".modules.yaml"), "w") as f:
+            # pnpm's real format: JSON, and virtualStoreDir is followed by a comma.
+            json.dump({"hoistedDependencies": {},
+                       "virtualStoreDir": "../../worktrees/fix/store-owner/boards/node_modules/.pnpm",
+                       "virtualStoreDirMaxLength": 120}, f, indent=2)
+        res = wt_gc.gc_branch(self.repo, "fix/store-owner", cwds=set(), refs={})
+        self.assertEqual([r["removed"] for r in res], [False])
+        self.assertIn("TB-262", res[0]["reason"])
+        self.assertTrue(os.path.exists(path))
+        # Блочный YAML (пишут другие инструменты) читается так же.
+        with open(os.path.join(main_nm, ".modules.yaml"), "w") as f:
+            f.write("hoistedDependencies: {}\n\nvirtualStoreDir: ../../worktrees/fix/store-owner/boards/node_modules/.pnpm\n")
+        res = wt_gc.gc_branch(self.repo, "fix/store-owner", cwds=set(), refs={})
+        self.assertEqual([r["removed"] for r in res], [False])
+        self.assertIn("TB-262", res[0]["reason"])
+        # Своя раскладка (.pnpm внутри себя) удалению не мешает.
+        with open(os.path.join(main_nm, ".modules.yaml"), "w") as f:
+            f.write("virtualStoreDir: .pnpm\n")
+        res = wt_gc.gc_branch(self.repo, "fix/store-owner", cwds=set(), refs={})
+        self.assertEqual([r["removed"] for r in res], [True])
+
     def test_dirty_unpushed_busy_are_kept_with_reason(self):
         dirty = self.wt("fix/dirty")
         open(os.path.join(dirty, "a.txt"), "w").write("правка\n")

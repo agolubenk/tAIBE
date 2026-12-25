@@ -225,12 +225,12 @@ def _slugs(root=ROOT):
 
 
 def row_owns(rid, slug, default, slugs):
-    """R-4 для строк плана: строка `w-<slug>-…` принадлежит продукту; строки без чужого префикса — продукту
-    по умолчанию (та же логика, что у `queue_focus.plan_rows`)."""
-    others = tuple(f"w-{s}-" for s in slugs if s != default)
-    if slug != default:
-        return rid.startswith(f"w-{slug}-")
-    return not any(rid.startswith(p) for p in others)
+    """R-4 для строк плана: строка `w-<slug>-…` или `<slug>-w-…` принадлежит продукту (побеждает самый длинный
+    slug); строки `w-…` без чужого префикса — продукту по умолчанию (та же логика, что у `queue_focus.plan_rows`)."""
+    owners = [s for s in slugs if rid.startswith(f"w-{s}-") or rid.startswith(f"{s}-w-")]
+    if owners:
+        return max(owners, key=len) == slug
+    return slug == default and rid.startswith("w-")
 
 
 def _work_docs(base, value, get=net.get, timeout=net.TIMEOUT):
@@ -284,7 +284,7 @@ def plan_rows(docs, slug, default, slugs):
         d = doc.get("data") or {}
         if not isinstance(d, dict):
             raise TypeError("data")
-        if not rid.startswith("w-") or d.get("kind") or d.get("archived"):
+        if d.get("kind") or d.get("archived"):
             continue
         if not row_owns(rid, slug, default, slugs) or d.get("status") in NOT_ROWS or d.get("who") == "owner":
             continue
@@ -309,14 +309,13 @@ def plan_rows(docs, slug, default, slugs):
 def plan(product=None, *, get=net.get, timeout=net.TIMEOUT, env=None, root=ROOT, runner=subprocess.run,
          docs=None):
     """Строки плана продукта (SE-237), только чтение (R-1): все `work` постранично (`/changes?paged=1`) →
-    `plan_rows` для продукта. Токен — `OQ_TOKEN` продукта по умолчанию: строки `w-<slug>-…` исторически лежат в
-    обычном продукте (у MCP очереди один токен, `product-boards.ts`), и токен одного slug их не видит; нет
-    `OQ_TOKEN` — пробуем токен продукта. Нет токена, `truncated` или схема не та — отказ источника (R-7).
-    `docs` — готовые документы (тесты и повторное чтение)."""
+    `plan_rows` для продукта. Токен — `OQ_TOKEN_<slug>` продукта, а основной `OQ_TOKEN` только запасной (TB-211:
+    строки `w-<slug>-…` и фокус лежат в полосе своего продукта, и токен одного slug их теперь видит). Нет токена,
+    `truncated` или схема не та — отказ источника (R-7). `docs` — готовые документы (тесты и повторное чтение)."""
     slug, default, _, base = config(product)
-    value, name, _ = queue_token(default, default, root=root, env=env, runner=runner)
+    value, name, _ = queue_token(slug, default, root=root, env=env, runner=runner)
     if not value:
-        value, name, _ = queue_token(slug, default, root=root, env=env, runner=runner)
+        value, name, _ = queue_token(default, default, root=root, env=env, runner=runner)
     if not value:
         raise SourceDown("queue", f"нет {name} (env или secret_cmd)")
     try:
