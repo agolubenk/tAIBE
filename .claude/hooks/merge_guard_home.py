@@ -12,6 +12,8 @@ GUARDED_HOME_DIRS = ("sessions", "shell-snapshots", "session-env")
 GUARDED_HOME_FILES = ("settings.json", "settings.local.json")
 # Файлы запуска shell (в ~ и в $ZDOTDIR): задают имена, функции и alias до текста команды — хук их не видит.
 SHELL_INIT = {".zshenv", ".zshrc", ".zprofile", ".zlogin", ".zlogout", ".bashrc", ".bash_profile", ".bash_login", ".profile"}
+# Глобальный конфиг git задаёт карту fetch и адрес remote — от них зависит якорь доверия merge-guard (SE-141).
+GIT_CONFIG = (".gitconfig", os.path.join(".config", "git", "config"))
 
 # Код интерпретатора с записью: путь в домашнюю папку собран как угодно (`os.environ['HOME'] + '/.zshenv'`,
 # `$ENV{HOME}."/.claude/shell-snapshots"`) — признак защищённого файла сам путь, без учёта регистра (APFS).
@@ -23,7 +25,8 @@ MORE_WRITES = (r"""|['"]\s*(\+<|\+?>{1,2})|>{1,2}\s*['"$(/~]|\.open\(\s*(mode\s*
                r"""|WriteStream|put_contents|O_(WRONLY|RDWR|APPEND|CREAT|TRUNC)"""
                r"""|\b(copy\w*|move|(sym)?link(Sync)?|truncate|cpSync)\s*\(|FileUtils""")
 HOME_WRITE = re.compile(r"\.(?:claude|glm-code)/(sessions|shell-snapshots|session-env)\b"
-                        rf"|(?<![\w.])({'|'.join(re.escape(n) for n in sorted(SHELL_INIT))})(?![\w.])", re.I)
+                        rf"|(?<![\w.])({'|'.join(re.escape(n) for n in sorted(SHELL_INIT))})(?![\w.])"
+                        r"|(?<![\w.])\.gitconfig(?![\w.])|/git/config(?!\w)", re.I)
 
 
 def _under(f, d):
@@ -36,6 +39,10 @@ def home_protected(f, home_claude):
     if any(_under(f, os.path.join(home, d)) for d in GUARDED_HOME_DIRS):
         return True
     if f in {os.path.join(home, n) for n in GUARDED_HOME_FILES}:
+        return True
+    real_home = os.path.realpath(os.path.expanduser("~")).casefold()
+    xdg = os.path.realpath(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")).casefold()
+    if f in {os.path.join(real_home, n).casefold() for n in GIT_CONFIG} | {os.path.join(xdg, "git", "config").casefold()}:
         return True
     dots = {os.path.realpath(os.path.expanduser(d)).casefold()
             for d in ("~", os.environ.get("ZDOTDIR") or "~", os.path.dirname(os.path.realpath(home_claude)))}

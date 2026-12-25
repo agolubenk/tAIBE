@@ -1,3 +1,4 @@
+import { oneLine } from "./one-line";
 import { byLaw } from "./plan-due";
 import { type BoardCard, cardRef, cardUid, itemTag } from "./plan-types";
 import type { QueueDoc } from "./queue-client";
@@ -137,7 +138,7 @@ export function focusItemData(input: {
   );
   const lines = (name: string, list: Line[]) =>
     list.length > 0
-      ? [`${name}: ${list.map((one) => one.line).join(", ")}.`]
+      ? [oneLine(`${name}: ${list.map((one) => one.line).join(", ")}.`)]
       : [];
   const counts = [
     `${groups.done.length} сделаны`,
@@ -156,7 +157,7 @@ export function focusItemData(input: {
     kind: "decision",
     title: `План ${label}: ваши вбросы за неделю — вперёд (${total} ${plural(total)}: ${counts}) — молчание = согласны`,
     body: [
-      `Что изменилось. ${lead}${follow}`,
+      oneLine(`Что изменилось. ${lead}${follow}`),
       [
         ...lines("Сделано", groups.done),
         ...lines("На ревью", groups.review),

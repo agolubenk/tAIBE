@@ -26,7 +26,7 @@ HOME_GLM = Path.home() / ".glm-code"  # дом GLM Code (eval/tools/glm_role.sh)
 PROJECT_DIR = Path(__file__).resolve().parents[2]
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from merge_guard_git import classify_git, reviewed_test, start_budget  # noqa: E402
+from merge_guard_git import classify_git, git_file_findings, git_internal, reviewed_test, start_budget  # noqa: E402
 from merge_guard_dirs import DIR_CMDS, copy_state, dir_step, dir_steps, new_state, resolve_dirs  # noqa: E402
 from merge_guard_files import BLIND_RUN, Disk, command_writes, link_findings, opaque, rewritten, write_targets  # noqa: E402
 from merge_guard_targets import write_target_findings  # noqa: E402
@@ -79,7 +79,7 @@ def protected_path(path_str, cwd, roots):
         return f"{path_str} после cd в папку, которую разбор не видит (пишите по абсолютному пути),"
     p = os.path.realpath(p)
     f = p.casefold()  # APFS: `.CLAUDE/settings.json` — тот же файл (SE-94, HR IS-245); на Linux худшее — ложный отказ
-    if home_protected(f, HOME_CLAUDE) or home_protected(f, HOME_GLM):  # реестр, снимки shell, запуск shell (SE-98)
+    if home_protected(f, HOME_CLAUDE) or home_protected(f, HOME_GLM) or git_internal(p):  # …; git dir — якорь (SE-141)
         return p
     for root in roots:
         claude = os.path.join(os.path.realpath(root), ".claude").casefold()
@@ -136,6 +136,7 @@ def interp_found(text, cwd, roots, by_line=False):
                 found.append(("file", p))
         if JOINED_CLAUDE.search(chunk):
             found.append(("file", ".claude/… (путь собран из частей — правьте через Edit)"))
+        found += git_file_findings(chunk, cwd, roots, protected_path, found)
         if (m := HOME_WRITE.search(chunk)) and not any(k == "file" for k, _ in found):
             found.append(("file", f"{m.group(0)} (файл, который shell выполняет до команды)"))
     return found
@@ -389,7 +390,7 @@ def classify_bash(cmd, cwd, roots, depth=0, git_env=False, disk=False, written=N
             (st, env), cwd = saved[floor], saved[floor][0]["ds"][0]
             del saved[floor:]
         saved += [(copy_state(st), dict(env)) for _ in range(level - len(saved))]
-        found += write_target_findings(targets, cwd, roots, protected_path, whole[4][1], whole[0])
+        found += write_target_findings(targets, cwd, roots, protected_path, whole[4][1], whole[0], env)
         note_vars(argv, env)
         expanded, overflow = expand_vars(argv, env)
         braced, head = brace_argv(argv), strip_prefix(argv)  # скобки shell раскрывает до запуска: `{gh,pr,merge,1}`
@@ -464,8 +465,8 @@ def decide(data, get_sessions=live_sessions, get_control=load_control, roots=Non
         found += interp_found(code, cwd, roots)
 
     if files := [d for k, d in found if k == "file"]:  # файл не длиннее 500 строк (01-base) — проверки через :=
-        return (f"merge-guard: {files[0]} — законы, настройки хуков или реестр сессий. Правка только с «да» владельца: "
-                "через PR из worktree или руками владельца.")
+        return (f"merge-guard: {files[0]} — законы, настройки хуков, реестр сессий или файлы git (якорь refs/remotes). "
+                "Правка только с «да» владельца: через PR из worktree или руками владельца.")
     if owner := [(k, d) for k, d in found if k in (VISIBILITY, TMUX)]:  # IS-124, OPS-82: не мёрж — Контролю тоже нет
         return f"merge-guard: {owner[0][0]} — только руками владельца, и Контролю тоже нет. Команда: {owner[0][1]}"
     if not (ops := [(k, d) for k, d in found if k not in ("file", DIRECT)]):

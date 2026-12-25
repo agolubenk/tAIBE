@@ -17,6 +17,7 @@ import subprocess
 import time
 
 import merge_guard_identity as identity
+from merge_guard_anchor import ANCHOR_KEY, ANCHOR_WRITE, git_file_findings, git_internal, ref_write, refspec_dst, remote_ref
 from merge_guard_shell import CURRENT, SUBST, expand_word, is_lost
 
 MAIN_WRITE = "запись в защищённую ветку (main, основная ветка remote) мимо PR"
@@ -63,7 +64,8 @@ def _git_run(gdir, *args):
     if left <= 0:
         raise GitTimeout()
     try:
-        r = subprocess.run(["git", "-C", gdir, *args], capture_output=True, text=True, timeout=min(3.0, left))
+        env = dict(os.environ, GIT_NO_REPLACE_OBJECTS="1")  # `git replace` не подменит дерево якоря (SE-141)
+        r = subprocess.run(["git", "-C", gdir, *args], capture_output=True, text=True, timeout=min(3.0, left), env=env)
     except subprocess.TimeoutExpired as exc:
         raise GitTimeout() from exc
     except (OSError, subprocess.SubprocessError):
@@ -325,9 +327,9 @@ def implicit_push(gdir, conf):
 
 
 CONFIG_VALUE_OPTS = {"-f", "--file", "--blob", "--type", "--default", "--comment", "--value", "--worktree-file"}
-# Ключи, через которые git push или псевдоним меняют смысл; значение из окружения или чужого файла не проверить.
-RISKY_KEY = re.compile(r"alias\.|include\.|includeif\.|remote\..+\.(push|mirror)$|push\.default$|branch\..+\.merge$",
-                       re.I)
+# Ключи, через которые git push, fetch или псевдоним меняют смысл; значение из окружения или чужого файла не проверить.
+RISKY_KEY = re.compile(r"alias\.|include\.|includeif\.|remote\..+\.(push|mirror|fetch|url)$|url\..+\.insteadof$"
+                       r"|push\.default$|branch\..+\.merge$", re.I)
 
 
 def config_bypass(args, gdir="."):
@@ -353,6 +355,8 @@ def config_bypass(args, gdir="."):
         return MAIN_WRITE
     if re.fullmatch(r"remote\..+\.mirror", key) and value.strip().lower() in TRUE:
         return MAIN_WRITE
+    if ANCHOR_KEY.fullmatch(key):
+        return ANCHOR_WRITE  # карта fetch или адрес remote переназначают refs/remotes/*/HEAD (SE-141)
     return None
 
 
@@ -387,6 +391,10 @@ def classify_git(a, cwd, depth=0, env_config=False, guess=False):
     sub, rest = a[i], [r.replace(CURRENT, "HEAD" if here else SUBST) for r in a[i + 1:]]
     if sub == "config":
         return config_bypass(rest, gdir)
+    if sub in ("update-ref", "symbolic-ref", "remote", "fetch", "pull", "fast-import"):
+        why = ref_write(sub, rest, conf, env_config or conf_env)
+        if why:
+            return why
     if opaque and (sub in PUSHERS or sub not in GIT_BUILTINS):
         return MAIN_WRITE
     if SUBST in sub or "$" in sub:  # `git $X …`: подкоманда не видна, в $X может быть `push origin HEAD:main`
@@ -430,6 +438,8 @@ def classify_git(a, cwd, depth=0, env_config=False, guess=False):
         return MAIN_WRITE if implicit_push(gdir, conf) else None
     if (conf or conf_env) and not all(explicit_ref(r) for r in refspecs):
         return MAIN_WRITE  # настройка на самом push (`-c remote.origin.push=…`) даёт dst голому src — SE-145
+    if any(remote_ref(refspec_dst(r)) for r in refspecs):
+        return ANCHOR_WRITE  # `git push . src:refs/remotes/...` двигает якорь локально (SE-141)
     return MAIN_WRITE if any(hits_main(r, gdir) for r in refspecs) else None
 
 
