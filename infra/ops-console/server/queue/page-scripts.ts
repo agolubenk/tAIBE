@@ -211,7 +211,8 @@ export const ENHANCE_JS = String.raw`(function () {
   function syncButton(btn, id) {
     if (btn.dataset.busy) return;
     var ok = hasVerdict(id);
-    var blocked = !!(btn.closest('.item') && btn.closest('.item').classList.contains('is-blocked'));
+    var host = typeof btn.closest === 'function' ? btn.closest('.item') : null;
+    var blocked = !!(host && host.classList && host.classList.contains('is-blocked'));
     btn.disabled = !ok || blocked;
     // Только при изменении: запись textContent — мутация childList, и наблюдатель ниже будил бы себя каждый кадр.
     var label = blocked ? 'Ждёт созависимую задачу' : ok ? 'Влить сейчас…' : 'Ждёт вердикта «Контроля»';
