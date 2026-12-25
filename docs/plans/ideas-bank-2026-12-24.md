@@ -6,7 +6,7 @@
 ## Итог
 
 - Всего открытых карточек в банке: **44** (new 43, to-do 1); ещё 20 закрыты/готовы раньше.
-- **В работу — 2**: IDEA-17, IDEA-63.
+- **В работу — 2** (сделано 25.12: IDEA-17 — PR #779, IDEA-63 — PR #781): IDEA-17, IDEA-63.
 - **В план — 15** (место и срок в таблице ниже): IDEA-13, IDEA-18, IDEA-20, IDEA-38, IDEA-40, IDEA-45, IDEA-50, IDEA-51, IDEA-52, IDEA-54, IDEA-55, IDEA-56, IDEA-58, IDEA-59, IDEA-64.
 - **В архив — 27**: IDEA-6, IDEA-8, IDEA-9, IDEA-11, IDEA-12, IDEA-16, IDEA-19, IDEA-23, IDEA-24, IDEA-27, IDEA-28, IDEA-29, IDEA-30, IDEA-32, IDEA-33, IDEA-34, IDEA-42, IDEA-43, IDEA-44, IDEA-46, IDEA-47, IDEA-48, IDEA-49, IDEA-53, IDEA-60, IDEA-61, IDEA-62.
 
@@ -22,8 +22,8 @@
 
 | Карточка | Идея | Решение | Обоснование | Где / срок | Доказательство |
 |---|---|---|---|---|---|
-| IDEA-17 | Идея п. 8: лимит в 3 круга ревью, дальше — корпус приёмки | **в работу** | В работу: короткая правка канона линз — лимит 3 круга, далее корпус приёмки и отдельные карточки на находки вне корпуса. | Канон линз — .claude/memory/chunks/process/adversarial-review.md | в каноне лимита кругов нет (поиск по .claude/memory и eval/prompts пуст) |
-| IDEA-63 | Шаблоны секретов ai-memory в @kaneo/redact (интеграции №2) | **в работу** | В работу: вендорить шаблоны секретов ai-memory (MIT, с атрибуцией) в boards/packages/redact, замер до/после. | boards/packages/redact | boards/packages/redact: шаблонов ai-memory нет; docs/integrations/ai-memory/README.md |
+| IDEA-17 | Идея п. 8: лимит в 3 круга ревью, дальше — корпус приёмки | **сделано** | Канон линз дополнен лимитом трёх кругов и корпусом приёмки; адверсариальная проверка закрыта. | Канон линз — .claude/memory/chunks/process/adversarial-review.md · PR #779 | `docs/plans/done/eval.md` (IDEA-17) |
+| IDEA-63 | Шаблоны секретов ai-memory в @kaneo/redact (интеграции №2) | **сделано** | Шаблоны ai-memory (MIT, с атрибуцией) портированы в `boards/packages/redact`; замер 0/12 → 12/12. | boards/packages/redact · PR #781 | `docs/plans/done/boards.md` (IDEA-63) |
 | IDEA-13 | Идея п. 4: подписка на простой — только под ожидаемый результат | **в план** | Подписка на простой только под ожидаемый результат — процессное правило (Monitor/peer_gate), сейчас не зафиксировано. | Правила процесса (.claude/rules, eval/pipeline/reflex/peer_gate.py) · до 2027-01-20 | eval/pipeline/reflex/peer_gate.py:9; правил в .claude/rules нет |
 | IDEA-18 | Идея п. 9: первая волна линз — консилиум GLM, роли Claude — только в сложном случае | **в план** | Канон уже требует 3 линзы GLM, но на практике роли ждут линзы друг друга — нужно закрепить порядок и проверить взаимное ожидание. | Процесс линз — .claude/memory/chunks/process/adversarial-review.md · до 2027-01-25 | канон уже есть (adversarial-review.md:58-84), но карточка фиксирует фактическое взаимное ожидание; проверки нет |
 | IDEA-20 | Идея п. 13: sha и статусы не писать в текстовые файлы | **в план** | Не писать sha и статусы в текстовые файлы — правило слоя и чеклист handoff. | Правило слоя — .claude/rules/00-agent-comms.md, .claude/skills/successor-handoff · до 2027-01-20 | поиск по правилам подтверждений не нашёл |
