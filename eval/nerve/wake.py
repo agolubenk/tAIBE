@@ -118,6 +118,17 @@ def open_roles(c, since, off=0):
     return out, off
 
 
+def resume_roles(c, hit=None):
+    """OPS-119: на limit.resume будим только роли с открытым назначением (TASK_KINDS с hit − lookback) и coord;
+    остальные спят до assign. Живых ролей без задания подъём не трогает — окно не тратится на холодный старт."""
+    since = (_dt(hit) if hit else c.now) - timedelta(seconds=c.cfg["budget"].get("wake_task_lookback_s", LOOKBACK_S))
+    opened, _ = open_roles(c, since)
+    import sources  # sources не импортирует wake
+    live = set(sources.active_roles(c))
+    roles = live if ALL in opened else live & opened
+    return sorted(roles | {"coord"})
+
+
 def start(ctx, st, tag, hit, reset, label):
     """Подъём: очередь панелей ролей в st["wake"]. Первый шаг — в этом же проходе (`step` после окна 5 ч)."""
     if not ctx.deliver or not ctx.cfg["budget"].get("unstick"):  # выключатель — budget.unstick в instances/_shared.json
