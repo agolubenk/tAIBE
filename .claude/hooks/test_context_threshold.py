@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -153,7 +154,7 @@ class HookRunTest(unittest.TestCase):
     def test_budget_warn_label_for_busy_role(self):
         self.budget.mkdir()
         (self.budget / "warn.json").write_text(json.dumps({
-            "at": "2026-12-25T10:00:00+00:00", "roles": ["backend"],
+            "at": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime()), "roles": ["backend"],
             "text": "окно 5 ч израсходовано на 80%",
         }), encoding="utf-8")
         small = self.root / "small.jsonl"

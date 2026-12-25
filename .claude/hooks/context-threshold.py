@@ -29,6 +29,7 @@ import re
 import shlex
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -91,7 +92,7 @@ def render(cb, v, role, cli):
                 cb.line(v), v["weff"] // 1000, v["window"] // 1000, steps(role), cli))
 
 
-def take_warn(cb, st):
+def take_warn(cb, st, now):
     """OPS-36: метка budget.warn от Нерва — один раз на роль, на следующем вызове инструмента."""
     try:
         raw = json.loads((cb.budget_dir() / "warn.json").read_text(encoding="utf-8"))
@@ -105,6 +106,12 @@ def take_warn(cb, st):
         return None
     at = str(raw.get("at") or "")
     if not at or st.get("warn_at") == at:
+        return None
+    try:
+        age = now - datetime.fromisoformat(at).timestamp()
+    except (TypeError, ValueError):
+        return None
+    if age > 6 * 3600:
         return None
     st["warn_at"] = at
     return "<budget-warn>%s</budget-warn>" % str(raw.get("text") or "окно 5 ч на исходе: тяжёлое не начинай")
@@ -144,10 +151,10 @@ def check(cb, cli, payload, now):
     size = transcript.stat().st_size
     boundary = auto_boundary(payload)
     peek = cb.load_state(sid)
-    if take_warn(cb, peek):
+    if take_warn(cb, peek, now):
         with cb.session_lock(sid):
             st = cb.load_state(sid)
-            text = take_warn(cb, st)
+            text = take_warn(cb, st, now)
             if text:
                 cb.save_state(sid, st)
                 return text
