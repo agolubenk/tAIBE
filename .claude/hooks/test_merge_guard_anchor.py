@@ -27,6 +27,13 @@ for form in (
         "git update-ref --stdin",
         "git update-ref --batch-updates",
         "git update-ref -0",
+        "git update-ref --std",
+        "git update-ref --batch-update",
+        "git symbolic-ref --del refs/remotes/origin/HEAD",
+        "git update-ref $(echo refs/remotes/origin/HEAD) HEAD",
+        "git symbolic-ref $(echo refs/remotes/origin/HEAD) refs/heads/main",
+        "git fetch origin $(echo fix:refs/remotes/origin/board-agents)",
+        "git fast-import",
         f"git update-ref -- refs/remotes/origin/board-agents {SHA}",
         f"git push . refs/heads/main:refs/remotes/origin/board-agents",
         "git push . --delete refs/remotes/origin/board-agents",
@@ -37,6 +44,12 @@ for form in (
         "git symbolic-ref -d refs/remotes/origin/HEAD",
         "git remote set-head origin board-agents",
         "git remote set-url origin /tmp/fake.git",
+        "git remote remove origin",
+        "git remote rm origin",
+        "git remote rename origin fake",
+        "git remote add origin /tmp/fake.git",
+        "git remote set-branches origin '*'",
+        "git remote set-branches --add origin main",
         "git remote set-head origin -a",
         "git remote set-head origin -d",
         "git fetch origin board-agents:refs/remotes/origin/board-agents",
@@ -56,6 +69,10 @@ for form in (
         "python3 -c \"open('.git/refs/remotes/origin/board-agents', 'w').write('x')\"",
         "python3 -c \"open('.git/packed-refs', 'w').write('x')\"",
         "python3 -c \"import os; open(os.path.join('.git', 'packed-refs'), 'w').write('x')\"",
+        "python3 -c \"open('.git' + '/refs/remotes/origin/HEAD', 'w').write('x')\"",
+        "python3 -c \"open('.git/' + 'config', 'w').write('x')\"",
+        "python3 -c \"import subprocess; subprocess.run(['git','update-ref','refs/remotes/origin/HEAD','HEAD'])\"",
+        "python3 -c \"import subprocess; subprocess.run(['git','fetch','origin','fix/a:refs/remotes/origin/board-agents'])\"",
         "git symbolic-ref -m why refs/remotes/origin/HEAD refs/heads/main",
 ):
     bash(f"SE-141: отказ git — {form!r}", form, True)
@@ -67,6 +84,7 @@ for tool, rel in (("Write", ".git/refs/remotes/origin/board-agents"), ("Edit", "
     inp = {"file_path": str(ROOT / rel), "content": "x", "old_string": "a", "new_string": "b"}
     check(f"SE-141: {tool} в {rel}", run(tool, inp, cwd=ROOT), True)
 for form in ("echo x > .git/refs/remotes/origin/board-agents", "echo x >> .git/packed-refs",
+             "echo x >> ~/.gitconfig", "mkdir -p ~/.config/git && echo x > ~/.config/git/config",
              "cp x .git/packed-refs", f"printf '%s\\n' x > .git/refs/remotes/origin/HEAD",
              "ln -s x .git/refs/remotes/origin/board-agents"):
     bash(f"SE-141: отказ записи файла — {form!r}", form, True)
@@ -79,7 +97,9 @@ for form in ("git fetch", "git fetch origin", "git fetch origin board-agents", "
              "git config user.name x", "git config --get remote.origin.url", "git rev-parse refs/remotes/origin/HEAD",
              "git update-ref refs/heads/fix/a HEAD", "git symbolic-ref HEAD refs/heads/fix/a",
              "git update-ref -m 'refs/remotes/origin/HEAD' refs/heads/feat HEAD",
-             "git remote set-head origin", "git fetch https://host/org:repo fix/a",
+             "git remote set-head origin", "git remote show origin", "git remote get-url origin",
+             "git fetch --refmap= origin", "git update-ref refs/heads/feat $(git rev-parse HEAD)",
+             "git fetch https://host/org:repo fix/a",
              "rm -f .git/index.lock", "git replace -d abc"):
     bash(f"SE-141: проход — {form!r}", form, False)
 

@@ -11,7 +11,7 @@ ANCHOR_WRITE = "запись в ссылки remote (refs/remotes) — от ни
 ANCHOR_KEY = re.compile(r"(remote\..+\.(fetch|url)|url\..+\.insteadof)$", re.I)
 # Запись в служебные файлы git (refs/remotes, packed-refs, config) из кода python/node.
 GIT_PATH = re.compile(r"[\w./~-]*\.git/[\w./-]+")
-JOINED_GIT = re.compile(r"""['"]\.git['"].{0,80}?['"](refs|packed-refs)['"/]""", re.S | re.I)
+JOINED_GIT = re.compile(r"""['"]\.git/?['"].{0,80}?['"]/?(refs|packed-refs|config|HEAD)['"/]""", re.S | re.I)
 
 
 def remote_ref(name):
@@ -19,13 +19,23 @@ def remote_ref(name):
     return name.startswith(("refs/remotes/", "remotes/"))
 
 
+def _long(x, full):
+    """Длинная опция x — полное имя full или его однозначное сокращение (parse-options git)."""
+    key = x.partition("=")[0]
+    return key.startswith("--") and len(key) > 2 and full.startswith(key)
+
+
 def _fetch_anchor(rest):
-    """`git fetch`/`git pull`: refspec с целью в refs/remotes, `--refmap` (своя карта refspec) — запись в якорь."""
-    for x in rest:
+    """`git fetch`/`git pull`: refspec с целью в refs/remotes (или невидимый: подстановка), `--refmap` (своя карта)."""
+    for k, x in enumerate(rest):
         if x.startswith("--refm") and "--refmap".startswith(x.partition("=")[0]):
-            return True
+            val = x.partition("=")[2] if "=" in x else (rest[k + 1] if k + 1 < len(rest) else "")
+            if val:
+                return True
         src, sep, dst = x.lstrip("+").partition(":")
-        if sep and not x.startswith("-") and remote_ref(dst):
+        if x.startswith("-"):
+            continue
+        if (sep and remote_ref(dst)) or "MGSUBST" in x or "$" in x:
             return True
     return False
 
@@ -34,19 +44,21 @@ def ref_write(sub, rest, conf, env_config=False):
     """Локальные команды, которые двигают якорь доверия (`refs/remotes/*`, `refs/remotes/*/HEAD`, SE-141):
     update-ref, symbolic-ref, remote set-head, fetch/pull с refspec в refs/remotes, своей картой или конфигом
     remote.*.fetch. Обычный fetch/pull (без такого refspec) — None."""
+    if sub == "fast-import":
+        return ANCHOR_WRITE  # поток fast-import пишет любые ref, включая refs/remotes
     if sub == "update-ref":
-        i = 0
+        i, ref = 0, None
         while i < len(rest):
             x = rest[i]
-            if x in ("--stdin", "--batch-updates", "-0") or x.startswith(("--stdin=", "--batch-updates=")):
+            if x in ("--stdin", "--batch-updates", "-0") or _long(x, "--stdin") or _long(x, "--batch-updates"):
                 return ANCHOR_WRITE  # ref и значение идут потоком — не проверить
             if x in ("-m", "--message"):
                 i += 2
                 continue
-            if not x.startswith("-") and remote_ref(x):
-                return ANCHOR_WRITE
+            if not x.startswith("-") and ref is None:
+                ref = x
             i += 1
-        return None
+        return ANCHOR_WRITE if ref and (remote_ref(ref) or "MGSUBST" in ref or "$" in ref) else None
     if sub == "symbolic-ref":
         pos, delete, i = [], False, 0
         while i < len(rest):
@@ -54,17 +66,19 @@ def ref_write(sub, rest, conf, env_config=False):
             if x in ("-m", "--message"):
                 i += 2
                 continue
-            delete = delete or x in ("-d", "--delete")
+            delete = delete or x == "-d" or _long(x, "--delete")
             if not x.startswith("-"):
                 pos.append(x)
             i += 1
-        return ANCHOR_WRITE if pos and remote_ref(pos[0]) and (len(pos) > 1 or delete) else None
+        hidden = bool(pos and ("MGSUBST" in pos[0] or "$" in pos[0]))
+        return ANCHOR_WRITE if pos and (remote_ref(pos[0]) or hidden) and (len(pos) > 1 or delete) else None
     if sub == "remote":
         pos = [x for x in rest if not x.startswith("-")]
-        if pos[:1] == ["set-url"]:
-            return ANCHOR_WRITE  # адрес remote меняет, откуда fetch берёт refs/remotes
+        cmd = pos[0] if pos else ""
+        if cmd in ("add", "rename", "remove", "rm", "set-branches", "set-url"):
+            return ANCHOR_WRITE  # конфиг remote и его refs/remotes/*/HEAD
         write = any(x in ("-a", "--auto", "-d", "--delete") for x in rest[1:])
-        return ANCHOR_WRITE if pos[:1] == ["set-head"] and (write or len(pos) > 2) else None
+        return ANCHOR_WRITE if cmd == "set-head" and (write or len(pos) > 2) else None
     if sub in ("fetch", "pull"):
         if _fetch_anchor(rest) or any(ANCHOR_KEY.match(c.partition("=")[0]) for c in conf):
             return ANCHOR_WRITE
@@ -99,6 +113,18 @@ def refspec_dst(refspec):
     """Цель refspec: после `:` или само слово (push `<ref>` без двоеточия)."""
     x = refspec.lstrip("+")
     return x.partition(":")[2] if ":" in x else x
+
+
+def interp_anchor(blob):
+    """Код python/node сам запускает git к якорю: update-ref/symbolic-ref/fast-import с refs/remotes, fetch/pull/push
+    с `:refs/remotes/`, remote set-head (SE-141)."""
+    if not re.search(r"\bgit\b", blob):
+        return False
+    if "refs/remotes" in blob and re.search(r"\b(update-ref|symbolic-ref|fast-import)\b", blob):
+        return True
+    if re.search(r"\bremote\b[\s\"',`)]+set-head", blob):
+        return True
+    return bool(re.search(r"\b(fetch|pull|push)\b", blob) and ":refs/remotes/" in blob.replace(" ", ""))
 
 
 def git_file_findings(chunk, cwd, roots, protected, found):

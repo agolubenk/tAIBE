@@ -21,7 +21,6 @@ from merge_guard_anchor import ANCHOR_KEY, ANCHOR_WRITE, git_file_findings, git_
 from merge_guard_shell import CURRENT, SUBST, expand_word, is_lost
 
 MAIN_WRITE = "запись в защищённую ветку (main, основная ветка remote) мимо PR"
-ANCHOR_WRITE = "запись в ссылки remote (refs/remotes) — от них merge-guard берёт доверие к тексту основной ветки"
 PROTECTED_BRANCHES = {"main", "master"}
 # Встроенные подкоманды: для них псевдоним не ищем (git сам не даёт псевдониму перекрыть встроенную).
 GIT_BUILTINS = set("""add am apply archive bisect blame branch bundle cat-file check-ignore checkout cherry cherry-pick
@@ -392,7 +391,7 @@ def classify_git(a, cwd, depth=0, env_config=False, guess=False):
     sub, rest = a[i], [r.replace(CURRENT, "HEAD" if here else SUBST) for r in a[i + 1:]]
     if sub == "config":
         return config_bypass(rest, gdir)
-    if sub in ("update-ref", "symbolic-ref", "remote", "fetch", "pull"):
+    if sub in ("update-ref", "symbolic-ref", "remote", "fetch", "pull", "fast-import"):
         why = ref_write(sub, rest, conf, env_config or conf_env)
         if why:
             return why
