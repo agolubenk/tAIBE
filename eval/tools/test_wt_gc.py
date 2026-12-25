@@ -240,6 +240,8 @@ class WtGcTest(unittest.TestCase):
         self.assertTrue(all(os.path.isdir(p) for p in (fresh, dirty, ahead, listed)))
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(wt_gc.main(["wt_gc.py", "sweep", self.repo, "--extras"]), 2)
+            self.assertEqual(wt_gc.main(["wt_gc.py", "sweep", self.repo, "--extras", "--skip"]), 2, "висячий --skip")
+            self.assertEqual(wt_gc.main(["wt_gc.py", "sweep", self.repo, "--extras", "--skip", "--budget", "30"]), 2)
 
     def test_session_state_head_base_lsof_and_activity_keep_the_worktree(self):
         """Ревью #178 (две линзы, major): игнорируемое состояние сессии, чужая голова или база, сбой lsof, работа

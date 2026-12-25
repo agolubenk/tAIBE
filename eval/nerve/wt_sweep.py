@@ -71,7 +71,7 @@ def poll(ctx, open_branches, complete=False):
             ctx.emit(("wt:extra:kept:" if kept else "wt:extra:removed:") + r["path"], "wt.gc", DIGEST,
                      ["coord"] if kept else [],
                      f"worktree {r['path']} (ветка {r['branch']}) не под открытым PR — "
-                     + (f"оставлен — {r['reason']}" if kept else "удалён повторной уборкой"), "github")
+                     + (f"оставлен — {r['reason']}" if kept else "удалён уборкой"), "github")
             continue
         n = r.get("pr") or "?"
         if r["removed"]:

@@ -448,10 +448,11 @@ def main(argv):
                 return 2
             res = gc_branch(repo, argv[3], head=_opt(argv, "--head"), base=_opt(argv, "--base"))
         else:
-            skip_given = "--skip" in argv
-            skip = {argv[i + 1] for i, a in enumerate(argv[:-1]) if a == "--skip" and argv[i + 1]}
+            vals = [argv[i + 1] if i + 1 < len(argv) and not argv[i + 1].startswith("--") else None
+                    for i, a in enumerate(argv) if a == "--skip"]
+            skip = {v for v in vals if v}
             extras = "--extras" in argv
-            if extras and not skip_given:
+            if extras and (not vals or None in vals):   # без значения --skip "" (пусто) допустим: открытых PR нет
                 print("sweep --extras: нужен список веток открытых PR — --skip <ветка>… "
                       "(открытых PR нет — --skip \"\")", file=sys.stderr)
                 return 2
