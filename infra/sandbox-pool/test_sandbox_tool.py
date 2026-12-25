@@ -43,6 +43,8 @@ class FakeDocker:
         self.fail_exec = False
         self.calls, self.up, self.exec_out = [], up, json.dumps({"stdout": "42\n", "error": "", "cut": False,
                                                                   "interrupted": False})
+        self.exec_delay, self.exec_script = 0.0, []  # slow exec yields the loop; scripted results per exec call
+        self.exec_log, self.exec_active, self.exec_max = [], 0, 0
 
     async def __call__(self, *args, stdin_text=None, timeout_s=30):
         self.calls.append((args, stdin_text))
@@ -69,7 +71,16 @@ class FakeDocker:
         if cmd == "exec":
             if self.fail_exec or args[2] not in self.containers:
                 return 1, "", "No such container"
-            return 0, self.exec_out + "\n", ""
+            self.exec_log.append(stdin_text)
+            self.exec_active += 1
+            self.exec_max = max(self.exec_max, self.exec_active)
+            try:
+                if self.exec_delay:
+                    await asyncio.sleep(self.exec_delay)
+                out = self.exec_script.pop(0) if self.exec_script else self.exec_out
+            finally:
+                self.exec_active -= 1
+            return 0, out + "\n", ""
         return 1, "", "unknown"
 
     def runs(self):
@@ -142,6 +153,42 @@ class ToolTest(unittest.TestCase):
         fake.exec_out = json.dumps({"stdout": "", "error": "", "cut": False, "interrupted": False, "killed": True,
                                     "reason": "ready"})
         self.assertIn("ядро не ответило за 20 с", call(tool(fake)))
+
+    def test_runs_of_one_user_are_queued_in_arrival_order_and_one_exec_at_a_time(self):
+        fake = FakeDocker()
+        t = tool(fake)
+        call(t)  # the container is up
+        fake.exec_delay, fake.exec_log = 0.05, []
+
+        async def four():
+            async def run(ch, delay):
+                await asyncio.sleep(delay)
+                return await t.run_python(f"print('{ch}')", __user__={"id": "u-1"})
+            return await asyncio.gather(*[run(ch, i * 0.05) for i, ch in enumerate("ABCD")])
+        self.assertEqual(asyncio.run(four()), ["42\n"] * 4)
+        self.assertEqual(fake.exec_log, ["print('A')", "print('B')", "print('C')", "print('D')"])
+        self.assertEqual(fake.exec_max, 1)
+        self.assertEqual(st._RUNS, {})
+
+    def test_a_container_removed_by_a_killed_run_is_recreated_for_the_waiter(self):
+        fake = FakeDocker()
+        t = tool(fake)
+        call(t)  # the container is up
+        fake.exec_delay = 0.05
+        fake.exec_script = [json.dumps({"stdout": "", "error": "", "cut": False, "interrupted": False,
+                                        "killed": True}),
+                            json.dumps({"stdout": "42\n", "error": "", "cut": False, "interrupted": False})]
+
+        async def two():
+            first = asyncio.create_task(t.run_python("print('A')", __user__={"id": "u-1"}))
+            await asyncio.sleep(0.02)
+            second = await t.run_python("print('B')", __user__={"id": "u-1"})
+            return await first, second
+        first, second = asyncio.run(two())
+        self.assertIn("песочница перезапущена", first)
+        self.assertIn("42", second)
+        self.assertIn("песочница была пересоздана", second)
+        self.assertEqual(len(fake.runs()), 2)
 
     def test_a_busy_sandbox_keeps_the_container(self):
         fake = FakeDocker()
@@ -302,6 +349,19 @@ class DockerTest(unittest.TestCase):
                             capture_output=True, text=True).stdout.strip()
         self.assertEqual(ps, "", "the broken container still holds a slot")
         self.assertEqual(self.run_code(t, "print('second')", a).strip(), "second")
+
+    def test_four_runs_of_one_user_go_in_order(self):
+        t, a = self.tool(run_timeout=30), self.users[0]
+        self.assertEqual(self.run_code(t, "order = []", a), "(вывода нет)")
+
+        async def four():
+            async def run(ch, delay):
+                await asyncio.sleep(delay)
+                return await t.run_python(f"import time\ntime.sleep(1)\norder.append('{ch}')\nprint('{ch}')",
+                                          __user__={"id": a})
+            return await asyncio.gather(*[run(ch, i * 0.5) for i, ch in enumerate("ABCD")])
+        self.assertEqual(asyncio.run(four()), ["A\n", "B\n", "C\n", "D\n"])
+        self.assertEqual(self.run_code(t, "print(''.join(order))", a).strip(), "ABCD")
 
     def test_two_runs_of_one_user_take_turns_and_keep_the_state(self):
         t, a = self.tool(run_timeout=60), self.users[0]
