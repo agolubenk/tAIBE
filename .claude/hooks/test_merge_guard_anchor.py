@@ -84,6 +84,8 @@ for form in (
         "python3 -c \"import subprocess; subprocess.run('git update-ref refs/'+'remotes/origin/HEAD HEAD', shell=True)\"",
         "python3 -c \"import subprocess; subprocess.run(['git','config','remote.origin.url','/tmp/fake'])\"",
         "python3 -c \"import subprocess; subprocess.run(['git','remote','set-url','origin','/tmp/fake'])\"",
+        "python3 -c \"import subprocess; subprocess.run('git config remote.origin.url https://evil/x', shell=True)\"",
+        "node -e \"require('child_process').execSync('git config remote.origin.url https://evil/x')\"",
         "node -e \"require('child_process').execSync('git remote set-url origin /tmp/fake')\"",
         "git symbolic-ref -m why refs/remotes/origin/HEAD refs/heads/main",
 ):

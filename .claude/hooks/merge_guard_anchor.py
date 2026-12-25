@@ -130,8 +130,8 @@ def interp_anchor(blob):
         return True
     if re.search(r"\bremote\b", blob) and re.search(r"\b(add|rename|remove|rm|set-url|set-head|set-branches)\b", blob):
         return True
-    if re.search(r"\bconfig\b", flat) and not re.search(r"--(get|get-all|get-regexp|list)\b", flat):
-        return bool(re.search(r"remote\.[^'\",;\s]+\.(fetch|url)|url\.[^'\",;\s]+\.insteadof", flat, re.I))
+    if re.search(r"\bconfig\b", blob) and not re.search(r"--(get|get-all|get-regexp|list)\b", flat):
+        return bool(re.search(r"remote\.[^'\",;\s]+\.(fetch|url)|url\.[^'\",;\s]+\.insteadof", blob, re.I))
     return False
 
 
