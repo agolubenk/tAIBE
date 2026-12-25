@@ -91,6 +91,25 @@ def render(cb, v, role, cli):
                 cb.line(v), v["weff"] // 1000, v["window"] // 1000, steps(role), cli))
 
 
+def take_warn(cb, st):
+    """OPS-36: метка budget.warn от Нерва — один раз на роль, на следующем вызове инструмента."""
+    try:
+        raw = json.loads((cb.budget_dir() / "warn.json").read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    if not isinstance(raw, dict):
+        return None
+    roles = raw.get("roles") if isinstance(raw.get("roles"), list) else []
+    role = st.get("role") or cb.session_role()
+    if role not in roles:
+        return None
+    at = str(raw.get("at") or "")
+    if not at or st.get("warn_at") == at:
+        return None
+    st["warn_at"] = at
+    return "<budget-warn>%s</budget-warn>" % str(raw.get("text") or "окно 5 ч на исходе: тяжёлое не начинай")
+
+
 def auto_boundary(payload):
     """Граница незаявленной задачи по вызову инструмента: карточка, PR, коммит; None — не граница."""
     name = str(payload.get("tool_name") or "")
@@ -125,6 +144,13 @@ def check(cb, cli, payload, now):
     size = transcript.stat().st_size
     boundary = auto_boundary(payload)
     peek = cb.load_state(sid)
+    if take_warn(cb, peek):
+        with cb.session_lock(sid):
+            st = cb.load_state(sid)
+            text = take_warn(cb, st)
+            if text:
+                cb.save_state(sid, st)
+                return text
     gate = GATE_BYTES_HIGH if float(peek.get("s") or 0) >= 0.8 else GATE_BYTES
     if not boundary and abs(size - int(peek.get("size") or 0)) < gate:
         return None
