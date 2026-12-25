@@ -193,7 +193,21 @@ export function guideMessages(snap) {
 }
 
 export function sshMessages(snap) {
-  const msgs = pack([snap.sshGuide ? sanitizeTg(snap.sshGuide) : 'Инструкции нет.']).map((text) => ({ text }));
+  const memos = Array.isArray(snap.memos) ? snap.memos : [];
+  const memo = memos.find((m) => m.id === 'taibe-memo-server-login') || memos.find((m) => /вход и выход на сервер/i.test(m.title || ''));
+  const pieces = [];
+  if (memo) {
+    pieces.push(`<b>${esc(memo.title)}</b>`);
+    String(memo.body || '').replace(/\r\n?/g, '\n').split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).forEach((p) => pieces.push(esc(p)));
+    (memo.cmds || []).forEach((c) => {
+      if (c.label) pieces.push(`<i>${esc(c.label)}</i>`);
+      const { text, found } = revealInvisible(c.cmd);
+      if (found) pieces.push('⚠️ <b>В команде есть невидимые символы</b> (показаны как ⟦U+…⟧) — не выполняйте, пока не разберётесь.');
+      pieces.push(PRE_OPEN + escText(text) + PRE_CLOSE);
+    });
+  } else if (snap.sshGuide) pieces.push(sanitizeTg(snap.sshGuide));
+  if (!pieces.length) pieces.push('Инструкции нет.');
+  const msgs = pack(pieces).map((text) => ({ text }));
   msgs[msgs.length - 1].keyboard = [[btn(`${KINDS.server.icon} К разделу`, 's:server:0:0'), btn('🏠 Меню', 'm')]];
   return msgs;
 }
@@ -356,7 +370,7 @@ export function backNotice(downMs) {
 }
 
 export const HELP = [
-  '<b>Бот «Очередь владельца»</b> повторяет страницу /queue ops-консоли: те же пункты, кнопки и ответы, сохранение в ту же базу.',
+  '<b>Бот «Очередь задач»</b> повторяет страницу /queue ops-консоли: те же пункты, кнопки и ответы, сохранение в ту же базу.',
   '',
   '/menu — сводка и разделы (сводка обновляется сама)',
   '/decisions · /merges · /server · /checks · /inbox — разделы',

@@ -43,11 +43,14 @@ jobs:
         run: |
           python3 -m pip install --quiet -r requirements.txt
           python3 selftest.py
+          python3 selftest_shared_ledger.py
           python3 selftest_host_root.py
           python3 selftest_product.py
           python3 selftest_owui_client.py
           python3 selftest_lens_cycle.py
           python3 -I test_review_post.py
+      - name: mcp-hub (python)
+        run: python3 -I -m unittest discover -s infra/mcp-hub -p 'test_*.py'
       - name: local-leaves dispatcher
         env:
           LOCAL_LEAVES_DOCKER_TEST: "1"
@@ -73,6 +76,19 @@ jobs:
     defaults:
       run:
         working-directory: infra/ops-console
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: oq_test
+          POSTGRES_DB: oq_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d oq_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -85,7 +101,10 @@ jobs:
           python-version: "3.13"
       - run: npm ci --no-audit --no-fund
       - run: npm run typecheck
-      - run: npm test
+      - name: tests (SQLite + Postgres очереди)
+        env:
+          OQ_TEST_PG_URL: postgres://postgres:oq_test@127.0.0.1:5432/oq_test
+        run: npm test
       - name: host agent
         working-directory: infra/ops-console/agent
         run: for t in test_*.py; do python3 "$t"; done

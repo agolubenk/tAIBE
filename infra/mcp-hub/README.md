@@ -62,7 +62,7 @@ npm run mcp-hub:status    # кто готов / ждёт OAuth / упал; си�
 npm run mcp-hub:logs      # хвосты ~/Library/Logs/hr-helper-mcp-hub/{serena,serena-taibe,hub}.log (прошлый запуск — *.log.prev)
 npm run mcp-hub:restart   # после обновления serena или если хаб потерял сессию к ней
 bash infra/scripts/dev-ai/mcp-hub.sh restart hub   # только агрегатор, за секунды, без переиндексации serena
-bash infra/scripts/dev-ai/mcp-hub.sh check         # код 0, только если serena, хаб (и serena-taibe, если включена) живы, держат порты, обслуживают свои папки и отвечают
+bash infra/scripts/dev-ai/mcp-hub.sh check         # код 0, только если serena, хаб (и serena-taibe, если включена) живы, держат порты, обслуживают свои папки и отвечают, а у каждого готового сервера хаба есть инструменты в tools/list
 npm run mcp-hub:serena-taibe -- on|off|status      # вторая serena (tAIBE, :9122) — по требованию, см. «Две serena»
 npm run mcp-hub:stop      # освободить память (хаб и обе serena)
 npm run ai:restart-all    # хаб + serena + AI Council разом (кнопка «⟳ ИИ: всё» в строке состояния VS Code)
@@ -132,7 +132,7 @@ VS Code хаб и serena больше не останавливает (см. «�
 
 Нерв проверяет хаб (`/health`), Serena (`system.serena_mcp`) и LaunchAgent хаба (`system.launch_agents`,
 `instances/_shared.json`) на каждом проходе. Два прохода без ответа — событие release и coord с командой из папки tAIBE.
-Владелец хаба — роль ops слоя tAIBE (`infra/CLAUDE.md`). Пока у tAIBE нет своей команды (OPS-25), пейджер — очередь владельца.
+Владелец хаба — роль ops слоя tAIBE (`infra/CLAUDE.md`). Пока у tAIBE нет своей команды (OPS-25), пейджер — очередь задач.
 
 ## Старт и стоп: как устроено
 
@@ -345,7 +345,7 @@ owner-queue, dams-rag), `context` (headroom), `docs` (markitdown, context7), `gi
 context7), `connector` (коннекторы, по умолчанию выключены), `boards` (t-boards), `memory` (mcp-search).
 
 Codex, Copilot Chat, Roo и Kimi Code берут срез как у Claude Code — `tags=oauth,connector,boards`: sentry, cloudflare,
-context7, t-boards и включённые коннекторы. Очереди владельца и записи в память в нём нет, а описаний
+context7, t-boards и включённые коннекторы. Очереди задач и записи в память в нём нет, а описаний
 инструментов в каждой сессии меньше (без среза — 277 инструментов, около 855 КБ). Решение владельца 15.11
 (`taibe-d-ops21-1511` = a, OPS-21) для Codex, Copilot Chat и Roo; Kimi Code — по той же причине, решение координатора
 15.11. Клиент без `tags=` получает весь хаб.
@@ -362,15 +362,24 @@ context7, t-boards и включённые коннекторы. Очереди 
 | `serena` | Навигация по символам (LSP), только чтение | Две на всех: `:9121` — хост (HR), `:9122` — tAIBE («Две serena»); через хаб — `:9121` |
 | `dams-rag` | `project_search` по индексу DAMS: Prisma, REST, Connect RPC, rules, specs, OpenAPI | `infra/mcp-hub/dams_rag_server.py`; индекс пересобирает `.claude/scripts/index_rebuild.py` |
 | `ai-council` | Консилиум по карточкам Notion, его база знаний, граф зависимостей (`council_graph_neighbors`), пайплайн | Читает через gateway `:8790`, он должен быть поднят (`npm run ai-pipeline:start`). Граф — `graphify-out/graph.json`, освежать `npm run graph:update` (только AST, без LLM, ~2 мин холодный старт) |
-| `owner-queue` | Очередь владельца в ops-консоли: `oq_list`, `oq_get`, `oq_put`, `oq_patch`, `oq_agent_status`, `oq_history` | Токен `OQ_TOKEN` в Keychain (`security add-generic-password -U -s hr-helper-mcp -a OQ_TOKEN -w` — токен спросит сам), выпуск — `token-create <имя> agent` в консоли. Адрес — `OQ_URL`, по умолчанию прод |
+| `owner-queue` | Очередь задач в ops-консоли: `oq_list`, `oq_get`, `oq_put`, `oq_patch`, `oq_agent_status`, `oq_history` | Токен `OQ_TOKEN` в Keychain (`security add-generic-password -U -s hr-helper-mcp -a OQ_TOKEN -w` — токен спросит сам), выпуск — `token-create <имя> agent` в консоли. Адрес — `OQ_URL`, по умолчанию прод |
 | `headroom` | `headroom_compress`/`retrieve` — сжатие и общее хранилище контекста | — |
-| `mcp-search` | claude-mem: поиск по памяти сессий, `work_state_*`, `save_memory`, timeline | Обёртка `infra/mcp-hub/claude-mem-mcp.sh` находит `mcp-server.cjs` установленного плагина Claude Code: маркетплейс, затем `installPath` из `~/.claude/plugins/installed_plugins.json`, и только потом самая свежая копия в кэше по mtime (тест `test_claude_mem_mcp.py`, OPS-21). Перед запуском она поднимает воркер (`:37701`) командой `claude-mem start`, как хук SessionStart плагина: так воркер не становится потомком хаба, и `mcp-hub:stop` его не гасит. `cwd` — корень репо, по нему claude-mem определяет проект. Тег `memory`, его Continue по умолчанию не берёт: 19 инструментов — это около 14 КБ схем в каждом запросе к GLM. Нужна память в Continue — допишите `memory` в `tags=`. Claude Code берёт те же инструменты у плагина, поэтому `memory` в запись `hub` не добавлять, иначе они задвоятся. HTTP MCP на 37701 у claude-mem нет, там только dashboard |
+| `mcp-search` | claude-mem: поиск по памяти сессий, `work_state_*`, `save_memory`, timeline | Обёртка `infra/mcp-hub/claude-mem-mcp.sh` находит `mcp-server.cjs` установленного плагина Claude Code: `CLAUDE_MEM_PLUGIN_ROOT`, маркетплейс, `installPath` из `~/.claude/plugins/installed_plugins.json`, свежая копия в кэше, а без Claude-плагина — копия Codex (`~/.codex/plugins/cache/claude-mem-local/...`) или `~/.local/share/claude-mem` (тест `test_claude_mem_mcp.py`, OPS-21). `claude-mem-watchdog.py` (тест `test_claude_mem_watchdog.py`) держит воркер `:37701` живым без старта сессии Claude Code: при отказе `/api/health` перезапускает через `claude-mem restart`. Перед запуском обёртка поднимает воркер (`:37701`) командой `claude-mem start`, как хук SessionStart плагина: так воркер не становится потомком хаба, и `mcp-hub:stop` его не гасит. `cwd` — корень репо, по нему claude-mem определяет проект. Тег `memory`, его Continue по умолчанию не берёт: 19 инструментов — это около 14 КБ схем в каждом запросе к GLM. Нужна память в Continue — допишите `memory` в `tags=`. Claude Code берёт те же инструменты у плагина, поэтому `memory` в запись `hub` не добавлять, иначе они задвоятся. HTTP MCP на 37701 у claude-mem нет, там только dashboard |
 | `git` | status/diff/log/show/branch по репо | Только чтение: commit/add/reset/checkout/create_branch скрыты (`disabledTools`) |
 | `postgres-readonly` | Схема dev-БД | Роль `mcp_readonly` без SELECT на таблицы. Структура — через `execute_sql` по `pg_catalog`; `list_objects` пуст |
 | `t-boards` | Доски t-boards на VPS (`https://d4dev.admin.hrhelper.space`; продукты HR Helper / Lavaeon, aiBoards&eval, Financial terminal): карточки, лес, журнал, блокнот — 56 инструментов | Stdio-обёртка `infra/scripts/dev-ai/mcp-t-boards.sh` → пакет `@kaneo/mcp` из `boards` → REST. Нужны ключ API в Keychain и туннель — «t-boards: ключ и туннель» ниже |
 | `docker` | Контейнеры dev-стека | Создание/запуск/пересоздание любое удаление (контейнер, образ, volume, сеть) и push образа в registry скрыты (`disabledTools`): у клиентов хаба бывает авто-подтверждение, а volume Postgres — это данные |
 | `markitdown`, `context7` | Документы → markdown; документация библиотек | — |
 | `notion`, `sentry`, `cloudflare` | Remote, после OAuth | — |
+
+### claude-mem: автозахват на Windows
+
+`claude-mem-capture-bridge.py` и `claude-mem-watchdog.py` — обычные Python-скрипты. На Windows их ставит
+`python infra\mcp-hub\claude-mem-setup-windows.py` (Python 3.10+): копирует оба скрипта в `%USERPROFILE%\.claude-mem`,
+добавляет в `transcript-watch.json` схемы Codex и Copilot CLI, включает
+`CLAUDE_MEM_CODEX_TRANSCRIPT_INGESTION=true` и кладёт два `.cmd`-ярлыка в папку автозагрузки пользователя.
+Пути к Continue, Goose и VS Code Copilot Chat определяются по платформе; при нестандартной установке задайте
+`--continue-dir`, `--goose-db` и `--vscode-storage`. Локальный fallback подключается отдельно после установки Ollama.
 
 ### t-boards: ключ и туннель
 

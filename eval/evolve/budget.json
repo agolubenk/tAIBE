@@ -1,12 +1,12 @@
 {
  "note": "L1 tokens per role genome; a ratchet — raise a cap only on purpose (catalog.py --ratchet)",
  "l1": {
-  "(none)": 9000,
-  "backend": 6200,
-  "boards": 6050,
-  "coord": 6050,
-  "frontend": 7350,
-  "plan": 6200,
-  "release": 6250
+  "(none)": 9900,
+  "backend": 7050,
+  "boards": 6900,
+  "coord": 6900,
+  "frontend": 8250,
+  "plan": 7050,
+  "release": 7100
  }
 }

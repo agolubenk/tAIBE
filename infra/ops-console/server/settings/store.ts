@@ -12,7 +12,7 @@ export const githubSettingsSchema = z.object({
   repo: z.string().default('agolubenk/HR_Helper-v2'),
   workflow: z.string().default('deploy-contabo.yml'),
   tokenEnc: z.string().nullable().default(null),
-  /** Отдельный токен с правом записи — мёржи и деплой из очереди владельца (server/queue/github.ts). */
+  /** Отдельный токен с правом записи — мёржи и деплой из очереди задач (server/queue/github.ts). */
   mergeTokenEnc: z.string().nullable().default(null),
 })
 
@@ -68,6 +68,11 @@ export const generalSettingsSchema = z.object({
     .default('Europe/Minsk'),
   /** URL «пульса» (healthchecks.io и т. п.): консоль пингует его раз в минуту; нет пингов — внешний сервис бьёт тревогу. */
   heartbeatUrl: z.string().max(500).default(''),
+  /**
+   * Потолок сессии SSO-учётки при сбое сверки с платформой, минут: 0 — OFF (не ограничивать).
+   * Продукт не подтверждал доступ дольше потолка — 401, сессию не удаляем (OPSP-8).
+   */
+  ssoOutageMaxMin: z.number().int().min(0).max(1440).default(0),
 })
 
 export type GithubSettings = z.infer<typeof githubSettingsSchema>

@@ -11,6 +11,7 @@ import os
 import re
 import subprocess
 import sys
+import urllib.parse
 
 from . import SourceDown, keys, net
 
@@ -21,6 +22,7 @@ import products  # noqa: E402
 
 KEY_NAME = "T_BOARDS_API_KEY"
 TASK_ID = re.compile(r"^[a-z0-9]{16,40}$")
+TICKET = re.compile(r"^[^\s/?#]{1,80}-\d{1,10}$")   # ключ доски: ПРОЕКТ-число (SE-237), путь не ломается
 
 
 def base(root=net.ROOT, env=None):
@@ -72,6 +74,26 @@ def card(task_id, *, session=None, token=None, workspace_id=None, get=net.get, t
     if not isinstance(reply, dict) or not isinstance(reply.get("task"), dict):
         raise SourceDown("board", "схема ответа")
     return reply
+
+
+def card_by_key(key, *, session=None, token=None, workspace_id=None, get=net.get, timeout=net.TIMEOUT,
+                root=net.ROOT, env=None, runner=subprocess.run):
+    """Карточка по ключу доски (SE-237): `GET /api/task/by-ticket-id/{key}?workspaceId={ws}` находит внутренний id
+    (`task/index.ts:369`), затем отдаётся тот же контекст, что у `card(taskId)`. Ключ — `ПРОЕКТ-число`, в путь
+    уходит в URL-кодировке; не в форме ключа — ValueError (ошибка вызывающего). Нет карточки или ключ неоднозначен —
+    отказ источника (`HTTP 404`/`409`); схема без id — `схема ответа`."""
+    if not isinstance(key, str) or len(key) > 128 or not TICKET.match(key):
+        raise ValueError(f"board: ключ не в форме ПРОЕКТ-число: {str(key)[:40]!r}")
+    token = _auth(token, root, env, runner)
+    ws = workspace_id or workspace(root)
+    url = (f"{base(root=root, env=env)}/api/task/by-ticket-id/{urllib.parse.quote(key, safe='')}"
+           f"?workspaceId={urllib.parse.quote(ws, safe='')}")
+    reply = get(url, source="board", session=session, token=token, timeout=timeout)
+    task_id = reply.get("id") if isinstance(reply, dict) else None
+    if not isinstance(task_id, str) or not TASK_ID.match(task_id):
+        raise SourceDown("board", "схема ответа")
+    return card(task_id, session=session, token=token, workspace_id=ws, get=get, timeout=timeout,
+                root=root, env=env, runner=runner)
 
 
 def work_state(*, session=None, token=None, workspace_id=None, get=net.get, timeout=net.TIMEOUT,

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Сводка карточек t-boards продукта для «Хода работ» очереди владельца — `work/cards-stats` (OPS-38).
+"""Сводка карточек t-boards продукта для «Хода работ» очереди задач — `work/cards-stats` (OPS-38).
 
 Спека формата — раздел `work/cards-stats` в `infra/ops-console/server/queue/page.html`:
 `{kind: 'stats', at, bugs: {critical, high, medium, low, none}, tasks: {P0, P1, P2, P3, none}, inPlan, notInPlan,

@@ -24,16 +24,16 @@ export const SHIM_JS = String.raw`(function () {
   var DEFAULT = ${JSON.stringify(DEFAULT_PRODUCT)}, BOARD_OF = Object.create(null);
   try { view = localStorage.getItem('oq-product-filter') || ''; } catch (e) { view = ''; }
   if (!/^[a-z][a-z0-9-]{1,30}$/.test(view)) view = '';
-  // Продукт документа. Задача «Хода работ» с id «w-<slug>-…» — в продукте slug: так строки плана делят
-  // eval/tools/queue_focus.py и синхронизация плана с досками (TB-106), а строка tAIBE может вести карточки с доски HR.
-  // Иначе задача, сводка и карта доски — в продукте своих досок (ws карточек или data.ws, карта пространств —
-  // GET /products, page-products.ts), когда все известные доски одного продукта: документы tAIBE пишет токен HR.
-  // Иначе — столбец product. Продукты известны после GET /products (BOARD_OF).
+  // Продукт документа. Задача «Хода работ» с id «w-<slug>-…» или «<slug>-w-…» — в продукте slug: так строки плана
+  // делят eval/tools/queue_focus.py и синхронизация плана с досками (TB-106), а строка tAIBE может вести карточки с
+  // доски HR. Иначе задача, сводка и карта доски — в продукте своих досок (ws карточек или data.ws, карта
+  // пространств — GET /products, page-products.ts), когда все известные доски одного продукта: документы tAIBE
+  // пишет токен HR. Иначе — столбец product. Продукты известны после GET /products (BOARD_OF).
   function prefixProduct(id) {
     var best = '';
     Object.keys(BOARD_OF).forEach(function (w) {
       var slug = BOARD_OF[w];
-      if (slug !== DEFAULT && typeof id === 'string' && id.indexOf('w-' + slug + '-') === 0 && slug.length > best.length) best = slug;
+      if (slug !== DEFAULT && typeof id === 'string' && (id.indexOf('w-' + slug + '-') === 0 || id.indexOf(slug + '-w-') === 0) && slug.length > best.length) best = slug;
     });
     return best;
   }
@@ -211,10 +211,12 @@ export const ENHANCE_JS = String.raw`(function () {
   function syncButton(btn, id) {
     if (btn.dataset.busy) return;
     var ok = hasVerdict(id);
-    btn.disabled = !ok;
+    var host = typeof btn.closest === 'function' ? btn.closest('.item') : null;
+    var blocked = !!(host && host.classList && host.classList.contains('is-blocked'));
+    btn.disabled = !ok || blocked;
     // Только при изменении: запись textContent — мутация childList, и наблюдатель ниже будил бы себя каждый кадр.
-    var label = ok ? 'Влить сейчас…' : 'Ждёт вердикта «Контроля»';
-    var title = ok ? '' : 'В пункте нет вердикта «Контроля» (поля sha и base) — вливать нельзя';
+    var label = blocked ? 'Ждёт созависимую задачу' : ok ? 'Влить сейчас…' : 'Ждёт вердикта «Контроля»';
+    var title = blocked ? 'Пока не решён пункт-зависимость — вливать нельзя' : ok ? '' : 'В пункте нет вердикта «Контроля» (поля sha и base) — вливать нельзя';
     if (btn.textContent !== label) btn.textContent = label;
     if (btn.title !== title) btn.title = title;
   }

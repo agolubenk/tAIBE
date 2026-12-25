@@ -7,10 +7,13 @@
     python3 -I eval/tools/queue_focus.py --plan --product taibe          # next cards from the owner-queue plan
 
 `--plan` (SE-65, F1): the cards to take next come from the product's plan rows in the owner queue, not from the
-newest signal. Rows: `work/w-<slug>-*` (the default product: every row without another product's prefix), without
+newest signal. Rows: `work/w-<slug>-*` or `work/<slug>-w-*` (the default product: every row without another product's
+prefix), without
 `who: owner`, `blocked` and `done` rows. Row order: `work/focus-<slug>.rows` (TB-107), then `planStart`, `order`, id.
 Inside a row: the board's law below. A card in two rows belongs to the first row by rank. Cards in progress are held
 by a lane and are skipped, except a card marked «без аренды» (TB-106: no lease, no update for 24 h): it comes first.
+Open critical/high bugs of any row come before the rows' own order (SE-101, TB-107 Q-2): by severity, then by the
+rank of their row; a medium or low bug stays inside its row.
 One GET of `/db/work`; token — `$OQ_TOKEN` or `instances/_shared.json` `queue.secret_cmd`.
 
 Order is the board's law (`.claude/rules/17-notion-board.md`), not a guess:
@@ -189,16 +192,23 @@ def products(root=ROOT):
     return default, slugs
 
 
+def row_product(rid, default, slugs):
+    """The product of a plan row: `w-<slug>-…` or `<slug>-w-…`; the longest slug wins, plain `w-…` is the default."""
+    owners = [s for s in slugs if rid.startswith('w-%s-' % s) or rid.startswith('%s-w-' % s)]
+    if owners:
+        return max(owners, key=len)
+    return default if rid.startswith('w-') else None
+
+
 def plan_rows(docs, product, default, slugs):
-    """The product's open agent rows as (id, data). Prefix `w-<slug>-`; the default product owns unprefixed rows."""
-    others = ['w-%s-' % s for s in slugs if s != default]
+    """The product's open agent rows as (id, data). Prefix `w-<slug>-` or `<slug>-w-`; the default product owns plain
+    `w-…` rows."""
     rows = []
     for doc in docs:
         rid, d = str(doc.get('id') or ''), doc.get('data') or {}
-        if not rid.startswith('w-') or d.get('kind') or d.get('archived'):
+        if d.get('kind') or d.get('archived') or row_product(rid, default, slugs) != product:
             continue
-        own = rid.startswith('w-%s-' % product) if product != default else not any(rid.startswith(p) for p in others)
-        if own and d.get('status') not in NOT_ROWS and d.get('who') != 'owner':
+        if d.get('status') not in NOT_ROWS and d.get('who') != 'owner':
             rows.append((rid, d))
     return rows
 
@@ -211,9 +221,13 @@ def rank_rows(rows, order=()):
                                        num(r[1].get('order')), r[0]))
 
 
+URGENT_BUGS = {'critical', 'high', 'urgent', 'p0', 'p1'}
+
+
 def plan_next(rows, top=5):
-    """The first `top` free cards: rows in rank order, inside a row the board's law; abandoned starts first."""
-    seen, out = set(), []
+    """The first `top` free cards. Open critical/high bugs of any row come first (by severity, then by the rank of
+    their row — TB-107, Q-2); the rest goes rows in rank order, inside a row the board's law, abandoned starts first."""
+    seen, free_all = set(), []
     for rank, (rid, d) in enumerate(rows, 1):
         cards = {}
         for c in d.get('cards') or []:
@@ -231,30 +245,45 @@ def plan_next(rows, top=5):
         picked = focus(cards, top=len(cards), wip=len(cards) + 1)['focus']
         gone = [i for i in picked if cards[i['key']]['abandoned']]
         free = gone + [i for i in picked if not i['active'] and i not in gone]
-        for i in free:
-            why = ('брошена (нет аренды 24 ч) — доведи' if cards[i['key']]['abandoned']
-                   else ('ошибка ' if i['bug'] else '') + i['priority'])
-            out.append(dict(i, row=rid, rank=rank, why=why))
-            if len(out) >= top:
-                return out
+        free_all += [(rank, rid, i, cards) for i in free]
+    urgent = [p for p in free_all if p[2]['bug'] and p[2]['priority'].lower() in URGENT_BUGS]
+    urgent.sort(key=lambda p: (RANK.get(p[2]['priority'].lower(), 4), p[0]))
+    urgent_keys = {p[2]['key'] for p in urgent}
+    rest = [p for p in free_all if p[2]['key'] not in urgent_keys]
+    out, done = [], set()
+    for rank, rid, i, cards in urgent + rest:
+        if i['key'] in done:
+            continue
+        done.add(i['key'])
+        why = ('брошена (нет аренды 24 ч) — доведи' if cards[i['key']]['abandoned']
+               else ('ошибка ' if i['bug'] else '') + i['priority'])
+        out.append(dict(i, row=rid, rank=rank, why=why))
+        if len(out) >= top:
+            break
     return out
 
 
-def oq_request(path, root=ROOT, method='GET', data=None):
+def oq_request(path, root=ROOT, method='GET', data=None, product=None):
     """One request to the owner queue `/api/oq/v1/db/<path>` (a path with a leading `/` — `/api/oq/v1<path>`, e.g.
-    `/team`): the same token as the Nerve (`$OQ_TOKEN` or `queue.secret_cmd`), stdlib, TLS verified. Returns the JSON
-    reply; 404 — None."""
+    `/team`): the token of `product` when one is named (`$OQ_TOKEN_<slug>`, else the Nerve's `$OQ_TOKEN`; TB-211: a
+    product's plan rows and focus doc lie in its lane), stdlib, TLS verified. Returns the JSON reply; 404 — None."""
     import ssl
     import subprocess
     import urllib.error
     import urllib.request
     with open(os.path.join(root, 'instances', '_shared.json'), encoding='utf-8') as f:
-        queue = json.load(f)['queue']
-    token = os.environ.get('OQ_TOKEN', '').strip() or subprocess.run(
-        ['bash', os.path.join(root, queue['secret_cmd']), 'OQ_TOKEN'], capture_output=True, text=True, timeout=20,
+        shared = json.load(f)
+    queue, default = shared['queue'], shared.get('default_product') or 'hr-helper'
+    name = 'OQ_TOKEN' if not product or product == default else 'OQ_TOKEN_%s' % product
+    token = os.environ.get(name, '').strip() or subprocess.run(
+        ['bash', os.path.join(root, queue['secret_cmd']), name], capture_output=True, text=True, timeout=20,
         cwd=root).stdout.strip()
+    if not token and name != 'OQ_TOKEN':
+        token = os.environ.get('OQ_TOKEN', '').strip() or subprocess.run(
+            ['bash', os.path.join(root, queue['secret_cmd']), 'OQ_TOKEN'], capture_output=True, text=True,
+            timeout=20, cwd=root).stdout.strip()
     if not token:
-        raise SystemExit('нет OQ_TOKEN: env или %s' % queue['secret_cmd'])
+        raise SystemExit('нет %s: env или %s' % (name, queue['secret_cmd']))
     try:
         sys.path.insert(0, os.path.join(root, '.claude', 'scripts'))
         import pipeline_settings
@@ -274,11 +303,11 @@ def oq_request(path, root=ROOT, method='GET', data=None):
         raise
 
 
-def fetch_work(root=ROOT):
-    """All `work` docs of the owner queue: paged GET (oq_request)."""
+def fetch_work(root=ROOT, product=None):
+    """All `work` docs of the owner queue: paged GET (oq_request) with the product's token when named."""
     docs, offset = [], 0
     while True:
-        page = oq_request('work?limit=500&offset=%d' % offset, root) or {}
+        page = oq_request('work?limit=500&offset=%d' % offset, root, product=product) or {}
         docs += page.get('docs') or []
         if page.get('next_offset') is None:
             return docs
@@ -288,7 +317,7 @@ def fetch_work(root=ROOT):
 def plan(product=None, top=5, root=ROOT, docs=None):
     default, slugs = products(root)
     product = product or os.environ.get('TAIBE_PRODUCT') or default
-    docs = fetch_work(root) if docs is None else docs
+    docs = fetch_work(root, product=product) if docs is None else docs
     order = next(((d.get('data') or {}).get('rows') or [] for d in docs if d.get('id') == 'focus-%s' % product), [])
     rows = rank_rows(plan_rows(docs, product, default, slugs), order)
     return {'product': product, 'rows': len(rows), 'next': plan_next(rows, top)}

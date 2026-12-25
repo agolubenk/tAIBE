@@ -1,5 +1,5 @@
 /**
- * Документы очереди владельца (checks · items · work) и правила записи — то, что в артефакте держалось
+ * Документы очереди задач (checks · items · work) и правила записи — то, что в артефакте держалось
  * на дисциплине агентов, здесь проверяет сервер:
  *  - ответ владельца (done, choice, note, at) пишет только владелец; агент — только agentStatus/agentNote;
  *  - planEnd задачи агент сдвигает позже только по ответу владельца «перенести» и не позже названной в решении даты
@@ -7,16 +7,17 @@
  *  - ifVersion — защита от одновременной правки (409 вместо молчаливой перезаписи).
  * Каждое изменение — строка журнала oq_events.
  */
+import { createHash } from 'node:crypto'
 import { and, desc, eq, inArray, lt, sql } from 'drizzle-orm'
 import { z } from 'zod'
-import { getDb } from '../db/client'
-import { oqDocs, oqEvents } from '../db/schema'
+import { oqDocs } from '../db/schema'
+import { qDocs, qEvents, queueDb } from './qstore'
 import { apiError } from '../http-types'
 import { OWNER_FIELDS, stampCheck } from './check-stamps'
 import { removeItemFiles } from './files/remove'
 import { oqWrite, type OqWriter } from './oq-write'
 import { guardPlanEnd, moveToUnseen } from './plan-end'
-import { canSee, DEFAULT_PRODUCT, listProducts, namespaceOf, notFound, productForNew, type Product, type Visibility } from './products'
+import { canSee, DEFAULT_PRODUCT, listProducts, namespaceOf, notFound, planNamespaceOf, productForNew, type Product, type Visibility } from './products'
 
 export const COLLECTIONS = ['checks', 'items', 'work'] as const
 export type Collection = (typeof COLLECTIONS)[number]
@@ -86,6 +87,8 @@ const itemSchema = z
     after: z.string().max(12_000).optional(),
     cmd: z.string().max(8000).optional(),
     cmd2: z.string().max(8000).optional(),
+    // Общая Base64-основа команд cmd и cmd2: в хранилище один раз, в ответах — как раньше (OPS-18, AC-2).
+    b64: z.string().max(8000).optional(),
     field: z.string().max(120).optional(),
     placeholder: z.string().max(120).optional(),
     // Подписи и подсказки хранятся целиком, страница сама обрезает при показе (label 120, hint 60, метка 40).
@@ -159,11 +162,13 @@ const checkSchema = z
     // в blocked. Правило «ждёт вас снова» сравнивает их, а не часы устройства владельца с agentAt любой записи агента.
     ownerAt: z.string().max(40).optional(),
     blockedAt: z.string().max(40).optional(),
+    answerCmdHash: z.string().max(80).optional(),
+    cmdChangedAt: z.string().max(40).optional(),
   })
   .strict()
 
 /** Поля checks, которые ставит сервер (stampCheck): присланные значения не принимаются. */
-const SERVER_CHECK_FIELDS = ['agentAt', 'ownerAt', 'blockedAt'] as const
+const SERVER_CHECK_FIELDS = ['agentAt', 'ownerAt', 'blockedAt', 'answerCmdHash', 'cmdChangedAt'] as const
 
 export { AGENT_FIELDS } from './check-stamps'
 
@@ -175,16 +180,46 @@ export function isCollection(v: string): v is Collection {
 
 const has = (a: Actor, s: Scope) => a.scopes.includes('owner') || a.scopes.includes(s)
 
+const B64_REF = '{{b64}}'
+const B64_RUN = /[A-Za-z0-9+/]{200,}={0,2}/g
+const B64_MAX = 8000
+
+/** Дубликат Base64 из cmd и cmd2 хранится один раз полем b64 (OPS-18, AC-2). */
+export function packB64(data: Record<string, unknown>): Record<string, unknown> {
+  const { cmd, cmd2 } = data
+  if (typeof cmd !== 'string' || typeof cmd2 !== 'string') return data
+  const shared = (cmd.match(B64_RUN) ?? []).filter((run) => cmd2.includes(run)).sort((a, b) => b.length - a.length)[0]
+  if (!shared) return data
+  return { ...data, b64: shared, cmd: cmd.split(shared).join(B64_REF), cmd2: cmd2.split(shared).join(B64_REF) }
+}
+
+/** Развёртка b64 обратно в cmd и cmd2: страница и бот видят прежние команды целиком. */
+export function unpackB64(data: Record<string, unknown>): Record<string, unknown> {
+  const b64 = data.b64
+  if (typeof b64 !== 'string') return data
+  const { b64: _b64, ...rest } = data
+  if (b64.length > B64_MAX) return rest
+  for (const key of ['cmd', 'cmd2']) {
+    const value = rest[key]
+    if (typeof value !== 'string') continue
+    const parts = value.split(B64_REF)
+    if (parts.length > 1 && value.length + (parts.length - 1) * (b64.length - B64_REF.length) <= B64_MAX) rest[key] = parts.join(b64)
+  }
+  return rest
+}
+
 export function parseDoc(row: typeof oqDocs.$inferSelect): Doc {
+  const data = JSON.parse(row.dataJson) as Record<string, unknown>
   return {
-    id: row.id, data: JSON.parse(row.dataJson) as Record<string, unknown>, version: row.version,
+    id: row.id, data: row.collection === 'items' ? unpackB64(data) : data, version: row.version,
     updatedAt: row.updatedAt.getTime(), createdAt: row.createdAt.getTime(), product: row.product,
   }
 }
 
 /** Документ в видимости актора; чужого продукта — null, как несуществующий. */
 export async function getDoc(collection: Collection, id: string, products: Visibility): Promise<Doc | null> {
-  const row = await getDb().query.oqDocs.findFirst({ where: and(eq(oqDocs.collection, collection), eq(oqDocs.id, id)) })
+  const docs = qDocs()
+  const row = await queueDb().query.oqDocs.findFirst({ where: and(eq(docs.collection, collection), eq(docs.id, id)) })
   return row && canSee(products, row.product) ? parseDoc(row) : null
 }
 
@@ -196,6 +231,12 @@ function changedKeys(before: Record<string, unknown>, after: Record<string, unkn
 
 const CLAIMED = ['taken', 'doing']
 // Захват входящего, у которого сессия не писала 12 ч, снимается: сессия могла закончиться, не отпустив пункт.
+
+/** Отпечаток команд пункта для правила OPS-18 AC-3: правка cmd/cmd2/after после ответа владельца. */
+function cmdFingerprint(data: Record<string, unknown>): string {
+  const pick = (k: string) => (typeof data[k] === 'string' ? data[k] : '')
+  return createHash('sha256').update(JSON.stringify([pick('cmd'), pick('cmd2'), pick('after')])).digest('hex')
+}
 export const CLAIM_TTL_MS = 12 * 3600_000
 // Линия сессии (метка session из первого сообщения, eval/tools/spawn_session.sh, eval/tools/lineage.py): r и сегменты.
 // Наследник — линия держателя плюс сегмент (r.62u1 → r.62u1.ab12): только он перехватывает захват, назвав держателя
@@ -207,6 +248,8 @@ const heirOf = (by: string, prevBy: string) => LINE.test(prevBy) && LINE.test(by
 interface WriteContext {
   /** checks/<id> относится к входящему (items/<id> с kind: inbox) — на него действует захват сессией. */
   inbox: boolean
+  /** Серверный пункт (kind: server): захват сессией, как у входящего, но блокировка захват снимает (OPS-18 AC-5). */
+  server: boolean
   now: number
   /** Имя держателя, у которого сессия перехватывает захват (наследник линии). */
   takeover?: string
@@ -224,14 +267,16 @@ function authorize(actor: Actor, collection: Collection, before: Record<string, 
     if (ownerChange && !owner) throw apiError(403, 'Ответ владельца (done, choice, note, at) меняет только владелец; агенту — agentStatus и agentNote')
     // Захват входящего сессией (кооперативный: имя присылает сама сессия — docs/specs/owner-queue.md). Пока пункт не
     // «сделано» и сессия писала в него за последние 12 ч, статус и заметку меняет только она — иначе другая сессия
-    // сняла бы захват через planned/blocked/done и взяла пункт. Обычные пункты (d-/m-/s-/c-) сессии ведут совместно,
-    // в том числе старым MCP без session: на них захват не действует.
-    if (!owner && ctx.inbox) {
+    // сняла бы захват через planned/blocked/done и взяла пункт. У серверных пунктов (kind: server) — то же (OPS-18 AC-5),
+    // но blocked захват снимает: пункт снова свободен для ответа владельца. Обычные пункты (d-/m-/c-) сессии ведут
+    // совместно, в том числе старым MCP без session: на них захват не действует.
+    if (!owner && (ctx.inbox || ctx.server)) {
       const by = typeof incoming.agentBy === 'string' ? incoming.agentBy : ''
       const prevBy = typeof before?.agentBy === 'string' ? before.agentBy : ''
       const since = typeof before?.agentAt === 'string' ? Date.parse(before.agentAt) : Number.NaN
       // Без времени записи агента (импорт выгрузки, документы до agentAt) захвата нет: иначе пункт держался бы вечно.
-      const held = !!prevBy && !!before && before.agentStatus !== undefined && before.agentStatus !== 'done' && !Number.isNaN(since) && !(ctx.now - since > CLAIM_TTL_MS)
+      const released = before?.agentStatus === 'done' || (ctx.server && before?.agentStatus === 'blocked')
+      const held = !!prevBy && !!before && before.agentStatus !== undefined && !released && !Number.isNaN(since) && !(ctx.now - since > CLAIM_TTL_MS)
       // Защита от случайного перехвата, а не от враждебной сессии: имя называет сама сессия, токен общий.
       // Отпустить — только своё: и занятый, и уже не удерживаемый пункт (подпись agentBy — кто вёл пункт, её не стирают).
       // Своё — и захват предка по линии (OPS-55): r.0afd взял, r.0afd.8pa4 уходит без наследника — иначе пункт застревал,
@@ -311,7 +356,7 @@ export async function writeDocIn(
   const itemRow = collection === 'checks' ? await w.doc('items', id) : undefined
   if (itemRow && !canSee(actor.products, itemRow.product)) notFound(actor.products, all)
   // Новый пункт при уже существующем ответе (пункт удалили и создают заново) — продукт ответа: пара не расходится.
-  const checkRow = collection === 'items' && !row ? await w.doc('checks', id) : undefined
+  const checkRow = collection === 'items' ? await w.doc('checks', id) : undefined
   if (checkRow && !canSee(actor.products, checkRow.product)) notFound(actor.products, all)
   const product = productOf(actor, id, row, itemRow ?? checkRow, all)
   const before = row ? (JSON.parse(row.dataJson) as Record<string, unknown>) : null
@@ -332,12 +377,29 @@ export async function writeDocIn(
       throw apiError(409, 'Ответ уже изменён в другом месте (другая вкладка, телефон или бот) — показан сохранённый')
     }
   }
-  const merged: Record<string, unknown> = opts.merge ? { ...(before ?? {}), ...data } : { ...data }
+  const logicalItem = collection === 'items'
+  const incoming = logicalItem ? (({ b64: _b64, ...rest }) => rest)(data) : data
+  const base = opts.merge ? (logicalItem && before ? unpackB64(before) : before ?? {}) : {}
+  const merged: Record<string, unknown> = opts.merge ? { ...base, ...incoming } : { ...incoming }
   for (const [k, v] of Object.entries(merged)) if (v === null && collection !== 'checks') delete merged[k]
   const at = w.now
-  if (collection === 'checks') stampCheck(merged, before, data, { owner, merge: opts.merge, at: at.toISOString() })
+  if (collection === 'checks') {
+    for (const k of ['answerCmdHash', 'cmdChangedAt'] as const) {
+      if (before && k in before) merged[k] = before[k]
+      else delete merged[k]
+    }
+    stampCheck(merged, before, data, { owner, merge: opts.merge, at: at.toISOString() })
+  }
+  // AC-3 OPS-18: ответ владельца запоминает отпечаток cmd/cmd2/after пункта; их правка после ответа снова
+  // открывает пункт владельцу (open-rule.ts, changedAt > ownerAt).
+  const itemData = itemRow ? (JSON.parse(itemRow.dataJson) as Record<string, unknown>) : null
+  if (collection === 'checks' && owner && itemData && OWNER_FIELDS.some((k) => k in data)) {
+    merged.answerCmdHash = cmdFingerprint(unpackB64(itemData))
+    delete merged.cmdChangedAt
+  }
   // Входящее ли это — по пункту items/<id>: захват сессией действует только на входящие.
-  const inboxItem = !!itemRow && (JSON.parse(itemRow.dataJson) as Record<string, unknown>).kind === 'inbox'
+  const inboxItem = !!itemData && itemData.kind === 'inbox'
+  const serverItem = !!itemData && itemData.kind === 'server'
   const inbox = !owner && inboxItem
   // Отпуск — только у входящих: у обычных пунктов захвата нет, а agentBy — подпись, кто вёл пункт; без проверки
   // держателя (она — только у входящих) любая сессия стирала бы чужую подпись.
@@ -355,14 +417,30 @@ export async function writeDocIn(
   }
   const parsed = SCHEMAS[collection].safeParse(merged)
   if (!parsed.success) throw apiError(422, `Неверный документ: ${parsed.error.issues.map((i) => `${i.path.join('.') || '—'}: ${i.message}`).join('; ').slice(0, 400)}`)
-  const json = JSON.stringify(parsed.data)
+  const stored = collection === 'items' ? packB64(parsed.data as Record<string, unknown>) : parsed.data
+  const json = JSON.stringify(stored)
   if (Buffer.byteLength(json) > MAX_DOC_BYTES) throw apiError(422, 'Документ больше 48 КБ')
-  authorize(actor, collection, before, parsed.data as Record<string, unknown>, data, { inbox, now: at.getTime(), takeover: opts.takeover, release: opts.release })
+  authorize(actor, collection, before, parsed.data as Record<string, unknown>, data, { inbox, server: !owner && serverItem, now: at.getTime(), takeover: opts.takeover, release: opts.release })
   const version = (row?.version ?? 0) + 1
   if (row) await w.updateDoc(collection, id, { dataJson: json, version, updatedBy: actor.name })
   else await w.insertDoc({ collection, id, dataJson: json, version, updatedBy: actor.name, product })
   await w.event({ actor: actor.name, collection, docId: id, action: opts.merge ? 'update' : 'set', beforeJson: row?.dataJson ?? null, afterJson: json, product })
-  return { id, data: parsed.data as Record<string, unknown>, version, updatedAt: at.getTime(), createdAt: (row?.createdAt ?? at).getTime(), product }
+  // OPS-18 AC-3: команды пункта изменились после ответа владельца — отмечаем в checks, правило само вернёт пункт
+  // в открытые с меткой «ждёт вас снова».
+  if (collection === 'items' && checkRow) {
+    const checkData = JSON.parse(checkRow.dataJson) as Record<string, unknown>
+    if (typeof checkData.ownerAt === 'string' && typeof checkData.answerCmdHash === 'string') {
+      const nextHash = cmdFingerprint(unpackB64(parsed.data as Record<string, unknown>))
+      if (nextHash !== checkData.answerCmdHash) {
+        const nextCheck = { ...checkData, answerCmdHash: nextHash, cmdChangedAt: at.toISOString() }
+        const nextJson = JSON.stringify(nextCheck)
+        const nextVersion = (checkRow.version ?? 0) + 1
+        await w.updateDoc('checks', id, { dataJson: nextJson, version: nextVersion, updatedBy: actor.name })
+        await w.event({ actor: actor.name, collection: 'checks', docId: id, action: 'update', beforeJson: checkRow.dataJson, afterJson: nextJson, product: checkRow.product })
+      }
+    }
+  }
+  return { id, data: collection === 'items' ? unpackB64(stored as Record<string, unknown>) : parsed.data as Record<string, unknown>, version, updatedAt: at.getTime(), createdAt: (row?.createdAt ?? at).getTime(), product }
 }
 
 type Row = typeof oqDocs.$inferSelect
@@ -388,6 +466,19 @@ export async function deleteDoc(actor: Actor, collection: Collection, id: string
     if (!row || !canSee(actor.products, row.product)) throw apiError(404, 'Нет такого документа')
     await w.deleteDoc(collection, id)
     await w.event({ actor: actor.name, collection, docId: id, action: 'delete', beforeJson: row.dataJson, product: row.product })
+    if (collection === 'items') {
+      const check = await w.doc('checks', id)
+      if (check) {
+        const data = JSON.parse(check.dataJson) as Record<string, unknown>
+        if ('cmdChangedAt' in data || 'answerCmdHash' in data) {
+          delete data.cmdChangedAt
+          delete data.answerCmdHash
+          const json = JSON.stringify(data)
+          await w.updateDoc('checks', id, { dataJson: json, version: check.version + 1, updatedBy: actor.name })
+          await w.event({ actor: actor.name, collection: 'checks', docId: id, action: 'update', beforeJson: check.dataJson, afterJson: json, product: check.product })
+        }
+      }
+    }
   })
   // Вложения удалённого пункта: строки — сразу, файлы — следом (уборщик — только подстраховка). Сбой диска здесь
   // не превращает уже выполненное удаление в 500: файлы подберёт уборка (линза GLM #313).
@@ -442,14 +533,15 @@ function parseEventAfter(raw: string | null): unknown {
  * (history-view.ts).
  */
 export async function docHistory(collection: Collection, id: string, products: Visibility, limit = 50, before?: number) {
-  const own = products === '*' ? undefined : inArray(sql`coalesce(${oqEvents.product}, ${DEFAULT_PRODUCT})`, [...products])
-  const older = before === undefined ? undefined : lt(oqEvents.id, before)
+  const eventsT = qEvents()
+  const own = products === '*' ? undefined : inArray(sql`coalesce(${eventsT.product}, ${DEFAULT_PRODUCT})`, [...products])
+  const older = before === undefined ? undefined : lt(eventsT.id, before)
   const lim = Math.min(limit, 100)
-  const rows = await getDb()
+  const rows = await queueDb()
     .select()
-    .from(oqEvents)
-    .where(and(eq(oqEvents.collection, collection), eq(oqEvents.docId, id), own, older))
-    .orderBy(desc(oqEvents.id))
+    .from(eventsT)
+    .where(and(eq(eventsT.collection, collection), eq(eventsT.docId, id), own, older))
+    .orderBy(desc(eventsT.id))
     .limit(lim + 1)
   const page = rows.slice(0, lim)
   // Смена продукта пишет событие в оба продукта; кто видит оба (владелец), получает одно.
@@ -472,11 +564,45 @@ export async function docHistory(collection: Collection, id: string, products: V
  * Импорт выгрузки артефакта: документ кладётся как есть (версия 1), существующий не перезаписывается. Продукт — как у
  * записи: ответ — продукта пункта, иначе пространство id. `all` — справочник продуктов один раз на весь импорт.
  */
+/**
+ * TB-211: перенос строк плана и документа фокуса продукта из полосы HR в его полосу (решение владельца 24.12: «оба» —
+ * правило для новых id и перенос старых). Токен продукта или владелец; `dryRun` (по умолчанию) только перечисляет.
+ * Идемпотентно: после переноса документы уже в нужном продукте и в список не попадают.
+ */
+export async function movePlanDocs(actor: Actor, opts: { dryRun?: boolean } = {}): Promise<Array<{ collection: Collection; id: string; from: string; to: string }>> {
+  const all = await listProducts()
+  const dryRun = opts.dryRun ?? true
+  const docs = qDocs()
+  const rows = await queueDb()
+    .select({ collection: docs.collection, id: docs.id, product: docs.product })
+    .from(docs)
+  const moves = rows
+    .map((row) => ({ collection: row.collection as Collection, id: row.id, from: row.product, to: planNamespaceOf(row.id, all) }))
+    .filter((m): m is { collection: Collection; id: string; from: string; to: string } => !!m.to && m.from !== m.to)
+  for (const move of moves) {
+    if (!canSee(actor.products, move.from) || !canSee(actor.products, move.to)) notFound(actor.products, all)
+  }
+  if (dryRun) return moves
+  for (const move of moves) {
+    await oqWrite(async (w) => {
+      const row = await w.doc(move.collection, move.id)
+      if (!row || row.product !== move.from) return
+      await w.updateDoc(move.collection, move.id, { product: move.to, version: row.version + 1, updatedBy: actor.name })
+      // An event for both products, as changeItemProduct does: the source's
+      // clients get the doc as removed, the destination's as updated.
+      const after = JSON.stringify({ from: move.from, to: move.to, reason: 'TB-211: plan docs in their product lane' })
+      const event = { actor: actor.name, collection: move.collection, docId: move.id, action: 'product', beforeJson: row.dataJson, afterJson: after }
+      await w.event({ ...event, product: move.from }, { ...event, product: move.to })
+    })
+  }
+  return moves
+}
+
 export async function importDoc(collection: Collection, id: string, data: Record<string, unknown>, source: string, all?: readonly Product[]): Promise<'added' | 'kept' | 'invalid'> {
   if (!DOC_ID.test(id)) return 'invalid'
   const parsed = SCHEMAS[collection].safeParse(data)
   if (!parsed.success) return 'invalid'
-  const json = JSON.stringify(parsed.data)
+  const json = JSON.stringify(collection === 'items' ? packB64(parsed.data as Record<string, unknown>) : parsed.data)
   const pairCol = collection === 'checks' ? 'items' : collection === 'items' ? 'checks' : null
   // Справочник — до транзакции (внутри неё чтения только через w); проверка «уже есть» — внутри, рядом со вставкой.
   const products = all ?? (await listProducts())

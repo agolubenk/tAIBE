@@ -209,5 +209,21 @@
     "pattern": "{CMD}gh\\s+(?:-R\\s+\\S{1,200}\\s+|--repo[ =]\\S{1,200}\\s+)?pr\\s+view\\b",
     "lesson": "Голову PR и вердикты линз бери одним вызовом: python3 -I eval/tools/cm.py pr N — голова, сводка проверок и вердикт каждой линзы на текущей голове, до 1000 символов (R-3, SE-159). gh pr view остаётся для полей, которых рецепт не даёт.",
     "memory": ""
+  },
+  {
+    "id": "long-bash-output",
+    "tool": "Bash",
+    "field": "command",
+    "pattern": "{CMD}(?:cat[ \\t]|git[ \\t]+show\\b|git[ \\t]+diff\\b|rg\\b)(?![^\\n]{0,400}\\|\\s*(?:head|tail|wc|grep|sed|awk|cut|jq|sort|uniq|tr|less|more|python3?)\\b)(?![^\\n;]{0,250}(?:>|>>)[ \\t]*[^&\\s])",
+    "lesson": "Большой вывод Bash — самая крупная статья токенов. У команды чтения (cat, git show/diff, rg) сразу ограничь вывод: `| head -N`, `| wc -l`, `rg -l` или в файл в ~/.capy/work; читай файл по частям. Полный вывод в контекст не вставляй.",
+    "memory": ""
+  },
+  {
+    "id": "git-quotepath",
+    "tool": "Bash",
+    "field": "command",
+    "pattern": "{CMD}git\\b(?![^\\n]{0,200}(?:core\\.quotePath=false|\\s-z\\b))[^\\n]{0,200}(?:--name-only|--name-status|--porcelain|ls-files)",
+    "lesson": "git печатает пути не-ASCII в кавычках с восьмеричными escape, и сравнение строк ломается (30.10, 200 путей). Проси пути без кавычек: `git -c core.quotePath=false …` или `-z` (NUL-разделитель).",
+    "memory": ""
   }
 ]

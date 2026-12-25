@@ -56,9 +56,12 @@ _SENT = {}             # последняя отметка этого запус
 STATE_API = "/team"     # PUT /api/oq/v1/team: настройка консоли, не документ очереди (infra/ops-console/server/queue/team.ts)
 RAISE_GAP = 8        # п.п. памяти сверх mem_warn, чтобы вернуть полный состав
 PAUSE_AFTER = 15     # с между ролями: MCP и первый ход предыдущей успевают взять память
+LATE_CHECK_S = 45    # OPS-120: пауза перед вторичной проверкой живой роли — сессия могла подняться позже 90 с
 RETRY = 600          # с до повтора роли, чья сессия не поднялась; дальше — вдвое, до RETRY_MAX
 RETRY_MAX = 6 * 3600
 FAILS_NOTICE = 3
+STUCK_S = 600          # OPS-87: роль стоит на «Automatic continue stopped» дольше 10 мин — зовём владельца
+STUCK_NOTICE_EVERY = 3600  # повтор уведомления — не чаще раза в час
 ERRORS = (OSError, ValueError, TypeError, KeyError, SystemExit, subprocess.SubprocessError, http.client.HTTPException)
 
 
@@ -169,6 +172,50 @@ def plan(alloc, roles):
     for i in range(max(alloc.values() or [0])):
         out += [(s, roles[s][i]) for s in alloc if i < alloc[s]]
     return out
+
+
+def stuck_roles(roots):
+    """OPS-87: живые роли в статусе waiting (сессия ждёт ввода — «Automatic continue stopped» и т.п.)."""
+    sx, out = TS.Sys(), []
+    for s, root in roots.items():
+        try:
+            rows = TS.role_rows(sx, root, s)
+        except ERRORS:  # сбой чтения сессий не валит проход
+            continue
+        for role, row in TS.live_roles(rows).items():
+            if row.get("status") == "waiting":
+                out.append((s, role, row.get("line") or ""))
+    return out
+
+
+def stuck_notice(st, roots, log):
+    """OPS-87: роль с открытым заданием стоит на вводе после снятого лимита дольше STUCK_S — уведомить владельца
+    одной командой send-keys; повтор не чаще раза в час. Лимит ещё действует — не сигналим."""
+    now = time.time()
+    dt = st.setdefault("stuck", {})
+    keys = {f"{s}/{r}" for s, r, _ in stuck_roles(roots)} if not nerve_limit(list(roots)) else set()
+    for k in list(dt):
+        if k not in keys:
+            dt.pop(k)
+    for k in keys:
+        dt.setdefault(k, now)
+    long = sorted(k for k, t0 in dt.items() if now - t0 >= STUCK_S)
+    if not long or now - st.get("stuck_noticed", 0) < STUCK_NOTICE_EVERY:
+        return
+    panes = {}
+    try:
+        import limit_unstick as LU
+        panes = {role: pane for _line, role, pane, _tty, _path in LU.role_panes()}
+    except Exception as exc:  # noqa: BLE001 — без tmux всё равно скажем владельцу
+        log(f"  stuck: панели ролей не прочитаны ({exc.__class__.__name__})")
+    cmds = [f"tmux -L agents send-keys -t {panes[r]} 'продолжай с work_state' Enter"
+            for s, r in (k.split("/", 1) for k in long) if r in panes]
+    cmd = " && ".join(cmds) if cmds else ""
+    body = (f"Роли стоят на вводе (сессия ждёт ввода — «Automatic continue stopped»), лимит Нерва уже снят: "
+            f"{', '.join(long)}.\n\n" + (f"Команда для окон ролей:\n{cmd}" if cmd else
+                                           "Панели не найдены — откройте tmux -L agents и введите «продолжай с work_state»."))
+    owner_note("stuck", f"Роли ждут ввода: {', '.join(long)}", body, log)
+    st["stuck_noticed"] = now
 
 
 def live_set(roots, log=lambda m: None):
@@ -359,6 +406,7 @@ def _run(st, limit, log, team, warn, crit, roles, roots):
     alloc = allocate(split, roles)
     steps = plan(alloc, roles)
     live, bad = live_set(roots, log)
+    stuck_notice(st, roots, log)  # OPS-87: роль ждёт ввода после снятого лимита — зовём владельца
     total = int(team["total"])
     pause, hold, why = holdup(list(roles))
     # alloc — что Mac держит на деле: доля больше числа ролей продукта отдаёт остаток другому (10-2 при 8 ролях — 8-4).
@@ -401,7 +449,17 @@ def _run(st, limit, log, team, warn, crit, roles, roots):
             st.update(pause="mac" if pause_path().exists() else "queue", hold=holdup(list(roles))[1])
             log("команда: пауза владельца — остальные роли не открываю")
             break
-        if spawn(s, r, log):
+        ok = spawn(s, r, log)
+        if not ok:
+            # OPS-120: сессия могла подняться позже 90 с — перед повтором смотрим ещё раз, дубль не открываем.
+            time.sleep(LATE_CHECK_S)
+            later, _ = live_set(roots, log)
+            if (s, r) in later:
+                log(f"  {s}/{r}: сессия поднялась позже — дубль не открываю")
+                live.add((s, r))
+                tries.pop(key, None)
+                ok = True
+        if ok:
             live.add((s, r))
             tries.pop(key, None)
         else:

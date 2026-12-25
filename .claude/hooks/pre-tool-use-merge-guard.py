@@ -3,7 +3,7 @@
 PreToolUse — merge-guard (d-merge-guard-3010, «да» владельца 30.10).
 
 Только сессия «Контроля»: мёрж PR, деплой руками (workflow_dispatch, повтор прогона) и запись в защищённую ветку (main, master, основная ветка remote, protected) мимо PR.
-Любой сессии нельзя: подписываться в очереди владельца чужим именем, править в основной папке законы и настройки
+Любой сессии нельзя: подписываться в очереди задач чужим именем, править в основной папке законы и настройки
 хуков (`.claude/rules`, `.claude/hooks`, `settings*.json`, список Контроля) и реестр сессий `~/.claude/sessions`.
 
 Кто «Контроль» — `.claude/merge-guard.json` (`control`). Локально его перекрывает `.claude/merge-guard.local.json`
@@ -26,12 +26,12 @@ HOME_GLM = Path.home() / ".glm-code"  # дом GLM Code (eval/tools/glm_role.sh)
 PROJECT_DIR = Path(__file__).resolve().parents[2]
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from merge_guard_git import classify_git, reviewed_test, start_budget  # noqa: E402
+from merge_guard_git import classify_git, git_file_findings, git_internal, reviewed_test, start_budget  # noqa: E402
 from merge_guard_dirs import DIR_CMDS, copy_state, dir_step, dir_steps, new_state, resolve_dirs  # noqa: E402
 from merge_guard_files import BLIND_RUN, Disk, command_writes, link_findings, opaque, rewritten, write_targets  # noqa: E402
 from merge_guard_targets import write_target_findings  # noqa: E402
 from merge_guard_gh import VISIBILITY, classify_gh, classify_http, classify_interp, hooks_off  # noqa: E402
-from merge_guard_launch import (awk_programs, implied_commands, make_files, package_scripts,  # noqa: E402
+from merge_guard_launch import (awk_programs, hidden_implied, implied_commands, make_files, package_scripts,  # noqa: E402
                                 read_names)
 from merge_guard_mcp import WRITE_OP, classify_mcp, mcp_op, mcp_paths, oq_identity, oq_merge_write  # noqa: E402
 from merge_guard_expand import NAMES_MAX, brace_argv, qualifier_code  # noqa: E402
@@ -50,14 +50,12 @@ from merge_guard_gate import gate_tail  # noqa: E402  отдельной стр�
 from merge_guard_tmux import TMUX, classify_tmux  # noqa: E402  окна сессий в tmux — только владелец (OPS-82)
 from merge_guard_crash import crash_verdict  # noqa: E402  сбой decide — роли отказ (SE-152); сбой разбора — в settled
 from merge_guard_home import HOME_WRITE, MORE_WRITES, home_protected  # noqa: E402  файлы ~, которые shell выполняет до команды (SE-98)
+from merge_guard_line import GUARDED_CLAUDE_DIRS, GUARDED_CLAUDE_FILES, JOINED_LINEAGE, lineage_path  # noqa: E402  линия сессии и код линии (TB-120)
 
-
-GUARDED_CLAUDE_FILES = {"settings.json", "settings.local.json", "merge-guard.json", "merge-guard.local.json"}
-GUARDED_CLAUDE_DIRS = ("rules", "hooks")
 
 FALLBACK = re.compile(  # разбор упал — защищённой считается команда, где есть хоть один из этих признаков
     r"gh\s+pr\s+merge|gh\s+workflow\s+run|gh\s+run\s+rerun|\bgit\b[^\n;|&]*\bpush\b|/merge\b|mergePullRequest"
-    r"|/dispatches|\.claude/(rules|hooks|settings|merge-guard)|" + HOME_WRITE.pattern, re.I  # HOME_WRITE: SE-98
+    r"|/dispatches|\.claude/(rules|hooks|settings|merge-guard)|eval/tools/lineage|" + HOME_WRITE.pattern, re.I  # HOME_WRITE: SE-98
 )  # re.I: APFS не различает регистр — `.CLAUDE/rules` (SE-94, HR IS-245)
 # Конфиг git из окружения: его содержимое хук не видит.
 GIT_ENV = re.compile(r"\b(GIT_CONFIG\w*|GIT_DIR|GIT_COMMON_DIR|HOME|XDG_CONFIG_HOME)=")
@@ -79,11 +77,11 @@ def protected_path(path_str, cwd, roots):
         return f"{path_str} после cd в папку, которую разбор не видит (пишите по абсолютному пути),"
     p = os.path.realpath(p)
     f = p.casefold()  # APFS: `.CLAUDE/settings.json` — тот же файл (SE-94, HR IS-245); на Linux худшее — ложный отказ
-    if home_protected(f, HOME_CLAUDE) or home_protected(f, HOME_GLM):  # реестр, снимки shell, запуск shell (SE-98)
+    if home_protected(f, HOME_CLAUDE) or home_protected(f, HOME_GLM) or git_internal(p):  # …; git dir — якорь (SE-141)
         return p
     for root in roots:
         claude = os.path.join(os.path.realpath(root), ".claude").casefold()
-        if os.path.dirname(f) == claude and os.path.basename(f) in GUARDED_CLAUDE_FILES:
+        if (os.path.dirname(f) == claude and os.path.basename(f) in GUARDED_CLAUDE_FILES) or lineage_path(root, f):
             return p
         if any(f == os.path.join(claude, d) or f.startswith(os.path.join(claude, d) + "/") for d in GUARDED_CLAUDE_DIRS):
             return p
@@ -112,7 +110,7 @@ def path_vars(lines, cwd, roots):
     for ln in lines:
         m = PATH_VAR.match(ln)
         if m and not READS.search(ln) and (JOINED_CLAUDE.search(ln) or any(
-                protected_path(x.group(0), cwd, roots) for x in re.finditer(r"[\w./~-]*\.claude/[\w./-]+", ln, re.I))):
+                protected_path(x.group(0), cwd, roots) for x in re.finditer(r"[\w./~-]*(\.claude/[\w./-]+|eval/tools/lineage[\w./-]*)", ln, re.I))):
             names.add(m.group(1))
     return names
 
@@ -130,12 +128,15 @@ def interp_found(text, cwd, roots, by_line=False):
         hit = next((n for n in names if re.search(rf"(?<![\w.]){re.escape(n)}\b", chunk)), None)
         if hit:
             found.append(("file", f".claude/… (путь в переменной {hit} — правьте через Edit)"))
-        for m in re.finditer(r"[\w./~-]*\.claude/[\w./-]+", chunk, re.I):
+        for m in re.finditer(r"[\w./~-]*(\.claude/[\w./-]+|eval/tools/lineage[\w./-]*)", chunk, re.I):
             p = protected_path(m.group(0), cwd, roots)
             if p:
                 found.append(("file", p))
         if JOINED_CLAUDE.search(chunk):
             found.append(("file", ".claude/… (путь собран из частей — правьте через Edit)"))
+        if JOINED_LINEAGE.search(chunk):
+            found.append(("file", "eval/tools/lineage… (путь собран из частей — правьте через Edit)"))
+        found += git_file_findings(chunk, cwd, roots, protected_path, found)
         if (m := HOME_WRITE.search(chunk)) and not any(k == "file" for k, _ in found):
             found.append(("file", f"{m.group(0)} (файл, который shell выполняет до команды)"))
     return found
@@ -389,8 +390,8 @@ def classify_bash(cmd, cwd, roots, depth=0, git_env=False, disk=False, written=N
             (st, env), cwd = saved[floor], saved[floor][0]["ds"][0]
             del saved[floor:]
         saved += [(copy_state(st), dict(env)) for _ in range(level - len(saved))]
-        found += write_target_findings(targets, cwd, roots, protected_path, whole[4][1], whole[0])
-        note_vars(argv, env)
+        found += write_target_findings(targets, cwd, roots, protected_path, whole[4][1], whole[0], env)
+        prior = list(env.get(BLIND, ())); note_vars(argv, env)
         expanded, overflow = expand_vars(argv, env)
         braced, head = brace_argv(argv), strip_prefix(argv)  # скобки shell раскрывает до запуска: `{gh,pr,merge,1}`
         if braced is None and (FALLBACK.search(" ".join(argv)) or head and re.search(r"^(gh|git)$|[{$]", command_name(head[0]))):
@@ -416,6 +417,7 @@ def classify_bash(cmd, cwd, roots, depth=0, git_env=False, disk=False, written=N
             else:
                 cwd = new
             dir_vars(env, cwd, st["old"])
+        found += hidden_implied(variants, prior, inner) if not alt else []
         for a, exe in ((v, e) for v, e in variants if v[0] not in DIR_CMDS):
             found += classify_argv(a, cwd, roots, depth, git_env, whole, exe, stdin_files, procs, env.get(BLIND, ()))
     return found
@@ -463,8 +465,8 @@ def decide(data, get_sessions=live_sessions, get_control=load_control, roots=Non
         found += interp_found(code, cwd, roots)
 
     if files := [d for k, d in found if k == "file"]:  # файл не длиннее 500 строк (01-base) — проверки через :=
-        return (f"merge-guard: {files[0]} — законы, настройки хуков или реестр сессий. Правка только с «да» владельца: "
-                "через PR из worktree или руками владельца.")
+        return (f"merge-guard: {files[0]} — законы, настройки хуков, реестр сессий или файлы git (якорь refs/remotes). "
+                "Правка только с «да» владельца: через PR из worktree или руками владельца.")
     if owner := [(k, d) for k, d in found if k in (VISIBILITY, TMUX)]:  # IS-124, OPS-82: не мёрж — Контролю тоже нет
         return f"merge-guard: {owner[0][0]} — только руками владельца, и Контролю тоже нет. Команда: {owner[0][1]}"
     if not (ops := [(k, d) for k, d in found if k not in ("file", DIRECT)]):

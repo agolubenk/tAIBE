@@ -14,7 +14,10 @@ import { sql } from "drizzle-orm";
 import db from "../../apps/api/src/database";
 import {
   checkMigrationDrift,
+  checkSkippedMigrations,
   findMigrationDrift,
+  findSkippedMigrations,
+  entriesOutOfOrder,
 } from "../../apps/api/src/database/migration-drift";
 import { migrateWithDriftCheck } from "../../apps/api/src/database/migrate-with-drift-check";
 import { ensureTestDatabaseMigrated } from "./helpers/database";
@@ -146,5 +149,68 @@ describe("API integration: migration drift (TB-64)", () => {
       );
     }
     expect(await findMigrationDrift(db, migrationsFolder)).toEqual([]);
+  });
+
+  // TB-250: an entry after a later one is skipped on a database that has the
+  // later row, and drizzle writes no row for it.
+  it("names a journal entry that a newer applied migration made drizzle skip", async () => {
+    expect(await findSkippedMigrations(db, migrationsFolder)).toEqual([]);
+    const folder = copyFolder();
+    const journalPath = join(folder, "meta/_journal.json");
+    const journal = JSON.parse(readFileSync(journalPath, "utf8"));
+    const last = journal.entries.at(-1);
+    journal.entries.push({
+      ...last,
+      idx: last.idx + 1,
+      when: last.when - 1,
+      tag: "9999_behind",
+    });
+    writeFileSync(journalPath, JSON.stringify(journal));
+    writeFileSync(join(folder, "9999_behind.sql"), "SELECT 1;");
+
+    expect(await findSkippedMigrations(db, folder)).toEqual([
+      expect.objectContaining({ tag: "9999_behind" }),
+    ]);
+    await expect(
+      checkSkippedMigrations(db, folder, { production: false }),
+    ).rejects.toThrow("9999_behind");
+    const logged: string[] = [];
+    await checkSkippedMigrations(db, folder, {
+      production: true,
+      logError: (message) => logged.push(message),
+    });
+    expect(logged).toHaveLength(1);
+  });
+
+  it("names an entry appended between two good ones, not only the last", () => {
+    const folder = copyFolder();
+    const journalPath = join(folder, "meta/_journal.json");
+    const journal = JSON.parse(readFileSync(journalPath, "utf8"));
+    const last = journal.entries.at(-1);
+    // A bad entry in the middle, then a good one after it.
+    journal.entries.push(
+      { ...last, idx: last.idx + 1, when: last.when - 1, tag: "9999_middle" },
+      { ...last, idx: last.idx + 2, when: last.when + 1, tag: "9999_after" },
+    );
+    writeFileSync(journalPath, JSON.stringify(journal));
+    expect(entriesOutOfOrder(folder).map((entry) => entry.tag)).toEqual([
+      "9999_middle",
+    ]);
+  });
+
+  it("refuses a new journal entry whose when is not above the earlier ones", () => {
+    expect(entriesOutOfOrder(migrationsFolder)).toEqual([]);
+    const folder = copyFolder();
+    const journalPath = join(folder, "meta/_journal.json");
+    const journal = JSON.parse(readFileSync(journalPath, "utf8"));
+    const last = journal.entries.at(-1);
+    journal.entries.push({
+      ...last,
+      idx: last.idx + 1,
+      when: last.when,
+      tag: "9999_same",
+    });
+    writeFileSync(journalPath, JSON.stringify(journal));
+    expect(entriesOutOfOrder(folder)).toMatchObject([{ tag: "9999_same" }]);
   });
 });

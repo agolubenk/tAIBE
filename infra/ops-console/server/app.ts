@@ -6,6 +6,7 @@ import { Hono } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { secureHeaders } from 'hono/secure-headers'
 import { hostAllowed, isQueueAliasHost, QUEUE_ALIAS_PATH_RE, requestHost, type AppEnv } from './http-types'
+import { isBusyError, isDbUnavailableError } from './db/busy'
 import { getEnv } from './env'
 import { requireSession } from './auth/middleware'
 import { authRoutes } from './routes/auth'
@@ -27,6 +28,8 @@ import { maintenanceRoutes } from './routes/maintenance'
 import { MINI_APP_HTML } from './telegram/miniapp'
 import { queueRoutes } from './routes/queue'
 import { queueAsset, queuePage } from './queue/page'
+import { mirrorFailCount, mirrorIsDisabled } from './queue/oq-mirror'
+import { oqStoreMode } from './queue/qstore'
 
 export function createApp() {
   const app = new Hono<AppEnv>()
@@ -50,7 +53,13 @@ export function createApp() {
     c.header('Cache-Control', c.res.headers.get('Cache-Control') ?? 'no-store')
   })
 
-  app.get('/api/health', (c) => c.json({ ok: true }))
+  // Здоровье: в режимах с зеркалом видны его сбои (oq_mirror_fail был только в логах — ревью TB-28); в sqlite ответ
+  // прежний, {ok: true}. Секретов здесь нет.
+  app.get('/api/health', (c) => {
+    const mode = oqStoreMode()
+    if (mode === 'sqlite') return c.json({ ok: true })
+    return c.json({ ok: true, oqStore: { mode, mirrorFail: mirrorFailCount(), mirrorDisabled: mirrorIsDisabled() } })
+  })
   // Mini App ввода пароля бота — своя лёгкая страница, не SPA (см. server/telegram/miniapp.ts).
   app.get('/tg/password', (c) => {
     c.header('Cache-Control', 'no-store')
@@ -64,7 +73,7 @@ export function createApp() {
   app.route('/api/public', publicRoutes)
   // Вебхук Telegram и ввод пароля из Mini App — до api: requireSession их бы закрыл (401 → ретраи).
   app.route('/api/telegram', telegramPublicRoutes)
-  // Очередь владельца — до api: туда ходят и агенты/бот по токену, без сессии консоли.
+  // Очередь задач — до api: туда ходят и агенты/бот по токену, без сессии консоли.
   app.route('/api/oq/v1', queueRoutes)
   app.get('/queue', queuePage)
   app.get('/queue/assets/:name', queueAsset)
@@ -89,6 +98,14 @@ export function createApp() {
   app.notFound((c) => c.json({ error: 'Не найдено' }, 404))
   app.onError((err, c) => {
     if (err instanceof HTTPException) return c.json({ error: err.message }, err.status)
+    if (isBusyError(err)) {
+      console.error('[ops] db busy', c.req.method, c.req.path, err)
+      return c.json({ error: 'База консоли занята — запрос не выполнен, повторите позже' }, 503, { 'Retry-After': '60' })
+    }
+    if (isDbUnavailableError(err)) {
+      console.error('[ops] db unavailable', c.req.method, c.req.path, err)
+      return c.json({ error: 'Хранилище очереди временно недоступно — повторите позже' }, 503, { 'Retry-After': '5' })
+    }
     console.error('[ops] unhandled', c.req.method, c.req.path, err)
     return c.json({ error: 'Внутренняя ошибка консоли' }, 500)
   })

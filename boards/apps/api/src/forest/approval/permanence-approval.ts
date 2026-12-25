@@ -15,6 +15,7 @@ import {
   type Permanence,
   parsePermanenceParams,
 } from "../permanence/permanence-params";
+import { publishCategoryChange } from "../permanence/publish-category-change";
 import { assertCategoryFits } from "../permanence/resolve-permanence";
 import { assertTaskInWorkspace } from "../task-scope";
 import type { Tx } from "../tx";
@@ -166,6 +167,6 @@ export async function applyPermanence(
         to: after.permanence,
       },
     ],
-    publish: async () => {},
+    publish: () => publishCategoryChange(task.id, actor.id),
   };
 }

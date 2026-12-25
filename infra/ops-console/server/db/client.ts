@@ -40,6 +40,12 @@ export function getDb(): OpsDb {
   return db
 }
 
+/** Низкоуровневый клиент SQLite: копия, зеркало и сверка очереди работают строками, без drizzle. */
+export function getRawClient(): Client {
+  getDb()
+  return client!
+}
+
 /** Только для тестов: новый изолированный клиент (обычно `file::memory:`). */
 export function resetDbForTests(): void {
   client?.close()

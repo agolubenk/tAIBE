@@ -121,12 +121,37 @@ class PrecheckTest(unittest.TestCase):
     def test_null_byte(self):
         why = m.precheck({"a.py": "x = 1\x00\n"}, ["a.py"], [])
         self.assertTrue(why.startswith("a.py does not compile: "), why)
+        self.assertNotIn("line None", why, "OPS-112 N3: у SyntaxError без строки нет «line None»")
 
     def test_code_is_not_run(self):
         self.assertEqual(m.precheck({"a.py": "raise SystemExit(3)\nimport no_such_module\n"}, ["a.py"], []), "")
 
     def test_only_python_files_compile(self):
         self.assertEqual(m.precheck({"a.ts": "const x = (\n"}, ["a.ts"], []), "")
+
+    def test_gate_syntax_is_3_12_not_the_host(self):
+        """OPS-112 N1: синтаксис сверяется с питоном гейта (3.12), а не хоста (Mac 3.14)."""
+        self.assertEqual(m.GATE_PY, (3, 12))
+        self.assertEqual(m.syntax_error("x = 1\n", "a.py"), "")
+        # понижение границы до 3.9 отсекает match — feature_version доходит до ast.parse
+        why = m.syntax_error("match x:\n    case 1:\n        pass\n", "a.py", feature_version=(3, 9))
+        self.assertTrue(why.startswith("a.py does not compile: SyntaxError line 3: "), why)
+
+    def test_deep_nesting_is_too_deep_not_a_run_error(self):
+        """OPS-112 N2: RecursionError компилятора — причина precheck, а не run_error."""
+        text = "x = " + "+".join(["1"] * 100000) + "\n"
+        self.assertEqual(m.precheck({"a.py": text}, ["a.py"], []), "a.py is nested too deep")
+        big = "x = 1\n" * 20000
+        self.assertNotEqual(m.syntax_error(big, "a.py"), "a.py is nested too deep")
+
+    def test_unchanged_test_copy_is_dropped_not_rejected(self):
+        """OPS-112 N4: копия теста, равная тексту на base, — не правка теста и не потеря попытки."""
+        files = {"a.py": "x = 1\n", "test_a.py": "import a\nassert a.x == 1\n"}
+        base = {"test_a.py": "import a\r\nassert a.x == 1\r\n"}
+        self.assertEqual(m.drop_unchanged_tests(files, ["test_a.py"], base), {"a.py": "x = 1\n"})
+        changed = {"a.py": "x = 2\n", "test_a.py": "import a\nassert a.x == 2\n"}
+        self.assertEqual(m.drop_unchanged_tests(changed, ["test_a.py"], base), changed)
+        self.assertEqual(m.precheck(m.drop_unchanged_tests(files, ["test_a.py"], base), ["a.py"], ["test_a.py"]), "")
 
 
 if __name__ == '__main__':

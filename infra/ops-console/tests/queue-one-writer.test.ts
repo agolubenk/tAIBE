@@ -17,10 +17,22 @@ import { deleteDoc, importDoc, logEvent, writeDoc, type Actor } from '../server/
 
 const SERVER = fileURLToPath(new URL('../server', import.meta.url))
 const WRITER = join(SERVER, 'queue', 'oq-write.ts')
-const DRIZZLE_WRITE = /\.(insert|update|delete)\(\s*(oqDocs|oqEvents|oqFiles)\s*\)/
-const SQL_WRITE = /\b(insert\s+into|update|delete\s+from)\s+["`]?oq_(docs|events|files)\b/i
-const TABLES = /\b(oqDocs|oqEvents|oqFiles)\b|\boq_(docs|events|files)\b/
+const OQ_DRIZZLE = ['oqDocs', 'oqEvents', 'oqFiles', 'oqPgDocs', 'oqPgEvents', 'oqPgFiles']
+const OQ_GETTER = /\b(?:const|let|var)\s+(\w+)\s*=\s*(?:qDocs|qEvents|qFiles)\(\)/g
+const SQL_WRITE = /\b(insert\s+into|update|delete\s+from)\s+(?:["`]?oq["`]?\s*\.\s*["`]?|["`]?oq_)(docs|events|files)\b/i
+const TABLES = /\b(oqDocs|oqEvents|oqFiles|oqPgDocs|oqPgEvents|oqPgFiles)\b|\boq[._](docs|events|files)\b/
 const TRANSACTION = /\.transaction\(/
+
+/**
+ * Запись drizzle в таблицы очереди, в том числе через псевдоним: `const docs = qDocs(); tx.insert(docs)`. Прямые
+ * имена и `qDocs()` разбираются, псевдонимы собираются из исходника (ревью TB-28: прежний шаблон такое пропускал).
+ */
+function hasDrizzleWrite(src: string): boolean {
+  const aliases = [...src.matchAll(OQ_GETTER)].map((m) => m[1]!)
+  const names = [...OQ_DRIZZLE, ...aliases, 'qDocs\\(\\)', 'qEvents\\(\\)', 'qFiles\\(\\)']
+  const re = new RegExp(`\\.(insert|update|delete)\\(\\s*(?:${names.join('|')})\\s*[),]`)
+  return re.test(src)
+}
 
 const tsFiles = (dir: string): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
@@ -34,7 +46,7 @@ describe('один путь записи: исходники', () => {
       .flatMap((f) => {
         const src = readFileSync(f, 'utf8')
         const hits: string[] = []
-        if (DRIZZLE_WRITE.test(src) || SQL_WRITE.test(src)) hits.push('запись в oq_*')
+        if (hasDrizzleWrite(src) || SQL_WRITE.test(src)) hits.push('запись в oq_*')
         if (TABLES.test(src) && TRANSACTION.test(src)) hits.push('своя транзакция рядом с oq_*')
         return hits.map((h) => `${relative(SERVER, f)}: ${h}`)
       })
@@ -43,7 +55,28 @@ describe('один путь записи: исходники', () => {
 
   it('шаблоны ловят настоящий код: на самом oq-write.ts они срабатывают', () => {
     const src = readFileSync(WRITER, 'utf8')
-    expect([DRIZZLE_WRITE.test(src), SQL_WRITE.test(src), TABLES.test(src), TRANSACTION.test(src)]).toEqual([true, true, true, true])
+    // Запись документов и журнала идёт через таблицы активного хранилища (qDocs/qEvents), вложения — сырым INSERT в
+    // таблицу первичного хранилища: qTable('files') даёт oq_files или oq.files.
+    expect(hasDrizzleWrite('await tx.insert(oqDocs).values(x)')).toBe(true)
+    expect(hasDrizzleWrite('await tx.delete(qFiles()).where(c)')).toBe(true)
+    expect(hasDrizzleWrite('const docs = qDocs(); await tx.insert(docs).values(x)')).toBe(true)
+    expect(hasDrizzleWrite('await tx.insert(oqPgDocs).values(x)')).toBe(true)
+    expect(hasDrizzleWrite('await tx.update(oqPgEvents).set(x)')).toBe(true)
+    expect(SQL_WRITE.test('INSERT INTO oq.docs (collection, id) VALUES (x, y)')).toBe(true)
+    expect(SQL_WRITE.test('insert into "oq"."events" values (1)')).toBe(true)
+    expect(SQL_WRITE.test('DELETE FROM oq.files WHERE id = x')).toBe(true)
+    expect([/\.insert\(docs\)/.test(src), /\.insert\(events\)/.test(src), /INSERT INTO \$\{table\}/.test(src), TRANSACTION.test(src)]).toEqual([true, true, true, true])
+  })
+
+  // Зеркало, копия и сверка (oq-mirror.ts, oq-copy.ts, oq-raw.ts) пишут строки первичного/второго хранилища напрямую:
+  // это обслуживание хранилища по спеке §5.3–5.4, а не путь записи API. Список закрыт: новый файл с записью в oq_*
+  // попадёт в скан как нарушитель.
+  it('обслуживание хранилища — только известные модули', () => {
+    const allowed = new Set(['oq-raw.ts', 'oq-mirror.ts', 'oq-copy.ts'])
+    const mutates = /rawExec\(|raw\.(upsertDoc|upsertEvent|upsertFileRow|deleteDocRow|deleteFileRow)\(/
+    const rawWriters = tsFiles(join(SERVER, 'queue')).filter((f) => mutates.test(readFileSync(f, 'utf8')))
+    expect(rawWriters.map((f) => f.split('/').pop()).sort()).toEqual(['oq-copy.ts', 'oq-mirror.ts', 'oq-raw.ts'])
+    expect(rawWriters.every((f) => allowed.has(f.split('/').pop()!))).toBe(true)
   })
 
   // Q-36: тело события длиннее предела — валидный маркер, а не JSON, разрезанный посередине. logEvent проверяет

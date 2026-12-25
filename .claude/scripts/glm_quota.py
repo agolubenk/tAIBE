@@ -11,8 +11,8 @@ Commands:
                                exit 0 if the plan has the credits for one job, 3 if not (the reason and the reset time
                                go to stderr). Need: N; with --size: credits per 1000 chars learned from the ledger
                                (need_of); else the median job; x3 in peak hours. A batch kind (pr) does not start in
-                               peak hours without --peak-ok. Quota unknown (network, no key, new answer shape): exit 0
-                               and a note — the gate is advisory; the review still stops on the quota error 1308.
+                               peak hours without --peak-ok. Quota unknown (network, no key, new answer shape):
+                               interactive kinds exit 0 with a note; a batch kind (pr) is refused, exit 3 (OPS-125).
   cost [--kind pr]             credits per finished job: count, median, max, credits per 1000 chars.
   run [--kind pr] [--size N | --need N] [--peak-ok] [--label L] -- CMD...
                                one GLM job at a time on this Mac (lock ~/.local/state/taibe/glm/glm-job.lock; a
@@ -95,25 +95,89 @@ def read_key(env=os.environ, helper: "Path | None" = LAYER / "infra/scripts/dev-
     return next((values[n] for n in KEY_NAMES if values.get(n)), "")
 
 
+def _first(d: dict, *names):
+    for name in names:
+        if isinstance(d, dict) and d.get(name) is not None:
+            return d[name]
+    return None
+
+
+def _limit_name(lim: dict):
+    unit = lim.get("unit")
+    if unit in (3, "3", "5h", "h5", "five_hour", "session"):
+        return "h5"
+    if unit in (6, "6", "week", "weekly", "week_7d", "7d"):
+        return "week"
+    label = str(lim.get("name") or lim.get("type") or "").lower()
+    if any(k in label for k in ("5h", "5 h", "five", "session", "hour")):
+        return "h5"
+    if any(k in label for k in ("week", "7d", "7 d", "weekly")):
+        return "week"
+    return None
+
+
+def _reset_at(lim: dict):
+    value = _first(lim, "nextResetTime", "resetTime", "nextResetAt", "resetAt", "reset_at", "reset")
+    if value in (None, ""):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number / 1000 if number > 1e12 else number
+
+
+def _limits_of(data):
+    if isinstance(data, list):
+        return data
+    for key in ("limits", "usage", "quotas", "items"):
+        value = data.get(key) if isinstance(data, dict) else None
+        if isinstance(value, list):
+            return value
+    return []
+
+
 def parse_quota(raw: str) -> dict:
-    """The answer of QUOTA_URL -> {"level", "h5", "week"}. Any other shape -> ValueError (the endpoint is not
-    documented: a change of it must not crash the callers)."""
+    """The answer of QUOTA_URL -> {"level", "h5", "week"}. The endpoint is not documented: fields are looked up
+    by several names, and a shape we do not know raises ValueError with a raw preview (OPS-125)."""
     try:
         d = json.loads(raw)
-        if not d.get("success"):
+    except json.JSONDecodeError as e:
+        raise ValueError(f"unknown answer shape (JSONDecodeError: {e}) raw={raw[:200]!r}") from e
+    try:
+        if not isinstance(d, dict):
+            raise ValueError("answer is not an object")
+        if d.get("success") is False:
             raise ValueError(str(d.get("msg") or "no success")[:120])
-        out = {"level": d["data"].get("level") or "?"}
-        for lim in d["data"].get("limits") or []:
-            name = {3: "h5", 6: "week"}.get(lim.get("unit"))
-            if name:
-                out[name] = {"used": int(lim["currentValue"]), "total": int(lim["usage"]),
-                             "left": int(lim["remaining"]), "pct": int(lim["percentage"]),
-                             # окно 5 ч ещё не начато (0 потрачено) — без nextResetTime: сброса нет (16.12)
-                             "reset": float(lim["nextResetTime"]) / 1000 if lim.get("nextResetTime") else None}
+        data = d.get("data") if d.get("data") is not None else d
+        out = {"level": "?"}
+        if isinstance(data, dict):
+            out["level"] = data.get("level") or data.get("plan") or "?"
+        for lim in _limits_of(data):
+            if not isinstance(lim, dict):
+                continue
+            name = _limit_name(lim)
+            if not name:
+                continue
+            used = _first(lim, "currentValue", "used", "current", "value", "usedCredits")
+            total = _first(lim, "usage", "total", "limit", "max", "totalCredits")
+            if used is None or total is None:
+                continue
+            try:
+                used, total = int(used), int(total)
+                left = _first(lim, "remaining", "left", "available", "remainingCredits")
+                left = int(left) if left is not None else total - used
+                pct = _first(lim, "percentage", "pct", "percent")
+                pct = int(pct) if pct is not None else (round(used * 100 / total) if total else 0)
+            except (TypeError, ValueError):
+                continue
+            out[name] = {"used": used, "total": total, "left": left, "pct": pct,
+                         # окно 5 ч ещё не начато (0 потрачено) — без nextResetTime: сброса нет (16.12)
+                         "reset": _reset_at(lim)}
     except (KeyError, TypeError, AttributeError) as e:
-        raise ValueError(f"unknown answer shape ({type(e).__name__}: {e})") from e
+        raise ValueError(f"unknown answer shape ({type(e).__name__}: {e}) raw={raw[:200]!r}") from e
     if "h5" not in out or "week" not in out:
-        raise ValueError("no 5-hour or weekly limit in the answer")
+        raise ValueError(f"no 5-hour or weekly limit in the answer, raw={raw[:200]!r}")
     return out
 
 
@@ -289,6 +353,9 @@ def run_locked(cmd: list, kind: str, label: str, size: int, need: int, peak_ok: 
             if not ok:
                 return 3
             log(f"{label}:start", q, ledger, size=size)
+        elif kind in BATCH_KINDS:
+            print(f"glm_quota: квота неизвестна — пакетная работа {kind} не начата (OPS-125)", file=sys.stderr)
+            return 3
         else:
             print("glm_quota: квота неизвестна — работа идёт без проверки", file=sys.stderr)
         rc = call(cmd)
@@ -338,11 +405,15 @@ def main(argv: list) -> int:
         print(summary(q, now))
         return 0
     if cmd == "can":
+        kind = opt("--kind", "pr")
         if q is None:
+            if kind in BATCH_KINDS:
+                print("glm_quota: квота неизвестна — пакетная работа (--kind pr) не стартует (OPS-125)",
+                      file=sys.stderr)
+                return 3
             print("glm_quota: квота неизвестна — работа идёт без проверки (остановка по квоте — ошибкой 1308)",
                   file=sys.stderr)
             return 0
-        kind = opt("--kind", "pr")
         need, src = need_of(kind, ledger_rows(), to_int(opt("--need")), to_int(opt("--size")))
         ok, why = decide(q, need, kind, now, "--peak-ok" in args)
         print(f"glm_quota: {why} ({src})", file=sys.stderr)

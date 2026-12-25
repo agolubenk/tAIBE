@@ -1,13 +1,15 @@
 /**
- * Один путь записи очереди владельца (TB-153, docs/specs/owner-queue-move.md §5.3 п. 1): всё, что пишет в oq_docs,
+ * Один путь записи очереди задач (TB-153, docs/specs/owner-queue-move.md §5.3 п. 1): всё, что пишет в oq_docs,
  * oq_events и oq_files, идёт через oqWrite — одна транзакция и одно время на неё. Время и все значения, которые схема
  * держит как DEFAULT, ставит этот модуль: после переезда в Postgres (шаги 2–4 спеки) два хранилища должны получить
  * одинаковые строки, а DEFAULT каждой БД дал бы своё время. Сюда же встанут блокировка Postgres и зеркало.
  * Запись в эти таблицы мимо модуля ловит tests/queue-one-writer.test.ts.
  */
 import { and, eq, inArray, sql } from 'drizzle-orm'
-import { getDb, type OpsDb } from '../db/client'
-import { oqDocs, oqEvents, oqFiles } from '../db/schema'
+import type { OpsDb } from '../db/client'
+import { oqDocs, oqFiles } from '../db/schema'
+import { advisoryLock, hasMirror, isPgPrimary, qDocs, qEvents, qFiles, qTable, queueDb } from './qstore'
+import { kickMirror, mirrorFiles } from './oq-mirror'
 
 export type OqTx = Parameters<Parameters<OpsDb['transaction']>[0]>[0]
 export type OqDocRow = typeof oqDocs.$inferSelect
@@ -43,52 +45,68 @@ export interface OqWriter {
   expireFiles(ids: string[], at: Date): Promise<void>
   /** Удаляет строки вложений; возвращает их id — файлы на диске удаляет вызывающий после коммита. */
   deleteFiles(where: { ids: string[] } | { itemId: string }): Promise<string[]>
+  /** Строки вложений, изменённые этой транзакцией: после коммита их копирует зеркало (§5.3). */
+  readonly touchedFiles: Set<string>
 }
 
-const docKey = (collection: string, id: string) => and(eq(oqDocs.collection, collection), eq(oqDocs.id, id))
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const docKey = (t: any, collection: string, id: string) => and(eq(t.collection, collection), eq(t.id, id))
 
 function writer(tx: OqTx, now: Date): OqWriter {
+  const docs = qDocs()
+  const events = qEvents()
+  const files = qFiles()
+  const touchedFiles = new Set<string>()
+  const table = sql.raw(qTable('files'))
+  const pg = isPgPrimary()
   return {
     now,
     tx,
-    doc: (collection, id) => tx.query.oqDocs.findFirst({ where: docKey(collection, id) }),
+    touchedFiles,
+    doc: (collection, id) => (tx as { query: { oqDocs: { findFirst: (a: unknown) => Promise<OqDocRow | undefined> } } }).query.oqDocs.findFirst({ where: docKey(docs, collection, id) }),
     async insertDoc(row) {
-      await tx.insert(oqDocs).values({ ...row, createdAt: now, updatedAt: now })
+      await tx.insert(docs).values({ ...row, createdAt: now, updatedAt: now })
     },
     async updateDoc(collection, id, set) {
       await tx
-        .update(oqDocs)
+        .update(docs)
         .set({ ...set, updatedAt: now })
-        .where(docKey(collection, id))
+        .where(docKey(docs, collection, id))
     },
     async deleteDoc(collection, id) {
-      await tx.delete(oqDocs).where(docKey(collection, id))
+      await tx.delete(docs).where(docKey(docs, collection, id))
     },
-    async event(...events) {
-      if (!events.length) return
+    async event(...list) {
+      if (!list.length) return
       await tx
-        .insert(oqEvents)
-        .values(events.map((e) => ({ ...e, at: now, beforeJson: e.beforeJson ?? null, afterJson: e.afterJson ?? null })))
+        .insert(events)
+        .values(list.map((e) => ({ ...e, at: now, beforeJson: e.beforeJson ?? null, afterJson: e.afterJson ?? null })))
     },
     async insertFileIfRoom(row, limits) {
       // Лимит на пункт и общий потолок — в том же INSERT … SELECT, что и вставка (линза GLM #313): проверка и запись не
       // расходятся. Тот же файл в том же пункте — DO NOTHING, вызывающий вернёт прежнюю строку.
-      const res = await tx.run(sql`
-        INSERT INTO oq_files (id, item_id, name, kind, mime, size, sha256, created_at, created_by)
+      const stmt = sql`
+        INSERT INTO ${table} (id, item_id, name, kind, mime, size, sha256, created_at, created_by)
         SELECT ${row.id}, ${row.itemId}, ${row.name}, ${row.kind}, ${row.mime}, ${row.size}, ${row.sha256}, ${now.getTime()}, ${row.createdBy}
-        WHERE (SELECT count(*) FROM oq_files WHERE item_id = ${row.itemId} AND deleted_at IS NULL) < ${limits.maxPerItem}
-          AND (SELECT coalesce(sum(size), 0) FROM oq_files WHERE deleted_at IS NULL) + ${row.size} <= ${limits.capBytes}
-        ON CONFLICT (item_id, sha256) WHERE deleted_at IS NULL DO NOTHING`)
-      return res.rowsAffected > 0
+        WHERE (SELECT count(*) FROM ${table} WHERE item_id = ${row.itemId} AND deleted_at IS NULL) < ${limits.maxPerItem}
+          AND (SELECT coalesce(sum(size), 0) FROM ${table} WHERE deleted_at IS NULL) + ${row.size} <= ${limits.capBytes}
+        ON CONFLICT (item_id, sha256) WHERE deleted_at IS NULL DO NOTHING`
+      const res = pg
+        ? ((await (tx as unknown as { execute: (q: typeof stmt) => Promise<{ rowCount: number | null }> }).execute(stmt)).rowCount ?? 0)
+        : ((await tx.run(stmt)).rowsAffected ?? 0)
+      if (res > 0) touchedFiles.add(row.id)
+      return res > 0
     },
     async expireFiles(ids, at) {
       if (!ids.length) return
-      await tx.update(oqFiles).set({ deletedAt: at, deletedReason: 'retention' }).where(inArray(oqFiles.id, ids))
+      for (const id of ids) touchedFiles.add(id)
+      await tx.update(files).set({ deletedAt: at, deletedReason: 'retention' }).where(inArray(files.id, ids))
     },
     async deleteFiles(where) {
       if ('ids' in where && !where.ids.length) return []
-      const cond = 'ids' in where ? inArray(oqFiles.id, where.ids) : eq(oqFiles.itemId, where.itemId)
-      const res = await tx.delete(oqFiles).where(cond).returning({ id: oqFiles.id })
+      const cond = 'ids' in where ? inArray(files.id, where.ids) : eq(files.itemId, where.itemId)
+      const res = await tx.delete(files).where(cond).returning({ id: files.id })
+      for (const r of res) touchedFiles.add(r.id)
       return res.map((r) => r.id)
     },
   }
@@ -99,6 +117,16 @@ function writer(tx: OqTx, now: Date): OqWriter {
  * (db/write-gate.ts), а не до ожидания в нём. Внутри fn читать через w.tx или w.doc: чтение через getDb() не видит
  * записей этой транзакции, а запись через getDb() ждала бы шлюз, занятый ею же.
  */
-export function oqWrite<T>(fn: (w: OqWriter) => Promise<T>): Promise<T> {
-  return getDb().transaction((tx) => fn(writer(tx, new Date())))
+export async function oqWrite<T>(fn: (w: OqWriter) => Promise<T>): Promise<T> {
+  let touched: Set<string> = new Set()
+  const result = await queueDb().transaction(async (tx) => {
+    // Postgres: одна запись за раз, как шлюз SQLite (§5.3 п. 2). Блокировка — первый оператор транзакции.
+    if (isPgPrimary()) await advisoryLock(tx as unknown as { execute: (q: ReturnType<typeof sql>) => Promise<unknown> })
+    const w = writer(tx, new Date())
+    touched = w.touchedFiles
+    return fn(w)
+  })
+  if (touched.size) await mirrorFiles([...touched])
+  if (hasMirror()) void kickMirror()
+  return result
 }

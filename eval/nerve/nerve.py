@@ -109,9 +109,10 @@ class Ctx:
         """R-5: событие аккаунта — в журнал каждого активного продукта с тем же ключом. Роли продукта по умолчанию —
         как раньше (плюс сессии в worktree, R-9); у другого продукта `limit.resume` — его живые роли, остальное —
         только coord (будилка стоит денег). Сбой продукта не мешает ни продукту по умолчанию, ни остальным."""
+        import wake  # OPS-119: на limit.resume у другого продукта — тоже только роли с открытым назначением
         ok = self.emit(key, kind, cls, to, text, src)
         for peer in (self.peers or {}).values():
-            peer_emit(peer, lambda p: p.emit(key, kind, cls, (sources.active_roles(p) or ["coord"])
+            peer_emit(peer, lambda p: p.emit(key, kind, cls, wake.resume_roles(p)
                                              if kind == "limit.resume" else ["coord"], text, src))
         return ok
 

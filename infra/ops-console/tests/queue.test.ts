@@ -1,9 +1,12 @@
-// Очередь владельца: права по полям (ответ владельца агенту не менять), правило planEnd, версии, ETag,
+// Очередь задач: права по полям (ответ владельца агенту не менять), правило planEnd, версии, ETag,
 // страница /queue (скрипты — файлами с хэшем, CSP без nonce) и подмена базы, мёрж по закреплённому SHA с [skip ci]
 // и запретом во время деплоя.
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { eq } from 'drizzle-orm'
+import { getDb } from '../server/db/client'
+import { oqDocs } from '../server/db/schema'
 import { createContext, runInContext } from 'node:vm'
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { api, freshApp, login } from './helpers'
@@ -11,7 +14,7 @@ import { OPEN_RULE_JS, oqItemState } from '../server/queue/open-rule'
 import { SHIM_JS } from '../server/queue/page-scripts'
 import { createToken, revokeToken } from '../server/queue/auth'
 import { mergePlan, mergeRequestBody, setGithubTransportForTests, type GithubResponse } from '../server/queue/github'
-import { TRACK_COLOR, deleteDoc, importDoc, writeDoc } from '../server/queue/store'
+import { TRACK_COLOR, deleteDoc, importDoc, unpackB64, writeDoc } from '../server/queue/store'
 import { getGithubSettings, writeSetting } from '../server/settings/store'
 import { encryptSecret } from '../server/lib/crypto'
 
@@ -62,6 +65,23 @@ describe('документы и права', () => {
     expect(list.json.docs.map((d: any) => d.id)).toContain('d-test')
     const again = await a.get('/db/items', { 'If-None-Match': list.headers.get('etag')! })
     expect(again.status).toBe(304)
+  })
+
+  it('OPS-18 AC-2: общая Base64 из cmd и cmd2 хранится один раз, а чтение отдаёт обе команды целиком', async () => {
+    const b64 = Buffer.from('x'.repeat(3000)).toString('base64')
+    const cmd = `echo ${b64} | base64 -d | bash`
+    const cmd2 = `echo ${b64} | base64 -d | bash -s -- --rollback`
+    const a = bearer(agent)
+    expect((await a.put('/db/items/s-b64-ref', { data: { kind: 'server', title: 'Общая Base64', cmd, cmd2 } })).status).toBe(200)
+    const doc = await a.get('/db/items/s-b64-ref')
+    expect(doc.json.data).toMatchObject({ cmd, cmd2 })
+    expect(doc.json.data.b64).toBeUndefined()
+    const list = await a.get('/db/items')
+    expect(list.json.docs.find((d: any) => d.id === 's-b64-ref').data).toMatchObject({ cmd, cmd2 })
+    const row = await getDb().query.oqDocs.findFirst({ where: eq(oqDocs.id, 's-b64-ref') })
+    const raw = JSON.parse(row!.dataJson)
+    expect(raw).toMatchObject({ b64, cmd: 'echo {{b64}} | base64 -d | bash', cmd2: 'echo {{b64}} | base64 -d | bash -s -- --rollback' })
+    expect(row!.dataJson.split(b64)).toHaveLength(2)
   })
 
   it('агент пишет свой статус, но не ответ владельца и не set по checks', async () => {
@@ -207,6 +227,8 @@ describe('документы и права', () => {
     // Решение изменили после ответа — ответ не годится, пока владелец не ответит на новый текст.
     expect((await a.put('/db/items/d-t-due-3', { data: { ...due, body: 'Задача — на 27.10', moveTo: { 'w-t': '2026-10-27' } } })).status).toBe(200)
     expect((await answer('d-t-due-3', 'move', '2026-10-18T10:07:00.000Z')).status).toBe(200)
+    // ownerAt и updatedAt хранятся в миллисекундах: правка пункта в ту же мс не отличима от ответа (TB-261).
+    await new Promise((r) => setTimeout(r, 5))
     expect((await a.patch('/db/items/d-t-due-3', { data: { body: 'Задача — на 30.11', moveTo: { 'w-t': '2026-11-30' } } })).status).toBe(200)
     const stale = await a.patch('/db/work/w-t', { data: { planEnd: '2026-11-30', dueRef: 'd-t-due-3' } })
     expect(stale.status).toBe(409)
@@ -615,10 +637,10 @@ describe('страница /queue', () => {
     expect(scriptSrc(res)).toContain(`'sha256-${sha256(theme, 'base64')}'`)
     // Внешние — после </main>, порядок прежний: подмена базы, правило «открыт ли пункт» (то же, что у ?open=1),
     // вложения (форма и карточки берут window.__oqFiles при запуске), данные «Хода работ» (window.__oqReports), его
-    // группировка (window.__oqLanes), код страницы, кнопки мёржа, выбор продукта, кнопка «Роли» команды Mac, «Сессии», «Памятки».
+    // группировка (window.__oqLanes), код страницы, кнопки мёржа, выбор продукта, кнопка «Роли» команды Mac, «Сессии», «Памятки», «План сейчас».
     const srcs = srcsOf(html)
     expect(srcs.map((s) => s.replace(/^\/queue\/assets\/([a-z-]+)\.[0-9a-f]{16}\.js$/, '$1'))).toEqual([
-      'shim', 'open-rule', 'files', 'reports', 'lanes', 'page', 'enhance', 'products', 'team', 'sessions', 'memos',
+      'shim', 'open-rule', 'files', 'reports', 'lanes', 'page', 'enhance', 'products', 'team', 'sessions', 'memos', 'plan-now',
     ])
     expect(html.indexOf(srcs[0] ?? '<нет>')).toBeGreaterThan(html.indexOf('</main>'))
     const bodies = await Promise.all(srcs.map(async (s) => (await app.request(s, { headers: { Cookie: cookie } })).text()))
@@ -694,7 +716,7 @@ describe('ответ владельца со страницы не стирае�
     expect(doc.json.data).toEqual({
       done: true, choice: 'yes', note: 'проверил', at: '2026-10-23T06:00:00.000Z',
       agentStatus: 'taken', agentNote: 'беру', agentBy: 'hr-helper-v2-5f', agentAt: took.json.data.agentAt,
-      ownerAt: expect.any(String),
+      ownerAt: expect.any(String), answerCmdHash: expect.any(String),
     })
     // Захват входящего пережил ответ владельца: другая сессия пункт не берёт.
     expect((await bearer(agent).patch(`/db/checks/${id}`, { data: { agentStatus: 'taken', agentBy: 'hr-helper-v2-44' } })).status).toBe(409)
@@ -1205,5 +1227,83 @@ describe('мёрж из очереди', () => {
     expect(lastPut!.body).toEqual({ sha: SHA, merge_method: 'squash', commit_title: 'feat(oq): пункт мёржа (#162)', commit_message: '* feat(oq): поля мёржа\n\n* test: squash\n\n тело' })
     expect(res.json.message).toContain('squash')
     expect(res.json.message).toContain('запущен деплой прода')
+  })
+})
+
+
+describe('OPS-18 AC-3: правка команды после ответа возвращает пункт владельцу', () => {
+  it('cmd/cmd2/after после ответа — «ждёт вас снова», повторный ответ закрывает', async () => {
+    const a = bearer(agent)
+    const o = bearer(owner)
+    await o.put('/db/items/s-cmd-reopen', { data: { kind: 'server', title: 'Серверная команда', cmd: 'echo old', after: 'старое', source: 'test' } })
+    const answered = await o.patch('/db/checks/s-cmd-reopen', { data: { done: true, at: '2026-10-22T10:00:00.000Z', ownerAt: '2026-10-22T10:00:00.000Z' } })
+    expect(answered.status).toBe(200)
+    const afterAnswer = await a.get('/db/checks/s-cmd-reopen')
+    expect(afterAnswer.json.data.answerCmdHash).toBeTruthy()
+    expect(oqItemState('server', afterAnswer.json.data)).toBe('done')
+
+    const changed = await a.patch('/db/items/s-cmd-reopen', { data: { cmd: 'echo new' } })
+    expect(changed.status).toBe(200)
+    const check = await a.get('/db/checks/s-cmd-reopen')
+    expect(check.json.data.cmdChangedAt).toBeTruthy()
+    expect(oqItemState('server', check.json.data)).toBe('again')
+    const open = await a.get('/db/items?open=1')
+    expect((open.json.docs as Array<{ id: string }>).map((d) => d.id)).toContain('s-cmd-reopen')
+
+    const again = await o.patch('/db/checks/s-cmd-reopen', { data: { done: true, at: '2026-10-22T10:10:00.000Z' } })
+    expect(again.status).toBe(200)
+    expect(again.json.data.cmdChangedAt).toBeUndefined()
+    expect(oqItemState('server', again.json.data)).toBe('done')
+
+    const changedAfter = await a.patch('/db/items/s-cmd-reopen', { data: { after: 'новое' } })
+    expect(changedAfter.status).toBe(200)
+    expect(oqItemState('server', (await a.get('/db/checks/s-cmd-reopen')).json.data)).toBe('again')
+  })
+
+  it('OPS-18 AC-3: полный PUT и PATCH с теми же командами не переоткрывают упакованный пункт', async () => {
+    const b64 = Buffer.from('z'.repeat(600)).toString('base64')
+    const cmd = `echo ${b64} | base64 -d | bash`
+    const cmd2 = `echo ${b64} | base64 -d | bash --rollback`
+    const a = bearer(agent)
+    const o = bearer(owner)
+    await o.put('/db/items/s-b64-answer', { data: { kind: 'server', title: 'Base64 и ответ', cmd, cmd2 } })
+    expect((await o.patch('/db/checks/s-b64-answer', { data: { done: true, at: '2026-10-22T10:00:00.000Z' } })).status).toBe(200)
+    const item = await a.get('/db/items/s-b64-answer')
+    expect(item.json.data).toMatchObject({ cmd, cmd2 })
+    await a.put('/db/items/s-b64-answer', { data: item.json.data })
+    await a.patch('/db/items/s-b64-answer', { data: { cmd, cmd2 } })
+    const same = await a.get('/db/checks/s-b64-answer')
+    expect(same.json.data.cmdChangedAt).toBeUndefined()
+    expect(oqItemState('server', same.json.data)).toBe('done')
+    await a.patch('/db/items/s-b64-answer', { data: { cmd2: `${cmd2} extra` } })
+    expect(oqItemState('server', (await a.get('/db/checks/s-b64-answer')).json.data)).toBe('again')
+  })
+
+  it('OPS-18 AC-2: клиентское b64 не принимается, развёртка ограничена по длине', async () => {
+    const a = bearer(agent)
+    await a.put('/db/items/s-b64-guard', { data: { kind: 'server', title: 'Защита b64', b64: 'A'.repeat(400), cmd: '{{b64}} '.repeat(10) } })
+    const got = await a.get('/db/items/s-b64-guard')
+    expect(got.json.data).toMatchObject({ cmd: '{{b64}} '.repeat(10) })
+    expect(got.json.data.b64).toBeUndefined()
+    expect(unpackB64({ b64: 'A'.repeat(400), cmd: '{{b64}} '.repeat(100) })).toMatchObject({ cmd: '{{b64}} '.repeat(100) })
+    expect(unpackB64({ b64: 'A'.repeat(8001), cmd: '{{b64}}' })).toMatchObject({ cmd: '{{b64}}' })
+  })
+})
+
+
+describe('OPS-18 AC-5: второй исполнитель серверного пункта получает отказ с именем держателя', () => {
+  it('s-пункт занимается сессией; blocked/done снимают захват', async () => {
+    const o = bearer(owner)
+    const a = bearer(agent)
+    await o.put('/db/items/s-claim', { data: { kind: 'server', title: 'Серверный пункт', cmd: 'echo hi', source: 'test' } })
+    const st = (data: Record<string, unknown>) => a.patch('/db/checks/s-claim', { data })
+    expect((await st({ agentStatus: 'doing', agentBy: 'r.a' })).status).toBe(200)
+    const busy = await st({ agentStatus: 'doing', agentBy: 'r.b' })
+    expect(busy.status).toBe(409)
+    expect(busy.json.error).toContain('r.a')
+    expect((await st({ agentStatus: 'blocked', agentBy: 'r.a', agentNote: 'жду ответа' })).status).toBe(200)
+    expect((await st({ agentStatus: 'doing', agentBy: 'r.b' })).status).toBe(200)
+    expect((await st({ agentStatus: 'done', agentBy: 'r.b' })).status).toBe(200)
+    expect((await st({ agentStatus: 'doing', agentBy: 'r.c' })).status).toBe(200)
   })
 })

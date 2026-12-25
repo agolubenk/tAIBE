@@ -9,7 +9,7 @@ import { createContext, runInContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 import { OPEN_RULE_JS, oqItemState } from '../server/queue/open-rule'
 import { PRODUCTS_JS } from '../server/queue/page-products'
-import { SHIM_JS } from '../server/queue/page-scripts'
+import { ENHANCE_JS, SHIM_JS } from '../server/queue/page-scripts'
 
 const html = readFileSync(join(__dirname, '../server/queue/page.html'), 'utf8')
 
@@ -55,6 +55,7 @@ type Pure = {
   placeRoadmapLabels: (items: { x: number; prio: number }[], laneW: number, labelW: number, gap: number) => ('up' | 'dn' | null)[]
   roadmapBefore: <T extends Row>(late: T[], ms: T[], a: Date) => T[]
   targetFromHash: (hash: string) => string
+  itemIdHtml: (id: string, origin: string) => string
   lineTail: (s: string, max: number) => string
   lineHtml: (s: string) => string
   devTiles: (products: unknown, view: string, names: Record<string, string> | null, nowMs: number) => [string, string, boolean][]
@@ -89,7 +90,7 @@ function pure(): Pure {
     itemState: fn('itemState'), isDone: fn('isDone'), orderItems: fn('orderItems'), listOfKind: fn('listOfKind'), layoutOf: fn('layoutOf'), relayItemState: fn('relayItemState'), holderState: fn('holderState'), agentFieldsInto: fn('agentFieldsInto'), ownerSnapshotApplies: fn('ownerSnapshotApplies'),
     ownerFieldsInto: fn('ownerFieldsInto'), markOwnAnswer: fn('markOwnAnswer'),
     tipHtml: fn('tipHtml'), roadmapLabelMode: fn('roadmapLabelMode'), rmWindowWeeks: fn('rmWindowWeeks'), roadmapMonthLabel: fn('roadmapMonthLabel'),
-    placeRoadmapLabels: fn('placeRoadmapLabels'), roadmapBefore: fn('roadmapBefore'), targetFromHash: fn('targetFromHash'),
+    placeRoadmapLabels: fn('placeRoadmapLabels'), roadmapBefore: fn('roadmapBefore'), targetFromHash: fn('targetFromHash'), itemIdHtml: fn('itemIdHtml'),
     lineTail: fn('lineTail'), lineHtml: fn('lineHtml'), devTiles: fn('devTiles'),
   }
 }
@@ -457,6 +458,7 @@ describe('«ждёт вас снова»: страница решает тем �
     const docs: [string, Record<string, unknown>][] = [
       ['server', { done: true, at: A, ownerAt: A, agentStatus: 'blocked', blockedAt: B, agentAt: C }],
       ['server', { done: true, at: B, ownerAt: B, agentStatus: 'blocked', blockedAt: A, agentAt: C }],
+      ['server', { done: true, at: A, ownerAt: A, cmdChangedAt: B, agentAt: C }],
       ['check', { done: true, at: A, agentStatus: 'blocked', agentAt: B }],
       ['check', { done: true, at: B, agentStatus: 'blocked', agentAt: A }],
       ['decision', { choice: 'yes', done: true, at: A, ownerAt: A, agentStatus: 'blocked', blockedAt: B, agentAt: B }],
@@ -477,11 +479,12 @@ describe('«ждёт вас снова»: страница решает тем �
     expect(e).not.toHaveProperty('ownerAt')
     expect(e).not.toHaveProperty('blockedAt')
     // «Ждёт вас снова» (blocked после ответа) — владелец отвечает здесь: пункт закрыт сразу, до снимка с новым ownerAt.
-    const again: Record<string, unknown> = { done: true, at: T0, ownerAt: T0, agentStatus: 'blocked', blockedAt: T1, agentAt: T1 }
+    const again: Record<string, unknown> = { done: true, at: T0, ownerAt: T0, agentStatus: 'blocked', blockedAt: T1, agentAt: T1, cmdChangedAt: T1, answerCmdHash: 'hash' }
     expect(itemState({ kind: 'check' }, again)).toBe('again')
     again.done = true
     markOwnAnswer(again)
     expect(again).not.toHaveProperty('ownerAt')
+    expect(again).not.toHaveProperty('cmdChangedAt')
     expect(Date.parse(String(again.at))).toBeGreaterThan(Date.parse(T1))
     expect(itemState({ kind: 'check' }, again)).toBe('done')
     // Ответ из снимка и все свои ответы страницы идут через эти функции, а не мимо них.
@@ -1005,6 +1008,21 @@ describe('роадмап по неделям: подписи не налезаю
 })
 
 describe('переход к пункту по ссылке «#item=<id>» (колонка «Связь» на /deploys)', () => {
+
+  it('id пункта на карточке: код, копия id и ссылка, которую открывает #item= (владелец 19.12)', () => {
+    const { itemIdHtml, targetFromHash } = pure()
+    const h = itemIdHtml('d-20261219-worktrees', 'https://ops.example')
+    expect(h).toContain('<code>d-20261219-worktrees</code>')
+    expect(h).toContain('data-copy="https://ops.example/queue#item=d-20261219-worktrees"')
+    expect(h.match(/class="copy"/g)).toHaveLength(2)
+    const odd = itemIdHtml('m-1:a@b+c', 'https://ops.example')
+    const link = /data-copy="([^"]+)"/.exec(odd)?.[1] ?? ''
+    expect(targetFromHash(new URL(link).hash)).toBe('m-1:a@b+c')
+    expect(itemIdHtml('<x>"', '')).not.toMatch(/<x>|"<|""/)
+    // Карточка рисует строку id после заголовка, вне .chips и .item-body (их читает бот); копия берёт data-copy
+    expect(html).toContain("esc(it.title) + '</h3>' + itemIdHtml(it.id, location.origin) +")
+    expect(html).toContain("var text = b.dataset.copy || (code ? code.textContent : '');")
+  })
   it('id из хэша — только по шаблону id документа: кавычки и скобки не попадут в селектор', () => {
     const { targetFromHash } = pure()
     expect(targetFromHash('#item=c-404-login')).toBe('c-404-login')
@@ -1033,6 +1051,11 @@ describe('шапка, Гант и справка (просьба владель�
     expect(phone).toMatch(/\.hb-long, #jump-dash \{ display: none; \}/)
     expect(phone).toMatch(/#head-bar \.oq-product-pick \{[^}]*width: 0;[^}]*min-width: 0;/)
     expect(html).not.toContain('hb-short')
+  })
+
+  it('телефон: выбор группировки «Хода работ» — строкой ниже, метка «обновлено» не за краем экрана (OPSP-37)', () => {
+    expect(phone).toContain('#agents .sec-head { flex-wrap: wrap; }')
+    expect(phone).toContain('#agents .sec-head .oq-lanes { order: 3; flex-basis: 100%; max-width: 100%; }')
   })
 
   it('кнопки-значки названы для экранного чтения и подсказкой', () => {
@@ -1298,6 +1321,12 @@ describe('раскладка «Одной очередью» / «По разде
     // В разметке инструкция — в разделе сервера, перед списком; ссылка «как подключиться» ведёт на неё.
     expect(html).toMatch(/<section data-section="server" id="sec-server">[\s\S]*?<div class="howto" id="ssh-howto">[\s\S]*?<div class="list"><\/div>\s*<\/section>/)
     expect(html).toContain('<a href="#ssh-howto">как подключиться</a>')
+    // Сама памятка — в «Памятках» (work/<продукт>-memo-…): в старом блоке только ссылка-кнопка, текста и команд нет.
+    const sshBlock = html.match(/<div class="howto" id="ssh-howto">[\s\S]*?<\/div>/)?.[0] ?? ''
+    expect(sshBlock).toContain('id="ssh-memo-open"')
+    expect(sshBlock).toContain('Памятки')
+    expect(sshBlock).not.toMatch(/ssh root@|ssh-add|~\/\.ssh/)
+    expect(html).toContain("var b = document.getElementById('memos-open');")
     expect(fnSource('paintLayout')).toContain('placeSshHowto(one);')
     const calls: string[] = []
     const howto = { id: 'ssh-howto' }
@@ -1461,5 +1490,15 @@ describe('держатель входящего (карточка HR xuc5csrv, d
     const e = { agentStatus: 'doing', agentBy: 'r.ab12', agentAt: ago(6) }
     expect(holderState(relay(live('r.ab12', 'taibe')), e, NOW, 'hr-helper')).toEqual({ k: 'silent', session: 'r.ab12', hours: 6 })
     expect(holderState(relay(live('r.ab12', 'taibe')), e, NOW, 'taibe')).toEqual({ k: 'online', session: 'r.ab12' })
+  })
+})
+
+describe('зависимости пунктов (dependsOn)', () => {
+  it('страница читает dependsOn, показывает жёлтую метку-ссылку и дизейблит карточку до решения', () => {
+    expect(html).toContain('if (Array.isArray(d.dependsOn)) it.dependsOn =')
+    expect(html).toContain('class="chip chip-dep"')
+    expect(html).toContain("el.classList.toggle('is-blocked', blocked.length > 0)")
+    expect(html).toContain('.item.is-blocked')
+    expect(ENHANCE_JS).toContain("host.classList.contains('is-blocked')")
   })
 })

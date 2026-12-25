@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+os.environ.setdefault("AI_COUNCIL_LEDGER", "0")   # самопроверка не трогает общий журнал Mac
 import re
 import subprocess
 import sys
@@ -2875,7 +2876,7 @@ def main() -> int:
         selftest_pr_review.run(tmp, check)
         import selftest_tboards              # источник карточек t-boards по запросу (OPS-26)
         selftest_tboards.run(tmp, check)
-        import selftest_cards_stats          # сводка карточек для очереди владельца (OPS-38)
+        import selftest_cards_stats          # сводка карточек для очереди задач (OPS-38)
         selftest_cards_stats.run(tmp, check)
 
     failed = [name for name, ok, _ in results if not ok]
