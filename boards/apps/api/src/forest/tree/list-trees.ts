@@ -50,6 +50,13 @@ export async function listTrees(
       number: taskTable.number,
       title: taskTable.title,
       status: taskTable.status,
+      statusName: sql<string | null>`(
+        SELECT c.name FROM "column" c
+        WHERE c.project_id = ${taskTable.projectId} AND c.slug = ${taskTable.status}
+        ORDER BY CASE WHEN c.id = ${taskTable.columnId} THEN 0 ELSE 1 END,
+          c.position, c.created_at, c.id
+        LIMIT 1
+      )`,
       isCompleted: taskIsCompleted,
       priority: taskTable.priority,
       projectId: taskTable.projectId,

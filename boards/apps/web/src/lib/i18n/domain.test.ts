@@ -11,7 +11,12 @@ vi.mock("i18next", () => ({
   },
 }));
 
-import { getPriorityLabel, getSeverityLabel, getStatusLabel } from "./domain";
+import {
+  getPriorityLabel,
+  getSeverityLabel,
+  getStatusDisplayLabel,
+  getStatusLabel,
+} from "./domain";
 
 describe("domain labels (TB-220)", () => {
   it("gives a known severity its label, in any case and with spaces", () => {
@@ -31,5 +36,14 @@ describe("domain labels (TB-220)", () => {
     expect(getPriorityLabel("urgent")).toBe("[tasks:priority.urgent]");
     expect(getStatusLabel("to-do")).toBe("[tasks:status.to-do]");
     expect(getStatusLabel("qa-check")).toBe("Qa Check");
+  });
+
+  it("shows a custom column by its own name (TB-228)", () => {
+    expect(getStatusDisplayLabel("qa-check", "QA Check")).toBe("QA Check");
+    expect(getStatusDisplayLabel("to-do", "Backlog")).toBe("Backlog");
+    expect(getStatusDisplayLabel("to-do", "To Do")).toBe(
+      "[tasks:status.to-do]",
+    );
+    expect(getStatusDisplayLabel("qa-check")).toBe("Qa Check");
   });
 });

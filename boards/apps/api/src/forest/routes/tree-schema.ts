@@ -25,6 +25,10 @@ export const treesSchema = z
         number: z.number().nullable(),
         title: z.string(),
         status: z.string(),
+        statusName: z.string().nullable().openapi({
+          description:
+            "The column's display name. Null for tasks outside a column, such as planned ones, or a deleted column.",
+        }),
         isCompleted: z.boolean(),
         priority: z.string().nullable(),
         projectId: z.string(),
@@ -54,6 +58,10 @@ export const treeBranchesSchema = z
         number: z.number().nullable(),
         title: z.string(),
         status: z.string(),
+        statusName: z.string().nullable().openapi({
+          description:
+            "The column's display name. Null for tasks outside a column, such as planned ones, or a deleted column.",
+        }),
         projectId: z.string(),
       }),
     ),
