@@ -458,6 +458,7 @@ describe('«ждёт вас снова»: страница решает тем �
     const docs: [string, Record<string, unknown>][] = [
       ['server', { done: true, at: A, ownerAt: A, agentStatus: 'blocked', blockedAt: B, agentAt: C }],
       ['server', { done: true, at: B, ownerAt: B, agentStatus: 'blocked', blockedAt: A, agentAt: C }],
+      ['server', { done: true, at: A, ownerAt: A, cmdChangedAt: B, agentAt: C }],
       ['check', { done: true, at: A, agentStatus: 'blocked', agentAt: B }],
       ['check', { done: true, at: B, agentStatus: 'blocked', agentAt: A }],
       ['decision', { choice: 'yes', done: true, at: A, ownerAt: A, agentStatus: 'blocked', blockedAt: B, agentAt: B }],
@@ -478,11 +479,12 @@ describe('«ждёт вас снова»: страница решает тем �
     expect(e).not.toHaveProperty('ownerAt')
     expect(e).not.toHaveProperty('blockedAt')
     // «Ждёт вас снова» (blocked после ответа) — владелец отвечает здесь: пункт закрыт сразу, до снимка с новым ownerAt.
-    const again: Record<string, unknown> = { done: true, at: T0, ownerAt: T0, agentStatus: 'blocked', blockedAt: T1, agentAt: T1 }
+    const again: Record<string, unknown> = { done: true, at: T0, ownerAt: T0, agentStatus: 'blocked', blockedAt: T1, agentAt: T1, cmdChangedAt: T1, answerCmdHash: 'hash' }
     expect(itemState({ kind: 'check' }, again)).toBe('again')
     again.done = true
     markOwnAnswer(again)
     expect(again).not.toHaveProperty('ownerAt')
+    expect(again).not.toHaveProperty('cmdChangedAt')
     expect(Date.parse(String(again.at))).toBeGreaterThan(Date.parse(T1))
     expect(itemState({ kind: 'check' }, again)).toBe('done')
     // Ответ из снимка и все свои ответы страницы идут через эти функции, а не мимо них.
