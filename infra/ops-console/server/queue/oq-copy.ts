@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto'
 import { writeMarker } from '../settings/store'
 import * as raw from './oq-raw'
+import { rawExec } from './oq-raw'
 
 export interface DocsPart {
   count: number
@@ -31,12 +32,26 @@ export async function reportStore(side: raw.Side): Promise<StoreReport> {
     byCollection[d.collection] = (byCollection[d.collection] ?? 0) + 1
     byProduct[d.product] = (byProduct[d.product] ?? 0) + 1
   }
-  const events = await raw.readAllEvents(side)
   const files = await raw.readFiles(side)
+  // Журнал читается порциями: на проде 20+ тыс. событий с телами целиком в память не влезают (OOM на 512 МБ).
+  const eventHash = createHash('sha256')
+  let eventCount = 0
+  let eventMax = 0
+  for (let after = 0; ; ) {
+    const chunk = await raw.readEventsAfter(side, after, 1000)
+    if (!chunk.length) break
+    for (const e of chunk) {
+      const line = `${e.id}\0${e.at}\0${e.actor}\0${e.collection}\0${e.docId}\0${e.action}\0${e.beforeJson ?? ''}\0${e.afterJson ?? ''}\0${e.product ?? ''}`
+      eventHash.update((eventCount ? '\n' : '') + line)
+      eventCount++
+      eventMax = e.id
+    }
+    after = chunk[chunk.length - 1]!.id
+  }
   return {
     side,
     docs: { count: docs.length, byCollection, byProduct, sha256: sha(docs.map((d) => `${d.collection}\0${d.id}\0${d.dataJson}`)) },
-    events: { count: events.length, max: events.at(-1)?.id ?? 0, sha256: sha(events.map((e) => `${e.id}\0${e.at}\0${e.actor}\0${e.collection}\0${e.docId}\0${e.action}\0${e.beforeJson ?? ''}\0${e.afterJson ?? ''}\0${e.product ?? ''}`)) },
+    events: { count: eventCount, max: eventMax, sha256: eventHash.digest('hex') },
     files: {
       count: files.length,
       sha256: sha(
@@ -99,17 +114,23 @@ export interface CopyReport {
 export async function copyStore(from: raw.Side, to: raw.Side): Promise<CopyReport> {
   if (from === to) throw new Error('copy: источник и цель совпадают')
   const docs = await raw.readDocs(from)
-  const events = await raw.readAllEvents(from)
   const files = await raw.readFiles(from)
   await raw.deleteRowsNotIn(to, 'docs', new Set(docs.map((d) => `${d.collection}\0${d.id}`)))
-  await raw.deleteRowsNotIn(to, 'events', new Set(events.map((e) => String(e.id))))
+  await rawExec(to, `DELETE FROM ${raw.tableName(to, 'events')}`)
   await raw.deleteRowsNotIn(to, 'files', new Set(files.map((f) => f.id)))
   for (const d of docs) await raw.upsertDoc(to, d)
-  for (const e of events) await raw.upsertEvent(to, e)
+  let lastEvent = 0
+  for (let after = 0; ; ) {
+    const chunk = await raw.readEventsAfter(from, after, 500)
+    if (!chunk.length) break
+    for (const e of chunk) await raw.upsertEvent(to, e)
+    lastEvent = chunk[chunk.length - 1]!.id
+    after = lastEvent
+  }
   for (const f of files) await raw.upsertFileRow(to, f)
   if (to === 'pg') await raw.setPgEventSequence()
   // Курсор зеркала — на конец скопированного журнала: иначе первый запуск зеркала переиграл бы всю историю событий.
-  await writeMarker(`oq_mirror:cursor:${from}->${to}`, events.at(-1)?.id ?? 0)
+  await writeMarker(`oq_mirror:cursor:${from}->${to}`, lastEvent)
   return { from: await reportStore(from), to: await reportStore(to), after: await diffStores(from, to) }
 }
 

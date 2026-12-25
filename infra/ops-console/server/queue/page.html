@@ -224,6 +224,12 @@ body.hide-done .item.is-target.is-done { display: grid; }
 .chip-ssh { background: var(--ssh-soft); color: var(--ssh); }
 .chip-wait { background: transparent; border: 1px dashed var(--line); }
 .chip-done { background: var(--done-soft); color: var(--done); }
+.chip-dep { background: var(--deploy-soft); color: var(--deploy); font-weight: 600; text-decoration: none; }
+.chip-dep:hover { text-decoration: underline; }
+.deps { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.item.is-blocked { opacity: .64; }
+.item.is-blocked .answer { pointer-events: none; }
+.item.is-blocked .answer .cb, .item.is-blocked .answer .field, .item.is-blocked .answer .opt, .item.is-blocked .answer .reopen, .item.is-blocked .answer .oq-merge { cursor: not-allowed; }
 .item-body { display: grid; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
 .item-body p { margin: 0; max-width: 74ch; }
 .item-body ol, .item-body ul { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
@@ -818,7 +824,8 @@ dialog.cards-dlg::backdrop { background: rgba(15, 19, 25, .45); }
   {kind: 'decision'|'merge'|'server'|'check', title, body, cmd, after, cmd2,
    options: [{id, label, hint}]   // только decision; ОБЯЗАТЕЛЬНО: рекомендуемый первым, hint — короткое пояснение, почему он
    chips: [['деплой','deploy'] | ['ssh','ssh'] | ['после #N','wait'] | ['текст','']],
-   links: [{href: 'https://…', text}], added: 'YYYY-MM-DD', source: '&lt;имя сессии&gt;', archived: false}
+   links: [{href: 'https://…', text}], added: 'YYYY-MM-DD', source: '&lt;имя сессии&gt;', archived: false,
+   dependsOn: [&lt;id пункта&gt;]}   // пока пункт-зависимость не решён (done/choice), карточка дизейблится; жёлтая метка-ссылка ведёт к нему
   body — простой текст: абзацы через пустую строку, строки «- » — список, «1. » — нумерованный.
 
 checks/&lt;id&gt;  ответ владельца {done, choice, note, at} — читать, НЕ менять.
@@ -1041,6 +1048,26 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     return '<div class="cmd"><pre><code>' + esc(text) + '</code></pre><button class="copy" type="button">Копировать</button></div>';
   }
 
+  // Зависимости пункта (data.dependsOn): пока задача из списка не решена владельцем, карточка дизейблится, а в чипах
+  // видна жёлтая метка-ссылка на неё (#item=<id>). Решено — check.done или выбранный вариант.
+  function itemById(id) {
+    var list = allItems();
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) return list[i];
+    return null;
+  }
+  function depResolved(id) {
+    var it = itemById(id), e = state[id] || {};
+    return it ? isDone(it, e) : !!(e.done || e.choice);
+  }
+  function blockedDeps(it) {
+    if (!Array.isArray(it.dependsOn)) return [];
+    return it.dependsOn.filter(function (id) { return !depResolved(id); });
+  }
+  function depChipHtml(id) {
+    var it = itemById(id);
+    var title = it && typeof it.title === 'string' && it.title ? it.title : id;
+    return '<a class="chip chip-dep" href="#item=' + encodeURIComponent(id) + '" title="Без решения этого пункта задача не выполнится">ждёт: ' + esc(title.slice(0, 80)) + '</a>';
+  }
   function renderItem(it) {
     var lab = LABELS[it.kind];
     var chips = (it.kind === 'decision' ? [['решение', 'decision']] : []).concat(it.chips || []);
@@ -1066,7 +1093,7 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     var filesHtml = it.kind === 'inbox' && FILES ? FILES.cardHtml(it) : '';
     var kindHtml = KIND_NAME[it.kind] ? '<span class="item-kind">' + KIND_NAME[it.kind] + '</span>' : '';
     return '<article class="item" data-id="' + it.id + '" data-kind="' + esc(it.kind) + '"><div class="item-head">' + kindHtml + '<h3 class="item-title">' + esc(it.title) + '</h3>' + itemIdHtml(it.id, location.origin) +
-      '<div class="chips">' + chipsHtml + '</div></div>' + (body ? '<div class="item-body">' + body + '</div>' : '') + filesHtml + answer + '</article>';
+      '<div class="chips">' + chipsHtml + '<span class="deps"></span></div></div>' + (body ? '<div class="item-body">' + body + '</div>' : '') + filesHtml + answer + '</article>';
   }
   // Метка «ждёт вас снова» — первым чипом (строку чипов читает и бот очереди), только пока пункт снова ждёт владельца.
   function markAgain(el, on) {
@@ -1289,6 +1316,14 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
       var st = itemState(it, e), d = st === 'done', again = st === 'again';
       el.classList.toggle('is-done', d);
       el.classList.toggle('is-again', again);
+      var blocked = blockedDeps(it);
+      el.classList.toggle('is-blocked', blocked.length > 0);
+      var depsBox = el.querySelector('.deps');
+      if (depsBox) {
+        var depHtml = blocked.map(function (id) { return depChipHtml(id); }).join('');
+        if (depsBox.__html !== depHtml) { depsBox.innerHTML = depHtml; depsBox.__html = depHtml; }
+      }
+      el.querySelectorAll('.answer .opt, .answer .cb, .answer .field, .answer .reopen').forEach(function (n) { n.disabled = blocked.length > 0; });
       if (!d) delete MELT[it.id]; // ответ снят или «ждёт вас снова» — таять нечему
       el.classList.toggle('is-melting', !!MELT[it.id]);
       markAgain(el, again);
@@ -1515,6 +1550,7 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     if (typeof d.cmd2 === 'string' && d.cmd2) it.cmd2 = d.cmd2.slice(0, 8000);
     if (typeof d.field === 'string') it.field = d.field.slice(0, 120);
     if (typeof d.placeholder === 'string') it.placeholder = d.placeholder.slice(0, 120);
+    if (Array.isArray(d.dependsOn)) it.dependsOn = d.dependsOn.filter(function (x) { return typeof x === 'string' && /^[A-Za-z0-9_.~:@+-]{1,80}$/.test(x); }).slice(0, 8);
     if (d.kind === 'inbox') {
       // Входящее из Telegram: текст — как прислан владельцем (пересланное может быть чужим), только как текст.
       var ib = d.inbox && typeof d.inbox === 'object' ? d.inbox : null;

@@ -9,7 +9,7 @@ import { createContext, runInContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 import { OPEN_RULE_JS, oqItemState } from '../server/queue/open-rule'
 import { PRODUCTS_JS } from '../server/queue/page-products'
-import { SHIM_JS } from '../server/queue/page-scripts'
+import { ENHANCE_JS, SHIM_JS } from '../server/queue/page-scripts'
 
 const html = readFileSync(join(__dirname, '../server/queue/page.html'), 'utf8')
 
@@ -1490,5 +1490,15 @@ describe('держатель входящего (карточка HR xuc5csrv, d
     const e = { agentStatus: 'doing', agentBy: 'r.ab12', agentAt: ago(6) }
     expect(holderState(relay(live('r.ab12', 'taibe')), e, NOW, 'hr-helper')).toEqual({ k: 'silent', session: 'r.ab12', hours: 6 })
     expect(holderState(relay(live('r.ab12', 'taibe')), e, NOW, 'taibe')).toEqual({ k: 'online', session: 'r.ab12' })
+  })
+})
+
+describe('зависимости пунктов (dependsOn)', () => {
+  it('страница читает dependsOn, показывает жёлтую метку-ссылку и дизейблит карточку до решения', () => {
+    expect(html).toContain('if (Array.isArray(d.dependsOn)) it.dependsOn =')
+    expect(html).toContain('class="chip chip-dep"')
+    expect(html).toContain("el.classList.toggle('is-blocked', blocked.length > 0)")
+    expect(html).toContain('.item.is-blocked')
+    expect(ENHANCE_JS).toContain("closest('.item').classList.contains('is-blocked')")
   })
 })

@@ -83,7 +83,10 @@ async function main(): Promise<void> {
       const [from, to] = [side(args[0]), side(args[1])]
       if (from === to) throw new Error(`${cmd}: источник и цель совпадают`)
       if (cmd === 'verify') {
-        const [a, b] = await Promise.all([reportStore(from), reportStore(to)])
+        // Последовательно: reportStore(sqlite) считает SHA-256 по большой базе и блокирует event loop — при
+        // параллельном чтении pg-клиент не успевал подключиться за 5 с (Connection terminated due to connection timeout).
+        const a = await reportStore(from)
+        const b = await reportStore(to)
         console.log(formatReport(a))
         console.log(formatReport(b))
         const d = await diffStores(from, to)
