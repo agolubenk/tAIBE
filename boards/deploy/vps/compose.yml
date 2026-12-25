@@ -125,10 +125,6 @@ services:
       - "${TB_EDGE_BIND:-127.0.0.1:5181}:5173"
     # Until the K-6 measurements (R-005) say otherwise.
     mem_limit: 1g
-    # OPS-20: during HR image builds on the same host the kernel may pick a victim;
-    # keep the boards app lower in the OOM score and reserve its steady working set.
-    mem_reservation: 512m
-    oom_score_adj: -500
     networks:
       tb:
         ipv4_address: 10.78.0.2
