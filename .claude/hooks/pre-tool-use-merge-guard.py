@@ -39,8 +39,8 @@ from merge_guard_vars import BLIND, VAR, visible_name, words  # noqa: E402
 from merge_guard_identity import MAIN_ROOT, control_verdict, live_sessions, load_control  # noqa: E402,F401 MAIN_ROOT — тесту
 from merge_guard_shell import (LOST, PROC, SCRIPT_EXT, SHELLS, SUBST, cat_files, command_name, cut_heredocs,  # noqa: E402
                                cut_substitutions, device, dir_vars, expand_vars, expand_word, is_lost, launch_args,
-                               launcher, normalize, note_vars, proc_files, read_script, split_commands, CHANGED,
-                               strip_prefix, subst_code, SUBST_AT, syntax_only, comment_readings, uncommented)
+                               launcher, normalize, note_vars, proc_files, read_script, split_commands, CHANGED, strip_prefix, subst_code, SUBST_AT, syntax_only, comment_readings, uncommented)
+from merge_guard_alias import alias_argv  # noqa: E402  инструмент под другим именем: ссылка, копия (SE-223)
 from merge_guard_comments import comment_char_may_change, comment_char_seen, zsh_interactive  # noqa: E402  SE-77
 from merge_guard_shell import heredoc_text, join_lines  # noqa: E402  SE-83
 from merge_guard_partial import PARTIAL, settle, settled, tokens_before_error  # noqa: E402  разбор до ошибки (SE-76)
@@ -95,8 +95,7 @@ JOINED_CLAUDE = re.compile(r"""['"]\.claude['"].{0,80}?['"](rules|hooks|settings
 
 # ---------- решение ----------
 
-def is_interp(word):
-    return launcher(word) not in (None, "sh")
+def is_interp(word): return launcher(word) not in (None, "sh")  # noqa
 
 
 # Присваивание пути переменной (python, js, perl): `p = '.claude/settings.json'`, `const S = path.join(…)`.
@@ -305,6 +304,7 @@ def classify_argv(a, cwd, roots, depth, git_env, whole=("", "", False, None, (""
                   hid=()):
     """Одна команда после снятия обёрток. whole — исходная команда без тел heredoc и с ними (см. runs_code), exe — первое
     слово с путём, stdin_files — файлы, которые придут ей на stdin, hid — имена, заданные невидимо (BLIND)."""
+    a, exe = alias_argv(a, exe, cwd, whole)  # имя инструмента по ссылке/копии (SE-223)
     if a[0] == "eval":  # `eval -- 'gh pr merge 1'`: ведущий `--` bash и zsh пропускают
         code = a[2:] if a[1:2] == ["--"] else a[1:]
         return eval_code(" ".join(code), cwd, roots, depth, git_env, whole, procs) if code else []
