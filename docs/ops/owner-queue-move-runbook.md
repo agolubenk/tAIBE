@@ -17,6 +17,21 @@
 
 **Что впереди:** шаги 1–4 готовят VPS и сеть; переходы фаз 2–4 — отдельными пунктами владельцу после «да» и ворот.
 
+## 0. Фактический путь переезда (25.12)
+
+Переезд завершён **прямым переходом**, без фаз с зеркалом: консоль остановлена, сделана копия `sqlite → pg` (одноразовый контейнер с `--memory 2g`: на штатных 512 МБ `copy` падает по OOM — в копии в память собирался весь журнал событий), затем в `.env.contabo` выставлен `OQ_STORE=pg`, консоль поднята и возвращена в `oq_net`; `pg_hba` сужен до `t_boards`/`oq_console` и `reject`. Фазы 2–4 ниже — плановый путь с зеркалом, оставлен для отката и справки.
+
+Копия при остановленной консоли на VPS HR:
+```bash
+C=/opt/hr-helper/infra/scripts/prod/contabo-compose.sh
+ENV=/opt/hr-helper/infra/docker/.env.contabo
+$C stop ops-console
+docker run --rm --memory 2g --memory-swap 2g --volume hr_helper_v2_ops_data:/app/data \
+  --env-file "$ENV" --network oq_net -e NODE_OPTIONS=--max-old-space-size=1536 \
+  hr-helper-v2-ops-console:local node server-dist/oq-cli.mjs copy sqlite pg
+$C up -d ops-console
+```
+
 ## 1. Сеть `oq_net` и доступ роли
 
 Создать внутреннюю сеть (подсеть — любая свободная в VPS, ниже `OQ_NET_CIDR`; узнать после создания:
