@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -206,6 +207,41 @@ class WtGcTest(unittest.TestCase):
         self.assertTrue(os.path.isdir(b), "--skip из командной строки")
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(wt_gc.main(["wt_gc.py", "sweep", self.repo, "--budget", "x"]), 1)
+
+    def test_extras_remove_idle_worktree_not_under_open_pr(self):
+        """OPS-81 (владелец 25.12): --extras убирает лишний worktree (ветка не под открытым PR и не влита) после
+        EXTRAS_S простоя; свежий, грязный, с неотправленным коммитом и ветка открытого PR (--skip) остаются.
+        Без --skip ручной запуск отказывает: без списка открытых PR лишним стал бы любой worktree."""
+        idle, fresh, dirty, listed = (self.wt(b) for b in ("fix/idle", "fix/fresh", "fix/dirty", "fix/listed"))
+        ahead = self.wt("fix/ahead", extra_commit=True)
+        open(os.path.join(dirty, "dirty.txt"), "w").write("x\n")
+        old_t = time.time() - wt_gc.EXTRAS_S - 60
+        for p in (idle, dirty, ahead):   # работали давно: единственная причина — dirty/ahead
+            gd = wt_gc._git_dir(p)
+            for f in (os.path.join(gd, "index"), os.path.join(gd, "logs", "HEAD")):
+                os.utime(f, (old_t, old_t))
+        keep = wt_gc.merged_prs, wt_gc.busy_paths, wt_gc.external_refs
+        self.addCleanup(lambda: (setattr(wt_gc, "merged_prs", keep[0]), setattr(wt_gc, "busy_paths", keep[1]),
+                                 setattr(wt_gc, "external_refs", keep[2])))
+        wt_gc.merged_prs = lambda repo, limit=2000: {}
+        wt_gc.busy_paths, wt_gc.external_refs = (lambda: set()), (lambda: {})
+        wt_gc.ACTIVE_S = 3600
+        dry = wt_gc.sweep(self.repo, dry_run=True, skip={"fix/listed"}, extras=True)
+        self.assertEqual(sorted(r["branch"] for r in dry), ["fix/ahead", "fix/dirty", "fix/fresh", "fix/idle"])
+        self.assertIn("dry-run", next(r["reason"] for r in dry if r["branch"] == "fix/idle"))
+        res = wt_gc.sweep(self.repo, skip={"fix/listed"}, extras=True)
+        got = {r["branch"]: r for r in res}
+        self.assertEqual(sorted(got), ["fix/ahead", "fix/dirty", "fix/fresh", "fix/idle"])
+        self.assertTrue(got["fix/idle"]["removed"] and got["fix/idle"]["extra"])
+        self.assertFalse(os.path.exists(idle))
+        self.assertIn("работали", got["fix/fresh"]["reason"])
+        self.assertIn("незакоммиченные", got["fix/dirty"]["reason"])
+        self.assertIn("нет на remote", got["fix/ahead"]["reason"])
+        self.assertTrue(all(os.path.isdir(p) for p in (fresh, dirty, ahead, listed)))
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(wt_gc.main(["wt_gc.py", "sweep", self.repo, "--extras"]), 2)
+            self.assertEqual(wt_gc.main(["wt_gc.py", "sweep", self.repo, "--extras", "--skip"]), 2, "висячий --skip")
+            self.assertEqual(wt_gc.main(["wt_gc.py", "sweep", self.repo, "--extras", "--skip", "--budget", "30"]), 2)
 
     def test_session_state_head_base_lsof_and_activity_keep_the_worktree(self):
         """Ревью #178 (две линзы, major): игнорируемое состояние сессии, чужая голова или база, сбой lsof, работа
