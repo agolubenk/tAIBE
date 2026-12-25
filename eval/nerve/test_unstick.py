@@ -432,7 +432,7 @@ class QueueTest(QueueBase):
         with mock.patch.object(limit_unstick, "role_panes", side_effect=OSError("tmux: no server")):
             wake.start(ctx, st, RESET, HIT, RESET, LABEL)
             wake.start(ctx, st, RESET, HIT, RESET, LABEL)
-        self.assertEqual(st, {})
+        self.assertEqual(list(st), ["down"])  # SE-210: живые роли проверит team_down
         self.assertEqual([(r["kind"], r["to"]) for r in recs(self.d, None)], [("nerve.error", ["release"])])
         with self.fake(fail=OSError("ps: denied")):
             wake.start(ctx, st, f"early:{HIT}", HIT, RESET, "ранний подъём")
