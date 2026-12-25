@@ -34,17 +34,17 @@
 
 ## Варианты встраивания
 
-| Вариант | Что берём | Куда | Цена | Эффект |
-|---|---|---|---|---|
-| A — плагин oxlint, отдельный шаг CI | `oxlint-plugin-react-doctor` (закреплённая версия) + свой конфиг только с его правилами; `oxlint --format json` | job `boards-ci` после `pnpm install`, отчётом (S23-2) | 1 devDependency; секунды oxlint (замер); без телеметрии | находки с префиксом `react-doctor/` — метка источника есть сама (N-005) |
-| B — CLI или Action | `react-doctor` CLI / `action.yml` | своя задача CI | своя установка, Sentry, `playwright-core` в зависимостях CLI, комментарии в PR | то же плюс комментарий в PR |
-| C — правила в общий `pnpm lint` | плагин в `boards/vite.config.ts` | локальный lint каждой сессии | сотни предупреждений в выводе каждой сессии — токены (замер) | агент чинит сразу |
+| Вариант                             | Что берём                                                                                                       | Куда                                                  | Цена                                                                           | Эффект                                                                  |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------ | ----------------------------------------------------------------------- |
+| A — плагин oxlint, отдельный шаг CI | `oxlint-plugin-react-doctor` (закреплённая версия) + свой конфиг только с его правилами; `oxlint --format json` | job `boards-ci` после `pnpm install`, отчётом (S23-2) | 1 devDependency; секунды oxlint (замер); без телеметрии                        | находки с префиксом `react-doctor/` — метка источника есть сама (N-005) |
+| B — CLI или Action                  | `react-doctor` CLI / `action.yml`                                                                               | своя задача CI                                        | своя установка, Sentry, `playwright-core` в зависимостях CLI, комментарии в PR | то же плюс комментарий в PR                                             |
+| C — правила в общий `pnpm lint`     | плагин в `boards/vite.config.ts`                                                                                | локальный lint каждой сессии                          | сотни предупреждений в выводе каждой сессии — токены (замер)                   | агент чинит сразу                                                       |
 
 ## Проверка «усиливает, а не заменяет»
 
 - [x] Дополняет oxlint досок: новые правила, старые не трогаем.
 - [x] Замер «до»: 540 находок своих правил, в выборке 6 настоящих из 20 (ниже). «После» — вторая выборка через неделю
-  отчёта.
+      отчёта.
 - [x] Инвариант «снаружи ничего не меняется»: первую неделю только отчёт, PR не падает (S23-2).
 - [x] Лицензия: используем как линтер, на улучшение ИИ результаты не идут (N-005, AC-015).
 - [x] Ресурсы: раннер GitHub; у сессий в варианте A вывод `pnpm lint` не растёт.
@@ -61,14 +61,15 @@
 2. **Время:** шаг oxlint — 14 с; вся задача с `pnpm install` — 57 с.
 3. **Выборка 20** (по одной находке на правило, по убыванию частоты; разметка plan по коду `board-agents`, 14.11):
 
-   | Итог | Число | Номера и правила |
-   |---|---|---|
-   | настоящая — стоит правки | 6 | 1 `no-arbitrary-px-font-size`, 3 `no-ungated-tailwind-animation` (глобальный `prefers-reduced-motion` в `index.css` закрывает только всплывающие окна, не `animate-pulse`), 4 `no-tiny-text` (10px), 7 `no-ref-current-in-render`, 12 `use-lazy-motion` (полный `motion` из framer-motion), 17 `no-small-form-control-text` (13px в поле на мобильном — iOS увеличивает страницу при фокусе) |
-   | ложная — утверждение неверно для нашего кода | 2 | 11 `no-loading-flag-reset-outside-finally` (`flushPendingSave` не бросает: `saveProject` ловит ошибку сам), 15 `no-non-null-assertion-on-maybe-undefined-result` (поиск по статичному списку команд, id есть) |
-   | шум — верно, но правка не меняет поведение | 12 | 2, 16 `design-no-redundant-*-axes`; 5 `js-combine-iterations`; 6 `no-high-complexity-react-function`; 8 `no-deprecated-tailwind-class` (в Tailwind 4.3.3 `flex-shrink-0` работает); 9 `no-giant-component` (порог 300 строк, у нас — 500); 10 `js-set-map-lookups`; 13 `prefer-module-scope-pure-function`; 14 `prefer-use-effect-event`; 18 `no-generic-handler-names`; 19 `no-hairline-border-wide-shadow`; 20 `rerender-state-only-in-handlers` |
+   | Итог                                         | Число | Номера и правила                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+   | -------------------------------------------- | ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+   | настоящая — стоит правки                     | 6     | 1 `no-arbitrary-px-font-size`, 3 `no-ungated-tailwind-animation` (глобальный `prefers-reduced-motion` в `index.css` закрывает только всплывающие окна, не `animate-pulse`), 4 `no-tiny-text` (10px), 7 `no-ref-current-in-render`, 12 `use-lazy-motion` (полный `motion` из framer-motion), 17 `no-small-form-control-text` (13px в поле на мобильном — iOS увеличивает страницу при фокусе)                                                       |
+   | ложная — утверждение неверно для нашего кода | 2     | 11 `no-loading-flag-reset-outside-finally` (`flushPendingSave` не бросает: `saveProject` ловит ошибку сам), 15 `no-non-null-assertion-on-maybe-undefined-result` (поиск по статичному списку команд, id есть)                                                                                                                                                                                                                                      |
+   | шум — верно, но правка не меняет поведение   | 12    | 2, 16 `design-no-redundant-*-axes`; 5 `js-combine-iterations`; 6 `no-high-complexity-react-function`; 8 `no-deprecated-tailwind-class` (в Tailwind 4.3.3 `flex-shrink-0` работает); 9 `no-giant-component` (порог 300 строк, у нас — 500); 10 `js-set-map-lookups`; 13 `prefer-module-scope-pure-function`; 14 `prefer-use-effect-event`; 18 `no-generic-handler-names`; 19 `no-hairline-border-wide-shadow`; 20 `rerender-state-only-in-handlers` |
 
    По категориям: доступность — 4 из 4 настоящие; ошибки — 1 настоящая, 2 ложные, 1 шум; производительность — 1
    настоящая, 3 шума; сопровождение — 8 из 8 шум.
+
 4. **«Дубли» правил досок — 42 находки:** 35 из них (`no-autofocus` 26, `prefer-tag-over-role` 6,
    `control-has-associated-label` 3) — правила, которые доски выключили явно (`boards/vite.config.ts:79-82`). Это не
    дубли, а решения досок: конфиг react-doctor наследует их «off».
@@ -85,28 +86,28 @@
 **Выборка 20** (по одной находке на правило среди 19 правил, которых не было в первой выборке, и одна вторая находка
 `no-loading-flag-reset-outside-finally`; разметка по коду `90e4ba912d`, 25.12):
 
-| # | Правило | Где | Итог |
-|---|---|---|---|
-| 1 | `no-ungated-tailwind-animation` | `kanban-board/index.tsx:258` | настоящая — `animate-pulse` скелета не закрыт глобальным блоком `prefers-reduced-motion` в `index.css` (там только `transition-property` у `data-slot`); нужен `motion-safe:` или правило для animation |
-| 2 | `no-unguarded-browser-global-in-render-or-hook-init` | `passkey-alert-page.tsx:55` | ложная — приложение клиентское (SPA, `index.html` + `@tanstack/react-router`), серверного рендера нет |
-| 3 | `effect-needs-cleanup` | `create-workspace-modal.tsx:40` | шум — таймер 100 мс не гасится, но колбэк только фокусирует `inputRef` (после размонтирования там null), поведение не меняется |
-| 4 | `no-hover-only-reveal` | `property-value.tsx:27` | шум — подсказка клавиши декоративная и `aria-hidden`, обязательного контента не скрывает |
-| 5 | `no-enter-submit-without-ime-composition-guard` | `label-rule-editor.tsx:169` | настоящая — Enter добавляет метку без проверки `isComposing` (в `create-task-modal` такая проверка есть): CJK-ввод подтвердит кандидата и отправит недописанную метку |
-| 6 | `no-prop-callback-in-render` | `gitlab-project-picker.tsx:79` | ложная — вызов в обычном обработчике `use(project)`, правило приняло имя `use` за хук; с именем `pick` находка исчезает |
-| 7 | `no-floating-then-in-jsx-handler` | `reauth-passkey.test.tsx:55` | шум — тестовый харнесс, не продуктовый код; правилу стоит пропускать `*.test.tsx` |
-| 8 | `no-impure-state-updater` | `task-description.tsx:1117` | шум — `setIsCodeCopied(false)` внутри апдейтера идемпотентен, двойной вызов в StrictMode ничего не ломает |
-| 9 | `no-side-effect-in-state-updater-function` | `task-description.tsx:1119` | шум — то же место, что № 8 |
-| 10 | `no-locale-format-in-render` | `version-row.tsx:123` | ложная — SSR не рендерит страницу, hydration mismatch невозможен |
-| 11 | `no-prop-callback-in-effect` | `invite-step.tsx:38` | шум — `onEmailsChange` это `setInviteEmails` (стабильный сеттер), синхронизация намеренная |
-| 12 | `motion-animate-presence-must-outlive-child` | `list-column-section.tsx:122` | настоящая — `AnimatePresence` внутри `{isExpanded && …}`, при сворачивании колонки уходит вместе с детьми и exit-анимация не играет |
-| 13 | `no-derived-useState` | `gitlab-change-token.tsx:24` | спорная — `tokenType` копируется из `integration.tokenType`; компонент монтируется под уже загруженную интеграцию и проп под ним не меняется |
-| 14 | `no-transitioned-focus-ring` | `theme-picker.tsx:37` | настоящая — `transition-shadow` анимирует и `focus-visible:ring-2` (кольцо на `box-shadow`), фокус появляется с задержкой |
-| 15 | `prefer-useReducer` | `create-task-modal.tsx:149` | шум — предложение по стилю, поведение не меняет |
-| 16 | `form-control-requires-name` | `create-task-modal.tsx:778` | ложная — форма отправляется через React `onSubmit`, `FormData` и нативная отправка не используются |
-| 17 | `no-nonresizable-textarea` | `create-task-modal.tsx:778` | ложная — поле однострочное по замыслу (`stripLineBreaks`, Enter отправляет), resize не нужен |
-| 18 | `no-array-index-as-key` | `invite-step.tsx:128` | спорная — значения контролируются родителем, но ключи производные от индекса: при удалении поля React переиспользует узлы по сдвинутым индексам, возможна потеря фокуса (не данных) |
-| 19 | `no-unguarded-browser-global-at-module-scope` | `constants/urls.ts:1` | ложная — клиентский SPA, модуль не идёт в серверную сборку |
-| 20 | `no-loading-flag-reset-outside-finally` | `reauth-steps.tsx:31` | настоящая — если `send()` отклонит промис, `busy` останется `true` (нет `try/finally`) |
+| #   | Правило                                              | Где                             | Итог                                                                                                                                                                                                    |
+| --- | ---------------------------------------------------- | ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | `no-ungated-tailwind-animation`                      | `kanban-board/index.tsx:258`    | настоящая — `animate-pulse` скелета не закрыт глобальным блоком `prefers-reduced-motion` в `index.css` (там только `transition-property` у `data-slot`); нужен `motion-safe:` или правило для animation |
+| 2   | `no-unguarded-browser-global-in-render-or-hook-init` | `passkey-alert-page.tsx:55`     | ложная — приложение клиентское (SPA, `index.html` + `@tanstack/react-router`), серверного рендера нет                                                                                                   |
+| 3   | `effect-needs-cleanup`                               | `create-workspace-modal.tsx:40` | шум — таймер 100 мс не гасится, но колбэк только фокусирует `inputRef` (после размонтирования там null), поведение не меняется                                                                          |
+| 4   | `no-hover-only-reveal`                               | `property-value.tsx:27`         | шум — подсказка клавиши декоративная и `aria-hidden`, обязательного контента не скрывает                                                                                                                |
+| 5   | `no-enter-submit-without-ime-composition-guard`      | `label-rule-editor.tsx:169`     | настоящая — Enter добавляет метку без проверки `isComposing` (в `create-task-modal` такая проверка есть): CJK-ввод подтвердит кандидата и отправит недописанную метку                                   |
+| 6   | `no-prop-callback-in-render`                         | `gitlab-project-picker.tsx:79`  | ложная — вызов в обычном обработчике `use(project)`, правило приняло имя `use` за хук; с именем `pick` находка исчезает                                                                                 |
+| 7   | `no-floating-then-in-jsx-handler`                    | `reauth-passkey.test.tsx:55`    | шум — тестовый харнесс, не продуктовый код; правилу стоит пропускать `*.test.tsx`                                                                                                                       |
+| 8   | `no-impure-state-updater`                            | `task-description.tsx:1117`     | шум — `setIsCodeCopied(false)` внутри апдейтера идемпотентен, двойной вызов в StrictMode ничего не ломает                                                                                               |
+| 9   | `no-side-effect-in-state-updater-function`           | `task-description.tsx:1119`     | шум — то же место, что № 8                                                                                                                                                                              |
+| 10  | `no-locale-format-in-render`                         | `version-row.tsx:123`           | ложная — SSR не рендерит страницу, hydration mismatch невозможен                                                                                                                                        |
+| 11  | `no-prop-callback-in-effect`                         | `invite-step.tsx:38`            | шум — `onEmailsChange` это `setInviteEmails` (стабильный сеттер), синхронизация намеренная                                                                                                              |
+| 12  | `motion-animate-presence-must-outlive-child`         | `list-column-section.tsx:122`   | настоящая — `AnimatePresence` внутри `{isExpanded && …}`, при сворачивании колонки уходит вместе с детьми и exit-анимация не играет                                                                     |
+| 13  | `no-derived-useState`                                | `gitlab-change-token.tsx:24`    | спорная — `tokenType` копируется из `integration.tokenType`; компонент монтируется под уже загруженную интеграцию и проп под ним не меняется                                                            |
+| 14  | `no-transitioned-focus-ring`                         | `theme-picker.tsx:37`           | настоящая — `transition-shadow` анимирует и `focus-visible:ring-2` (кольцо на `box-shadow`), фокус появляется с задержкой                                                                               |
+| 15  | `prefer-useReducer`                                  | `create-task-modal.tsx:149`     | шум — предложение по стилю, поведение не меняет                                                                                                                                                         |
+| 16  | `form-control-requires-name`                         | `create-task-modal.tsx:778`     | ложная — форма отправляется через React `onSubmit`, `FormData` и нативная отправка не используются                                                                                                      |
+| 17  | `no-nonresizable-textarea`                           | `create-task-modal.tsx:778`     | ложная — поле однострочное по замыслу (`stripLineBreaks`, Enter отправляет), resize не нужен                                                                                                            |
+| 18  | `no-array-index-as-key`                              | `invite-step.tsx:128`           | спорная — значения контролируются родителем, но ключи производные от индекса: при удалении поля React переиспользует узлы по сдвинутым индексам, возможна потеря фокуса (не данных)                     |
+| 19  | `no-unguarded-browser-global-at-module-scope`        | `constants/urls.ts:1`           | ложная — клиентский SPA, модуль не идёт в серверную сборку                                                                                                                                              |
+| 20  | `no-loading-flag-reset-outside-finally`              | `reauth-steps.tsx:31`           | настоящая — если `send()` отклонит промис, `busy` останется `true` (нет `try/finally`)                                                                                                                  |
 
 **Итог выборки:** настоящих 5 из 20 (25 %), ложных 6, спорных 2, шум 7. По категориям: доступность — 2 настоящие
 (`no-ungated-tailwind-animation`, `no-transitioned-focus-ring`); ошибки — 3 настоящие (`no-enter-submit-…`,
@@ -154,8 +155,8 @@
 
 **Адверсариальная проверка (возражения по линзам и ответы автора; независимые линзы — в PR):**
 
-| Участник (линза) | Возражение | Ответ |
-|---|---|---|
-| корректность | 100 правил дублируют oxlint — двойные находки | замер п. 4; дубли выключаются в конфиге плагина |
-| ресурсы | CLI тянет Sentry и Playwright | A — только плагин: без Sentry и Playwright |
-| продукт | Action даёт комментарии в PR — удобнее | комментарии — шум на 140+ открытых PR; находки уходят в карточки (S23-4) |
+| Участник (линза) | Возражение                                    | Ответ                                                                    |
+| ---------------- | --------------------------------------------- | ------------------------------------------------------------------------ |
+| корректность     | 100 правил дублируют oxlint — двойные находки | замер п. 4; дубли выключаются в конфиге плагина                          |
+| ресурсы          | CLI тянет Sentry и Playwright                 | A — только плагин: без Sentry и Playwright                               |
+| продукт          | Action даёт комментарии в PR — удобнее        | комментарии — шум на 140+ открытых PR; находки уходят в карточки (S23-4) |
