@@ -74,7 +74,7 @@ t-boards — наш форк kaneo: доски задач и ошибок, а п
 - Разовое право (TB-102 R-10): `create_label {label: {name, color}, taskIds}`, `attach_label {targetId: labelId,
   taskIds}`, `set_assignee {targetId: taskId, value: userId}` — тем же `forest_request_approval`.
 - Свалить дерево или сектор (`fell_tree`, `fell_sector`) — тоже только через заявку.
-- Владелец отвечает в UI t-boards или в очереди задач. Пункт очереди ставит сервер t-boards сам — ручной пункт
+- Владелец отвечает в UI t-boards или в очереди владельца. Пункт очереди ставит сервер t-boards сам — ручной пункт
   очереди на заявку t-boards не ставить (TB-102 R-14). По «да» сервер применяет действие сам, весь путь до цели
   (In review → Done → «Брёвна»). Правку не повторять; исход читать в `forest_list_approvals`: `consumed`, `rejected`,
   `failed` (`failReason`) или `expired`.

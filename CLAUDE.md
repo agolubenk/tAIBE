@@ -14,8 +14,8 @@
 - `eval/` — **eval**: python-stdlib пайплайн команды (Нерв, swarm, капсулы, геномы, `tools/spawn_session.sh`); `evolve/` — версии слоя, бюджет L1 по ролям, дубли, A/B версий, «спросить один раз» (`eval/evolve/README.md`).
 - `process/` — **слой**: пусковые промпты команды (`SUCCESSOR-PROMPT*`), операционная модель инстанса (`model/`), гайд развёртывания.
 - `.claude/` — функциональный слой: `rules/` (законы, грузятся по `paths:`), `agents/`, `hooks/` (+тесты), `scripts/`, `skills/` (канон), `memory/` (чанки + `capital.json`), `settings.json`.
-- `infra/` — сервисы процесса: ИИ-консилиум, очередь задач (MCP `oq_*`, бот, ops-консоль), MCP-хаб, llm-gateway, headroom, скрипты ИИ-контура. Роль — `infra/CLAUDE.md`.
-- `docs/` — сквозные спеки (очередь задач, консилиум), журнал закрытого `docs/plans/DONE.md` + `done/`, заметки ИИ. Карта — `docs/README.md`.
+- `infra/` — сервисы процесса: ИИ-консилиум, очередь владельца (MCP `oq_*`, бот, ops-консоль), MCP-хаб, llm-gateway, headroom, скрипты ИИ-контура. Роль — `infra/CLAUDE.md`.
+- `docs/` — сквозные спеки (очередь владельца, консилиум), журнал закрытого `docs/plans/DONE.md` + `done/`, заметки ИИ. Карта — `docs/README.md`.
 - `.continue/`, `.agents/`, `.windsurf/skills/` — зеркала скиллов для других харнессов; регенерирует `.claude/scripts/sync-agent-skills.sh`.
 - `.ai/` — процесс папок задач (`templates/`; живые дела `task/` — рантайм, в `.gitignore`).
 - `worktrees/` — параллельные checkout'ы `<track>/<topic>` (`make wt-help`, правило `.claude/rules/07-worktrees.md`).
