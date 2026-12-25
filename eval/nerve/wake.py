@@ -17,9 +17,10 @@
 разные, его роли проходят по новому ключу.
 
 SE-219 (coord tAIBE стоял 02.12 16:31–00:37 после «esc; input not empty»): роль с заданием, которую подъём не разбудил
-(клавиши были или не прошли, Enter нет), — сразу событие `limit.stuck` coord и Контролю (кроме самой роли) и пункт
-владельцу: клавиши в окно роли может нажать только он. Ключ `limit:unstick:<подъём>:stuck:<линия>` — одна тревога на
-линию и подъём; пункт — один на линию и подъём (`actions.owner_item` не перезаписывает существующий). Роль, получившая
+(клавиши были или не прошли, Enter нет), — событие `limit.stuck` coord и Контролю (кроме самой роли) и пункт
+владельцу. Не сразу, а если роль не ответила за `role_watch.RECHECK_S` (SE-240: 22.12 пять тревог были ложными —
+роли продолжили сами): клавиши в окно роли может нажать только он. Ключ `limit:unstick:<подъём>:stuck:<линия>` —
+одна тревога на линию и подъём; пункт — один на линию и подъём (`actions.owner_item` не перезаписывает существующий). Роль, получившая
 Enter, ставится в дозор тишины (`role_watch.py`): транскрипт не вырос за 15 мин — та же тревога с тем же ключом.
 """
 import glob
@@ -182,9 +183,13 @@ def step(ctx, st, now_l, warn):
                 if d.get("woke"):
                     role_watch.watch(c, "lift", d["role"], now_l, p + STUCK + d["line"], d["action"], pre=p,
                                      label=w["label"], reset=w["reset"], line=d["line"], pane=d["pane"])
-            for d in rows if opened else []:  # SE-219: роль с заданием осталась стоять — тревога сразу
+            for d in rows if opened else []:  # SE-219: роль с заданием осталась стоять; SE-240: перепроверка до тревоги
                 if d["kind"] and not d.get("woke"):
-                    alert(c, ctx, p, w, d)
+                    if d["role"] in c.cfg["team"]["roles"]:
+                        role_watch.watch(c, "stuck", d["role"], now_l, p + STUCK + d["line"], d["action"], pre=p,
+                                         label=w["label"], reset=w["reset"], line=d["line"], pane=d["pane"])
+                    else:  # транскрипт роли не найти — проверить нельзя
+                        alert(c, ctx, p, w, d)
             if not opened:  # D7: Esc без Enter — линия ждёт задания роли
                 w["later"] += [[d["line"], role, slug] for d in rows if d["action"].endswith(NO_TASK)]
             if any(woke):
@@ -241,7 +246,7 @@ def item_id(c, default, w, line, tz=None):
 
 def alert(c, ctx, pre, w, d):
     """SE-219: роль с заданием после подъёма стоит — событие `limit.stuck` (NERVOUS) в журнал её продукта c, coord и
-    Контролю, кроме самой роли, и пункт владельцу через очередь продукта по умолчанию ctx (как недельный лимит).
+    Контролю, кроме самой роли, и пункт владельцу ключом очереди её продукта (SE-240: чужой ключ — 404).
     Ключ события — один на линию и подъём: повтор прохода второго пункта не пишет. Сбой очереди — nerve.error
     Контролю, подъём идёт дальше."""
     role, line = d["role"] or "роль", d["line"]
@@ -255,7 +260,7 @@ def alert(c, ctx, pre, w, d):
     iid = item_id(c, c is ctx, w, line, getattr(ctx, "tz", None))
     try:
         import actions  # actions импортирует wake: импорт здесь, не в начале
-        actions.owner_item(ctx, iid, f"Нерв: {role} ({line}) стоит после лимита — нужен ввод в окне роли",
+        actions.owner_item(c, iid, f"Нерв: {role} ({line}) стоит после лимита — нужен ввод в окне роли",
                            f"{w['label']}: панель {d['pane']}, исход «{d['action']}».\n\nУ роли есть задание, но "
                            f"подъём её не разбудил, и других клавиш Нерв не нажмёт.\n\nЧто сделать: `tmux -L agents "
                            f"attach`, окно роли {role} (линия {line}). Если в строке ввода текст — оставить или "
