@@ -1,6 +1,6 @@
 """
 MCP для merge-guard (pre-tool-use-merge-guard.py): мёрж, деплой и запись в защищённую ветку через GitHub MCP, вердикт мёржа и
-подпись в очереди владельца, пути пишущих MCP-инструментов (serena и подобные). Имена — и прямые, и через хаб
+подпись в очереди задач, пути пишущих MCP-инструментов (serena и подобные). Имена — и прямые, и через хаб
 (`mcp__hub__<сервер>_1mcp_<операция>`).
 """
 import re
@@ -42,7 +42,7 @@ def oq_merge_write(tool, inp):
     keys = {k for k, v in data.items() if v is not None}
     merge_item = str(inp.get("id", "")).startswith("m-") or data.get("kind") == "merge"
     if keys & APPROVAL_FIELDS or (merge_item and keys & MERGE_ITEM_FIELDS):
-        return "вердикт или параметры мёржа в очереди владельца (sha, base, deploy, pr, cmd)"
+        return "вердикт или параметры мёржа в очереди задач (sha, base, deploy, pr, cmd)"
     return None
 
 

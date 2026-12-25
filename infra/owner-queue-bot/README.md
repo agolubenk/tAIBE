@@ -1,6 +1,6 @@
-# Бот «Очередь владельца» (@hrhelper_owner_queue_bot)
+# Бот «Очередь задач» (@hrhelper_owner_queue_bot)
 
-Telegram-бот очереди владельца. С 18.10.2026 очередь живёт в ops-консоли (`/queue`, спека
+Telegram-бот очереди задач. С 18.10.2026 очередь живёт в ops-консоли (`/queue`, спека
 [`docs/specs/owner-queue.md`](../../docs/specs/owner-queue.md)), а не в артефакте claude.ai.
 
 Бот умеет всё, что страница очереди:

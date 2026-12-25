@@ -147,6 +147,9 @@ importers:
       '@hono/zod-openapi':
         specifier: ^1.6.3
         version: 1.6.3(hono@4.13.28)(zod@4.6.7)
+      '@kaneo/agent-format':
+        specifier: workspace:*
+        version: link:../../packages/agent-format
       '@kaneo/claude-mem-reader':
         specifier: workspace:*
         version: link:../../packages/claude-mem-reader

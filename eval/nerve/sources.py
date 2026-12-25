@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Источники Нерва (П7): GitHub, очередь владельца, хвосты транскриптов, память, хаб.
+"""Источники Нерва (П7): GitHub, очередь задач, хвосты транскриптов, память, хаб.
 
 Каждый опрос пишет события в журнал с ключом идемпотентности; повторный проход ничего не дублирует.
 Тексты заметок владельца, входящих и комментариев PR в журнал не попадают — только id, вид и метки.
@@ -25,7 +25,7 @@ def run(cmd, stdin=None, timeout=30):
     return p.returncode, p.stdout, p.stderr
 
 
-# ---------- Очередь владельца ----------
+# ---------- Очередь задач ----------
 
 # ETag и последний список — в памяти процесса: демон `nerve.py run` живёт весь процесс, Ctx — один проход. Тег на
 # диске без документов после рестарта дал бы 304 без данных; рестарт стоит один полный запрос. url → (etag, docs, meta).
@@ -205,6 +205,20 @@ def route_source(source, rules, default="coord"):
     return default
 
 
+BACKUP_PREFIX = "c-backup-"        # SE-35: пункты копий баз — их сбой и ответ уходят роли release
+BACKUP_ROLE = "release"
+
+
+def backup_item(item_id):
+    """SE-35: пункт копии баз (любой c-backup-*) — по префиксу id."""
+    return str(item_id).startswith(BACKUP_PREFIX)
+
+
+def backup_failed(item_id):
+    """SE-35: пункт сбоя копии — c-backup-…-failed-…; забор и проверка копии (pull/restore) не сбой."""
+    return backup_item(item_id) and "-failed" in str(item_id)
+
+
 def poll_queue(ctx):
     q = ctx.cfg["queue"]
     lists = _oq_lists(ctx)
@@ -232,7 +246,7 @@ def poll_queue(ctx):
         if _delivered(ctx, key):
             continue
         target = ctx.for_item(c["id"], product.get(c["id"]))
-        role = ("release" if str(c["id"]).startswith("c-backup-")
+        role = (BACKUP_ROLE if backup_item(c["id"])
                 else route_source(str(it.get("source", "")), target.cfg["queue"]["source_roles"]))
         # Роль-автор без сессии (сверх доли владельца — d-team-surplus-1711 — или закрыта), а другие роли продукта живы:
         # ответ и координатору, иначе его никто не прочтёт. Живых нет вовсе (ночь, CI) — как раньше, только роли.
@@ -261,14 +275,16 @@ def poll_queue(ctx):
         _emit_to(ctx, own or ctx, f"oq:inbox:{iid}", "owner.inbox", NERVOUS if urgent else DIGEST, ["coord"],
                  f"входящее {iid} ({meta})", "queue")
     # SE-35: сбой ночной или недельной копии баз — пункт c-backup-…-failed-… — один сигнал release; ключ по id,
-    # повторный опрос того же пункта второй раз не шлёт.
+    # повторный опрос того же пункта второй раз не шлёт. Уже отвеченный владельцем пункт (checks done/choice)
+    # сигнала не даёт: первый проход после деплоя не будит роль по историческим сбоям.
+    answered = {c["id"] for c in checks
+                if (c.get("data") or {}).get("done") is True or (c.get("data") or {}).get("choice") is not None}
     for iid, it in items.items():
-        if it.get("kind") != "check" or it.get("archived") or not str(iid).startswith("c-backup-") \
-                or "-failed" not in str(iid):
+        if it.get("kind") != "check" or it.get("archived") or not backup_failed(iid) or iid in answered:
             continue
         own = ctx.for_item(iid, product.get(iid)) if product.get(iid) else ctx
-        _emit_to(ctx, own, f"oq:backup:{iid}", "backup.failed", NERVOUS, ["release"],
-                 f"сбой копии {iid}: прочитать oq_get, журнал /var/log/hrhelper-backup.log", "queue")
+        _emit_to(ctx, own, f"oq:backup:{iid}", "backup.failed", NERVOUS, [BACKUP_ROLE],
+                 f"сбой копии {iid}: прочитать oq_get, проверить журнал копий продукта", "queue")
 
 
 def _delivered(ctx, key):

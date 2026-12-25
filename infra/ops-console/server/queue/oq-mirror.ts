@@ -1,5 +1,5 @@
 /**
- * Зеркало очереди владельца (TB-28, docs/specs/owner-queue-move.md §5.3–5.4): в dual-sqlite первичное SQLite и
+ * Зеркало очереди задач (TB-28, docs/specs/owner-queue-move.md §5.3–5.4): в dual-sqlite первичное SQLite и
  * зеркало Postgres, в dual-pg — наоборот. Воркер идёт по журналу событий первичного хранилища за своим курсором,
  * копирует строку события с тем же id и текущее состояние ключа (удаления тоже); строки вложений копируются в пути
  * записи (oqWrite). Сбой зеркала не валит запрос: счётчик oq_mirror_fail и строка в журнал, сверка докопирует.
@@ -151,6 +151,9 @@ export async function reconcileQueue(kind: 'window' | 'full'): Promise<Reconcile
   const targetDocs = new Map((await raw.readDocs(target)).map((d) => [`${d.collection}\0${d.id}`, d]))
   let keys: Array<[string, string]>
   if (kind === 'full') {
+    // Полная сверка уже прошла по всему хранилищу: окно следующих проходов начинается с текущего конца журнала,
+    // иначе окно заново перечитывало бы весь журнал с прошлой метки (ревью TB-28).
+    maxEvent = Math.max(from, (await raw.eventRange(source)).max)
     keys = [...new Set([...(await raw.readDocs(source)).map((d) => `${d.collection}\0${d.id}`), ...targetDocs.keys()])].map((k) => {
       const [collection, id] = k.split('\0')
       return [collection!, id!] as [string, string]

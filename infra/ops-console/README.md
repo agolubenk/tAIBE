@@ -461,7 +461,7 @@ email оператора в `restarts[].by`. Расписание — по ум�
 (полномочие `platform.metrics`); если отчёт старше 36 ч (недельный — 8 дн.), совет видит строку «не
 приходил N дн.».
 
-## Очередь владельца (`/queue`, `/api/oq/v1`)
+## Очередь задач (`/queue`, `/api/oq/v1`)
 
 Переехала 18.10.2026 из артефакта claude.ai (спека `docs/specs/owner-queue.md`). Сюда сводятся решения, мёржи,
 команды на сервере, ручные проверки и «Ход работ». Агенты любых аккаунтов Claude и любые ИИ-клиенты пишут через API
@@ -576,7 +576,7 @@ CLI — на сервере `docker compose … exec ops-console node server-dis
 | `sqlite` | SQLite консоли | — | SQLite; Postgres не трогается |
 | `dual-sqlite` | SQLite консоли | Postgres | SQLite; зеркало догоняет журнал событий |
 | `dual-pg` | Postgres (`oq.docs/events/files`) | SQLite | Postgres; блокировка `pg_advisory_xact_lock` в каждой транзакции записи |
-| `pg` | Postgres | — | Postgres; файл SQLite — только чтение (архив) |
+| `pg` | Postgres | — | Postgres; SQLite-файл не используется и остаётся архивом (права на файл консоль не меняет) |
 
 | Переменная | Что задаёт |
 |---|---|
@@ -586,7 +586,7 @@ CLI — на сервере `docker compose … exec ops-console node server-dis
 
 При старте в режимах с Postgres консоль сверяет колонки схемы `oq` с миграцией досок (0085) и отказывает старту,
 если Postgres — первичный, а по `max(id)` событий он отстаёт от второго хранилища. В `dual-sqlite` сбой Postgres
-выключает зеркало (счётчик `oq_mirror_fail` в журнале консоли), очередь отвечает из SQLite. Зеркало и сверка (окно
+выключает зеркало (счётчик `oq_mirror_fail` в журнале консоли и в `GET /api/health` полем `oqStore`), очередь отвечает из SQLite. Зеркало и сверка (окно
 раз в 15 минут, полная раз в сутки) идут в планировщике; строки вложений копируются в пути записи. Ранбук переезда —
 `docs/ops/owner-queue-move-runbook.md`, дымовой прогон — `node scripts/oq-smoke.mjs`.
 

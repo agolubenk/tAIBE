@@ -1,4 +1,4 @@
-// Очередь владельца: права по полям (ответ владельца агенту не менять), правило planEnd, версии, ETag,
+// Очередь задач: права по полям (ответ владельца агенту не менять), правило planEnd, версии, ETag,
 // страница /queue (скрипты — файлами с хэшем, CSP без nonce) и подмена базы, мёрж по закреплённому SHA с [skip ci]
 // и запретом во время деплоя.
 import { createHash } from 'node:crypto'
@@ -14,7 +14,7 @@ import { OPEN_RULE_JS, oqItemState } from '../server/queue/open-rule'
 import { SHIM_JS } from '../server/queue/page-scripts'
 import { createToken, revokeToken } from '../server/queue/auth'
 import { mergePlan, mergeRequestBody, setGithubTransportForTests, type GithubResponse } from '../server/queue/github'
-import { TRACK_COLOR, deleteDoc, importDoc, writeDoc } from '../server/queue/store'
+import { TRACK_COLOR, deleteDoc, importDoc, unpackB64, writeDoc } from '../server/queue/store'
 import { getGithubSettings, writeSetting } from '../server/settings/store'
 import { encryptSecret } from '../server/lib/crypto'
 
@@ -1258,6 +1258,35 @@ describe('OPS-18 AC-3: правка команды после ответа во�
     const changedAfter = await a.patch('/db/items/s-cmd-reopen', { data: { after: 'новое' } })
     expect(changedAfter.status).toBe(200)
     expect(oqItemState('server', (await a.get('/db/checks/s-cmd-reopen')).json.data)).toBe('again')
+  })
+
+  it('OPS-18 AC-3: полный PUT и PATCH с теми же командами не переоткрывают упакованный пункт', async () => {
+    const b64 = Buffer.from('z'.repeat(600)).toString('base64')
+    const cmd = `echo ${b64} | base64 -d | bash`
+    const cmd2 = `echo ${b64} | base64 -d | bash --rollback`
+    const a = bearer(agent)
+    const o = bearer(owner)
+    await o.put('/db/items/s-b64-answer', { data: { kind: 'server', title: 'Base64 и ответ', cmd, cmd2 } })
+    expect((await o.patch('/db/checks/s-b64-answer', { data: { done: true, at: '2026-10-22T10:00:00.000Z' } })).status).toBe(200)
+    const item = await a.get('/db/items/s-b64-answer')
+    expect(item.json.data).toMatchObject({ cmd, cmd2 })
+    await a.put('/db/items/s-b64-answer', { data: item.json.data })
+    await a.patch('/db/items/s-b64-answer', { data: { cmd, cmd2 } })
+    const same = await a.get('/db/checks/s-b64-answer')
+    expect(same.json.data.cmdChangedAt).toBeUndefined()
+    expect(oqItemState('server', same.json.data)).toBe('done')
+    await a.patch('/db/items/s-b64-answer', { data: { cmd2: `${cmd2} extra` } })
+    expect(oqItemState('server', (await a.get('/db/checks/s-b64-answer')).json.data)).toBe('again')
+  })
+
+  it('OPS-18 AC-2: клиентское b64 не принимается, развёртка ограничена по длине', async () => {
+    const a = bearer(agent)
+    await a.put('/db/items/s-b64-guard', { data: { kind: 'server', title: 'Защита b64', b64: 'A'.repeat(400), cmd: '{{b64}} '.repeat(10) } })
+    const got = await a.get('/db/items/s-b64-guard')
+    expect(got.json.data).toMatchObject({ cmd: '{{b64}} '.repeat(10) })
+    expect(got.json.data.b64).toBeUndefined()
+    expect(unpackB64({ b64: 'A'.repeat(400), cmd: '{{b64}} '.repeat(100) })).toMatchObject({ cmd: '{{b64}} '.repeat(100) })
+    expect(unpackB64({ b64: 'A'.repeat(8001), cmd: '{{b64}}' })).toMatchObject({ cmd: '{{b64}}' })
   })
 })
 

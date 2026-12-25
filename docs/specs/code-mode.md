@@ -29,7 +29,7 @@ API инструментов, песочница его исполняет, пр
 | Источник | Вызовов | Доля результатов | Средний ответ | Токен × последующие ходы, млн |
 |---|---|---|---|---|
 | Bash | 4903 | 45,3 % | 1,2 КБ | 218 |
-| очередь владельца (`oq_*`) | 848 | 16,9 % | 2,7 КБ | 86 |
+| очередь задач (`oq_*`) | 848 | 16,9 % | 2,7 КБ | 86 |
 | claude-mem (`work_state_*`) | 810 | 12,4 % | 2,0 КБ | 54 |
 | context-mode | 269 | 9,8 % | 4,9 КБ | 52 |
 | t-boards | 958 | 6,1 % | 0,9 КБ | 31 |
@@ -84,7 +84,7 @@ Codex, Continue, Kimi — через свой shell (R-035 в `boards/docs/t-boa
     `GET …/cards/{taskId}/context`, а не `get_task` + комментарии.
     Уведомления прочитанными не помечаются: `GET /api/notification` только читает
     (`boards/apps/api/src/notification/controllers/get-notifications.ts`, проверено 13.11);
-  - `queue`: HTTP API очереди владельца, токен как у `queue_focus.py` (env или `secret_cmd` из
+  - `queue`: HTTP API очереди задач, токен как у `queue_focus.py` (env или `secret_cmd` из
     `instances/_shared.json`), токен по продукту (OPS-51);
   - `mem`: `~/.claude-mem/claude-mem.db` только на чтение, как прокси TB-113 (`boards/deploy/vps/mac/card-memory-db.mjs`).
     URI `file:…?mode=ro`, без `immutable=1`: при живом писателе он даёт несогласованное чтение. Соединение —

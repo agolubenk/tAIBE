@@ -299,6 +299,11 @@ def cmd_auto(sx, a):
     procs, rows = R.scan(sx, a.idle_hours, True, roots, a.superseded_idle_hours)
     if a.apply and apply_refusal(procs):
         return L.die(apply_refusal(procs))
+    try:  # SE-102: часовой подсчёт живых сессий по продукту и роли — тот же проход, без отдельного ps
+        import session_health
+        session_health.record(rows, time.time(), str(L.ldir()))
+    except Exception:  # счёт не должен останавливать уборку
+        pass
     ctx = {"protect": R.ancestors(procs, os.getpid()), "roots": roots, "keep": keep, "holders": role_holders(rows)}
     for r in rows:
         r["auto"], r["auto_why"] = decide(sx, procs, r, ctx, a)

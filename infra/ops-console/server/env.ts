@@ -29,7 +29,7 @@ export interface OpsEnv {
   isProduction: boolean
   databaseUrl: string
   databaseAuthToken: string | undefined
-  /** Хранилище очереди владельца (TB-28, docs/specs/owner-queue-move.md §5.3). По умолчанию sqlite. */
+  /** Хранилище очереди задач (TB-28, docs/specs/owner-queue-move.md §5.3). По умолчанию sqlite. */
   oqStore: OqStoreMode
   /** Postgres досок для очереди (`oq_console`); в режиме sqlite не читается. */
   oqPgUrl: string | undefined

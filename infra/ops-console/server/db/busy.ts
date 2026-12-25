@@ -17,12 +17,14 @@ export function isBusyError(err: unknown, depth = 0): boolean {
 }
 
 /**
- * Хранилище очереди недоступно (Postgres досок не отвечает, нет связи, истёк lock_timeout) — 503, а не 500: спека
- * TB-28 §5.7. Коды сетевых ошибок Node и классы SQLSTATE 08 / 57P0x / 55P03 / 53300 — в cause-цепочке drizzle.
+ * Хранилище очереди недоступно (Postgres досок не отвечает, нет связи, истёк lock_timeout или statement_timeout) —
+ * 503, а не 500: спека TB-28 §5.7. Это не только SQLITE_BUSY: классы SQLSTATE 08 (обрыв связи), 57P0x (выключение
+ * сервера), 55P03 (lock_not_available), 53300 (too_many_connections), 57014 (query_canceled — statement_timeout роли),
+ * 25P03 (idle_in_transaction_session_timeout роли) и сетевые коды Node — всё в cause-цепочке drizzle.
  */
 const UNAVAILABLE_CODES = new Set([
   'ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'ETIMEDOUT', 'EHOSTUNREACH', 'EPIPE', 'EAI_AGAIN',
-  '08000', '08001', '08003', '08006', '57P01', '57P02', '57P03', '55P03', '53300', '57014',
+  '08000', '08001', '08003', '08006', '57P01', '57P02', '57P03', '55P03', '53300', '57014', '25P03',
 ])
 
 export function isDbUnavailableError(err: unknown, depth = 0): boolean {

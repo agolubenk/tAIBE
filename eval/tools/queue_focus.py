@@ -248,7 +248,8 @@ def plan_next(rows, top=5):
         free_all += [(rank, rid, i, cards) for i in free]
     urgent = [p for p in free_all if p[2]['bug'] and p[2]['priority'].lower() in URGENT_BUGS]
     urgent.sort(key=lambda p: (RANK.get(p[2]['priority'].lower(), 4), p[0]))
-    rest = [p for p in free_all if p not in urgent]
+    urgent_keys = {p[2]['key'] for p in urgent}
+    rest = [p for p in free_all if p[2]['key'] not in urgent_keys]
     out, done = [], set()
     for rank, rid, i, cards in urgent + rest:
         if i['key'] in done:

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * Дымовой прогон контракта очереди владельца /api/oq/v1 (TB-28 (d), docs/specs/owner-queue-move.md §9 п. 3):
+ * Дымовой прогон контракта очереди задач /api/oq/v1 (TB-28 (d), docs/specs/owner-queue-move.md §9 п. 3):
  * списки, окно ?open=1, дельта /changes, история, вложения и (при токене владельца) запись, 409 на устаревшей версии
  * и удаление временного пункта. Клиенты (MCP, Нерв, queue_focus.py) не меняются: один и тот же прогон годится в
  * каждом режиме OQ_STORE — sqlite, dual-sqlite, dual-pg, pg.
@@ -73,6 +73,15 @@ if (OWNER) {
   await step('PATCH с устаревшей версией → 409', () => call('PATCH', `/db/items/${id}`, AGENT, { data: { source: 'oq-smoke-2' }, ifVersion: ver - 1 >= 1 ? ver - 1 : 0 }), [409])
   await step('PATCH по версии → 200', () => call('PATCH', `/db/items/${id}`, AGENT, { data: { source: 'oq-smoke-2' }, ifVersion: ver }))
   await step('GET /db/items/:id после правки', () => call('GET', `/db/items/${id}`, AGENT))
+  if (delta.ok && delta.body?.cursor) {
+    const d = await step('GET /changes?col=items&since=… после записи', () =>
+      call('GET', `/changes?col=items&since=${encodeURIComponent(delta.body.cursor)}`, AGENT),
+    )
+    const ids = Array.isArray(d.body?.changes?.items?.docs) ? d.body.changes.items.docs.map((x) => x.id) : []
+    const ok = d.ok && ids.includes(id)
+    results.push({ name: 'дельта /changes после записи содержит временный пункт', ok, status: d.status })
+    if (!ok) console.error(`✗ дельта /changes не вернула ${id}`)
+  }
   await step('DELETE временного пункта', () => call('DELETE', `/db/items/${id}`, OWNER), [200, 204])
 
   // Вложения: временное входящее, загрузка файла (INSERT … ON CONFLICT в oq-write), список, удаление вместе с пунктом.

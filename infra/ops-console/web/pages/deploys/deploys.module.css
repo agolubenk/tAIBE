@@ -136,7 +136,7 @@
   overflow-wrap: anywhere;
 }
 
-/* Колонка «Связь» таблицы деплоев (QueueLinks.tsx): пункты очереди владельца, по одному в строку. */
+/* Колонка «Связь» таблицы деплоев (QueueLinks.tsx): пункты очереди задач, по одному в строку. */
 .relation {
   display: grid;
   justify-items: start;

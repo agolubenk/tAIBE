@@ -237,12 +237,22 @@ export function startServer({ port = PORT, upstream = UPSTREAM, keys = keyStore(
         const refs = raw.includes('tool_reference');
         // в JSON-строке `\p{` записано как `\\p{`: признак без парсинга
         const unicode = raw.includes('\\\\p{') || raw.includes('\\\\P{');
-        // быстрый путь: без tool_reference и без `\p{` в теле — уходит как есть, без парсинга
-        if ((refs || unicode) && (req.headers['content-type'] || '').includes('json')) {
-          const parsed = JSON.parse(raw.toString('utf8'));
-          if (refs) rewritten = rewriteToolReferences(parsed).count;
-          if (unicode) patterns = stripUnicodePatterns(parsed.tools).count;
-          body = rewritten || patterns ? Buffer.from(JSON.stringify(parsed), 'utf8') : raw;
+        // быстрый путь: без tool_reference и без `\p{` в теле — уходит как есть, без парсинга.
+        // OPS-130: тело с признаками разбираем и без content-type: json (клиент мог не прислать заголовок).
+        if (refs || unicode) {
+          let parsed = null;
+          try {
+            parsed = JSON.parse(raw.toString('utf8'));
+          } catch {
+            parsed = null;
+          }
+          if (parsed && typeof parsed === 'object') {
+            if (refs) rewritten = rewriteToolReferences(parsed).count;
+            if (unicode) patterns = stripUnicodePatterns(parsed.tools).count;
+            body = rewritten || patterns ? Buffer.from(JSON.stringify(parsed), 'utf8') : raw;
+          } else {
+            body = raw;
+          }
         } else {
           body = raw;
         }

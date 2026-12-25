@@ -793,7 +793,7 @@ def build_mem_db(path):
         created_at TEXT, created_at_epoch INTEGER, synced_at TEXT, origin_device_id TEXT,
         origin_local_id TEXT, sync_rev TEXT)""")
     rows = [
-        (1, "tAIBE", "SE-160: рецепт inbox", "очередь владельца", "2026-12-18T10:00:00Z", 1863559200),
+        (1, "tAIBE", "SE-160: рецепт inbox", "очередь задач", "2026-12-18T10:00:00Z", 1863559200),
         (2, "tAIBE", "SE-161: рецепт brief по карточке ca65jtqfzgnm9g9ocprvj2ju", "code mode",
          "2026-12-19T09:00:00Z", 1863645600),
         (3, "tAIBE", "мёрж taibe-m-93 закрыт", "SE-109", "2026-12-17T08:00:00Z", 1863465600),
