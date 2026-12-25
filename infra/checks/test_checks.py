@@ -480,6 +480,7 @@ class ChecksTest(unittest.TestCase):
 
     def test_data(self):
         write(self.root, 'bad.json', '{"a": 1,}')
+        write(self.root, 'dup.json', '{"a": 1, "a": 2}')
         write(self.root, 'tsconfig.json', '{ // comments are fine here\n}')
         write(self.root, 'log.jsonl', '{"a": 1}\nnot json\n')
         write(self.root, 'eval/board/plan-1.json', json.dumps({'projects': [{'key': 'P', 'cards': [
@@ -495,6 +496,8 @@ class ChecksTest(unittest.TestCase):
         got = self.findings('data')
         paths = {(p, m) for _, level, p, m in got if level == 'error'}
         self.assertIn(('bad.json', 'invalid JSON'), paths)
+        raw = self.findings_raw('data')
+        self.assertTrue(any(f.path == 'dup.json' and "duplicate key 'a'" in f.message for f in raw))
         self.assertNotIn(('tsconfig.json', 'invalid JSON'), paths)
         self.assertIn(('log.jsonl', 'invalid JSON line'), paths)
         plan = {m for p, m in paths if p == 'eval/board/plan-1.json'}

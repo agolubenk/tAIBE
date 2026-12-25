@@ -33,6 +33,15 @@ OQ_SQL = re.compile(r'''\boq"?\s*\.\s*"?(docs|events|files)\b|\bschema\s+"?oq\b|
                     r'''pgSchema\(\s*['"`]oq['"`]''', re.IGNORECASE)
 
 
+def _unique_keys(pairs):
+    seen = {}
+    for key, value in pairs:
+        if key in seen:
+            raise ValueError("duplicate key %r" % key)
+        seen[key] = value
+    return seen
+
+
 def json_files(root, files):
     out = []
     for path in files:
@@ -42,7 +51,7 @@ def json_files(root, files):
         if path.endswith('.json') and not any(m in path for m in JSONC):
             try:
                 with open(full, encoding='utf-8') as f:
-                    json.load(f)
+                    json.load(f, object_pairs_hook=_unique_keys)
             except (ValueError, UnicodeDecodeError) as e:
                 out.append(Finding('data', 'error', path, getattr(e, 'lineno', 0), 'invalid JSON: %s' % str(e)[:120]))
         elif path.endswith('.jsonl'):
@@ -50,7 +59,7 @@ def json_files(root, files):
                 for n, line in enumerate(f, 1):
                     if line.strip():
                         try:
-                            json.loads(line)
+                            json.loads(line, object_pairs_hook=_unique_keys)
                         except ValueError as e:
                             out.append(Finding('data', 'error', path, n, 'invalid JSON line: %s' % str(e)[:100]))
     return out
