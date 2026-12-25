@@ -39,6 +39,7 @@
 - **OPS-67 — claude-mem: автозахват во всех харнессах Mac и Windows, локальный fallback и watchdog** (2026-12-25 · `1be61ec1d` (#823), `bc685e5e5` (#830) · OPS-67) — мост `claude-mem-capture-bridge.py` кормит воркер из Continue, Goose и VS Code Copilot (пути по платформе); transcript-watch для Copilot CLI и Codex; Windows-установщик (`claude-mem-setup-windows.py`) раскладывает скрипты, watcher-схемы и автозагрузку; локальный fallback Ollama Qwythos-9B (`claude-mem-qwythos9b`) проверен реальным исчерпанием квоты Claude; watchdog и MCP-доступ проверены. #infra #bug
 
 - **OPS-124 — local-leaves: чаты сервиса через /api/v1/runs вместо удалённого /api/tasks** (2026-12-25 · `c83a5420e` (#815) · OPS-124) — в Open WebUI 0.14 маршрут `/api/tasks` удалён, SPA-фолбэк отдавал HTML; `owui.active_chats()` спрашивает `/api/v1/runs` (`runs`), старый `/api/tasks` — запасной; 3 теста в `test_owui.py`. #bug
+- **OPS-152 — Нерв: спят и coord, и release — один пункт владельцу; сбой записи не теряет пачку** (2026-12-25 · `6366d4cc7` (#843) · OPS-152) — `eval/nerve/asleep.py`: если tap мёртв у обеих ролей, событие `role.asleep` прочесть некому — заводится один пункт владельцу (`c-asleep-<ддмм-чч>`, GET-первый, как `limit.stuck`; выключается `queue.owner_items`/`deliver`); `tell()` возвращает False при сбое записи в журнал — пачка `new/held` не очищается, событие уйдёт в следующем проходе; 2 новых теста в `test_asleep.py` (15 всего). #infra #bug
 
 ### 2026-11
 
