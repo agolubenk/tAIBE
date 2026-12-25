@@ -19,6 +19,7 @@ import {
   copyTaskAssetObject,
   createProjectBackgroundUploadUrl,
   createTaskImageUploadUrl,
+  deleteS3Object,
   getFileExtension,
   isImageContentType,
   parseBoolean,
@@ -479,6 +480,48 @@ describe("S3 helpers", () => {
         "kaneo/workspace/w1/project/p1/task/t1/descriptions/report.png",
       Key: key,
     });
+  });
+
+  it("bounds object deletion with a 10 s abort deadline", async () => {
+    process.env.S3_ENDPOINT = "https://storage.example.test";
+    process.env.S3_BUCKET = "kaneo";
+    process.env.S3_ACCESS_KEY_ID = "test-access-key";
+    process.env.S3_SECRET_ACCESS_KEY = "test-secret-key";
+    const timeout = vi.spyOn(AbortSignal, "timeout");
+
+    const send = vi
+      .spyOn(S3Client.prototype, "send")
+      .mockResolvedValue(undefined as never);
+
+    await deleteS3Object("workspace/w1/project/p1/task/t1/a.png");
+
+    expect(timeout).toHaveBeenCalledWith(10_000);
+    expect(send).toHaveBeenCalledOnce();
+    expect(
+      (send.mock.calls[0]?.[1] as { abortSignal?: AbortSignal } | undefined)
+        ?.abortSignal,
+    ).toBeInstanceOf(AbortSignal);
+  });
+
+  it("fails deletion when the provider exceeds the deadline", async () => {
+    process.env.S3_ENDPOINT = "https://storage.example.test";
+    process.env.S3_BUCKET = "kaneo";
+    process.env.S3_ACCESS_KEY_ID = "test-access-key";
+    process.env.S3_SECRET_ACCESS_KEY = "test-secret-key";
+    vi.spyOn(AbortSignal, "timeout").mockReturnValue(AbortSignal.abort());
+
+    vi.spyOn(S3Client.prototype, "send").mockImplementation((async (
+      _command: unknown,
+      options?: { abortSignal?: AbortSignal },
+    ) => {
+      if (options?.abortSignal?.aborted)
+        throw Object.assign(new Error("aborted"), { name: "AbortError" });
+      return undefined;
+    }) as never);
+
+    await expect(
+      deleteS3Object("workspace/w1/project/p1/task/t1/a.png"),
+    ).rejects.toMatchObject({ name: "AbortError" });
   });
 
   it("resolveS3Credentials returns explicit credentials when both keys are set", () => {
