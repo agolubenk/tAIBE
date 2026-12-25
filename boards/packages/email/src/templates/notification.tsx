@@ -43,10 +43,10 @@ export type NotificationEmailProps = {
 
 const messages = {
   en: {
-    preview: "You have a new Kaneo notification",
+    preview: "You have a new tAI-Boards notification",
     subtitle: "A notification matched your delivery preferences.",
-    footer: "Kaneo notification",
-    actionLabel: "Open in Kaneo",
+    footer: "tAI-Boards notification",
+    actionLabel: "Open in tAI-Boards",
     openTask: "Open task",
     manage: "Manage notifications",
     priority: {
@@ -57,10 +57,10 @@ const messages = {
     },
   },
   ru: {
-    preview: "Новое уведомление Kaneo",
+    preview: "Новое уведомление tAI-Boards",
     subtitle: "Уведомление пришло по настройкам доставки.",
-    footer: "Уведомление Kaneo",
-    actionLabel: "Открыть в Kaneo",
+    footer: "Уведомление tAI-Boards",
+    actionLabel: "Открыть в tAI-Boards",
     openTask: "Открыть задачу",
     manage: "Настроить уведомления",
     priority: {

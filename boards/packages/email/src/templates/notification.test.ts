@@ -13,9 +13,9 @@ describe("NotificationEmail", () => {
         locale: "ru-RU",
       }),
     );
-    expect(html).toContain("Открыть в Kaneo");
+    expect(html).toContain("Открыть в tAI-Boards");
     expect(html).toContain("Уведомление пришло по настройкам доставки.");
-    expect(html).not.toContain("Open in Kaneo");
+    expect(html).not.toContain("Open in tAI-Boards");
   });
 
   it("falls back to English for a locale it does not speak", async () => {
@@ -27,7 +27,7 @@ describe("NotificationEmail", () => {
         locale: "ja-JP",
       }),
     );
-    expect(html).toContain("Open in Kaneo");
+    expect(html).toContain("Open in tAI-Boards");
     expect(html).toContain("A notification matched your delivery preferences.");
   });
 

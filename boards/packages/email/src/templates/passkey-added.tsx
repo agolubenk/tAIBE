@@ -32,7 +32,7 @@ export type PasskeyAddedEmailProps = RequestContext & {
 const messages = {
   en: {
     preview: (name: string) =>
-      `The passkey "${name}" can now sign in to your Kaneo account.`,
+      `The passkey "${name}" can now sign in to your tAI-Boards account.`,
     title: "A passkey was added",
     subtitle: (name: string) =>
       `The passkey "${name}" was added to your account. It signs in without a password.`,
@@ -41,12 +41,12 @@ const messages = {
     noteTitle: "Was it you?",
     note: (days: number) =>
       `Then there is nothing to do. If it wasn't you, open the link: it removes this key, the API keys made after it, and signs out every session. The link works for ${days} days.`,
-    footer: "Kaneo security email",
+    footer: "tAI-Boards security email",
     unnamed: (date: string) => `Passkey from ${date}`,
   },
   ru: {
     preview: (name: string) =>
-      `С ключом входа «${name}» теперь можно войти в аккаунт Kaneo.`,
+      `С ключом входа «${name}» теперь можно войти в аккаунт tAI-Boards.`,
     title: "Добавлен ключ входа",
     subtitle: (name: string) =>
       `К аккаунту добавлен ключ входа «${name}». С ним вход идёт без пароля.`,
@@ -55,14 +55,15 @@ const messages = {
     noteTitle: "Это были вы?",
     note: (days: number) =>
       `Тогда ничего делать не нужно. Если это были не вы, откройте ссылку: она удалит этот ключ и API-ключи, созданные после него, и завершит все сессии. Ссылка действует ${days} дн.`,
-    footer: "Письмо безопасности Kaneo",
+    footer: "Письмо безопасности tAI-Boards",
     unnamed: (date: string) => `Ключ входа от ${date}`,
   },
 } as const;
 
 const subjects = {
-  en: (name: string) => `A passkey was added to your Kaneo account: ${name}`,
-  ru: (name: string) => `К аккаунту Kaneo добавлен ключ входа: ${name}`,
+  en: (name: string) =>
+    `A passkey was added to your tAI-Boards account: ${name}`,
+  ru: (name: string) => `К аккаунту tAI-Boards добавлен ключ входа: ${name}`,
 } as const;
 
 /** The name the email shows: the key's own, or «Passkey from <date>». */

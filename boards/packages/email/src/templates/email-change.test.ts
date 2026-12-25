@@ -61,7 +61,7 @@ describe("EmailChangeConfirmEmail (TB-31 R-4)", () => {
     expect(html).toContain("Подтвердите новый адрес");
     expect(html).toContain("Это не мой запрос:");
     expect(html).toContain("Ссылки действуют 24 ч.");
-    expect(html).toContain("как новый email аккаунта в Kaneo");
+    expect(html).toContain("как новый email аккаунта в tAI-Boards");
     expect(html).toContain("Сведения о запросе");
     expect(html).toContain("Firefox на Linux");
     expect(html).toContain("Справка");
@@ -69,9 +69,9 @@ describe("EmailChangeConfirmEmail (TB-31 R-4)", () => {
   });
 
   it.each([
-    ["new", "de-DE", "Confirm the new email for your Kaneo account"],
-    ["new", "xx", "Confirm the new email for your Kaneo account"],
-    ["old", "ru-RU", "Подтвердите смену email аккаунта Kaneo"],
+    ["new", "de-DE", "Confirm the new email for your tAI-Boards account"],
+    ["new", "xx", "Confirm the new email for your tAI-Boards account"],
+    ["old", "ru-RU", "Подтвердите смену email аккаунта tAI-Boards"],
   ] as const)("subject %s in %s", (step, locale, subject) => {
     expect(emailChangeConfirmSubject(step, locale)).toBe(subject);
   });
@@ -97,7 +97,7 @@ describe("EmailChangeNoticeEmail (TB-31 R-4)", () => {
       }),
     );
     expect(html).toContain(
-      "An administrator of this Kaneo instance set the account&#x27;s email to m***@example.com",
+      "An administrator of this tAI-Boards instance set the account&#x27;s email to m***@example.com",
     );
     expect(html).toContain("Every session was signed out");
     expect(html).not.toContain("Reset the password");
@@ -118,17 +118,17 @@ describe("EmailChangeNoticeEmail (TB-31 R-4)", () => {
 
   it("subjects", () => {
     expect(emailChangeNoticeSubject("changed", "ru-RU")).toBe(
-      "Email аккаунта Kaneo изменён",
+      "Email аккаунта tAI-Boards изменён",
     );
     expect(emailChangeNoticeSubject("not-me", "ru")).toBe(
-      "Смените пароль аккаунта Kaneo",
+      "Смените пароль аккаунта tAI-Boards",
     );
     // English and Russian only (owner, 12.12): another language gets English
     expect(emailChangeNoticeSubject("admin-changed", "de")).toBe(
-      "An administrator changed the email of your Kaneo account",
+      "An administrator changed the email of your tAI-Boards account",
     );
     expect(emailChangeNoticeSubject("admin-changed", "ru")).toBe(
-      "Администратор изменил email аккаунта Kaneo",
+      "Администратор изменил email аккаунта tAI-Boards",
     );
   });
 });

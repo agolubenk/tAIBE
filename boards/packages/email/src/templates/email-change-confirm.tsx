@@ -58,20 +58,20 @@ const lifetime = {
 const messages: Record<"new" | "old", Record<keyof typeof fallback, Copy>> = {
   new: {
     en: {
-      subject: "Confirm the new email for your Kaneo account",
+      subject: "Confirm the new email for your tAI-Boards account",
       title: "Confirm the new email",
       subtitle: (target) =>
-        `Someone asked to use ${target} as the email of a Kaneo account. Confirm it if it was you. The account keeps its current email until that address confirms too.`,
+        `Someone asked to use ${target} as the email of a tAI-Boards account. Confirm it if it was you. The account keeps its current email until that address confirms too.`,
       cta: "Confirm",
       denyTitle: "Not your request?",
       deny: "Then open the link below: the request is removed and this address is not used.",
       denyLabel: "This isn't my request:",
     },
     ru: {
-      subject: "Подтвердите новый адрес для аккаунта Kaneo",
+      subject: "Подтвердите новый адрес для аккаунта tAI-Boards",
       title: "Подтвердите новый адрес",
       subtitle: (target) =>
-        `Кто-то указал ${target} как email аккаунта Kaneo. Если это были вы, подтвердите. Email аккаунта не изменится, пока смену не подтвердят и с текущего адреса.`,
+        `Кто-то указал ${target} как email аккаунта tAI-Boards. Если это были вы, подтвердите. Email аккаунта не изменится, пока смену не подтвердят и с текущего адреса.`,
       cta: "Подтвердить",
       denyTitle: "Вы этого не запрашивали?",
       deny: "Тогда откройте ссылку ниже: запрос удалится, и этот адрес не будет использован.",
@@ -80,7 +80,7 @@ const messages: Record<"new" | "old", Record<keyof typeof fallback, Copy>> = {
   },
   old: {
     en: {
-      subject: "Confirm the email change of your Kaneo account",
+      subject: "Confirm the email change of your tAI-Boards account",
       title: "Confirm the email change",
       subtitle: (target) =>
         `The new address ${target} is confirmed. Confirm the change here, and the account signs in with the new address. Other sessions are signed out.`,
@@ -90,7 +90,7 @@ const messages: Record<"new" | "old", Record<keyof typeof fallback, Copy>> = {
       denyLabel: "This wasn't me:",
     },
     ru: {
-      subject: "Подтвердите смену email аккаунта Kaneo",
+      subject: "Подтвердите смену email аккаунта tAI-Boards",
       title: "Подтвердите смену email",
       subtitle: (target) =>
         `Новый адрес ${target} подтверждён. Подтвердите смену здесь, и вход в аккаунт пойдёт по новому адресу. Остальные сессии будут завершены.`,
