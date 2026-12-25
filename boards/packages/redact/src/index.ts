@@ -9,6 +9,7 @@ export { looksLikePassphrase, looksLikeSecret } from "./value-shape.js";
 
 import { NAME_PATTERNS } from "./names.js";
 import { pem } from "./pem.js";
+import { aiMemoryDetectors } from "./ai-memory.js";
 
 export type SecretKind =
   | "api_key"
@@ -457,6 +458,7 @@ const detectors: Detector[] = [
   secretAssignment,
   passphraseAssignment,
   ...nameAssignments,
+  ...aiMemoryDetectors,
   base64Blob,
 ];
 
