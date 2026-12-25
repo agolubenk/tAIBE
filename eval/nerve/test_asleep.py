@@ -8,6 +8,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from datetime import timedelta
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -158,6 +159,28 @@ class AsleepTest(unittest.TestCase):
         self.task("coord")
         self.go(6)
         self.assertEqual([r["to"] for r in self.told()], [["release"]])
+
+    def test_both_asleep_give_one_owner_item(self):  # OPS-152
+        self.ctx.deliver = True
+        self.tap("release")
+        self.tap("coord")
+        self.task("release", "coord")
+        items = []
+        with mock.patch("actions.owner_item", side_effect=lambda *a: items.append(a)):
+            self.go(6)
+        self.assertEqual(len({a[1] for a in items}), 1)
+        self.assertIn("coord и release", items[0][2])
+
+    def test_a_failed_journal_write_keeps_the_batch_for_the_next_pass(self):  # OPS-152
+        self.tap()
+        seq = self.task("release")
+        with mock.patch.object(self.ctx, "emit", side_effect=RuntimeError("диск")):
+            self.go(6)
+        self.assertEqual(self.told(), [])
+        self.go(3)
+        got = self.told()
+        self.assertEqual(len(got), 1)
+        self.assertIn(f"seq {seq}", got[0]["text"])
 
     def test_an_old_task_is_not_raised(self):  # the first pass after the rollout
         self.tap()
