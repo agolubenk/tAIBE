@@ -39,7 +39,17 @@ def launcher_path(explicit=None):
     found = shutil.which("claude-mem")
     if found:
         return found
-    for path in (os.path.expanduser("~/.local/bin/claude-mem"), "/opt/homebrew/bin/claude-mem"):
+    local_bin = os.path.expanduser("~/.local/bin/claude-mem")
+    local_app_data = os.environ.get("LOCALAPPDATA", "")
+    candidates = [
+        local_bin,
+        local_bin + (".exe" if os.name == "nt" else ""),
+        local_bin + (".cmd" if os.name == "nt" else ""),
+        "/opt/homebrew/bin/claude-mem",
+    ]
+    if local_app_data:
+        candidates.append(os.path.join(local_app_data, "claude-mem", "bin", "claude-mem.exe"))
+    for path in candidates:
         if os.path.exists(path):
             return path
     return None
@@ -49,9 +59,11 @@ def restart_worker(launcher=None, timeout=60):
     exe = launcher_path(launcher)
     if not exe:
         return False
+    command = [exe, "restart"]
     try:
         result = subprocess.run(
-            [exe, "restart"], timeout=timeout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
+            command, timeout=timeout, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            shell=os.name == "nt" and exe.lower().endswith((".cmd", ".bat")),
         )
         return result.returncode == 0
     except Exception:

@@ -372,6 +372,15 @@ context7, t-boards и включённые коннекторы. Очереди 
 | `markitdown`, `context7` | Документы → markdown; документация библиотек | — |
 | `notion`, `sentry`, `cloudflare` | Remote, после OAuth | — |
 
+### claude-mem: автозахват на Windows
+
+`claude-mem-capture-bridge.py` и `claude-mem-watchdog.py` — обычные Python-скрипты. На Windows их ставит
+`python infra\mcp-hub\claude-mem-setup-windows.py` (Python 3.10+): копирует оба скрипта в `%USERPROFILE%\.claude-mem`,
+добавляет в `transcript-watch.json` схемы Codex и Copilot CLI, включает
+`CLAUDE_MEM_CODEX_TRANSCRIPT_INGESTION=true` и кладёт два `.cmd`-ярлыка в папку автозагрузки пользователя.
+Пути к Continue, Goose и VS Code Copilot Chat определяются по платформе; при нестандартной установке задайте
+`--continue-dir`, `--goose-db` и `--vscode-storage`. Локальный fallback подключается отдельно после установки Ollama.
+
 ### t-boards: ключ и туннель
 
 1. Ключ API t-boards (Настройки → API-ключи) — в Keychain:
