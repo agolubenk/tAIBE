@@ -35,8 +35,10 @@ def _written(base, written):
 def _path_dirs(text, cwd):
     """Папки PATH из присваивания той же команды: `PATH="$PWD/bin:$PATH" swiftc …`. `$PWD` — папка shell, `$PATH` —
     PATH хука; элемент с другой переменной не виден."""
+    if "PATH=" not in (text or ""):
+        return []
     dirs = []
-    for m in PATH_ASSIGN.finditer(text or ""):
+    for m in PATH_ASSIGN.finditer(text):
         value = PWD_VAR.sub(lambda _: cwd, m.group(1).strip("'\""))
         value = PATH_VAR.sub(lambda _: os.environ.get("PATH", ""), value)
         dirs += [d for d in value.split(":") if d and "$" not in d and not is_lost(d)]
