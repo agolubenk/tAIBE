@@ -19,6 +19,11 @@ export function getPgPool(): OqPgPool {
   const url = getEnv().oqPgUrl
   if (!url) throw new Error('OQ_PG_URL не задан — Postgres очереди недоступен')
   pool = new Pool({ connectionString: url, max: 4, connectionTimeoutMillis: 5_000, idleTimeoutMillis: 30_000 })
+  // Обрыв простаивающего соединения (перезапуск Postgres, сеть) приходит событием 'error'. Без обработчика Node
+  // бросает uncaughtException и роняет консоль вместо ответа 503 (ревью TB-28, HIGH).
+  pool.on('error', (err) => {
+    console.error('[oq-pg] idle client error:', err.message)
+  })
   return pool
 }
 

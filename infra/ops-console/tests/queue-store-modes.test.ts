@@ -6,16 +6,17 @@
 import { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { freshApp } from './helpers'
-import { setEnvForTests } from '../server/env'
+import { getEnv, setEnvForTests } from '../server/env'
 import { resetPgForTests } from '../server/db/pg-client'
 import { createToken } from '../server/queue/auth'
 import { initQueueStore, kickMirror, mirrorFailCount, reconcileQueue, resetMirrorForTests } from '../server/queue/oq-mirror'
 import { copyStore, diffStores } from '../server/queue/oq-copy'
 import { rawExec } from '../server/queue/oq-raw'
-import { OQ_COLUMNS } from '../server/queue/qstore'
+import { OQ_COLUMNS, OQ_LOCK_KEY } from '../server/queue/qstore'
 
 const PG_URL = process.env.OQ_TEST_PG_URL
 const d = PG_URL ? describe : describe.skip
+const withPgOptions = (url: string, options: string) => `${url}${url.includes('?') ? '&' : '?'}options=${encodeURIComponent(options)}`
 const pool = PG_URL ? new Pool({ connectionString: PG_URL, max: 2 }) : null
 
 async function resetPg(): Promise<void> {
@@ -130,5 +131,121 @@ d('старт первичной и копия', () => {
     expect(back.after.docsMissing).toEqual([])
     expect(back.after.docsDiffer).toEqual([])
     expect(back.after.events.differ).toBe(false)
+  })
+})
+
+d('гонки и отказы Postgres через HTTP (спека §9 п.4, §5.7)', () => {
+  it('поллер /changes под параллельной записью не теряет документы', async () => {
+    const app = await freshApp()
+    await resetPg()
+    setEnvForTests({ oqStore: 'pg', oqPgUrl: PG_URL, oqStoreForce: true })
+    await initQueueStore()
+    const token = (await createToken('race-changes', ['read', 'agent'])).token
+    const auth = { Authorization: `Bearer ${token}` }
+    const full = (await (await app.request('/api/oq/v1/changes?col=items', { headers: auth })).json()) as { cursor: string }
+    let cur = full.cursor
+    const ids = Array.from({ length: 12 }, (_, i) => `d-race-${i}`)
+    const seen = new Set<string>()
+    let writing = true
+    const poller = (async () => {
+      while (writing) {
+        const res = await app.request(`/api/oq/v1/changes?col=items&since=${encodeURIComponent(cur)}`, { headers: auth })
+        expect(res.status).toBe(200)
+        const body = (await res.json()) as { cursor: string; changes: { items?: { docs: Array<{ id: string }>; removed: string[] } } }
+        for (const doc of body.changes.items?.docs ?? []) seen.add(doc.id)
+        for (const id of body.changes.items?.removed ?? []) seen.delete(id)
+        cur = body.cursor
+        await new Promise((r) => setTimeout(r, 1))
+      }
+    })()
+    const statuses = await Promise.all(ids.map((id, i) => put(app, token, id, decision(`Гонка ${i}`))))
+    expect(statuses.every((s) => s === 200)).toBe(true)
+    writing = false
+    await poller
+    for (let i = 0; i < 20; i++) {
+      const res = await app.request(`/api/oq/v1/changes?col=items&since=${encodeURIComponent(cur)}`, { headers: auth })
+      const body = (await res.json()) as { cursor: string; changes: { items?: { docs: Array<{ id: string }>; removed: string[] } } }
+      for (const doc of body.changes.items?.docs ?? []) seen.add(doc.id)
+      for (const id of body.changes.items?.removed ?? []) seen.delete(id)
+      if (body.cursor === cur) break
+      cur = body.cursor
+    }
+    expect(ids.filter((id) => !seen.has(id))).toEqual([])
+  })
+
+  it('две загрузки вложений на границе потолка в Postgres — проходит ровно одна', async () => {
+    const app = await freshApp()
+    await resetPg()
+    setEnvForTests({ oqStore: 'pg', oqPgUrl: PG_URL, oqStoreForce: true })
+    await initQueueStore()
+    const owner = (await createToken('race-files-owner', ['owner', 'read', 'agent'])).token
+    const auth = { Authorization: `Bearer ${owner}` }
+    const inbox = (id: string) => ({
+      data: {
+        kind: 'inbox',
+        title: id,
+        inbox: { type: 'task', urgency: 'queue', text: id, originKind: 'self', forwarded: false, receivedAt: '2026-12-25T00:00:00.000Z' },
+      },
+    })
+    for (const id of ['i-race-a', 'i-race-b']) {
+      expect(await put(app, owner, id, inbox(id).data)).toBe(200)
+    }
+    const summary = (await (await app.request('/api/oq/v1/files/summary', { headers: auth })).json()) as { usage: { usedBytes: number } }
+    setEnvForTests({ oqFiles: { ...getEnv().oqFiles, totalCapBytes: summary.usage.usedBytes + 30 } })
+    const upload = (itemId: string, name: string, body: Buffer) =>
+      app.request(`/api/oq/v1/files?item=${itemId}`, {
+        method: 'POST',
+        headers: { ...auth, 'Content-Length': String(body.length), 'X-File-Name': encodeURIComponent(name) },
+        body,
+      })
+    const results = await Promise.all([
+      upload('i-race-a', 'a.txt', Buffer.from('x'.repeat(20))),
+      upload('i-race-b', 'b.txt', Buffer.from('y'.repeat(20))),
+    ])
+    expect(results.map((r) => r.status).sort()).toEqual([201, 507])
+  })
+
+  it('57014 (statement_timeout) через HTTP — 503 и Retry-After', async () => {
+    const app = await freshApp()
+    await resetPg()
+    setEnvForTests({ oqStore: 'pg', oqPgUrl: withPgOptions(PG_URL!, '-c statement_timeout=1000'), oqStoreForce: true })
+    await initQueueStore()
+    const token = (await createToken('timeout-read-agent', ['read', 'agent'])).token
+    const locker = await pool!.connect()
+    try {
+      await locker.query('BEGIN')
+      await locker.query('LOCK TABLE oq.docs IN ACCESS EXCLUSIVE MODE')
+      const res = await app.request('/api/oq/v1/db/items', { headers: { Authorization: `Bearer ${token}` } })
+      expect(res.status).toBe(503)
+      expect(res.headers.get('retry-after')).toBeTruthy()
+    } finally {
+      await locker.query('ROLLBACK').catch(() => undefined)
+      locker.release()
+      await resetPgForTests()
+    }
+  })
+
+  it('lock_timeout на advisory-блокировке записи — 503 и Retry-After', async () => {
+    const app = await freshApp()
+    await resetPg()
+    setEnvForTests({ oqStore: 'pg', oqPgUrl: withPgOptions(PG_URL!, '-c lock_timeout=250 -c statement_timeout=5000'), oqStoreForce: true })
+    await initQueueStore()
+    const token = (await createToken('lock-timeout-agent', ['read', 'agent'])).token
+    const holder = await pool!.connect()
+    try {
+      await holder.query('BEGIN')
+      await holder.query('SELECT pg_advisory_xact_lock($1)', [OQ_LOCK_KEY])
+      const res = await app.request('/api/oq/v1/db/items/d-locked', {
+        method: 'PUT',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ data: decision('Ждёт блокировку') }),
+      })
+      expect(res.status).toBe(503)
+      expect(res.headers.get('retry-after')).toBeTruthy()
+    } finally {
+      await holder.query('ROLLBACK').catch(() => undefined)
+      holder.release()
+      await resetPgForTests()
+    }
   })
 })

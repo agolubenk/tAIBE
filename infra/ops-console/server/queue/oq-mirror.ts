@@ -151,6 +151,9 @@ export async function reconcileQueue(kind: 'window' | 'full'): Promise<Reconcile
   const targetDocs = new Map((await raw.readDocs(target)).map((d) => [`${d.collection}\0${d.id}`, d]))
   let keys: Array<[string, string]>
   if (kind === 'full') {
+    // Полная сверка уже прошла по всему хранилищу: окно следующих проходов начинается с текущего конца журнала,
+    // иначе окно заново перечитывало бы весь журнал с прошлой метки (ревью TB-28).
+    maxEvent = Math.max(from, (await raw.eventRange(source)).max)
     keys = [...new Set([...(await raw.readDocs(source)).map((d) => `${d.collection}\0${d.id}`), ...targetDocs.keys()])].map((k) => {
       const [collection, id] = k.split('\0')
       return [collection!, id!] as [string, string]
