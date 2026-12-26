@@ -94,6 +94,8 @@ export const PAGE_OWNER_ITEMS = `  // ── Пункты владельцу, к
     if (!d || typeof d.title !== 'string' || !LABELS[d.kind] || d.archived === true) return null;
     if (!/^[A-Za-z0-9_.~:@+-]{1,80}$/.test(id)) return null;
     var it = { id: id, kind: d.kind, title: d.title.slice(0, 300), added: typeof d.added === 'string' ? d.added.slice(0, 10) : '', fromDb: true };
+    var sch = typeof d.scheduledAt === 'string' || typeof d.scheduledAt === 'number' ? Date.parse(d.scheduledAt) : NaN;
+    if (!isNaN(sch)) it.scheduledAt = new Date(sch).toISOString();
     var chips = Array.isArray(d.chips) ? d.chips.filter(function (c) { return Array.isArray(c) && typeof c[0] === 'string'; })
       .map(function (c) { return [c[0].slice(0, 40), ['deploy', 'ssh', 'wait'].indexOf(c[1]) >= 0 ? c[1] : '']; }) : [];
     if (typeof d.source === 'string' && d.source) chips.push(['от: ' + lineTail(d.source, 40), '', d.source.slice(0, 1000)]);

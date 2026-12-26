@@ -67,13 +67,13 @@ export function snapshotPage(ids) {
   const keptDone = new Set();
   if (!only) {
     for (const s of secEls) {
-      const doneEls = Array.from(s.querySelectorAll('.item[data-id].is-done'));
+      const doneEls = Array.from(s.querySelectorAll('.item[data-id].is-done:not(.is-waiting)'));
       for (const el of doneEls.slice(-DONE_KEEP)) keptDone.add(el);
     }
   }
   const els = only
     ? only.map((id) => document.querySelector('.item[data-id="' + CSS.escape(String(id)) + '"]')).filter(Boolean)
-    : Array.from(document.querySelectorAll('.item[data-id]')).filter((el) => !el.classList.contains('is-done') || keptDone.has(el));
+    : Array.from(document.querySelectorAll('.item[data-id]')).filter((el) => !el.classList.contains('is-waiting') && (!el.classList.contains('is-done') || keptDone.has(el)));
   const items = els.map((el) => {
     const sec = el.closest('section[data-section]');
     const body = el.querySelector('.item-body');
@@ -126,7 +126,7 @@ export function snapshotPage(ids) {
     title: txt(s.querySelector('h2.sec')),
     count: txt(s.querySelector('[data-count]')),
     note: txt(s.querySelector('.sec-note')),
-    done: s.querySelectorAll('.item[data-id].is-done').length,
+    done: s.querySelectorAll('.item[data-id].is-done:not(.is-waiting)').length,
   }));
 
   const report = Array.from(document.querySelectorAll('#report tbody tr')).map((tr) => {
