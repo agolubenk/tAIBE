@@ -23,6 +23,7 @@ import { reportRoutes } from './routes/reports'
 import { eventRoutes } from './routes/events'
 import { releaseRoutes } from './routes/release'
 import { publicRoutes } from './routes/public'
+import { publicPrototype } from './routes/prototype'
 import { telegramPublicRoutes, telegramRoutes } from './routes/telegram'
 import { maintenanceRoutes } from './routes/maintenance'
 import { MINI_APP_HTML } from './telegram/miniapp'
@@ -47,6 +48,7 @@ export function createApp() {
     if (isQueueAliasHost(requestHost(c), allowedHosts, publicUrl) && !QUEUE_ALIAS_PATH_RE.test(c.req.path)) return c.notFound()
     await next()
   })
+  app.get('/api/public/prototypes/:name', publicPrototype)
   app.use('/api/*', secureHeaders({ crossOriginResourcePolicy: 'same-origin' }))
   app.use('/api/*', async (c, next) => {
     await next()
