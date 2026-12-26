@@ -31,6 +31,12 @@ import { queueRoutes } from './routes/queue'
 import { queueAsset, queuePage } from './queue/page'
 import { mirrorFailCount, mirrorIsDisabled } from './queue/oq-mirror'
 import { oqStoreMode } from './queue/qstore'
+import { captureException, sentryEnabled, withSpan } from './lib/sentry'
+
+/** Имя маршрута для замеров без идентификаторов (длинные сегменты и числа — как :id/:n). */
+function routeName(path: string): string {
+  return path.replace(/(?<=\/)(?:[0-9a-f]{8,}|[^/]{24,})(?=\/|$)/gi, ':id').replace(/\/\d+(?=\/|$)/g, '/:n')
+}
 
 export function createApp() {
   const app = new Hono<AppEnv>()
@@ -53,6 +59,20 @@ export function createApp() {
   app.use('/api/*', async (c, next) => {
     await next()
     c.header('Cache-Control', c.res.headers.get('Cache-Control') ?? 'no-store')
+  })
+  // Замеры Sentry: каждая ручка /api — транзакция http.server (при включённой трассировке).
+  app.use('/api/*', async (c, next) => {
+    if (!sentryEnabled()) return next()
+    const tags: Record<string, string> = { 'http.method': c.req.method }
+    try {
+      await withSpan({ op: 'http.server', name: `${c.req.method} ${routeName(c.req.path)}`, tags }, async () => {
+        await next()
+        tags['http.status_code'] = String(c.res.status)
+      })
+    } catch (err) {
+      tags['http.status_code'] = '500'
+      throw err
+    }
   })
 
   // Здоровье: в режимах с зеркалом видны его сбои (oq_mirror_fail был только в логах — ревью TB-28); в sqlite ответ
@@ -112,6 +132,7 @@ export function createApp() {
       return c.json({ error: 'Хранилище очереди временно недоступно — повторите позже' }, 503, { 'Retry-After': '5' })
     }
     console.error('[ops] unhandled', c.req.method, c.req.path, err)
+    captureException(err, { tags: { 'http.method': c.req.method, 'http.route': routeName(c.req.path) } })
     return c.json({ error: 'Внутренняя ошибка консоли' }, 500)
   })
   return app

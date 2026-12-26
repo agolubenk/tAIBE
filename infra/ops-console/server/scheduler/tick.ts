@@ -30,6 +30,7 @@ import { pruneTelegramTables, sweepSsoSubscriptions, telegramTick } from '../tel
 import { sweepFiles, sweepTmp } from '../queue/files/sweep'
 import { hasMirror } from '../queue/qstore'
 import { kickMirror, reconcileQueue } from '../queue/oq-mirror'
+import { captureException } from '../lib/sentry'
 
 /**
  * «Пульс» наружу (healthchecks.io и т. п.): консоль сама не может сообщить о своей смерти или
@@ -133,7 +134,8 @@ async function cleanup(): Promise<void> {
  */
 export async function runTick(opts: { light?: boolean } = {}): Promise<TickSummary> {
   if (!(await tryAcquireLease('tick', TICK_LEASE_MS))) return { ran: false, checks: 0, tasks: {} }
-  const now = Date.now()
+  const started = Date.now()
+  const now = started
   const tasks: TickSummary['tasks'] = {}
   let checks = 0
   try {
@@ -184,6 +186,9 @@ export async function runTick(opts: { light?: boolean } = {}): Promise<TickSumma
       tasks.redeliver = await every('report-redeliver', 5 * 60_000, now, () => redeliverReports(now))
     }
     await writeMarker('tick', now)
+  } catch (err) {
+    captureException(err, { tags: { where: 'scheduler.tick' } })
+    throw err
   } finally {
     await releaseLease('tick')
   }
