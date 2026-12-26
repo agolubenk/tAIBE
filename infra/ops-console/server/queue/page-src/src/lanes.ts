@@ -5,9 +5,21 @@
   var DEFAULT = __OQ_DEFAULT_PRODUCT__, WS_PRODUCT = Object.create(null), BOARDS_OF = __OQ_PRODUCT_BOARDS__;
   Object.keys(BOARDS_OF).forEach(function (p) { BOARDS_OF[p].forEach(function (ws) { WS_PRODUCT[ws] = p; }); });
   var COLORS = ['var(--c1)', 'var(--c2)', 'var(--c3)', 'var(--c4)', 'var(--c5)', 'var(--c6)'];
-  // Индексы прежние (0 — блоки, 2 — секторы): сохранённый выбор и проверки не сдвигаются; продукты — новым последним.
-  var MODES = [['track', 'Блоки (направления)'], ['project', 'Проекты t-boards'], ['sector', 'Секторы t-boards'], ['product', 'Продукты']];
-  var SLICE_NAMES = { product: 'Продукты', project: 'Проекты t-boards', sector: 'Секторы t-boards', track: 'Блоки (направления)' };
+  // Индексы прежние (0 — блоки, 2 — секторы): сохранённый выбор и проверки не сдвигаются; продукты и версии — новым последними.
+  var MODES = [['track', 'Блоки (направления)'], ['project', 'Проекты t-boards'], ['sector', 'Секторы t-boards'], ['product', 'Продукты'], ['ver', 'Версии Lavaeon']];
+  var SLICE_NAMES = { product: 'Продукты', project: 'Проекты t-boards', sector: 'Секторы t-boards', track: 'Блоки (направления)', ver: 'Версии Lavaeon' };
+  // Версии Lavaeon — поле ver строки work (docs/plans/roadmap/lavaeon-versions.md): v0 — до v1, v1 — Рекрутинг, …,
+  // v12 — Цели и ресурсы; outside — платформа вне нумерации (Telegram, встречи, вики вне v1, ИИ, ops); без поля — NONE.
+  var VER_OUT = 'outside';
+  var VER_NAMES = { v0: 'до v1', v1: 'Рекрутинг', v2: 'Онбординг', v3: 'C&B', v4: 'Сотрудники', v5: 'HR Ops', v6: 'Опросы', v7: 'Link Builder', v8: 'L&D', v9: 'People Success', v10: 'Аналитика', v11: 'Автоматизации', v12: 'Цели и ресурсы' };
+  function verId(w) {
+    var v = w && typeof w.ver === 'string' ? w.ver.trim().toLowerCase() : '';
+    if (v === VER_OUT || v === 'out' || v === 'none') return VER_OUT;
+    var m = /^v?(0|1[0-2]|[1-9])$/.exec(v);
+    return m ? 'v' + m[1] : NONE;
+  }
+  function verName(id) { return id === NONE ? 'Без версии' : id === VER_OUT ? 'Вне нумерации' : id + (VER_NAMES[id] ? ' · ' + VER_NAMES[id] : ''); }
+  function verRank(id) { return id === VER_OUT ? 13 : id === NONE ? 14 : Number(id.slice(1)); }
   var PICKS = { 'pick-status': 'project', 'pick-cards': 'project' };
   var mode = 'track', onChange = null, sel = null, picks = Object.create(null), sliceSig = '';
   function stored(k, def) { try { return localStorage.getItem(k) || def; } catch (e) { return def; } }
@@ -78,6 +90,7 @@
         return best ? { id: best.id, name: projectName(boards, best.ws, best.slug) } : { id: NONE, name: 'Без карточек t-boards' };
       };
     }
+    if (how === 'ver') return function (w) { var id = verId(w); return { id: id, name: verName(id) }; };
     if (how !== 'sector' || !hasSectors(boards)) return null;
     var sectorOf = sectorsOf(boards);
     return function (w) {
@@ -102,6 +115,7 @@
       else if (!at[l.id]) { at[l.id] = 1; lanes.push({ id: l.id, name: l.name, c: COLORS[lanes.length % COLORS.length] }); }
       return Object.assign({}, w, { track: l.id, trackOf: trackOf(w) });
     });
+    if (how === 'ver') lanes.sort(function (a, b) { return verRank(a.id) - verRank(b.id); });
     if (none) lanes.push(none);
     var idx = Object.create(null);
     lanes.forEach(function (l, i) { idx[l.id] = i; });
@@ -157,9 +171,9 @@
     return out.sort(byTotal);
   }
 
-  /** Варианты среза строк: [{how, name, items: [{id, name, n}]}] — продукты, проекты, секторы (с картой), блоки. */
+  /** Варианты среза строк: [{how, name, items: [{id, name, n}]}] — продукты, проекты, секторы (с картой), блоки, версии. */
   function slicesOf(rows, boards, ctx) {
-    return ['product', 'project', 'sector', 'track'].map(function (how) {
+    return ['product', 'project', 'sector', 'track', 'ver'].map(function (how) {
       var f = laneFn(how, boards, ctx), items = [], at = Object.create(null);
       if (!f) return null;
       rows.forEach(function (w) {
@@ -167,7 +181,7 @@
         if (!at[l.id]) { at[l.id] = { id: l.id, name: l.name, n: 0 }; items.push(at[l.id]); }
         at[l.id].n++;
       });
-      return { how: how, name: SLICE_NAMES[how], items: items.sort(byN) };
+      return { how: how, name: SLICE_NAMES[how], items: how === 'ver' ? items.sort(function (a, b) { return verRank(a.id) - verRank(b.id); }) : items.sort(byN) };
     }).filter(Boolean);
   }
   function byN(a, b) { return (a.id === NONE) - (b.id === NONE) || b.n - a.n; }
@@ -298,6 +312,10 @@
     onChange: function (cb) { onChange = cb; },
     /** Перерисовать с новыми данными группировки: имена продуктов пришли (page-products.ts). */
     refresh: function () { if (onChange) onChange(); },
+    /** Версия строки и её подпись — для карточки «План и факт по версиям» и прогноза по версиям (page-work-charts.ts). */
+    verOf: function (w) { return verId(w); },
+    verName: verName,
+    verRank: verRank,
     /** Строки workList → {tracks, rows} по выбранной группировке; null — блоки (направления). */
     apply: function (rows) {
       var b = boardsNow();

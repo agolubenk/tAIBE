@@ -70,9 +70,13 @@ type Pure = {
   lineTail: (s: string, max: number) => string
   lineHtml: (s: string) => string
   devTiles: (products: unknown, view: string, names: Record<string, string> | null, nowMs: number) => [string, string, boolean][]
+  closureWeeks: (rows: Row[], t: Date, k?: number) => { from: string; to: string; counts: number[]; total: number; mean: number; median: number; prev: number; last: number; slope: number; trend: number; ahead: number[] }
+  phasesOf: (rows: Row[]) => { id: string; name: string; title: string; date: string; ver: string; released: boolean }[]
+  versionsPlan: (rows: Row[], t: Date, opts: { verOf: (w: Row) => string; verName?: (id: string) => string; verRank?: (id: string) => number; releases?: Record<string, string> }) => { versions: { id: string; name: string; total: number; done: number; open: number; due: number; late: number; pace: number; release: string; eta: string; delay: number | null }[]; win: ReturnType<Pure['closureWeeks']> }
+  verplanFromDb: (d: unknown) => null | { at: string; source: string; note: string; versions: { id: string; name: string; release: string; status: string }[]; phases: { id: string; name: string; date: string; ver: string }[] }
 }
 type FakeDb = { doc: (path: string) => { set: (data: unknown, opts?: { ifVersion?: number }) => Promise<unknown>; get: () => Promise<unknown> } }
-type Row = { id: string; status?: string; planEnd?: string; basePlanEnd?: string; end?: string; eta?: string }
+type Row = { id: string; status?: string; planEnd?: string; basePlanEnd?: string; end?: string; eta?: string; title?: string; milestone?: boolean; ver?: string }
 type OrderIt = { id: string; kind?: string; added?: string; updatedAt?: number; createdAt?: number }
 
 // Блок из самой страницы (код репозитория, не ввод) исполняется в отдельном контексте vm без доступа к тесту.
@@ -105,6 +109,7 @@ function pure(): Pure {
     tipHtml: fn('tipHtml'), roadmapLabelMode: fn('roadmapLabelMode'), rmWindowWeeks: fn('rmWindowWeeks'), roadmapMonthLabel: fn('roadmapMonthLabel'),
     placeRoadmapLabels: fn('placeRoadmapLabels'), roadmapBefore: fn('roadmapBefore'), targetFromHash: fn('targetFromHash'),
     lineTail: fn('lineTail'), lineHtml: fn('lineHtml'), devTiles: fn('devTiles'),
+    closureWeeks: fn('closureWeeks'), phasesOf: fn('phasesOf'), versionsPlan: fn('versionsPlan'), verplanFromDb: fn('verplanFromDb'),
   }
 }
 
@@ -1637,5 +1642,97 @@ describe('зависимости пунктов (dependsOn)', () => {
     expect(html).toContain("el.classList.toggle('is-blocked', blocked.length > 0)")
     expect(html).toContain('.item.is-blocked')
     expect(ENHANCE_JS).toContain("host.classList.contains('is-blocked')")
+  })
+})
+
+describe('фазы и версии: темп за 8 недель, фазы-выпуски, план по версиям (d-verphases-2612)', () => {
+  const T = new Date(2026, 11, 26) // сб 26.12.2026; неделя с пн 21.12, окно 8 недель — с пн 02.11
+  const rows: Row[] = [
+    { id: 'a', status: 'done', end: '2026-11-03' },
+    { id: 'b', status: 'done', end: '2026-11-04' },
+    { id: 'c', status: 'done', end: '2026-11-10' },
+    { id: 'd', status: 'done', end: '2026-12-24' },
+    { id: 'e', status: 'done', end: '2026-12-25' },
+    { id: 'f', status: 'done', end: '2026-12-26' },
+    { id: 'g', status: 'done' }, // без даты конца — не в счёт
+    { id: 'h', status: 'doing', planEnd: '2026-12-27' },
+    { id: 'old', status: 'done', end: '2026-10-01' }, // раньше окна — не в счёт
+  ]
+
+  it('закрытые строки по неделям: окно 8 недель до недели t, половины окна, прогноз по тренду не ниже нуля', () => {
+    const w = pure().closureWeeks(rows, T, 8)
+    expect(w.from).toBe('2026-11-02')
+    expect(w.to).toBe('2026-12-27')
+    expect(w.counts).toEqual([2, 1, 0, 0, 0, 0, 0, 3])
+    expect(w.total).toBe(6)
+    expect(w.mean).toBeCloseTo(0.75, 5)
+    expect(w.median).toBe(0)
+    expect([w.prev, w.last]).toEqual([3, 3])
+    expect(w.ahead).toHaveLength(4)
+    w.ahead.forEach((v) => expect(v).toBeCloseTo(0.75, 5))
+    expect(w.trend).toBe(0)
+  })
+
+  it('фазы-выпуски: только вехи Lavaeon («Выпуск Lavaeon …» и «Lavaeon vN …»), по дате; имя — код и название из кавычек', () => {
+    const ph = pure().phasesOf([
+      { id: 'p2', title: 'Выпуск Lavaeon v2 «Онбординг» · ≈12.02', milestone: true, planEnd: '2027-02-12', status: 'planned', ver: 'v2' },
+      { id: 'p1', title: 'Lavaeon v1 «Рекрутинг» · пт 18.12 (вместе с модулем презентаций)', milestone: true, planEnd: '2026-12-18', status: 'done', ver: 'v1' },
+      { id: 'p0', title: 'Выпуск Lavaeon Р1 · пт 20.11 «v0 · стабильность»', milestone: true, planEnd: '2026-11-20', status: 'done', ver: 'v0' },
+      { id: 'x', title: 'Выпуск Lavaeon · без кода', milestone: true, planEnd: '2026-12-30' },
+      { id: 'y', title: 'Не выпуск', milestone: true, planEnd: '2026-12-11' },
+      { id: 'z', title: 'Выпуск Lavaeon v9 «Тест»', planEnd: '2026-12-12' }, // не веха
+    ])
+    expect(ph.map((p) => [p.id, p.name, p.date, p.ver, p.released])).toEqual([
+      ['p0', 'Р1 · v0 · стабильность', '2026-11-20', 'v0', true],
+      ['p1', 'v1 · Рекрутинг', '2026-12-18', 'v1', true],
+      ['x', 'Выпуск Lavaeon · без кода', '2026-12-30', '', false],
+      ['p2', 'v2 · Онбординг', '2027-02-12', 'v2', false],
+    ])
+  })
+
+  it('план по версиям: сделано/открыто/по плану, темп за окно и ориентир; без темпа прогноза нет', () => {
+    const r = pure().versionsPlan([
+      { id: 'a', ver: 'v1', status: 'done', end: '2026-12-24' },
+      { id: 'b', ver: 'v1', status: 'doing', planEnd: '2026-12-20' },
+      { id: 'c', ver: 'v1', status: 'planned', planEnd: '2027-01-10' },
+      { id: 'd', ver: 'v9', status: 'planned' },
+    ], T, {
+      verOf: (w) => w.ver || '~',
+      releases: { v1: '2026-12-18' },
+      verRank: (id) => (id === 'v1' ? 1 : id === 'v9' ? 9 : 99),
+    })
+    const v1 = r.versions.find((v) => v.id === 'v1')!
+    expect([v1.total, v1.done, v1.open, v1.due, v1.late]).toEqual([3, 1, 2, 1, 1])
+    expect(v1.pace).toBeCloseTo(1 / 8, 5)
+    expect(v1.eta).toBe('2027-04-17')
+    expect(v1.delay).toBe(120)
+    const v9 = r.versions.find((v) => v.id === 'v9')!
+    expect([v9.open, v9.pace, v9.eta]).toEqual([1, 0, ''])
+    expect(r.versions.map((v) => v.id)).toEqual(['v1', 'v9'])
+    expect(r.win.counts.reduce((a, b) => a + b, 0)).toBe(1)
+  })
+
+  it('verplan из базы: только kind verplan, даты YYYY-MM-DD, мусор отбрасывается', () => {
+    const vp = pure().verplanFromDb({
+      kind: 'verplan', at: '2026-12-26', source: 'd-verphases-2612',
+      versions: [{ id: 'v1', name: 'Рекрутинг', release: '2026-12-18', status: 'released' }, { id: '' }, { id: 'v2', release: 'потом' }],
+      phases: [{ id: 'v1', name: 'v1 · Рекрутинг', date: '2026-12-18', ver: 'v1' }, { date: '12.02' }],
+    })!
+    expect(vp.at).toBe('2026-12-26')
+    expect(vp.versions).toEqual([
+      { id: 'v1', name: 'Рекрутинг', release: '2026-12-18', status: 'released' },
+      { id: 'v2', name: '', release: '', status: '' },
+    ])
+    expect(vp.phases).toEqual([{ id: 'v1', name: 'v1 · Рекрутинг', date: '2026-12-18', ver: 'v1' }])
+    expect(pure().verplanFromDb({ kind: 'stats' })).toBeNull()
+  })
+
+  it('страница: карточки «План и факт по версиям» и «Фазы и версии» подключены к перерисовке', () => {
+    expect(html).toContain('id="card-versions"')
+    expect(html).toContain('id="card-phases"')
+    expect(html).toContain('id="ch-phases"')
+    expect(html).toContain("try { versionsChart(ws, t); }")
+    expect(html).toContain("try { phasesChart(ws, t); }")
+    expect(html).toContain('work/plans-versions')
   })
 })

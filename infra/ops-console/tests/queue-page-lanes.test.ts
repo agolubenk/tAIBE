@@ -53,7 +53,7 @@ class El {
   }
 }
 
-type Row = { id: string; track: string; cards?: unknown[]; planEnd?: string; basePlanEnd?: string }
+type Row = { id: string; track: string; cards?: unknown[]; planEnd?: string; basePlanEnd?: string; ver?: string }
 type Ctx = { products?: Record<string, string>; trackName?: (id: string) => string; today?: string }
 type Tally = { id: string; name: string; c: { closed: number; review: number; open: number }; total: number; due: number }
 type Lanes = {
@@ -65,6 +65,9 @@ type Lanes = {
   apply: (rows: Row[]) => ReturnType<Lanes['lanesOf']>
   cards: (id: string, rows: Row[], today: string, trackName?: (id: string) => string) => { how: string; products: Array<Tally & { groups: Tally[] }> }
   sliceRows: (rows: Row[], trackName?: (id: string) => string) => { rows: Row[]; name: string }
+  verOf: (w: Row) => string
+  verName: (id: string) => string
+  verRank: (id: string) => number
 }
 
 const TB = 'aiboards-eval'
@@ -183,7 +186,7 @@ describe('разрезы по продуктам (просьба владель�
   it('«Продукты» — четвёртый вариант общего списка; продукт строки — по доскам карточек, без карточек — hr-helper', () => {
     const p = mount()
     expect(p.sel!.options.map((o) => [o.value, o.textContent])).toEqual([
-      ['track', 'Блоки (направления)'], ['project', 'Проекты t-boards'], ['sector', 'Секторы t-boards — карты ещё нет'], ['product', 'Продукты'],
+      ['track', 'Блоки (направления)'], ['project', 'Проекты t-boards'], ['sector', 'Секторы t-boards — карты ещё нет'], ['product', 'Продукты'], ['ver', 'Версии Lavaeon'],
     ])
     const r = p.lanes.lanesOf(ROWS, 'product', BOARDS)!
     expect(r.tracks.map((t) => t.id)).toEqual(['taibe', 'hr-helper'])
@@ -217,10 +220,11 @@ describe('разрезы по продуктам (просьба владель�
   it('варианты среза «план и факт» — продукты, проекты, секторы (с картой), блоки; число задач у каждого', () => {
     const { lanes } = mount()
     const sl = lanes.slicesOf(ROWS, BOARDS, { trackName: (id) => 'Блок ' + id })
-    expect(sl.map((s) => s.how)).toEqual(['product', 'project', 'sector', 'track'])
+    expect(sl.map((s) => s.how)).toEqual(['product', 'project', 'sector', 'track', 'ver'])
     expect(sl[0]!.items.map((x) => [x.id, x.n])).toEqual([['hr-helper', 3], ['taibe', 2]])
     expect(sl[3]!.items.map((x) => [x.name, x.n])).toEqual([['Блок t1', 2], ['Блок t2', 2], ['Блок t3', 1]])
-    expect(lanes.slicesOf(ROWS, {}).map((s) => s.how)).toEqual(['product', 'project', 'track'])
+    expect(sl[4]!.items.map((x) => [x.id, x.name, x.n])).toEqual([['~', 'Без версии', 5]])
+    expect(lanes.slicesOf(ROWS, {}).map((s) => s.how)).toEqual(['product', 'project', 'track', 'ver'])
   })
 
   it('срез из сохранённого выбора: строки одного продукта и его имя; неизвестный срез — все задачи', () => {
@@ -243,5 +247,33 @@ describe('разрезы по продуктам (просьба владель�
     const noMap = mount({ store: { 'oq-pick-status': 'sector' } })
     expect(noMap.lanes.cards('pick-status', CROWS, TODAY).how).toBe('project')
     expect(noMap.picks['pick-status']!.options[1]!.disabled).toBe(true)
+  })
+})
+
+describe('разрез по версиям Lavaeon (поле ver строки work)', () => {
+  const VR: Row[] = [
+    { id: 'a', track: 't1', ver: 'v2' },
+    { id: 'b', track: 't1', ver: 'v1' },
+    { id: 'c', track: 't2', ver: 'v12' },
+    { id: 'd', track: 't2', ver: 'outside' },
+    { id: 'e', track: 't3' },
+    { id: 'f', track: 't1', ver: 'мусор' },
+  ]
+
+  it('дорожки — по номерам версий; вне нумерации и без версии — последними', () => {
+    const r = mount().lanes.lanesOf(VR, 'ver', BOARDS)!
+    expect(r.tracks.map((t) => [t.id, t.name])).toEqual([
+      ['v1', 'v1 · Рекрутинг'], ['v2', 'v2 · Онбординг'], ['v12', 'v12 · Цели и ресурсы'], ['outside', 'Вне нумерации'], ['~', 'Без версии'],
+    ])
+    expect(r.rows.map((w) => [w.id, w.track])).toEqual([['b', 'v1'], ['a', 'v2'], ['c', 'v12'], ['d', 'outside'], ['e', '~'], ['f', '~']])
+  })
+
+  it('срез «план и факт»: версии по номерам, выбранная версия — только её строки', () => {
+    const p = mount({ store: { 'oq-pick-plan': 'ver:v2' } })
+    const sl = p.lanes.slicesOf(VR, BOARDS)
+    expect(sl.find((s) => s.how === 'ver')!.items.map((x) => [x.id, x.name, x.n])).toEqual([
+      ['v1', 'v1 · Рекрутинг', 1], ['v2', 'v2 · Онбординг', 1], ['v12', 'v12 · Цели и ресурсы', 1], ['outside', 'Вне нумерации', 1], ['~', 'Без версии', 2],
+    ])
+    expect(p.lanes.sliceRows(VR)).toEqual({ rows: [VR[0]], name: 'v2 · Онбординг' })
   })
 })

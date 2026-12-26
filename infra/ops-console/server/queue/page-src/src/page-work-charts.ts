@@ -334,3 +334,116 @@
     return sum;
   }
 
+  // «План и факт по версиям»: строки плана по версии Lavaeon (поле ver, page-lanes.ts): сделано, по плану к сегодня и
+  // просрочка. Версии — по номерам, «вне нумерации» и «без версии» — в конце.
+  function versionsChart(ws, t) {
+    var host = document.getElementById('ch-versions'), L = window.__oqLanes;
+    if (!host) return;
+    if (!L || !L.verOf) { host.innerHTML = '<p class="empty">Разрез по версиям не загружен.</p>'; return; }
+    var by = Object.create(null), list = [];
+    ws.forEach(function (w) {
+      var id = L.verOf(w), g = by[id];
+      if (!g) { g = by[id] = { id: id, name: L.verName(id), total: 0, done: 0, due: 0, late: 0, days: 0 }; list.push(g); }
+      var st = w.status || 'planned', pe = planEndOf(w), lag = st !== 'done' ? (lagOf(w, t) || 0) : 0;
+      g.total++;
+      if (st === 'done') g.done++;
+      if (pe && pe <= t) g.due++;
+      if (lag > 0) { g.late++; g.days += lag; }
+    });
+    list.sort(function (a, b) { return L.verRank(a.id) - L.verRank(b.id); });
+    if (list.length === 1 && list[0].id === '~') { host.innerHTML = '<p class="empty">' + esc(noRows('Версии ещё не проставлены: поле ver у строк плана.')) + '</p>'; return; }
+    legend('lg-versions', [{ t: 'сделано', c: 'var(--st-good)' }, { t: 'по плану к сегодня', c: 'var(--ink)', cls: 'tick' }, { t: 'просрочено', c: 'var(--late)' }]);
+    host.innerHTML = list.map(function (g) {
+      var pct = function (v) { return (v * 100 / g.total).toFixed(1) + '%'; };
+      var late = g.late > 0;
+      return '<div class="hb hb-prod"' + tipAttr([g.name, 'сделано: ' + g.done + ' из ' + g.total, 'по плану к сегодня: ' + g.due,
+        g.done < g.due ? 'отстаём от плана на ' + (g.due - g.done) : 'в графике', late ? 'просрочено строк: ' + g.late + ' (' + g.days + ' дн.)' : '']) + '>' +
+        '<span class="hb-name" title="' + esc(g.name) + '">' + esc(g.name) + '</span>' +
+        '<div class="hb-bar rd">' + (g.done ? '<span style="width:' + pct(g.done) + ';background:var(--st-good)"></span>' : '') +
+        (g.due ? '<i class="rd-plan" style="left:' + pct(g.due) + '"></i>' : '') + '</div>' +
+        '<span class="hb-val' + (late ? ' is-late' : '') + '">' + g.done + ' из ' + g.total + (g.due ? ' · план ' + g.due : '') + (late ? ' · просрочено ' + g.late : '') + '</span></div>';
+    }).join('');
+  }
+
+  // «Фазы и версии: темп за 8 недель и прогноз»: закрытые строки плана по неделям (столбцы), прогноз по тренду окна;
+  // фазы-выпуски Lavaeon и версии с ориентиром по темпу. Зафиксированный план дат — work/plans-versions (VERPLAN).
+  function paceChart(host, wk) {
+    var counts = wk.counts, ahead = wk.ahead, n = counts.length + ahead.length;
+    var vals = counts.concat(ahead), vmax = 1;
+    vals.forEach(function (v) { if (v > vmax) vmax = v; });
+    var ymax = niceMax(vmax), W = widthOf(host), H = 210, m = { l: 32, r: 10, t: 12, b: 34 }, iw = W - m.l - m.r, ih = H - m.t - m.b;
+    var step = iw / n, bw = Math.max(5, Math.min(30, step * 0.64)), d0 = dParse(wk.from);
+    function X(i) { return m.l + i * step + (step - bw) / 2; }
+    function Y(v) { return m.t + ih - v * ih / ymax; }
+    var o = '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="Закрытые строки плана по неделям за ' + counts.length + ' недель и прогноз по тренду на ' + ahead.length + ' недели">';
+    for (var k = 0; k <= 4; k++) {
+      var y = Y(ymax * k / 4);
+      o += '<line class="gl" x1="' + m.l + '" x2="' + (W - m.r) + '" y1="' + y + '" y2="' + y + '"/>' +
+        '<text class="ax" x="' + (m.l - 6) + '" y="' + (y + 4) + '" text-anchor="end">' + nf(ymax * k / 4) + '</text>';
+    }
+    var ls = Math.max(1, Math.ceil(46 / step));
+    vals.forEach(function (v, i) {
+      var x = X(i), fc = i >= counts.length, weekFrom = addD(d0, i * 7);
+      var tip = tipAttr([(fc ? 'Прогноз' : 'Закрыто') + ': ' + nf(v, 1) + ' ' + plural(Math.round(v), 'строка', 'строки', 'строк'), 'неделя с ' + fmtD(weekFrom)]);
+      if (v > 0) o += '<rect x="' + x.toFixed(1) + '" y="' + Y(v).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(1, v * ih / ymax).toFixed(1) + '" rx="2" fill="' + (fc ? 'var(--c2)' : 'var(--c3)') + '"' + (fc ? ' fill-opacity=".35" stroke="var(--c2)" stroke-dasharray="3 2"' : '') + tip + '/>';
+      if (i % ls === 0) o += '<text class="ax" x="' + (X(i) + bw / 2).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle">' + esc(fmtD(weekFrom)) + '</text>';
+    });
+    host.innerHTML = o + '</svg>';
+  }
+  function phasesChart(ws, t) {
+    var host = document.getElementById('ch-phases'), sumEl = document.getElementById('phases-sum'), listEl = document.getElementById('ch-phases-list');
+    if (!host || !listEl || !sumEl) return;
+    var L = window.__oqLanes;
+    var verOf = L && L.verOf ? L.verOf : function (w) { return w.ver || '~'; };
+    var plan = typeof VERPLAN !== 'undefined' && VERPLAN ? VERPLAN : null;
+    var rel = {}, fromPlan = {}, phases = phasesOf(ws);
+    if (plan) plan.versions.forEach(function (v) { if (v.release) { rel[v.id] = v.release; fromPlan[v.id] = 1; } });
+    phases.forEach(function (p) { if (p.ver && !fromPlan[p.ver]) rel[p.ver] = p.date; });
+    var r = versionsPlan(ws, t, {
+      verOf: verOf, verName: L && L.verName ? L.verName : function (id) { return id; },
+      verRank: L && L.verRank ? L.verRank : function () { return 99; }, releases: rel,
+    });
+    var wk = r.win, by = Object.create(null);
+    r.versions.forEach(function (v) { by[v.id] = v; });
+    var openAll = ws.filter(function (w) { return w.status !== 'done'; }).length, tail = '';
+    if (wk.mean > 0 && openAll) tail = ' · осталось ' + openAll + ' ' + plural(openAll, 'строка', 'строки', 'строк') + ', по общему темпу — ' + Math.ceil(openAll / wk.mean) + ' нед. (≈' + fmtD(addD(t, Math.ceil(openAll / wk.mean) * 7)) + ')';
+    var half = Math.floor(wk.counts.length / 2);
+    sumEl.textContent = 'Темп за ' + wk.counts.length + ' недель (' + fmtD(dParse(wk.from)) + '–' + fmtD(dParse(wk.to)) + '): ' + nf(wk.mean, 1) + ' строк в неделю · медиана ' + nf(wk.median, 1) + ' · закрыто ' + wk.total + ' · последние ' + half + ' нед. — ' + wk.last + ' против ' + wk.prev + ' в первые ' + half + (wk.trend > 0 ? ' (темп растёт)' : wk.trend < 0 ? ' (темп падает)' : ' (ровный)') + tail;
+    legend('lg-phases', [{ t: 'закрыто строк за неделю', c: 'var(--c3)' }, { t: 'прогноз: средний темп за ' + wk.counts.length + ' недель', c: 'var(--c2)' }]);
+    paceChart(host, wk);
+    var html = '<h4 class="hb-h">Фазы-выпуски Lavaeon</h4>';
+    if (!phases.length) html += '<p class="empty">' + esc(noRows('Вех «Выпуск Lavaeon» в плане нет.')) + '</p>';
+    else html += phases.map(function (p) {
+      var v = by[p.ver] || null, done = v ? v.done : 0, total = v ? v.total : 0;
+      var pct = total ? (done * 100 / total).toFixed(1) + '%' : '0%', val, late = false, tips = [p.title];
+      if (p.released) val = fmtD(dParse(p.date)) + ' · выпущена';
+      else if (v && v.eta && p.ver !== 'outside') {
+        late = v.delay != null && v.delay > 0;
+        val = fmtD(dParse(p.date)) + ' · по темпу ' + (late ? 'позже на ' + v.delay + ' дн.' : 'в срок');
+        tips.push('прогноз по темпу: ' + fmtD(dParse(v.eta)));
+      } else val = fmtD(dParse(p.date)) + ' · по плану';
+      if (v) tips.push('строк версии: сделано ' + v.done + ' из ' + v.total + ', открыто ' + v.open + (v.late ? ', просрочено ' + v.late : ''));
+      tips.push('дата фазы: ' + fmtD(dParse(p.date)));
+      var tick = v && v.due ? '<i class="rd-plan" style="left:' + Math.min(100, v.due * 100 / Math.max(1, v.total)).toFixed(1) + '%"></i>' : '';
+      return '<div class="hb hb-prod"' + tipAttr(tips) + '><span class="hb-name" title="' + esc(p.name) + '">' + esc(p.name) + '</span>' +
+        '<div class="hb-bar rd">' + (done ? '<span style="width:' + pct + ';background:var(--st-good)"></span>' : '') + tick + '</div>' +
+        '<span class="hb-val' + (late ? ' is-late' : '') + '">' + esc(val) + '</span></div>';
+    }).join('');
+    html += '<h4 class="hb-h">Версии Lavaeon: план и прогноз по темпу</h4>';
+    if (!r.versions.length) html += '<p class="empty">' + esc(noRows('Строк плана нет.')) + '</p>';
+    else html += r.versions.map(function (v) {
+      var pct = (v.done * 100 / Math.max(1, v.total)).toFixed(1);
+      var late = v.delay != null && v.delay > 0;
+      var val = v.done + ' из ' + v.total + (v.eta ? ' · прогноз ' + fmtD(dParse(v.eta)) : v.open ? ' · темпа не было' : '');
+      var tips = [v.name, 'сделано: ' + v.done + ' из ' + v.total, 'открыто: ' + v.open, 'по плану к сегодня: ' + v.due,
+        'темп за ' + PLAN_WEEKS + ' нед.: ' + nf(v.pace, 1) + ' строк в неделю' + (v.release ? ', выпуск: ' + fmtD(dParse(v.release)) : ''),
+        v.eta ? 'по темпу: ' + fmtD(dParse(v.eta)) + (v.delay != null ? (late ? ' (позже выпуска на ' + v.delay + ' дн.)' : ' (в срок выпуска)') : '') : '',
+        v.open ? '' : 'все строки версии закрыты'];
+      var tick = v.due ? '<i class="rd-plan" style="left:' + Math.min(100, v.due * 100 / Math.max(1, v.total)).toFixed(1) + '%"></i>' : '';
+      return '<div class="hb hb-prod"' + tipAttr(tips) + '><span class="hb-name" title="' + esc(v.name) + '">' + esc(v.name) + '</span>' +
+        '<div class="hb-bar rd">' + (v.done ? '<span style="width:' + pct + '%;background:var(--st-good)"></span>' : '') + tick + '</div>' +
+        '<span class="hb-val' + (late ? ' is-late' : '') + '">' + esc(val) + '</span></div>';
+    }).join('');
+    listEl.innerHTML = html;
+  }
+
