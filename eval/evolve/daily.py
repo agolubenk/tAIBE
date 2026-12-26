@@ -273,7 +273,7 @@ def queue_from(rows):
         cases = q.get('cases') or ''
         full = cases if os.path.isabs(cases) else os.path.join(HERE, cases)
         if q.get('improve'):
-            if cases_hash(full) and cases_hash(full) == q.get('cases_hash'):
+            if cases_hash(full) == q.get('cases_hash') != '':
                 keep.append(q)
         elif not os.path.isfile(full):
             keep.append(q)
@@ -309,6 +309,7 @@ def cmd_run(args):
             head = g.fetch(trepo, cfg['base'])
         old = state.get(target) or {}
         tries = {} if args.since else dict(old.get('case_tries') or {})
+        weak = {} if args.since else dict(old.get('weak') or {})
         since = args.since or old.get('rev') or g.since_day_ago(trepo, cfg['base'])
         if g.git(trepo, 'rev-parse', '--verify', '--quiet', since + '^{commit}', check=False) is None:
             report['targets'][target] = {'skipped': 'no revision %s here' % since}
@@ -316,15 +317,22 @@ def cmd_run(args):
         items, need, notes = plan(target, trepo, since, head, args.cases, [] if args.since else old.get('pending', []))
         done = {} if args.since else dict(old.get('judged') or {})
         items = [it for it in items if done.get(it['path']) != it['b_blob']]  # judged at this version already
+        held = [it for it in items if weak.get(it['path'], {}).get('b') == it['b_blob']
+                and weak[it['path']].get('cases_hash') == cases_hash(it['cases'])]
+        if held:
+            held_ids = {it['path'] for it in held}
+            items = [it for it in items if it['path'] not in held_ids]
+            notes.append('%s: the same cases after a tie-heavy verdict — waits for the session, no judge calls'
+                         % ', '.join(it['path'] for it in held))
         t = {'since': g.short(trepo, since), 'head': g.short(trepo, head), 'judged': [], 'need_cases': len(need),
              'notes': notes}
         known = {(q['target'], q['path']) for q in queue}
         queue += [q for q in need if (q['target'], q['path']) not in known]
-        pending = []
+        pending = list(held)
         if args.dry_run:
             t['judged'] = [{'path': it['path'], 'a': it['a'], 'b': it['b'], 'status': 'dry-run'} for it in items]
         elif items and not names:
-            pending = items
+            pending += items
             t['judged'] = [{'path': it['path'], 'status': 'skipped: %s' % names_why} for it in items]
         elif items:
             for it in items:
@@ -334,10 +342,12 @@ def cmd_run(args):
                 report['calibration'] = calibration
             passed = calibration['passed'][:judging.WANT_JUDGES]
             if len(passed) >= judging.WANT_JUDGES:
-                verdicts, pending = judge(items, passed, args.factory or judge_factory(args.budget), args.budget,
-                                          deadline)
+                verdicts, judged_pending = judge(items, passed, args.factory or judge_factory(args.budget),
+                                                 args.budget, deadline)
+                pending += judged_pending
             else:  # fewer than two judges: a verdict could never be accepted — no A/B, the artifacts stay pending
-                verdicts, pending = no_judge_lines(items, calibration, t['judged']), list(items)
+                verdicts, judged_pending = no_judge_lines(items, calibration, t['judged']), list(items)
+                pending += judged_pending
                 if not posted and not args.no_card:
                     posted = steps.post_card('evolve %s: нет годного судьи — калибровку прошли %d из %d кандидатов '
                                              '(нужно 2: %s); A/B не выполнен, корректировок нет, артефакты ждут.' % (
@@ -364,13 +374,16 @@ def cmd_run(args):
                     key = it['path']
                     tries[key] = tries.get(key, 0) + 1
                     if tries[key] <= CASES_RETRIES and not any(q.get('path') == it['path'] for q in queue):
+                        digest = cases_hash(it['cases'])
                         queue.append({'target': target, 'path': it['path'], 'kind': catalog.kind_of(it['path'], 'eval'),
                                       'since': it['a'],
                                       'head': it['b'], 'cases': os.path.relpath(it['cases'], HERE),
-                                      'cases_hash': cases_hash(it['cases']), 'improve': True, 'try': tries[key]})
+                                      'cases_hash': digest, 'improve': True, 'try': tries[key]})
+                        weak[key] = {'b': it['b_blob'], 'cases_hash': digest}
                         pending.append(it)
                 if it not in pending:
                     queue[:] = [q for q in queue if not (q.get('improve') and q.get('path') == it['path'])]
+                    weak.pop(it['path'], None)
                 if it not in pending:
                     done[it['path']] = it['b_blob']
                 t['judged'].append({k: v.get(k) for k in ('id', 'path', 'a', 'b', 'status', 'pick', 'action', 'pr',
@@ -380,7 +393,7 @@ def cmd_run(args):
         if not args.dry_run and not args.keep_state:
             late = list({it['path']: {'path': it['path'], 'a': it['a']} for it in pending}.values())
             state[target] = {'rev': since if late else head, 'date': report['date'], 'pending': late,
-                             'judged': done, 'case_tries': tries}
+                             'judged': done, 'case_tries': tries, 'weak': weak}
         report['targets'][target] = t
     report['budget'] = args.budget.report()
     mark_waiting(queue, g.open_data_cases(repo, steps.BASE) if queue else {})
