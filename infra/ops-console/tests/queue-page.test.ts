@@ -843,6 +843,11 @@ describe('grilling-карточки: прототипы в iframe и поле в
     expect(html).toContain("protoDlg.setAttribute('open', '')")
   })
 
+  it('клик по полю даты открывает нативный календарь (showPicker)', () => {
+    expect(html).toContain("closest('.date-input')")
+    expect(html).toContain('dpick.showPicker()')
+  })
+
   it('режимы поля дат: интервал, «до» или конкретная дата', () => {
     const { dateSpecOf, datesSummary } = pure()
     expect(dateSpecOf({ dates: { mode: 'range', label: 'Период' } })).toEqual({ mode: 'range', label: 'Период' })
