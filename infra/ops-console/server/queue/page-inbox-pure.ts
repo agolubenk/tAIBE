@@ -235,6 +235,18 @@ export const PAGE_INBOX_PURE = `  // ── Форма «Поставить за
         ? { from: typeof dates.from === 'string' ? dates.from : undefined, to: typeof dates.to === 'string' ? dates.to : undefined }
         : null;
     }
+    if (e && e.answers && typeof e.answers === 'object' && !Array.isArray(e.answers)) {
+      var answers = {};
+      Object.keys(e.answers).forEach(function (qid) {
+        var a = e.answers[qid];
+        if (!a || typeof a !== 'object') return;
+        var one = {};
+        if (typeof a.option === 'string') one.option = a.option.slice(0, 60);
+        if (typeof a.text === 'string' && a.text.trim()) one.text = a.text.slice(0, 2000);
+        if (one.option || one.text) answers[qid] = one;
+      });
+      if (Object.keys(answers).length) out.answers = answers;
+    }
     if (e && e.clarify) out.clarify = true;
     else if (e && e.clarifyClear) out.clarify = false;
     if (e && Array.isArray(e.clarifyLog) && e.clarifyLog.length) out.clarifyLog = e.clarifyLog.slice(0, 10);

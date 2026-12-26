@@ -864,6 +864,15 @@ describe('grilling-карточки: прототипы в iframe и поле в
     expect(datesSummary({ mode: 'range', label: '' }, null)).toBe('')
   })
 
+  it('ответы grilling-карточки уходят на сервер в ответе владельца', () => {
+    const { ownerAnswerOf } = pure()
+    const out = ownerAnswerOf({ answers: { q1: { option: 'a' }, q2: { option: '__custom', text: 'свой вариант' }, empty: {} }, done: true, choice: 'grilled' })
+    expect(out.answers).toEqual({ q1: { option: 'a' }, q2: { option: '__custom', text: 'свой вариант' } })
+    expect(out.done).toBe(true)
+    expect(out.choice).toBe('grilled')
+    expect(ownerAnswerOf({})).not.toHaveProperty('answers')
+  })
+
   it('даты ответа переживают снимок и сохраняются в ответе владельца', () => {
     const { ownerFieldsInto, ownerAnswerOf } = pure() as unknown as {
       ownerFieldsInto: (e: Record<string, unknown>, data: Record<string, unknown>) => Record<string, unknown>
