@@ -7,12 +7,15 @@ use axum::{
     Json, Router,
 };
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::{collections::HashMap, env, io::{Read, Write}, net::TcpStream, sync::Arc};
 use tokio::sync::broadcast;
 
+mod auth;
 mod files;
+mod github;
+mod merge_cmd;
 mod notify;
+mod prs;
 mod query;
 mod rules;
 mod settings;
@@ -20,6 +23,7 @@ mod state;
 mod store;
 mod write;
 
+use auth::{actor_for_request, actor_from_token, token_from_headers};
 use store::{Store, Vis};
 
 #[derive(Clone)]
@@ -61,35 +65,13 @@ pub(crate) fn can_see(actor: &Actor, product: &str) -> bool {
     actor.is_owner() || actor.products.iter().any(|p| p == product)
 }
 
-fn actor_from_token(store: &Store, token: &str) -> Result<Actor, String> {
-    if !token.starts_with("oq_") || token.len() > 200 {
-        return Err("unauthorized".into());
-    }
-    let hash = hex::encode(Sha256::digest(token.as_bytes()));
-    let conn = store.sqlite_token_conn()?;
-    let mut stmt = conn
-        .prepare("select name, scopes, products from oq_tokens where hash = ?1 and revoked_at is null and (expires_at is null or expires_at > strftime('%s','now') * 1000) limit 1")
-        .map_err(|e| format!("db: {e}"))?;
-    let row = stmt.query_row([hash], |r| {
-        Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, Option<String>>(2)?))
-    }).map_err(|_| "unauthorized".to_string())?;
-    let scopes: Vec<String> = row.1.split(',').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
-    let products: Vec<String> = row.2.and_then(|p| serde_json::from_str::<Vec<String>>(&p).ok()).unwrap_or_default();
-    Ok(Actor { name: format!("token:{}", row.0), scopes, products })
+/// Совместимость для маршрутов вложений: сессия владельца или Bearer-токен.
+pub(crate) fn actor_for(headers: &HeaderMap, store: &Store) -> Result<Actor, String> {
+    actor_for_request(headers, store, false).map_err(|e| e.message)
 }
 
-fn token_from_headers(headers: &HeaderMap) -> Option<String> {
-    let raw = headers.get("authorization")?.to_str().ok()?.trim();
-    let rest = raw
-        .strip_prefix("Bearer ")
-        .or_else(|| raw.strip_prefix("bearer "))
-        .or_else(|| raw.strip_prefix("BEARER "))?;
-    Some(rest.trim().to_string())
-}
-
-fn actor_for(headers: &HeaderMap, store: &Store) -> Result<Actor, String> {
-    let token = token_from_headers(headers).ok_or_else(|| "unauthorized".to_string())?;
-    actor_from_token(store, &token)
+fn auth_actor(headers: &HeaderMap, store: &Store, mutating: bool) -> Result<Actor, Response> {
+    actor_for_request(headers, store, mutating).map_err(|e| err_json(e.status, &e.message))
 }
 
 fn ok(v: Value) -> Response {
@@ -199,12 +181,9 @@ async fn rpc(
     if method == "queue.ping" {
         return ok(json!({"jsonrpc":"2.0","id":id,"result":{"pong":true}}));
     }
-    let actor = match actor_for(&headers, &state.store) {
+    let actor = match actor_for_request(&headers, &state.store, true) {
         Ok(a) => a,
-        Err(e) => {
-            let status = if e == "unauthorized" { StatusCode::UNAUTHORIZED } else { StatusCode::INTERNAL_SERVER_ERROR };
-            return (status, Json(rpc_error(id, -32001, &e))).into_response();
-        }
+        Err(e) => return (e.status, Json(rpc_error(id, -32001, &e.message))).into_response(),
     };
     if !actor.can_read() {
         return ok(rpc_error(id, -32003, "forbidden"));
@@ -308,14 +287,22 @@ async fn ws_handler(
     Query(q): Query<HashMap<String, String>>,
     ws: WebSocketUpgrade,
 ) -> impl IntoResponse {
-    let token = token_from_headers(&headers).or_else(|| q.get("token").cloned()).unwrap_or_default();
+    let token = token_from_headers(&headers).or_else(|| q.get("token").cloned());
     let actor = {
         let st = state.clone();
-        let tk = token.clone();
-        match blocking(move || actor_from_token(&st.store, &tk)).await {
-
-        Ok(a) if a.can_read() => a,
-        _ => return (StatusCode::UNAUTHORIZED, "unauthorized").into_response(),
+        let hd = headers.clone();
+        match blocking(move || -> Result<Actor, auth::AuthFailure> {
+            if let Some(tk) = token {
+                actor_from_token(&st.store, &tk).map_err(|e| auth::AuthFailure {
+                    status: if e == "unauthorized" { StatusCode::UNAUTHORIZED } else { StatusCode::INTERNAL_SERVER_ERROR },
+                    message: e,
+                })
+            } else {
+                actor_for_request(&hd, &st.store, false)
+            }
+        }).await {
+            Ok(a) if a.can_read() => a,
+            _ => return (StatusCode::UNAUTHORIZED, "unauthorized").into_response(),
         }
     };
     ws.on_upgrade(move |socket| ws_loop(socket, state, actor))
@@ -369,10 +356,10 @@ async fn api_db_list(
     Query(qs): Query<HashMap<String, String>>,
 ) -> Response {
     blocking(move || -> Response {
-    let actor = match actor_for(&headers, &state.store) {
+    let actor = match auth_actor(&headers, &state.store, false) {
         Ok(a) if a.can_read() => a,
         Ok(_) => return err_json(StatusCode::FORBIDDEN, "Нужна область read или agent"),
-        Err(e) => return err_json(StatusCode::UNAUTHORIZED, if e == "unauthorized" { "Нужен токен очереди или вход владельца консоли" } else { &e }),
+        Err(r) => return r,
     };
     let Some(col) = collection_ok(&col) else {
         return err_json(StatusCode::NOT_FOUND, "Нет такой коллекции: checks, items, work");
@@ -430,10 +417,10 @@ async fn api_db_get(
     Path((col, id)): Path<(String, String)>,
 ) -> Response {
     blocking(move || -> Response {
-    let actor = match actor_for(&headers, &state.store) {
+    let actor = match auth_actor(&headers, &state.store, false) {
         Ok(a) if a.can_read() => a,
         Ok(_) => return err_json(StatusCode::FORBIDDEN, "Нужна область read или agent"),
-        Err(e) => return err_json(StatusCode::UNAUTHORIZED, if e == "unauthorized" { "Нужен токен очереди или вход владельца консоли" } else { &e }),
+        Err(r) => return r,
     };
     let Some(col) = collection_ok(&col) else {
         return err_json(StatusCode::NOT_FOUND, "Нет такой коллекции: checks, items, work");
@@ -495,10 +482,10 @@ async fn api_db_write(
     merge: bool,
 ) -> Response {
     blocking(move || -> Response {
-    let actor = match actor_for(&headers, &state.store) {
+    let actor = match auth_actor(&headers, &state.store, true) {
         Ok(a) if a.can_write() => a,
         Ok(_) => return err_json(StatusCode::FORBIDDEN, "Нужна область agent"),
-        Err(e) => return err_json(StatusCode::UNAUTHORIZED, if e == "unauthorized" { "Нужен токен очереди или вход владельца консоли" } else { &e }),
+        Err(r) => return r,
     };
     let Some(col) = collection_ok(&col) else {
         return err_json(StatusCode::NOT_FOUND, "Нет такой коллекции: checks, items, work");
@@ -525,10 +512,10 @@ async fn api_db_delete(
     Path((col, id)): Path<(String, String)>,
 ) -> Response {
     blocking(move || -> Response {
-    let actor = match actor_for(&headers, &state.store) {
+    let actor = match auth_actor(&headers, &state.store, true) {
         Ok(a) if a.is_owner() => a,
         Ok(_) => return err_json(StatusCode::FORBIDDEN, "Удаляет только владелец; агенту — archived: true"),
-        Err(e) => return err_json(StatusCode::UNAUTHORIZED, if e == "unauthorized" { "Нужен токен очереди или вход владельца консоли" } else { &e }),
+        Err(r) => return r,
     };
     let Some(col) = collection_ok(&col) else {
         return err_json(StatusCode::NOT_FOUND, "Нет такой коллекции: checks, items, work");
@@ -550,10 +537,10 @@ async fn api_changes(
     Query(qs): Query<HashMap<String, String>>,
 ) -> Response {
     blocking(move || -> Response {
-    let actor = match actor_for(&headers, &state.store) {
+    let actor = match auth_actor(&headers, &state.store, false) {
         Ok(a) if a.can_read() => a,
         Ok(_) => return err_json(StatusCode::FORBIDDEN, "Нужна область read или agent"),
-        Err(e) => return err_json(StatusCode::UNAUTHORIZED, if e == "unauthorized" { "Нужен токен очереди или вход владельца консоли" } else { &e }),
+        Err(r) => return r,
     };
     let cols = match collections_of(qs.get("col").map(|s| s.as_str())) {
         Ok(c) => c,
@@ -597,10 +584,10 @@ async fn api_changes(
 
 async fn api_products(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     blocking(move || -> Response {
-    let actor = match actor_for(&headers, &state.store) {
+    let actor = match auth_actor(&headers, &state.store, false) {
         Ok(a) if a.can_read() => a,
         Ok(_) => return err_json(StatusCode::FORBIDDEN, "Нужна область read или agent"),
-        Err(e) => return err_json(StatusCode::UNAUTHORIZED, if e == "unauthorized" { "Нужен токен очереди или вход владельца консоли" } else { &e }),
+        Err(r) => return r,
     };
     ok(query::products_json(&state.store, &actor.vis()))
 
@@ -614,10 +601,10 @@ async fn api_history(
     Query(qs): Query<HashMap<String, String>>,
 ) -> Response {
     blocking(move || -> Response {
-    let actor = match actor_for(&headers, &state.store) {
+    let actor = match auth_actor(&headers, &state.store, false) {
         Ok(a) if a.can_read() => a,
         Ok(_) => return err_json(StatusCode::FORBIDDEN, "Нужна область read или agent"),
-        Err(e) => return err_json(StatusCode::UNAUTHORIZED, if e == "unauthorized" { "Нужен токен очереди или вход владельца консоли" } else { &e }),
+        Err(r) => return r,
     };
     let Some(col) = collection_ok(&col) else {
         return err_json(StatusCode::NOT_FOUND, "Нет такой коллекции: checks, items, work");
@@ -650,10 +637,10 @@ async fn api_item_product(
     Json(body): Json<Value>,
 ) -> Response {
     blocking(move || -> Response {
-    let actor = match actor_for(&headers, &state.store) {
+    let actor = match auth_actor(&headers, &state.store, true) {
         Ok(a) if a.is_owner() => a,
         Ok(_) => return err_json(StatusCode::FORBIDDEN, "Продукт пункта меняет только владелец"),
-        Err(e) => return err_json(StatusCode::UNAUTHORIZED, if e == "unauthorized" { "Нужен токен очереди или вход владельца консоли" } else { &e }),
+        Err(r) => return r,
     };
     let to = body.get("to").and_then(Value::as_str).unwrap_or("");
     let reason = body.get("reason").and_then(Value::as_str).unwrap_or("");
@@ -676,10 +663,10 @@ async fn api_work_product(
     Json(body): Json<Value>,
 ) -> Response {
     blocking(move || -> Response {
-    let actor = match actor_for(&headers, &state.store) {
+    let actor = match auth_actor(&headers, &state.store, true) {
         Ok(a) if a.is_owner() => a,
         Ok(_) => return err_json(StatusCode::FORBIDDEN, "Продукт строки меняет только владелец"),
-        Err(e) => return err_json(StatusCode::UNAUTHORIZED, if e == "unauthorized" { "Нужен токен очереди или вход владельца консоли" } else { &e }),
+        Err(r) => return r,
     };
     let to = body.get("to").and_then(Value::as_str).unwrap_or("");
     let reason = body.get("reason").and_then(Value::as_str).unwrap_or("");
@@ -695,87 +682,93 @@ async fn api_work_product(
 }
 
 /// PR репозитория консоли за 7 дней для графика «Сколько PR ждали мёржа».
-/// Токен GitHub — OQ_GITHUB_TOKEN (и OQ_GITHUB_REPO owner/name); без него — честный error, как в Node при сбое.
 async fn api_prs(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    let actor = {
-        let st = state.clone();
-        let hd = headers.clone();
-        match blocking(move || actor_for(&hd, &st.store)).await {
-
-        Ok(a) if a.can_read() => a,
-        Ok(_) => return err_json(StatusCode::FORBIDDEN, "Нужна область read или agent"),
-        Err(e) => return err_json(StatusCode::UNAUTHORIZED, if e == "unauthorized" { "Нужен токен очереди или вход владельца консоли" } else { &e }),
+    blocking(move || -> Response {
+        let actor = match auth_actor(&headers, &state.store, false) {
+            Ok(a) if a.can_read() => a,
+            Ok(_) => return err_json(StatusCode::FORBIDDEN, "Нужна область read или agent"),
+            Err(r) => return r,
+        };
+        let now = chrono::Utc::now().timestamp_millis();
+        match prs::recent_prs(&state.store, github::default_transport(), &actor, now) {
+            Some(v) => ok(v),
+            None => err_json(StatusCode::NOT_FOUND, "Нет PR для продуктов токена: репозиторий консоли — HR"),
         }
-    };
-    if !actor.vis().can_see("hr-helper") {
-        return err_json(StatusCode::NOT_FOUND, "Нет PR для продуктов токена: репозиторий консоли — HR");
-    }
-    let now = chrono::Utc::now();
-    let at = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
-    let empty = |error: &str| ok(json!({"repo": null, "at": at.clone(), "days": 7, "prs": [], "error": error}));
-    let Ok(token) = env::var("OQ_GITHUB_TOKEN") else {
-        return empty("Нет токена GitHub для queue-rust: задайте OQ_GITHUB_TOKEN");
-    };
-    let repo = env::var("OQ_GITHUB_REPO").unwrap_or_else(|_| "agolubenk/hr_helper".into());
-    let Some((owner, name)) = repo.split_once('/') else {
-        return empty("OQ_GITHUB_REPO — owner/name");
-    };
-    let days_ago = now - chrono::Duration::days(7);
-    let payload = payload_for_prs(owner, name);
-    let token = token.clone();
-    let res = tokio::task::spawn_blocking(move || {
-        std::process::Command::new("curl")
-            .arg("-sS")
-            .arg("-H")
-            .arg(format!("Authorization: Bearer {token}"))
-            .arg("-H")
-            .arg("Content-Type: application/json")
-            .arg("-d")
-            .arg(&payload)
-            .arg("https://api.github.com/graphql")
-            .output()
-    })
-    .await;
-    let body = match res.ok().and_then(|r| r.ok()).and_then(|o| if o.status.success() { String::from_utf8(o.stdout).ok() } else { None }) {
-        Some(b) => b,
-        None => return empty("GitHub недоступен"),
-    };
-    let parsed: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
-    let nodes = parsed
-        .get("data")
-        .and_then(|d| d.get("repository"))
-        .and_then(|r| r.get("pullRequests"))
-        .and_then(|p| p.get("nodes"))
-        .and_then(Value::as_array)
-        .cloned();
-    let Some(nodes) = nodes else {
-        return empty(parsed.get("errors").map(|e| e.to_string()).unwrap_or_else(|| "GitHub вернул неожиданный ответ".into()).as_str());
-    };
-    let mut prs: Vec<Value> = nodes
-        .into_iter()
-        .filter_map(|n| {
-            let number = n.get("number")?.as_i64()?;
-            let title: String = n.get("title").and_then(Value::as_str).unwrap_or("").chars().take(160).collect();
-            let created = n.get("createdAt").and_then(Value::as_str).unwrap_or("");
-            let merged = n.get("mergedAt").cloned().unwrap_or(Value::Null);
-            let state = n.get("state").and_then(Value::as_str).unwrap_or("");
-            let created_ts = chrono::DateTime::parse_from_rfc3339(created).ok()?.timestamp_millis();
-            if created_ts < days_ago.timestamp_millis() {
-                return None;
-            }
-            if !(state == "OPEN" || (merged.is_string() && !merged.is_null())) {
-                return None;
-            }
-            Some(json!({"n": number, "title": title, "opened": created, "merged": merged, "ours": false}))
-        })
-        .collect();
-    prs.reverse();
-    ok(json!({"repo": repo, "at": at, "days": 7, "prs": prs}))
+    }).await
 }
 
-fn payload_for_prs(owner: &str, name: &str) -> String {
-    let query = "query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){pullRequests(first:100,after:$after,orderBy:{field:CREATED_AT,direction:DESC}){pageInfo{hasNextPage endCursor}nodes{number title createdAt mergedAt state}}}}";
-    json!({"query": query, "variables": {"owner": owner, "name": name, "after": null}}).to_string()
+async fn api_merge_info(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(item_id): Path<String>,
+) -> Response {
+    blocking(move || -> Response {
+        let actor = match auth_actor(&headers, &state.store, false) {
+            Ok(a) => a,
+            Err(r) => return r,
+        };
+        if !actor.is_owner() {
+            return err_json(StatusCode::FORBIDDEN, "Нужна область owner");
+        }
+        match github::merge_info(&state.store, github::default_transport(), &item_id, None) {
+            Ok(v) => ok(v),
+            Err(e) => write_err_response(&e),
+        }
+    }).await
+}
+
+async fn api_merge_item(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(item_id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    blocking(move || -> Response {
+        let actor = match auth_actor(&headers, &state.store, true) {
+            Ok(a) => a,
+            Err(r) => return r,
+        };
+        if !actor.is_owner() {
+            return err_json(StatusCode::FORBIDDEN, "Нужна область owner");
+        }
+        let Some(sha) = body.get("sha").and_then(Value::as_str) else {
+            return err_json(StatusCode::UNPROCESSABLE_ENTITY, "sha — строка с экрана подтверждения");
+        };
+        let version = match body.get("version") {
+            None | Some(Value::Null) => None,
+            Some(v) => match v.as_i64() {
+                Some(n) if n >= 0 => Some(n),
+                _ => return err_json(StatusCode::UNPROCESSABLE_ENTITY, "version — целое неотрицательное"),
+            },
+        };
+        match github::merge_item(&state.store, github::default_transport(), github::global_gate(), &actor, &item_id, sha, version) {
+            Ok(v) => {
+                emit_changed(&state, "checks", &item_id, "update");
+                emit_changed(&state, "items", &item_id, "merge");
+                ok(v)
+            }
+            Err(e) => write_err_response(&e),
+        }
+    }).await
+}
+
+async fn api_redeploy(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Response {
+    blocking(move || -> Response {
+        let actor = match auth_actor(&headers, &state.store, true) {
+            Ok(a) => a,
+            Err(r) => return r,
+        };
+        if !actor.is_owner() {
+            return err_json(StatusCode::FORBIDDEN, "Нужна область owner");
+        }
+        match github::redeploy(&state.store, github::default_transport(), &actor) {
+            Ok(msg) => ok(json!({"message": msg})),
+            Err(e) => write_err_response(&e),
+        }
+    }).await
 }
 
 
@@ -1027,6 +1020,8 @@ async fn main() {
         .route("/api/oq/v1/files", get(files::list).post(files::upload))
         .route("/api/oq/v1/files/summary", get(files::summary))
         .route("/api/oq/v1/files/{id}", get(files::download).delete(files::delete_file))
+        .route("/api/oq/v1/merge/{item_id}", get(api_merge_info).post(api_merge_item))
+        .route("/api/oq/v1/redeploy", post(api_redeploy))
         .with_state(state.clone());
     tokio::spawn(files::sweep_loop(state.store.clone()));
     let port = env::var("QUEUE_RUST_PORT").ok().and_then(|v| v.parse::<u16>().ok()).unwrap_or(8798);
@@ -1039,6 +1034,7 @@ async fn main() {
 mod tests {
     use super::*;
     use rusqlite::Connection;
+    use sha2::{Digest, Sha256};
     use std::{fs, time::{SystemTime, UNIX_EPOCH}};
 
     pub(crate) fn temp_db() -> String {
