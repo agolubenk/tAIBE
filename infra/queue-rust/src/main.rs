@@ -750,7 +750,7 @@ fn payload_for_prs(owner: &str, name: &str) -> String {
 }
 
 async fn healthz(State(state): State<Arc<AppState>>) -> Response {
-    match state.store.connect_ro() {
+    match tokio::task::block_in_place(|| state.store.connect_ro()) {
         Ok(_) => (StatusCode::OK, Json(json!({"ok": true, "store": if state.store.is_pg() { "pg" } else { "sqlite" }}))).into_response(),
         Err(e) => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"ok": false, "error": e.message}))).into_response(),
     }
