@@ -339,45 +339,11 @@ export const PAGE_RENDER = `  // Вызывать до render(): иначе rend
       if (next) { hmore.remove(); loadHistory(histItem, next, true); }
       return;    }
     var gopt = t.closest && t.closest('.gopt');
-    if (gopt) {
-      var gid = itemOf(gopt); if (!gid) return;
-      var gq = gopt.closest('.gq'); if (!gq) return;
-      var ge = entry(gid); ge.answers = ge.answers && typeof ge.answers === 'object' ? ge.answers : {};
-      var goid = gopt.dataset.opt;
-      var gprev = ge.answers[gq.dataset.q];
-      ge.answers[gq.dataset.q] = goid === '__custom'
-        ? { option: '__custom', text: gprev && gprev.option === '__custom' ? (gprev.text || '') : '' }
-        : { option: goid };
-      delete ge.assessment; saveLocal(); render();
-      if (goid === '__custom') {
-        var gcard = itemEl(gid);
-        var ginp = gcard && gcard.querySelector('.gq[data-q="' + gq.dataset.q + '"] .gcustom');
-        if (ginp) setTimeout(function () { ginp.focus(); }, 0);
-      }
-      return;
-    }
+    if (gopt) { handleGrillOpt(gopt); return; }
     var dpre = t.closest && t.closest('.date-preset');
-    if (dpre) {
-      var dpid = itemOf(dpre); if (!dpid) return;
-      var dpi = itemById(dpid), dpe = entry(dpid), dpspec = dpi && dpi.dateSpec;
-      if (!dpspec) return;
-      var pd = dpre.dataset.preset || '';
-      var ymd = function (off) { var x = new Date(); x.setHours(12, 0, 0, 0); x.setDate(x.getDate() + off); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); };
-      if (pd === 'clear') dpe.dates = null;
-      else if (dpspec.mode === 'range') dpe.dates = pd === 'month' ? { from: ymd(0), to: ymd(30) } : { from: ymd(0), to: ymd(7) };
-      else if (dpspec.mode === 'until') dpe.dates = { to: ymd(pd === 'month' ? 30 : 7) };
-      else dpe.dates = { from: ymd(pd === 'tomorrow' ? 1 : 0) };
-      markOwnAnswer(dpe); markMelt(dpid); persist(dpid); render(); return;
-    }
+    if (dpre) { applyDatePreset(dpre); return; }
     var gcopy = t.closest && t.closest('.grill-copy');
-    if (gcopy) {
-      var gcid2 = itemOf(gcopy), gcit = gcid2 && itemById(gcid2);
-      if (!gcit || !gcit.grilling) return;
-      var gce = entry(gcid2);
-      var gtext = gcit.grilling.questions.map(function (q, i) { return (i + 1) + '. ' + q.title + ' — ' + grillingAnswerLabel(q, (gce.answers || {})[q.id]); }).join(String.fromCharCode(10));
-      copyText(gtext, gcopy);
-      return;
-    }
+    if (gcopy) { copyGrillAnswers(gcopy); return; }
     var gconfirm = t.closest && t.closest('.gconfirm');
     if (gconfirm) {
       var cid = itemOf(gconfirm); if (!cid) return;
