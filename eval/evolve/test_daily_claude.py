@@ -351,6 +351,11 @@ class NightTest(unittest.TestCase):
                          {'taibe': {'.claude/skills/grill-task/SKILL.md': {'b': 'x', 'cases_hash': 'h', 'nights': 1}}})
         self.assertEqual(daily.migrate_tries({'.claude/skills/grill-task/SKILL.md': 1}, 'taibe'),
                          {'taibe': {'.claude/skills/grill-task/SKILL.md': 1}})
+        # the short-lived flat format of 26.12 wrote `target|path`: the prefix is dropped, not kept as a path
+        self.assertEqual(daily.migrate_weak({'taibe|.claude/x.md': {'b': 'x', 'cases_hash': 'h', 'nights': 1}}, 'taibe'),
+                         {'taibe': {'.claude/x.md': {'b': 'x', 'cases_hash': 'h', 'nights': 1}}})
+        self.assertEqual(daily.migrate_tries({'taibe|.claude/x.md': 2}, 'taibe'),
+                         {'taibe': {'.claude/x.md': 2}})
         nested = {'taibe': {'.claude/x.md': {'b': 'x', 'cases_hash': 'h', 'nights': 2}}}
         self.assertEqual(daily.migrate_weak(nested, 'hr'), nested)
         self.assertEqual(daily.migrate_tries({'hr': {'.claude/x.md': 2}}, 'taibe'), {'hr': {'.claude/x.md': 2}})
