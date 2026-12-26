@@ -62,9 +62,18 @@ export function snapshotPage(ids) {
   }
 
   const only = Array.isArray(ids) ? ids : null;
+  const secEls = Array.from(document.querySelectorAll('section[data-section]'));
+  const DONE_KEEP = 20;
+  const keptDone = new Set();
+  if (!only) {
+    for (const s of secEls) {
+      const doneEls = Array.from(s.querySelectorAll('.item[data-id].is-done'));
+      for (const el of doneEls.slice(-DONE_KEEP)) keptDone.add(el);
+    }
+  }
   const els = only
     ? only.map((id) => document.querySelector('.item[data-id="' + CSS.escape(String(id)) + '"]')).filter(Boolean)
-    : Array.from(document.querySelectorAll('.item[data-id]'));
+    : Array.from(document.querySelectorAll('.item[data-id]')).filter((el) => !el.classList.contains('is-done') || keptDone.has(el));
   const items = els.map((el) => {
     const sec = el.closest('section[data-section]');
     const body = el.querySelector('.item-body');
@@ -84,9 +93,10 @@ export function snapshotPage(ids) {
       agentStatus: st ? (Array.from(st.classList).find((c) => c.indexOf('st-') === 0) || '').slice(3) : '',
       agentNote: st && agSpans[1] ? txt(agSpans[1]).replace(/^Агент:\s*/, '') : '',
     };
-    // В полном снимке тело и поля только у открытых пунктов: выполненных в очереди тысячи, и разбор DOM
-    // каждой карточки давал мегабайты JSON на каждом 20-секундном опросе. Карточка выполненного пункта
-    // догружается снимком с ids, когда его открывают.
+    // В полном снимке тело и поля только у открытых пунктов, а из выполненных — только последние 20 на
+    // раздел (для «Показать выполненные»). Выполненных в очереди тысячи: разбор DOM каждой карточки давал
+    // мегабайты JSON и секунды CPU на каждом 20-секундном опросе. Карточка выполненного пункта догружается
+    // снимком с ids, когда её открывают; полное число выполненных — в sections[].done.
     if (done && !only) return base;
     return {
       ...base,
@@ -111,11 +121,12 @@ export function snapshotPage(ids) {
     };
   });
 
-  const sections = Array.from(document.querySelectorAll('section[data-section]')).map((s) => ({
+  const sections = secEls.map((s) => ({
     kind: s.dataset.section,
     title: txt(s.querySelector('h2.sec')),
     count: txt(s.querySelector('[data-count]')),
     note: txt(s.querySelector('.sec-note')),
+    done: s.querySelectorAll('.item[data-id].is-done').length,
   }));
 
   const report = Array.from(document.querySelectorAll('#report tbody tr')).map((tr) => {
