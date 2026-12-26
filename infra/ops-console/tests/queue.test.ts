@@ -156,6 +156,32 @@ describe('grilling-карточки: прототипы в iframe и поле в
   })
 })
 
+  it('grilling: ответы на вопросы, оценка согласованности и конфликт вариантов', async () => {
+    const item = {
+      kind: 'decision', title: 'Grilling flow', body: 'Серия вопросов',
+      grilling: {
+        questions: [
+          { id: 'q1', title: 'Первый вопрос', options: [{ id: 'a', label: 'Да' }, { id: 'b', label: 'Нет' }] },
+          { id: 'q2', title: 'Второй вопрос', options: [{ id: 'x', label: 'Вариант X' }, { id: 'y', label: 'Вариант Y' }] },
+        ],
+        conflicts: [{ a: { q: 'q1', option: 'a' }, b: { q: 'q2', option: 'y' }, message: 'Да и Y несовместимы' }],
+      },
+    }
+    const a = bearer(agent)
+    expect((await a.put('/db/items/d-grill-flow', { data: item })).status).toBe(200)
+    expect((await a.patch('/db/checks/d-grill-flow', { data: { answers: { q1: { option: 'a' } } } })).status).toBe(403)
+    const o = bearer(owner)
+    const ok = await o.patch('/db/checks/d-grill-flow', { data: { answers: { q1: { option: 'a' }, q2: { option: 'x' } } } })
+    expect(ok.status).toBe(200)
+    expect(ok.json.data.assessment).toMatchObject({ ok: true, issues: [] })
+    const bad = await o.patch('/db/checks/d-grill-flow', { data: { answers: { q1: { option: 'a' }, q2: { option: 'y' } } } })
+    expect(bad.status).toBe(200)
+    expect(bad.json.data.assessment.ok).toBe(false)
+    expect(bad.json.data.assessment.issues).toContain('Да и Y несовместимы')
+    const custom = await o.patch('/db/checks/d-grill-flow', { data: { answers: { q1: { option: '__custom', text: 'свой вариант' }, q2: { option: 'x' } } } })
+    expect(custom.json.data.assessment.ok).toBe(true)
+  })
+
   it('устаревшая версия — 409, неверный документ — 422, только чтение — 403, отозванный токен — 401', async () => {
     const a = bearer(agent)
     expect((await a.patch('/db/items/d-test', { data: { title: 'Новое' }, ifVersion: 1 })).status).toBe(200)

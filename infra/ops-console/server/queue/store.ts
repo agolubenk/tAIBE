@@ -15,6 +15,7 @@ import { qDocs, qEvents, queueDb } from './qstore'
 import { apiError } from '../http-types'
 import { getEnv } from '../env'
 import { OWNER_FIELDS, stampCheck } from './check-stamps'
+import { assessGrilling } from './grilling'
 import { idempotentItemData } from './item-cmd'
 import { removeItemFiles } from './files/remove'
 import { oqWrite, type OqWriter } from './oq-write'
@@ -86,6 +87,20 @@ const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(realDay, { message: '
 const answerDates = z.object({ from: day.optional(), to: day.optional() }).strict()
   .refine((d) => d.from !== undefined || d.to !== undefined, { message: 'dates — хотя бы одна дата' })
   .refine((d) => !d.from || !d.to || d.from <= d.to, { message: 'dates: «от» не позже «до»' })
+const decisionOptionSchema = z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/), label: z.string().max(300), hint: z.string().max(300).optional() })
+const grillingSchema = z.object({
+  questions: z.array(z.object({
+    id: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/),
+    title: z.string().min(1).max(500),
+    hint: z.string().max(500).optional(),
+    options: z.array(decisionOptionSchema).min(1).max(8),
+  }).strict()).min(1).max(10),
+  conflicts: z.array(z.object({
+    a: z.object({ q: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/), option: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/).optional() }).strict(),
+    b: z.object({ q: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/), option: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/).optional() }).strict(),
+    message: z.string().max(500).optional(),
+  }).strict()).max(20).optional(),
+}).strict()
 const itemSchema = z
   .object({
     kind: z.enum(['decision', 'merge', 'server', 'check', 'inbox']),
@@ -104,6 +119,7 @@ const itemSchema = z
     links: z.array(httpsLink).max(40).optional(),
     // Grilling-карточка: заранее подготовленные прототипы и примеры. Страница открывает их в модальном окне с iframe.
     prototypes: z.array(httpsLink).max(20).optional(),
+    grilling: grillingSchema.optional(),
     // Поле выбора дат у пункта: интервал (from и to), «до» (until) или конкретная дата (on).
     dates: z.object({ mode: z.enum(['range', 'until', 'on']), label: z.string().max(120).optional() }).strict().optional(),
     added: z.string().max(10).optional(),
@@ -126,7 +142,7 @@ const itemSchema = z
       .refine((m) => Object.keys(m).length <= 100, { message: 'moveTo — не больше 100 строк' }).optional(),
   })
   .passthrough()
-  .refine((d) => d.kind !== 'decision' || (d.options?.length ?? 0) > 0, { message: 'У решения должны быть варианты (options)' })
+  .refine((d) => d.kind !== 'decision' || (d.options?.length ?? 0) > 0 || !!d.grilling, { message: 'У решения должны быть варианты (options) или grilling' })
   .refine((d) => (d.kind === 'inbox') === (d.inbox !== undefined), { message: 'Поле inbox — у пункта kind: inbox, и только у него' })
   .superRefine((d, ctx) => {
     const unseen = moveToUnseen(d.moveTo, `${d.title}\n${d.body ?? ''}`)
@@ -191,6 +207,8 @@ const checkSchema = z
     blockedAt: z.string().max(40).optional(),
     answerCmdHash: z.string().max(80).optional(),
     cmdChangedAt: z.string().max(40).optional(),
+    answers: z.record(z.string().max(60), z.object({ option: z.string().max(60).optional(), text: z.string().max(2000).optional() }).strict()).optional(),
+    assessment: z.object({ ok: z.boolean(), issues: z.array(z.string().max(500)).max(20), summary: z.string().max(500), at: z.string().max(40) }).strict().optional(),
   })
   .strict()
 
@@ -425,6 +443,10 @@ export async function writeDocIn(
   // AC-3 OPS-18: ответ владельца запоминает отпечаток cmd/cmd2/after пункта; их правка после ответа снова
   // открывает пункт владельцу (open-rule.ts, changedAt > ownerAt).
   const itemData = itemRow ? (JSON.parse(itemRow.dataJson) as Record<string, unknown>) : null
+  // Grilling: оценка согласованности считается сервером после ответа владельца, а не приходит от страницы.
+  if (collection === 'checks' && owner && itemData && (itemData as { grilling?: unknown }).grilling && merged.answers && typeof merged.answers === 'object') {
+    merged.assessment = assessGrilling((itemData as { grilling?: unknown }).grilling, merged.answers, at.toISOString())
+  }
   if (collection === 'checks' && owner && itemData && OWNER_FIELDS.some((k) => k in data)) {
     merged.answerCmdHash = cmdFingerprint(idempotentItemData(unpackB64(itemData)))
     delete merged.cmdChangedAt
