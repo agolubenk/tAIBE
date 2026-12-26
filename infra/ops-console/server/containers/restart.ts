@@ -21,7 +21,13 @@ import { getGeneralSettings } from '../settings/store'
 /** Перезапускают оператор и владелец; наблюдатель только смотрит. */
 export const RESTART_MIN_ROLE: Role = 'operator'
 
-const reasonSchema = z.string().trim().min(3, 'Причина обязательна — минимум 3 символа').max(300, 'Причина — не длиннее 300 символов')
+/** Длина в символах (кодовых точках), а не в UTF-16: эмодзи и суррогатные пары — один символ (OPSP-9). */
+const charCount = (s: string) => Array.from(s).length
+const reasonSchema = z
+  .string()
+  .trim()
+  .refine((s) => charCount(s) >= 3, 'Причина обязательна — минимум 3 символа')
+  .refine((s) => charCount(s) <= 300, 'Причина — не длиннее 300 символов')
 
 export type RestartRefusalKind = 'forbidden' | 'reason' | 'not_found' | 'confirm' | 'in_flight' | 'cooldown' | 'failed'
 
@@ -132,16 +138,21 @@ export async function requestRestart(actor: RestartActor, req: RestartRequest): 
     .returning({ id: commands.id })
   if (!cmd) throw new RestartRefusal('failed', 'Не удалось поставить команду')
 
-  // Журнал: кто (actor), когда (время записи), причина и канал.
+  // Команда уже в очереди: сбой журнала или хронологии инцидента не отменяет её и не должен выглядеть
+  // для человека отказом постановки (OPSP-9) — только запись в лог процесса.
   const via = req.channel === 'telegram' ? ' (из Telegram)' : ''
-  await logActivity('action', `Запрошен перезапуск ${ctr.name} на ${agent.name}${via}: ${reason}`, actor.email, `/infrastructure/${agent.id}`)
-  // Если по контейнеру горит алерт в инциденте — действие попадает в его хронологию.
-  const related = await db
-    .select({ incidentId: alerts.incidentId })
-    .from(alerts)
-    .where(and(eq(alerts.status, 'firing'), eq(alerts.object, `${ctr.name} · ${agent.name}`)))
-    .limit(5)
-  const incidentIds = [...new Set(related.map((r) => r.incidentId).filter((id): id is number => id !== null))]
-  await Promise.all(incidentIds.map((id) => addIncidentEvent(id, 'action', `Перезапуск ${ctr.name} запрошен${via}: ${reason}`, actor.email)))
+  try {
+    await logActivity('action', `Запрошен перезапуск ${ctr.name} на ${agent.name}${via}: ${reason}`, actor.email, `/infrastructure/${agent.id}`)
+    // Если по контейнеру горит алерт в инциденте — действие попадает в его хронологию.
+    const related = await db
+      .select({ incidentId: alerts.incidentId })
+      .from(alerts)
+      .where(and(eq(alerts.status, 'firing'), eq(alerts.object, `${ctr.name} · ${agent.name}`)))
+      .limit(5)
+    const incidentIds = [...new Set(related.map((r) => r.incidentId).filter((id): id is number => id !== null))]
+    await Promise.all(incidentIds.map((id) => addIncidentEvent(id, 'action', `Перезапуск ${ctr.name} запрошен${via}: ${reason}`, actor.email)))
+  } catch (err) {
+    console.warn('[restart] команда поставлена, но журнал/хронология не записались:', err instanceof Error ? err.message : err)
+  }
   return { commandId: cmd.id, agentName: agent.name, container: ctr.name }
 }
