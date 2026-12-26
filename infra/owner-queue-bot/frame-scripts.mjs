@@ -209,6 +209,19 @@ export function settled() {
   });
 }
 
+/**
+ * Покой зеркала: анимации и переходы мгновенные, курсор не мигает (CSS — mirror-idle.mjs, CALM_CSS).
+ * Идемпотентно: стиль ставится один раз на документ и переживает перерисовку содержимого.
+ */
+export function calmPage(css) {
+  if (document.getElementById('oqb-calm')) return true;
+  const s = document.createElement('style');
+  s.id = 'oqb-calm';
+  s.textContent = css || '';
+  (document.head || document.documentElement).appendChild(s);
+  return true;
+}
+
 /** На время скриншотов — шире колонка, чтобы Гант и роадмап влезли без прокрутки. */
 export function setShotLayout(on) {
   let s = document.getElementById('oqb-shot');
