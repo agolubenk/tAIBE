@@ -5,7 +5,7 @@
  * на уровне httpRequest, вебхук вызывается как Telegram.
  */
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest'
-import { eq, like } from 'drizzle-orm'
+import { eq, like, sql } from 'drizzle-orm'
 import { api, freshApp, login, report, signedAgentRequest } from './helpers'
 import { getDb } from '../server/db/client'
 import { activity, channels, commands, settings, users } from '../server/db/schema'
@@ -16,7 +16,7 @@ import * as http from '../server/lib/http'
 import { setTelegramSyncForTests } from '../server/telegram/actions'
 import { expireStaleCommands } from '../server/containers/commands'
 import { pruneTelegramTables } from '../server/telegram/bot'
-import { requestRestart } from '../server/containers/restart'
+import { parseRestartReason, requestRestart } from '../server/containers/restart'
 
 const TOKEN = '123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'
 const TG = 5001
@@ -360,6 +360,46 @@ describe('перезапуск контейнера из бота', () => {
     await hook(pm('случайное сообщение'))
     expect(calls.filter((c) => c.method === 'sendMessage')).toHaveLength(0)
     expect(await allCommands()).toHaveLength(0)
+  })
+
+  it('давно истёкший диалог удаляется при чтении и не перехватывает обычное сообщение (OPSP-9)', async () => {
+    await setup()
+    await hook(press(findButton(await openCard('backend-1'), 'm:kr:')))
+    const row = (await getDb().query.settings.findFirst({ where: like(settings.key, 'tg-dialog:%') }))!
+    // Диалог истёк почти сутки назад: запись ещё не убрана тиком, но сообщение человека — не про перезапуск.
+    await getDb()
+      .update(settings)
+      .set({ value: JSON.stringify({ ...JSON.parse(row.value), expiresAt: Date.now() - 20 * 60 * 60_000 }) })
+      .where(eq(settings.key, row.key))
+    calls.splice(0)
+    await hook(pm('обычное сообщение'))
+    expect(calls.filter((c) => c.method === 'sendMessage').map((c) => c.body.text).join('\n')).not.toContain('Время на перезапуск вышло')
+    expect(await getDb().query.settings.findFirst({ where: like(settings.key, 'tg-dialog:%') })).toBeUndefined()
+    expect(await allCommands()).toHaveLength(0)
+  })
+
+  it('сбой журнала после постановки команды не выглядит отказом: команда в очереди (OPSP-9)', async () => {
+    await setup()
+    await hook(press(findButton(await openCard('backend-1'), 'm:kr:')))
+    await getDb().run(sql`ALTER TABLE activity RENAME TO activity_broken`)
+    try {
+      calls.splice(0)
+      await hook(pm('плановый перезапуск'))
+      const reply = last('sendMessage')!.body.text
+      expect(reply).toContain('в очереди')
+      expect(reply).not.toContain('Не получилось')
+      expect(await allCommands()).toMatchObject([{ target: 'backend-1', status: 'pending' }])
+    } finally {
+      await getDb().run(sql`ALTER TABLE activity_broken RENAME TO activity`)
+    }
+  })
+
+  it('длина причины — в символах, а не в единицах UTF-16 (OPSP-9)', () => {
+    // 300 эмодзи — 300 символов (в UTF-16 это 600): прежняя проверка отказала бы.
+    expect(parseRestartReason('😀'.repeat(300))).toBe('😀'.repeat(300))
+    expect(() => parseRestartReason('😀'.repeat(301))).toThrow(/не длиннее 300/)
+    // Два эмодзи — два символа, меньше трёх (в UTF-16 было бы 4 и «проходило»).
+    expect(() => parseRestartReason('😀😀')).toThrow(/минимум 3/)
   })
 
   it('брошенный диалог чистит тик', async () => {
