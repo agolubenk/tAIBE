@@ -17,6 +17,7 @@ import { mergePlan, mergeRequestBody, setGithubTransportForTests, type GithubRes
 import { TRACK_COLOR, deleteDoc, importDoc, unpackB64, writeDoc } from '../server/queue/store'
 import { getGithubSettings, writeSetting } from '../server/settings/store'
 import { encryptSecret } from '../server/lib/crypto'
+import { setEnvForTests } from '../server/env'
 
 type App = Awaited<ReturnType<typeof freshApp>>
 let app: App
@@ -67,11 +68,12 @@ describe('документы и права', () => {
     expect(again.status).toBe(304)
   })
 
-  it('OPS-18 AC-2: общая Base64 из cmd и cmd2 хранится один раз, а чтение отдаёт обе команды целиком', async () => {
+  it('OPS-18 AC-2: запись не упаковывает Base64 по умолчанию (первый релиз), по OQ_B64_PACK=1 — одна копия, чтение всегда отдаёт обе команды целиком', async () => {
     const b64 = Buffer.from('x'.repeat(3000)).toString('base64')
     const cmd = `echo ${b64} | base64 -d | bash`
     const cmd2 = `echo ${b64} | base64 -d | bash -s -- --rollback`
     const a = bearer(agent)
+    // По умолчанию (OQ_B64_PACK не задан) документ хранится как есть: откат на прежний HR-образ видит те же команды.
     expect((await a.put('/db/items/s-b64-ref', { data: { kind: 'server', title: 'Общая Base64', cmd, cmd2 } })).status).toBe(200)
     const doc = await a.get('/db/items/s-b64-ref')
     expect(doc.json.data).toMatchObject({ cmd, cmd2 })
@@ -80,8 +82,25 @@ describe('документы и права', () => {
     expect(list.json.docs.find((d: any) => d.id === 's-b64-ref').data).toMatchObject({ cmd, cmd2 })
     const row = await getDb().query.oqDocs.findFirst({ where: eq(oqDocs.id, 's-b64-ref') })
     const raw = JSON.parse(row!.dataJson)
-    expect(raw).toMatchObject({ b64, cmd: 'echo {{b64}} | base64 -d | bash', cmd2: 'echo {{b64}} | base64 -d | bash -s -- --rollback' })
-    expect(row!.dataJson.split(b64)).toHaveLength(2)
+    expect(raw).toMatchObject({ cmd, cmd2 })
+    expect(raw.b64).toBeUndefined()
+    // Пример старого упакованного документа (после прежнего релиза) читается целиком.
+    await getDb().update(oqDocs).set({ dataJson: JSON.stringify({ b64, cmd: 'echo {{b64}} | base64 -d | bash', cmd2: 'echo {{b64}} | base64 -d | bash -s -- --rollback' }) }).where(eq(oqDocs.id, 's-b64-ref'))
+    expect((await a.get('/db/items/s-b64-ref')).json.data).toMatchObject({ cmd, cmd2 })
+    // Флаг возвращает упаковку на запись: в хранилище одна копия Base64, чтение отдаёт обе команды целиком.
+    setEnvForTests({ oqB64Pack: true })
+    try {
+      expect((await a.put('/db/items/s-b64-ref', { data: { kind: 'server', title: 'Общая Base64', cmd, cmd2 } })).status).toBe(200)
+      const packedDoc = await a.get('/db/items/s-b64-ref')
+      expect(packedDoc.json.data).toMatchObject({ cmd, cmd2 })
+      expect(packedDoc.json.data.b64).toBeUndefined()
+      const packedRow = await getDb().query.oqDocs.findFirst({ where: eq(oqDocs.id, 's-b64-ref') })
+      const packedRaw = JSON.parse(packedRow!.dataJson)
+      expect(packedRaw).toMatchObject({ b64, cmd: 'echo {{b64}} | base64 -d | bash', cmd2: 'echo {{b64}} | base64 -d | bash -s -- --rollback' })
+      expect(packedRow!.dataJson.split(b64)).toHaveLength(2)
+    } finally {
+      setEnvForTests({ oqB64Pack: false })
+    }
   })
 
   it('агент пишет свой статус, но не ответ владельца и не set по checks', async () => {

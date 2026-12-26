@@ -13,7 +13,9 @@ import { z } from 'zod'
 import { oqDocs } from '../db/schema'
 import { qDocs, qEvents, queueDb } from './qstore'
 import { apiError } from '../http-types'
+import { getEnv } from '../env'
 import { OWNER_FIELDS, stampCheck } from './check-stamps'
+import { idempotentItemData } from './item-cmd'
 import { removeItemFiles } from './files/remove'
 import { oqWrite, type OqWriter } from './oq-write'
 import { guardPlanEnd, moveToUnseen } from './plan-end'
@@ -160,6 +162,21 @@ const checkSchema = z
     done: z.boolean().optional(),
     choice: z.string().max(40).nullable().optional(),
     note: z.string().max(20_000).optional(),
+    /** Уточнение владельцу без закрытия пункта: задача остаётся открытой, агент видит новый вопрос (MCP unread). */
+    clarify: z.boolean().optional(),
+    /** История уточнений: вопрос владельца и ответ сессии; после «Ознакомился» — свёрнутые прошлые пары. */
+    clarifyLog: z
+      .array(
+        z.object({
+          q: z.string().max(1500),
+          qAt: z.string().max(40).optional(),
+          a: z.string().max(1500).optional(),
+          aAt: z.string().max(40).optional(),
+          ackAt: z.string().max(40).optional(),
+        }),
+      )
+      .max(10)
+      .optional(),
     dates: answerDates.nullable().optional(),
     at: z.string().max(40).optional(),
     agentStatus: z.enum(AGENT_STATUSES).optional(),
@@ -218,10 +235,15 @@ export function unpackB64(data: Record<string, unknown>): Record<string, unknown
   return rest
 }
 
+/** Упаковка на запись — только при OQ_B64_PACK=1: в первом релизе tAIBE-образа выключена (откат на HR-образ). */
+function packForStore(data: Record<string, unknown>): Record<string, unknown> {
+  return getEnv().oqB64Pack ? packB64(data) : data
+}
+
 export function parseDoc(row: typeof oqDocs.$inferSelect): Doc {
   const data = JSON.parse(row.dataJson) as Record<string, unknown>
   return {
-    id: row.id, data: row.collection === 'items' ? unpackB64(data) : data, version: row.version,
+    id: row.id, data: row.collection === 'items' ? idempotentItemData(unpackB64(data)) : data, version: row.version,
     updatedAt: row.updatedAt.getTime(), createdAt: row.createdAt.getTime(), product: row.product,
   }
 }
@@ -425,9 +447,9 @@ export async function writeDocIn(
   } else if (collection === 'work') {
     delete merged.dueRef
   }
-  const parsed = SCHEMAS[collection].safeParse(merged)
+  const parsed = SCHEMAS[collection].safeParse(collection === 'items' ? idempotentItemData(merged) : merged)
   if (!parsed.success) throw apiError(422, `Неверный документ: ${parsed.error.issues.map((i) => `${i.path.join('.') || '—'}: ${i.message}`).join('; ').slice(0, 400)}`)
-  const stored = collection === 'items' ? packB64(parsed.data as Record<string, unknown>) : parsed.data
+  const stored = collection === 'items' ? packForStore(parsed.data as Record<string, unknown>) : parsed.data
   const json = JSON.stringify(stored)
   if (Buffer.byteLength(json) > MAX_DOC_BYTES) throw apiError(422, 'Документ больше 48 КБ')
   authorize(actor, collection, before, parsed.data as Record<string, unknown>, data, { inbox, server: !owner && serverItem, now: at.getTime(), takeover: opts.takeover, release: opts.release })
@@ -610,9 +632,9 @@ export async function movePlanDocs(actor: Actor, opts: { dryRun?: boolean } = {}
 
 export async function importDoc(collection: Collection, id: string, data: Record<string, unknown>, source: string, all?: readonly Product[]): Promise<'added' | 'kept' | 'invalid'> {
   if (!DOC_ID.test(id)) return 'invalid'
-  const parsed = SCHEMAS[collection].safeParse(data)
+  const parsed = SCHEMAS[collection].safeParse(collection === 'items' ? idempotentItemData(data) : data)
   if (!parsed.success) return 'invalid'
-  const json = JSON.stringify(collection === 'items' ? packB64(parsed.data as Record<string, unknown>) : parsed.data)
+  const json = JSON.stringify(collection === 'items' ? packForStore(parsed.data as Record<string, unknown>) : parsed.data)
   const pairCol = collection === 'checks' ? 'items' : collection === 'items' ? 'checks' : null
   // Справочник — до транзакции (внутри неё чтения только через w); проверка «уже есть» — внутри, рядом со вставкой.
   const products = all ?? (await listProducts())

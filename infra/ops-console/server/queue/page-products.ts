@@ -106,6 +106,7 @@ export const PRODUCTS_JS = String.raw`(function () {
   function decorateItem(el) {
     var id = el.dataset.id, head = el.querySelector('.item-head');
     if (!id || !head) return;
+    var slot = head.querySelector('.item-meta-left') || head;
     var p = productOf(id), box = head.querySelector('.item-product');
     var can = el.dataset.src === 'db' && movable(id);
     if (box && !can && !busy[id]) { box.remove(); box = null; }
@@ -116,7 +117,7 @@ export const PRODUCTS_JS = String.raw`(function () {
       var sel = document.createElement('select');
       sel.addEventListener('change', function () { change(el, id, sel); });
       box.appendChild(sel);
-      head.appendChild(box);
+      slot.appendChild(box);
     }
     var s = box && box.querySelector('select');
     if (s && !busy[id] && (s.dataset.product !== p || !s.children.length)) fill(s, p);

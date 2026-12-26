@@ -345,10 +345,13 @@ describe('совместимость с ботом очереди', () => {
     expect(html.slice(report, dialog)).toContain('</table>')
   })
 
-  it('«Как пользоваться» — внутри <header>: бот читает его как header .howto', () => {
+  it('«Как пользоваться» — внутри <header>: бот читает его как header .howto, свёрнуто по умолчанию', () => {
     const howto = html.indexOf('<div class="howto">')
     expect(howto).toBeGreaterThan(0)
     expect(html.lastIndexOf('<header', howto)).toBeGreaterThan(html.lastIndexOf('</header>', howto))
+    expect(html).toContain('<details class="howto-d" id="howto-d">')
+    expect(html).not.toContain('<details class="howto-d" id="howto-d" open>')
+    expect(html).not.toContain("document.getElementById('howto-d').open = false")
   })
 
   it('на время скриншотов бот сужает .wrap — две колонки выключаются, а с 1400 px включаются даже с полосой прокрутки', () => {
@@ -1069,18 +1072,15 @@ describe('роадмап по неделям: подписи не налезаю
 describe('переход к пункту по ссылке «#item=<id>» (колонка «Связь» на /deploys)', () => {
 
   it('id пункта на карточке: код, копия id и ссылка, которую открывает #item= (владелец 19.12)', () => {
-    const { itemIdHtml, targetFromHash } = pure()
-    const h = itemIdHtml('d-20261219-worktrees', 'https://ops.example')
-    expect(h).toContain('<code>d-20261219-worktrees</code>')
-    expect(h).toContain('data-copy="https://ops.example/queue#item=d-20261219-worktrees"')
-    expect(h.match(/class="copy"/g)).toHaveLength(2)
-    const odd = itemIdHtml('m-1:a@b+c', 'https://ops.example')
-    const link = /data-copy="([^"]+)"/.exec(odd)?.[1] ?? ''
-    expect(targetFromHash(new URL(link).hash)).toBe('m-1:a@b+c')
-    expect(itemIdHtml('<x>"', '')).not.toMatch(/<x>|"<|""/)
-    // Карточка рисует строку id после заголовка, вне .chips и .item-body (их читает бот); копия берёт data-copy
-    expect(html).toContain("esc(it.title) + '</h3>' + itemIdHtml(it.id, location.origin) +")
-    expect(html).toContain("var text = b.dataset.copy || (code ? code.textContent : '');")
+    const { targetFromHash } = pure()
+    expect(targetFromHash(new URL('https://ops.example/queue#item=m-1:a@b+c').hash)).toBe('m-1:a@b+c')
+    // Карточка рисует мини-группу id/ссылка/история в шапке, вне .chips и .item-body (их читает бот);
+    // ссылка собирается из origin и #item=, id экранируется.
+    expect(html).toContain('class="mini-group"')
+    expect(html).toContain('class="mini-id"')
+    expect(html).toContain('data-copy-id="\' + esc(it.id) + \'"')
+    expect(html).toContain('data-copy-link="\' + esc(it.id) + \'"')
+    expect(html).toContain("copyText(location.origin + location.pathname + '#item=' + encodeURIComponent(linkId), clink)")
   })
   it('id из хэша — только по шаблону id документа: кавычки и скобки не попадут в селектор', () => {
     const { targetFromHash } = pure()
@@ -1366,11 +1366,14 @@ describe('раскладка «Одной очередью» / «По разде
     expect(html).toContain("if (qc) qc.textContent = queueReady() ? qk + ' из ' + qn : '…';")
   })
 
-  it('метка вида — у четырёх видов, вне строки чипов (её читает бот), видна только в общем списке', () => {
+  it('шапка карточки — три уровня: раздел / id,ссылка,история; название; продукт / от кого', () => {
     expect(html).toContain("var KIND_NAME = { decision: 'Решение', merge: 'Мёрж', server: 'На сервере', check: 'Проверить руками' };")
-    expect(html).toContain(`'" data-kind="' + esc(it.kind) + '"><div class="item-head">' + kindHtml + '<h3 class="item-title">'`)
-    expect(html).toContain('.item-kind { display: none; }')
-    expect(html).toMatch(/#sec-queue \.item-kind \{ display: inline-block;/)
+    expect(html).toContain('<div class="item-head-row item-head-top">\' + kindHtml')
+    expect(html).toContain('.item-kind { display: inline-block;')
+    expect(html).toContain('.item-head { display: flex; flex-direction: column;')
+    expect(html).toContain('.item-head-top .mini-group { margin-left: auto; }')
+    expect(html).toContain('<div class="item-head-row item-head-bottom"><div class="item-meta-left"></div>')
+    expect(html).toContain("var srcChips = allChips.filter(function (c) { return /^от: /.test(c[0]); });")
   })
 
   it('переходы «Очередь → вид» одной очередью ведут к пункту в общем списке, «К решениям ↓» — к общему списку', () => {
