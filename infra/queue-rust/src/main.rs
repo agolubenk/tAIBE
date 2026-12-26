@@ -62,7 +62,7 @@ fn actor_for(headers: &HeaderMap, path: &str) -> Result<Actor, String> {
 }
 
 fn visible(actor: &Actor, product: &str) -> bool {
-    actor.scopes.iter().any(|s| s == "owner") || actor.products.iter().any(|p| p == "*" || p == product)
+    actor.scopes.iter().any(|s| s == "owner") || actor.products.iter().any(|p| p == product)
 }
 
 fn ok(v: Value) -> axum::response::Response { (StatusCode::OK, Json(v)).into_response() }
@@ -201,4 +201,51 @@ async fn main() {
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await.expect("bind");
     eprintln!("[queue-rust] listening on {port} db={}", db_path());
     axum::serve(listener, app).await.expect("serve");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs, time::{SystemTime, UNIX_EPOCH}};
+
+    fn setup() -> (String, String) {
+        let n = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let path = std::env::temp_dir().join(format!("queue-rust-test-{n}.db"));
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(
+            "create table oq_docs (collection text not null, id text not null, data_json text not null, version integer not null default 1, created_at integer not null, updated_at integer not null, updated_by text not null default '', product text not null default 'hr-helper', primary key(collection,id));
+             create table oq_tokens (id integer primary key autoincrement, name text not null, hash text not null unique, scopes text not null, products text not null default '[\"hr-helper\"]', created_at integer, last_used_at integer, revoked_at integer, expires_at integer);",
+        ).unwrap();
+        let token = "oq_test_token_for_unit_test".to_string();
+        let hash = hex::encode(Sha256::digest(token.as_bytes()));
+        conn.execute("insert into oq_tokens(name, hash, scopes, products, created_at) values (?1, ?2, ?3, ?4, 1)", ("smoke", hash, "read", "[\"hr-helper\"]")).unwrap();
+        (path.to_string_lossy().to_string(), token)
+    }
+
+    #[test]
+    fn token_actor_keeps_scopes_and_products() {
+        let (path, token) = setup();
+        let actor = actor_from_token(&path, &token).unwrap();
+        assert_eq!(actor.name, "token:smoke");
+        assert_eq!(actor.scopes, vec!["read"]);
+        assert!(visible(&actor, "hr-helper"));
+        assert!(!visible(&actor, "taibe"));
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn bad_and_foreign_tokens_are_rejected() {
+        let (path, _) = setup();
+        assert!(actor_from_token(&path, "not-a-token").is_err());
+        assert!(actor_from_token(&path, "oq_missing").is_err());
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn only_owner_sees_all_products() {
+        let owner = Actor { name: "owner".into(), scopes: vec!["owner".into()], products: vec![] };
+        assert!(visible(&owner, "any-product"));
+        let reader = Actor { name: "reader".into(), scopes: vec!["read".into()], products: vec!["*".into()] };
+        assert!(!visible(&reader, "any-product"));
+    }
 }

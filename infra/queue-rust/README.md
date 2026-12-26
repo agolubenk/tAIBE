@@ -7,4 +7,6 @@
 
 - `POST /rpc` — JSON-RPC 2.0, Bearer-токен `oq_…`: `queue.ping`, `queue.list`, `queue.get`.
 - `GET /ws` — WebSocket, `Authorization: Bearer …` или `?token=`; присылает `queue.ready` и `queue.changed`.
-- `POST /notify` — временный вход для Node-консоли, пока она пишет в БД: `{collection,id}` → рассылка в WebSocket.
+- `POST /notify` — временный вход для Node-консоли, пока она пишет в БД: `{collection,id}` → рассылка в WebSocket; `Authorization: Bearer <QUEUE_RUST_INTERNAL_TOKEN>` или owner-токен очереди.
+
+Тесты: `cargo test`. Спека миграции — [`docs/specs/queue-rust.md`](../../docs/specs/queue-rust.md).
