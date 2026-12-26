@@ -103,6 +103,15 @@ describe('документы и права', () => {
     }
   })
 
+  it('документ в пределах схемы больше 48 КБ сохраняется при выключенной упаковке b64 (лимит 96 КБ)', async () => {
+    const a = bearer(agent)
+    const cmd = 'echo ' + 'A'.repeat(7000)
+    const cmd2 = 'echo ' + 'B'.repeat(7000)
+    const put = await a.put('/db/items/s-big-doc', { data: { kind: 'server', title: 'Большой пункт', body: 'я'.repeat(11000), after: 'ю'.repeat(11000), cmd, cmd2 } })
+    expect(put.status, JSON.stringify(put.json)).toBe(200)
+    expect((await a.get('/db/items/s-big-doc')).json.data).toMatchObject({ cmd, cmd2 })
+  })
+
   it('агент пишет свой статус, но не ответ владельца и не set по checks', async () => {
     const a = bearer(agent)
     expect((await a.patch('/db/checks/d-test', { data: { agentStatus: 'doing', agentNote: 'взял' } })).status).toBe(200)

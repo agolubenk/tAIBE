@@ -45,7 +45,7 @@ export interface Doc {
 }
 
 export const DOC_ID = /^[A-Za-z0-9_.~:@+-]{1,80}$/
-const MAX_DOC_BYTES = 48 * 1024
+const MAX_DOC_BYTES = 96 * 1024
 const AGENT_STATUSES = ['taken', 'doing', 'blocked', 'done', 'planned'] as const
 
 const httpsLink = z.object({ href: z.string().regex(/^https:\/\/[^\s"<>]+$/).max(2000), text: z.string().max(200).optional() })
@@ -451,7 +451,7 @@ export async function writeDocIn(
   if (!parsed.success) throw apiError(422, `Неверный документ: ${parsed.error.issues.map((i) => `${i.path.join('.') || '—'}: ${i.message}`).join('; ').slice(0, 400)}`)
   const stored = collection === 'items' ? packForStore(parsed.data as Record<string, unknown>) : parsed.data
   const json = JSON.stringify(stored)
-  if (Buffer.byteLength(json) > MAX_DOC_BYTES) throw apiError(422, 'Документ больше 48 КБ')
+  if (Buffer.byteLength(json) > MAX_DOC_BYTES) throw apiError(422, `Документ больше ${MAX_DOC_BYTES / 1024} КБ`)
   authorize(actor, collection, before, parsed.data as Record<string, unknown>, data, { inbox, server: !owner && serverItem, now: at.getTime(), takeover: opts.takeover, release: opts.release })
   const version = (row?.version ?? 0) + 1
   if (row) await w.updateDoc(collection, id, { dataJson: json, version, updatedBy: actor.name })

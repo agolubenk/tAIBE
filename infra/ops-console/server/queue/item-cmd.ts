@@ -80,9 +80,33 @@ function fixBase64Payloads(cmd: string): string {
   })
 }
 
+// Кэш по строке команды: parseDoc нормализует команды на чтении, и повторные опросы /queue не должны заново
+// декодировать base64-токены одной и той же команды (ревью GLM, линза ресурсов). Новые записи и так нормализуются
+// на записи; чтение остаётся страховкой для старых документов и документов от прежнего образа.
+const CMDS = new Map<string, string>()
+const CMDS_MAX = 512
+function cachedCmd(cmd: string): string | null {
+  const hit = CMDS.get(cmd)
+  return hit === undefined ? null : hit
+}
+function rememberCmd(cmd: string, out: string): string {
+  if (CMDS.size >= CMDS_MAX) {
+    const first = CMDS.keys().next().value
+    if (first !== undefined) CMDS.delete(first)
+  }
+  CMDS.set(cmd, out)
+  return out
+}
+
 /** Команда с прелюдией stop/reset-failed для каждого фиксированного юнита, который ещё не чистится в команде. */
 export function idempotentCmd(cmd: string): string {
   if (!cmd) return cmd
+  const hit = cachedCmd(cmd)
+  if (hit !== null) return hit
+  return rememberCmd(cmd, idempotentCmdOnce(cmd))
+}
+
+function idempotentCmdOnce(cmd: string): string {
   const fixedBase64 = fixBase64Payloads(cmd)
   if (!SYSTEMD_RUN.test(fixedBase64)) return fixedBase64
   const units = systemdUnitNames(fixedBase64)
