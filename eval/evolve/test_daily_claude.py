@@ -307,6 +307,25 @@ class NightTest(unittest.TestCase):
         self.assertTrue(any(q.get('improve') and q.get('path') == '.claude/skills/grill-task/SKILL.md'
                             for q in queue), queue)
 
+    def test_the_same_cases_are_not_judged_again(self):  # SE-222 review: hash guard before judge calls
+        calls = []
+
+        def counting(name):
+            base = judge(marker='NOPE')
+
+            def call(system, user):
+                calls.append(name)
+                return base(system, user)
+            return call
+        lines, state = self.run_night(counting)
+        self.assertEqual([v['status'] for v in lines], ['insufficient'])
+        first = len(calls)
+        lines2, state2 = self.run_night(counting)
+        self.assertEqual(len(lines2), 1)          # no new verdict line
+        self.assertEqual(len(calls), first)       # no judge call on the same cases
+        self.assertEqual([p['path'] for p in state2['pending']], ['.claude/skills/grill-task/SKILL.md'])
+        self.assertIn('.claude/skills/grill-task/SKILL.md', state2['weak'])
+
     def test_switch_off_judges_nothing_and_keeps_the_state(self):  # rule 10
         made = []
         with mock.patch.object(steps, 'claude_judges_on', lambda root=None: False):

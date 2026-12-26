@@ -22,14 +22,18 @@ An account limit at the start of the night (SE-49): when every candidate that di
 that resets today by RETRY_LAST, `select_after_limit` sleeps until the reset + RETRY_PAUSE_S and calibrates those
 candidates once more (coord 25.11, variant A; the launchd job does not change).
 """
+import contextlib
 import datetime
+import functools
 import json
 import os
 import re
+import signal
 import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -167,14 +171,8 @@ def claude_call(budget, model=CLAUDE_MODEL, timeout=600):
     return call
 
 
-def glm_key(env=None):
-    """The Z.AI key: env GLM_API_KEY / ZAI_CODING_API_KEY / ZAI_API_KEY, else `~/.continue/.env`. No shell-out to
-    Keychain: the nightly run must not hang on a locked dialog."""
-    env = os.environ if env is None else env
-    for name in ('GLM_API_KEY', 'ZAI_CODING_API_KEY', 'ZAI_API_KEY'):
-        if env.get(name, '').strip():
-            return env[name].strip()
-    path = os.path.expanduser(env.get('EVOLVE_GLM_ENV') or '~/.continue/.env')
+@functools.lru_cache(maxsize=4)
+def _key_from_env_file(path):
     try:
         with open(path, encoding='utf-8') as f:
             lines = f.read().splitlines()
@@ -188,6 +186,18 @@ def glm_key(env=None):
     return next((values[n] for n in ('ZAI_CODING_API_KEY', 'ZAI_API_KEY') if values.get(n)), '')
 
 
+def glm_key(env=None):
+    """The Z.AI key: env GLM_API_KEY / ZAI_CODING_API_KEY / ZAI_API_KEY, else `~/.continue/.env`. No shell-out to
+    Keychain: the nightly run must not hang on a locked dialog."""
+    env = os.environ if env is None else env
+    for name in ('GLM_API_KEY', 'ZAI_CODING_API_KEY', 'ZAI_API_KEY'):
+        if env.get(name, '').strip():
+            return env[name].strip()
+    path = os.path.expanduser(env.get('EVOLVE_GLM_ENV') or '~/.continue/.env')
+    return _key_from_env_file(path)
+
+
+@functools.lru_cache(maxsize=1)
 def _ssl_context():
     """The Mac's python.org build does not see the system CAs; same cascade as `.claude/scripts/glm_client.py`.
     The certificate is never turned off."""
@@ -199,6 +209,25 @@ def _ssl_context():
             if os.path.exists(path):
                 return ssl.create_default_context(cafile=path)
         return ssl.create_default_context()
+
+
+@contextlib.contextmanager
+def _time_limit(seconds):
+    """A wall-clock ceiling on one HTTP call (socket timeouts bound each read, not the whole answer). Works on the
+    main thread (the nightly run); elsewhere the socket timeout alone holds."""
+    if not hasattr(signal, 'setitimer') or threading.current_thread() is not threading.main_thread():
+        yield
+        return
+
+    def boom(signum, frame):
+        raise OSError('glm: call exceeded %d s' % seconds)
+    old = signal.signal(signal.SIGALRM, boom)
+    signal.setitimer(signal.ITIMER_REAL, max(1, seconds))
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, old)
 
 
 def glm_call(budget, model, timeout=GLM_TIMEOUT):
@@ -222,8 +251,9 @@ def glm_call(budget, model, timeout=GLM_TIMEOUT):
                                      headers={'Content-Type': 'application/json',
                                               'Authorization': 'Bearer %s' % key})
         try:
-            with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:  # noqa: S310
-                data = json.loads(resp.read().decode('utf-8', 'replace'))
+            with _time_limit(timeout):
+                with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:  # noqa: S310
+                    data = json.loads(resp.read().decode('utf-8', 'replace'))
         except urllib.error.HTTPError as e:
             detail = ''
             try:
@@ -258,7 +288,7 @@ def glm_call(budget, model, timeout=GLM_TIMEOUT):
         repair = messages + [{'role': 'assistant', 'content': text},
                              {'role': 'user', 'content': 'Your last line must be one bare word: X, Y or TIE. '
                                                          'Answer with that one word only.'}]
-        again = post(repair, call_estimate(system, user) + estimate)
+        again = post(repair, call_estimate(system, user) + estimate + est_tokens(text))
         return again if ab.parse_answer(again) is not None else text
     return call
 
