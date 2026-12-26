@@ -324,8 +324,14 @@ class NightTest(unittest.TestCase):
         self.assertEqual(len(lines2), 1)          # no new verdict line
         self.assertEqual(len(calls), first)       # no judge call on the same cases
         self.assertEqual([p['path'] for p in state2['pending']], ['.claude/skills/grill-task/SKILL.md'])
-        self.assertIn('.claude/skills/grill-task/SKILL.md', state2['weak'])
-        for _ in range(daily.CASES_RETRIES):      # nights without new cases run out: closed, never held forever
+        self.assertEqual(state2['weak']['.claude/skills/grill-task/SKILL.md']['nights'], 0)  # same day is not a night
+        for i in range(daily.CASES_RETRIES + 1):  # nights without new cases run out: closed, never held forever
+            sp = os.path.join(self.state, 'state.json')
+            with open(sp, encoding='utf-8') as f:
+                saved = json.load(f)
+            saved['taibe']['date'] = '2026-11-0%d' % i
+            with open(sp, 'w', encoding='utf-8') as f:
+                json.dump(saved, f)
             lines3, state3 = self.run_night(counting)
         self.assertEqual((len(lines3), len(calls)), (1, first))
         self.assertEqual((state3['rev'], state3['pending'], state3['weak']), (self.head, [], {}))
