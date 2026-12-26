@@ -31,11 +31,17 @@ import { queueRoutes } from './routes/queue'
 import { queueAsset, queuePage } from './queue/page'
 import { mirrorFailCount, mirrorIsDisabled } from './queue/oq-mirror'
 import { oqStoreMode } from './queue/qstore'
-import { captureException, sentryEnabled, withSpan } from './lib/sentry'
+import { captureException, sentryEnabled, withSpan, type SentryTarget } from './lib/sentry'
+import { sentryRoutes } from './routes/sentry'
 
 /** Имя маршрута для замеров без идентификаторов (длинные сегменты и числа — как :id/:n). */
 function routeName(path: string): string {
   return path.replace(/(?<=\/)(?:[0-9a-f]{8,}|[^/]{24,})(?=\/|$)/gi, ':id').replace(/\/\d+(?=\/|$)/g, '/:n')
+}
+
+/** Ручки очереди задач идут в приёмник очереди, остальные ручки консоли — в приёмник ops-панели. */
+function targetOf(path: string): SentryTarget {
+  return path.startsWith('/api/oq/') || path === '/queue' || path.startsWith('/queue/') ? 'queue' : 'ops'
 }
 
 export function createApp() {
@@ -65,10 +71,13 @@ export function createApp() {
     if (!sentryEnabled()) return next()
     const tags: Record<string, string> = { 'http.method': c.req.method }
     try {
-      await withSpan({ op: 'http.server', name: `${c.req.method} ${routeName(c.req.path)}`, tags }, async () => {
-        await next()
-        tags['http.status_code'] = String(c.res.status)
-      })
+      await withSpan(
+        { op: 'http.server', name: `${c.req.method} ${routeName(c.req.path)}`, tags, target: targetOf(c.req.path) },
+        async () => {
+          await next()
+          tags['http.status_code'] = String(c.res.status)
+        },
+      )
     } catch (err) {
       tags['http.status_code'] = '500'
       throw err
@@ -113,6 +122,7 @@ export function createApp() {
   api.route('/channels', channelRoutes)
   api.route('/admin', adminRoutes)
   api.route('/settings', settingsRoutes)
+  api.route('/sentry', sentryRoutes)
   api.route('/reports', reportRoutes)
   api.route('/events', eventRoutes)
   api.route('/release', releaseRoutes)
@@ -132,7 +142,10 @@ export function createApp() {
       return c.json({ error: 'Хранилище очереди временно недоступно — повторите позже' }, 503, { 'Retry-After': '5' })
     }
     console.error('[ops] unhandled', c.req.method, c.req.path, err)
-    captureException(err, { tags: { 'http.method': c.req.method, 'http.route': routeName(c.req.path) } })
+    captureException(err, {
+      tags: { 'http.method': c.req.method, 'http.route': routeName(c.req.path) },
+      target: targetOf(c.req.path),
+    })
     return c.json({ error: 'Внутренняя ошибка консоли' }, 500)
   })
   return app

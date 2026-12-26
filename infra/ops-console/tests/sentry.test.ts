@@ -127,3 +127,40 @@ describe('Sentry: замеры и пульс', () => {
 
 
 })
+
+describe('Sentry: два приёмника — очередь и ops-панель', () => {
+  const OPS_DSN = 'https://ops456@o4511898867204096.ingest.de.sentry.io/4512668567928912'
+
+  it('события с целью ops уходят в проект панели, с целью queue — в проект очереди', () => {
+    const { calls, fetchImpl } = mockFetch()
+    configureSentry({ dsn: DSN, fetchImpl, tracesSampleRate: 0 }, 'queue')
+    configureSentry({ dsn: OPS_DSN, fetchImpl, tracesSampleRate: 0 }, 'ops')
+    captureException(new Error('очередь'), { target: 'queue' })
+    captureException(new Error('панель'), { target: 'ops' })
+    expect(calls.map((c) => c.url)).toEqual([
+      'https://o4511898867204096.ingest.de.sentry.io/api/4512668073132112/envelope/',
+      'https://o4511898867204096.ingest.de.sentry.io/api/4512668567928912/envelope/',
+    ])
+    expect(envelopeEvent(calls[1]!.body).event.exception.values[0].value).toBe('панель')
+    expect(calls[1]!.headers['X-Sentry-Auth']).toContain('sentry_key=ops456')
+  })
+
+  it('если DSN панели не задан — её события не теряются, а идут в приёмник очереди', () => {
+    const { calls, fetchImpl } = mockFetch()
+    configureSentry({ dsn: DSN, fetchImpl, tracesSampleRate: 0 }, 'queue')
+    configureSentry(null, 'ops')
+    captureException(new Error('панель без DSN'), { target: 'ops' })
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.url).toBe('https://o4511898867204096.ingest.de.sentry.io/api/4512668073132112/envelope/')
+  })
+
+  it('транзакция с целью ops уходит в проект панели', async () => {
+    const { calls, fetchImpl } = mockFetch()
+    configureSentry({ dsn: DSN, fetchImpl, tracesSampleRate: 1 }, 'queue')
+    configureSentry({ dsn: OPS_DSN, fetchImpl, tracesSampleRate: 1 }, 'ops')
+    await withSpan({ op: 'http.server', name: 'GET /api/overview', target: 'ops' }, () => 'ok')
+    expect(calls).toHaveLength(1)
+    expect(calls[0]!.url).toBe('https://o4511898867204096.ingest.de.sentry.io/api/4512668567928912/envelope/')
+    expect(envelopeEvent(calls[0]!.body).event.transaction).toBe('GET /api/overview')
+  })
+})

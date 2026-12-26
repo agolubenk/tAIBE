@@ -88,8 +88,12 @@ export interface OpsEnv {
   ssoClientSecret: string
   /** Файлы к входящим очереди (owner-queue): каталог и лимиты — переменные OQ_FILES_*, см. server/queue/files. */
   oqFiles: OqFilesConfig
-  /** Sentry (проект очереди задач): DSN (или пусто — настройка «Sentry: DSN» в общих настройках), окружение, релиз, доля замеров. */
+  /** Sentry очереди задач (taibe-owner-queue): DSN (или пусто — настройка «Sentry: DSN» в общих настройках), окружение, релиз, доля замеров. */
   sentryDsn: string | undefined
+  /** Sentry ops-панели (taibe-ops-console): DSN (или пусто — настройка «Sentry: DSN панели»). */
+  sentryOpsDsn: string | undefined
+  /** Токен Sentry API с правом чтения issue (или пусто — из настроек «Sentry: API-токен»). */
+  sentryApiToken: string | undefined
   sentryEnvironment: string
   sentryRelease: string | undefined
   sentryTracesSampleRate: number
@@ -191,6 +195,8 @@ export function getEnv(): OpsEnv {
       kinds: (e.OQ_FILES_KINDS ?? 'image,pdf,doc,sheet,text').split(',').map((k) => k.trim()).filter(Boolean),
     },
     sentryDsn: e.SENTRY_DSN?.trim() || undefined,
+    sentryOpsDsn: e.SENTRY_OPS_DSN?.trim() || undefined,
+    sentryApiToken: e.SENTRY_API_TOKEN?.trim() || undefined,
     sentryEnvironment: e.SENTRY_ENVIRONMENT?.trim() || e.NODE_ENV || 'development',
     sentryRelease: e.SENTRY_RELEASE?.trim() || (e.TAIBE_SHA?.trim() ? `ops-console@${e.TAIBE_SHA.trim().slice(0, 12)}` : undefined),
     sentryTracesSampleRate: readRate(e.SENTRY_TRACES_SAMPLE_RATE, 0.2),

@@ -33,7 +33,11 @@ export interface Scope {
   tags?: Record<string, string>
   extra?: Record<string, unknown>
   level?: 'fatal' | 'error' | 'warning' | 'info'
+  /** Куда слать: очередь задач (queue) или ops-панель (ops). Без цели — очередь, иначе запасной настроенный. */
+  target?: SentryTarget
 }
+
+export type SentryTarget = 'queue' | 'ops'
 
 export interface SpanOptions {
   op: string
@@ -41,6 +45,7 @@ export interface SpanOptions {
   /** Теги можно дополнять прямо в теле fn (например, http.status_code после ответа). */
   tags?: Record<string, string>
   extra?: Record<string, unknown>
+  target?: SentryTarget
 }
 
 export interface ParsedDsn {
@@ -52,7 +57,19 @@ export interface ParsedDsn {
 const hex = (bytes: number): string => randomBytes(bytes).toString('hex')
 const nowSec = (): number => Date.now() / 1000
 
-let state: SentryState | null = null
+let states: Record<SentryTarget, SentryState | null> = { queue: null, ops: null }
+
+/** Цель события: указанная (или запасная другая) — чтобы с одним DSN старое поведение сохранялось. */
+function pickState(target?: SentryTarget): { state: SentryState; target: SentryTarget } | null {
+  if (target) {
+    if (states[target]) return { state: states[target], target }
+    const other: SentryTarget = target === 'queue' ? 'ops' : 'queue'
+    return states[other] ? { state: states[other], target: other } : null
+  }
+  if (states.queue) return { state: states.queue, target: 'queue' }
+  if (states.ops) return { state: states.ops, target: 'ops' }
+  return null
+}
 
 /** Разбор DSN вида https://<key>@<host>[/prefix]/<project_id>. */
 export function parseDsn(dsn: string): ParsedDsn | null {
@@ -69,19 +86,20 @@ export function parseDsn(dsn: string): ParsedDsn | null {
   }
 }
 
-export function configureSentry(opts: SentryOptions | null): void {
+/** Настроить приёмник: queue — проект очереди задач, ops — проект ops-панели. Без target — queue. */
+export function configureSentry(opts: SentryOptions | null, target: SentryTarget = 'queue'): void {
   if (!opts?.dsn) {
-    state = null
+    states[target] = null
     return
   }
   const p = parseDsn(opts.dsn)
   if (!p) {
-    state = null
+    states[target] = null
     console.warn('[ops] SENTRY_DSN не разобран — Sentry выключен')
     return
   }
   const rate = Number(opts.tracesSampleRate)
-  state = {
+  states[target] = {
     dsn: opts.dsn,
     ...p,
     environment: opts.environment || 'production',
@@ -93,12 +111,12 @@ export function configureSentry(opts: SentryOptions | null): void {
 }
 
 export function sentryEnabled(): boolean {
-  return state !== null
+  return Boolean(states.queue || states.ops)
 }
 
 /** Только для тестов: сбросить конфигурацию. */
 export function resetSentry(): void {
-  state = null
+  states = { queue: null, ops: null }
 }
 
 function stackFrames(err: Error): Array<{ function: string; filename: string; lineno: number; colno: number; in_app: boolean }> {
@@ -144,6 +162,7 @@ interface ActiveTrace {
   spans: Array<Record<string, unknown>>
   tags: Record<string, string>
   extra?: Record<string, unknown>
+  target: SentryTarget
 }
 
 const als = new AsyncLocalStorage<ActiveTrace>()
@@ -164,10 +183,11 @@ function traceContext(active: ActiveTrace | undefined): Record<string, unknown> 
 }
 
 export function captureException(err: unknown, scope: Scope = {}): void {
-  const s = state
-  if (!s) return
-  const e = err instanceof Error ? err : new Error(String(err))
   const active = als.getStore()
+  const picked = pickState(scope.target ?? active?.target)
+  if (!picked) return
+  const s = picked.state
+  const e = err instanceof Error ? err : new Error(String(err))
   const event = {
     ...baseEvent(s, hex(16)),
     level: scope.level ?? 'error',
@@ -181,9 +201,10 @@ export function captureException(err: unknown, scope: Scope = {}): void {
 }
 
 export function captureMessage(message: string, scope: Scope = {}): void {
-  const s = state
-  if (!s) return
   const active = als.getStore()
+  const picked = pickState(scope.target ?? active?.target)
+  if (!picked) return
+  const s = picked.state
   sendEnvelope(s, {
     ...baseEvent(s, hex(16)),
     level: scope.level ?? 'info',
@@ -200,14 +221,15 @@ export function captureMessage(message: string, scope: Scope = {}): void {
  * Исключение пробрасывается как есть — его ловит и отправляет вызывающий код.
  */
 export async function withSpan<T>(span: SpanOptions, fn: () => Promise<T> | T): Promise<T> {
-  const s = state
-  if (!s) return fn()
+  const picked = pickState(span.target)
+  if (!picked) return fn()
+  const s = picked.state
   const parent = als.getStore()
   if (!parent && !(s.tracesSampleRate > 0 && Math.random() < s.tracesSampleRate)) return fn()
   const start = nowSec()
   const active: ActiveTrace = parent
-    ? { traceId: parent.traceId, spanId: hex(8), op: span.op, name: span.name, start, spans: parent.spans, tags: span.tags ?? {}, extra: span.extra }
-    : { traceId: hex(16), spanId: hex(8), op: span.op, name: span.name, start, spans: [], tags: span.tags ?? {}, extra: span.extra }
+    ? { traceId: parent.traceId, spanId: hex(8), op: span.op, name: span.name, start, spans: parent.spans, tags: span.tags ?? {}, extra: span.extra, target: parent.target }
+    : { traceId: hex(16), spanId: hex(8), op: span.op, name: span.name, start, spans: [], tags: span.tags ?? {}, extra: span.extra, target: picked.target }
   let status = 'ok'
   try {
     return await als.run(active, fn)

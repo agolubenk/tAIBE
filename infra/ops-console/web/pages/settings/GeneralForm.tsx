@@ -77,12 +77,24 @@ export function GeneralForm({ data }: { data: SettingsResponse }) {
           <Field
             label="Sentry: DSN проекта очереди"
             wide
-            hint="DSN из Sentry (hrhelper-1s → taibe-owner-queue): ошибки, замеры /api и пульс Crons. Пусто — Sentry выключен; SENTRY_DSN из окружения главнее."
+            hint="DSN из Sentry (hrhelper-1s → taibe-owner-queue): ошибки и замеры /api/oq и /queue. Пусто — отправляется в DSN панели или выключено; SENTRY_DSN из окружения главнее."
           >
             <Input
               value={d.sentryDsn}
               disabled={!owner}
               onChange={(e) => set('sentryDsn', e.target.value)}
+              placeholder="https://<key>@o….ingest.de.sentry.io/<project>"
+            />
+          </Field>
+          <Field
+            label="Sentry: DSN ops-панели"
+            wide
+            hint="DSN из Sentry (hrhelper-1s → taibe-ops-console): ошибки и замеры остальных ручек консоли и сбои фонового тика. Пусто — идут в приёмник очереди; SENTRY_OPS_DSN из окружения главнее."
+          >
+            <Input
+              value={d.sentryOpsDsn}
+              disabled={!owner}
+              onChange={(e) => set('sentryOpsDsn', e.target.value)}
               placeholder="https://<key>@o….ingest.de.sentry.io/<project>"
             />
           </Field>

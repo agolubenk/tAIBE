@@ -12,14 +12,17 @@ export interface GeneralSettings {
   privateEgressHosts: string
   timezone: string
   heartbeatUrl: string
-  /** DSN Sentry (ошибки, замеры, пульсы Crons); пусто — выключен. */
+  /** DSN Sentry очереди задач (ошибки, замеры ручек очереди); пусто — выключен. */
   sentryDsn: string
+  /** DSN Sentry ops-панели; пусто — события панели идут в приёмник очереди. */
+  sentryOpsDsn: string
   ssoOutageMaxMin: number
 }
 
 export interface SettingsResponse {
   general: GeneralSettings
   github: { repo: string; workflow: string; tokenMask: string | null }
+  sentry: { org: string; projects: string[]; tokenMask: string | null; sessionWebhookUrl: string }
   reports: {
     enabled: boolean
     period: 'daily' | 'weekly'
