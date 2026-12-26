@@ -1,4 +1,5 @@
 use axum::{
+    body::Bytes,
     extract::{ws::{Message, WebSocket, WebSocketUpgrade}, Path, Query, State},
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
@@ -10,8 +11,11 @@ use sha2::{Digest, Sha256};
 use std::{collections::HashMap, env, io::{Read, Write}, net::TcpStream, sync::Arc};
 use tokio::sync::broadcast;
 
+mod notify;
 mod query;
 mod rules;
+mod settings;
+mod state;
 mod store;
 mod write;
 
@@ -39,6 +43,9 @@ impl Actor {
     }
     pub(crate) fn can_write(&self) -> bool {
         self.scopes.iter().any(|s| s == "owner" || s == "agent")
+    }
+    pub(crate) fn can_notify(&self) -> bool {
+        self.is_owner() || self.scopes.iter().any(|s| s == "notify")
     }
     pub(crate) fn vis(&self) -> Vis {
         if self.is_owner() {
@@ -770,6 +777,197 @@ fn payload_for_prs(owner: &str, name: &str) -> String {
     json!({"query": query, "variables": {"owner": owner, "name": name, "after": null}}).to_string()
 }
 
+
+// ---------- Состояние (relay/team/sessions) и 2FA-notify ----------
+
+fn parse_json_body(bytes: &Bytes) -> Result<Value, Response> {
+    serde_json::from_slice(bytes)
+        .map_err(|_| err_json(StatusCode::BAD_REQUEST, "Тело запроса — не JSON"))
+}
+
+fn auth_read(headers: &HeaderMap, store: &Store) -> Result<Actor, Response> {
+    match actor_for(headers, store) {
+        Ok(a) if a.can_read() => Ok(a),
+        Ok(_) => Err(err_json(StatusCode::FORBIDDEN, "Нужна область read или agent")),
+        Err(e) => Err(err_json(
+            StatusCode::UNAUTHORIZED,
+            if e == "unauthorized" { "Нужен токен очереди или вход владельца консоли" } else { &e },
+        )),
+    }
+}
+
+fn auth_write(headers: &HeaderMap, store: &Store) -> Result<Actor, Response> {
+    match actor_for(headers, store) {
+        Ok(a) if a.can_write() => Ok(a),
+        Ok(_) => Err(err_json(StatusCode::FORBIDDEN, "Нужна область agent")),
+        Err(e) => Err(err_json(
+            StatusCode::UNAUTHORIZED,
+            if e == "unauthorized" { "Нужен токен очереди или вход владельца консоли" } else { &e },
+        )),
+    }
+}
+
+async fn api_relay_get(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    blocking(move || -> Response {
+        let actor = match auth_read(&headers, &state.store) { Ok(a) => a, Err(r) => return r };
+        ok(state::relay::read_relay(&state.store, &actor.vis(), settings::now_ms()))
+    })
+    .await
+}
+
+async fn api_relay_put(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    blocking(move || -> Response {
+        let actor = match auth_write(&headers, &state.store) { Ok(a) => a, Err(r) => return r };
+        let v = match parse_json_body(&body) { Ok(v) => v, Err(r) => return r };
+        let beat = match state::relay::parse_beat(&v) { Ok(b) => b, Err(e) => return write_err_response(&e) };
+        let vis = actor.vis();
+        let product = match state::relay::beat_product(&vis, beat.product.as_deref()) {
+            Some(p) => p,
+            None => {
+                let none = matches!(&vis, Vis::Of(l) if l.is_empty());
+                if beat.product.is_some() || none {
+                    return err_json(StatusCode::NOT_FOUND, "Нет автопередачи для продуктов токена");
+                }
+                return err_json(StatusCode::UNPROCESSABLE_ENTITY, "Укажите product: токен видит несколько продуктов");
+            }
+        };
+        match state::relay::beat_relay(&state.store, &beat, &product, &vis, settings::now_ms()) {
+            Ok(v) => ok(v),
+            Err(e) => write_err_response(&e),
+        }
+    })
+    .await
+}
+
+async fn api_team_get(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    blocking(move || -> Response {
+        let _actor = match auth_read(&headers, &state.store) { Ok(a) => a, Err(r) => return r };
+        ok(state::team::read_team(&state.store))
+    })
+    .await
+}
+
+async fn api_team_put(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    blocking(move || -> Response {
+        let actor = match auth_write(&headers, &state.store) { Ok(a) => a, Err(r) => return r };
+        let v = match parse_json_body(&body) { Ok(v) => v, Err(r) => return r };
+        let beat = match state::team::parse_beat(&v) { Ok(b) => b, Err(e) => return write_err_response(&e) };
+        match state::team::beat_team(&state.store, beat, &actor.name, settings::now_ms()) {
+            Ok(v) => ok(v),
+            Err(e) => write_err_response(&e),
+        }
+    })
+    .await
+}
+
+async fn api_sessions_get(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    blocking(move || -> Response {
+        let actor = match auth_read(&headers, &state.store) { Ok(a) => a, Err(r) => return r };
+        let vis = actor.vis();
+        let view = state::sessions::read_sessions(&state.store, &vis);
+        let tag = state::sessions::sessions_tag(&view, &vis);
+        if etag_matches(headers.get("if-none-match").and_then(|v| v.to_str().ok()), &tag) {
+            return (
+                StatusCode::NOT_MODIFIED,
+                [(header::ETAG, tag), (header::VARY, "Accept-Encoding".to_string())],
+            )
+                .into_response();
+        }
+        (
+            StatusCode::OK,
+            [(header::ETAG, tag), (header::VARY, "Accept-Encoding".to_string())],
+            Json(view),
+        )
+            .into_response()
+    })
+    .await
+}
+
+async fn api_sessions_put(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    blocking(move || -> Response {
+        let actor = match auth_write(&headers, &state.store) { Ok(a) => a, Err(r) => return r };
+        if body.len() > 64 * 1024 {
+            return err_json(StatusCode::PAYLOAD_TOO_LARGE, "Слишком большой запрос");
+        }
+        let v = match parse_json_body(&body) { Ok(v) => v, Err(r) => return r };
+        if let Err(e) = state::sessions::validate_feed(&v) {
+            return write_err_response(&e);
+        }
+        match state::sessions::write_sessions(&state.store, &v, &actor.name, &actor.vis(), settings::now_ms()) {
+            Ok(v) => ok(v),
+            Err(e) => write_err_response(&e),
+        }
+    })
+    .await
+}
+
+async fn api_notify_2fa(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    blocking(move || -> Response {
+        let actor = match actor_for(&headers, &state.store) {
+            Ok(a) => a,
+            Err(e) => {
+                return err_json(
+                    StatusCode::UNAUTHORIZED,
+                    if e == "unauthorized" { "Нужен токен очереди или вход владельца консоли" } else { &e },
+                )
+            }
+        };
+        if !actor.can_notify() {
+            return err_json(StatusCode::FORBIDDEN, "Нужна область notify");
+        }
+        {
+            let mut st = notify::global_state().lock().unwrap_or_else(|e| e.into_inner());
+            if st.throttle(&actor.name, settings::now_ms()).is_err() {
+                return err_json(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "Слишком много уведомлений — не больше 30 в час на токен",
+                );
+            }
+        }
+        if body.len() > 4096 {
+            return err_json(StatusCode::PAYLOAD_TOO_LARGE, "Слишком большой запрос");
+        }
+        let v = match parse_json_body(&body) { Ok(v) => v, Err(r) => return r };
+        let parsed = match notify::parse_notify(&v) {
+            Ok(b) => b,
+            Err(m) => return err_json(StatusCode::BAD_REQUEST, &m),
+        };
+        let fresh = {
+            let mut st = notify::global_state().lock().unwrap_or_else(|e| e.into_inner());
+            st.remember_event(&parsed, settings::now_ms())
+        };
+        let store = state.store.clone();
+        let actor_name = actor.name.clone();
+        let deliver_body = parsed.clone();
+        let sender = notify::CurlSender;
+        std::thread::spawn(move || {
+            notify::deliver_with(&store, &deliver_body, &actor_name, &sender, settings::now_ms());
+        });
+        (
+            StatusCode::ACCEPTED,
+            Json(json!({"accepted": true, "duplicate": !fresh})),
+        )
+            .into_response()
+    })
+    .await
+}
+
 async fn healthz(State(state): State<Arc<AppState>>) -> Response {
     let st = state.clone();
     let res: Result<(), String> = blocking(move || match st.store.connect_ro() {
@@ -821,6 +1019,10 @@ async fn main() {
         .route("/api/oq/v1/items/{id}/product", post(api_item_product))
         .route("/api/oq/v1/work/{id}/product", post(api_work_product))
         .route("/api/oq/v1/prs", get(api_prs))
+        .route("/api/oq/v1/relay", get(api_relay_get).put(api_relay_put))
+        .route("/api/oq/v1/team", get(api_team_get).put(api_team_put))
+        .route("/api/oq/v1/sessions", get(api_sessions_get).put(api_sessions_put))
+        .route("/api/oq/v1/notify", post(api_notify_2fa))
         .with_state(state);
     let port = env::var("QUEUE_RUST_PORT").ok().and_then(|v| v.parse::<u16>().ok()).unwrap_or(8798);
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await.expect("bind");

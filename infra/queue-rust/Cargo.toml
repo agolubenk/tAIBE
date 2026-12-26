@@ -17,3 +17,5 @@ rusqlite = { version = "0.32", features = ["bundled"] }
 postgres = "0.19"
 futures-util = "0.3"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+aes-gcm = "0.10"
+chrono-tz = "0.10"
