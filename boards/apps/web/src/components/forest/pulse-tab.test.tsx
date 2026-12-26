@@ -54,6 +54,8 @@ vi.mock("@/hooks/queries/forest/use-fires", () => ({
 vi.mock("@/hooks/queries/forest/use-journal", () => ({
   default: () => loaded({ pages: [{ items: state.denied, nextCursor: null }] }),
 }));
+// TB-171: the bug balance block has its own test (pulse-bug-balance.test.tsx).
+vi.mock("./pulse-bug-balance", () => ({ PulseBugBalance: () => null }));
 
 const now = Date.now();
 const ago = (hours: number) => new Date(now - hours * 3_600_000).toISOString();
