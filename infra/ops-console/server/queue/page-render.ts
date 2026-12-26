@@ -275,14 +275,19 @@ export const PAGE_RENDER = `  // Вызывать до render(): иначе rend
 
   function itemOf(node) { var el = node.closest && node.closest('.item[data-id]'); return el ? el.dataset.id : null; }
 
-  var protoDlg = document.getElementById('proto-dlg'), protoFrame = document.getElementById('proto-frame'), protoTitle = document.getElementById('proto-title');
+  var protoDlg = document.getElementById('proto-dlg'), protoFrame = document.getElementById('proto-frame'), protoTitle = document.getElementById('proto-title'), protoOpen = document.getElementById('proto-open');
+  var lastProtoBtn = null;
   function closeProtoModal() {
     if (!protoDlg) return;
     if (typeof protoDlg.close === 'function') protoDlg.close();
     else { protoDlg.removeAttribute('open'); if (protoFrame) protoFrame.removeAttribute('src'); }
   }
   if (protoDlg && protoFrame) {
-    protoDlg.addEventListener('close', function () { protoFrame.removeAttribute('src'); });
+    protoDlg.addEventListener('close', function () {
+      protoFrame.removeAttribute('src');
+      if (lastProtoBtn && typeof lastProtoBtn.focus === 'function') lastProtoBtn.focus();
+      lastProtoBtn = null;
+    });
     protoDlg.addEventListener('click', function (ev) { if (ev.target === protoDlg) closeProtoModal(); });
   }
   var protoClose = document.getElementById('proto-close');
@@ -295,7 +300,9 @@ export const PAGE_RENDER = `  // Вызывать до render(): иначе rend
       var href = pb.dataset.proto || '';
       if (/^https:\\/\\/[^\\s"<>]+$/.test(href) && protoDlg && protoFrame) {
         ev.preventDefault();
+        lastProtoBtn = pb;
         if (protoTitle) protoTitle.textContent = pb.dataset.protoTitle || 'Прототип';
+        if (protoOpen) protoOpen.href = href;
         protoFrame.src = href;
         if (typeof protoDlg.showModal === 'function') protoDlg.showModal(); else protoDlg.setAttribute('open', '');
       }
@@ -332,13 +339,11 @@ export const PAGE_RENDER = `  // Вызывать до render(): иначе rend
       if (next) { hmore.remove(); loadHistory(histItem, next, true); }
       return;    }
     var gopt = t.closest && t.closest('.gopt');
-    if (gopt) {
-      var gid = itemOf(gopt); if (!gid) return;
-      var gq = gopt.closest('.gq'); if (!gq) return;
-      var ge = entry(gid); ge.answers = ge.answers && typeof ge.answers === 'object' ? ge.answers : {};
-      ge.answers[gq.dataset.q] = { option: gopt.dataset.opt };
-      delete ge.assessment; saveLocal(); render(); return;
-    }
+    if (gopt) { handleGrillOpt(gopt); return; }
+    var dpre = t.closest && t.closest('.date-preset');
+    if (dpre) { applyDatePreset(dpre); return; }
+    var gcopy = t.closest && t.closest('.grill-copy');
+    if (gcopy) { copyGrillAnswers(gcopy); return; }
     var gconfirm = t.closest && t.closest('.gconfirm');
     if (gconfirm) {
       var cid = itemOf(gconfirm); if (!cid) return;
@@ -380,6 +385,19 @@ export const PAGE_RENDER = `  // Вызывать до render(): иначе rend
     }
   });
 
+  document.addEventListener('keydown', function (ev) {
+    var gopt = ev.target && ev.target.closest && ev.target.closest('.gopt');
+    if (!gopt) return;
+    var gq = gopt.closest('.gq'); if (!gq) return;
+    var list = Array.prototype.slice.call(gq.querySelectorAll('.gopt'));
+    var i = list.indexOf(gopt), n = list.length, j = -1;
+    if (ev.key === 'ArrowRight' || ev.key === 'ArrowDown') j = (i + 1) % n;
+    else if (ev.key === 'ArrowLeft' || ev.key === 'ArrowUp') j = (i - 1 + n) % n;
+    if (j < 0) return;
+    ev.preventDefault();
+    list[j].focus();
+  });
+
   document.addEventListener('input', function (ev) {
     var t = ev.target; if (!t || !t.classList || !t.classList.contains('gcustom')) return;
     var id = itemOf(t); if (!id) return;
@@ -403,12 +421,15 @@ export const PAGE_RENDER = `  // Вызывать до render(): иначе rend
       var dv = e.dates && typeof e.dates === 'object' ? { from: e.dates.from, to: e.dates.to } : {};
       if (t.value) dv[t.dataset.part] = t.value; else delete dv[t.dataset.part];
       var dit = itemById(id), dspec = dit && dit.dateSpec;
+      var datesBox = t.closest('.dates'), derr = datesBox && datesBox.querySelector('.date-err');
       if (dspec && dspec.mode === 'range' && dv.from && dv.to && dv.from > dv.to) {
         t.value = (e.dates && e.dates[t.dataset.part]) || '';
+        if (derr) derr.textContent = 'Дата «с» должна быть не позже «по»';
         if (t.setCustomValidity) t.setCustomValidity('Дата «с» должна быть не позже «по»');
         if (t.reportValidity) t.reportValidity();
         return;
       }
+      if (derr) derr.textContent = '';
       if (t.setCustomValidity) t.setCustomValidity('');
       e.dates = dv.from || dv.to ? dv : null;
       markOwnAnswer(e);

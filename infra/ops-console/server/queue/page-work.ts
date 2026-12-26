@@ -150,14 +150,24 @@ export const PAGE_WORK = `  // ── Ход работ: данные ───�
       if (!opts.length) return null;
       return { id: q.id.slice(0, 40), title: q.title.slice(0, 500), hint: typeof q.hint === 'string' ? q.hint.slice(0, 500) : '', options: opts };
     }).filter(Boolean);
-    return questions.length ? { questions: questions } : null;
+    var conflicts = Array.isArray(g.conflicts) ? g.conflicts.slice(0, 20).map(function (c) {
+      if (!c || typeof c !== 'object' || !c.a || !c.b || typeof c.a !== 'object' || typeof c.b !== 'object') return null;
+      if (typeof c.a.q !== 'string' || typeof c.b.q !== 'string') return null;
+      var one = { a: { q: c.a.q.slice(0, 40) }, b: { q: c.b.q.slice(0, 40) } };
+      if (typeof c.a.option === 'string') one.a.option = c.a.option.slice(0, 40);
+      if (typeof c.b.option === 'string') one.b.option = c.b.option.slice(0, 40);
+      if (typeof c.message === 'string') one.message = c.message.slice(0, 500);
+      return one;
+    }).filter(Boolean) : [];
+    return questions.length ? { questions: questions, conflicts: conflicts } : null;
   }
   function grillingAnswer(q, a) {
     if (!a || typeof a !== 'object') return null;
     var x = {};
     if (typeof a.option === 'string') x.option = a.option.slice(0, 60);
     if (typeof a.text === 'string') x.text = a.text.slice(0, 2000);
-    if (x.option === '__custom' || (!x.option && x.text && x.text.trim())) return { option: '__custom', text: (x.text || '').trim() };
+    if (x.option === '__custom') return x.text && x.text.trim() ? { option: '__custom', text: x.text.trim() } : null;
+    if (!x.option && x.text && x.text.trim()) return { option: '__custom', text: x.text.trim() };
     if (x.option && q.options.some(function (o) { return o.id === x.option; })) return { option: x.option };
     return null;
   }
@@ -165,6 +175,26 @@ export const PAGE_WORK = `  // ── Ход работ: данные ───�
     if (!g || !Array.isArray(g.questions)) return false;
     var ans = answers && typeof answers === 'object' ? answers : {};
     return g.questions.every(function (q) { return !!grillingAnswer(q, ans[q.id]); });
+  }
+  // Предпросмотр конфликтов grilling-карточки на клиенте: те же пары, что проверит серверная оценка.
+  function grillingConflicts(g, answers) {
+    if (!g || !Array.isArray(g.conflicts)) return [];
+    var ans = answers && typeof answers === 'object' ? answers : {};
+    var out = [];
+    g.conflicts.forEach(function (c) {
+      if (!c || !c.a || !c.b) return;
+      var av = ans[c.a.q], bv = ans[c.b.q];
+      if (!av || !bv) return;
+      var aOk = c.a.option ? av.option === c.a.option : true;
+      var bOk = c.b.option ? bv.option === c.b.option : true;
+      if (aOk && bOk) out.push({ a: c.a.q, b: c.b.q, message: c.message || 'Ответы противоречат друг другу' });
+    });
+    return out;
+  }
+  function grillingProgress(g, answers) {
+    if (!g || !Array.isArray(g.questions)) return { answered: 0, total: 0 };
+    var ans = answers && typeof answers === 'object' ? answers : {};
+    return { answered: g.questions.filter(function (q) { return !!grillingAnswer(q, ans[q.id]); }).length, total: g.questions.length };
   }
   function grillingAnswerLabel(q, a) {
     var x = grillingAnswer(q, a);
