@@ -321,7 +321,8 @@ def cmd_run(args):
         for it in items:
             prev = weak.get(it['path'])
             if prev and prev.get('b') == it['b_blob'] and prev.get('cases_hash') == cases_hash(it['cases']):
-                prev['nights'] = prev.get('nights', 0) + 1
+                if old.get('date') != report['date']:  # one night per calendar day: a rerun the same day is not a night
+                    prev['nights'] = prev.get('nights', 0) + 1
                 (held if prev['nights'] <= CASES_RETRIES else expired).append(it)
         if held:
             held_ids = {it['path'] for it in held}
@@ -331,7 +332,8 @@ def cmd_run(args):
         for it in expired:  # CASES_RETRIES nights without new cases: close it, never hold it forever
             weak.pop(it['path'], None)
             done[it['path']] = it['b_blob']
-            queue[:] = [q for q in queue if not (q.get('improve') and q.get('path') == it['path'])]
+            queue[:] = [q for q in queue if not (q.get('improve') and q.get('target') == target
+                                                        and q.get('path') == it['path'])]
         if expired:
             expired_ids = {it['path'] for it in expired}
             items = [it for it in items if it['path'] not in expired_ids]
@@ -386,7 +388,8 @@ def cmd_run(args):
                 if it not in pending and weak_on_cases(v) and not args.since:
                     key = it['path']
                     tries[key] = tries.get(key, 0) + 1
-                    if tries[key] <= CASES_RETRIES and not any(q.get('path') == it['path'] for q in queue):
+                    if tries[key] <= CASES_RETRIES and not any(q.get('target') == target and q.get('path') == it['path']
+                                                             for q in queue):
                         digest = cases_hash(it['cases'])
                         queue.append({'target': target, 'path': it['path'], 'kind': catalog.kind_of(it['path'], 'eval'),
                                       'since': it['a'],
@@ -395,7 +398,8 @@ def cmd_run(args):
                         weak[key] = {'b': it['b_blob'], 'cases_hash': digest, 'nights': 0}
                         pending.append(it)
                 if it not in pending:
-                    queue[:] = [q for q in queue if not (q.get('improve') and q.get('path') == it['path'])]
+                    queue[:] = [q for q in queue if not (q.get('improve') and q.get('target') == target
+                                                        and q.get('path') == it['path'])]
                     weak.pop(it['path'], None)
                 if it not in pending:
                     done[it['path']] = it['b_blob']
