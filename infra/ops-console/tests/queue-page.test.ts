@@ -1173,7 +1173,7 @@ describe('шапка, Гант и справка (просьба владель�
     expect(bar).toMatch(/id="reports-open"[^>]*aria-label="Отчёты" title="[^"]+">/)
     // Значки — украшение: экранный диктор читает подпись кнопки, а не svg.
     expect(bar).toMatch(/id="layout-btn" aria-label="Одной очередью" title="[^"]+">/)
-    expect(bar.match(/<svg class="hb-ico"[^>]*aria-hidden="true"/g)?.length).toBe(3)
+    expect(bar.match(/<svg class="hb-ico"[^>]*aria-hidden="true"/g)?.length).toBe(4)
   })
 
   it('Гант: строка шириной со шкалу — липкое название не уезжает при прокрутке вбок', () => {
@@ -1464,13 +1464,23 @@ describe('раскладка «Одной очередью» / «По разде
     expect(calls).toHaveLength(2)
   })
 
+  it('«Показать ожидающие» — кнопка в шапке (desktop) и строка меню «Очередь» (телефон)', () => {
+    expect(html).toContain('id="waiting-btn"')
+    expect(html).toContain('data-proxy="waiting-btn"')
+    expect(html).toContain('id="waiting-n"')
+    expect(html).toContain('body:not(.show-waiting) .item.is-waiting:not(.is-target) { display: none; }')
+    expect(html).toContain('.hb-waiting[aria-pressed="true"]')
+    expect(html).toContain("el.classList.toggle('is-waiting', waiting)")
+    expect(phone).toContain('.hb-nav .hb-layout, .hb-memos, .hb-waiting { display: none; }')
+  })
+
   it('телефон: кнопка — значок 40 px (касание не меньше 36 px), шапка не раздвигается', () => {
     expect(phone).toMatch(/\.hb-compose, \.hb-reports, \.hb-theme, \.hb-layout \{ flex: none; width: 40px;/)
     expect(html).toMatch(/\.hb-btn \{[^}]*min-height: 40px;/)
   })
 
   it('телефон: тема — отдельная кнопка шапки, «Памятки» — строкой меню, верх страницы компактнее', () => {
-    expect(phone).toContain('.hb-nav .hb-layout, .hb-memos { display: none; }')
+    expect(phone).toContain('.hb-nav .hb-layout, .hb-memos, .hb-waiting { display: none; }')
     expect(phone).not.toContain('.head-bar .hb-theme')
     expect(phone).toContain('.jump-phone.jump-theme { display: none; }')
     expect(html).toContain('<li class="jump-phone jump-memos"><button type="button" class="jump-act" data-proxy="memos-open">Памятки</button></li>')

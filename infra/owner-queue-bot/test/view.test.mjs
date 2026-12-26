@@ -251,7 +251,7 @@ test('полный снимок: тела только у открытых, из
   });
   const doneEls = Array.from({ length: 25 }, (_, i) => el('d-done-' + i, true));
   const all = [el('d-open', false), ...doneEls];
-  const secEl = { dataset: { section: 'decision' }, querySelector: () => null, querySelectorAll: (sel) => (sel === '.item[data-id].is-done' ? doneEls : []) };
+  const secEl = { dataset: { section: 'decision' }, querySelector: () => null, querySelectorAll: (sel) => (sel === '.item[data-id].is-done:not(.is-waiting)' ? doneEls : []) };
   globalThis.document = {
     querySelector: (sel) => { const m = /data-id="([^"]+)"/.exec(sel); if (!m) return null; return all.find((e) => e.dataset.id === m[1]) || null; },
     querySelectorAll: (sel) => (sel === '.item[data-id]' ? all : sel === 'section[data-section]' ? [secEl] : []),

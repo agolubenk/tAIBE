@@ -316,6 +316,7 @@ export const PAGE_ITEMS = `  var REPO = 'https://github.com/agolubenk/HR_Helper-
   function renderItem(it) {
     var lab = LABELS[it.kind];
     var allChips = (it.chips || []).slice();
+    if (it.scheduledAt) allChips.push(['⏳ ждёт до ' + fmtDT(new Date(it.scheduledAt)), 'wait']);
     // «от: …» — на третьем уровне справа; остальные метки — рядом с разделом на первом уровне. Оба набора —
     // внутри .chips, их читает бот очереди.
     var srcChips = allChips.filter(function (c) { return /^от: /.test(c[0]); });

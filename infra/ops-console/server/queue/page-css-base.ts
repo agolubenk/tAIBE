@@ -108,6 +108,7 @@ html { overflow-anchor: none; }
 .hb-compose[data-draft="1"]::after { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 #reports-dlg .card, #reports-dlg #kpis { scroll-margin-top: 64px; }
 .hb-theme { margin-left: auto; }
+.hb-waiting[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: var(--accent-soft); }
 .hb-ico, .hb-reports, .hb-to-dec { display: none; }
 .hb-ico { flex: none; }
 .jump { position: relative; }
@@ -172,6 +173,9 @@ h2.sec { font-size: 18px; font-weight: 700; margin: 0; }
 .item.is-done { background: transparent; }
 .item.is-done:not(.is-melting) .item-body { display: none; }
 body.hide-done .item.is-done:not(.is-melting) { display: none; }
+/* Пункты с scheduledAt в будущем: в обычной очереди скрыты, видны только в режиме «Показать ожидающие». */
+body:not(.show-waiting) .item.is-waiting:not(.is-target) { display: none; }
+body.hide-done .item.is-waiting.is-done:not(.is-melting):not(.is-target) { display: none; }
 /* Таяние ответа (просьба владельца 15.11): пункт, на который владелец ответил на этой странице, 10 с остаётся на месте
    раскрытым — ответ можно поменять — и медленно тает. Курсор на карточке (или фокус клавиатуры в ней) — таяние стоит и
    карточка снова плотная; ушли — 10 с заново. Конец анимации убирает пункт (animationend → endMelt). «Показать

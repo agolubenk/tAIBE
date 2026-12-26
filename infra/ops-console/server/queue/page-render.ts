@@ -92,12 +92,15 @@ export const PAGE_RENDER = `  // Вызывать до render(): иначе rend
 
   function render() {
     placeItems();
-    var total = 0, done = 0;
+    var total = 0, done = 0, waitingOpen = 0;
     allItems().forEach(function (it) {
       var el = document.querySelector('.item[data-id="' + it.id + '"]');
       if (!el) return;
       var e = state[it.id] || {};
       var st = itemState(it, e), d = st === 'done', again = st === 'again';
+      var waiting = !d && isWaiting(it);
+      if (waiting) waitingOpen++;
+      el.classList.toggle('is-waiting', waiting);
       el.classList.toggle('is-done', d);
       el.classList.toggle('is-again', again);
       var blocked = blockedDeps(it);
@@ -183,16 +186,17 @@ export const PAGE_RENDER = `  // Вызывать до render(): иначе rend
           : e.pending ? 'Сохраняю…'
           : (savedAt[it.id] || e.at) ? 'Сохранено ' + fmtTime(savedAt[it.id] || e.at) : '';
       }
-      if (it.kind !== 'inbox') { total++; if (d) done++; } // входящие — не дела владельца, в прогресс не идут
+      if (it.kind !== 'inbox' && !waiting) { total++; if (d) done++; } // входящие и будущие — не дела владельца сейчас
     });
     var openBy = {}, againBy = {}, qn = 0, qk = 0;
     document.querySelectorAll('section[data-section]').forEach(function (sec) {
       var kind = sec.dataset.section, n = 0, k = 0, a = 0;
       allItems().forEach(function (it) {
         if (it.kind !== kind) return;
+        var d = itemState(it, state[it.id] || {}) === 'done';
+        if (!d && isWaiting(it)) return; // ожидающие — отдельный режим шапки, не в обычной очереди
         n++;
-        var s = itemState(it, state[it.id] || {});
-        if (s === 'done') k++; else if (s === 'again') a++;
+        if (d) k++; else if (itemState(it, state[it.id] || {}) === 'again') a++;
       });
       var c = sec.querySelector('[data-count]'); if (c) c.textContent = queueReady() ? k + ' из ' + n : '…';
       openBy[kind] = n - k; againBy[kind] = a;
@@ -201,6 +205,8 @@ export const PAGE_RENDER = `  // Вызывать до render(): иначе rend
     // Общий список «одной очередью» — сумма четырёх разделов (считается и при раскладке по разделам: он лишь скрыт).
     var qc = document.querySelector('#sec-queue [data-count]'); if (qc) qc.textContent = queueReady() ? qk + ' из ' + qn : '…';
     jumpQueue(openBy, againBy);
+    paintWaitingHeader(waitingOpen);
+    scheduleWaiting();
     document.getElementById('progress').textContent = !queueReady() ? 'Загружаю ответы…'
       : (queueStale() ? 'Снимок 16.10, нет связи · сделано ' : 'Сделано ') + done + ' из ' + total;
     document.getElementById('bar').style.width = (queueReady() && total ? Math.round(done * 100 / total) : 0) + '%';

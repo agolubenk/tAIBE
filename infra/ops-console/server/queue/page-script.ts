@@ -6,6 +6,7 @@
 import { PAGE_ITEMS } from './page-items'
 import { PAGE_CLARIFY } from './page-clarify'
 import { PAGE_RENDER } from './page-render'
+import { PAGE_WAITING } from './page-waiting'
 import { PAGE_GRILLING_UI } from './page-grilling-ui'
 import { PAGE_OWNER_ITEMS } from './page-owner-items'
 import { PAGE_WORK } from './page-work'
@@ -20,6 +21,7 @@ export const PAGE_SCRIPT =
   PAGE_ITEMS +
   PAGE_CLARIFY +
   PAGE_RENDER +
+  PAGE_WAITING +
   PAGE_GRILLING_UI +
   PAGE_OWNER_ITEMS +
   PAGE_WORK +
