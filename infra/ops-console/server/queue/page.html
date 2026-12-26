@@ -1902,6 +1902,11 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
       }
       return;
     }
+    // Клик по полю даты открывает календарь: нативный пикер по клику в тело поля не всегда вызывается.
+    var dpick = t.closest && t.closest('.date-input');
+    if (dpick && typeof dpick.showPicker === 'function') {
+      try { dpick.showPicker(); } catch (err) { /* без жеста браузер откажет */ }
+    }
     var card = t.closest && t.closest('.item[data-src="db"]');
     if (card && Object.prototype.hasOwnProperty.call(UPDATED, card.dataset.id)) markSeen(card.dataset.id);
     var cid = t.closest && t.closest('[data-copy-id]');
@@ -1926,8 +1931,7 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     if (hmore) {
       var next = hmore.dataset.next;
       if (next) { hmore.remove(); loadHistory(histItem, next, true); }
-      return;
-    }
+      return;    }
     var opt = t.closest && t.closest('.opt');
     if (opt) {
       var id = itemOf(opt); if (!id) return;
@@ -2735,14 +2739,6 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
   }
   // Ссылка «#item=<id>» из колонки «Связь» на /deploys → id пункта или ''. Шаблон — DOC_ID сервера (store.ts): без
   // кавычек и скобок, поэтому id можно подставить в селектор [data-id="…"].
-  // Id пункта на карточке (владелец 19.12): «Копировать» берёт id из <code>, «Ссылка» — data-copy с /queue#item=<id>
-  // (её открывает targetFromHash). origin — location.origin страницы.
-  function itemIdHtml(id, origin) {
-    var link = origin + '/queue#item=' + encodeURIComponent(id);
-    return '<div class="item-id"><code>' + esc(id) + '</code>' +
-      '<button type="button" class="copy" aria-label="Копировать id ' + esc(id) + '">Копировать</button>' +
-      '<button type="button" class="copy" data-copy="' + esc(link) + '" aria-label="Копировать ссылку на пункт">Ссылка</button></div>';
-  }
   function targetFromHash(hash) {
     var m = /^#item=(.+)$/.exec(hash || '');
     if (!m) return '';

@@ -35,7 +35,7 @@ export const QUIET_ANSWERS = new Set(['d-team-split']);
  * консоли: ownerAt — сохранение ответа (у старых документов — at), agentAt — последняя запись агента.
  */
 export function ownerAnswerUnread(c, id) {
-  if (!c || !(c.done || c.choice) || QUIET_ANSWERS.has(id)) return false;
+  if (!c || !(c.done || c.choice || c.clarify === true) || QUIET_ANSWERS.has(id)) return false;
   const agentAt = typeof c.agentAt === 'string' ? Date.parse(c.agentAt) : NaN;
   if (Number.isNaN(agentAt)) return true;
   const answeredAt = Date.parse(typeof c.ownerAt === 'string' ? c.ownerAt : c.at);

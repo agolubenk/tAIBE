@@ -60,7 +60,6 @@ type Pure = {
   placeRoadmapLabels: (items: { x: number; prio: number }[], laneW: number, labelW: number, gap: number) => ('up' | 'dn' | null)[]
   roadmapBefore: <T extends Row>(late: T[], ms: T[], a: Date) => T[]
   targetFromHash: (hash: string) => string
-  itemIdHtml: (id: string, origin: string) => string
   lineTail: (s: string, max: number) => string
   lineHtml: (s: string) => string
   devTiles: (products: unknown, view: string, names: Record<string, string> | null, nowMs: number) => [string, string, boolean][]
@@ -96,7 +95,7 @@ function pure(): Pure {
     itemState: fn('itemState'), isDone: fn('isDone'), orderItems: fn('orderItems'), listOfKind: fn('listOfKind'), layoutOf: fn('layoutOf'), relayItemState: fn('relayItemState'), holderState: fn('holderState'), agentFieldsInto: fn('agentFieldsInto'), ownerSnapshotApplies: fn('ownerSnapshotApplies'),
     ownerFieldsInto: fn('ownerFieldsInto'), ownerAnswerOf: fn('ownerAnswerOf'), markOwnAnswer: fn('markOwnAnswer'),
     tipHtml: fn('tipHtml'), roadmapLabelMode: fn('roadmapLabelMode'), rmWindowWeeks: fn('rmWindowWeeks'), roadmapMonthLabel: fn('roadmapMonthLabel'),
-    placeRoadmapLabels: fn('placeRoadmapLabels'), roadmapBefore: fn('roadmapBefore'), targetFromHash: fn('targetFromHash'), itemIdHtml: fn('itemIdHtml'),
+    placeRoadmapLabels: fn('placeRoadmapLabels'), roadmapBefore: fn('roadmapBefore'), targetFromHash: fn('targetFromHash'),
     lineTail: fn('lineTail'), lineHtml: fn('lineHtml'), devTiles: fn('devTiles'),
   }
 }
@@ -844,6 +843,11 @@ describe('grilling-карточки: прототипы в iframe и поле в
     expect(queueCsp("'self'", 'hash')).toContain("frame-src 'none'")
     expect(queueCsp("'self'", 'hash', ['https://proto.example'])).toContain('frame-src https://proto.example')
     expect(html).toContain("protoDlg.setAttribute('open', '')")
+  })
+
+  it('клик по полю даты открывает нативный календарь (showPicker)', () => {
+    expect(html).toContain("closest('.date-input')")
+    expect(html).toContain('dpick.showPicker()')
   })
 
   it('режимы поля дат: интервал, «до» или конкретная дата', () => {
