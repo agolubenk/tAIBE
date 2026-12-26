@@ -13,6 +13,7 @@ import { SHIM_JS } from '../server/queue/page-scripts'
 import { PAGE_SCRIPT } from '../server/queue/page-script'
 import { createToken, revokeToken } from '../server/queue/auth'
 import { mergePlan, mergeRequestBody, setGithubTransportForTests, type GithubResponse } from '../server/queue/github'
+import { ghMergeCommand, repoDirOf } from '../server/queue/merge-cmd'
 import { TRACK_COLOR, deleteDoc, importDoc, unpackB64, writeDoc } from '../server/queue/store'
 import { getGithubSettings, writeSetting } from '../server/settings/store'
 import { encryptSecret } from '../server/lib/crypto'
@@ -886,7 +887,8 @@ describe('мёрж из очереди', () => {
   const github = async (method: string, path: string, _token: string, body?: unknown): Promise<GithubResponse> => {
     calls.push(`${method} ${path}`)
     if (method === 'GET' && path.endsWith('/pulls/162')) {
-      return { status: 200, text: JSON.stringify({ number: 162, title: 'Запись о закрытии', state: 'open', mergeable: true, html_url: 'https://github.com/x/pull/162', head: { sha: SHA, ref: 'docs/close-p0' }, base: { ref: 'main' } }) }
+      const base = path.startsWith('/repos/agolubenk/tAIBE/') ? 'board-agents' : 'main'
+      return { status: 200, text: JSON.stringify({ number: 162, title: 'Запись о закрытии', state: 'open', mergeable: true, html_url: 'https://github.com/x/pull/162', head: { sha: SHA, ref: 'docs/close-p0' }, base: { ref: base } }) }
     }
     if (method === 'GET' && path.includes('/actions/workflows/')) return { status: 200, text: JSON.stringify({ workflow_runs: [{ status: deployRunning ? 'in_progress' : 'completed' }] }) }
     if (method === 'GET' && path.endsWith('/pulls/162/commits?per_page=100')) {
@@ -927,28 +929,52 @@ describe('мёрж из очереди', () => {
     await bearer(agent).put('/db/items/m-179', { data: { kind: 'merge', title: '#162 — и шаг после', sha: SHA, base: 'main', mergeMethod: 'squash', subject: 'feat(oq): пункт мёржа (#162)', cmd: 'gh pr merge 162 --squash', cmd2: 'gh workflow run mirror.yml -R agolubenk/tAIBE' } })
   })
 
-  it('PR другого репозитория (-R в команде или поле repo) — 409 до запроса к GitHub, а не одноимённый PR консоли (Q-29)', async () => {
+  it('PR другого репозитория (-R или поле repo) читается и вливается в свой репозиторий, а не в одноимённый PR консоли (Q-29)', async () => {
     setGithubTransportForTests(github)
     calls.length = 0
     for (const id of ['m-taibe-162', 'm-taibe-163', 'm-taibe-165', 'm-taibe-166', 'm-taibe-167', 'm-taibe-168', 'm-taibe-169']) {
       const info = await bearer(owner).get(`/merge/${id}`)
-      expect(info.status, id).toBe(409)
-      expect(info.json.error).toContain('в репозитории agolubenk/tAIBE')
-      expect(info.json.error).toContain('в терминале')
-      expect((await post(id, SHA)).status).toBe(409)
+      expect(info.status, id).toBe(200)
+      expect(info.json.repo).toBe('agolubenk/tAIBE')
+      expect(info.json.deployRunning).toBe(false)
     }
-    // cd в другую папку: репозиторий не ясен — отказ, а не PR консоли с тем же номером.
+    expect(calls.every((c) => !c.includes('HR_Helper-v2'))).toBe(true)
+    calls.length = 0
+    expect((await post('m-taibe-163', SHA)).status).toBe(200)
+    expect(lastPut?.path).toBe('/repos/agolubenk/tAIBE/pulls/162/merge')
+    // cd в другую папку: репозиторий не ясен — отказ с готовой командой из пункта (переход в папку уже в ней).
     const cd = await bearer(owner).get('/merge/m-taibe-164')
     expect(cd.status).toBe(409)
     expect(cd.json.error).toContain('(cd)')
-    expect(calls).toEqual([])
-    expect(lastPut).toBeNull()
+    expect(cd.json.error).toContain('cd ~/Desktop/Development/tAIBE && gh pr merge 162 --squash')
     const step = await bearer(owner).get('/merge/m-179')
     expect(step.status).toBe(200)
     expect(step.json).toMatchObject({ repo: 'agolubenk/HR_Helper-v2', approval: 'ok' })
     const own = await bearer(owner).get('/merge/m-177')
     expect(own.status).toBe(200)
     expect(own.json).toMatchObject({ repo: 'agolubenk/HR_Helper-v2', method: 'squash', subject: 'feat(oq): пункт мёржа (#162)', approval: 'ok' })
+    lastPut = null
+    calls.length = 0
+  })
+
+  it('нет доступа токена к чужому репозиторию — 404 с готовой командой `cd <репо> && gh pr merge …` (без «в терминале»)', async () => {
+    setGithubTransportForTests(github)
+    await bearer(agent).put('/db/items/m-taibe-999', { data: { kind: 'merge', title: 'tAIBE #999', pr: 999, repo: 'agolubenk/tAIBE', sha: SHA, base: 'board-agents', mergeMethod: 'squash', subject: 'feat: x' } })
+    const info = await bearer(owner).get('/merge/m-taibe-999')
+    expect(info.status).toBe(404)
+    expect(info.json.error).not.toContain('в терминале')
+    expect(info.json.error).toContain(`cd ~/Desktop/Development/tAIBE && gh pr merge 999 -R agolubenk/tAIBE --match-head-commit ${SHA} --squash --subject 'feat: x'`)
+    lastPut = null
+    calls.length = 0
+  })
+
+  it('команда мёржа с переходом в папку: repoDirOf и ghMergeCommand', () => {
+    expect(repoDirOf('agolubenk/tAIBE')).toBe('~/Desktop/Development/tAIBE')
+    expect(repoDirOf('agolubenk/HR_Helper-v2')).toBe('~/Desktop/Development/HR_Helper-v2')
+    expect(repoDirOf('agolubenk/tAIBE', { 'AGOLUBENK/taibe': '/opt/tAIBE' })).toBe('/opt/tAIBE')
+    expect(ghMergeCommand({ pr: 898, repo: 'agolubenk/tAIBE', sha: SHA, method: 'squash', subject: "fix(oq): x 'y'" }))
+      .toBe(`cd ~/Desktop/Development/tAIBE && gh pr merge 898 -R agolubenk/tAIBE --match-head-commit ${SHA} --squash --subject 'fix(oq): x '\\''y'\\'''`)
+    expect(ghMergeCommand({ pr: 5, repo: 'agolubenk/tAIBE' })).toBe('cd ~/Desktop/Development/tAIBE && gh pr merge 5 -R agolubenk/tAIBE')
   })
 
   it('способ, заголовок и репозиторий: поля пункта и флаги только самой команды gh pr merge (Q-30)', async () => {
