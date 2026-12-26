@@ -317,13 +317,26 @@ def cmd_run(args):
         items, need, notes = plan(target, trepo, since, head, args.cases, [] if args.since else old.get('pending', []))
         done = {} if args.since else dict(old.get('judged') or {})
         items = [it for it in items if done.get(it['path']) != it['b_blob']]  # judged at this version already
-        held = [it for it in items if weak.get(it['path'], {}).get('b') == it['b_blob']
-                and weak[it['path']].get('cases_hash') == cases_hash(it['cases'])]
+        held, expired = [], []
+        for it in items:
+            prev = weak.get(it['path'])
+            if prev and prev.get('b') == it['b_blob'] and prev.get('cases_hash') == cases_hash(it['cases']):
+                prev['nights'] = prev.get('nights', 0) + 1
+                (held if prev['nights'] <= CASES_RETRIES else expired).append(it)
         if held:
             held_ids = {it['path'] for it in held}
             items = [it for it in items if it['path'] not in held_ids]
             notes.append('%s: the same cases after a tie-heavy verdict — waits for the session, no judge calls'
                          % ', '.join(it['path'] for it in held))
+        for it in expired:  # CASES_RETRIES nights without new cases: close it, never hold it forever
+            weak.pop(it['path'], None)
+            done[it['path']] = it['b_blob']
+            queue[:] = [q for q in queue if not (q.get('improve') and q.get('path') == it['path'])]
+        if expired:
+            expired_ids = {it['path'] for it in expired}
+            items = [it for it in items if it['path'] not in expired_ids]
+            notes.append('%s: no new cases after %d nights — kept insufficient, dropped from the queue'
+                         % (', '.join(it['path'] for it in expired), CASES_RETRIES))
         t = {'since': g.short(trepo, since), 'head': g.short(trepo, head), 'judged': [], 'need_cases': len(need),
              'notes': notes}
         known = {(q['target'], q['path']) for q in queue}
@@ -379,7 +392,7 @@ def cmd_run(args):
                                       'since': it['a'],
                                       'head': it['b'], 'cases': os.path.relpath(it['cases'], HERE),
                                       'cases_hash': digest, 'improve': True, 'try': tries[key]})
-                        weak[key] = {'b': it['b_blob'], 'cases_hash': digest}
+                        weak[key] = {'b': it['b_blob'], 'cases_hash': digest, 'nights': 0}
                         pending.append(it)
                 if it not in pending:
                     queue[:] = [q for q in queue if not (q.get('improve') and q.get('path') == it['path'])]
@@ -392,8 +405,10 @@ def cmd_run(args):
         # State moves to head only when nothing is pending; a pending artifact keeps the night's baseline.
         if not args.dry_run and not args.keep_state:
             late = list({it['path']: {'path': it['path'], 'a': it['a']} for it in pending}.values())
+            active = {it['path'] for it in pending}
             state[target] = {'rev': since if late else head, 'date': report['date'], 'pending': late,
-                             'judged': done, 'case_tries': tries, 'weak': weak}
+                             'judged': done, 'case_tries': tries,
+                             'weak': {p: w for p, w in weak.items() if p in active}}
         report['targets'][target] = t
     report['budget'] = args.budget.report()
     mark_waiting(queue, g.open_data_cases(repo, steps.BASE) if queue else {})
