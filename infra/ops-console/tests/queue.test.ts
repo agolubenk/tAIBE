@@ -1327,6 +1327,24 @@ describe('OPS-18 AC-3: правка команды после ответа во�
     expect(oqItemState('server', (await a.get('/db/checks/s-b64-answer')).json.data)).toBe('again')
   })
 
+  it('OPS-20/OPS-18: нормализация systemd-run одинаково в отпечатке — правка заголовка не переоткрывает, правка команды открывает', async () => {
+    const a = bearer(agent)
+    const o = bearer(owner)
+    const cmd = 'systemd-run --unit=ops20-probe /opt/probe.sh'
+    const put = await o.put('/db/items/s-unit-answer', { data: { kind: 'server', title: 'Идемпотентная команда', cmd, source: 'test' } })
+    expect(put.status).toBe(200)
+    expect(put.json.data.cmd).toContain('systemctl reset-failed ops20-probe')
+    expect((await o.patch('/db/checks/s-unit-answer', { data: { done: true, at: '2026-10-22T10:00:00.000Z' } })).status).toBe(200)
+    const item = await a.get('/db/items/s-unit-answer')
+    await a.patch('/db/items/s-unit-answer', { data: { title: 'Заголовок поправлен' } })
+    await a.put('/db/items/s-unit-answer', { data: item.json.data })
+    const same = await a.get('/db/checks/s-unit-answer')
+    expect(same.json.data.cmdChangedAt).toBeUndefined()
+    expect(oqItemState('server', same.json.data)).toBe('done')
+    await a.patch('/db/items/s-unit-answer', { data: { cmd: 'systemd-run --unit=ops20-other /opt/probe.sh' } })
+    expect(oqItemState('server', (await a.get('/db/checks/s-unit-answer')).json.data)).toBe('again')
+  })
+
   it('OPS-18 AC-2: клиентское b64 не принимается, развёртка ограничена по длине', async () => {
     const a = bearer(agent)
     await a.put('/db/items/s-b64-guard', { data: { kind: 'server', title: 'Защита b64', b64: 'A'.repeat(400), cmd: '{{b64}} '.repeat(10) } })

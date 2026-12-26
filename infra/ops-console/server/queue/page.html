@@ -1247,14 +1247,6 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
       var dateFields = ds.mode === 'range' ? dateInput('from', 'с') + dateInput('to', 'по') : ds.mode === 'until' ? dateInput('to', 'до') : dateInput('from', 'дата');
       answer += '<fieldset class="dates"><legend>' + esc(ds.label || 'Даты') + '</legend>' + dateFields + '</fieldset>';
     }
-    if (it.dateSpec) {
-      var ds = it.dateSpec;
-      var dateInput = function (part, label) {
-        return '<label class="date-field"><span>' + esc(label) + '</span><input type="date" class="date-input" id="date-' + part + '-' + it.id + '" data-part="' + part + '"></label>';
-      };
-      var dateFields = ds.mode === 'range' ? dateInput('from', 'с') + dateInput('to', 'по') : ds.mode === 'until' ? dateInput('to', 'до') : dateInput('from', 'дата');
-      answer += '<fieldset class="dates"><legend>' + esc(ds.label || 'Даты') + '</legend>' + dateFields + '</fieldset>';
-    }
     var fieldLabel = it.field || lab.field;
     var ph = it.placeholder || lab.placeholder;
     var area = it.kind === 'server'

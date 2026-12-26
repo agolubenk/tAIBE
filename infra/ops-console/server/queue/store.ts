@@ -426,7 +426,7 @@ export async function writeDocIn(
   // открывает пункт владельцу (open-rule.ts, changedAt > ownerAt).
   const itemData = itemRow ? (JSON.parse(itemRow.dataJson) as Record<string, unknown>) : null
   if (collection === 'checks' && owner && itemData && OWNER_FIELDS.some((k) => k in data)) {
-    merged.answerCmdHash = cmdFingerprint(unpackB64(itemData))
+    merged.answerCmdHash = cmdFingerprint(idempotentItemData(unpackB64(itemData)))
     delete merged.cmdChangedAt
   }
   // Входящее ли это — по пункту items/<id>: захват сессией действует только на входящие.
@@ -462,7 +462,7 @@ export async function writeDocIn(
   if (collection === 'items' && checkRow) {
     const checkData = JSON.parse(checkRow.dataJson) as Record<string, unknown>
     if (typeof checkData.ownerAt === 'string' && typeof checkData.answerCmdHash === 'string') {
-      const nextHash = cmdFingerprint(unpackB64(parsed.data as Record<string, unknown>))
+      const nextHash = cmdFingerprint(idempotentItemData(unpackB64(parsed.data as Record<string, unknown>)))
       if (nextHash !== checkData.answerCmdHash) {
         const nextCheck = { ...checkData, answerCmdHash: nextHash, cmdChangedAt: at.toISOString() }
         const nextJson = JSON.stringify(nextCheck)
