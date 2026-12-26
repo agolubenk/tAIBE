@@ -17,6 +17,7 @@ import { throttleNotify, throttleWrite, writeCounted } from '../queue/throttle'
 import { beatTeam, readTeam, teamBeatSchema } from '../queue/team'
 import { readSessions, sessionsFeedSchema, sessionsTag, writeSessions } from '../queue/sessions'
 import { filesRoutes } from './queue-files'
+import { bearerToken, rustReadEnabled, rustRpc, rustWriteEnabled } from '../queue/rust-proxy'
 import { etagMatches } from '../queue/etag'
 import { acceptsGzip, GZIP_MIN_BYTES, gzipJson, gzipListOnce } from '../queue/list-gzip'
 import { collectionTag, listDocs, listOpenItems, openItemsTag, type DocList } from '../queue/list'
@@ -122,6 +123,14 @@ async function listResponse(c: Context<QueueEnv>, key: string, tag: string, buil
 
 queueRoutes.get('/db/:col', requireScope('read', 'agent'), async (c) => {
   const col = collectionOf(c.req.param('col'))
+  // Постепенный перевод на Rust: чтение по токену, если OQ_RUST_PROXY=read|all (?open=1 остаётся в Node).
+  const rustToken = bearerToken(c.req.header('authorization'))
+  if (rustToken && rustReadEnabled() && c.req.query('open') !== '1') {
+    const result = (await rustRpc(rustToken, 'queue.list', { collection: col })) as { docs?: Array<{ product?: string }> } | null
+    const product = c.req.query('product')
+    const docs = (result?.docs ?? []).filter((d) => !product || d.product === product)
+    return c.json({ docs })
+  }
   // ?open=1 — только открытые владельцу пункты, по тому же правилу, что на странице (MCP oq_list open_only). Ответ
   // зависит и от checks — ETag по обеим коллекциям; open: true — сервер фильтр применил (старый сервер параметр не знает).
   // Ключ кэша сжатого тела — с видимостью: у токенов разных продуктов разные списки. ?product=<slug> — только этот
@@ -233,6 +242,12 @@ queueRoutes.get('/products', requireScope('read', 'agent'), async (c) => {
 })
 
 queueRoutes.get('/db/:col/:id', requireScope('read', 'agent'), async (c) => {
+  const rustToken = bearerToken(c.req.header('authorization'))
+  if (rustToken && rustReadEnabled()) {
+    const doc = await rustRpc(rustToken, 'queue.get', { collection: collectionOf(c.req.param('col')), id: c.req.param('id') })
+    if (!doc) throw apiError(404, 'Нет такого документа')
+    return c.json(doc)
+  }
   const doc = await getDoc(collectionOf(c.req.param('col')), c.req.param('id'), c.get('oqActor').products)
   if (!doc) throw apiError(404, 'Нет такого документа')
   return c.json(doc)
@@ -241,6 +256,30 @@ queueRoutes.get('/db/:col/:id', requireScope('read', 'agent'), async (c) => {
 for (const [method, merge] of [['put', false], ['patch', true]] as const) {
   queueRoutes[method]('/db/:col/:id', requireScope('agent'), async (c) => {
     const actor = c.get('oqActor')
+    const rustToken = bearerToken(c.req.header('authorization'))
+    if (rustToken && rustWriteEnabled()) {
+      const body = await parseBody(c, writeSchema)
+      if (body.takeover === undefined && body.release === undefined) {
+        const doc = await rustRpc(rustToken, merge ? 'queue.patch' : 'queue.put', {
+          collection: collectionOf(c.req.param('col')),
+          id: c.req.param('id'),
+          data: body.data,
+          ifVersion: body.ifVersion,
+          ifAnswerAt: body.ifAnswerAt,
+        })
+        return c.json(doc)
+      }
+      const doc = await writeCounted(actor.name, () =>
+        writeDoc(actor, collectionOf(c.req.param('col')), c.req.param('id'), body.data, {
+          merge,
+          ifVersion: body.ifVersion,
+          ifAnswerAt: body.ifAnswerAt,
+          takeover: body.takeover,
+          release: body.release,
+        }),
+      )
+      return c.json(doc)
+    }
     // Отказ 4xx (409 версии, 403, 422) лимит записи не съедает — writeCounted (GLM-ревью #221).
     const doc = await writeCounted(actor.name, async () => {
       const body = await parseBody(c, writeSchema)
@@ -258,6 +297,11 @@ for (const [method, merge] of [['put', false], ['patch', true]] as const) {
 
 queueRoutes.delete('/db/:col/:id', requireScope('owner'), async (c) => {
   const actor = c.get('oqActor')
+  const rustToken = bearerToken(c.req.header('authorization'))
+  if (rustToken && rustWriteEnabled()) {
+    await rustRpc(rustToken, 'queue.delete', { collection: collectionOf(c.req.param('col')), id: c.req.param('id') })
+    return c.json({ ok: true })
+  }
   await writeCounted(actor.name, () => deleteDoc(actor, collectionOf(c.req.param('col')), c.req.param('id')))
   return c.json({ ok: true })
 })

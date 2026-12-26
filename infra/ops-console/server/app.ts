@@ -28,6 +28,7 @@ import { telegramPublicRoutes, telegramRoutes } from './routes/telegram'
 import { maintenanceRoutes } from './routes/maintenance'
 import { MINI_APP_HTML } from './telegram/miniapp'
 import { queueRoutes } from './routes/queue'
+import { queueRustRoutes } from './routes/queue-rust'
 import { queueAsset, queuePage } from './queue/page'
 import { mirrorFailCount, mirrorIsDisabled } from './queue/oq-mirror'
 import { oqStoreMode } from './queue/qstore'
@@ -108,6 +109,7 @@ export function createApp() {
   // Вебхук Telegram и ввод пароля из Mini App — до api: requireSession их бы закрыл (401 → ретраи).
   app.route('/api/telegram', telegramPublicRoutes)
   // Очередь задач — до api: туда ходят и агенты/бот по токену, без сессии консоли.
+  app.route('/api/oq/v1', queueRustRoutes)
   app.route('/api/oq/v1', queueRoutes)
   app.get('/queue', queuePage)
   app.get('/queue/assets/:name', queueAsset)
