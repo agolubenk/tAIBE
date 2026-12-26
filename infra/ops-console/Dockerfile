@@ -45,3 +45,9 @@ CMD ["node", "server-dist/local.mjs"]
 # сбрасывать кэш слоёв выше.
 ARG HR_SRC_FP=
 LABEL org.hrhelper.src-fp=$HR_SRC_FP
+
+# Провенанс образа (OPSP-35): коммит tAIBE, из которого собран образ. Виден в `docker image inspect`
+# (метка org.tAIBE.sha) и в GET /api/health (TAIBE_SHA); HR-деплой пинит дайджест к этому коммиту.
+ARG TAIBE_SHA=
+ENV TAIBE_SHA=$TAIBE_SHA
+LABEL org.tAIBE.sha=$TAIBE_SHA
