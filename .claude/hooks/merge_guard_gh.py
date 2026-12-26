@@ -28,6 +28,20 @@ GH_UNKNOWN = ("подкоманда gh не встроенная и не про�
               "меняет та же команда, shell-псевдоним, расширение, опечатка) — что выполнит gh, не видно")
 GH_KEY = r"[A-Za-z0-9_][\w.-]*"
 UNSEEN_BODY = "запрос GraphQL, тело которого не видно (stdin, файла ещё нет или он больше 1 МБ)"
+# OPSP-17: ловим `gh pr merge --squash` без явного тела (легенда инцидента — MERGE_UNSAFE_WHY, она же в сообщении
+# отказа). Консоль (github.ts unskip) тело пишет явно, терминал — нет; явное -b/--body/-F/--body-file делает состав
+# тела решением вызывающего. `--body ""` gh отправляет как явное пустое тело (cli/cli pkg/cmd/pr/merge/merge.go:
+# Changed("body") → BodySet → setCommitBody) — состав из коммитов не собирается.
+MERGE_UNSAFE = "squash-мёрж без --body"
+MERGE_UNSAFE_WHY = ("GitHub соберёт тело коммита из сообщений коммитов PR, «[skip ci]» из них выключит workflows "
+                    "пуша в main, и прод не выкатится (OPSP-17, случай #688)")
+PR_BODY = ("-b", "--body", "-F", "--body-file")
+PR_BOOL_TRUE = frozenset(("1", "t", "T", "true", "TRUE", "True"))  # pflag ParseBool: только эти — истина
+PR_SHORT_VALUE = "btFR"  # короткие флаги gh pr merge со значением: body, subject, body-file, repo — снимок на момент
+                         # правки; новый такой флаг у gh — добавить, иначе связка с ним даст ложный отказ
+PR_SHORT_BODY = frozenset(t[1] for t in PR_BODY if len(t) == 2 and t[0] == "-")  # «b», «F» — из PR_BODY, не третьей копией
+PR_VALUED_LONG = ("--body", "--body-file", "--subject", "--match-head-commit", "--repo")  # те же со значением, длинные
+UNSEEN_MERGE = "gh pr merge с невидимыми флагами ($ или подстановка) — состав тела неизвестен"
 VISIBILITY = "смена видимости репозитория (код, история и docs открываются разом и необратимо)"  # IS-124
 VIS_KEYS = ("visibility", "private")
 # Сам репозиторий, не его ресурсы: `repos/<o>/<r>` или `repositories/<id>` (GitHub отвечает на него 200, не редиректом).
@@ -316,6 +330,61 @@ def alias_risky(rest):
     return words[0] in ("pr", "workflow", "run") and (len(words) < 2 or words[:2] in GH_PROTECTED)
 
 
+def _short_parse(body):
+    """Разобрать остаток токена после `-` как pflag (spf13) — линзы «продукт и простота», прогон 26.12:
+    флаг со значением (PR_SHORT_VALUE) поглощает остаток, съев ведущий `=` (только если после него есть ещё символы,
+    как в pflag); bool-флаг с `=знач` получает явное значение. Вернуть [(буква, значение|None)]."""
+    out = []
+    i, n = 0, len(body)  # по индексу, без срезов на каждую букву (линза «ресурсы», прогон 26.12)
+    while i < n:
+        ch = body[i]
+        i += 1
+        if n - i > 1 and body[i] == "=":
+            out.append((ch, body[i + 1:]))
+            return out
+        if ch in PR_SHORT_VALUE:
+            out.append((ch, body[i:] or None))
+            return out
+        out.append((ch, None))
+    return out
+
+
+def squash_blind(args):
+    """`gh pr merge --squash` без тела — почему это отказ, см. MERGE_UNSAFE_WHY. Тело: точные -b/--body/-F/--body-file,
+    префиксы --body=/--body-file=, короткие b/F с присоединённым значением (`-b=fix`, `-Ffile`) или в связке (`-dsb`).
+    Squash: -s/--squash или `--squash=<истинное bool>`; `--squash=false`/`-s=false` — не squash; повтор флага —
+    присваивание, последний выигрывает (pflag): `--squash --squash=false` — не squash. Связки — по pflag:
+    `-ts` = subject «s» (без squash), `-stb` = squash + subject «b» (без тела) — буква после флага-со-значением
+    флагом не является. Флаг со значением без приклеенного значения поглощает следующий argv-элемент, даже с `-`
+    (pflag, как api_args): `--squash -t -b` — `-b` тут значение subject, тела нет; `-t -s` — squash нет. `--repo`/`-R`
+    тоже со значением: буквы `agolubenk/tAIBE` после `-R` — не флаги. После `--` флагов нет."""
+    body = squash_ = False
+    hungry = False  # следующий argv-элемент — значение предыдущего флага (pflag), не флаг
+    for x in args:
+        if hungry:
+            hungry = False
+            continue
+        if x == "--":
+            break
+        if x.startswith("--"):
+            name, eq, val = x.partition("=")
+            if name in PR_VALUED_LONG:
+                hungry = not eq
+                body = body or name in PR_BODY
+            elif name == "--squash":
+                squash_ = not eq or val in PR_BOOL_TRUE  # присваивание: последний --squash=… выигрывает
+        elif x.startswith("-") and len(x) >= 2 and x[1].isalpha():
+            letters = _short_parse(x[1:])
+            for ch, val in letters:
+                if ch in PR_SHORT_BODY:
+                    body = True
+                elif ch == "s":
+                    squash_ = val is None or val in PR_BOOL_TRUE  # присваивание: последний -s=… выигрывает
+            if letters and letters[-1][1] is None and letters[-1][0] in PR_SHORT_VALUE:
+                hungry = True  # связка кончилась флагом-со-значением без значения — следующий элемент его значение
+    return squash_ and not body
+
+
 def classify_gh(a, cwd=".", written=(), depth=0, guess=False):
     """Защищённое действие gh. guess — имя команды не видно (`$X co 1`): слово, которого точно нет среди псевдонимов
     (gh_alias — False), — не gh, пропуск; псевдоним не узнать (None: конфиг не в простом виде, расширение) — отказ и
@@ -337,7 +406,11 @@ def classify_gh(a, cwd=".", written=(), depth=0, guess=False):
                                              for x in args):
         return VISIBILITY
     if words[:2] == ["pr", "merge"]:
-        return MERGE
+        tail = args[found[0][0] + 1:]  # от «pr», не от «merge»: cobra парсит и флаги до слова подкоманды
+        # (`gh pr --body x merge 412 --squash` — тело задано; само слово «merge» — позиционный, парсер его минует)
+        if any(re.search(rf"\$|{SUBST}", x) for x in tail):
+            return UNSEEN_MERGE  # `--squash --body "$b"`: флаги не видны — тело могло собраться из коммитов (OPSP-17)
+        return MERGE_UNSAFE if squash_blind(tail) else MERGE
     if words[:1] in (["pr"], ["workflow"], ["run"], ["alias"]) and re.search(rf"\$|{SUBST}", words[1] if words[1:] else ""):
         return GH_UNKNOWN  # `gh pr $X 1`: слово действия не видно — в группе, где есть merge, run, rerun, import
     if words[:2] in (["workflow", "run"], ["run", "rerun"]):
@@ -388,7 +461,36 @@ def classify_interp(a, cwd="."):
         return VISIBILITY
     if code_visibility(blob, q):
         return VISIBILITY
-    if re.search(rf"\bgh{q}pr{q}merge\b|mergePullRequest|/pulls/\d+/merge\b", blob):
+    # OPSP-17: «gh pr … merge» ищем линейным проходом по токенам, а не regex с повторением gap-элементов:
+    # у элемента «флаг [значение]» значение опционально, и на неудачном совпадении бэктрекинг удваивался
+    # на каждый элемент (линза «безопасность», прогон 4: 24 gap-токена ≈ 11 с чистого CPU, 28 — минуты,
+    # ReDoS в синхронном PreToolUse), а кап повтора открывал обход «17+ флагов до merge» (прогон 3).
+    # Проход O(n) без капа: между pr и merge — только флаги `--?[\w./@=-]+` и их значения `[\w./@=]+`
+    # (значением не бывает следующий флаг и слово «merge» — оно терминатор), иначе «gh pr view 412 …
+    # git merge» ложно совпало бы. Пустой кавыченный элемент — реальный argv-токен: в `-t ''` пустое —
+    # значение subject; кавычки — разделители, поэтому для разбора argv на место ''/"" ставим непустой
+    # не-флаг (проход видит разделитель, squash_blind — токен). Хвост обрезан по «])» — концу списка
+    # аргументов вызова: без границы поздний «--body» в blob (print, комментарий) гасил отказ (прогон 2);
+    # литеральный «])» в значении обрежет раньше, строчная форма без «])» не обрезается — OPSP-38.
+    # Судится первое совпавшее вхождение pr…merge (как у прежнего re.search); второе — OPSP-38.
+    m = False
+    for primer in re.finditer(rf"\bgh{q}pr{q}", blob):
+        seg = blob[primer.end():]
+        cut = seg.find("])")
+        if cut != -1:
+            seg = seg[:cut]
+        walk = re.split(q, seg)
+        j = 0
+        while j < len(walk) and re.fullmatch(r"--?[\w./@=-]+", walk[j]):
+            j += 1
+            if j < len(walk) and walk[j] != "merge" and re.fullmatch(r"[\w./@=]+", walk[j]):
+                j += 1
+        if j < len(walk) and walk[j] == "merge":
+            m = True
+            if squash_blind(re.split(q, re.sub(r"''|\"\"", "·", seg))):
+                return MERGE_UNSAFE
+            break
+    if m or "mergePullRequest" in blob or re.search(r"/pulls/\d+/merge\b", blob):
         return MERGE
     if re.search(rf"\bgh{q}(workflow{q}run|run{q}rerun)\b|/dispatches\b", blob):
         return DEPLOY
