@@ -484,7 +484,7 @@ async function main() {
   }, 60_000).unref();
   // Пульс Cron-монитора owner-queue-bot в Sentry: пока опрос и снимки идут (и этот процесс не в резерве), раз в минуту — ok.
   const healthy = () => conflicts < 3 && Date.now() - Math.min(progress.poll, progress.watch) < 2 * 60_000;
-  setInterval(() => { if (healthy()) void cronCheckIn(BOT_MONITOR, 'ok'); }, 60_000).unref();
+  setInterval(() => { if (healthy()) void cronCheckIn(BOT_MONITOR, 'ok'); }, 30_000).unref();
   process.on('unhandledRejection', (e) => {
     log('необработанный reject:', e);
     captureException(e, { tags: { where: 'unhandledRejection' } });
