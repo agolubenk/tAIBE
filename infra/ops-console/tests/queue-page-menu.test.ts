@@ -1,20 +1,19 @@
 /**
- * Меню «Очередь» на /queue: смена темы не закрывает его (Q-45). Исполняется настоящий код из page.html, вместо
- * браузера — маленький DOM: важно, что клик всплывает до document, где стоит «клик мимо меню».
+ * Меню «Очередь» на /queue: смена темы не закрывает его (Q-45). Исполняется настоящий код из page-header.ts
+ * (модуль PAGE_HEADER, из которого собран скрипт страницы), вместо браузера — маленький DOM: важно, что клик
+ * всплывает до document, где стоит «клик мимо меню».
  */
 import { createContext, runInContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 import { queuePageBuild } from '../server/queue/page'
-import { PAGE_SCRIPT } from '../server/queue/page-script'
+import { PAGE_HEADER } from '../server/queue/page-header'
 
-const html = queuePageBuild().html + '\n' + PAGE_SCRIPT
-
-/** Кусок страницы между метками; нет метки — тест падает здесь, а не на непонятной ошибке ниже. */
+/** Кусок PAGE_HEADER между метками; нет метки — тест падает здесь, а не на непонятной ошибке ниже. */
 function between(from: string, to: string): string {
-  const a = html.indexOf(from)
-  const b = html.indexOf(to, a)
-  if (a < 0 || b < 0) throw new Error(`в page.html нет «${from}» … «${to}»`)
-  return html.slice(a, b)
+  const a = PAGE_HEADER.indexOf(from)
+  const b = PAGE_HEADER.indexOf(to, a)
+  if (a < 0 || b < 0) throw new Error(`в PAGE_HEADER нет «${from}» … «${to}»`)
+  return PAGE_HEADER.slice(a, b)
 }
 const MENU_JS = between('function closeJumps(', "headBar.addEventListener('click'")
 const THEME_JS = between('var THEME_KEY = ', '// Автопередача входящих')
@@ -59,6 +58,7 @@ function page() {
   let layoutClicks = 0
   layoutBtn.addEventListener('click', () => { layoutClicks++ })
   const root = new El()
+  const storage = new Map<string, string>()
   const jumps = (sel: string) => (sel === 'details.jump[open]' && !menu.open ? [] : [menu])
   Object.assign(menu, { querySelectorAll: () => [themeRow, layoutRow], querySelector: () => summary })
   Object.assign(doc, { getElementById: (id: string) => byId[id] ?? null, querySelectorAll: jumps, querySelector: (sel: string) => jumps(sel)[0] ?? null })
@@ -66,24 +66,54 @@ function page() {
     document: doc,
     jumpQ: menu,
     rootEl: root,
-    localStorage: { setItem() {}, removeItem() {} },
+    localStorage: {
+      getItem: (k: string) => storage.get(k) ?? null,
+      setItem: (k: string, v: string) => { storage.set(k, v) },
+      removeItem: (k: string) => { storage.delete(k) },
+    },
     scheduleDash() {},
   })
   runInContext(`(function () { ${MENU_JS}\n${THEME_JS} })()`, context)
   menu.open = true
   menu.dispatch('toggle')
-  return { doc, menu, summary, themeRow, layoutRow, themeBtn, theme: () => root.getAttribute('data-theme') ?? 'auto', layoutClicks: () => layoutClicks }
+  return {
+    doc,
+    menu,
+    summary,
+    themeRow,
+    layoutRow,
+    themeBtn,
+    theme: () => root.getAttribute('data-theme') ?? 'auto',
+    stored: () => storage.get('owner-queue-theme') ?? null,
+    layoutClicks: () => layoutClicks,
+  }
 }
 
 describe('меню «Очередь» на /queue', () => {
-  it('после смены темы остаётся открытым: темы листаются подряд, подпись строки — новая', () => {
+  it('после смены темы остаётся открытым: темы листаются подряд, подпись строки и кнопки — новые', () => {
     const p = page()
-    for (const [theme, label] of [['light', 'светлая'], ['dark', 'тёмная'], ['auto', 'авто']]) {
+    for (const [theme, label, aria] of [
+      ['light', 'светлая', 'Тема: светлая. Нажмите — тёмная'],
+      ['dark', 'тёмная', 'Тема: тёмная. Нажмите — авто'],
+      ['auto', 'авто', 'Тема: авто. Нажмите — светлая'],
+    ]) {
       p.themeRow.click()
       expect(p.theme()).toBe(theme)
       expect(p.themeRow.textContent).toBe(`Тема: ${label}`)
+      expect(p.themeBtn.getAttribute('aria-label')).toBe(aria)
+      expect(p.themeBtn.title).toContain(`Тема: ${label}`)
       expect(p.menu.open).toBe(true)
     }
+  })
+
+  it('выбор темы сохраняется в localStorage, авто — снимает сохранённый', () => {
+    const p = page()
+    p.themeRow.click()
+    expect(p.stored()).toBe('light')
+    p.themeRow.click()
+    expect(p.stored()).toBe('dark')
+    p.themeRow.click()
+    expect(p.stored()).toBeNull()
   })
 
   it('другая строка нажимает свою кнопку один раз и закрывает меню', () => {
@@ -103,5 +133,11 @@ describe('меню «Очередь» на /queue', () => {
     p.menu.open = true
     p.doc.dispatch('keydown', { key: 'Escape' })
     expect([p.menu.open, p.summary.focused]).toEqual([false, 1])
+  })
+
+  it('строка темы — настоящая кнопка: Enter и Space на ней браузер превращает в клик', () => {
+    const html = queuePageBuild().html
+    expect(html).toMatch(/<button[^>]*class="jump-act"[^>]*data-proxy="theme-btn"[^>]*>/)
+    expect(html).toMatch(/<button[^>]*class="jump-act"[^>]*data-proxy="layout-btn"[^>]*>/)
   })
 })

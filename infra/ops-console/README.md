@@ -56,7 +56,8 @@ npm run build && npm start  # http://localhost:8797 — API, интерфейс 
 ```
 
 Режим разработки: `npm run dev`. API работает на `:8797`, Vite с HMR — на `http://localhost:5180`.
-Проверки: `npm run typecheck`, `npm test` (сквозной сценарий на временной БД + чистая логика).
+Проверки: `npm run typecheck`, `npm test` (сквозной сценарий на временной БД + чистая логика);
+браузерный e2e меню «Очередь» — `npm run test:e2e:queue-menu` (нужны браузеры: `npx playwright install chromium webkit`).
 
 Консоль не входит в npm workspaces продукта: у неё свой `package-lock.json`, корневые `npm ci`,
 turbo и CI продукта её не затрагивают.
