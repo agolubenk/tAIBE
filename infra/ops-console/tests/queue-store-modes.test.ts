@@ -134,6 +134,29 @@ d('старт первичной и копия', () => {
   })
 })
 
+d('поколение базы в метке курсора в Postgres (OPS-70)', () => {
+  it('миграция схемы oq меняет метку: старый курсор — 410, новый работает', async () => {
+    const app = await freshApp()
+    await resetPg()
+    setEnvForTests({ oqStore: 'pg', oqPgUrl: PG_URL, oqStoreForce: true })
+    await initQueueStore()
+    const token = (await createToken('epoch-pg', ['read', 'agent'])).token
+    const auth = { Authorization: `Bearer ${token}` }
+    const full = (await (await app.request('/api/oq/v1/changes?col=items', { headers: auth })).json()) as { cursor: string }
+    await pool!.query('ALTER TABLE oq.docs ADD COLUMN epoch_probe text')
+    try {
+      const stale = await app.request(`/api/oq/v1/changes?col=items&since=${encodeURIComponent(full.cursor)}`, { headers: auth })
+      expect(stale.status).toBe(410)
+      const next = (await (await app.request('/api/oq/v1/changes?col=items', { headers: auth })).json()) as { cursor: string }
+      expect(next.cursor.split('.')[0]).not.toBe(full.cursor.split('.')[0])
+      const ok = await app.request(`/api/oq/v1/changes?col=items&since=${encodeURIComponent(next.cursor)}`, { headers: auth })
+      expect(ok.status).toBe(200)
+    } finally {
+      await pool!.query('ALTER TABLE oq.docs DROP COLUMN epoch_probe')
+    }
+  })
+})
+
 d('гонки и отказы Postgres через HTTP (спека §9 п.4, §5.7)', () => {
   it('поллер /changes под параллельной записью не теряет документы', async () => {
     const app = await freshApp()

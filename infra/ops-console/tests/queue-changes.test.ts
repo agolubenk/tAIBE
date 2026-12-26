@@ -4,9 +4,13 @@
  * даёт тот же список, что новый полный запрос. Прежний GET /db/:col не меняется.
  */
 import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { execFileSync } from 'node:child_process'
+import { sql } from 'drizzle-orm'
 import { freshApp } from './helpers'
 import { createToken } from '../server/queue/auth'
-import { setChangesLimitsForTests } from '../server/queue/changes'
+import { cursorEpoch, setChangesLimitsForTests } from '../server/queue/changes'
+import { getDb } from '../server/db/client'
+import { getEnv } from '../server/env'
 
 type App = Awaited<ReturnType<typeof freshApp>>
 type Doc = { id: string; version: number; product: string; data: Record<string, unknown> }
@@ -203,7 +207,7 @@ describe('негодный курсор', () => {
     expect((await call(hr, 'GET', '/changes?since=12')).status).toBe(400)
   })
 
-  it('другой запуск консоли — 410 resync', async () => {
+  it('чужая метка поколения базы — 410 resync', async () => {
     const res = await call(hr, 'GET', '/changes?since=zz.1')
     expect(res.status).toBe(410)
     expect(await res.json()).toMatchObject({ resync: true })
@@ -244,5 +248,89 @@ describe('негодный курсор', () => {
     await put(hr, 'd-ch-y1')
     await put(hr, 'd-ch-y2')
     expect((await call(hr, 'GET', `/changes?col=items&since=${cursor}`)).status).toBe(410)
+  })
+})
+
+describe('поколение базы в метке курсора (OPS-70)', () => {
+  const epochOf = async () => cursorEpoch()
+  async function bumpMigration(): Promise<{ added: string; at: number }> {
+    const row = await getDb().get<{ t: number | null }>(sql`select max(created_at) as t from __drizzle_migrations`)
+    const at = Number(row?.t ?? 0) + 1
+    const added = `ops70-test-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    await getDb().run(sql`insert into __drizzle_migrations (hash, created_at) values (${added}, ${at})`)
+    return { added, at }
+  }
+  async function dropMigration(hash: string) {
+    await getDb().run(sql`delete from __drizzle_migrations where hash = ${hash}`)
+  }
+
+  it('новый процесс консоли считает ту же метку: курсор до перезапуска даёт дельту, не 410', async () => {
+    const before = await full(hr)
+    await put(hr, 'd-ch-restart-1')
+    const code = "import { cursorEpoch } from './server/queue/changes.ts'; console.log(await cursorEpoch())"
+    const other = execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', code], {
+      cwd: process.cwd(),
+      env: { ...process.env, OPS_DATABASE_URL: getEnv().databaseUrl },
+      encoding: 'utf8',
+    }).trim()
+    expect(other).toBe(before.cursor.split('.')[0])
+    const res = await call(hr, 'GET', `/changes?col=items&since=${encodeURIComponent(before.cursor)}`)
+    expect(res.status).toBe(200)
+    expect(((await res.json()) as DeltaBody).changes.items!.docs.map((x) => x.id)).toContain('d-ch-restart-1')
+  })
+
+  it('деплой без новых миграций: метка из базы стабильна, курсор жив', async () => {
+    const a = await full(hr)
+    const b = await full(hr)
+    expect(a.cursor.split('.')[0]).toBe(await epochOf())
+    expect(b.cursor.split('.')[0]).toBe(a.cursor.split('.')[0])
+    await put(hr, 'd-ch-epoch-1')
+    expect((await delta(hr, a.cursor)).docs.map((x) => x.id)).toEqual(['d-ch-epoch-1'])
+  })
+
+  it('новая миграция меняет метку: старый курсор — 410, курсор полного списка снова работает', async () => {
+    const start = await full(hr)
+    const { added } = await bumpMigration()
+    try {
+      expect((await call(hr, 'GET', `/changes?col=items&since=${encodeURIComponent(start.cursor)}`)).status).toBe(410)
+      const next = await full(hr)
+      expect(next.cursor.split('.')[0]).not.toBe(start.cursor.split('.')[0])
+      expect(next.cursor.split('.')[0]).toBe(await epochOf())
+      expect((await delta(hr, next.cursor)).cursor).toBe(next.cursor)
+    } finally {
+      await dropMigration(added)
+    }
+  })
+
+  it('две миграции в одну миллисекунду — метка всё равно меняется', async () => {
+    const start = await full(hr)
+    const row = await getDb().get<{ t: number | null }>(sql`select max(created_at) as t from __drizzle_migrations`)
+    const at = Number(row?.t ?? 0)
+    const first = `ops70-same-1-${Date.now()}`
+    const second = `ops70-same-2-${Date.now()}`
+    await getDb().run(sql`insert into __drizzle_migrations (hash, created_at) values (${first}, ${at}), (${second}, ${at})`)
+    try {
+      expect((await call(hr, 'GET', `/changes?col=items&since=${encodeURIComponent(start.cursor)}`)).status).toBe(410)
+      expect((await full(hr)).cursor.split('.')[0]).toBe(await epochOf())
+    } finally {
+      await dropMigration(first)
+      await dropMigration(second)
+    }
+  })
+
+  it('сжатый полный список после новой миграции пересобирается, а не отдаёт старый курсор из кэша', async () => {
+    const gz = async () => {
+      const res = await call(hr, 'GET', '/changes?col=items', undefined, { 'Accept-Encoding': 'gzip' })
+      return JSON.parse(await new Response(res.body!.pipeThrough(new DecompressionStream('gzip'))).text()) as FullBody
+    }
+    const first = await gz()
+    const { added } = await bumpMigration()
+    try {
+      const again = await gz()
+      expect(again.cursor).not.toBe(first.cursor)
+      expect((await call(hr, 'GET', `/changes?col=items&since=${encodeURIComponent(again.cursor)}`)).status).toBe(200)
+    } finally {
+      await dropMigration(added)
+    }
   })
 })

@@ -9,7 +9,7 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { freshApp } from './helpers'
 import { createToken } from '../server/queue/auth'
 import { keysAfter, setPageLimitsForTests } from '../server/queue/changes-pages'
-import { cursorOf, eventCursor } from '../server/queue/changes'
+import { cursorEpoch, cursorOf, eventCursor } from '../server/queue/changes'
 import { listDocs, setListLimitsForTests } from '../server/queue/list'
 import { getDb, type OpsDb } from '../server/db/client'
 import { oqDocs } from '../server/db/schema'
@@ -147,7 +147,7 @@ describe('склеенные страницы = прежний полный сп
   it('без paged — прежнее тело байт в байт: full, cursor, collections, без next', async () => {
     const text = await (await call(owner, '/changes?col=items')).text()
     const docs = (await listDocs('items', '*')).docs
-    expect(text).toBe(JSON.stringify({ full: true, cursor: cursorOf(await eventCursor()), collections: { items: { docs } } }))
+    expect(text).toBe(JSON.stringify({ full: true, cursor: cursorOf(await eventCursor(), await cursorEpoch()), collections: { items: { docs } } }))
   })
 
   it('пустая коллекция — одна страница с пустым списком', async () => {
@@ -255,7 +255,7 @@ describe('плохой токен — 400, устаревший — 410', () => 
     expect(await status(hr, 'col=items&paged=2')).toBe(400)
   })
 
-  it('токен другого запуска консоли или новее журнала — 410 с resync', async () => {
+  it('токен другой миграции базы или новее журнала — 410 с resync', async () => {
     const t = tokenJson(await next())
     for (const stale of [tokenOf({ ...t, boot: 'zzzzzz' }), tokenOf({ ...t, cur: Number(t.cur) + 1_000_000 })]) {
       const res = await call(hr, `/changes?col=items&page=${encodeURIComponent(stale)}`)

@@ -18,7 +18,7 @@ import { filesRoutes } from './queue-files'
 import { etagMatches } from '../queue/etag'
 import { acceptsGzip, GZIP_MIN_BYTES, gzipJson, gzipListOnce } from '../queue/list-gzip'
 import { collectionTag, listDocs, listOpenItems, openItemsTag, type DocList } from '../queue/list'
-import { changesSince, CURSOR, eventCursor, listsWithCursor } from '../queue/changes'
+import { changesSince, CURSOR, cursorEpoch, eventCursor, listsWithCursor } from '../queue/changes'
 import { changesPage } from '../queue/changes-pages'
 import { changeItemProduct, changeWorkProduct } from '../queue/product-change'
 import { historyQuery, historyReplyBody } from '../queue/history-view'
@@ -135,9 +135,9 @@ queueRoutes.get('/changes', requireScope('read', 'agent'), async (c) => {
       return { full: true, cursor, collections: Object.fromEntries(cols.map((col) => [col, listBody(lists[col]!)])) }
     }
     if (!acceptsGzip(c.req.header('accept-encoding'))) return c.json(await build(), 200, noStore)
-    // Тег — теги видимых коллекций и текущий курсор журнала: тело несёт общий курсор, и без него в теге кэш отдавал
-    // бы старый курсор после событий чужих продуктов — 410 по кругу (queue/changes.ts, eventCursor).
-    const tags = [...(await Promise.all(cols.map((col) => collectionTag(col, products)))), String(await eventCursor())].join(',')
+    // Тег — теги видимых коллекций, текущий курсор журнала и поколение базы: тело несёт общий курсор, и без них в теге
+    // кэш отдавал бы старый курсор после событий чужих продуктов или новой миграции — 410 по кругу (queue/changes.ts).
+    const tags = [...(await Promise.all(cols.map((col) => collectionTag(col, products)))), String(await eventCursor()), await cursorEpoch()].join(',')
     const gz = gzipListOnce(`changes:${cols.join(',')}|${visibilityKey(products)}`, tags, build)
     return c.body(await gz.body, 200, { ...noStore, 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' })
   }
