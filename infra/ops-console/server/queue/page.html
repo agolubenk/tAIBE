@@ -1504,6 +1504,11 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
       }
       return;
     }
+    // Клик по полю даты открывает календарь: нативный пикер по клику в тело поля не всегда вызывается.
+    var dpick = t.closest && t.closest('.date-input');
+    if (dpick && typeof dpick.showPicker === 'function') {
+      try { dpick.showPicker(); } catch (err) { /* без жеста браузер откажет */ }
+    }
     var opt = t.closest && t.closest('.opt');
     if (opt) {
       var id = itemOf(opt); if (!id) return;
