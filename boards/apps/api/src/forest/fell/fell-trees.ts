@@ -110,14 +110,29 @@ export async function fellInTx(
       ? [input.rootId]
       : await sectorRoots(tx, input.workspaceId, input.sectorId);
   const approvalId = authorize(input, action, targetId, rootIds);
-  const { materials, taskIds } = await collectTreeMaterial(
-    tx,
-    input.workspaceId,
-    rootIds,
+  // A sector can still name trees already logged by an earlier felling (the
+  // detected sectors overlap, and a seed run re-reads the same links). A tree
+  // is logged once: skip it and fell what is left.
+  const alreadyFelled = new Set(
+    (
+      await tx
+        .select({ taskId: timberLogTable.sourceTaskId })
+        .from(timberLogTable)
+        .where(inArray(timberLogTable.sourceTaskId, rootIds))
+    ).map((row) => row.taskId),
   );
-  await assertProjectAccess(input.actor.userId, [
-    ...new Set(materials.flatMap((m) => m.tasks.map((task) => task.projectId))),
-  ]);
+  const rootsToFell = rootIds.filter((rootId) => !alreadyFelled.has(rootId));
+  const { materials, taskIds } =
+    rootsToFell.length > 0
+      ? await collectTreeMaterial(tx, input.workspaceId, rootsToFell)
+      : { materials: [], taskIds: [] };
+  if (materials.length > 0) {
+    await assertProjectAccess(input.actor.userId, [
+      ...new Set(
+        materials.flatMap((m) => m.tasks.map((task) => task.projectId)),
+      ),
+    ]);
+  }
 
   // Brevna gate (owner, 31.10; spec R-028): every card of every tree must sit in a
   // final column (done or already in the timber yard) at the moment of the
@@ -126,19 +141,22 @@ export async function fellInTx(
   const involvedProjectIds = [
     ...new Set(materials.flatMap((m) => m.tasks.map((task) => task.projectId))),
   ];
-  const finalColumns = await tx
-    .select({
-      projectId: columnTable.projectId,
-      slug: columnTable.slug,
-      id: columnTable.id,
-    })
-    .from(columnTable)
-    .where(
-      and(
-        inArray(columnTable.projectId, involvedProjectIds),
-        eq(columnTable.isFinal, true),
-      ),
-    );
+  const finalColumns =
+    involvedProjectIds.length > 0
+      ? await tx
+          .select({
+            projectId: columnTable.projectId,
+            slug: columnTable.slug,
+            id: columnTable.id,
+          })
+          .from(columnTable)
+          .where(
+            and(
+              inArray(columnTable.projectId, involvedProjectIds),
+              eq(columnTable.isFinal, true),
+            ),
+          )
+      : [];
   const closedColumnByProject = new Map(
     finalColumns
       .filter((column) => column.slug === "closed")

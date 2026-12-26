@@ -23,6 +23,9 @@ async function linkedRootPairs(workspaceId: string): Promise<RootPair[]> {
         SELECT 1 FROM task_relation r
         WHERE r.target_task_id = w.id AND r.relation_type = 'subtask'
       )
+      AND NOT EXISTS (
+        SELECT 1 FROM timber_log tl WHERE tl.source_task_id = w.id
+      )
     ),
     tree(root_id, task_id) AS (
       SELECT id, id FROM roots
