@@ -10,6 +10,7 @@ use sha2::{Digest, Sha256};
 use std::{collections::HashMap, env, io::{Read, Write}, net::TcpStream, sync::Arc};
 use tokio::sync::broadcast;
 
+mod files;
 mod query;
 mod rules;
 mod store;
@@ -821,7 +822,11 @@ async fn main() {
         .route("/api/oq/v1/items/{id}/product", post(api_item_product))
         .route("/api/oq/v1/work/{id}/product", post(api_work_product))
         .route("/api/oq/v1/prs", get(api_prs))
-        .with_state(state);
+        .route("/api/oq/v1/files", get(files::list).post(files::upload))
+        .route("/api/oq/v1/files/summary", get(files::summary))
+        .route("/api/oq/v1/files/{id}", get(files::download).delete(files::delete_file))
+        .with_state(state.clone());
+    tokio::spawn(files::sweep_loop(state.store.clone()));
     let port = env::var("QUEUE_RUST_PORT").ok().and_then(|v| v.parse::<u16>().ok()).unwrap_or(8798);
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await.expect("bind");
     eprintln!("[queue-rust] listening on {port} store={mode}");
