@@ -1,6 +1,9 @@
-use crate::{can_see, can_write, list_products, Actor};
+use crate::rules::{
+    cmd_fingerprint, guard_plan_end, idempotent_item_data, move_to_unseen, pack_b64, unpack_b64,
+};
+use crate::store::{Store, Vis};
+use crate::Actor;
 use chrono::Utc;
-use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde_json::{json, Map, Value};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -14,6 +17,9 @@ const CHECK_KEYS: &[&str] = &[
 ];
 const AGENT_STATUSES: &[&str] = &["taken", "doing", "blocked", "done", "planned"];
 const DEFAULT_PRODUCT: &str = "hr-helper";
+const CLAIM_TTL_MS: i64 = 12 * 3600_000;
+const CLAIMED: &[&str] = &["taken", "doing"];
+const PRODUCT_SLUG_RE: &str = r"^[a-z][a-z0-9-]{1,30}$";
 
 #[derive(Debug)]
 pub struct WriteError {
@@ -22,19 +28,22 @@ pub struct WriteError {
 }
 
 impl WriteError {
-    fn new(status: u16, message: impl Into<String>) -> Self {
+    pub fn new(status: u16, message: impl Into<String>) -> Self {
         Self { status, message: message.into() }
+    }
+    pub fn internal(message: impl Into<String>) -> Self {
+        Self { status: 500, message: message.into() }
     }
 }
 
-#[derive(Clone)]
-struct DocRow {
-    data_json: String,
-    version: i64,
-    created_at: i64,
-    product: String,
+#[derive(Default)]
+pub struct WriteOptions {
+    pub merge: bool,
+    pub if_version: Option<i64>,
+    pub if_answer_at: Option<String>,
+    pub takeover: Option<String>,
+    pub release: bool,
 }
-
 
 fn millis() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0)
@@ -52,55 +61,55 @@ fn doc_id_ok(id: &str) -> bool {
         && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '~' | ':' | '@' | '+' | '-'))
 }
 
-fn is_object(v: &Value) -> bool {
-    v.is_object()
+fn str_field<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+    v.get(key).and_then(Value::as_str)
 }
 
 fn object_map(v: &Value) -> Map<String, Value> {
     v.as_object().cloned().unwrap_or_default()
 }
 
-fn str_field<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
-    v.get(key).and_then(Value::as_str)
+/// Пространство id: продукт, чей slug с «-» — самое длинное начало id (`taibe-m-93` → taibe); без префикса — HR.
+fn prefixed_of<'a>(id: &str, all: &'a [String]) -> Option<&'a str> {
+    all.iter()
+        .filter(|p| p.as_str() != DEFAULT_PRODUCT && id.starts_with(&format!("{p}-")))
+        .max_by_key(|p| p.len())
+        .map(|s| s.as_str())
 }
 
-fn product_for_new(actor: &Actor, id: &str, all: &[String]) -> Result<String, WriteError> {
-    let plan = if let Some(focus) = id.strip_prefix("focus-") {
-        all.iter().find(|p| p.as_str() == focus).cloned()
-    } else if id.starts_with("w-") {
-        all.iter()
-            .filter(|p| p.as_str() != DEFAULT_PRODUCT && id.starts_with(&format!("w-{p}-")))
+fn plan_namespace_of<'a>(id: &str, all: &'a [String]) -> Option<&'a str> {
+    let own: Vec<&String> = all.iter().filter(|p| p.as_str() != DEFAULT_PRODUCT).collect();
+    if let Some(focus) = id.strip_prefix("focus-") {
+        return own.into_iter().find(|p| p.as_str() == focus).map(|s| s.as_str());
+    }
+    if let Some(track) = id.strip_prefix("track-") {
+        return own
+            .into_iter()
+            .filter(|p| track == p.as_str() || track.starts_with(&format!("{p}-")))
             .max_by_key(|p| p.len())
-            .cloned()
-    } else {
-        None
-    };
-    let namespace = plan
-        .or_else(|| {
-            all.iter()
-                .filter(|p| p.as_str() != DEFAULT_PRODUCT && id.starts_with(&format!("{p}-")))
-                .max_by_key(|p| p.len())
-                .cloned()
-        })
-        .unwrap_or_else(|| DEFAULT_PRODUCT.to_string());
-    if !can_see(actor, &namespace) {
+            .map(|s| s.as_str());
+    }
+    if !id.starts_with("w-") {
+        return None;
+    }
+    own.into_iter()
+        .filter(|p| id.starts_with(&format!("w-{p}-")))
+        .max_by_key(|p| p.len())
+        .map(|s| s.as_str())
+}
+
+fn namespace_of<'a>(id: &str, all: &'a [String]) -> &'a str {
+    prefixed_of(id, all).unwrap_or(DEFAULT_PRODUCT)
+}
+
+fn product_for_new(vis: &Vis, id: &str, all: &[String]) -> Result<String, WriteError> {
+    let ns = plan_namespace_of(id, all)
+        .or_else(|| prefixed_of(id, all))
+        .unwrap_or(DEFAULT_PRODUCT);
+    if !vis.can_see(ns) {
         return Err(WriteError::new(404, "Нет такого документа"));
     }
-    Ok(namespace)
-}
-
-fn select_doc(tx: &Transaction<'_>, collection: &str, id: &str) -> Result<Option<DocRow>, WriteError> {
-    tx.query_row(
-        "select data_json, version, created_at, product from oq_docs where collection = ?1 and id = ?2 limit 1",
-        params![collection, id],
-        |r| Ok(DocRow { data_json: r.get(0)?, version: r.get(1)?, created_at: r.get(2)?, product: r.get(3)? }),
-    )
-    .optional()
-    .map_err(|e| WriteError::new(500, format!("db: {e}")))
-}
-
-fn data_of(row: &DocRow) -> Result<Value, WriteError> {
-    serde_json::from_str(&row.data_json).map_err(|e| WriteError::new(500, format!("data_json: {e}")))
+    Ok(ns.to_string())
 }
 
 fn changed_keys(before: &Value, after: &Value) -> Vec<String> {
@@ -259,6 +268,15 @@ fn item_schema(data: &Value) -> Result<(), WriteError> {
     if (kind == "inbox") != obj.contains_key("inbox") {
         return Err(WriteError::new(422, "Поле inbox — у пункта kind: inbox, и только у него"));
     }
+    if let Some(move_to) = obj.get("moveTo") {
+        let text = format!("{}\n{}", title, obj.get("body").and_then(Value::as_str).unwrap_or(""));
+        if let Some((row, date)) = move_to_unseen(Some(move_to), &text) {
+            return Err(WriteError::new(
+                422,
+                format!("Неверный документ: moveTo.{row}: впиши дату переноса строки {row} в текст ({} или {date}): владелец видит текст, не moveTo", &date[8..10]).replace(&format!("{}.", &date[8..10]), &format!("{}.{}.", &date[8..10], &date[5..7])),
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -275,17 +293,63 @@ fn validate(collection: &str, data: &Value) -> Result<(), WriteError> {
     }
 }
 
-fn authorize(actor: &Actor, collection: &str, before: Option<&Value>, after: &Value, incoming: &Value) -> Result<(), WriteError> {
-    let owner = actor.scopes.iter().any(|s| s == "owner");
-    if !can_write(actor) {
+struct WriteCtx {
+    inbox: bool,
+    server: bool,
+    now: i64,
+    takeover: Option<String>,
+    release: bool,
+}
+
+fn heir_of(by: &str, prev_by: &str) -> bool {
+    let line = |s: &str| {
+        s.starts_with("r.")
+            && s.len() > 2
+            && s[2..].split('.').all(|seg| !seg.is_empty() && seg.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()))
+    };
+    line(prev_by) && line(by) && by.starts_with(&format!("{prev_by}."))
+}
+
+fn authorize(actor: &Actor, collection: &str, before: Option<&Value>, after: &Value, incoming: &Value, ctx: &WriteCtx) -> Result<(), WriteError> {
+    if !actor.can_write() {
         return Err(WriteError::new(403, "Нужна область agent"));
     }
+    let owner = actor.is_owner();
     if collection == "checks" {
         let before = before.cloned().unwrap_or_else(|| json!({}));
         let changed = changed_keys(&before, after);
         let owner_change = changed.iter().any(|k| OWNER_FIELDS.contains(&k.as_str()));
         if owner_change && !owner {
             return Err(WriteError::new(403, "Ответ владельца (done, choice, note, at) меняет только владелец; агенту — agentStatus и agentNote"));
+        }
+        if !owner && (ctx.inbox || ctx.server) {
+            let by = incoming.get("agentBy").and_then(Value::as_str).unwrap_or("");
+            let prev_by = before.get("agentBy").and_then(Value::as_str).unwrap_or("");
+            let since = before.get("agentAt").and_then(Value::as_str).and_then(parse_ts);
+            let released = before.get("agentStatus").and_then(Value::as_str) == Some("done")
+                || (ctx.server && before.get("agentStatus").and_then(Value::as_str) == Some("blocked"));
+            let held = !prev_by.is_empty()
+                && before.get("agentStatus").is_some()
+                && !released
+                && since.map(|t| !(ctx.now - t > CLAIM_TTL_MS)).unwrap_or(false);
+            let line_heir = !prev_by.is_empty() && by != prev_by && heir_of(by, prev_by);
+            if ctx.release && !prev_by.is_empty() && by != prev_by && !line_heir {
+                return Err(WriteError::new(409, format!("Отпустить захват может только {prev_by} или наследник его линии — пункт вела эта сессия")));
+            }
+            let heir = held && line_heir;
+            if held && by != prev_by && !(heir && (ctx.takeover.as_deref() == Some(prev_by) || ctx.release)) {
+                let msg = if by.is_empty() {
+                    format!("Пункт ведёт {prev_by}. Если это вы — передайте session (имя своей сессии)")
+                } else if heir {
+                    format!("Пункт ведёт {prev_by} — ваша линия его наследник: передайте takeover: «{prev_by}» (старый MCP поле не знает — переподключите /mcp)")
+                } else {
+                    format!("Пункт уже ведёт {prev_by} — возьмите другой или договоритесь с этой сессией. Если это вы под прежним именем — передайте session: «{prev_by}» как есть")
+                };
+                return Err(WriteError::new(409, msg));
+            }
+            if by.is_empty() && CLAIMED.contains(&incoming.get("agentStatus").and_then(Value::as_str).unwrap_or("")) {
+                return Err(WriteError::new(422, "Входящее берут с session — имя своей сессии (oq_agent_status). Старый MCP без session: переподключите /mcp"));
+            }
         }
         return Ok(());
     }
@@ -296,19 +360,29 @@ fn authorize(actor: &Actor, collection: &str, before: Option<&Value>, after: &Va
             return Err(WriteError::new(403, "Входящие (kind: inbox) пишет только владелец через бота; агенту — свой статус в checks (oq_agent_status)"));
         }
     }
-    let _ = incoming;
     Ok(())
 }
 
+fn parse_item_read(data: Value) -> Value {
+    idempotent_item_data(&unpack_b64(&data))
+}
+
+fn pack_for_store(data: Value) -> Value {
+    let pack = std::env::var("OQ_B64_PACK").map(|v| v == "1" || v == "true").unwrap_or(false);
+    if pack {
+        pack_b64(&data)
+    } else {
+        data
+    }
+}
+
 pub fn write_doc(
-    path: &str,
+    store: &Store,
     actor: &Actor,
     collection: &str,
     id: &str,
     data: &Value,
-    merge: bool,
-    if_version: Option<i64>,
-    if_answer_at: Option<&str>,
+    opts: &WriteOptions,
 ) -> Result<(Value, Value), WriteError> {
     if !matches!(collection, "items" | "checks" | "work") {
         return Err(WriteError::new(422, "collection must be items|checks|work"));
@@ -316,15 +390,21 @@ pub fn write_doc(
     if !doc_id_ok(id) {
         return Err(WriteError::new(422, "Недопустимый id документа"));
     }
-    if !is_object(data) {
+    if !data.is_object() {
         return Err(WriteError::new(422, "data — объект"));
     }
-    if !can_write(actor) {
+    if !actor.can_write() {
         return Err(WriteError::new(403, "Нужна область agent"));
     }
-    let owner = actor.scopes.iter().any(|s| s == "owner");
+    let owner = actor.is_owner();
+    let vis = actor.vis();
+    let is_release = opts.release && !actor.is_owner();
     let server_only = |k: &str| collection == "checks" && !owner && SERVER_CHECK_FIELDS.contains(&k);
-    if merge && !data.as_object().map(|o| o.keys().any(|k| !server_only(k))).unwrap_or(false) {
+    if actor.can_write()
+        && opts.merge
+        && !(opts.release && collection == "checks" && !owner)
+        && !data.as_object().map(|o| o.keys().any(|k| !server_only(k))).unwrap_or(false)
+    {
         return Err(WriteError::new(422, "Пустая правка: нет полей — нечего записывать"));
     }
     if collection == "checks" {
@@ -335,47 +415,73 @@ pub fn write_doc(
         }
     }
 
-    let all = list_products(path);
-    let mut conn = open_rw(path).map_err(|e| WriteError::new(500, e))?;
-    let tx = conn.transaction().map_err(|e| WriteError::new(500, format!("db: {e}")))?;
-    let row = select_doc(&tx, collection, id)?;
+    let all = store.list_products();
+    let mut conn = store.connect()?;
+    conn.begin()?;
+    let result = write_doc_in(&mut conn, actor, &vis, collection, id, data, opts, &all, is_release);
+    match result {
+        Ok((doc, change)) => {
+            conn.commit()?;
+            Ok((doc, change))
+        }
+        Err(e) => {
+            conn.rollback();
+            Err(e)
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn write_doc_in(
+    conn: &mut crate::store::Conn,
+    actor: &Actor,
+    vis: &Vis,
+    collection: &str,
+    id: &str,
+    data: &Value,
+    opts: &WriteOptions,
+    all: &[String],
+    is_release: bool,
+) -> Result<(Value, Value), WriteError> {
+    let owner = actor.is_owner();
+    let row = conn.doc(collection, id)?;
     if let Some(r) = &row {
-        if !can_see(actor, &r.product) {
+        if !vis.can_see(&r.product) {
             return Err(WriteError::new(404, "Нет такого документа"));
         }
     }
-    let pair = if collection == "checks" {
-        select_doc(&tx, "items", id)?
+    let pair_row = if collection == "checks" {
+        conn.doc("items", id)?
     } else if collection == "items" {
-        select_doc(&tx, "checks", id)?
+        conn.doc("checks", id)?
     } else {
         None
     };
-    if let Some(p) = &pair {
-        if !can_see(actor, &p.product) {
+    if let Some(p) = &pair_row {
+        if !vis.can_see(&p.product) {
             return Err(WriteError::new(404, "Нет такого документа"));
         }
     }
-    if let (Some(r), Some(p)) = (&row, &pair) {
+    if let (Some(r), Some(p)) = (&row, &pair_row) {
         if r.product != p.product {
             return Err(WriteError::new(409, format!("Ответ и пункт в разных продуктах ({}, {})", r.product, p.product)));
         }
     }
     let product = match &row {
         Some(r) => r.product.clone(),
-        None => match &pair {
+        None => match &pair_row {
             Some(p) => p.product.clone(),
-            None => product_for_new(actor, id, &all)?,
+            None => product_for_new(vis, id, all)?,
         },
     };
-    let before = row.as_ref().map(data_of).transpose()?;
+    let before: Option<Value> = row.as_ref().map(|r| serde_json::from_str(&r.data_json)).transpose().map_err(|e| WriteError::internal(format!("data_json: {e}")))?;
     let before_obj = before.clone().unwrap_or_else(|| json!({}));
     if let Some(p) = data.get("product") {
         if before_obj.get("product") != Some(p) {
             return Err(WriteError::new(422, "product — не поле документа: продукт нового пункта — пространство его id"));
         }
     }
-    if let Some(v) = if_version {
+    if let Some(v) = opts.if_version {
         if v < 0 {
             return Err(WriteError::new(422, "ifVersion должен быть неотрицательным"));
         }
@@ -384,38 +490,46 @@ pub fn write_doc(
             return Err(WriteError::new(409, format!("Документ изменился (версия {current}, у вас {v}) — перечитайте и повторите")));
         }
     }
-    if collection == "checks" && !merge && !owner {
+    if collection == "checks" && !opts.merge && !owner {
         return Err(WriteError::new(403, "Агенту по checks — только update полей agentStatus/agentNote"));
     }
     if collection == "checks" && owner {
-        if let Some(expected) = if_answer_at {
+        if let Some(expected) = opts.if_answer_at.as_deref() {
             let stored = before_obj.get("at").and_then(Value::as_str).unwrap_or("");
             if stored != expected {
                 return Err(WriteError::new(409, "Ответ уже изменён в другом месте (другая вкладка, телефон или бот) — показан сохранённый"));
             }
         }
     }
-
-    let now = millis();
-    let at_iso = iso(now);
-    let mut merged = if merge {
-        let mut base = object_map(&before_obj);
-        if let Some(incoming) = data.as_object() {
-            for (k, v) in incoming {
-                if v.is_null() && collection != "checks" {
-                    base.remove(k);
-                } else {
-                    base.insert(k.clone(), v.clone());
-                }
-            }
+    let logical_item = collection == "items";
+    let mut incoming_map = object_map(data);
+    if logical_item {
+        incoming_map.remove("b64");
+    }
+    let base_map = if opts.merge {
+        if logical_item {
+            let b = parse_item_read(before_obj.clone());
+            object_map(&b)
+        } else {
+            object_map(&before_obj)
         }
-        base
     } else {
-        data.as_object().cloned().unwrap_or_default()
+        Map::new()
+    };
+    let mut merged = if opts.merge {
+        let mut m = base_map;
+        for (k, v) in incoming_map {
+            m.insert(k, v);
+        }
+        m
+    } else {
+        incoming_map
     };
     if collection != "checks" {
         merged.retain(|_, v| !v.is_null());
     }
+    let now = millis();
+    let at_iso = iso(now);
     if collection == "checks" {
         for key in ["answerCmdHash", "cmdChangedAt"] {
             match before_obj.get(key) {
@@ -423,122 +537,271 @@ pub fn write_doc(
                 None => { merged.remove(key); }
             }
         }
-        stamp_check(&mut merged, before.as_ref(), data, owner, merge, &at_iso);
+        stamp_check(&mut merged, before.as_ref(), data, owner, opts.merge, &at_iso);
     }
+    let item_data: Option<Value> = pair_row
+        .as_ref()
+        .map(|r| serde_json::from_str::<Value>(&r.data_json).map_err(|e| WriteError::internal(format!("data_json: {e}"))))
+        .transpose()?;
     if collection == "checks" && owner {
-        if let Some(item_data) = pair.as_ref().map(data_of).transpose()? {
-            if item_data.get("grilling").is_some() {
-                if let Some(answers) = merged.get("answers") {
-                    if answers.is_object() {
-                        merged.insert("assessment".into(), assess_grilling(item_data.get("grilling").unwrap(), answers, &at_iso));
-                    }
+        if let Some(spec) = item_data.as_ref().and_then(|d| d.get("grilling")) {
+            if let Some(answers) = merged.get("answers") {
+                if answers.is_object() {
+                    merged.insert("assessment".into(), assess_grilling(spec, answers, &at_iso));
                 }
             }
         }
     }
-    if collection == "work" && owner {
+    if collection == "checks" && owner && item_data.is_some() && OWNER_FIELDS.iter().any(|k| data.get(*k).is_some()) {
+        let item_read = parse_item_read(item_data.clone().unwrap());
+        merged.insert("answerCmdHash".into(), Value::String(cmd_fingerprint(&item_read)));
+        merged.remove("cmdChangedAt");
+    }
+    let inbox_item = item_data.as_ref().map(|d| str_field(d, "kind") == Some("inbox")).unwrap_or(false);
+    let server_item = item_data.as_ref().map(|d| str_field(d, "kind") == Some("server")).unwrap_or(false);
+    if collection == "checks" && opts.release && pair_row.is_none() {
+        return Err(WriteError::new(404, format!("Нет пункта items/{id}: отпускать нечего")));
+    }
+    if collection == "checks" && opts.release && !inbox_item {
+        return Err(WriteError::new(422, "release — только у входящих (kind: inbox): у других пунктов захвата нет. Статус и заметка не сохранены — повторите без release"));
+    }
+    if collection == "checks" && opts.release && !owner {
+        merged.remove("agentBy");
+    }
+    if collection == "work" && !owner {
+        guard_plan_end(conn, id, before.as_ref(), &mut merged, vis)?;
+    } else if collection == "work" {
         merged.remove("dueRef");
     }
 
-    let after = Value::Object(merged);
-    validate(collection, &after)?;
-    let after_json = serde_json::to_string(&after).map_err(|e| WriteError::new(422, format!("json: {e}")))?;
+    let parsed_val = if collection == "items" {
+        idempotent_item_data(&Value::Object(merged))
+    } else {
+        Value::Object(merged)
+    };
+    validate(collection, &parsed_val)?;
+
+    let ctx = WriteCtx {
+        inbox: !owner && inbox_item,
+        server: !owner && server_item,
+        now,
+        takeover: opts.takeover.clone(),
+        release: opts.release,
+    };
+    authorize(actor, collection, before.as_ref(), &parsed_val, data, &ctx)?;
+
+    let stored = if collection == "items" { pack_for_store(parsed_val.clone()) } else { parsed_val.clone() };
+    let after_json = serde_json::to_string(&stored).map_err(|e| WriteError::new(422, format!("json: {e}")))?;
     if after_json.len() > MAX_DOC_BYTES {
         return Err(WriteError::new(422, format!("Документ больше {} КБ", MAX_DOC_BYTES / 1024)));
     }
-    authorize(actor, collection, before.as_ref(), &after, data)?;
 
     let version = row.as_ref().map(|r| r.version).unwrap_or(0) + 1;
     let created_at = row.as_ref().map(|r| r.created_at).unwrap_or(now);
-    let action = if merge { "update" } else { "set" };
+    let action = if opts.merge { "update" } else { "set" };
     if row.is_some() {
-        tx.execute(
-            "update oq_docs set data_json = ?1, version = ?2, updated_at = ?3, updated_by = ?4 where collection = ?5 and id = ?6",
-            params![after_json, version, now, actor.name, collection, id],
-        ).map_err(|e| WriteError::new(500, format!("db: {e}")))?;
+        conn.update_doc(collection, id, &after_json, version, now, &actor.name, None)?;
     } else {
-        tx.execute(
-            "insert into oq_docs(collection, id, data_json, version, created_at, updated_at, updated_by, product) values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-            params![collection, id, after_json, version, created_at, now, actor.name, product],
-        ).map_err(|e| WriteError::new(500, format!("db: {e}")))?;
+        conn.insert_doc(collection, id, &after_json, version, created_at, now, &actor.name, &product)?;
     }
-    tx.execute(
-        "insert into oq_events(at, actor, collection, doc_id, action, before_json, after_json, product) values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-        params![now, actor.name, collection, id, action, row.as_ref().map(|r| r.data_json.clone()), after_json, product],
-    ).map_err(|e| WriteError::new(500, format!("db: {e}")))?;
-    tx.commit().map_err(|e| WriteError::new(500, format!("db: {e}")))?;
+    conn.insert_event(
+        now,
+        &actor.name,
+        collection,
+        id,
+        action,
+        row.as_ref().map(|r| r.data_json.as_str()),
+        Some(&after_json),
+        Some(&product),
+    )?;
+
+    // OPS-18 AC-3: команды пункта изменились после ответа владельца — отмечаем в checks.
+    if collection == "items" {
+        if let Some(check) = &pair_row {
+            let mut check_data: Value = serde_json::from_str(&check.data_json).unwrap_or_else(|_| json!({}));
+            if str_field(&check_data, "ownerAt").is_some() && str_field(&check_data, "answerCmdHash").is_some() {
+                let next_hash = cmd_fingerprint(&parsed_val);
+                if check_data.get("answerCmdHash").and_then(Value::as_str) != Some(next_hash.as_str()) {
+                    if let Some(obj) = check_data.as_object_mut() {
+                        obj.insert("answerCmdHash".into(), Value::String(next_hash));
+                        obj.insert("cmdChangedAt".into(), Value::String(at_iso.clone()));
+                    }
+                    let next_json = serde_json::to_string(&check_data).unwrap_or_default();
+                    conn.update_doc("checks", id, &next_json, check.version + 1, now, &actor.name, None)?;
+                    conn.insert_event(now, &actor.name, "checks", id, "update", Some(&check.data_json), Some(&next_json), Some(&check.product))?;
+                }
+            }
+        }
+    }
 
     let doc = json!({
         "id": id,
-        "data": after,
+        "data": parsed_val,
         "version": version,
         "updatedAt": now,
         "createdAt": created_at,
         "product": product,
     });
+    let _ = is_release;
     Ok((doc, json!({"collection": collection, "id": id, "action": action})))
 }
 
-pub fn delete_doc(path: &str, actor: &Actor, collection: &str, id: &str) -> Result<Value, WriteError> {
+pub fn delete_doc(store: &Store, actor: &Actor, collection: &str, id: &str) -> Result<Value, WriteError> {
     if !matches!(collection, "items" | "checks" | "work") {
         return Err(WriteError::new(422, "collection must be items|checks|work"));
     }
     if !doc_id_ok(id) {
         return Err(WriteError::new(422, "Недопустимый id документа"));
     }
-    if !actor.scopes.iter().any(|s| s == "owner") {
+    if !actor.is_owner() {
         return Err(WriteError::new(403, "Удаляет только владелец; агенту — archived: true"));
     }
-    let mut conn = open_rw(path).map_err(|e| WriteError::new(500, e))?;
-    let tx = conn.transaction().map_err(|e| WriteError::new(500, format!("db: {e}")))?;
-    let row = select_doc(&tx, collection, id)?.ok_or_else(|| WriteError::new(404, "Нет такого документа"))?;
-    if !can_see(actor, &row.product) {
-        return Err(WriteError::new(404, "Нет такого документа"));
-    }
-    let now = millis();
-    tx.execute("delete from oq_docs where collection = ?1 and id = ?2", params![collection, id])
-        .map_err(|e| WriteError::new(500, format!("db: {e}")))?;
-    tx.execute(
-        "insert into oq_events(at, actor, collection, doc_id, action, before_json, after_json, product) values (?1, ?2, ?3, ?4, 'delete', ?5, null, ?6)",
-        params![now, actor.name, collection, id, row.data_json, row.product],
-    ).map_err(|e| WriteError::new(500, format!("db: {e}")))?;
-    if collection == "items" {
-        if let Some(check) = select_doc(&tx, "checks", id)? {
-            let mut data = data_of(&check)?;
-            if let Some(obj) = data.as_object_mut() {
-                if obj.contains_key("cmdChangedAt") || obj.contains_key("answerCmdHash") {
-                    obj.remove("cmdChangedAt");
-                    obj.remove("answerCmdHash");
-                    let json = serde_json::to_string(&data).map_err(|e| WriteError::new(500, format!("json: {e}")))?;
-                    tx.execute(
-                        "update oq_docs set data_json = ?1, version = ?2, updated_at = ?3, updated_by = ?4 where collection = 'checks' and id = ?5",
-                        params![json, check.version + 1, now, actor.name, id],
-                    ).map_err(|e| WriteError::new(500, format!("db: {e}")))?;
-                    tx.execute(
-                        "insert into oq_events(at, actor, collection, doc_id, action, before_json, after_json, product) values (?1, ?2, 'checks', ?3, 'update', ?4, ?5, ?6)",
-                        params![now, actor.name, id, check.data_json, json, check.product],
-                    ).map_err(|e| WriteError::new(500, format!("db: {e}")))?;
+    let vis = actor.vis();
+    let mut conn = store.connect()?;
+    conn.begin()?;
+    let res = (|| -> Result<Value, WriteError> {
+        let row = conn.doc(collection, id)?.ok_or_else(|| WriteError::new(404, "Нет такого документа"))?;
+        if !vis.can_see(&row.product) {
+            return Err(WriteError::new(404, "Нет такого документа"));
+        }
+        let now = millis();
+        conn.delete_doc_row(collection, id)?;
+        conn.insert_event(now, &actor.name, collection, id, "delete", Some(&row.data_json), None, Some(&row.product))?;
+        if collection == "items" {
+            if let Some(check) = conn.doc("checks", id)? {
+                let mut data: Value = serde_json::from_str(&check.data_json).unwrap_or_else(|_| json!({}));
+                if data.get("cmdChangedAt").is_some() || data.get("answerCmdHash").is_some() {
+                    if let Some(obj) = data.as_object_mut() {
+                        obj.remove("cmdChangedAt");
+                        obj.remove("answerCmdHash");
+                    }
+                    let json = serde_json::to_string(&data).unwrap_or_default();
+                    conn.update_doc("checks", id, &json, check.version + 1, now, &actor.name, None)?;
+                    conn.insert_event(now, &actor.name, "checks", id, "update", Some(&check.data_json), Some(&json), Some(&check.product))?;
                 }
             }
         }
+        Ok(json!({"collection": collection, "id": id, "action": "delete"}))
+    })();
+    match res {
+        Ok(v) => {
+            conn.commit()?;
+            Ok(v)
+        }
+        Err(e) => {
+            conn.rollback();
+            Err(e)
+        }
     }
-    tx.commit().map_err(|e| WriteError::new(500, format!("db: {e}")))?;
-    Ok(json!({"collection": collection, "id": id, "action": "delete"}))
 }
 
-pub fn open_rw(path: &str) -> Result<Connection, String> {
-    let conn = Connection::open(path).map_err(|e| format!("db: {e}"))?;
-    conn.busy_timeout(std::time::Duration::from_millis(5000)).map_err(|e| format!("db: {e}"))?;
-    Ok(conn)
+fn product_change_event(conn: &mut crate::store::Conn, actor: &Actor, collection: &str, id: &str, after: &str, products: &[&str]) -> Result<(), WriteError> {
+    let now = millis();
+    for product in products {
+        conn.insert_event(now, &actor.name, collection, id, "product", None, Some(after), Some(product))?;
+    }
+    Ok(())
+}
+
+pub fn change_item_product(store: &Store, actor: &Actor, id: &str, to: &str, reason: &str) -> Result<Value, WriteError> {
+    if !actor.is_owner() {
+        return Err(WriteError::new(403, "Продукт пункта меняет только владелец"));
+    }
+    let slug_re = regex::Regex::new(PRODUCT_SLUG_RE).unwrap();
+    if !slug_re.is_match(to) || !store.list_products().iter().any(|p| p == to) {
+        return Err(WriteError::new(422, format!("Нет продукта «{to}»")));
+    }
+    let mut conn = store.connect()?;
+    conn.begin()?;
+    let res = (|| -> Result<Value, WriteError> {
+        let item = conn.doc("items", id)?.ok_or_else(|| WriteError::new(404, "Нет такого пункта"))?;
+        if item.product == to {
+            return Ok(json!({"id": id, "from": to, "to": to, "changed": false}));
+        }
+        let data: Value = serde_json::from_str(&item.data_json).unwrap_or_else(|_| json!({}));
+        if data.get("kind").and_then(Value::as_str) == Some("merge")
+            && (data.get("sha").is_some() || data.get("base").is_some())
+        {
+            return Err(WriteError::new(409, "Пункт мёржа с вердиктом «Контроля» не переносится: вердикт дан для репозитория его продукта. Нужен другой продукт — попросите «Контроль» завести пункт там"));
+        }
+        let check = conn.doc("checks", id)?;
+        let now = millis();
+        let mut check_products: Vec<String> = Vec::new();
+        if let Some(check) = &check {
+            let mut cdata: Value = serde_json::from_str(&check.data_json).unwrap_or_else(|_| json!({}));
+            if data.get("kind").and_then(Value::as_str) == Some("inbox") {
+                if let Some(obj) = cdata.as_object_mut() {
+                    for k in AGENT_FIELDS {
+                        obj.remove(*k);
+                    }
+                }
+            }
+            let cjson = serde_json::to_string(&cdata).unwrap_or_default();
+            conn.update_doc("checks", id, &cjson, check.version + 1, now, &actor.name, Some(to))?;
+            check_products = vec![check.product.clone(), to.to_string()];
+        }
+        conn.update_doc("items", id, &item.data_json, item.version + 1, now, &actor.name, Some(to))?;
+        let after = json!({"from": item.product, "to": to, "reason": reason.chars().take(500).collect::<String>()}).to_string();
+        product_change_event(&mut conn, actor, "items", id, &after, &[&item.product, to])?;
+        if !check_products.is_empty() {
+            product_change_event(&mut conn, actor, "checks", id, &after, &[&check_products[0], to])?;
+        }
+        Ok(json!({"id": id, "from": item.product, "to": to, "changed": true}))
+    })();
+    match res {
+        Ok(v) => {
+            conn.commit()?;
+            Ok(v)
+        }
+        Err(e) => {
+            conn.rollback();
+            Err(e)
+        }
+    }
+}
+
+pub fn change_work_product(store: &Store, actor: &Actor, id: &str, to: &str, reason: &str) -> Result<Value, WriteError> {
+    if !actor.is_owner() {
+        return Err(WriteError::new(403, "Продукт строки меняет только владелец"));
+    }
+    let slug_re = regex::Regex::new(PRODUCT_SLUG_RE).unwrap();
+    if !slug_re.is_match(to) || !store.list_products().iter().any(|p| p == to) {
+        return Err(WriteError::new(422, format!("Нет продукта «{to}»")));
+    }
+    let mut conn = store.connect()?;
+    conn.begin()?;
+    let res = (|| -> Result<Value, WriteError> {
+        let doc = conn.doc("work", id)?.ok_or_else(|| WriteError::new(404, "Нет такой строки"))?;
+        if doc.product == to {
+            return Ok(json!({"id": id, "from": to, "to": to, "changed": false}));
+        }
+        let now = millis();
+        conn.update_doc("work", id, &doc.data_json, doc.version + 1, now, &actor.name, Some(to))?;
+        let after = json!({"from": doc.product, "to": to, "reason": reason.chars().take(500).collect::<String>()}).to_string();
+        product_change_event(&mut conn, actor, "work", id, &after, &[&doc.product, to])?;
+        Ok(json!({"id": id, "from": doc.product, "to": to, "changed": true}))
+    })();
+    match res {
+        Ok(v) => {
+            conn.commit()?;
+            Ok(v)
+        }
+        Err(e) => {
+            conn.rollback();
+            Err(e)
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::Backend;
+    use rusqlite::Connection;
     use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
-    fn setup() -> String {
+    fn setup() -> (Store, String) {
         let n = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let path = std::env::temp_dir().join(format!("queue-rust-write-test-{n}.db"));
         let conn = Connection::open(&path).unwrap();
@@ -547,10 +810,12 @@ mod tests {
              create table oq_tokens (id integer primary key autoincrement, name text not null, hash text not null unique, scopes text not null, products text not null default '[\"hr-helper\"]', created_at integer, last_used_at integer, revoked_at integer, expires_at integer);
              create table oq_events (id integer primary key autoincrement, at integer not null, actor text not null, collection text not null, doc_id text not null, action text not null, before_json text, after_json text, product text);
              create table oq_products (slug text primary key, name text not null);",
-        ).unwrap();
+        )
+        .unwrap();
         conn.execute("insert into oq_products(slug, name) values ('hr-helper', 'HR Helper')", []).unwrap();
         conn.execute("insert into oq_products(slug, name) values ('taibe', 'tAIBE')", []).unwrap();
-        path.to_string_lossy().to_string()
+        let p = path.to_string_lossy().to_string();
+        (Store { backend: Backend::Sqlite(p.clone()), token_db: p.clone() }, p)
     }
 
     fn agent() -> Actor {
@@ -558,19 +823,26 @@ mod tests {
     }
 
     fn owner() -> Actor {
-        Actor { name: "token:owner".into(), scopes: vec!["owner".into()], products: vec![] }
+        Actor { name: "token:owner".into(), scopes: vec!["owner".into()], products: vec!["*".into()] }
+    }
+
+    fn opts(merge: bool) -> WriteOptions {
+        WriteOptions { merge, ..Default::default() }
     }
 
     #[test]
     fn put_patch_versions_and_events() {
-        let path = setup();
+        let (store, path) = setup();
         let item = json!({"kind": "decision", "title": "Тест", "options": [{"id": "a", "label": "A"}]});
-        let (doc, _) = write_doc(&path, &agent(), "items", "c-test-1", &item, false, Some(0), None).unwrap();
+        let (doc, _) = write_doc(&store, &agent(), "items", "c-test-1", &item, &opts(false)).unwrap();
         assert_eq!(doc["version"], 1);
         assert_eq!(doc["product"], "hr-helper");
-        let err = write_doc(&path, &agent(), "items", "c-test-1", &json!({"title": "Новое"}), true, Some(0), None).unwrap_err();
+        let mut o = opts(true);
+        o.if_version = Some(0);
+        let err = write_doc(&store, &agent(), "items", "c-test-1", &json!({"title": "Новое"}), &o).unwrap_err();
         assert_eq!(err.status, 409);
-        let (doc2, _) = write_doc(&path, &agent(), "items", "c-test-1", &json!({"title": "Новое"}), true, Some(1), None).unwrap();
+        o.if_version = Some(1);
+        let (doc2, _) = write_doc(&store, &agent(), "items", "c-test-1", &json!({"title": "Новое"}), &o).unwrap();
         assert_eq!(doc2["version"], 2);
         assert_eq!(doc2["data"]["title"], "Новое");
         let conn = Connection::open(&path).unwrap();
@@ -581,11 +853,13 @@ mod tests {
 
     #[test]
     fn only_owner_changes_owner_fields_in_checks() {
-        let path = setup();
-        let (_, _) = write_doc(&path, &agent(), "checks", "c-test-1", &json!({"agentStatus": "doing"}), true, Some(0), None).unwrap();
-        let err = write_doc(&path, &agent(), "checks", "c-test-1", &json!({"done": true}), true, Some(1), None).unwrap_err();
+        let (store, path) = setup();
+        write_doc(&store, &agent(), "checks", "c-test-1", &json!({"agentStatus": "doing"}), &opts(true)).unwrap();
+        let mut o = opts(true);
+        o.if_version = Some(1);
+        let err = write_doc(&store, &agent(), "checks", "c-test-1", &json!({"done": true}), &o).unwrap_err();
         assert_eq!(err.status, 403);
-        let (doc, _) = write_doc(&path, &owner(), "checks", "c-test-1", &json!({"done": true}), true, Some(1), None).unwrap();
+        let (doc, _) = write_doc(&store, &owner(), "checks", "c-test-1", &json!({"done": true}), &o).unwrap();
         assert_eq!(doc["version"], 2);
         assert!(doc["data"]["ownerAt"].is_string());
         let _ = fs::remove_file(path);
@@ -593,16 +867,16 @@ mod tests {
 
     #[test]
     fn foreign_product_is_not_found() {
-        let path = setup();
+        let (store, path) = setup();
         let item = json!({"kind": "decision", "title": "Чужой", "options": [{"id": "a", "label": "A"}]});
-        let err = write_doc(&path, &agent(), "items", "taibe-1", &item, false, None, None).unwrap_err();
+        let err = write_doc(&store, &agent(), "items", "taibe-1", &item, &opts(false)).unwrap_err();
         assert_eq!(err.status, 404);
         let _ = fs::remove_file(path);
     }
 
     #[test]
     fn grilling_assessment_is_computed_by_server() {
-        let path = setup();
+        let (store, path) = setup();
         let item = json!({
             "kind": "decision",
             "title": "Grill",
@@ -611,9 +885,114 @@ mod tests {
                 "conflicts": []
             }
         });
-        write_doc(&path, &owner(), "items", "c-grill-1", &item, false, None, None).unwrap();
-        let (doc, _) = write_doc(&path, &owner(), "checks", "c-grill-1", &json!({"answers": {"q1": {"option": "a"}}}), true, None, None).unwrap();
+        write_doc(&store, &owner(), "items", "c-grill-1", &item, &opts(false)).unwrap();
+        let (doc, _) = write_doc(&store, &owner(), "checks", "c-grill-1", &json!({"answers": {"q1": {"option": "a"}}}), &opts(true)).unwrap();
         assert_eq!(doc["data"]["assessment"]["ok"], true);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn inbox_claim_blocks_other_session_and_allows_heir_takeover() {
+        let (store, path) = setup();
+        let inbox = json!({"kind": "inbox", "title": "Входящее", "inbox": {"type": "bug", "urgency": "queue", "text": "x", "originKind": "self", "forwarded": false, "receivedAt": "2026-12-26T10:00:00.000Z"}});
+        write_doc(&store, &owner(), "items", "c-inbox-1", &inbox, &opts(false)).unwrap();
+        let a1 = Actor { name: "token:a1".into(), scopes: vec!["agent".into()], products: vec!["hr-helper".into()] };
+        write_doc(&store, &a1, "checks", "c-inbox-1", &json!({"agentBy": "r.0afd", "agentStatus": "taken"}), &opts(true)).unwrap();
+        let a2 = Actor { name: "token:a2".into(), scopes: vec!["agent".into()], products: vec!["hr-helper".into()] };
+        let err = write_doc(&store, &a2, "checks", "c-inbox-1", &json!({"agentBy": "r.other", "agentStatus": "doing"}), &opts(true)).unwrap_err();
+        assert_eq!(err.status, 409);
+        // без session взять нельзя
+        let err = write_doc(&store, &a2, "checks", "c-inbox-1", &json!({"agentStatus": "taken"}), &opts(true)).unwrap_err();
+        assert_eq!(err.status, 409);
+        // наследник линии проходит, назвав takeover
+        let mut o = opts(true);
+        o.takeover = Some("r.0afd".into());
+        write_doc(&store, &a2, "checks", "c-inbox-1", &json!({"agentBy": "r.0afd.ab12", "agentStatus": "doing"}), &o).unwrap();
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn release_only_for_inbox_and_clears_holder() {
+        let (store, path) = setup();
+        let inbox = json!({"kind": "inbox", "title": "Входящее", "inbox": {"type": "bug", "urgency": "queue", "text": "x", "originKind": "self", "forwarded": false, "receivedAt": "2026-12-26T10:00:00.000Z"}});
+        write_doc(&store, &owner(), "items", "c-inbox-2", &inbox, &opts(false)).unwrap();
+        write_doc(&store, &agent(), "checks", "c-inbox-2", &json!({"agentBy": "r.0afd", "agentStatus": "taken"}), &opts(true)).unwrap();
+        let mut o = opts(true);
+        o.release = true;
+        let (doc, _) = write_doc(&store, &agent(), "checks", "c-inbox-2", &json!({"agentBy": "r.0afd", "agentStatus": "taken"}), &o).unwrap();
+        assert!(doc["data"].get("agentBy").is_none());
+        let err = write_doc(&store, &agent(), "checks", "c-regular-1", &json!({"agentStatus": "taken"}), &{ let mut o = opts(true); o.release = true; o }).unwrap_err();
+        assert_eq!(err.status, 404);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn owner_answer_stamps_cmd_fingerprint_and_command_change_marks_again() {
+        let (store, path) = setup();
+        let item = json!({"kind": "server", "title": "Проверка", "cmd": "echo hi"});
+        write_doc(&store, &owner(), "items", "s-cmd-1", &item, &opts(false)).unwrap();
+        let (check, _) = write_doc(&store, &owner(), "checks", "s-cmd-1", &json!({"done": true, "choice": "ok"}), &opts(true)).unwrap();
+        assert!(check["data"]["answerCmdHash"].is_string());
+        assert!(check["data"].get("cmdChangedAt").is_none());
+        // правка команды после ответа — check получает cmdChangedAt
+        write_doc(&store, &owner(), "items", "s-cmd-1", &json!({"cmd": "echo changed"}), &opts(true)).unwrap();
+        let store2 = store.clone();
+        let c = crate::query::get_doc(&store2, "checks", "s-cmd-1", &Vis::All).unwrap().unwrap();
+        assert!(c["data"]["cmdChangedAt"].is_string());
+        let state = crate::rules::oq_item_state(Some("server"), Some(&c["data"]));
+        assert_eq!(state, crate::rules::ItemState::Again);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn agent_cannot_shift_plan_end_without_owner_move_decision() {
+        let (store, path) = setup();
+        write_doc(&store, &owner(), "work", "w-taibe-row-1", &json!({"title": "Строка", "planEnd": "2026-12-30"}), &opts(false)).unwrap();
+        let taibe = Actor { name: "token:taibe".into(), scopes: vec!["agent".into()], products: vec!["taibe".into()] };
+        let err = write_doc(&store, &taibe, "work", "w-taibe-row-1", &json!({"planEnd": "2026-12-31"}), &opts(true)).unwrap_err();
+        assert_eq!(err.status, 409);
+        // решение due с ответом move и датой переноса
+        let decision = json!({
+            "kind": "decision", "title": "Сроки 31.12.2026",
+            "options": [{"id": "move", "label": "Перенести на 31.12"}],
+            "rows": ["w-taibe-row-1"],
+            "moveTo": {"w-taibe-row-1": "2026-12-31"}
+        });
+        write_doc(&store, &owner(), "items", "taibe-d-due-20261226", &decision, &opts(false)).unwrap();
+        write_doc(&store, &owner(), "checks", "taibe-d-due-20261226", &json!({"choice": "move"}), &opts(true)).unwrap();
+        let mut o = opts(true);
+        o.takeover = None;
+        let (doc, _) = write_doc(&store, &taibe, "work", "w-taibe-row-1", &json!({"planEnd": "2026-12-31", "dueRef": "taibe-d-due-20261226"}), &o).unwrap();
+        assert_eq!(doc["data"]["planEnd"], "2026-12-31");
+        assert_eq!(doc["data"]["basePlanEnd"], "2026-12-30");
+        assert_eq!(doc["data"]["dueRefs"], json!(["taibe-d-due-20261226"]));
+        assert!(doc["data"].get("dueRef").is_none());
+        // повтор той же ссылки — 409
+        let err = write_doc(&store, &taibe, "work", "w-taibe-row-1", &json!({"planEnd": "2027-01-05", "dueRef": "taibe-d-due-20261226"}), &opts(true)).unwrap_err();
+        assert_eq!(err.status, 409);
+        let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn product_change_moves_item_and_check_with_events() {
+        let (store, path) = setup();
+        let item = json!({"kind": "decision", "title": "Перенос", "options": [{"id": "a", "label": "A"}]});
+        write_doc(&store, &owner(), "items", "c-move-1", &item, &opts(false)).unwrap();
+        write_doc(&store, &owner(), "checks", "c-move-1", &json!({"agentBy": "r.1", "agentStatus": "doing"}), &opts(true)).unwrap();
+        let res = change_item_product(&store, &owner(), "c-move-1", "taibe", "тест").unwrap();
+        assert_eq!(res["changed"], true);
+        let conn = Connection::open(&path).unwrap();
+        let prod: String = conn.query_row("select product from oq_docs where collection='items' and id='c-move-1'", [], |r| r.get(0)).unwrap();
+        assert_eq!(prod, "taibe");
+        let prod: String = conn.query_row("select product from oq_docs where collection='checks' and id='c-move-1'", [], |r| r.get(0)).unwrap();
+        assert_eq!(prod, "taibe");
+        let n: i64 = conn.query_row("select count(*) from oq_events where action='product'", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 4);
+        // merge с вердиктом не переносится
+        let merge_item = json!({"kind": "merge", "title": "PR", "pr": 1, "sha": "0123456789abcdef0123456789abcdef01234567", "base": "main"});
+        write_doc(&store, &owner(), "items", "m-verdict-1", &merge_item, &opts(false)).unwrap();
+        let err = change_item_product(&store, &owner(), "m-verdict-1", "taibe", "").unwrap_err();
+        assert_eq!(err.status, 409);
         let _ = fs::remove_file(path);
     }
 }
