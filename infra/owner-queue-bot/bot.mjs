@@ -136,9 +136,13 @@ const showSection = async (chatId, kind, page, showDone, editId) => {
 };
 
 async function openItem(chatId, key, editId) {
-  const s = await snap();
-  const it = byKey(s, key);
+  let s = await snap();
+  let it = byKey(s, key);
   if (!it) return send(chatId, { text: 'Пункт не найден — возможно, его убрали из очереди.', keyboard: [[btn('🏠 Меню', 'm')]] });
+  if (it.done && !it.parts) {
+    s = await snapItem(s, it.id);
+    it = byKey(s, key) || it;
+  }
   const msgs = cardOf(s, it);
   if (editId) return cards.refreshCard(chatId, editId, msgs); // 🔄 на карточке — все её сообщения, не только последнее
   return cards.sendCard(chatId, msgs);

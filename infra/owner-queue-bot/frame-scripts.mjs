@@ -73,14 +73,24 @@ export function snapshotPage(ids) {
     const st = ag && ag.classList.contains('on') ? ag.querySelector('.st') : null;
     const agSpans = ag ? ag.querySelectorAll('span') : [];
     const saved = el.querySelector('.saved');
-    return {
+    const done = el.classList.contains('is-done');
+    const base = {
       id: el.dataset.id,
       kind: sec ? sec.dataset.section : '',
       src: el.dataset.src === 'db' ? 'db' : 'seed',
       title: txt(el.querySelector('.item-title')),
       chips: Array.from(el.querySelectorAll('.chips .chip')).map((c) => txt(c)),
+      done,
+      agentStatus: st ? (Array.from(st.classList).find((c) => c.indexOf('st-') === 0) || '').slice(3) : '',
+      agentNote: st && agSpans[1] ? txt(agSpans[1]).replace(/^Агент:\s*/, '') : '',
+    };
+    // В полном снимке тело и поля только у открытых пунктов: выполненных в очереди тысячи, и разбор DOM
+    // каждой карточки давал мегабайты JSON на каждом 20-секундном опросе. Карточка выполненного пункта
+    // догружается снимком с ids, когда его открывают.
+    if (done && !only) return base;
+    return {
+      ...base,
       parts: body ? parts(body) : [],
-      done: el.classList.contains('is-done'),
       options: Array.from(el.querySelectorAll('.opt')).map((b) => ({
         id: b.dataset.opt,
         label: (b.childNodes[0] ? b.childNodes[0].textContent : '').trim(),
@@ -93,10 +103,8 @@ export function snapshotPage(ids) {
       multiline: !!field && field.tagName === 'TEXTAREA',
       note: field ? field.value : '',
       summary: txt(el.querySelector('.summary-answer')),
-      agentStatus: st ? (Array.from(st.classList).find((c) => c.indexOf('st-') === 0) || '').slice(3) : '',
       agentStatusText: txt(st),
-      agentNote: st && agSpans[1] ? txt(agSpans[1]).replace(/^Агент:\s*/, '') : '',
-      // Метка держателя входящего (карточка HR xuc5csrv): «🟢 … в сети» или «🔇 … молчит N ч»; страница без неё — ''.
+      // Метка держателя входящего: «🟢 … в сети» или «🔇 … молчит N ч»; страница без неё — ''.
       holder: txt(el.querySelector('.holder-st:not([hidden])')),
       saved: txt(saved),
       saveErr: !!saved && saved.classList.contains('err'),

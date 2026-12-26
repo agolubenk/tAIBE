@@ -242,6 +242,35 @@ test('snapshotPage(ids) разбирает только эти пункты, б�
   }
 });
 
+test('полный снимок: у выполненных пунктов только строка списка, тело — по запросу ids (тысячи выполненных не жгут CPU)', async () => {
+  const { snapshotPage } = await import('../frame-scripts.mjs');
+  const saved = { window: globalThis.window, document: globalThis.document, CSS: globalThis.CSS };
+  const el = (id, done) => ({
+    dataset: { id, src: 'db' }, classList: { contains: (c) => c === 'is-done' && done }, closest: () => ({ dataset: { section: 'decision' } }),
+    querySelector: () => null, querySelectorAll: () => [],
+  });
+  const all = [el('d-open', false), el('d-done', true)];
+  globalThis.document = {
+    querySelector: (sel) => { const m = /data-id="([^"]+)"/.exec(sel); if (!m) return null; return all.find((e) => e.dataset.id === m[1]) || null; },
+    querySelectorAll: (sel) => (sel === '.item[data-id]' ? all : []),
+    getElementById: () => null,
+  };
+  globalThis.window = {};
+  globalThis.CSS = { escape: (s) => s };
+  try {
+    const full = snapshotPage().items;
+    assert.ok(Array.isArray(full[0].parts), 'у открытого пункта тело есть');
+    assert.equal(full[1].done, true);
+    assert.equal(full[1].parts, undefined, 'в полном снимке у выполненного нет тела');
+    assert.equal(full[1].title !== undefined, true, 'строка списка остаётся');
+    assert.ok(Array.isArray(snapshotPage(['d-done']).items[0].parts), 'по ids тело приходит и у выполненного');
+  } finally {
+    globalThis.window = saved.window;
+    globalThis.document = saved.document;
+    globalThis.CSS = saved.CSS;
+  }
+});
+
 test('держатель входящего (карточка HR xuc5csrv): «молчит» — 🔇 в списке открытых и жирная строка в карточке; «в сети» — строка без знака', () => {
   const silent = item({ id: 'i-1', kind: 'inbox', title: 'Входящее 1', options: [], agentStatus: 'doing', agentStatusText: 'в работе',
     holder: '🔇 Держатель r.ab12 молчит 5 ч — координатор передаст пункт живой сессии (проверка в 09:30)' });
