@@ -64,6 +64,29 @@ def quota5(st, cfg, acct=account.CURRENT):
     return q if q else cfg["budget"]["quota5h_default"]
 
 
+def window_quota(st, cfg, meter, now_l):
+    """(начало окна 5 ч, квота-оценка, квота по своему тарифу или None) — SE-225."""
+    acct = account.observe(st, now_l.timestamp())
+    mark, exact = account.anchor(st["waves"], acct, now_l.timestamp())
+    seen, key, bound = st.get("window") or {}, [acct["id"], acct["tier"]] if acct else None, None
+    if seen and seen["start"] >= (mark or 0):  # отказа с тех пор не было: дальше от прошлого окна, а не от сброса —
+        mark, exact = seen["start"], seen["exact"]  # иначе через keep_days без отказа окно снова терялось бы
+        bound = seen["bound"] if seen["key"] == key else None
+    ws, exact, passed = budget.windows(meter, now_l, datetime.fromtimestamp(mark, now_l.tzinfo) if mark else None, exact)
+    # Начало угадано — 5 ч накрывают не больше двух настоящих окон, и в одном из них не меньше половины расхода.
+    bound = max([usd if sure else usd / 2 for start, usd, sure in passed if account.whole(acct, start.timestamp())] +
+                ([bound] if bound else []), default=None)
+    if ws < now_l:
+        st["window"] = {"start": ws.timestamp(), "exact": exact, "bound": bound, "key": key}
+    gate_q, src = account.known(st["waves"], cfg["budget"]["waves_for_quota"], acct, bound)
+    est = quota5(st, cfg, acct)
+    if src == "account" or (src == "bound" and gate_q >= est):
+        est = gate_q
+    if gate_q:
+        st["quota_src"] = src
+    return ws, est, gate_q
+
+
 EVOLVE_DIR = os.path.expanduser(os.environ.get("EVOLVE_STATE_DIR") or "~/.claude/evolve")  # как daily_steps.STATE_DIR
 
 
@@ -134,13 +157,9 @@ def poll_budget(ctx):
             lim = None
     wake.due(ctx, st, now_l)
 
-    q = quota5(st, cfg)
-    # Окно 5 ч начинается не раньше последнего отказа: дальше либо простой до сброса (расход 0),
-    # либо другой аккаунт со свежим окном. И не раньше прошедшего сброса.
-    marks = [d for w in st["waves"] for d in (_dt(w.get("hit")), _dt(w.get("reset"))) if d and d <= now_l]
-    ws = budget.window_start(now_l, max(marks) if marks else None, 5)
+    ws, q, gate_q = window_quota(st, cfg, meter, now_l)
     used = meter.total(ws, now_l)
-    share5 = used / q if q else None
+    share5 = used / q if q else None  # оценка: предвестник, пачки, очередь подъёма
     warned = _dt(st.get("warned"))
     if (share5 is not None and share5 >= b["warn_at"] and not lim
             and (not warned or now_l - warned >= timedelta(hours=5))):
@@ -154,6 +173,9 @@ def poll_budget(ctx):
         _write_budget_warn(warn_roles, warn_text, _iso(now_l))
     wake.step(ctx, st, now_l, share5 is not None and share5 >= b["warn_at"])
     mode = budget.decide_mode(now_l, share5, _dt(lim["resume"]) if lim else None, cfg)
+    # Предел задач (WIP) читает share5: только по данным своего тарифа, иначе null — «меньше 0.70» не выполнено.
+    mode.update(share5=round(used / gate_q, 3) if gate_q else None, share5_est=mode["share5"],
+                quota_src=st["quota_src"])
     mode.update(quota5=round(q, 1), used5=round(used, 1), window_from=_iso(ws),
                 week_usd=round(meter.total(budget.week_start(now_l, *_week(cfg))), 1), at=_iso(now_l))
     mode.update(product_shares(meter, st["meter"], share5, q, ws, now_l))
@@ -187,6 +209,8 @@ def _on_limit(ctx, st, meter, ts, text):
         acct = account.observe(st, ctx.now.timestamp())
         if acct and acct["since"] <= ts.timestamp():  # вход сменили позже отказа — чей отказ, не знаем: без метки
             wave.update(acct=acct["id"], mult=acct["mult"])
+            if account.whole(acct, (reset - timedelta(hours=5)).timestamp()):  # тариф сменили посреди окна — без метки
+                wave["tier"] = acct["tier"]
         st["waves"].append(wave)
         st["waves"] = st["waves"][-50:]
     resume = budget.resume_at(reset, ctx.cfg)
