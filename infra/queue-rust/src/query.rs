@@ -115,7 +115,7 @@ fn all_docs(conn: &mut Conn, collection: &str, vis: &Vis) -> Result<Vec<(String,
                     r.get(0),
                     DocRow {
                         data_json: r.get(1),
-                        version: r.get(2),
+                        version: r.get::<_, i32>(2) as i64,
                         created_at: r.get(3),
                         updated_at: r.get(4),
                         product: r.get(5),

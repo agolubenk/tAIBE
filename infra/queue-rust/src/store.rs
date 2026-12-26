@@ -239,7 +239,7 @@ impl Conn {
                     .map_err(|e| WriteError::internal(format!("pg: {e}")))?;
                 Ok(rows.first().map(|r| DocRow {
                     data_json: r.get(0),
-                    version: r.get(1),
+                    version: r.get::<_, i32>(1) as i64,
                     created_at: r.get(2),
                     updated_at: r.get(3),
                     product: r.get(4),
@@ -269,11 +269,14 @@ impl Conn {
                 )
                 .map(|_| ())
                 .map_err(|e| err(e.to_string())),
-            Conn::Pg { client, .. } => client
-                .execute(
-                    "insert into oq.docs(collection, id, data_json, version, created_at, updated_at, updated_by, product) values ($1, $2, $3, $4, $5, $6, $7, $8)",
-                    &[&collection, &id, &data_json, &version, &created_at, &now, &updated_by, &product],
-                )
+            Conn::Pg { client, .. } => {
+                let version = version as i32;
+                client
+                    .execute(
+                        "insert into oq.docs(collection, id, data_json, version, created_at, updated_at, updated_by, product) values ($1, $2, $3, $4, $5, $6, $7, $8)",
+                        &[&collection, &id, &data_json, &version, &created_at, &now, &updated_by, &product],
+                    )
+            }
                 .map(|_| ())
                 .map_err(|e| err(e.to_string())),
         }
@@ -307,6 +310,7 @@ impl Conn {
                 .map_err(|e| err(e.to_string()))
             }
             Conn::Pg { client, .. } => {
+                let version = version as i32;
                 if let Some(prod) = product {
                     client.execute(
                         "update oq.docs set data_json = $1, version = $2, updated_at = $3, updated_by = $4, product = $5 where collection = $6 and id = $7",

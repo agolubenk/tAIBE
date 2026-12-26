@@ -173,6 +173,7 @@ async fn rpc(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
+    tokio::task::block_in_place(|| -> Response {
     let id = body.get("id").cloned().unwrap_or(Value::Null);
     let method = body.get("method").and_then(|v| v.as_str()).unwrap_or("");
     let params = body.get("params").cloned().unwrap_or_else(|| json!({}));
@@ -254,13 +255,16 @@ async fn rpc(
         }
         _ => ok(rpc_error(id, -32601, "method not found")),
     }
+
+    })
 }
 
 async fn notify(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<Value>,
-) -> impl IntoResponse {
+) -> Response {
+    tokio::task::block_in_place(|| -> axum::response::Response {
     let token = token_from_headers(&headers).unwrap_or_default();
     if let Ok(secret) = env::var("QUEUE_RUST_INTERNAL_TOKEN") {
         if token != secret {
@@ -275,6 +279,8 @@ async fn notify(
     let msg = json!({"jsonrpc":"2.0","method":"queue.changed","params":body}).to_string();
     let _ = state.tx.send(msg);
     Json(json!({"ok":true})).into_response()
+
+    })
 }
 
 async fn ws_handler(
@@ -284,7 +290,7 @@ async fn ws_handler(
     ws: WebSocketUpgrade,
 ) -> impl IntoResponse {
     let token = token_from_headers(&headers).or_else(|| q.get("token").cloned()).unwrap_or_default();
-    let actor = match actor_from_token(&state.store, &token) {
+    let actor = match tokio::task::block_in_place(|| actor_from_token(&state.store, &token)) {
         Ok(a) if a.can_read() => a,
         _ => return (StatusCode::UNAUTHORIZED, "unauthorized").into_response(),
     };
@@ -338,6 +344,7 @@ async fn api_db_list(
     Path(col): Path<String>,
     Query(qs): Query<HashMap<String, String>>,
 ) -> Response {
+    tokio::task::block_in_place(|| -> Response {
     let actor = match actor_for(&headers, &state.store) {
         Ok(a) if a.can_read() => a,
         Ok(_) => return err_json(StatusCode::FORBIDDEN, "Нужна область read или agent"),
@@ -389,6 +396,8 @@ async fn api_db_list(
         Json(body),
     )
         .into_response()
+
+    })
 }
 
 async fn api_db_get(
@@ -396,6 +405,7 @@ async fn api_db_get(
     headers: HeaderMap,
     Path((col, id)): Path<(String, String)>,
 ) -> Response {
+    tokio::task::block_in_place(|| -> Response {
     let actor = match actor_for(&headers, &state.store) {
         Ok(a) if a.can_read() => a,
         Ok(_) => return err_json(StatusCode::FORBIDDEN, "Нужна область read или agent"),
@@ -409,6 +419,8 @@ async fn api_db_get(
         Ok(None) => err_json(StatusCode::NOT_FOUND, "Нет такого документа"),
         Err(e) => write_err_response(&e),
     }
+
+    })
 }
 
 fn parse_write_body(body: &Value, merge: bool) -> Result<write::WriteOptions, String> {
@@ -458,6 +470,7 @@ async fn api_db_write(
     body: Value,
     merge: bool,
 ) -> Response {
+    tokio::task::block_in_place(|| -> Response {
     let actor = match actor_for(&headers, &state.store) {
         Ok(a) if a.can_write() => a,
         Ok(_) => return err_json(StatusCode::FORBIDDEN, "Нужна область agent"),
@@ -478,6 +491,8 @@ async fn api_db_write(
         }
         Err(e) => write_err_response(&e),
     }
+
+    })
 }
 
 async fn api_db_delete(
@@ -485,6 +500,7 @@ async fn api_db_delete(
     headers: HeaderMap,
     Path((col, id)): Path<(String, String)>,
 ) -> Response {
+    tokio::task::block_in_place(|| -> Response {
     let actor = match actor_for(&headers, &state.store) {
         Ok(a) if a.is_owner() => a,
         Ok(_) => return err_json(StatusCode::FORBIDDEN, "Удаляет только владелец; агенту — archived: true"),
@@ -500,6 +516,8 @@ async fn api_db_delete(
         }
         Err(e) => write_err_response(&e),
     }
+
+    })
 }
 
 async fn api_changes(
@@ -507,6 +525,7 @@ async fn api_changes(
     headers: HeaderMap,
     Query(qs): Query<HashMap<String, String>>,
 ) -> Response {
+    tokio::task::block_in_place(|| -> Response {
     let actor = match actor_for(&headers, &state.store) {
         Ok(a) if a.can_read() => a,
         Ok(_) => return err_json(StatusCode::FORBIDDEN, "Нужна область read или agent"),
@@ -548,15 +567,20 @@ async fn api_changes(
     resp.headers_mut().insert("cache-control", "no-store".parse().unwrap());
     resp.headers_mut().insert("vary", "Accept-Encoding".parse().unwrap());
     resp
+
+    })
 }
 
 async fn api_products(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    tokio::task::block_in_place(|| -> Response {
     let actor = match actor_for(&headers, &state.store) {
         Ok(a) if a.can_read() => a,
         Ok(_) => return err_json(StatusCode::FORBIDDEN, "Нужна область read или agent"),
         Err(e) => return err_json(StatusCode::UNAUTHORIZED, if e == "unauthorized" { "Нужен токен очереди или вход владельца консоли" } else { &e }),
     };
     ok(query::products_json(&state.store, &actor.vis()))
+
+    })
 }
 
 async fn api_history(
@@ -565,6 +589,7 @@ async fn api_history(
     Path((col, id)): Path<(String, String)>,
     Query(qs): Query<HashMap<String, String>>,
 ) -> Response {
+    tokio::task::block_in_place(|| -> Response {
     let actor = match actor_for(&headers, &state.store) {
         Ok(a) if a.can_read() => a,
         Ok(_) => return err_json(StatusCode::FORBIDDEN, "Нужна область read или agent"),
@@ -590,6 +615,8 @@ async fn api_history(
         }
         Err(e) => write_err_response(&e),
     }
+
+    })
 }
 
 async fn api_item_product(
@@ -598,6 +625,7 @@ async fn api_item_product(
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
+    tokio::task::block_in_place(|| -> Response {
     let actor = match actor_for(&headers, &state.store) {
         Ok(a) if a.is_owner() => a,
         Ok(_) => return err_json(StatusCode::FORBIDDEN, "Продукт пункта меняет только владелец"),
@@ -613,6 +641,8 @@ async fn api_item_product(
         }
         Err(e) => write_err_response(&e),
     }
+
+    })
 }
 
 async fn api_work_product(
@@ -621,6 +651,7 @@ async fn api_work_product(
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
+    tokio::task::block_in_place(|| -> Response {
     let actor = match actor_for(&headers, &state.store) {
         Ok(a) if a.is_owner() => a,
         Ok(_) => return err_json(StatusCode::FORBIDDEN, "Продукт строки меняет только владелец"),
@@ -635,12 +666,14 @@ async fn api_work_product(
         }
         Err(e) => write_err_response(&e),
     }
+
+    })
 }
 
 /// PR репозитория консоли за 7 дней для графика «Сколько PR ждали мёржа».
 /// Токен GitHub — OQ_GITHUB_TOKEN (и OQ_GITHUB_REPO owner/name); без него — честный error, как в Node при сбое.
 async fn api_prs(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    let actor = match actor_for(&headers, &state.store) {
+    let actor = match tokio::task::block_in_place(|| actor_for(&headers, &state.store)) {
         Ok(a) if a.can_read() => a,
         Ok(_) => return err_json(StatusCode::FORBIDDEN, "Нужна область read или agent"),
         Err(e) => return err_json(StatusCode::UNAUTHORIZED, if e == "unauthorized" { "Нужен токен очереди или вход владельца консоли" } else { &e }),
