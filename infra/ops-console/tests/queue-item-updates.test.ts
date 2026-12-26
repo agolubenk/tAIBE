@@ -1,11 +1,11 @@
 // Страница /queue: подсветка обновлений агента и история карточки: чистые функции из oq-pure и разметка окна.
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { createContext, runInContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 import { OPEN_RULE_JS } from '../server/queue/open-rule'
+import { queuePageBuild } from '../server/queue/page'
+import { PAGE_SCRIPT } from '../server/queue/page-script'
 
-const html = readFileSync(join(__dirname, '../server/queue/page.html'), 'utf8')
+const html = queuePageBuild().html + '\n' + PAGE_SCRIPT
 function pure() {
   const a = html.indexOf('/* oq-pure:start')
   const b = html.indexOf('/* oq-pure:end */')

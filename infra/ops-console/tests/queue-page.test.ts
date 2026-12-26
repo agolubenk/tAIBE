@@ -10,9 +10,10 @@ import { describe, expect, it } from 'vitest'
 import { OPEN_RULE_JS, oqItemState } from '../server/queue/open-rule'
 import { PRODUCTS_JS } from '../server/queue/page-products'
 import { ENHANCE_JS, SHIM_JS } from '../server/queue/page-scripts'
-import { queueCsp } from '../server/queue/page'
+import { queueCsp, queuePageBuild } from '../server/queue/page'
+import { PAGE_SCRIPT } from '../server/queue/page-script'
 
-const html = readFileSync(join(__dirname, '../server/queue/page.html'), 'utf8')
+const html = queuePageBuild().html + '\n' + PAGE_SCRIPT
 
 type Track = { id: string; name: string; c: string; order: number | null; archived?: boolean }
 type Card = { key: string; ws: string; archived: boolean; t: string; k: string; s: string; st: string; c: string; closed: boolean; review: boolean }

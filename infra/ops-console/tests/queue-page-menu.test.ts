@@ -2,12 +2,12 @@
  * Меню «Очередь» на /queue: смена темы не закрывает его (Q-45). Исполняется настоящий код из page.html, вместо
  * браузера — маленький DOM: важно, что клик всплывает до document, где стоит «клик мимо меню».
  */
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { createContext, runInContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
+import { queuePageBuild } from '../server/queue/page'
+import { PAGE_SCRIPT } from '../server/queue/page-script'
 
-const html = readFileSync(join(__dirname, '../server/queue/page.html'), 'utf8')
+const html = queuePageBuild().html + '\n' + PAGE_SCRIPT
 
 /** Кусок страницы между метками; нет метки — тест падает здесь, а не на непонятной ошибке ниже. */
 function between(from: string, to: string): string {

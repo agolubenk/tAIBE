@@ -2,8 +2,6 @@
 // страница /queue (скрипты — файлами с хэшем, CSP без nonce) и подмена базы, мёрж по закреплённому SHA с [skip ci]
 // и запретом во время деплоя.
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { eq } from 'drizzle-orm'
 import { getDb } from '../server/db/client'
 import { oqDocs } from '../server/db/schema'
@@ -12,6 +10,7 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { api, freshApp, login } from './helpers'
 import { OPEN_RULE_JS, oqItemState } from '../server/queue/open-rule'
 import { SHIM_JS } from '../server/queue/page-scripts'
+import { PAGE_SCRIPT } from '../server/queue/page-script'
 import { createToken, revokeToken } from '../server/queue/auth'
 import { mergePlan, mergeRequestBody, setGithubTransportForTests, type GithubResponse } from '../server/queue/github'
 import { TRACK_COLOR, deleteDoc, importDoc, unpackB64, writeDoc } from '../server/queue/store'
@@ -358,8 +357,7 @@ describe('grilling-карточки: прототипы в iframe и поле в
     }
     expect((await a.patch('/db/work/track-x72', { data: { color: 'url(x)' } })).status).toBe(422)
     // Сервер и страница пропускают одно и то же: регулярка страницы (trackFromDb) — та же строка.
-    const page = readFileSync(join(__dirname, '../server/queue/page.html'), 'utf8')
-    expect(page).toContain(`var TRACK_COLOR = ${TRACK_COLOR.toString()};`)
+    expect(PAGE_SCRIPT).toContain(`var TRACK_COLOR = ${TRACK_COLOR.toString()};`)
   })
 
   it('история пункта — журнал изменений', async () => {
@@ -583,13 +581,10 @@ describe('входящие из Telegram (kind: inbox)', () => {
   })
 
   it('контракт со страницей: пункт формы «Поставить задачу» схема принимает — для всех типов', async () => {
-    // Функции формы живут в page.html (блок oq-pure) — исполняем его в отдельном контексте vm, как queue-page.test.ts.
-    const { readFileSync } = await import('node:fs')
-    const { join } = await import('node:path')
+    // Функции формы живут в PAGE_SCRIPT (блок oq-pure) — исполняем его в отдельном контексте vm, как queue-page.test.ts.
     const { createContext, runInContext } = await import('node:vm')
-    const page = readFileSync(join(__dirname, '../server/queue/page.html'), 'utf8')
     const ctx: Record<string, unknown> = createContext({})
-    runInContext(page.slice(page.indexOf('/* oq-pure:start'), page.indexOf('/* oq-pure:end */')), ctx)
+    runInContext(PAGE_SCRIPT.slice(PAGE_SCRIPT.indexOf('/* oq-pure:start'), PAGE_SCRIPT.indexOf('/* oq-pure:end */')), ctx)
     const itemOf = ctx.inboxItemOf as (d: Record<string, unknown>, at: string) => Record<string, unknown>
     const drafts = [
       { text: 'На проде 502 у всех', type: 'bug', urgency: 'now', severity: 'high' },
@@ -768,9 +763,8 @@ describe('страница /queue', () => {
 })
 
 describe('ответ владельца со страницы не стирает поля агента (линза GLM #214, major)', () => {
-  const pageHtml = readFileSync(join(__dirname, '../server/queue/page.html'), 'utf8')
   type SaveOwnerAnswer = (db: unknown, id: string, e: Record<string, unknown>, base?: string) => Promise<unknown>
-  // Код страницы как в браузере: подмена базы (SHIM_JS) и блок oq-pure из page.html; fetch уходит в приложение
+  // Код страницы как в браузере: подмена базы (SHIM_JS) и блок oq-pure из PAGE_SCRIPT; fetch уходит в приложение
   // с сессией владельца — так же, как из вкладки консоли и из страницы, которую открывает бот.
   function queuePage() {
     const win: { claude?: { use: (cap: string) => Promise<unknown> } } = {}
@@ -782,7 +776,7 @@ describe('ответ владельца со страницы не стирае�
     })
     runInContext(SHIM_JS, ctx)
     runInContext(OPEN_RULE_JS, ctx)
-    runInContext(pageHtml.slice(pageHtml.indexOf('/* oq-pure:start'), pageHtml.indexOf('/* oq-pure:end */')), ctx)
+    runInContext(PAGE_SCRIPT.slice(PAGE_SCRIPT.indexOf('/* oq-pure:start'), PAGE_SCRIPT.indexOf('/* oq-pure:end */')), ctx)
     return { db: () => win.claude!.use('db'), saveOwnerAnswer: ctx.saveOwnerAnswer as SaveOwnerAnswer }
   }
 
@@ -806,9 +800,9 @@ describe('ответ владельца со страницы не стирае�
   })
 
   it('страница сохраняет ответ только через saveOwnerAnswer — замены (set) по checks в коде страницы нет', () => {
-    expect(pageHtml).toContain('remote = { save: function (id, e, base) { return saveOwnerAnswer(db, id, e, base); } };')
-    expect(pageHtml).toContain("await remote.save(id, entry(id), entry(id).base || '');")
-    expect(pageHtml).not.toMatch(/doc\('checks\/' \+ id\)\.set\(/)
+    expect(PAGE_SCRIPT).toContain('remote = { save: function (id, e, base) { return saveOwnerAnswer(db, id, e, base); } };')
+    expect(PAGE_SCRIPT).toContain("await remote.save(id, entry(id), entry(id).base || '');")
+    expect(PAGE_SCRIPT).not.toMatch(/doc\('checks\/' \+ id\)\.set\(/)
   })
 
   it('повтор старого ответа после нового — 409, в базе новый (ревью «Контроля» #324, п. 1)', async () => {
