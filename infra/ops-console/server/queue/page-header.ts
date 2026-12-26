@@ -53,7 +53,8 @@ export const PAGE_HEADER = `  // ── Шапка: переходы с числ
   function paintProxies() {
     jumpQ.querySelectorAll('.jump-act').forEach(function (b) {
       var src = document.getElementById(b.dataset.proxy);
-      b.textContent = src ? (b.dataset.proxy === 'theme-btn' ? document.getElementById('theme-text').textContent : src.getAttribute('aria-label')) : '';
+      if (!src) return; // строки-статические («Памятки» до загрузки кнопки) не теряют подпись
+      b.textContent = b.dataset.proxy === 'theme-btn' ? document.getElementById('theme-text').textContent : src.getAttribute('aria-label');
     });
   }
   jumpQ.addEventListener('toggle', function () { if (jumpQ.open) paintProxies(); });
@@ -209,7 +210,8 @@ export const PAGE_HEADER = `  // ── Шапка: переходы с числ
   // Окна шапки: showModal — фокус внутри, Esc закрывает; ✕ (data-close) и клик по подложке — тоже. После — фокус на кнопку.
   var composeDlg = document.getElementById('compose'), reportsDlg = document.getElementById('reports-dlg'), historyDlg = document.getElementById('oq-history');
   var dashEl = document.getElementById('agents'), reportsBody = document.getElementById('reports-dlg-body');
-  var openers = {};
+  var openers = {}, reportsScroll = 0;
+  reportsDlg.addEventListener('scroll', function () { reportsScroll = reportsDlg.scrollTop; }, { passive: true });
   function openDialog(dlg, opener) {
     if (dlg.open) return;
     openers[dlg.id] = opener || document.activeElement;
@@ -244,6 +246,7 @@ export const PAGE_HEADER = `  // ── Шапка: переходы с числ
     if (reportsDlg.open) return;
     reportsBody.appendChild(dashEl);
     openDialog(reportsDlg, opener);
+    reportsDlg.scrollTop = reportsScroll;
   }
   document.getElementById('reports-open').addEventListener('click', function () { openReports(this); });
   reportsDlg.addEventListener('close', function () { repCol.appendChild(dashEl); });
