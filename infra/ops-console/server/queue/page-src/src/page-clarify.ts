@@ -270,7 +270,7 @@
   // Таяние ответа (просьба владельца 15.11): MELT[id] — пункт, на который владелец только что ответил на этой странице.
   // Пока он тает, он не прячется к выполненным и стоит на месте открытого; вид и 10 с — CSS (.is-melting, oq-melt),
   // конец — animationend. Ответ с другого устройства или от агента не тает: при загрузке страницы выполненных много.
-  var MELT = {};
+  var MELT: any = {};
   var MELT_MS = 10000, meltTick = 0;
   function meltRemaining(el) {
     if (typeof el.getAnimations !== 'function') return null;
