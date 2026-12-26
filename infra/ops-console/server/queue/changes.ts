@@ -8,21 +8,41 @@
  * повтор идемпотентен (документ заменяется целиком, удалённый id удаляется ещё раз). SQLite пишет одной транзакцией за
  * раз, поэтому событие с меньшим id не появится в журнале позже события с большим.
  */
+import { createHash } from 'node:crypto'
 import { and, eq, gt, inArray, lte, sql } from 'drizzle-orm'
-import { qDocs, qEvents, queueDb } from './qstore'
+import { getDb } from '../db/client'
+import { isPgPrimary, qDocs, qEvents, queueDb } from './qstore'
+import { rawQuery } from './oq-raw'
 import { listDocs, type DocList } from './list'
 import { DEFAULT_PRODUCT, productWhere, type Visibility } from './products'
 import { parseDoc, type Collection, type Doc } from './store'
 
 /**
- * Курсор — «<запуск процесса>.<id события>»; клиент его не разбирает, а только возвращает. Метка запуска: миграции
- * (0014, 0016) и восстановление базы меняют oq_docs без событий журнала и идут при запуске консоли — после
- * перезапуска старый курсор даёт 410, клиент берёт полный список один раз. Консоль — один процесс на базу SQLite; два
- * процесса за балансировщиком давали бы 410 через раз (тогда метку — из базы).
+ * Курсор — «<поколение базы>.<id события>»; клиент его не разбирает, а только возвращает. Поколение — короткий хэш
+ * набора применённых миграций консоли (__drizzle_migrations) и, когда очередь в Postgres (TB-28, OQ_STORE=pg/dual-pg),
+ * ещё и колонок схемы oq: миграции меняют oq_docs без событий журнала (0014, 0016), поэтому новая миграция меняет
+ * метку и старый курсор один раз получает 410 (клиент берёт полный список). Схему oq в Postgres ведут миграции
+ * досок, их меток в SQLite нет — их ловит отпечаток колонок; бэкфилл строк без смены схемы в метку не входит —
+ * такая миграция досок пишет события oq.events сама. Деплой консоли без новых миграций метку не меняет —
+ * курсор переживает перезапуск (OPS-70). Метка читается из базы, а не запоминается процессом: миграцию может
+ * применить и другой процесс (CLI, сборка). Восстановление базы из бэкапа ловится проверкой «курсор новее журнала».
  */
-export const BOOT = Date.now().toString(36)
 export const CURSOR = /^[0-9a-z]{1,12}\.\d{1,15}$/
-export const cursorOf = (id: number) => `${BOOT}.${id}`
+export async function cursorEpoch(): Promise<string> {
+  const row = await getDb().get<{ h: string | null }>(sql`select group_concat(hash, '') as h from (select hash from __drizzle_migrations order by hash)`)
+  const h = createHash('sha1').update(row?.h ?? '')
+  if (isPgPrimary()) {
+    const [pg] = await rawQuery(
+      'pg',
+      `select coalesce(string_agg(c.relname || '.' || a.attname || ':' || format_type(a.atttypid, a.atttypmod), ',' order by c.relname, a.attname), '') as h
+       from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace
+       where n.nspname = 'oq' and c.relkind = 'r' and a.attnum > 0 and not a.attisdropped`,
+    )
+    h.update(`|pg:${String(pg?.h ?? '')}`)
+  }
+  return h.digest('hex').slice(0, 10)
+}
+export const cursorOf = (id: number, epoch: string) => `${epoch}.${id}`
 
 /**
  * Потолки дельты: изменённых документов (по всем запрошенным коллекциям) и событий журнала после курсора. Больше —
@@ -54,7 +74,7 @@ export async function eventCursor(): Promise<number> {
 
 /** Полные списки коллекций с курсором, с которого клиент начнёт дельты. Курсор — до документов (см. шапку). */
 export async function listsWithCursor(cols: readonly Collection[], products: Visibility): Promise<{ cursor: string; lists: Partial<Record<Collection, DocList>> }> {
-  const cursor = cursorOf(await eventCursor())
+  const cursor = cursorOf(await eventCursor(), await cursorEpoch())
   const lists: Partial<Record<Collection, DocList>> = {}
   for (const col of cols) lists[col] = await listDocs(col, products)
   return { cursor, lists }
@@ -67,15 +87,15 @@ export async function listsWithCursor(cols: readonly Collection[], products: Vis
  * поэтому прежний продукт видит уход пункта как removed, новый — как новый документ.
  */
 export async function changesSince(cols: readonly Collection[], products: Visibility, cursor: string): Promise<Changes | Resync> {
-  const [boot, raw] = cursor.split('.')
-  if (boot !== BOOT) return { resync: 'консоль перезапущена после курсора (миграции, восстановление базы) — нужен полный список' }
+  const [epoch, raw] = cursor.split('.')
+  if (epoch !== (await cursorEpoch())) return { resync: 'база обновлена миграцией после курсора — нужен полный список' }
   const since = Number(raw)
   const cur = await eventCursor()
   if (since > cur) return { resync: 'курсор новее журнала — база сменилась, нужен полный список' }
   if (cur - since > changesLimits.events) return { resync: `после курсора больше ${changesLimits.events} событий журнала` }
   const changes: Changes['changes'] = {}
   for (const col of cols) changes[col] = { docs: [], removed: [] }
-  if (products !== '*' && products.length === 0) return { cursor: cursorOf(cur), changes }
+  if (products !== '*' && products.length === 0) return { cursor: cursorOf(cur, epoch), changes }
   const events = qEvents()
   const docsTable = qDocs()
   const own = products === '*' ? undefined : inArray(sql`coalesce(${events.product}, ${DEFAULT_PRODUCT})`, [...products])
@@ -92,5 +112,5 @@ export async function changesSince(cols: readonly Collection[], products: Visibi
     const present = new Set(docs.map((d) => d.id))
     changes[col] = { docs, removed: ids.filter((id) => !present.has(id)) }
   }
-  return { cursor: cursorOf(cur), changes }
+  return { cursor: cursorOf(cur, epoch), changes }
 }
