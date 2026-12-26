@@ -11,8 +11,12 @@ import ts from 'typescript'
 
 const root = fileURLToPath(new URL('../server/queue/page-src/', import.meta.url))
 const sources = [
+  ['page-items.ts', 'PAGE_ITEMS'],
   ['page-clarify.ts', 'PAGE_CLARIFY'],
+  ['page-render.ts', 'PAGE_RENDER'],
+  ['page-waiting.ts', 'PAGE_WAITING'],
   ['page-grilling-ui.ts', 'PAGE_GRILLING_UI'],
+  ['page-owner-items.ts', 'PAGE_OWNER_ITEMS'],
   ['page-work.ts', 'PAGE_WORK'],
   ['page-inbox-pure.ts', 'PAGE_INBOX_PURE'],
   ['page-work-charts.ts', 'PAGE_WORK_CHARTS'],
@@ -46,6 +50,7 @@ function stripTypes(file, src) {
     let at = node.getStart(sf) - 1
     while (at >= 0 && /[\s]/.test(src[at])) at--
     if (at < 0 || src[at] !== ':') return
+    if (at > 0 && src[at - 1] === '?') at--
     ranges.push([at, node.end])
   }
   const visit = (n) => {

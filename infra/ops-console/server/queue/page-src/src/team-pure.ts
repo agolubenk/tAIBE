@@ -1,18 +1,18 @@
 
 var OQT_PAUSE = 'pause', OQT_STALE_MIN = 25;
 var OQT_SPLIT = /^\d{1,2}(-\d{1,2})+$/;
-function oqtPlural(n, one, few, many) { var a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; }
-function oqtPairs(v) {
-  return Array.isArray(v) ? v.filter(function (x) { return Array.isArray(x) && typeof x[1] === 'number' && isFinite(x[1]); }) : [];
+function oqtPlural(n: number, one: string, few: string, many: string) { var a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; }
+function oqtPairs(v: any): any[] {
+  return Array.isArray(v) ? v.filter(function (x: any) { return Array.isArray(x) && typeof x[1] === 'number' && isFinite(x[1]); }) : [];
 }
 /** Варианты кнопки: доли из пункта (id «8-4», подпись пункта), которые Mac может держать, и пауза последней. */
 function oqtOptions(item: any, mac: any) {
-  var max = oqtPairs(mac && mac.max).map(function (x) { return x[1]; }), out = [];
-  ((item && Array.isArray(item.options)) ? item.options : []).forEach(function (o) {
+  var max = oqtPairs(mac && mac.max).map(function (x: any) { return x[1]; }), out = [];
+  ((item && Array.isArray(item.options)) ? item.options : []).forEach(function (o: any) {
     if (!o || typeof o.id !== 'string' || !OQT_SPLIT.test(o.id) || typeof o.label !== 'string' || out.length >= 8) return;
     var nums = o.id.split('-').map(Number);
     // 10-2 при 8 ролях у HR — на деле 8-4: такой вариант ничего не меняет и подписан неправдой.
-    if (max.length === nums.length && nums.some(function (n, i) { return n > max[i]; })) return;
+    if (max.length === nums.length && nums.some(function (n: number, i: number) { return n > max[i]; })) return;
     out.push({ id: o.id, label: o.label.slice(0, 60) });
   });
   if (out.length) out.push({ id: OQT_PAUSE, label: 'Пауза — новые роли не открывать' });
@@ -20,19 +20,20 @@ function oqtOptions(item: any, mac: any) {
 }
 /** Доля, которую просит ответ: доля из заметки важнее варианта, если сторож её примет (столько чисел, сколько
  *  продуктов, сумма — всего ролей, как parse_split в team_plan.py); иначе выбор. «с 18-11» в заметке — не доля. */
-function oqtWanted(check, mac) {
+function oqtWanted(check: any, mac: any) {
   var c = check || {}, m = /\b(\d{1,2}(?:-\d{1,2})+)\b/.exec(typeof c.note === 'string' ? c.note : '');
   if (c.choice === OQT_PAUSE) return OQT_PAUSE;
   var total = mac && typeof mac.total === 'number' ? mac.total : 12, n = mac && Array.isArray(mac.split) && mac.split.length ? mac.split.length : 2;
   var nums = m ? m[1].split('-').map(Number) : [];
-  var noted = nums.length === n && nums.reduce(function (a, b) { return a + b; }, 0) === total;
-  return noted ? m[1] : typeof c.choice === 'string' && OQT_SPLIT.test(c.choice) ? c.choice : '';
+  var mid = m ? m[1] : '';
+  var noted = nums.length === n && nums.reduce(function (a: number, b: number) { return a + b; }, 0) === total;
+  return noted ? mid : typeof c.choice === 'string' && OQT_SPLIT.test(c.choice) ? c.choice : '';
 }
-function oqtSplitText(id, opts) {
-  var o = opts.filter(function (x) { return x.id === id; })[0];
+function oqtSplitText(id: any, opts: any) {
+  var o = opts.filter(function (x: any) { return x.id === id; })[0];
   return o ? o.label : id;
 }
-function oqtFresh(mac, now) {
+function oqtFresh(mac: any, now: number) {
   var at = mac && typeof mac.at === 'string' ? Date.parse(mac.at) : NaN;
   return !isNaN(at) && (now - at) / 60000 <= OQT_STALE_MIN;
 }
@@ -45,15 +46,15 @@ function oqtState(check: any, opts: any[], mac: any, now: number) {
   var hold = fresh && (typeof mac.hold === 'string' && mac.hold !== '' || mac.seen === false);
   return { label: label, pause: pause, warn: pause || hold, quiet: !pause && !hold && !fresh };
 }
-function oqtPad(n) { return (n < 10 ? '0' : '') + n; }
+function oqtPad(n: number) { return (n < 10 ? '0' : '') + n; }
 /** «10:50» сегодня, «16.11 10:50» — раньше. */
-function oqtTime(ms, now) {
+function oqtTime(ms: number, now: number) {
   var d = new Date(ms), t = oqtPad(d.getHours()) + ':' + oqtPad(d.getMinutes());
   return new Date(now).toDateString() === d.toDateString() ? t : oqtPad(d.getDate()) + '.' + oqtPad(d.getMonth() + 1) + ' ' + t;
 }
-function oqtCount(v) { return typeof v === 'number' && isFinite(v) && v >= 0 ? Math.round(v) : null; }
+function oqtCount(v: any) { return typeof v === 'number' && isFinite(v) && v >= 0 ? Math.round(v) : null; }
 /** Строка «что на Mac сейчас» из work/team-mac. */
-function oqtMacLine(mac, now) {
+function oqtMacLine(mac: any, now: number) {
   var at = mac && typeof mac.at === 'string' ? Date.parse(mac.at) : NaN;
   if (!mac || isNaN(at)) return 'Mac ещё не присылал состояние.';
   var when = oqtTime(at, now);
@@ -69,12 +70,12 @@ function oqtMacLine(mac, now) {
   return s;
 }
 /** Мест для новых ролей: всего ролей минус открытые (и сверх доли тоже — они считаются в потолок). */
-function oqtFree(mac) {
+function oqtFree(mac: any) {
   var cap = oqtCount(mac && mac.cap), live = oqtCount(mac && mac.live), extra = oqtCount(mac && mac.extra) || 0;
   return cap === null || live === null ? null : Math.max(0, cap - live - extra);
 }
 /** Первая строка тоста после сохранения; Mac не на связи или стоит — без обещания срока (вторая строка скажет почему). */
-function oqtSavedText(opt, wasPause, mac, now) {
+function oqtSavedText(opt: any, wasPause: any, mac: any, now: number) {
   var ok = oqtFresh(mac, now) && mac.seen !== false && !(typeof mac.hold === 'string' && mac.hold && mac.pause !== 'queue');
   if (opt.id === OQT_PAUSE) {
     return 'Пауза сохранена.' + (ok ? ' Через 10 минут Mac перестанет открывать новые роли.' : '') + ' Открытые роли продолжают работать.';

@@ -104,6 +104,12 @@ interface SessionsView {
 }
 
 /** Состояние экранов страницы: выбранный продукт, окно ожидающих, разрезы графиков. */
+interface Window {
+  __oqFiles?: any
+  __oqReports?: any
+  __oqLanes?: any
+}
+
 interface Views {
   product: string
   waiting: boolean
