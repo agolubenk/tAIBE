@@ -3,12 +3,11 @@
  * из базы, направления только со строками, шкала очереди от первого пункта, PR из GET /api/oq/v1/prs. Скрипт — строка,
  * исполняется в vm с подделкой window, document, fetch и setInterval.
  */
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
 import { describe, expect, it, vi } from 'vitest'
 import { REPORTS_JS } from '../server/queue/page-reports'
 import { queuePageBuild } from '../server/queue/page'
+import { PAGE_SCRIPT } from '../server/queue/page-script'
 
 type Row = Record<string, unknown> & { id: string }
 type Pr = { n: number; title: string; opened: string; merged: string | null; ours: boolean }
@@ -157,7 +156,7 @@ describe('PR из GitHub', () => {
 })
 
 describe('страница без вшитых снимков отчётов', () => {
-  const html = readFileSync(join(__dirname, '../server/queue/page.html'), 'utf8')
+  const html = queuePageBuild().html + '\n' + PAGE_SCRIPT
   it('нет списка PR на 15.10, пометки «снимок 16.10» у строк плана и старта шкалы 11.10', () => {
     expect(html).not.toMatch(/var PRS = \[/)
     expect(html).not.toMatch(/var OURS = /)

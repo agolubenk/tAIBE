@@ -2,13 +2,12 @@
  * «План сейчас» на /queue (page-plan-now.ts, OPS-33): порядок строк — фокус, затем приоритет карточек, затем дата
  * начала; «опаздывает» и «сдвинуто» — отдельно; пункт «Входящие» из поля приоритетов проходит схему консоли.
  */
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { createContext, runInContext, runInNewContext } from 'node:vm'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { OPEN_RULE_JS } from '../server/queue/open-rule'
 import { PLAN_NOW_JS, PLAN_NOW_PURE } from '../server/queue/page-plan-now'
 import { queuePageBuild } from '../server/queue/page'
+import { PAGE_SCRIPT } from '../server/queue/page-script'
 import { createToken } from '../server/queue/auth'
 import { api, freshApp, login } from './helpers'
 
@@ -131,8 +130,8 @@ describe('поле «Изменить приоритеты»', () => {
     expect(PLAN_NOW_JS).not.toContain('setInterval')
     // Создание — общей inboxCreateOnce страницы: id держится до успеха, повтор после потерянного ответа не даёт дубля.
     expect(PLAN_NOW_JS).toContain('window.__oqInboxCreateOnce(db, item, draft, nextId)')
-    // Код страницы уходит отдельным скриптом (page.ts scriptTag), поэтому строка — в исходнике page.html, не в HTML сборки.
-    expect(readFileSync(join(__dirname, '../server/queue/page.html'), 'utf8')).toContain('window.__oqInboxCreateOnce = inboxCreateOnce;')
+    // Код страницы уходит отдельным скриптом (page.ts scriptTag), поэтому строка — в PAGE_SCRIPT, не в HTML сборки.
+    expect(PAGE_SCRIPT).toContain('window.__oqInboxCreateOnce = inboxCreateOnce;')
     // Предел WIP считается по доске, не по строкам плана: «из 5» в сводке нет.
     expect(PLAN_NOW_JS).not.toContain("' из 5'")
     expect(() => new Function(PLAN_NOW_JS)).not.toThrow()
@@ -164,7 +163,7 @@ describe('форма «Изменить приоритеты»: отправка
   }
   type Fail = 'foreign' | 'lose' | 'refuse' | null
   function mountForm(product: { view: string }, workDocs: unknown[] = []) {
-    const html = readFileSync(join(__dirname, '../server/queue/page.html'), 'utf8')
+    const html = PAGE_SCRIPT
     const pure: Record<string, unknown> = createContext({ URL })
     runInContext(OPEN_RULE_JS, pure)
     runInContext(html.slice(html.indexOf('/* oq-pure:start'), html.indexOf('/* oq-pure:end */')), pure)

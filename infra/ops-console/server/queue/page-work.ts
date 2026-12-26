@@ -1,0 +1,270 @@
+/**
+ * «Ход работ»: направления и карточки t-boards из базы, показатели, даты и отставание. Чистые функции
+ * (блок oq-pure) продолжаются в page-inbox-pure.ts.
+ */
+export const PAGE_WORK = `  // ── Ход работ: данные ───────────────────────────────────────────────────────
+  /* oq-pure:start — чистые функции «Хода работ» без DOM; их проверяет tests/queue-page.test.ts */
+  // Цвет направления из базы попадает в style без экранирования — допускаются только токены палитры.
+  var TRACK_COLOR = /^var\\(--c[1-6]\\)$/;
+  function trackFromDb(id, d) {
+    var m = /^track-([a-z][a-z0-9-]{0,29})$/.exec(id);
+    if (!m || !d || d.kind !== 'track' || typeof d.name !== 'string' || !d.name.trim()) return null;
+    return {
+      id: m[1], name: d.name.trim().slice(0, 60),
+      c: typeof d.color === 'string' && TRACK_COLOR.test(d.color) ? d.color : '',
+      order: typeof d.order === 'number' && isFinite(d.order) ? d.order : null,
+      archived: d.archived === true,
+    };
+  }
+  // Базовые направления в порядке страницы; документ с их id меняет имя, цвет и порядок, новый — добавляет направление.
+  function mergeTracks(seed, extra) {
+    var by = {}, list = [];
+    seed.forEach(function (t, i) { by[t.id] = { id: t.id, name: t.name, c: t.c, order: i + 1 }; list.push(by[t.id]); });
+    extra.forEach(function (t) {
+      if (!t) return;
+      var cur = by[t.id];
+      if (!cur) {
+        cur = by[t.id] = { id: t.id, name: t.name, c: t.c || 'var(--c6)', order: t.order == null ? 100 + list.length : t.order };
+        list.push(cur);
+      } else {
+        cur.name = t.name;
+        if (t.c) cur.c = t.c;
+        if (t.order != null) cur.order = t.order;
+      }
+      if (t.archived) cur.archived = true;
+    });
+    return list.filter(function (t) { return !t.archived; }).sort(function (a, b) { return a.order - b.order; });
+  }
+  // Закрывающие колонки досок: русские названия (пространство Lavaeon) и slug (aiBoards&eval).
+  var CARD_DONE = { 'закрыто': 1, 'выполненные': 1, 'завершённые': 1, done: 1, closed: 1 };
+  var CARD_REVIEW = { 'на ревью': 1, 'in-review': 1 };
+  var T_BOARDS = 'https://d4dev.admin.hrhelper.space';
+  var CARD_KEY = /^[A-Z][A-Z0-9]{0,15}-\\d{1,7}$/, CARD_WS = /^[a-z0-9][a-z0-9-]{0,59}$/;
+  var CARD_RANK = { critical: 0, high: 1, medium: 2, low: 3, P0: 0, P1: 1, P2: 2, P3: 3 };
+  function rankOf(c) { return CARD_RANK[c.s] == null ? 9 : CARD_RANK[c.s]; }
+  // Карточки t-boards строки (ключ и пространство): открытые раньше закрытых, ошибки раньше задач, внутри — по
+  // severity/priority. Строки до перехода на доски несут id страницы прежнего трекера (32 hex) — архив: без ссылки.
+  function cleanCards(list) {
+    if (!Array.isArray(list)) return [];
+    var seen = {};
+    return list.slice(0, 150).map(function (c) {
+      if (!c) return null;
+      var board = typeof c.key === 'string' && CARD_KEY.test(c.key) && typeof c.ws === 'string' && CARD_WS.test(c.ws);
+      var old = !board && typeof c.id === 'string' && /^[0-9a-f]{32}$/.test(c.id);
+      var uid = board ? c.ws + '/' + c.key : old ? c.id : '';
+      if (!uid || seen[uid]) return null;
+      seen[uid] = 1;
+      var st = typeof c.st === 'string' ? c.st.slice(0, 40) : '';
+      return {
+        key: board ? c.key : '', ws: board ? c.ws : '', archived: old,
+        t: typeof c.t === 'string' ? c.t.slice(0, 160) : '', k: c.k === 'bug' ? 'bug' : 'task',
+        s: typeof c.s === 'string' ? c.s.slice(0, 12) : '', st: st, c: typeof c.c === 'string' ? c.c.slice(0, 24) : '',
+        mark: typeof c.mark === 'string' ? c.mark.slice(0, 24) : '',
+        closed: !!CARD_DONE[st], review: !!CARD_REVIEW[st],
+      };
+    }).filter(Boolean).sort(function (a, b) {
+      return (a.closed - b.closed) || ((a.k === 'bug' ? 0 : 1) - (b.k === 'bug' ? 0 : 1)) || (rankOf(a) - rankOf(b));
+    });
+  }
+  function cardUrl(c) { return c.key ? T_BOARDS + '/' + c.ws + '/task/' + c.key : ''; }
+  // Подпись ссылки не выдаёт себя за другой адрес — правило бота (infra/owner-queue-bot/tg-html.mjs, linkHostNote).
+  // Регулярки и списки ниже тест ops-console сверяет с ботом на точное равенство, ответы — на всех сочетаниях.
+  // Без пометки — только подпись буква в букву равная хосту или адресу ссылки; « (⚠️ ведёт на хост)» — подпись
+  // называет другой адрес и не называет этот; « (хост)» — всё остальное. Невидимые символы подписи — метками.
+  var INVISIBLE_RE = /(?![\\uFE00-\\uFE0F\\u{E0100}-\\u{E01EF}])\\p{Default_Ignorable_Code_Point}/gu;
+  var LINK_MARK_RE = /⟦U\\+[0-9A-F]{4,6}⟧|\\p{Default_Ignorable_Code_Point}/gu;
+  var LINK_WORD_SPLIT_RE = /[\\s()[\\]{}<>«»„“”"'\`,;!]+/u;
+  var LINK_BARE_HOST_RE = /^((?:[\\p{L}\\p{N}](?:[\\p{L}\\p{N}-]{0,61}[\\p{L}\\p{N}])?\\.)+\\p{L}{2,63})(?:[/?#]\\S*)?$/u;
+  var LINK_WEB_TLDS = ['com', 'net', 'org', 'io', 'dev', 'app', 'ai', 'co', 'me', 'info', 'biz', 'pro', 'tech', 'cloud', 'site',
+    'online', 'space', 'xyz', 'edu', 'gov', 'int', 'eu', 'us', 'uk', 'de', 'fr', 'nl', 'pl', 'cz', 'it', 'es', 'ua', 'kz', 'uz',
+    'am', 'ge', 'az', 'lt', 'lv', 'ee', 'ru', 'by', 'su', 'tv', 'gg', 'ly', 'to', 'news', 'store'];
+  // рф, бел, укр, рус, москва, онлайн, сайт, орг, ком, дети, қаз, срб, мкд, мон.
+  var LINK_IDN_TLDS = ['xn--p1ai', 'xn--90ais', 'xn--j1amh', 'xn--p1acf', 'xn--80adxhks', 'xn--80asehdb', 'xn--80aswg',
+    'xn--c1avg', 'xn--j1aef', 'xn--d1acj3b', 'xn--80ao21a', 'xn--90a3ac', 'xn--d1alf', 'xn--l1acc'];
+  function revealInvisible(s) {
+    return String(s == null ? '' : s).replace(INVISIBLE_RE, function (c) {
+      var hex = c.codePointAt(0).toString(16).toUpperCase();
+      while (hex.length < 4) hex = '0' + hex;
+      return '⟦U+' + hex + '⟧';
+    });
+  }
+  function linkHostOf(address) {
+    try { return new URL(/^https?:\\/\\//i.test(address) ? address : 'https://' + address).hostname.replace(/^www\\./, ''); } catch (e) { return ''; }
+  }
+  function linkMixedScript(s) { return /\\p{Script=Latin}/u.test(s) && /(?!\\p{Script=Latin})\\p{L}/u.test(s); }
+  // Подпись буква в букву — хост или адрес ссылки: с «www.» и без, с портом и без, со схемой и без, с «/» в конце и без.
+  function linkIsExact(label, url) {
+    if (!label || url.username || url.password) return false;
+    var bare = url.hostname.replace(/^www\\./, ''), tail = url.pathname + url.search + url.hash;
+    var hosts = [bare, 'www.' + bare], tails = [tail, tail.replace(/\\/$/, '')], i, j, k, hp;
+    for (i = 0; i < hosts.length; i++) {
+      for (j = 0; j < 2; j++) {
+        hp = j && url.port ? hosts[i] + ':' + url.port : hosts[i];
+        if (label === hp) return true;
+        for (k = 0; k < 2; k++) if (label === hp + tails[k] || label === 'https://' + hp + tails[k]) return true;
+      }
+    }
+    return false;
+  }
+  // Какой хост называет слово подписи; strong — повод для «⚠️» (см. wordClaim в tg-html.mjs).
+  function linkWordClaim(word, linkHost) {
+    if (/^https?:\\/\\//i.test(word)) { var h = linkHostOf(word); return h ? { host: h, strong: true } : null; }
+    if (word !== word.toLowerCase()) return null;
+    var m = LINK_BARE_HOST_RE.exec(word), host = m ? linkHostOf(m[1]) : '';
+    if (!host) return null;
+    var tld = host.slice(host.lastIndexOf('.') + 1);
+    return { host: host, strong: LINK_WEB_TLDS.indexOf(tld) >= 0 || LINK_IDN_TLDS.indexOf(tld) >= 0 || linkMixedScript(m[1]) ||
+      linkHost.indexOf(host + '.') === 0 };
+  }
+  function linkHostNote(label, href) {
+    var url;
+    try { url = new URL(href); } catch (e) { return ''; }
+    var text = String(label == null ? '' : label).trim();
+    if (linkIsExact(text, url)) return '';
+    var host = url.hostname.replace(/^www\\./, ''), names = false, other = false;
+    text.replace(LINK_MARK_RE, '').normalize('NFKC').split(LINK_WORD_SPLIT_RE).forEach(function (raw) {
+      var c = linkWordClaim(raw.replace(/[.:?!…]+$/u, ''), host);
+      if (c && c.host === host) names = true;
+      else if (c && c.strong) other = true;
+    });
+    return other && !names ? ' (⚠️ ведёт на ' + url.host + ')' : ' (' + url.host + ')';
+  }
+  // Прототипы grilling-карточки: только https, подпись обрезается; из базы в iframe попадает только проверенный адрес.
+  function prototypesOf(d) {
+    if (!d || !Array.isArray(d.prototypes)) return [];
+    return d.prototypes.slice(0, 20).map(function (p) {
+      if (!p || typeof p.href !== 'string' || !/^https:\\/\\/[^\\s"<>]+$/.test(p.href) || p.href.length > 2000) return null;
+      return { href: p.href, text: typeof p.text === 'string' && p.text ? p.text.slice(0, 120) : '' };
+    }).filter(Boolean);
+  }
+  // Grilling: вопросы с вариантами и своим ответом; оценка согласованности считается сервером.
+  function grillingOf(d) {
+    var g = d && d.grilling;
+    if (!g || typeof g !== 'object' || !Array.isArray(g.questions)) return null;
+    var questions = g.questions.slice(0, 10).map(function (q) {
+      if (!q || typeof q.id !== 'string' || typeof q.title !== 'string' || !Array.isArray(q.options)) return null;
+      var opts = q.options.slice(0, 8).map(function (o) {
+        if (!o || typeof o.id !== 'string' || typeof o.label !== 'string') return null;
+        return { id: o.id, label: o.label.slice(0, 300), hint: typeof o.hint === 'string' ? o.hint.slice(0, 300) : '' };
+      }).filter(Boolean);
+      if (!opts.length) return null;
+      return { id: q.id.slice(0, 40), title: q.title.slice(0, 500), hint: typeof q.hint === 'string' ? q.hint.slice(0, 500) : '', options: opts };
+    }).filter(Boolean);
+    return questions.length ? { questions: questions } : null;
+  }
+  function grillingAnswer(q, a) {
+    if (!a || typeof a !== 'object') return null;
+    var x = {};
+    if (typeof a.option === 'string') x.option = a.option.slice(0, 60);
+    if (typeof a.text === 'string') x.text = a.text.slice(0, 2000);
+    if (x.option === '__custom' || (!x.option && x.text && x.text.trim())) return { option: '__custom', text: (x.text || '').trim() };
+    if (x.option && q.options.some(function (o) { return o.id === x.option; })) return { option: x.option };
+    return null;
+  }
+  function grillingComplete(g, answers) {
+    if (!g || !Array.isArray(g.questions)) return false;
+    var ans = answers && typeof answers === 'object' ? answers : {};
+    return g.questions.every(function (q) { return !!grillingAnswer(q, ans[q.id]); });
+  }
+  function grillingAnswerLabel(q, a) {
+    var x = grillingAnswer(q, a);
+    if (!x) return '—';
+    if (x.option !== '__custom') { var o = q.options.filter(function (o) { return o.id === x.option; })[0]; return o ? o.label : '—'; }
+    return x.text || 'свой вариант';
+  }
+  // Поле выбора дат у пункта: интервал, «до» или конкретная дата (режим задаёт агент, значения — владелец).
+  function dateSpecOf(d) {
+    var spec = d && d.dates;
+    if (!spec || typeof spec !== 'object' || ['range', 'until', 'on'].indexOf(spec.mode) < 0) return null;
+    return { mode: spec.mode, label: typeof spec.label === 'string' && spec.label ? spec.label.slice(0, 120) : '' };
+  }
+  function fmtYmd(s) {
+    var m = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(String(s || ''));
+    return m ? m[3] + '.' + m[2] + '.' + m[1] : '';
+  }
+  function datesSummary(spec, dates) {
+    if (!spec || !dates || typeof dates !== 'object') return '';
+    var from = fmtYmd(dates.from), to = fmtYmd(dates.to);
+    if (spec.mode === 'range') return from && to ? from + ' – ' + to : from ? 'с ' + from : to ? 'до ' + to : '';
+    if (spec.mode === 'until') return to ? 'до ' + to : '';
+    return from ? from : to || '';
+  }
+  // Незакрытые карточки строк плана: со сроком (у строки есть planEnd), без срока, ждут владельца (строка владельца).
+  function cardsInPlan(rows) {
+    var r = { dated: 0, undated: 0, owner: 0 };
+    rows.forEach(function (w) {
+      (w.cards || []).forEach(function (c) {
+        if (c.closed || c.archived) return;
+        if (w.who === 'owner') r.owner++;
+        else if (w.planEnd) r.dated++;
+        else r.undated++;
+      });
+    });
+    return r;
+  }
+  function plural(n, one, few, many) {
+    var m10 = n % 10, m100 = n % 100;
+    return m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? few : many;
+  }
+  function cardsLabel(cards) {
+    var closed = cards.filter(function (c) { return c.closed; }).length;
+    return cards.length + ' ' + plural(cards.length, 'карточка', 'карточки', 'карточек') + (closed ? ' · закрыто ' + closed : '');
+  }
+  // Строка окна карточек: всё из данных — через esc, и адрес тоже (ревью «Контроля» #239: заголовок без esc тест не ловил).
+  function cardRowHtml(c) {
+    var kind = c.k === 'bug' ? 'ошибка' : 'задача';
+    var url = cardUrl(c);
+    return '<li' + (c.closed ? ' class="is-closed"' : '') + '><span class="sev sev-' + esc(c.s || 'none') + '">' + esc(c.s || kind) + '</span>' +
+      (url ? '<a href="' + esc(url) + '" target="_blank" rel="noopener">' + esc((c.key + ' ' + (c.t || '')).trim()) + '</a>'
+        : '<span>' + esc(c.t || 'карточка') + ' (архив)</span>') +
+      '<small>' + kind + ' · ' + esc(c.st || 'без статуса') + (c.c ? ' · ' + esc(c.c) : '') + (c.mark ? ' · ' + esc(c.mark) : '') + '</small></li>';
+  }
+  function statsFromDb(d) {
+    if (!d || d.kind !== 'stats') return null;
+    function n(v) { v = Number(v); return isFinite(v) && v >= 0 ? Math.min(Math.round(v), 1e6) : 0; }
+    function pick(o, keys) { var r = {}; keys.forEach(function (k) { r[k] = n(o && o[k]); }); return r; }
+    var hist = Array.isArray(d.history) ? d.history.filter(function (h) { return h && typeof h.d === 'string' && /^\\d{4}-\\d{2}-\\d{2}$/.test(h.d); })
+      .slice(-400).map(function (h) { return { d: h.d, bugs: n(h.bugs), tasks: n(h.tasks), inPlan: n(h.inPlan) }; }) : [];
+    return {
+      at: typeof d.at === 'string' ? d.at.slice(0, 30) : '',
+      bugs: pick(d.bugs, ['critical', 'high', 'medium', 'low', 'none']), tasks: pick(d.tasks, ['P0', 'P1', 'P2', 'P3', 'none']),
+      inPlan: n(d.inPlan), notInPlan: n(d.notInPlan), halfBaked: n(d.halfBaked), history: hist,
+    };
+  }
+  // ── Ход работ: даты и отставание ────────────────────────────────────────────
+  var DAYMS = 864e5;
+  function dParse(s) { var m = typeof s === 'string' && /^(\\d{4})-(\\d{2})-(\\d{2})/.exec(s); return m ? new Date(+m[1], +m[2] - 1, +m[3]) : null; }
+  function diffD(a, b) { return Math.round((a - b) / DAYMS); }
+  function planEndOf(w) { return dParse(w.basePlanEnd || w.planEnd); }
+  function lagOf(w, t) {
+    var pe = planEndOf(w); if (!pe) return null;
+    var e = dParse(w.end);
+    if (e) return diffD(e, pe);
+    // «Сделано» без даты факта: до конца плана — в срок, после — сдвиг неизвестен, а не растёт каждый день.
+    if (w.status === 'done') return t > pe ? null : 0;
+    return t > pe ? diffD(t, pe) : 0;
+  }
+  // Прогноз позже срока (TB-112 п. 2): eta пишет проход досок (темп последних 14 дней). Сравнение — с текущим planEnd:
+  // сдвиг, принятый владельцем, и есть новый срок. Закрытая строка и строка без eta метки не дают.
+  function etaLate(w) {
+    var pe = dParse(w.planEnd), eta = dParse(w.eta);
+    return w.status !== 'done' && pe && eta && eta > pe ? diffD(eta, pe) : 0;
+  }
+  function etaLateTag(w) { var n = etaLate(w); return n > 0 ? ' <span class="eta-late">не успевает на ' + n + ' дн.</span>' : ''; }
+  function stateOf(w) { return w.status === 'done' ? 'done' : (w.status === 'doing' || w.status === 'taken') ? 'doing' : w.status === 'blocked' ? 'blocked' : 'planned'; }
+  // Открытые позже плана — это и есть «просрочено»: их отставание растёт каждый день. У строк с датой факта
+  // (закрытых или с end при незакрытом статусе) сдвиг итоговый — они во втором списке.
+  function lagGroups(ws, t) {
+    var open = [], closed = [], onTime = 0;
+    ws.forEach(function (w) {
+      var lag = lagOf(w, t);
+      if (lag === 0) { onTime++; return; }
+      if (lag == null) return;
+      if (stateOf(w) === 'done' || dParse(w.end)) closed.push({ w: w, lag: lag });
+      else open.push({ w: w, lag: lag });
+    });
+    function byLag(a, b) { return b.lag - a.lag; }
+    return { open: open.sort(byLag), closed: closed.sort(byLag), onTime: onTime };
+  }
+
+`
