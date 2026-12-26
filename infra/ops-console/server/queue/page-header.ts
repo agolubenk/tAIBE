@@ -54,7 +54,9 @@ export const PAGE_HEADER = `  // ── Шапка: переходы с числ
     jumpQ.querySelectorAll('.jump-act').forEach(function (b) {
       var src = document.getElementById(b.dataset.proxy);
       if (!src) return; // строки-статические («Памятки» до загрузки кнопки) не теряют подпись
-      b.textContent = b.dataset.proxy === 'theme-btn' ? document.getElementById('theme-text').textContent : src.getAttribute('aria-label');
+      var label = b.dataset.proxy === 'theme-btn' ? document.getElementById('theme-text').textContent : src.getAttribute('aria-label');
+      b.textContent = label;
+      if (label) b.setAttribute('aria-label', label);
     });
   }
   jumpQ.addEventListener('toggle', function () { if (jumpQ.open) paintProxies(); });
