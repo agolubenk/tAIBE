@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { formatDateTime, formatRelativeTime } from "@/lib/format";
 import { cn } from "@/lib/cn";
-import { getStatusLabel } from "@/lib/i18n/domain";
+import { getStatusDisplayLabel } from "@/lib/i18n/domain";
 import { FellDialog } from "./fell-dialog";
 import { ForestTaskLink } from "./forest-task-link";
 import type { ForestTree } from "./forest-types";
@@ -53,7 +53,7 @@ export function TreeRow({ workspaceId, tree, sectorNames }: TreeRowProps) {
         <div className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5">
           <Badge variant="outline">{tree.projectName}</Badge>
           <Badge variant={tree.isCompleted ? "success" : "secondary"}>
-            {getStatusLabel(tree.status)}
+            {getStatusDisplayLabel(tree.status, tree.statusName ?? undefined)}
           </Badge>
           <Badge variant="outline">
             <GitBranch aria-hidden="true" />

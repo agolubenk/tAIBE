@@ -2,8 +2,6 @@
 // страница /queue (скрипты — файлами с хэшем, CSP без nonce) и подмена базы, мёрж по закреплённому SHA с [skip ci]
 // и запретом во время деплоя.
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
-import { join } from 'node:path'
 import { eq } from 'drizzle-orm'
 import { getDb } from '../server/db/client'
 import { oqDocs } from '../server/db/schema'
@@ -12,11 +10,14 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { api, freshApp, login } from './helpers'
 import { OPEN_RULE_JS, oqItemState } from '../server/queue/open-rule'
 import { SHIM_JS } from '../server/queue/page-scripts'
+import { PAGE_SCRIPT } from '../server/queue/page-script'
 import { createToken, revokeToken } from '../server/queue/auth'
 import { mergePlan, mergeRequestBody, setGithubTransportForTests, type GithubResponse } from '../server/queue/github'
+import { ghMergeCommand, repoDirOf } from '../server/queue/merge-cmd'
 import { TRACK_COLOR, deleteDoc, importDoc, unpackB64, writeDoc } from '../server/queue/store'
 import { getGithubSettings, writeSetting } from '../server/settings/store'
 import { encryptSecret } from '../server/lib/crypto'
+import { setEnvForTests } from '../server/env'
 
 type App = Awaited<ReturnType<typeof freshApp>>
 let app: App
@@ -67,11 +68,12 @@ describe('документы и права', () => {
     expect(again.status).toBe(304)
   })
 
-  it('OPS-18 AC-2: общая Base64 из cmd и cmd2 хранится один раз, а чтение отдаёт обе команды целиком', async () => {
+  it('OPS-18 AC-2: запись не упаковывает Base64 по умолчанию (первый релиз), по OQ_B64_PACK=1 — одна копия, чтение всегда отдаёт обе команды целиком', async () => {
     const b64 = Buffer.from('x'.repeat(3000)).toString('base64')
     const cmd = `echo ${b64} | base64 -d | bash`
     const cmd2 = `echo ${b64} | base64 -d | bash -s -- --rollback`
     const a = bearer(agent)
+    // По умолчанию (OQ_B64_PACK не задан) документ хранится как есть: откат на прежний HR-образ видит те же команды.
     expect((await a.put('/db/items/s-b64-ref', { data: { kind: 'server', title: 'Общая Base64', cmd, cmd2 } })).status).toBe(200)
     const doc = await a.get('/db/items/s-b64-ref')
     expect(doc.json.data).toMatchObject({ cmd, cmd2 })
@@ -80,8 +82,34 @@ describe('документы и права', () => {
     expect(list.json.docs.find((d: any) => d.id === 's-b64-ref').data).toMatchObject({ cmd, cmd2 })
     const row = await getDb().query.oqDocs.findFirst({ where: eq(oqDocs.id, 's-b64-ref') })
     const raw = JSON.parse(row!.dataJson)
-    expect(raw).toMatchObject({ b64, cmd: 'echo {{b64}} | base64 -d | bash', cmd2: 'echo {{b64}} | base64 -d | bash -s -- --rollback' })
-    expect(row!.dataJson.split(b64)).toHaveLength(2)
+    expect(raw).toMatchObject({ cmd, cmd2 })
+    expect(raw.b64).toBeUndefined()
+    // Пример старого упакованного документа (после прежнего релиза) читается целиком.
+    await getDb().update(oqDocs).set({ dataJson: JSON.stringify({ b64, cmd: 'echo {{b64}} | base64 -d | bash', cmd2: 'echo {{b64}} | base64 -d | bash -s -- --rollback' }) }).where(eq(oqDocs.id, 's-b64-ref'))
+    expect((await a.get('/db/items/s-b64-ref')).json.data).toMatchObject({ cmd, cmd2 })
+    // Флаг возвращает упаковку на запись: в хранилище одна копия Base64, чтение отдаёт обе команды целиком.
+    setEnvForTests({ oqB64Pack: true })
+    try {
+      expect((await a.put('/db/items/s-b64-ref', { data: { kind: 'server', title: 'Общая Base64', cmd, cmd2 } })).status).toBe(200)
+      const packedDoc = await a.get('/db/items/s-b64-ref')
+      expect(packedDoc.json.data).toMatchObject({ cmd, cmd2 })
+      expect(packedDoc.json.data.b64).toBeUndefined()
+      const packedRow = await getDb().query.oqDocs.findFirst({ where: eq(oqDocs.id, 's-b64-ref') })
+      const packedRaw = JSON.parse(packedRow!.dataJson)
+      expect(packedRaw).toMatchObject({ b64, cmd: 'echo {{b64}} | base64 -d | bash', cmd2: 'echo {{b64}} | base64 -d | bash -s -- --rollback' })
+      expect(packedRow!.dataJson.split(b64)).toHaveLength(2)
+    } finally {
+      setEnvForTests({ oqB64Pack: false })
+    }
+  })
+
+  it('документ в пределах схемы больше 48 КБ сохраняется при выключенной упаковке b64 (лимит 96 КБ)', async () => {
+    const a = bearer(agent)
+    const cmd = 'echo ' + 'A'.repeat(7000)
+    const cmd2 = 'echo ' + 'B'.repeat(7000)
+    const put = await a.put('/db/items/s-big-doc', { data: { kind: 'server', title: 'Большой пункт', body: 'я'.repeat(11000), after: 'ю'.repeat(11000), cmd, cmd2 } })
+    expect(put.status, JSON.stringify(put.json)).toBe(200)
+    expect((await a.get('/db/items/s-big-doc')).json.data).toMatchObject({ cmd, cmd2 })
   })
 
   it('агент пишет свой статус, но не ответ владельца и не set по checks', async () => {
@@ -127,6 +155,32 @@ describe('grilling-карточки: прототипы в iframe и поле в
     expect((await ownerApi.patch('/db/checks/d-grill-2', { data: { dates: null } })).status).toBe(200)
   })
 })
+
+  it('grilling: ответы на вопросы, оценка согласованности и конфликт вариантов', async () => {
+    const item = {
+      kind: 'decision', title: 'Grilling flow', body: 'Серия вопросов',
+      grilling: {
+        questions: [
+          { id: 'q1', title: 'Первый вопрос', options: [{ id: 'a', label: 'Да' }, { id: 'b', label: 'Нет' }] },
+          { id: 'q2', title: 'Второй вопрос', options: [{ id: 'x', label: 'Вариант X' }, { id: 'y', label: 'Вариант Y' }] },
+        ],
+        conflicts: [{ a: { q: 'q1', option: 'a' }, b: { q: 'q2', option: 'y' }, message: 'Да и Y несовместимы' }],
+      },
+    }
+    const a = bearer(agent)
+    expect((await a.put('/db/items/d-grill-flow', { data: item })).status).toBe(200)
+    expect((await a.patch('/db/checks/d-grill-flow', { data: { answers: { q1: { option: 'a' } } } })).status).toBe(403)
+    const o = bearer(owner)
+    const ok = await o.patch('/db/checks/d-grill-flow', { data: { answers: { q1: { option: 'a' }, q2: { option: 'x' } } } })
+    expect(ok.status).toBe(200)
+    expect(ok.json.data.assessment).toMatchObject({ ok: true, issues: [] })
+    const bad = await o.patch('/db/checks/d-grill-flow', { data: { answers: { q1: { option: 'a' }, q2: { option: 'y' } } } })
+    expect(bad.status).toBe(200)
+    expect(bad.json.data.assessment.ok).toBe(false)
+    expect(bad.json.data.assessment.issues).toContain('Да и Y несовместимы')
+    const custom = await o.patch('/db/checks/d-grill-flow', { data: { answers: { q1: { option: '__custom', text: 'свой вариант' }, q2: { option: 'x' } } } })
+    expect(custom.json.data.assessment.ok).toBe(true)
+  })
 
   it('устаревшая версия — 409, неверный документ — 422, только чтение — 403, отозванный токен — 401', async () => {
     const a = bearer(agent)
@@ -304,8 +358,7 @@ describe('grilling-карточки: прототипы в iframe и поле в
     }
     expect((await a.patch('/db/work/track-x72', { data: { color: 'url(x)' } })).status).toBe(422)
     // Сервер и страница пропускают одно и то же: регулярка страницы (trackFromDb) — та же строка.
-    const page = readFileSync(join(__dirname, '../server/queue/page.html'), 'utf8')
-    expect(page).toContain(`var TRACK_COLOR = ${TRACK_COLOR.toString()};`)
+    expect(PAGE_SCRIPT).toContain(`var TRACK_COLOR = ${TRACK_COLOR.toString()};`)
   })
 
   it('история пункта — журнал изменений', async () => {
@@ -529,13 +582,10 @@ describe('входящие из Telegram (kind: inbox)', () => {
   })
 
   it('контракт со страницей: пункт формы «Поставить задачу» схема принимает — для всех типов', async () => {
-    // Функции формы живут в page.html (блок oq-pure) — исполняем его в отдельном контексте vm, как queue-page.test.ts.
-    const { readFileSync } = await import('node:fs')
-    const { join } = await import('node:path')
+    // Функции формы живут в PAGE_SCRIPT (блок oq-pure) — исполняем его в отдельном контексте vm, как queue-page.test.ts.
     const { createContext, runInContext } = await import('node:vm')
-    const page = readFileSync(join(__dirname, '../server/queue/page.html'), 'utf8')
     const ctx: Record<string, unknown> = createContext({})
-    runInContext(page.slice(page.indexOf('/* oq-pure:start'), page.indexOf('/* oq-pure:end */')), ctx)
+    runInContext(PAGE_SCRIPT.slice(PAGE_SCRIPT.indexOf('/* oq-pure:start'), PAGE_SCRIPT.indexOf('/* oq-pure:end */')), ctx)
     const itemOf = ctx.inboxItemOf as (d: Record<string, unknown>, at: string) => Record<string, unknown>
     const drafts = [
       { text: 'На проде 502 у всех', type: 'bug', urgency: 'now', severity: 'high' },
@@ -714,9 +764,8 @@ describe('страница /queue', () => {
 })
 
 describe('ответ владельца со страницы не стирает поля агента (линза GLM #214, major)', () => {
-  const pageHtml = readFileSync(join(__dirname, '../server/queue/page.html'), 'utf8')
   type SaveOwnerAnswer = (db: unknown, id: string, e: Record<string, unknown>, base?: string) => Promise<unknown>
-  // Код страницы как в браузере: подмена базы (SHIM_JS) и блок oq-pure из page.html; fetch уходит в приложение
+  // Код страницы как в браузере: подмена базы (SHIM_JS) и блок oq-pure из PAGE_SCRIPT; fetch уходит в приложение
   // с сессией владельца — так же, как из вкладки консоли и из страницы, которую открывает бот.
   function queuePage() {
     const win: { claude?: { use: (cap: string) => Promise<unknown> } } = {}
@@ -728,7 +777,7 @@ describe('ответ владельца со страницы не стирае�
     })
     runInContext(SHIM_JS, ctx)
     runInContext(OPEN_RULE_JS, ctx)
-    runInContext(pageHtml.slice(pageHtml.indexOf('/* oq-pure:start'), pageHtml.indexOf('/* oq-pure:end */')), ctx)
+    runInContext(PAGE_SCRIPT.slice(PAGE_SCRIPT.indexOf('/* oq-pure:start'), PAGE_SCRIPT.indexOf('/* oq-pure:end */')), ctx)
     return { db: () => win.claude!.use('db'), saveOwnerAnswer: ctx.saveOwnerAnswer as SaveOwnerAnswer }
   }
 
@@ -752,9 +801,9 @@ describe('ответ владельца со страницы не стирае�
   })
 
   it('страница сохраняет ответ только через saveOwnerAnswer — замены (set) по checks в коде страницы нет', () => {
-    expect(pageHtml).toContain('remote = { save: function (id, e, base) { return saveOwnerAnswer(db, id, e, base); } };')
-    expect(pageHtml).toContain("await remote.save(id, entry(id), entry(id).base || '');")
-    expect(pageHtml).not.toMatch(/doc\('checks\/' \+ id\)\.set\(/)
+    expect(PAGE_SCRIPT).toContain('remote = { save: function (id, e, base) { return saveOwnerAnswer(db, id, e, base); } };')
+    expect(PAGE_SCRIPT).toContain("await remote.save(id, entry(id), entry(id).base || '');")
+    expect(PAGE_SCRIPT).not.toMatch(/doc\('checks\/' \+ id\)\.set\(/)
   })
 
   it('повтор старого ответа после нового — 409, в базе новый (ревью «Контроля» #324, п. 1)', async () => {
@@ -838,7 +887,8 @@ describe('мёрж из очереди', () => {
   const github = async (method: string, path: string, _token: string, body?: unknown): Promise<GithubResponse> => {
     calls.push(`${method} ${path}`)
     if (method === 'GET' && path.endsWith('/pulls/162')) {
-      return { status: 200, text: JSON.stringify({ number: 162, title: 'Запись о закрытии', state: 'open', mergeable: true, html_url: 'https://github.com/x/pull/162', head: { sha: SHA, ref: 'docs/close-p0' }, base: { ref: 'main' } }) }
+      const base = path.startsWith('/repos/agolubenk/tAIBE/') ? 'board-agents' : 'main'
+      return { status: 200, text: JSON.stringify({ number: 162, title: 'Запись о закрытии', state: 'open', mergeable: true, html_url: 'https://github.com/x/pull/162', head: { sha: SHA, ref: 'docs/close-p0' }, base: { ref: base } }) }
     }
     if (method === 'GET' && path.includes('/actions/workflows/')) return { status: 200, text: JSON.stringify({ workflow_runs: [{ status: deployRunning ? 'in_progress' : 'completed' }] }) }
     if (method === 'GET' && path.endsWith('/pulls/162/commits?per_page=100')) {
@@ -879,28 +929,52 @@ describe('мёрж из очереди', () => {
     await bearer(agent).put('/db/items/m-179', { data: { kind: 'merge', title: '#162 — и шаг после', sha: SHA, base: 'main', mergeMethod: 'squash', subject: 'feat(oq): пункт мёржа (#162)', cmd: 'gh pr merge 162 --squash', cmd2: 'gh workflow run mirror.yml -R agolubenk/tAIBE' } })
   })
 
-  it('PR другого репозитория (-R в команде или поле repo) — 409 до запроса к GitHub, а не одноимённый PR консоли (Q-29)', async () => {
+  it('PR другого репозитория (-R или поле repo) читается и вливается в свой репозиторий, а не в одноимённый PR консоли (Q-29)', async () => {
     setGithubTransportForTests(github)
     calls.length = 0
     for (const id of ['m-taibe-162', 'm-taibe-163', 'm-taibe-165', 'm-taibe-166', 'm-taibe-167', 'm-taibe-168', 'm-taibe-169']) {
       const info = await bearer(owner).get(`/merge/${id}`)
-      expect(info.status, id).toBe(409)
-      expect(info.json.error).toContain('в репозитории agolubenk/tAIBE')
-      expect(info.json.error).toContain('в терминале')
-      expect((await post(id, SHA)).status).toBe(409)
+      expect(info.status, id).toBe(200)
+      expect(info.json.repo).toBe('agolubenk/tAIBE')
+      expect(info.json.deployRunning).toBe(false)
     }
-    // cd в другую папку: репозиторий не ясен — отказ, а не PR консоли с тем же номером.
+    expect(calls.every((c) => !c.includes('HR_Helper-v2'))).toBe(true)
+    calls.length = 0
+    expect((await post('m-taibe-163', SHA)).status).toBe(200)
+    expect(lastPut?.path).toBe('/repos/agolubenk/tAIBE/pulls/162/merge')
+    // cd в другую папку: репозиторий не ясен — отказ с готовой командой из пункта (переход в папку уже в ней).
     const cd = await bearer(owner).get('/merge/m-taibe-164')
     expect(cd.status).toBe(409)
     expect(cd.json.error).toContain('(cd)')
-    expect(calls).toEqual([])
-    expect(lastPut).toBeNull()
+    expect(cd.json.error).toContain('cd ~/Desktop/Development/tAIBE && gh pr merge 162 --squash')
     const step = await bearer(owner).get('/merge/m-179')
     expect(step.status).toBe(200)
     expect(step.json).toMatchObject({ repo: 'agolubenk/HR_Helper-v2', approval: 'ok' })
     const own = await bearer(owner).get('/merge/m-177')
     expect(own.status).toBe(200)
     expect(own.json).toMatchObject({ repo: 'agolubenk/HR_Helper-v2', method: 'squash', subject: 'feat(oq): пункт мёржа (#162)', approval: 'ok' })
+    lastPut = null
+    calls.length = 0
+  })
+
+  it('нет доступа токена к чужому репозиторию — 404 с готовой командой `cd <репо> && gh pr merge …` (без «в терминале»)', async () => {
+    setGithubTransportForTests(github)
+    await bearer(agent).put('/db/items/m-taibe-999', { data: { kind: 'merge', title: 'tAIBE #999', pr: 999, repo: 'agolubenk/tAIBE', sha: SHA, base: 'board-agents', mergeMethod: 'squash', subject: 'feat: x' } })
+    const info = await bearer(owner).get('/merge/m-taibe-999')
+    expect(info.status).toBe(404)
+    expect(info.json.error).not.toContain('в терминале')
+    expect(info.json.error).toContain(`cd ~/Desktop/Development/tAIBE && gh pr merge 999 -R agolubenk/tAIBE --match-head-commit ${SHA} --squash --subject 'feat: x'`)
+    lastPut = null
+    calls.length = 0
+  })
+
+  it('команда мёржа с переходом в папку: repoDirOf и ghMergeCommand', () => {
+    expect(repoDirOf('agolubenk/tAIBE')).toBe('~/Desktop/Development/tAIBE')
+    expect(repoDirOf('agolubenk/HR_Helper-v2')).toBe('~/Desktop/Development/HR_Helper-v2')
+    expect(repoDirOf('agolubenk/tAIBE', { 'AGOLUBENK/taibe': '/opt/tAIBE' })).toBe('/opt/tAIBE')
+    expect(ghMergeCommand({ pr: 898, repo: 'agolubenk/tAIBE', sha: SHA, method: 'squash', subject: "fix(oq): x 'y'" }))
+      .toBe(`cd ~/Desktop/Development/tAIBE && gh pr merge 898 -R agolubenk/tAIBE --match-head-commit ${SHA} --squash --subject 'fix(oq): x '\\''y'\\'''`)
+    expect(ghMergeCommand({ pr: 5, repo: 'agolubenk/tAIBE' })).toBe('cd ~/Desktop/Development/tAIBE && gh pr merge 5 -R agolubenk/tAIBE')
   })
 
   it('способ, заголовок и репозиторий: поля пункта и флаги только самой команды gh pr merge (Q-30)', async () => {
@@ -1306,6 +1380,24 @@ describe('OPS-18 AC-3: правка команды после ответа во�
     expect(oqItemState('server', same.json.data)).toBe('done')
     await a.patch('/db/items/s-b64-answer', { data: { cmd2: `${cmd2} extra` } })
     expect(oqItemState('server', (await a.get('/db/checks/s-b64-answer')).json.data)).toBe('again')
+  })
+
+  it('OPS-20/OPS-18: нормализация systemd-run одинаково в отпечатке — правка заголовка не переоткрывает, правка команды открывает', async () => {
+    const a = bearer(agent)
+    const o = bearer(owner)
+    const cmd = 'systemd-run --unit=ops20-probe /opt/probe.sh'
+    const put = await o.put('/db/items/s-unit-answer', { data: { kind: 'server', title: 'Идемпотентная команда', cmd, source: 'test' } })
+    expect(put.status).toBe(200)
+    expect(put.json.data.cmd).toContain('systemctl reset-failed ops20-probe')
+    expect((await o.patch('/db/checks/s-unit-answer', { data: { done: true, at: '2026-10-22T10:00:00.000Z' } })).status).toBe(200)
+    const item = await a.get('/db/items/s-unit-answer')
+    await a.patch('/db/items/s-unit-answer', { data: { title: 'Заголовок поправлен' } })
+    await a.put('/db/items/s-unit-answer', { data: item.json.data })
+    const same = await a.get('/db/checks/s-unit-answer')
+    expect(same.json.data.cmdChangedAt).toBeUndefined()
+    expect(oqItemState('server', same.json.data)).toBe('done')
+    await a.patch('/db/items/s-unit-answer', { data: { cmd: 'systemd-run --unit=ops20-other /opt/probe.sh' } })
+    expect(oqItemState('server', (await a.get('/db/checks/s-unit-answer')).json.data)).toBe('again')
   })
 
   it('OPS-18 AC-2: клиентское b64 не принимается, развёртка ограничена по длине', async () => {

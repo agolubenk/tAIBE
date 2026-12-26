@@ -8,7 +8,7 @@
  * страницами переносит документ наверх порядка (updated_at desc), и страница его может пропустить, — но событие этой
  * записи новее курсора, и первая дельта после последней страницы его вернёт. Повтор документа идемпотентен.
  *
- * Токен страницы — позиция, не секрет: base64url JSON с меткой запуска, курсором, коллекциями и ключом (updated_at, id)
+ * Токен страницы — позиция, не секрет: base64url JSON с меткой поколения базы, курсором, коллекциями и ключом (updated_at, id)
  * последнего отданного документа. Видимость продуктов берётся из токена доступа каждого запроса; хэш видимости в
  * токене страницы только ловит смену ?product между страницами (400), а не разрешает что-либо.
  */
@@ -17,7 +17,7 @@ import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { dataBytes, qDocs, queueDb } from './qstore'
 import { apiError } from '../http-types'
-import { BOOT, cursorOf, eventCursor, type Resync } from './changes'
+import { cursorEpoch, cursorOf, eventCursor, type Resync } from './changes'
 import { collectionCount, listLimitsNow, type DocList } from './list'
 import { productWhere, visibilityKey, type Visibility } from './products'
 import { COLLECTIONS, DOC_ID, parseDoc, type Collection, type Doc } from './store'
@@ -111,17 +111,18 @@ async function bodies(col: Collection, products: Visibility, ids: string[]): Pro
 }
 
 /**
- * Страница полного списка. Без токена — первая: курсор журнала сейчас. Токен другого запуска консоли или новее журнала
- * — resync (410), как у дельты. Потолок коллекции (list.ts) проверяется раньше потолка страницы: коллекция кончается
+ * Страница полного списка. Без токена — первая: курсор журнала сейчас. Токен другой миграции базы или новее журнала
+ * — resync (410), как у дельты; перезапуск консоли без новых миграций токен не сбрасывает (OPS-70). Потолок коллекции (list.ts) проверяется раньше потолка страницы: коллекция кончается
  * на том же документе, что прежний полный список, и `truncated` приходит на странице, где она кончилась.
  */
 export async function changesPage(cols: readonly Collection[], products: Visibility, rawToken?: string): Promise<Page | Resync> {
   let s: PageState
+  const epoch = await cursorEpoch()
   if (rawToken === undefined) {
-    s = { v: 1, boot: BOOT, cur: await eventCursor(), vis: visHash(products), cols: [...cols], col: cols[0]!, u: null, id: null, sent: 0, b: 0 }
+    s = { v: 1, boot: epoch, cur: await eventCursor(), vis: visHash(products), cols: [...cols], col: cols[0]!, u: null, id: null, sent: 0, b: 0 }
   } else {
     s = decode(rawToken, cols, products)
-    if (s.boot !== BOOT) return { resync: 'консоль перезапущена между страницами (миграции, восстановление базы) — начните с первой' }
+    if (s.boot !== epoch) return { resync: 'база обновлена миграцией между страницами — начните с первой' }
     if (s.cur > (await eventCursor())) return { resync: 'курсор страницы новее журнала — база сменилась, начните с первой' }
   }
   const cap = listLimitsNow()
@@ -156,10 +157,10 @@ export async function changesPage(cols: readonly Collection[], products: Visibil
     if (stop === 'page') {
       // Коллекция в ответе — только если на странице есть её документы или она здесь кончилась.
       if (docs.length) lists[col] = { docs }
-      return { cursor: cursorOf(s.cur), lists, next: encode({ ...s, col, ...pos }) }
+      return { cursor: cursorOf(s.cur, epoch), lists, next: encode({ ...s, col, ...pos }) }
     }
     // Потолок: за последней взятой есть документ, значит total > sent. total — счёт сейчас, как у listDocs.
     lists[col] = stop === 'cap' ? { docs, capped: { total: await collectionCount(col, products), limit: pos.sent } } : { docs }
   }
-  return { cursor: cursorOf(s.cur), lists }
+  return { cursor: cursorOf(s.cur, epoch), lists }
 }

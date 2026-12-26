@@ -2,7 +2,8 @@
 // заголовком, только в запросы к консоли). Все вызовы к странице — по очереди,
 // у каждого потолок времени; зависший или упавший браузер перезапускается.
 import { chromium } from 'playwright';
-import { actOnItem, isQueueFrame, setShotLayout, settled, snapshotPage } from './frame-scripts.mjs';
+import { actOnItem, calmPage, isQueueFrame, setShotLayout, settled, snapshotPage } from './frame-scripts.mjs';
+import { CALM_CSS, isConsoleUrl, originOf } from './mirror-idle.mjs';
 import { releaseStaleProfileLock } from './profile-lock.mjs';
 import { watchSave } from './save-confirm.mjs';
 
@@ -68,26 +69,16 @@ export class ArtifactMirror {
   }
 
   /**
-   * Новая вкладка вместо старой. Playwright держит в процессе Node объекты запросов, ответов и маршрутов
-   * вкладки, пока она открыта (до 10 000 каждого вида), а страница опрашивает консоль раз в 4 с — каждый
-   * запрос проходит через маршрут с токеном. Перезагрузка в той же вкладке их не отпускает, закрытие — да.
-   */
-  async freshPage() {
-    const old = this.page;
-    this.page = this.watchCrash(await this.ctx.newPage());
-    await old?.close().catch(() => {});
-  }
-
-  /**
-   * Токен очереди — заголовком Authorization, и только в запросы к самой консоли: страница грузит ещё
-   * шрифты Google, им токен знать незачем.
+   * Токен очереди — заголовком Authorization и только в запросы к самой консоли. Маршрут Playwright сужен до её
+   * origin: каждый перехваченный запрос проходит через Node, а страница раз в 4 с опрашивает консоль и грузит
+   * внешние шрифты — им и перехват, и токен не нужны.
    */
   async attachToken(ctx) {
     if (!this.token) return;
-    const origin = new URL(this.url).origin;
-    await ctx.route('**/*', (route) => {
+    const origin = originOf(this.url);
+    if (!origin) return;
+    await ctx.route((u) => isConsoleUrl(u.href, origin), (route) => {
       const req = route.request();
-      if (new URL(req.url()).origin !== origin) return route.continue();
       return route.continue({ headers: { ...req.headers(), authorization: `Bearer ${this.token}` } });
     });
   }
@@ -98,6 +89,8 @@ export class ArtifactMirror {
     this.openedAt = Date.now();
     this.generation++;
     await this.page.goto(this.url, { waitUntil: 'domcontentloaded', timeout: 60_000 });
+    // Покой ставится и на снимок (readyFrame), но CSS нужен до первой отрисовки: страница открывается с анимациями.
+    for (const f of this.page.frames()) await f.evaluate(calmPage, CALM_CSS).catch(() => {});
   }
 
   async stop() {
@@ -174,6 +167,7 @@ export class ArtifactMirror {
   /** Фрейм с подключённой базой и отрисованным «Ходом работ» (страница рисует его в requestAnimationFrame). */
   async readyFrame() {
     const f = await this.findFrame();
+    await f.evaluate(calmPage, CALM_CSS).catch(() => {});
     for (let i = 0; i < 20; i++) {
       const st = await f.evaluate(() => ({
         mode: document.getElementById('mode')?.dataset.mode,
@@ -261,11 +255,13 @@ export class ArtifactMirror {
     }, 120_000, 'графики');
   }
 
-  /** Свежая загрузка страницы в новой вкладке: профилактика раз в час и после сбоев. */
+  /**
+   * Плановая профилактика раз в час и выход из сбоя: перезапуск всего браузера, а не только вкладки. Свежая
+   * вкладка отпускала объекты Playwright (до 10 000 запросов на вкладку), но процесс Chromium и контекст с
+   * маршрутом оставались те же — а именно их долгая работа копила нагрузку на процессор (карточка Q-cpu: свежая
+   * вкладка раз в час сбрасывала память, но не CPU). Перезапуск возвращает и память, и процессор к исходному.
+   */
   reload() {
-    return this.run(async () => {
-      await this.freshPage();
-      await this.open();
-    }, 90_000, 'перезагрузка');
+    return this.run(async () => { await this.restart('плановая перезагрузка'); }, 90_000, 'перезагрузка');
   }
 }

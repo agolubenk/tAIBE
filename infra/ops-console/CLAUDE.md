@@ -19,12 +19,23 @@
 ## Команды (в `infra/ops-console`)
 
 `npm ci` · `npm run dev` (API `:8797`, Vite `:5180`) · `npm run build && npm start` · `npm run typecheck` · `npm test`
-(сквозной сценарий на временной БД + чистая логика) · `npm run db:migrate`.
+(сквозной сценарий на временной БД + чистая логика) · `npm run test:e2e:queue-menu` (Playwright, Chromium и WebKit;
+локально после `npx playwright install chromium webkit`) · `npm run db:migrate`.
 
 ## Гейт
 
 `npm run typecheck && npm test`; изменение агента или перезапуска — живая проверка на стенде; прод-подключение
 сервера — по `docs/ops/deploy-contabo.md` («Ops-консоль на проде»).
+
+## Канон и зеркало tAIBE ↔ HR (карточки очереди)
+
+Ops-console/очередь живёт в каноне — tAIBE (`board-agents`), но прод собирается из HR_Helper-v2 (`main`). Поэтому
+правка идёт каноническим PR в tAIBE, а в HR — отдельным зеркальным PR с пометкой «канон: tAIBE#N». Карточка уходит
+в `In Review`, когда:
+
+- канонический PR влит в tAIBE, зеркальный PR в HR влит (или правка сразу сделана в HR, если меняется только HR);
+- тест перенесён вместе с кодом и падает без правки — «есть тест» на словах не катит;
+- `npm run typecheck` и `npm test` зелёные, после деплоя прод проверен.
 
 ## Адверсариальная проверка — ≥ 3 участника (обязательно)
 

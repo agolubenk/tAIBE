@@ -12,6 +12,8 @@ test('ownerAnswerUnread: ответ без записи агента или за
   // ownerAt — серверная отметка ответа: at с часов устройства владельца её не перебивает.
   assert.equal(ownerAnswerUnread({ done: true, at: '2026-10-30T03:00:00Z', ownerAt: '2026-10-30T01:00:00Z', agentAt: '2026-10-30T02:00:00Z' }), false);
   assert.equal(ownerAnswerUnread({ done: false, agentStatus: 'doing' }), false);
+  assert.equal(ownerAnswerUnread({ clarify: true, ownerAt: '2026-10-30T02:00:00Z', agentAt: '2026-10-30T01:00:00Z' }), true);
+  assert.equal(ownerAnswerUnread({ clarify: true, ownerAt: '2026-10-30T01:00:00Z', agentAt: '2026-10-30T02:00:00Z' }), false);
   assert.equal(ownerAnswerUnread({ choice: null }), false);
   assert.equal(ownerAnswerUnread(undefined), false);
 });

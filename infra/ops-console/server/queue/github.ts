@@ -7,8 +7,9 @@
  *  - [skip ci] — из пункта (deploy: 'skip', команда мёржа или subject с [skip ci], [ci skip], [no ci], [skip actions],
  *    [actions skip]); иначе мёрж в main запускает деплой прода, и заголовок с текстом коммита уходят явно, без этих меток;
  *  - способ (merge|squash) и заголовок коммита — из пункта (mergeMethod, subject) или его команды (--squash, --subject);
- *  - PR другого репозитория (поле repo, -R, URL PR или GH_REPO в команде) — честный отказ 409 до запроса к GitHub (Q-29);
- *    команду, которую консоль не повторит как терминал (cd, $(…), rebase, флаг без значения), — тоже 409;
+ *  - PR другого репозитория (поле repo, -R, URL PR или GH_REPO в команде) вливается в свой репозиторий тем же токеном;
+ *    не хватило прав — 404/409 с готовой командой `cd <папка репо> && gh pr merge …` (без «влейте сами в терминале»);
+ *    команду, которую консоль не повторит как терминал (cd, $(…), rebase, флаг без значения), — 409 с этой командой;
  *  - POST /merge несёт версию пункта с экрана подтверждения: пункт меняли после показа — 409;
  *  - пока идёт деплой, мёрж с деплоем запрещён: влитые подряд схлопнулись бы в один деплой;
  *  - не чаще одного мёржа за 30 с на консоль; каждое действие — в журнал очереди.
@@ -21,7 +22,7 @@ import { decryptSecret } from '../lib/crypto'
 import { httpRequest } from '../lib/http'
 import { apiError } from '../http-types'
 import { oqWrite } from './oq-write'
-import { looseRepos, mergeFlags } from './merge-cmd'
+import { ghMergeCommand, looseRepos, mergeFlags } from './merge-cmd'
 import { DEFAULT_PRODUCT, listProducts } from './products'
 import { eventAfterJson, getDoc, logEvent, writeDocIn, type Actor } from './store'
 
@@ -110,6 +111,14 @@ const unskip = (s: string): string => {
 }
 
 const str = (v: unknown): string | null => (typeof v === 'string' && v.trim() ? v.trim() : null)
+const sameRepo = (a: string | null | undefined, b: string | null | undefined): boolean => !!a && !!b && a.toLowerCase() === b.toLowerCase()
+/** Готовая команда с переходом в папку нужного репозитория — для случая, который консоль не исполнит сама. */
+function manualCommand(itemData: Record<string, unknown>, plan: MergePlan, sha: string | null = plan.approvedSha): string {
+  if (plan.repo && plan.pr) return ghMergeCommand({ pr: plan.pr, repo: plan.repo, sha, method: plan.method, subject: plan.subject })
+  const raw = [itemData.cmd, itemData.cmd2].find((c): c is string => typeof c === 'string' && /\bgh\s+pr\s+merge\b|\bgh\s+merge\b/.test(c))
+  return raw ? raw.replace(/\s*\n\s*/g, ' ').trim() : ''
+}
+const hint = (cmd: string): string => (cmd ? ` — выполните: ${cmd}` : '')
 
 /** Номер PR и последствия мёржа — из полей пункта или (для пунктов из артефакта) из его команды и меток. */
 export function mergePlan(item: Record<string, unknown>): MergePlan {
@@ -242,7 +251,7 @@ export interface MergeInfo extends Omit<MergePlan, 'repo'> {
   itemId: string
   /** Версия пункта, по которой построен экран: POST /merge с другой версией — 409 (пункт меняли после показа). */
   version: number
-  /** Репозиторий, где лежит PR (всегда репозиторий консоли: чужой mergeInfo отклоняет до запроса). */
+  /** Репозиторий, где лежит PR: из пункта (`repo`, -R, URL) или репозиторий консоли по умолчанию. */
   repo: string
   title: string
   url: string
@@ -273,19 +282,18 @@ export async function mergeInfo(itemId: string, shownVersion?: number): Promise<
   if (item.product !== DEFAULT_PRODUCT) throw apiError(409, `Мёрж из очереди для продукта «${item.product}» ещё не подключён`)
   const plan = mergePlan(item.data)
   if (!plan.pr) throw apiError(422, 'В пункте нет номера PR (поле pr или команда gh pr merge N)')
-  if (plan.problem) throw apiError(409, `PR #${plan.pr}: ${plan.problem} — влейте командой из пункта в терминале или задайте поля пункта (repo, mergeMethod, subject)`)
+  if (plan.problem) throw apiError(409, `PR #${plan.pr}: ${plan.problem}${hint(manualCommand(item.data, plan))}`)
   const { repo, workflow, token } = await settings()
-  // Номер PR без репозитория читался из репозитория консоли: tAIBE #41 показывался как влитый HR #41 (Q-29).
-  if (plan.repo && plan.repo.toLowerCase() !== repo.toLowerCase()) {
-    throw apiError(409, `PR #${plan.pr} — в репозитории ${plan.repo}, а мёрж из очереди подключён только к ${repo}: влейте командой из пункта в терминале`)
-  }
-  const res = await call('GET', `/repos/${repo}/pulls/${plan.pr}`, token)
-  if (res.status === 404) throw apiError(404, `PR #${plan.pr} не найден`)
+  // Репозиторий PR — из пункта (repo / -R / URL); токен мёржа может покрывать несколько репозиториев. Чужой PR
+  // читается в своём репозитории, а не подменяется одноимённым PR консоли (Q-29).
+  const target = sameRepo(plan.repo, repo) ? repo : plan.repo ?? repo
+  const res = await call('GET', `/repos/${target}/pulls/${plan.pr}`, token)
+  if (res.status === 404) throw apiError(404, `PR #${plan.pr} не найден в ${target} (токен мёржа без доступа?)${hint(manualCommand(item.data, { ...plan, repo: target }))}`)
   if (res.status !== 200) throw apiError(503, `GitHub: HTTP ${res.status}`)
   const pr = prSchema.parse(JSON.parse(res.text))
   return {
     ...plan,
-    repo,
+    repo: target,
     itemId,
     version: item.version,
     title: pr.title,
@@ -296,7 +304,7 @@ export async function mergeInfo(itemId: string, shownVersion?: number): Promise<
     state: pr.merged ? 'merged' : pr.state,
     mergeable: pr.mergeable ?? null,
     mergeableState: pr.mergeable_state ?? '',
-    deployRunning: await deployRunning(repo, workflow, token),
+    deployRunning: sameRepo(target, repo) ? await deployRunning(repo, workflow, token) : false,
     approval: approvalOf(plan, pr.head.sha, pr.base.ref),
   }
 }
@@ -333,22 +341,27 @@ async function mergeChecked(actor: Actor, itemId: string, sha: string, version: 
   }
   if (info.headSha !== sha) throw apiError(409, `В ветку допушили после показа (было ${sha.slice(0, 7)}, сейчас ${info.headSha.slice(0, 7)}) — откройте пункт заново`)
   if (info.mergeable === false) throw apiError(409, `GitHub не даёт влить: ${info.mergeableState || 'конфликт'}`)
-  if (info.deploys && !info.skipCi && info.deployRunning && info.baseRef === 'main') throw apiError(409, 'Сейчас идёт деплой — дождитесь его окончания, затем вливайте')
-  const { repo, token } = await settings()
+  const { repo: consoleRepo, token } = await settings()
+  const deployMain = sameRepo(info.repo, consoleRepo) && info.baseRef === 'main'
+  if (info.deploys && !info.skipCi && info.deployRunning && deployMain) throw apiError(409, 'Сейчас идёт деплой — дождитесь его окончания, затем вливайте')
+  const target = sameRepo(info.repo, consoleRepo) ? consoleRepo : info.repo
   // До чтения коммитов: интервал считается от попытки мёржа; отказ до PUT его снимает.
   lastMergeAt = Date.now()
   const commits = info.method === 'squash'
-    ? await prCommits(repo, info.pr as number, token).catch((e: unknown) => { lastMergeAt = 0; throw e })
+    ? await prCommits(target, info.pr as number, token).catch((e: unknown) => { lastMergeAt = 0; throw e })
     : null
   const body = mergeRequestBody(info, sha, commits)
-  const res = await call('PUT', `/repos/${repo}/pulls/${info.pr}/merge`, token, body)
+  const res = await call('PUT', `/repos/${target}/pulls/${info.pr}/merge`, token, body)
   if (res.status !== 200) {
     lastMergeAt = 0
     const msg = (() => { try { return String(JSON.parse(res.text).message ?? '') } catch { return '' } })()
-    throw apiError(409, `GitHub не влил PR #${info.pr}: ${msg || `HTTP ${res.status}`}`)
+    const cmd = ghMergeCommand({ pr: info.pr as number, repo: target, sha: info.headSha, method: info.method, subject: info.subject })
+    throw apiError(409, `GitHub не влил PR #${info.pr}: ${msg || `HTTP ${res.status}`} — выполните: ${cmd}`)
   }
   const merged = JSON.parse(res.text) as { sha?: string }
-  const consequence = info.skipCi ? 'без деплоя ([skip ci])' : info.deploys && info.baseRef === 'main' ? 'запущен деплой прода' : 'деплой не ожидается'
+  const consequence = info.skipCi
+    ? 'без деплоя ([skip ci])'
+    : info.deploys && deployMain ? 'запущен деплой прода' : sameRepo(target, consoleRepo) ? 'деплой не ожидается' : 'деплой консоли не ожидается'
   const message = `Влит PR #${info.pr} (${sha.slice(0, 7)}, ${info.method}), ${consequence}`
   // Ответ и событие мёржа — одной транзакцией (TB-153): заметка дописывается к сохранённой на момент записи.
   const all = await listProducts()
@@ -362,7 +375,7 @@ async function mergeChecked(actor: Actor, itemId: string, sha: string, version: 
     // продукту события, и чужой пункт попал бы в removed у токена HR (линза Контроля #623). Сейчас mergeInfo пропускает
     // только пункты HR (:382) — правка на день, когда мёрж подключат другим продуктам.
     const itemProduct = (await w.doc('items', itemId))?.product ?? DEFAULT_PRODUCT
-    const after = { pr: info.pr, sha, mergeSha: merged.sha, skipCi: info.skipCi, method: info.method, repo }
+    const after = { pr: info.pr, sha, mergeSha: merged.sha, skipCi: info.skipCi, method: info.method, repo: target }
     await w.event({ actor: actor.name, collection: 'items', docId: itemId, action: 'merge', afterJson: eventAfterJson(after), product: itemProduct })
   })
   return { sha: merged.sha ?? '', message }

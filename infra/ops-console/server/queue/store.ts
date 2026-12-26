@@ -13,7 +13,10 @@ import { z } from 'zod'
 import { oqDocs } from '../db/schema'
 import { qDocs, qEvents, queueDb } from './qstore'
 import { apiError } from '../http-types'
+import { getEnv } from '../env'
 import { OWNER_FIELDS, stampCheck } from './check-stamps'
+import { assessGrilling } from './grilling'
+import { idempotentItemData } from './item-cmd'
 import { removeItemFiles } from './files/remove'
 import { oqWrite, type OqWriter } from './oq-write'
 import { guardPlanEnd, moveToUnseen } from './plan-end'
@@ -43,7 +46,7 @@ export interface Doc {
 }
 
 export const DOC_ID = /^[A-Za-z0-9_.~:@+-]{1,80}$/
-const MAX_DOC_BYTES = 48 * 1024
+const MAX_DOC_BYTES = 96 * 1024
 const AGENT_STATUSES = ['taken', 'doing', 'blocked', 'done', 'planned'] as const
 
 const httpsLink = z.object({ href: z.string().regex(/^https:\/\/[^\s"<>]+$/).max(2000), text: z.string().max(200).optional() })
@@ -84,6 +87,20 @@ const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(realDay, { message: '
 const answerDates = z.object({ from: day.optional(), to: day.optional() }).strict()
   .refine((d) => d.from !== undefined || d.to !== undefined, { message: 'dates — хотя бы одна дата' })
   .refine((d) => !d.from || !d.to || d.from <= d.to, { message: 'dates: «от» не позже «до»' })
+const decisionOptionSchema = z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/), label: z.string().max(300), hint: z.string().max(300).optional() })
+const grillingSchema = z.object({
+  questions: z.array(z.object({
+    id: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/),
+    title: z.string().min(1).max(500),
+    hint: z.string().max(500).optional(),
+    options: z.array(decisionOptionSchema).min(1).max(8),
+  }).strict()).min(1).max(10),
+  conflicts: z.array(z.object({
+    a: z.object({ q: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/), option: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/).optional() }).strict(),
+    b: z.object({ q: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/), option: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/).optional() }).strict(),
+    message: z.string().max(500).optional(),
+  }).strict()).max(20).optional(),
+}).strict()
 const itemSchema = z
   .object({
     kind: z.enum(['decision', 'merge', 'server', 'check', 'inbox']),
@@ -102,6 +119,7 @@ const itemSchema = z
     links: z.array(httpsLink).max(40).optional(),
     // Grilling-карточка: заранее подготовленные прототипы и примеры. Страница открывает их в модальном окне с iframe.
     prototypes: z.array(httpsLink).max(20).optional(),
+    grilling: grillingSchema.optional(),
     // Поле выбора дат у пункта: интервал (from и to), «до» (until) или конкретная дата (on).
     dates: z.object({ mode: z.enum(['range', 'until', 'on']), label: z.string().max(120).optional() }).strict().optional(),
     added: z.string().max(10).optional(),
@@ -124,7 +142,7 @@ const itemSchema = z
       .refine((m) => Object.keys(m).length <= 100, { message: 'moveTo — не больше 100 строк' }).optional(),
   })
   .passthrough()
-  .refine((d) => d.kind !== 'decision' || (d.options?.length ?? 0) > 0, { message: 'У решения должны быть варианты (options)' })
+  .refine((d) => d.kind !== 'decision' || (d.options?.length ?? 0) > 0 || !!d.grilling, { message: 'У решения должны быть варианты (options) или grilling' })
   .refine((d) => (d.kind === 'inbox') === (d.inbox !== undefined), { message: 'Поле inbox — у пункта kind: inbox, и только у него' })
   .superRefine((d, ctx) => {
     const unseen = moveToUnseen(d.moveTo, `${d.title}\n${d.body ?? ''}`)
@@ -160,6 +178,21 @@ const checkSchema = z
     done: z.boolean().optional(),
     choice: z.string().max(40).nullable().optional(),
     note: z.string().max(20_000).optional(),
+    /** Уточнение владельцу без закрытия пункта: задача остаётся открытой, агент видит новый вопрос (MCP unread). */
+    clarify: z.boolean().optional(),
+    /** История уточнений: вопрос владельца и ответ сессии; после «Ознакомился» — свёрнутые прошлые пары. */
+    clarifyLog: z
+      .array(
+        z.object({
+          q: z.string().max(1500),
+          qAt: z.string().max(40).optional(),
+          a: z.string().max(1500).optional(),
+          aAt: z.string().max(40).optional(),
+          ackAt: z.string().max(40).optional(),
+        }),
+      )
+      .max(10)
+      .optional(),
     dates: answerDates.nullable().optional(),
     at: z.string().max(40).optional(),
     agentStatus: z.enum(AGENT_STATUSES).optional(),
@@ -174,6 +207,8 @@ const checkSchema = z
     blockedAt: z.string().max(40).optional(),
     answerCmdHash: z.string().max(80).optional(),
     cmdChangedAt: z.string().max(40).optional(),
+    answers: z.record(z.string().max(60), z.object({ option: z.string().max(60).optional(), text: z.string().max(2000).optional() }).strict()).optional(),
+    assessment: z.object({ ok: z.boolean(), issues: z.array(z.string().max(500)).max(20), summary: z.string().max(500), at: z.string().max(40) }).strict().optional(),
   })
   .strict()
 
@@ -218,10 +253,15 @@ export function unpackB64(data: Record<string, unknown>): Record<string, unknown
   return rest
 }
 
+/** Упаковка на запись — только при OQ_B64_PACK=1: в первом релизе tAIBE-образа выключена (откат на HR-образ). */
+function packForStore(data: Record<string, unknown>): Record<string, unknown> {
+  return getEnv().oqB64Pack ? packB64(data) : data
+}
+
 export function parseDoc(row: typeof oqDocs.$inferSelect): Doc {
   const data = JSON.parse(row.dataJson) as Record<string, unknown>
   return {
-    id: row.id, data: row.collection === 'items' ? unpackB64(data) : data, version: row.version,
+    id: row.id, data: row.collection === 'items' ? idempotentItemData(unpackB64(data)) : data, version: row.version,
     updatedAt: row.updatedAt.getTime(), createdAt: row.createdAt.getTime(), product: row.product,
   }
 }
@@ -403,8 +443,12 @@ export async function writeDocIn(
   // AC-3 OPS-18: ответ владельца запоминает отпечаток cmd/cmd2/after пункта; их правка после ответа снова
   // открывает пункт владельцу (open-rule.ts, changedAt > ownerAt).
   const itemData = itemRow ? (JSON.parse(itemRow.dataJson) as Record<string, unknown>) : null
+  // Grilling: оценка согласованности считается сервером после ответа владельца, а не приходит от страницы.
+  if (collection === 'checks' && owner && itemData && (itemData as { grilling?: unknown }).grilling && merged.answers && typeof merged.answers === 'object') {
+    merged.assessment = assessGrilling((itemData as { grilling?: unknown }).grilling, merged.answers, at.toISOString())
+  }
   if (collection === 'checks' && owner && itemData && OWNER_FIELDS.some((k) => k in data)) {
-    merged.answerCmdHash = cmdFingerprint(unpackB64(itemData))
+    merged.answerCmdHash = cmdFingerprint(idempotentItemData(unpackB64(itemData)))
     delete merged.cmdChangedAt
   }
   // Входящее ли это — по пункту items/<id>: захват сессией действует только на входящие.
@@ -425,11 +469,11 @@ export async function writeDocIn(
   } else if (collection === 'work') {
     delete merged.dueRef
   }
-  const parsed = SCHEMAS[collection].safeParse(merged)
+  const parsed = SCHEMAS[collection].safeParse(collection === 'items' ? idempotentItemData(merged) : merged)
   if (!parsed.success) throw apiError(422, `Неверный документ: ${parsed.error.issues.map((i) => `${i.path.join('.') || '—'}: ${i.message}`).join('; ').slice(0, 400)}`)
-  const stored = collection === 'items' ? packB64(parsed.data as Record<string, unknown>) : parsed.data
+  const stored = collection === 'items' ? packForStore(parsed.data as Record<string, unknown>) : parsed.data
   const json = JSON.stringify(stored)
-  if (Buffer.byteLength(json) > MAX_DOC_BYTES) throw apiError(422, 'Документ больше 48 КБ')
+  if (Buffer.byteLength(json) > MAX_DOC_BYTES) throw apiError(422, `Документ больше ${MAX_DOC_BYTES / 1024} КБ`)
   authorize(actor, collection, before, parsed.data as Record<string, unknown>, data, { inbox, server: !owner && serverItem, now: at.getTime(), takeover: opts.takeover, release: opts.release })
   const version = (row?.version ?? 0) + 1
   if (row) await w.updateDoc(collection, id, { dataJson: json, version, updatedBy: actor.name })
@@ -440,7 +484,7 @@ export async function writeDocIn(
   if (collection === 'items' && checkRow) {
     const checkData = JSON.parse(checkRow.dataJson) as Record<string, unknown>
     if (typeof checkData.ownerAt === 'string' && typeof checkData.answerCmdHash === 'string') {
-      const nextHash = cmdFingerprint(unpackB64(parsed.data as Record<string, unknown>))
+      const nextHash = cmdFingerprint(idempotentItemData(unpackB64(parsed.data as Record<string, unknown>)))
       if (nextHash !== checkData.answerCmdHash) {
         const nextCheck = { ...checkData, answerCmdHash: nextHash, cmdChangedAt: at.toISOString() }
         const nextJson = JSON.stringify(nextCheck)
@@ -610,9 +654,9 @@ export async function movePlanDocs(actor: Actor, opts: { dryRun?: boolean } = {}
 
 export async function importDoc(collection: Collection, id: string, data: Record<string, unknown>, source: string, all?: readonly Product[]): Promise<'added' | 'kept' | 'invalid'> {
   if (!DOC_ID.test(id)) return 'invalid'
-  const parsed = SCHEMAS[collection].safeParse(data)
+  const parsed = SCHEMAS[collection].safeParse(collection === 'items' ? idempotentItemData(data) : data)
   if (!parsed.success) return 'invalid'
-  const json = JSON.stringify(collection === 'items' ? packB64(parsed.data as Record<string, unknown>) : parsed.data)
+  const json = JSON.stringify(collection === 'items' ? packForStore(parsed.data as Record<string, unknown>) : parsed.data)
   const pairCol = collection === 'checks' ? 'items' : collection === 'items' ? 'checks' : null
   // Справочник — до транзакции (внутри неё чтения только через w); проверка «уже есть» — внутри, рядом со вставкой.
   const products = all ?? (await listProducts())

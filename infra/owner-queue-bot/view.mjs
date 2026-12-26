@@ -140,7 +140,7 @@ function listKeyboard(list) {
 export function sectionView(snap, kind, { page = 0, showDone = false } = {}) {
   const s = sectionOf(snap, kind);
   const all = snap.items.filter((it) => it.kind === kind);
-  const doneCount = all.filter((it) => it.done).length;
+  const doneCount = typeof s.done === 'number' ? s.done : all.filter((it) => it.done).length;
   const list = showDone ? all : all.filter((it) => !it.done);
   const pages = Math.max(1, Math.ceil(list.length / PAGE));
   const p = Math.min(Math.max(0, page), pages - 1);

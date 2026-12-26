@@ -18,6 +18,7 @@ import {
   writeSetting,
 } from '../settings/store'
 import { resolveReceiver } from '../reports/deliver'
+import { initSentry } from '../sentry'
 
 const safeMask = (enc: string | null) => {
   if (!enc) return null
@@ -87,6 +88,7 @@ export const settingsRoutes = new Hono<AppEnv>()
   .put('/general', requireRole('owner'), async (c) => {
     const body = await parseBody(c, generalSettingsSchema)
     await writeSetting('general', body)
+    await initSentry()
     await logActivity('config', 'Изменены общие настройки', c.get('user').email, '/settings')
     return c.json({ general: body })
   })

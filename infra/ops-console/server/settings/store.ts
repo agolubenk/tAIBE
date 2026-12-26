@@ -68,6 +68,13 @@ export const generalSettingsSchema = z.object({
     .default('Europe/Minsk'),
   /** URL «пульса» (healthchecks.io и т. п.): консоль пингует его раз в минуту; нет пингов — внешний сервис бьёт тревогу. */
   heartbeatUrl: z.string().max(500).default(''),
+  /** DSN Sentry (проект очереди задач): ошибки, замеры и пульсы Crons консоли. Пусто — Sentry выключен (или SENTRY_DSN из env). */
+  sentryDsn: z
+    .string()
+    .trim()
+    .max(500)
+    .refine((v) => !v || /^https?:\/\/[^@\s]+@[^/\s]+(\/[^\s]*)?\/\d+$/.test(v), 'нужен DSN Sentry вида https://<key>@<host>/<project>')
+    .default(''),
   /**
    * Потолок сессии SSO-учётки при сбое сверки с платформой, минут: 0 — OFF (не ограничивать).
    * Продукт не подтверждал доступ дольше потолка — 401, сессию не удаляем (OPSP-8).

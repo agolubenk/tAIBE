@@ -4,10 +4,12 @@
  */
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
+import { upgradeWebSocket } from '@hono/node-server'
 import { z } from 'zod'
 import { apiError } from '../http-types'
 import { parseBody } from '../lib/validate'
 import { requireQueueActor, requireScope, type QueueEnv } from '../queue/auth'
+import { subscribeQueue } from '../queue/events'
 import { mergeInfo, mergeItem, redeploy } from '../queue/github'
 import { beatProduct, beatRelay, readRelay, relayBeatSchema } from '../queue/relay'
 import { acceptNotify, notifySchema } from '../queue/notify'
@@ -18,7 +20,7 @@ import { filesRoutes } from './queue-files'
 import { etagMatches } from '../queue/etag'
 import { acceptsGzip, GZIP_MIN_BYTES, gzipJson, gzipListOnce } from '../queue/list-gzip'
 import { collectionTag, listDocs, listOpenItems, openItemsTag, type DocList } from '../queue/list'
-import { changesSince, CURSOR, eventCursor, listsWithCursor } from '../queue/changes'
+import { changesSince, CURSOR, cursorEpoch, eventCursor, listsWithCursor } from '../queue/changes'
 import { changesPage } from '../queue/changes-pages'
 import { changeItemProduct, changeWorkProduct } from '../queue/product-change'
 import { historyQuery, historyReplyBody } from '../queue/history-view'
@@ -50,6 +52,56 @@ function collectionOf(raw: string): Collection {
 
 export const queueRoutes = new Hono<QueueEnv>()
 queueRoutes.use('*', requireQueueActor)
+
+/**
+ * Живые события очереди (docs/specs/queue-rust.md, фаза 2): страница /queue слушает WebSocket вместо опроса раз в 4 с,
+ * бот — тот же канал. Авторизация та же, что у API: токен очереди (Bearer или ?token=) либо сессия владельца.
+ * Сервер шлёт `queue.ready` сразу после подключения и `queue.changed` на каждую запись oqWrite (server/queue/events.ts).
+ */
+queueRoutes.get(
+  '/ws',
+  upgradeWebSocket((c) => {
+    const actor = c.get('oqActor')
+    let unsubscribe: (() => void) | null = null
+    let open = true
+    const send = (ws: { send: (data: string) => void }, body: unknown) => {
+      if (!open) return
+      try {
+        ws.send(JSON.stringify(body))
+      } catch {
+        // клиент уже отвалился; отписку сделает onClose
+      }
+    }
+    return {
+      onOpen(_evt, ws) {
+        send(ws, { jsonrpc: '2.0', method: 'queue.ready', params: { actor: actor.name, products: actor.products } })
+        unsubscribe = subscribeQueue((event) => {
+          send(ws, { jsonrpc: '2.0', method: 'queue.changed', params: event })
+        })
+      },
+      onMessage(evt, ws) {
+        if (typeof evt.data !== 'string') return
+        let msg: { method?: string; id?: unknown }
+        try {
+          msg = JSON.parse(evt.data) as { method?: string; id?: unknown }
+        } catch {
+          return
+        }
+        if (msg?.method === 'queue.ping') send(ws, { jsonrpc: '2.0', id: msg.id ?? null, result: { pong: true } })
+      },
+      onClose() {
+        open = false
+        unsubscribe?.()
+        unsubscribe = null
+      },
+      onError() {
+        open = false
+        unsubscribe?.()
+        unsubscribe = null
+      },
+    }
+  }),
+)
 
 // Области — и на маршруте, и в хранилище (server/queue/store.ts): одна проверка не держится на другой.
 /** Обрезка потолком — полями рядом с docs и только когда она была: без обрезки JSON прежний, только { docs }. */
@@ -135,9 +187,9 @@ queueRoutes.get('/changes', requireScope('read', 'agent'), async (c) => {
       return { full: true, cursor, collections: Object.fromEntries(cols.map((col) => [col, listBody(lists[col]!)])) }
     }
     if (!acceptsGzip(c.req.header('accept-encoding'))) return c.json(await build(), 200, noStore)
-    // Тег — теги видимых коллекций и текущий курсор журнала: тело несёт общий курсор, и без него в теге кэш отдавал
-    // бы старый курсор после событий чужих продуктов — 410 по кругу (queue/changes.ts, eventCursor).
-    const tags = [...(await Promise.all(cols.map((col) => collectionTag(col, products)))), String(await eventCursor())].join(',')
+    // Тег — теги видимых коллекций, текущий курсор журнала и поколение базы: тело несёт общий курсор, и без них в теге
+    // кэш отдавал бы старый курсор после событий чужих продуктов или новой миграции — 410 по кругу (queue/changes.ts).
+    const tags = [...(await Promise.all(cols.map((col) => collectionTag(col, products)))), String(await eventCursor()), await cursorEpoch()].join(',')
     const gz = gzipListOnce(`changes:${cols.join(',')}|${visibilityKey(products)}`, tags, build)
     return c.body(await gz.body, 200, { ...noStore, 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' })
   }

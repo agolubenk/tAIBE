@@ -35,6 +35,15 @@ export interface OpsEnv {
   oqPgUrl: string | undefined
   /** Принудительный старт первичной при отставании второго хранилища (§5.3) — только шаг ранбука. */
   oqStoreForce: boolean
+  /** Адрес Rust-ядра очереди (docs/specs/queue-rust.md, фаза 2); пусто — события только внутри процесса консоли. */
+  queueRustUrl: string | undefined
+  /** Общий секрет Node → Rust `POST /notify` (QUEUE_RUST_INTERNAL_TOKEN). */
+  queueRustInternalToken: string | undefined
+  /**
+   * Упаковка общей Base64-основы cmd/cmd2 полем b64 (OPS-18 AC-2). По умолчанию выключена: откат на прежний
+   * образ консоли иначе показал бы в командах литерал {{b64}}. Чтение упакованного работает всегда.
+   */
+  oqB64Pack: boolean
   /** 32 байта для AES-256-GCM (из base64/hex/любой строки — нормализуется sha256). */
   encryptionKey: Buffer
   /** Bearer для /api/cron/tick (Vercel Cron шлёт `Authorization: Bearer $CRON_SECRET`). */
@@ -79,6 +88,11 @@ export interface OpsEnv {
   ssoClientSecret: string
   /** Файлы к входящим очереди (owner-queue): каталог и лимиты — переменные OQ_FILES_*, см. server/queue/files. */
   oqFiles: OqFilesConfig
+  /** Sentry (проект очереди задач): DSN (или пусто — настройка «Sentry: DSN» в общих настройках), окружение, релиз, доля замеров. */
+  sentryDsn: string | undefined
+  sentryEnvironment: string
+  sentryRelease: string | undefined
+  sentryTracesSampleRate: number
 }
 
 function readKey(raw: string | undefined, isProduction: boolean): Buffer {
@@ -96,6 +110,13 @@ function readInt(raw: string | undefined, fallback: number, min: number, max: nu
   const n = Number(raw)
   if (!Number.isFinite(n)) return fallback
   return Math.min(max, Math.max(min, Math.trunc(n)))
+}
+
+/** Доля замеров Sentry — от 0 до 1; нечисловое значение — значение по умолчанию. */
+function readRate(raw: string | undefined, fallback: number): number {
+  const n = Number(raw)
+  if (!Number.isFinite(n)) return fallback
+  return Math.min(1, Math.max(0, n))
 }
 
 const MB = 1024 * 1024
@@ -132,6 +153,9 @@ export function getEnv(): OpsEnv {
     oqStore,
     oqPgUrl: e.OQ_PG_URL?.trim() || undefined,
     oqStoreForce: e.OQ_STORE_FORCE === '1' || e.OQ_STORE_FORCE === 'true',
+    queueRustUrl: (e.QUEUE_RUST_URL ?? '').trim().replace(/\/+$/, '') || undefined,
+    queueRustInternalToken: e.QUEUE_RUST_INTERNAL_TOKEN?.trim() || undefined,
+    oqB64Pack: e.OQ_B64_PACK === '1' || e.OQ_B64_PACK === 'true',
     encryptionKey: readKey(e.OPS_ENCRYPTION_KEY, isProduction),
     cronSecret: e.OPS_CRON_SECRET || e.CRON_SECRET || undefined,
     bootstrapEmail: e.OPS_ADMIN_EMAIL?.trim().toLowerCase() || undefined,
@@ -166,6 +190,10 @@ export function getEnv(): OpsEnv {
       freeReserveBytes: readInt(e.OQ_FILES_FREE_RESERVE_MB, 1024, 0, 1_000_000) * MB,
       kinds: (e.OQ_FILES_KINDS ?? 'image,pdf,doc,sheet,text').split(',').map((k) => k.trim()).filter(Boolean),
     },
+    sentryDsn: e.SENTRY_DSN?.trim() || undefined,
+    sentryEnvironment: e.SENTRY_ENVIRONMENT?.trim() || e.NODE_ENV || 'development',
+    sentryRelease: e.SENTRY_RELEASE?.trim() || (e.TAIBE_SHA?.trim() ? `ops-console@${e.TAIBE_SHA.trim().slice(0, 12)}` : undefined),
+    sentryTracesSampleRate: readRate(e.SENTRY_TRACES_SAMPLE_RATE, 0.2),
   }
   return cached
 }

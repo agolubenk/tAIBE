@@ -75,6 +75,18 @@ export function GeneralForm({ data }: { data: SettingsResponse }) {
             />
           </Field>
           <Field
+            label="Sentry: DSN проекта очереди"
+            wide
+            hint="DSN из Sentry (hrhelper-1s → taibe-owner-queue): ошибки, замеры /api и пульс Crons. Пусто — Sentry выключен; SENTRY_DSN из окружения главнее."
+          >
+            <Input
+              value={d.sentryDsn}
+              disabled={!owner}
+              onChange={(e) => set('sentryDsn', e.target.value)}
+              placeholder="https://<key>@o….ingest.de.sentry.io/<project>"
+            />
+          </Field>
+          <Field
             label="Потолок входа через платформу при сбое, мин"
             hint="Продукт не подтверждал доступ дольше — 401 (сессию не удаляем): 0 — OFF. Действия владельца через платформу на сбое запрещены всегда."
           >

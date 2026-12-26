@@ -10,9 +10,10 @@ import { describe, expect, it } from 'vitest'
 import { OPEN_RULE_JS, oqItemState } from '../server/queue/open-rule'
 import { PRODUCTS_JS } from '../server/queue/page-products'
 import { ENHANCE_JS, SHIM_JS } from '../server/queue/page-scripts'
-import { queueCsp } from '../server/queue/page'
+import { queueCsp, queuePageBuild } from '../server/queue/page'
+import { PAGE_SCRIPT } from '../server/queue/page-script'
 
-const html = readFileSync(join(__dirname, '../server/queue/page.html'), 'utf8')
+const html = queuePageBuild().html + '\n' + PAGE_SCRIPT
 
 type Track = { id: string; name: string; c: string; order: number | null; archived?: boolean }
 type Card = { key: string; ws: string; archived: boolean; t: string; k: string; s: string; st: string; c: string; closed: boolean; review: boolean }
@@ -36,6 +37,12 @@ type Pure = {
   inboxCreateOnce: (db: FakeDb, item: Record<string, unknown>, state: { draftId: string | null; draftSent: boolean }, newId: () => string) => Promise<string | null>
   linkHostNote: (label: string, href: string) => string
   prototypesOf: (d: Record<string, unknown>) => { href: string; text: string }[]
+  grillingOf: (d: Record<string, unknown>) => null | {
+    questions: { id: string; title: string; hint: string; options: { id: string; label: string; hint: string }[] }[]
+    conflicts: { a: { q: string; option?: string }; b: { q: string; option?: string }; message?: string }[]
+  }
+  grillingConflicts: (g: unknown, answers: unknown) => { a: string; b: string; message: string }[]
+  grillingProgress: (g: unknown, answers: unknown) => { answered: number; total: number }
   dateSpecOf: (d: Record<string, unknown>) => { mode: string; label: string } | null
   datesSummary: (spec: { mode: string; label: string }, dates: { from?: string; to?: string } | null) => string
   revealInvisible: (s: string) => string
@@ -60,7 +67,6 @@ type Pure = {
   placeRoadmapLabels: (items: { x: number; prio: number }[], laneW: number, labelW: number, gap: number) => ('up' | 'dn' | null)[]
   roadmapBefore: <T extends Row>(late: T[], ms: T[], a: Date) => T[]
   targetFromHash: (hash: string) => string
-  itemIdHtml: (id: string, origin: string) => string
   lineTail: (s: string, max: number) => string
   lineHtml: (s: string) => string
   devTiles: (products: unknown, view: string, names: Record<string, string> | null, nowMs: number) => [string, string, boolean][]
@@ -91,12 +97,13 @@ function pure(): Pure {
     etaLate: fn('etaLate'), etaLateTag: fn('etaLateTag'),
     classifyOwnText: fn('classifyOwnText'), inboxTitleOf: fn('inboxTitleOf'), inboxDraftId: fn('inboxDraftId'), inboxItemOf: fn('inboxItemOf'),
     inboxConflictOutcome: fn('inboxConflictOutcome'), inboxCreateOnce: fn('inboxCreateOnce'), linkHostNote: fn('linkHostNote'),
-    prototypesOf: fn('prototypesOf'), dateSpecOf: fn('dateSpecOf'), datesSummary: fn('datesSummary'),
+    prototypesOf: fn('prototypesOf'), grillingOf: fn('grillingOf'), grillingConflicts: fn('grillingConflicts'), grillingProgress: fn('grillingProgress'),
+    dateSpecOf: fn('dateSpecOf'), datesSummary: fn('datesSummary'),
     revealInvisible: fn('revealInvisible'), inboxHotkey: fn('inboxHotkey'), snapshotIsStale: fn('snapshotIsStale'),
     itemState: fn('itemState'), isDone: fn('isDone'), orderItems: fn('orderItems'), listOfKind: fn('listOfKind'), layoutOf: fn('layoutOf'), relayItemState: fn('relayItemState'), holderState: fn('holderState'), agentFieldsInto: fn('agentFieldsInto'), ownerSnapshotApplies: fn('ownerSnapshotApplies'),
     ownerFieldsInto: fn('ownerFieldsInto'), ownerAnswerOf: fn('ownerAnswerOf'), markOwnAnswer: fn('markOwnAnswer'),
     tipHtml: fn('tipHtml'), roadmapLabelMode: fn('roadmapLabelMode'), rmWindowWeeks: fn('rmWindowWeeks'), roadmapMonthLabel: fn('roadmapMonthLabel'),
-    placeRoadmapLabels: fn('placeRoadmapLabels'), roadmapBefore: fn('roadmapBefore'), targetFromHash: fn('targetFromHash'), itemIdHtml: fn('itemIdHtml'),
+    placeRoadmapLabels: fn('placeRoadmapLabels'), roadmapBefore: fn('roadmapBefore'), targetFromHash: fn('targetFromHash'),
     lineTail: fn('lineTail'), lineHtml: fn('lineHtml'), devTiles: fn('devTiles'),
   }
 }
@@ -345,10 +352,13 @@ describe('совместимость с ботом очереди', () => {
     expect(html.slice(report, dialog)).toContain('</table>')
   })
 
-  it('«Как пользоваться» — внутри <header>: бот читает его как header .howto', () => {
+  it('«Как пользоваться» — внутри <header>: бот читает его как header .howto, свёрнуто по умолчанию', () => {
     const howto = html.indexOf('<div class="howto">')
     expect(howto).toBeGreaterThan(0)
     expect(html.lastIndexOf('<header', howto)).toBeGreaterThan(html.lastIndexOf('</header>', howto))
+    expect(html).toContain('<details class="howto-d" id="howto-d">')
+    expect(html).not.toContain('<details class="howto-d" id="howto-d" open>')
+    expect(html).not.toContain("document.getElementById('howto-d').open = false")
   })
 
   it('на время скриншотов бот сужает .wrap — две колонки выключаются, а с 1400 px включаются даже с полосой прокрутки', () => {
@@ -843,6 +853,11 @@ describe('grilling-карточки: прототипы в iframe и поле в
     expect(html).toContain("protoDlg.setAttribute('open', '')")
   })
 
+  it('клик по полю даты открывает нативный календарь (showPicker)', () => {
+    expect(html).toContain("closest('.date-input')")
+    expect(html).toContain('dpick.showPicker()')
+  })
+
   it('режимы поля дат: интервал, «до» или конкретная дата', () => {
     const { dateSpecOf, datesSummary } = pure()
     expect(dateSpecOf({ dates: { mode: 'range', label: 'Период' } })).toEqual({ mode: 'range', label: 'Период' })
@@ -854,6 +869,43 @@ describe('grilling-карточки: прототипы в iframe и поле в
     expect(datesSummary({ mode: 'until', label: '' }, { to: '2027-01-15' })).toBe('до 15.01.2027')
     expect(datesSummary({ mode: 'on', label: '' }, { from: '2027-01-20' })).toBe('20.01.2027')
     expect(datesSummary({ mode: 'range', label: '' }, null)).toBe('')
+  })
+
+  it('UX grilling: прогресс, радио-семантика, свой вариант как выбор, конфликты и копирование', () => {
+    const { grillingOf, grillingConflicts, grillingProgress } = pure()
+    const g = grillingOf({
+      grilling: {
+        questions: [
+          { id: 'q1', title: 'Первый', options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] },
+          { id: 'q2', title: 'Второй', options: [{ id: 'x', label: 'X' }] },
+        ],
+        conflicts: [
+          { a: { q: 'q1', option: 'b' }, b: { q: 'q2', option: 'x' }, message: 'B и X несовместимы' },
+          { bad: true },
+        ],
+      },
+    })
+    expect(g && g.conflicts).toEqual([{ a: { q: 'q1', option: 'b' }, b: { q: 'q2', option: 'x' }, message: 'B и X несовместимы' }])
+    expect(grillingConflicts(g, { q1: { option: 'b' }, q2: { option: 'x' } })).toEqual([{ a: 'q1', b: 'q2', message: 'B и X несовместимы' }])
+    expect(grillingConflicts(g, { q1: { option: 'a' }, q2: { option: 'x' } })).toEqual([])
+    expect(grillingProgress(g, { q1: { option: 'a' } })).toEqual({ answered: 1, total: 2 })
+    expect(grillingProgress(g, { q1: { option: '__custom', text: ' ' } })).toEqual({ answered: 0, total: 2 })
+    expect(html).toContain('role="radiogroup"')
+    expect(html).toContain('gopt-custom')
+    expect(html).toContain('class="grill-progress"')
+    expect(html).toContain('class="grill-conflicts"')
+    expect(html).toContain('class="grill-copy"')
+    expect(html).toContain('data-preset="week"')
+    expect(html).toContain('id="proto-open"')
+  })
+
+  it('ответы grilling-карточки уходят на сервер в ответе владельца', () => {
+    const { ownerAnswerOf } = pure()
+    const out = ownerAnswerOf({ answers: { q1: { option: 'a' }, q2: { option: '__custom', text: 'свой вариант' }, empty: {} }, done: true, choice: 'grilled' })
+    expect(out.answers).toEqual({ q1: { option: 'a' }, q2: { option: '__custom', text: 'свой вариант' } })
+    expect(out.done).toBe(true)
+    expect(out.choice).toBe('grilled')
+    expect(ownerAnswerOf({})).not.toHaveProperty('answers')
   })
 
   it('даты ответа переживают снимок и сохраняются в ответе владельца', () => {
@@ -1069,18 +1121,15 @@ describe('роадмап по неделям: подписи не налезаю
 describe('переход к пункту по ссылке «#item=<id>» (колонка «Связь» на /deploys)', () => {
 
   it('id пункта на карточке: код, копия id и ссылка, которую открывает #item= (владелец 19.12)', () => {
-    const { itemIdHtml, targetFromHash } = pure()
-    const h = itemIdHtml('d-20261219-worktrees', 'https://ops.example')
-    expect(h).toContain('<code>d-20261219-worktrees</code>')
-    expect(h).toContain('data-copy="https://ops.example/queue#item=d-20261219-worktrees"')
-    expect(h.match(/class="copy"/g)).toHaveLength(2)
-    const odd = itemIdHtml('m-1:a@b+c', 'https://ops.example')
-    const link = /data-copy="([^"]+)"/.exec(odd)?.[1] ?? ''
-    expect(targetFromHash(new URL(link).hash)).toBe('m-1:a@b+c')
-    expect(itemIdHtml('<x>"', '')).not.toMatch(/<x>|"<|""/)
-    // Карточка рисует строку id после заголовка, вне .chips и .item-body (их читает бот); копия берёт data-copy
-    expect(html).toContain("esc(it.title) + '</h3>' + itemIdHtml(it.id, location.origin) +")
-    expect(html).toContain("var text = b.dataset.copy || (code ? code.textContent : '');")
+    const { targetFromHash } = pure()
+    expect(targetFromHash(new URL('https://ops.example/queue#item=m-1:a@b+c').hash)).toBe('m-1:a@b+c')
+    // Карточка рисует мини-группу id/ссылка/история в шапке, вне .chips и .item-body (их читает бот);
+    // ссылка собирается из origin и #item=, id экранируется.
+    expect(html).toContain('class="mini-group"')
+    expect(html).toContain('class="mini-id"')
+    expect(html).toContain('data-copy-id="\' + esc(it.id) + \'"')
+    expect(html).toContain('data-copy-link="\' + esc(it.id) + \'"')
+    expect(html).toContain("copyText(location.origin + location.pathname + '#item=' + encodeURIComponent(linkId), clink)")
   })
   it('id из хэша — только по шаблону id документа: кавычки и скобки не попадут в селектор', () => {
     const { targetFromHash } = pure()
@@ -1124,7 +1173,7 @@ describe('шапка, Гант и справка (просьба владель�
     expect(bar).toMatch(/id="reports-open"[^>]*aria-label="Отчёты" title="[^"]+">/)
     // Значки — украшение: экранный диктор читает подпись кнопки, а не svg.
     expect(bar).toMatch(/id="layout-btn" aria-label="Одной очередью" title="[^"]+">/)
-    expect(bar.match(/<svg class="hb-ico"[^>]*aria-hidden="true"/g)?.length).toBe(3)
+    expect(bar.match(/<svg class="hb-ico"[^>]*aria-hidden="true"/g)?.length).toBe(4)
   })
 
   it('Гант: строка шириной со шкалу — липкое название не уезжает при прокрутке вбок', () => {
@@ -1366,11 +1415,14 @@ describe('раскладка «Одной очередью» / «По разде
     expect(html).toContain("if (qc) qc.textContent = queueReady() ? qk + ' из ' + qn : '…';")
   })
 
-  it('метка вида — у четырёх видов, вне строки чипов (её читает бот), видна только в общем списке', () => {
+  it('шапка карточки — три уровня: раздел / id,ссылка,история; название; продукт / от кого', () => {
     expect(html).toContain("var KIND_NAME = { decision: 'Решение', merge: 'Мёрж', server: 'На сервере', check: 'Проверить руками' };")
-    expect(html).toContain(`'" data-kind="' + esc(it.kind) + '"><div class="item-head">' + kindHtml + '<h3 class="item-title">'`)
-    expect(html).toContain('.item-kind { display: none; }')
-    expect(html).toMatch(/#sec-queue \.item-kind \{ display: inline-block;/)
+    expect(html).toContain('<div class="item-head-row item-head-top">\' + kindHtml')
+    expect(html).toContain('.item-kind { display: inline-block;')
+    expect(html).toContain('.item-head { display: flex; flex-direction: column;')
+    expect(html).toContain('.item-head-top .mini-group { margin-left: auto; }')
+    expect(html).toContain('<div class="item-head-row item-head-bottom"><div class="item-meta-left"></div>')
+    expect(html).toContain("var srcChips = allChips.filter(function (c) { return /^от: /.test(c[0]); });")
   })
 
   it('переходы «Очередь → вид» одной очередью ведут к пункту в общем списке, «К решениям ↓» — к общему списку', () => {
@@ -1412,9 +1464,33 @@ describe('раскладка «Одной очередью» / «По разде
     expect(calls).toHaveLength(2)
   })
 
+  it('«Показать ожидающие» — кнопка в шапке (desktop) и строка меню «Очередь» (телефон)', () => {
+    expect(html).toContain('id="waiting-btn"')
+    expect(html).toContain('data-proxy="waiting-btn"')
+    expect(html).toContain('id="waiting-n"')
+    expect(html).toContain('body:not(.show-waiting) .item.is-waiting:not(.is-target) { display: none; }')
+    expect(html).toContain('.hb-waiting[aria-pressed="true"]')
+    expect(html).toContain("el.classList.toggle('is-waiting', waiting)")
+    expect(phone).toContain('.hb-nav .hb-layout, .hb-memos, .hb-waiting { display: none; }')
+  })
+
   it('телефон: кнопка — значок 40 px (касание не меньше 36 px), шапка не раздвигается', () => {
     expect(phone).toMatch(/\.hb-compose, \.hb-reports, \.hb-theme, \.hb-layout \{ flex: none; width: 40px;/)
     expect(html).toMatch(/\.hb-btn \{[^}]*min-height: 40px;/)
+  })
+
+  it('телефон: тема — отдельная кнопка шапки, «Памятки» — строкой меню, верх страницы компактнее', () => {
+    expect(phone).toContain('.hb-nav .hb-layout, .hb-memos, .hb-waiting { display: none; }')
+    expect(phone).not.toContain('.head-bar .hb-theme')
+    expect(phone).toContain('.jump-phone.jump-theme { display: none; }')
+    expect(html).toContain('<li class="jump-phone jump-memos"><button type="button" class="jump-act" data-proxy="memos-open">Памятки</button></li>')
+    expect(phone).toContain('.page-head .lede { display: none; }')
+    expect(phone).toContain('.wrap { padding-top: 14px; gap: 16px; }')
+  })
+
+  it('«Отчёты» на телефоне помнят прокрутку между открытиями', () => {
+    expect(html).toContain("reportsDlg.addEventListener('scroll', function () { reportsScroll = reportsDlg.scrollTop; }, { passive: true });")
+    expect(html).toContain('reportsDlg.scrollTop = reportsScroll;')
   })
 
   it('подпись продукта и отбор по продукту — и у пунктов общего списка', () => {

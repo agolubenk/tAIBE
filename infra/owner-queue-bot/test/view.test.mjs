@@ -242,6 +242,42 @@ test('snapshotPage(ids) разбирает только эти пункты, б�
   }
 });
 
+test('полный снимок: тела только у открытых, из выполненных — последние 20 на раздел, полное число — в sections[].done', async () => {
+  const { snapshotPage } = await import('../frame-scripts.mjs');
+  const saved = { window: globalThis.window, document: globalThis.document, CSS: globalThis.CSS };
+  const el = (id, done) => ({
+    dataset: { id, src: 'db' }, classList: { contains: (c) => c === 'is-done' && done }, closest: () => ({ dataset: { section: 'decision' } }),
+    querySelector: () => null, querySelectorAll: () => [],
+  });
+  const doneEls = Array.from({ length: 25 }, (_, i) => el('d-done-' + i, true));
+  const all = [el('d-open', false), ...doneEls];
+  const secEl = { dataset: { section: 'decision' }, querySelector: () => null, querySelectorAll: (sel) => (sel === '.item[data-id].is-done:not(.is-waiting)' ? doneEls : []) };
+  globalThis.document = {
+    querySelector: (sel) => { const m = /data-id="([^"]+)"/.exec(sel); if (!m) return null; return all.find((e) => e.dataset.id === m[1]) || null; },
+    querySelectorAll: (sel) => (sel === '.item[data-id]' ? all : sel === 'section[data-section]' ? [secEl] : []),
+    getElementById: () => null,
+  };
+  globalThis.window = {};
+  globalThis.CSS = { escape: (s) => s };
+  try {
+    const snap = snapshotPage();
+    const full = snap.items;
+    const open = full.find((it) => it.id === 'd-open');
+    assert.ok(Array.isArray(open.parts), 'у открытого пункта тело есть');
+    const done = full.filter((it) => it.done);
+    assert.equal(done.length, 20, 'выполненных в полном снимке — окно 20, не все 25');
+    assert.equal(done[0].id, 'd-done-5', 'окно — последние выполненные');
+    assert.equal(done[0].parts, undefined, 'в полном снимке у выполненного нет тела');
+    assert.equal(done[0].title !== undefined, true, 'строка списка остаётся');
+    assert.equal(snap.sections[0].done, 25, 'полное число выполненных — для кнопки');
+    assert.ok(Array.isArray(snapshotPage(['d-done-0']).items[0].parts), 'по ids тело приходит и у выполненного');
+  } finally {
+    globalThis.window = saved.window;
+    globalThis.document = saved.document;
+    globalThis.CSS = saved.CSS;
+  }
+});
+
 test('держатель входящего (карточка HR xuc5csrv): «молчит» — 🔇 в списке открытых и жирная строка в карточке; «в сети» — строка без знака', () => {
   const silent = item({ id: 'i-1', kind: 'inbox', title: 'Входящее 1', options: [], agentStatus: 'doing', agentStatusText: 'в работе',
     holder: '🔇 Держатель r.ab12 молчит 5 ч — координатор передаст пункт живой сессии (проверка в 09:30)' });

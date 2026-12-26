@@ -62,9 +62,18 @@ export function snapshotPage(ids) {
   }
 
   const only = Array.isArray(ids) ? ids : null;
+  const secEls = Array.from(document.querySelectorAll('section[data-section]'));
+  const DONE_KEEP = 20;
+  const keptDone = new Set();
+  if (!only) {
+    for (const s of secEls) {
+      const doneEls = Array.from(s.querySelectorAll('.item[data-id].is-done:not(.is-waiting)'));
+      for (const el of doneEls.slice(-DONE_KEEP)) keptDone.add(el);
+    }
+  }
   const els = only
     ? only.map((id) => document.querySelector('.item[data-id="' + CSS.escape(String(id)) + '"]')).filter(Boolean)
-    : Array.from(document.querySelectorAll('.item[data-id]'));
+    : Array.from(document.querySelectorAll('.item[data-id]')).filter((el) => !el.classList.contains('is-waiting') && (!el.classList.contains('is-done') || keptDone.has(el)));
   const items = els.map((el) => {
     const sec = el.closest('section[data-section]');
     const body = el.querySelector('.item-body');
@@ -73,14 +82,25 @@ export function snapshotPage(ids) {
     const st = ag && ag.classList.contains('on') ? ag.querySelector('.st') : null;
     const agSpans = ag ? ag.querySelectorAll('span') : [];
     const saved = el.querySelector('.saved');
-    return {
+    const done = el.classList.contains('is-done');
+    const base = {
       id: el.dataset.id,
       kind: sec ? sec.dataset.section : '',
       src: el.dataset.src === 'db' ? 'db' : 'seed',
       title: txt(el.querySelector('.item-title')),
       chips: Array.from(el.querySelectorAll('.chips .chip')).map((c) => txt(c)),
+      done,
+      agentStatus: st ? (Array.from(st.classList).find((c) => c.indexOf('st-') === 0) || '').slice(3) : '',
+      agentNote: st && agSpans[1] ? txt(agSpans[1]).replace(/^Агент:\s*/, '') : '',
+    };
+    // В полном снимке тело и поля только у открытых пунктов, а из выполненных — только последние 20 на
+    // раздел (для «Показать выполненные»). Выполненных в очереди тысячи: разбор DOM каждой карточки давал
+    // мегабайты JSON и секунды CPU на каждом 20-секундном опросе. Карточка выполненного пункта догружается
+    // снимком с ids, когда её открывают; полное число выполненных — в sections[].done.
+    if (done && !only) return base;
+    return {
+      ...base,
       parts: body ? parts(body) : [],
-      done: el.classList.contains('is-done'),
       options: Array.from(el.querySelectorAll('.opt')).map((b) => ({
         id: b.dataset.opt,
         label: (b.childNodes[0] ? b.childNodes[0].textContent : '').trim(),
@@ -93,21 +113,20 @@ export function snapshotPage(ids) {
       multiline: !!field && field.tagName === 'TEXTAREA',
       note: field ? field.value : '',
       summary: txt(el.querySelector('.summary-answer')),
-      agentStatus: st ? (Array.from(st.classList).find((c) => c.indexOf('st-') === 0) || '').slice(3) : '',
       agentStatusText: txt(st),
-      agentNote: st && agSpans[1] ? txt(agSpans[1]).replace(/^Агент:\s*/, '') : '',
-      // Метка держателя входящего (карточка HR xuc5csrv): «🟢 … в сети» или «🔇 … молчит N ч»; страница без неё — ''.
+      // Метка держателя входящего: «🟢 … в сети» или «🔇 … молчит N ч»; страница без неё — ''.
       holder: txt(el.querySelector('.holder-st:not([hidden])')),
       saved: txt(saved),
       saveErr: !!saved && saved.classList.contains('err'),
     };
   });
 
-  const sections = Array.from(document.querySelectorAll('section[data-section]')).map((s) => ({
+  const sections = secEls.map((s) => ({
     kind: s.dataset.section,
     title: txt(s.querySelector('h2.sec')),
     count: txt(s.querySelector('[data-count]')),
     note: txt(s.querySelector('.sec-note')),
+    done: s.querySelectorAll('.item[data-id].is-done:not(.is-waiting)').length,
   }));
 
   const report = Array.from(document.querySelectorAll('#report tbody tr')).map((tr) => {
@@ -207,6 +226,19 @@ export function settled() {
     if (typeof requestAnimationFrame === 'function' && !document.hidden) requestAnimationFrame(next);
     else next();
   });
+}
+
+/**
+ * Покой зеркала: анимации и переходы мгновенные, курсор не мигает (CSS — mirror-idle.mjs, CALM_CSS).
+ * Идемпотентно: стиль ставится один раз на документ и переживает перерисовку содержимого.
+ */
+export function calmPage(css) {
+  if (document.getElementById('oqb-calm')) return true;
+  const s = document.createElement('style');
+  s.id = 'oqb-calm';
+  s.textContent = css || '';
+  (document.head || document.documentElement).appendChild(s);
+  return true;
 }
 
 /** На время скриншотов — шире колонка, чтобы Гант и роадмап влезли без прокрутки. */
