@@ -158,14 +158,18 @@ fn assess_grilling(spec: &Value, answers: &Value, at: &str) -> Value {
     })
 }
 
+fn parse_ts(s: &str) -> Option<i64> {
+    chrono::DateTime::parse_from_rfc3339(s).ok().map(|d| d.timestamp_millis())
+}
+
 fn reblocks_after_answer(before: &Value, data: &Value) -> bool {
     if str_field(data, "agentStatus") != Some("blocked") {
         return false;
     }
-    let Some(owner_at) = str_field(before, "ownerAt") else { return false };
+    let Some(owner_at) = str_field(before, "ownerAt").and_then(parse_ts) else { return false };
     match str_field(before, "blockedAt") {
         None => true,
-        Some(blocked_at) => owner_at > blocked_at,
+        Some(blocked_at) => parse_ts(blocked_at).is_some_and(|b| owner_at > b),
     }
 }
 
@@ -372,6 +376,9 @@ pub fn write_doc(
         }
     }
     if let Some(v) = if_version {
+        if v < 0 {
+            return Err(WriteError::new(422, "ifVersion должен быть неотрицательным"));
+        }
         let current = row.as_ref().map(|r| r.version).unwrap_or(0);
         if current != v {
             return Err(WriteError::new(409, format!("Документ изменился (версия {current}, у вас {v}) — перечитайте и повторите")));
@@ -406,6 +413,9 @@ pub fn write_doc(
     } else {
         data.as_object().cloned().unwrap_or_default()
     };
+    if collection != "checks" {
+        merged.retain(|_, v| !v.is_null());
+    }
     if collection == "checks" {
         for key in ["answerCmdHash", "cmdChangedAt"] {
             match before_obj.get(key) {
@@ -492,6 +502,26 @@ pub fn delete_doc(path: &str, actor: &Actor, collection: &str, id: &str) -> Resu
         "insert into oq_events(at, actor, collection, doc_id, action, before_json, after_json, product) values (?1, ?2, ?3, ?4, 'delete', ?5, null, ?6)",
         params![now, actor.name, collection, id, row.data_json, row.product],
     ).map_err(|e| WriteError::new(500, format!("db: {e}")))?;
+    if collection == "items" {
+        if let Some(check) = select_doc(&tx, "checks", id)? {
+            let mut data = data_of(&check)?;
+            if let Some(obj) = data.as_object_mut() {
+                if obj.contains_key("cmdChangedAt") || obj.contains_key("answerCmdHash") {
+                    obj.remove("cmdChangedAt");
+                    obj.remove("answerCmdHash");
+                    let json = serde_json::to_string(&data).map_err(|e| WriteError::new(500, format!("json: {e}")))?;
+                    tx.execute(
+                        "update oq_docs set data_json = ?1, version = ?2, updated_at = ?3, updated_by = ?4 where collection = 'checks' and id = ?5",
+                        params![json, check.version + 1, now, actor.name, id],
+                    ).map_err(|e| WriteError::new(500, format!("db: {e}")))?;
+                    tx.execute(
+                        "insert into oq_events(at, actor, collection, doc_id, action, before_json, after_json, product) values (?1, ?2, 'checks', ?3, 'update', ?4, ?5, ?6)",
+                        params![now, actor.name, id, check.data_json, json, check.product],
+                    ).map_err(|e| WriteError::new(500, format!("db: {e}")))?;
+                }
+            }
+        }
+    }
     tx.commit().map_err(|e| WriteError::new(500, format!("db: {e}")))?;
     Ok(json!({"collection": collection, "id": id, "action": "delete"}))
 }
