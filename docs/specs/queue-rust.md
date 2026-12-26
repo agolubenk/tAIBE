@@ -1,97 +1,77 @@
-# Очередь на Rust: JSON-RPC 2.0 и WebSocket
+# Очередь на Rust: JSON-RPC 2.0, WebSocket и полный перенос бэкенда
 
 ## Зачем
 
-Веб-страница `/queue` сейчас опрашивает `/api/oq/v1/db/<коллекция>` каждые 4 секунды (30 в фоне), а Telegram-бот
-запускает headless Chromium и читает DOM той же страницы. Оба клиента получают данные через HTTP-опрос и
-рендеринг, поэтому изменение на сервере доходит до них с задержкой, а бот занимает сотни мегабайт памяти.
+Веб-страница `/queue` опрашивает `/api/oq/v1/db/<коллекция>` каждые 4 секунды, а Telegram-бот держит headless
+Chromium и читает DOM. Цель — один сервис на Rust поверх той же базы: быстрый JSON-RPC для агентов и бота,
+WebSocket для страницы и бота, без Node-прослойки для очереди.
 
-Цель миграции: один быстрый сервис на Rust поверх существующего хранилища очереди, который отдаёт данные по
-JSON-RPC 2.0 (агенты, бот, скрипты) и держит WebSocket-подписку (веб-страница, бот), без промежуточного DOM
-и без периодического опроса.
+## Что уже в Rust
 
-## Архитектура
+- `POST /rpc` — JSON-RPC 2.0: `queue.ping`, `queue.list`, `queue.get`, `queue.put`, `queue.patch`, `queue.delete`.
+- `GET /ws` — `queue.ready`, `queue.changed`; авторизация Bearer/`?token=`.
+- `POST /notify` — внутренний вход для Node на время перехода.
+- SQLite-хранилище `oq_docs`/`oq_events`/`oq_tokens`, продуктовые права, версии, базовая валидация, grilling-оценка.
+- Тесты: токены, видимость продуктов, put/patch/version conflict, поля владельца, grilling.
 
-```
-веб /queue ──WebSocket──┐
-агенты, бот ─JSON-RPC───┼── queue-rust ── SQLite oq_docs / oq_tokens
-внутренние события ─────┘        │
-                         broadcast-канал
-```
+## Что ещё в Node и должно переехать
 
-- `queue-rust` читает и (после следующих фаз) пишет ту же базу, что и Node-консоль.
-- Авторизация — существующие токены `oq_…` из `oq_tokens` (sha256 в базе), продуктовые права как в
-  `infra/ops-console/server/queue/products.ts`.
-- Событие об изменении коллекции уходит всем подписчикам WebSocket; клиент сам решает, перечитать ли коллекцию.
+| Блок | Node-файлы | Логика, которую нужно сохранить | Rust-модуль |
+| --- | --- | --- | --- |
+| Правила `checks` | `check-stamps.ts`, `open-rule.ts`, `grilling.ts` | поля владельца/агента, `agentAt`/`ownerAt`/`blockedAt`, «ждёт вас снова», grilling-оценка | `write/checks.rs` |
+| Захват входящих | `store.ts` (`authorize`, `WriteContext`) | `session`, `agentBy`, 12ч TTL, `takeover`, `release`, наследники линии | `write/claim.rs` |
+| Команды пункта | `item-cmd.ts`, `store.ts` (`packB64`, `unpackB64`, `cmdFingerprint`) | идемпотентный `systemd-run` (stop/reset-failed), общая Base64-строка `b64`, пересчёт `answerCmdHash` при смене команд | `write/item_cmd.rs` |
+| Сроки плана | `plan-end.ts` | агент не сдвигает `planEnd` без ответа `d-…-due…`; `dueRef`/`dueRefs`/`basePlanEnd` ведёт сервер | `write/plan_end.rs` |
+| Смена продукта | `product-change.ts` | перенос items/checks/work одной транзакцией, события в двух продуктах, запрет merge с вердиктом | `write/product.rs` |
+| Списки и дельта | `list.ts`, `changes.ts`, `changes-pages.ts`, `list-gzip.ts`, `etag.ts` | потолки 10k/16МБ, `?open=1`, `?product=`, ETag, курсор `<epoch>.<eventId>`, 410/resync | `query/lists.rs`, `query/changes.rs` |
+| История | `store.ts` (`docHistory`), `history-view.ts` | снимки before/after, пагинация, `fields=meta` | `query/history.rs` |
+| Вложения | `files/*.ts`, `routes/queue-files.ts` | лимиты на пункт и общий, дедупликация sha256, sniff типа, хранение на диске, срок, удаление | `files/*.rs` |
+| Автопередача | `relay.ts` | настройка `oq-relay`, сессии по продуктам, `relayed`, живость 3 мин | `state/relay.rs` |
+| Команда ролей | `team.ts` | настройка `oq-team-mac`, последняя отметка сторожа | `state/team.rs` |
+| Сессии Mac | `sessions.ts` | настройка `oq-sessions-mac`, строгая схема, срез по продуктам, 7 дней | `state/sessions.rs` |
+| Мёрж/деплой | `github.ts`, `merge-cmd.ts`, `prs.ts` | вердикт «Контроля» (`sha`, `base`), `--match-head-commit`, `[skip ci]`, репозиторий пункта, пауза 30 с, очередь деплоя | `github/*.rs` |
+| 2FA-события | `notify.ts` | токен `notify`, дедупликация, лимит 30/ч, Telegram-доставка | `notify/*.rs` |
+| Авторизация | `auth.ts` | Bearer-токены + сессия владельца консоли (cookie/CSRF), область `notify` отдельно | `auth.rs` |
+| Хранилище | `qstore.ts`, `oq-mirror.ts`, `oq-raw.ts`, `oq-write.ts` | режимы `sqlite`/`dual-sqlite`/`dual-pg`/`pg`, advisory lock, зеркало, настройки в SQLite | `store/*.rs` |
+| Страница `/queue` | `page*.ts`, `page.html` | HTML/CSS/JS страницы, ассеты с хешем, CSP, прототипы | `page/*.rs` или статика |
+| Прототипы | `prototypes.ts`, `routes/prototype.ts` | публичная раздача `/api/public/prototypes/<name>` | `page/prototypes.rs` |
 
-## Протокол
+## Архитектура Rust-сервиса
 
-### JSON-RPC 2.0 (`POST /rpc`)
+- `main.rs` — HTTP: `/rpc`, `/ws`, `/healthz`, внутренние входы, позже `/api/oq/v1/*` и `/queue`.
+- `rpc/` — JSON-RPC методы по домену: `queue.*`, `files.*`, `github.*`, `state.*`.
+- `write/` — правила записи: `checks`, `claim`, `item_cmd`, `plan_end`, `product`, `store`.
+- `query/` — списки, дельта, история, ETag/сжатие.
+- `store/` — SQLite/Postgres адаптер, транзакции, зеркало, события.
+- `auth/` — токены, сессии консоли, CSRF, продуктовые права.
+- `ws/` — Broadway-рассылка `queue.changed` и подписки по коллекциям/продуктам.
+- `files/` — метаданные, sniff, диск, лимиты.
+- `github/` — GitHub API, разбор `gh pr merge`, мёрж/деплой.
+- `state/` — relay, team, sessions, notify.
 
-Заголовок `Authorization: Bearer oq_…`.
+## Порядок переноса
 
-| метод | параметры | ответ |
-| --- | --- | --- |
-| `queue.ping` | — | `{ "pong": true }` |
-| `queue.list` | `{ collection: "items" \| "checks" \| "work" }` | `{ collection, docs: Doc[] }` |
-| `queue.get` | `{ collection, id }` | `Doc \| null` |
-
-`Doc` = `{ id, data, version, updatedAt, createdAt, product }`. Чужой продукт неотличим от отсутствующего
-документа: `queue.get` возвращает `null`, `queue.list` его не включает.
-
-Ошибки — стандартный объект JSON-RPC: `-32601` неизвестный метод, `-32602` неверные параметры,
-`-32003` нет области чтения. Отсутствующий или просроченный токен — HTTP 401 и код `-32001`.
-
-Следующие методы (фаза 2): `queue.put`, `queue.patch`, `queue.delete`, `queue.answers`, `queue.files`.
-
-### WebSocket (`GET /ws`)
-
-Подключение с `Authorization: Bearer oq_…` или `?token=oq_…`. Сразу после upgrade сервис присылает:
-
-```json
-{ "jsonrpc": "2.0", "method": "queue.ready", "params": { "actor": "token:…", "products": ["hr-helper"] } }
-```
-
-При изменении коллекции — уведомление:
-
-```json
-{ "jsonrpc": "2.0", "method": "queue.changed", "params": { "collection": "items", "id": "…" } }
-```
-
-Клиент в ответ сам решает, нужен ли ему свежий снимок (обычно — `queue.list` или страница сама вызывает
-`__oqRefresh`). Пока веб-страница подключается к Node-консоли, Node отправляет события в `POST /notify`
-Rust-сервиса.
-
-### Внутренний вход (`POST /notify`)
-
-До перевода записи в Rust Node-консоль после успешной записи в БД уведомляет сервис:
-
-```http
-POST /notify
-Authorization: Bearer <QUEUE_RUST_INTERNAL_TOKEN>
-Content-Type: application/json
-
-{ "collection": "items", "id": "taibe-m-93" }
-```
-
-Если `QUEUE_RUST_INTERNAL_TOKEN` не задан, принимается owner-токен очереди. Эндпоинт не публикуется наружу.
-
-## Фазы миграции
-
-1. **Фундамент (сделано, PR #886).** Сервис, чтение `items/checks/work`, JSON-RPC и WebSocket, продуктовые
-   права, юнит-тесты. Прод-трафик ещё идёт через Node.
-2. **Запись и события.** `queue.put/patch/delete`, ответы владельца и grilling-оценка, запись в `oq_events`,
-   вызов `POST /notify` из Node на каждое изменение. Переключение страницы `/queue` на WebSocket-подписку
-   (через прокси Node на первом этапе или напрямую).
-3. **Бот без Chromium.** `infra/owner-queue-bot` читает очередь через JSON-RPC и подписывается на WebSocket,
-   формирует карточки из данных, а не из DOM; Playwright/Chromium удаляются из образа.
-4. **Прод-переключение.** Проксирование `/api/oq/v1/rpc` и `/api/oq/v1/ws` на Rust, затем отключение
-   Node-реализации очереди и удаление дублирующего кода.
+1. **Фундамент** — сделано: чтение, запись без сложных правил, WebSocket, JSON-RPC, тесты.
+2. **Паритет записи** — захват входящих, `plan_end`, нормализация команд, `answerCmdHash`, `product-change`, `history`.
+3. **Чтение и дельта** — `?open=1`, `?product=`, ETag, `/changes`, пагинация.
+4. **Файлы и настройки** — вложения, relay/team/sessions, notify.
+5. **GitHub** — merge/redeploy/prs с теми же отказами.
+6. **Веб** — страница `/queue` через WebSocket, без 4-секундного опроса; Node остаётся только как прокси на время.
+7. **Бот** — убрать Playwright/Chromium: JSON-RPC-снимки и WebSocket-обновления.
+8. **Хранилище** — Postgres, зеркало, advisory lock; переключение режимов `OQ_STORE`.
+9. **Отключение Node** — удалить очередь из ops-console, оставить только редирект/маршрут на Rust.
 
 ## Проверка
 
-- `cargo test` в `infra/queue-rust`: токены, видимость продуктов, отказ чужим токенам.
-- `cargo build`.
-- Смоук на тестовой SQLite: `queue.list/get`, 401 без токена, `queue.ready` по WebSocket.
-- Целевые метрики после фаз 2–3: страница получает изменения без 4-секундного опроса; бот отвечает без
-  запуска Chromium и без чтения DOM.
+- `cargo test` (модульные тесты каждого правила).
+- Контрактные тесты против тех же фикстур, что Node-тесты очереди.
+- Двойной прогон: одинаковые запросы к Node и Rust дают одинаковые документы, версии, события и отказы.
+- Нагрузочный смоук: `/ws` держит подписку, `queue.list` на 10k документах отвечает без 4-секундного опроса.
+- Переключение прода после зелёных тестов и сравнения метрик; откат — маршрут обратно на Node.
+
+## Открытые риски
+
+- Postgres-режим: Rust пока читает только SQLite; до переключения нужно знать фактический `OQ_STORE` прода.
+- Сессия владельца консоли и CSRF: без них веб-страница не пойдёт в Rust напрямую.
+- Токен в `?token=` для WebSocket попадает в логи доступа — лучше первый кадр аутентификации или короткий ticket.
+- Нормализация `systemd-run` и идемпотентность команд — самая рискованная часть паритета; нужен перенос тестами.
