@@ -198,27 +198,98 @@ body:not(.hide-done) .item.is-melting { animation-name: oq-melt-keep; }
    «Изменить ответ» появятся после таяния (правила .item.is-done:not(.is-melting) ниже). Подсказка — в строке «Сохранено»:
    её высота — строка и до ответа (min-height 1lh). Генерируемый текст не попадает в textContent, и бот очереди не
    перескажет подсказку в Telegram. */
-body.hide-done .item.is-melting .saved:not(:empty)::after { content: " · уберётся через 10 с — наведите курсор, чтобы поменять ответ"; }
-body.hide-done .item.is-melting .saved:empty::after { content: "Уберётся через 10 с — наведите курсор, чтобы поменять ответ"; }
+body.hide-done .item.is-melting .saved:not(:empty)::after { content: " · уберётся — наведите курсор, чтобы поменять ответ"; }
+body.hide-done .item.is-melting .saved:empty::after { content: "Уберётся — наведите курсор, чтобы поменять ответ"; }
+.melt-left { font-size: 11.5px; font-variant-numeric: tabular-nums; padding: 3px 6px; border-radius: 4px; background: var(--deploy-soft); color: var(--deploy); white-space: nowrap; }
 /* Переход по ссылке «#item=<id>» (колонка «Связь» на /deploys): пункт выделен и раскрыт, даже если выполнен. */
 .item.is-target { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+/* Агент обновил пункт (version/updatedAt вырос с последнего просмотра владельцем): метка и рамка, пока не откроют. */
+.item.is-updated { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.chip-updated { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
+.mini-btn.hist-btn { text-decoration: none; }
+.hist-ev { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 8px 0; background: var(--surface); }
+.hist-ev > summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; }
+.hist-ev .hist-at { font-weight: 600; }
+.hist-ev .hist-actor { color: var(--muted); font-size: 12px; }
+.hist-ev .hist-keys { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.hist-ev .hist-snap { margin-top: 8px; display: grid; gap: 6px; }
+.hist-ev .hist-snap .hist-title { font-weight: 600; }
+.hist-ev .hist-snap pre { margin: 0; background: var(--code-bg); border-radius: 6px; padding: 8px 10px; overflow-x: auto; font-family: var(--font-mono); font-size: 12px; line-height: 1.45; white-space: pre-wrap; }
+.hist-more { font: inherit; font-size: 13px; margin: 8px 0; padding: 6px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); cursor: pointer; }
+.hist-more:hover { border-color: var(--accent); }
+.hist-note { margin: 0 0 8px; color: var(--muted); font-size: 13px; }
+/* Мини-группа у карточки: id пункта и ссылки на него. */
+.mini-group { display: inline-flex; align-items: center; flex: none; max-width: 100%; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--surface); }
+.mini-id { font-family: var(--font-mono); font-size: 11px; color: var(--muted); padding: 3px 6px; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--code-bg); border-right: 1px solid var(--line); }
+.mini-btn { font: inherit; font-size: 11px; color: var(--muted); background: none; border: 0; border-left: 1px solid var(--line); padding: 4px 7px; cursor: pointer; min-height: 26px; text-decoration: none; display: inline-flex; align-items: center; }
+.mini-btn:first-of-type { border-left: 0; }
+.mini-btn:hover, .mini-btn:focus-visible { color: var(--accent); background: var(--accent-soft); }
+.mini-btn.ok { color: var(--done); }
+/* Режим уточнения: задача остаётся открытой, сообщение уходит агенту. */
+.done-line { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.clarify-toggle { font: inherit; font-size: 12px; display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); color: var(--muted); cursor: pointer; }
+.clarify-toggle::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--line); }
+.clarify-toggle[aria-checked="true"] { border-color: var(--deploy); color: var(--deploy); background: var(--deploy-soft); font-weight: 600; }
+.clarify-toggle[aria-checked="true"]::before { background: var(--deploy); }
+.clarify-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.item.is-done .clarify-toggle { display: none; }
+.item.is-clarify { border-color: var(--deploy); box-shadow: 0 0 0 2px var(--deploy-soft); }
+.chip-clarify { background: var(--deploy-soft); color: var(--deploy); font-weight: 600; }
+.clarify-status { display: none; font-size: 13px; color: var(--deploy); }
+.clarify-status.on { display: block; }
+.clarify-status.work { color: var(--accent); }
+/* «Ознакомился»: агент ответил на уточнение — метка зелёная, клик закрывает текущее уточнение и кладёт его в историю. */
+.clarify-toggle.is-ack { border-color: var(--done); color: var(--done); background: var(--done-soft); }
+.clarify-toggle.is-ack::before { background: var(--done); }
+.clarify-thread { display: grid; gap: 8px; }
+.clarify-current { border-left: 3px solid var(--deploy); padding: 4px 0 4px 10px; display: grid; gap: 6px; }
+.clarify-qa { display: grid; gap: 4px; }
+.clarify-qa + .clarify-qa { border-left: 2px solid var(--line); padding-left: 10px; }
+.clarify-qa.clarify-answer { border-left: 2px solid var(--done); padding-left: 10px; }
+.clarify-who { font-size: 11px; font-weight: 700; letter-spacing: .02em; text-transform: uppercase; color: var(--muted); }
+.clarify-qa.clarify-question .clarify-who { color: var(--deploy); }
+.clarify-qa.clarify-answer .clarify-who { color: var(--done); }
+.clarify-text { font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.clarify-text p { margin: 0; }
+.clarify-text ul, .clarify-text ol { margin: 0; padding-left: 18px; display: grid; gap: 2px; }
+.clarify-text pre { margin: 4px 0 0; padding: 6px 8px; border-radius: 6px; background: var(--code-bg); overflow-x: auto; font-family: var(--font-mono); font-size: 12px; white-space: pre-wrap; }
+.clarify-wait { font-size: 12.5px; color: var(--deploy); }
+.clarify-log { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; background: var(--surface); }
+.clarify-log > summary { cursor: pointer; font-size: 12.5px; color: var(--muted); }
+.clarify-log-body { display: grid; gap: 8px; margin-top: 8px; }
+.clarify-log-entry { border-top: 1px solid var(--line); padding-top: 8px; display: grid; gap: 6px; }
+.clarify-log-entry:first-child { border-top: 0; padding-top: 0; }
+/* Сохранение в памятки: кнопка в шапке раздела и окно выбора пунктов. */
+.sec-memo { font: inherit; font-size: 12px; color: var(--accent); background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 4px 9px; cursor: pointer; white-space: nowrap; }
+.sec-memo:hover, .sec-memo:focus-visible { border-color: var(--accent); background: var(--accent-soft); }
+.sec-head .sec-memo { margin-left: auto; }
+.memo-pick-list { display: grid; gap: 6px; max-height: 220px; overflow: auto; }
+.memo-pick { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.35; cursor: pointer; }
+.memo-pick input { margin-top: 2px; }
+.memo-pick small { color: var(--muted); font-size: 11.5px; }
+/* Тост о ответе/уточнении в очереди со ссылкой на карточку. */
+.oq-toasts { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); z-index: 40; display: grid; gap: 8px; max-width: min(360px, calc(100vw - 32px)); }
+.oq-toast { background: var(--surface); border: 1px solid var(--accent); border-left: 3px solid var(--accent); border-radius: 10px; padding: 10px 12px; box-shadow: 0 8px 28px rgba(0,0,0,.18); font-size: 13px; display: grid; gap: 4px; }
+.oq-toast a { color: var(--accent); font-weight: 600; }
+.oq-toast button { justify-self: start; font: inherit; font-size: 12px; background: none; border: 0; color: var(--muted); cursor: pointer; padding: 0; }
 body.hide-done .item.is-target.is-done { display: grid; }
 .item.is-target.is-done .item-body { display: grid; }
-.item-head { display: grid; gap: 6px; }
-/* Id пункта (владелец 19.12): моноширинным, копия id и ссылки /queue#item=<id>. Вне .chips и .item-body — их читает бот. */
-.item-id { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
-.item-id code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; user-select: all; }
-.item-id .copy { padding: 1px 7px; }
-/* Вид пункта — только «одной очередью» (#sec-queue); в разделах его называет заголовок раздела. Метка — вне .chips:
-   строку чипов читает бот очереди. «решение» среди чипов там повторяло бы метку. */
-.item-kind { display: none; }
-#sec-queue .item-kind { display: inline-block; justify-self: start; font-size: 12px; font-weight: 600; line-height: 1; padding: 3px 7px; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); }
-#sec-queue .item[data-kind="decision"] .item-kind { border-color: var(--accent); color: var(--accent); }
-#sec-queue .chip-decision { display: none; }
+.item-head { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.item-head-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-width: 0; }
+.item-head-top .chips { flex: 1 1 auto; min-width: 0; }
+.item-head-top .mini-group { margin-left: auto; }
+.item-head-bottom { justify-content: space-between; }
+.item-meta-left { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.item-meta-left .item-product { margin-left: 0; }
+.item-head-bottom .chips-source { margin-left: auto; }
+/* Вид пункта — метка раздела в шапке карточки, всегда: «На сервере», «Проверить руками» и т.д. */
+.item-kind { display: inline-block; flex: none; font-size: 12px; font-weight: 600; line-height: 1; padding: 3px 7px; border: 1px solid var(--line); border-radius: 4px; color: var(--muted); }
+.item[data-kind="decision"] .item-kind { border-color: var(--accent); color: var(--accent); }
+.chip-decision { display: none; }
 .item-title { font-weight: 600; margin: 0; font-size: 15px; }
 .item.is-done .item-title { color: var(--muted); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.chip { font-size: 12px; line-height: 1; padding: 4px 7px; border-radius: 4px; background: var(--code-bg); color: var(--muted); white-space: nowrap; }
+.chip { font-size: 11.5px; line-height: 1; padding: 3px 6px; border-radius: 4px; background: var(--code-bg); color: var(--muted); white-space: nowrap; }
 .chip-decision { background: var(--accent-soft); color: var(--accent); }
 .chip-deploy { background: var(--deploy-soft); color: var(--deploy); }
 .chip-ssh { background: var(--ssh-soft); color: var(--ssh); }
@@ -573,6 +644,11 @@ dialog.cards-dlg::backdrop { background: rgba(15, 19, 25, .45); }
   .oqf-chip .oqf-name { flex: 1; }
 }
 @media (prefers-reduced-motion: reduce) { .bar > span, details.rep-card > summary h3::before { transition: none; } }
+@media (max-width: 640px) {
+  .item { padding: 10px 11px; gap: 8px; }
+  .item-head-top .mini-group { margin-left: auto; }
+  .item-head-bottom { align-items: flex-start; }
+}
 </style>
 
 <main class="wrap">
@@ -674,6 +750,25 @@ dialog.cards-dlg::backdrop { background: rgba(15, 19, 25, .45); }
     <div class="sheet-body" id="reports-dlg-body"></div>
   </dialog>
 
+  <!-- История карточки: прежние версии пункта из журнала oq_events (кто, когда, какие поля изменились). -->
+  <dialog class="sheet" id="oq-history" aria-labelledby="oq-history-h">
+    <div class="sheet-head"><h2 id="oq-history-h">История карточки</h2><button type="button" class="sheet-close" data-close aria-label="Закрыть">✕</button></div>
+    <div class="sheet-body" id="oq-history-body"></div>
+  </dialog>
+
+  <!-- Сохранить в памятки: выбор пунктов раздела и промпт для сессии-создателя и Контроля. -->
+  <dialog class="sheet" id="memo-save-dlg" aria-labelledby="memo-save-h">
+    <div class="sheet-head"><h2 id="memo-save-h">Сохранить в памятки</h2><button type="button" class="sheet-close" data-close aria-label="Закрыть">✕</button></div>
+    <div class="sheet-body">
+      <p class="sec-note" id="memo-save-note"></p>
+      <div class="memo-pick-list" id="memo-save-list"></div>
+      <label class="answer-label" for="memo-save-prompt">Промпт для агента (можно поправить)</label>
+      <textarea class="field" id="memo-save-prompt" rows="10" maxlength="8000"></textarea>
+      <p class="compose-status" id="memo-save-status" aria-live="polite"></p>
+      <button type="button" class="compose-send" id="memo-save-send">Отправить агенту</button>
+    </div>
+  </dialog>
+
   <!-- Отчёты раньше данных и в DOM, и на экране: слева (от 1400 px) или выше (уже). -->
   <div class="cols">
   <div class="col-reports" id="reports-col" role="region" aria-label="Ход работ: отчёты и графики" tabindex="0">
@@ -751,8 +846,8 @@ dialog.cards-dlg::backdrop { background: rgba(15, 19, 25, .45); }
   <div class="col-data">
   <header class="data-head" id="queue-data">
     <div class="howto">
-      <!-- На телефоне свёрнуто (скрипт шапки): тело страницы начинается с данных очереди. Бот читает и свёрнутое. -->
-      <details class="howto-d" id="howto-d" open>
+      <!-- Свёрнуто по умолчанию: тело страницы начинается с данных очереди. Бот читает и свёрнутое. -->
+      <details class="howto-d" id="howto-d">
       <summary><h2>Как пользоваться</h2></summary>
       <ol>
         <li><b>Решения</b> — нажмите кнопку с нужным вариантом. Этого достаточно: пункт считается решённым, я увижу выбор. Мелкая строка под вариантом — подсказка, рекомендация — в тексте пункта. Комментарий — по желанию. У grilling-карточки кнопка с иконкой открывает прототип в отдельном окне, а поле дат просит интервал, «до» или конкретную дату — так, как нужно задаче.</li>
@@ -809,7 +904,7 @@ dialog.cards-dlg::backdrop { background: rgba(15, 19, 25, .45); }
   </section>
 
   <section data-section="server" id="sec-server">
-    <div class="sec-head"><h2 class="sec">На сервере</h2><span class="sec-count" data-count></span></div>
+    <div class="sec-head"><h2 class="sec">На сервере</h2><span class="sec-count" data-count></span><button type="button" class="sec-memo" data-save-memo="server">Сохранить в памятки</button></div>
     <p class="sec-note">Агентам ssh на прод закрыт. Всё, кроме очистки диска и установки агента, — только чтение. Вывод вставляйте в поле под командой.</p>
     <div class="howto" id="ssh-howto">
       <h2>Вход и выход на сервер с вашего Mac</h2>
@@ -819,7 +914,7 @@ dialog.cards-dlg::backdrop { background: rgba(15, 19, 25, .45); }
   </section>
 
   <section data-section="check" id="sec-check">
-    <div class="sec-head"><h2 class="sec">Проверить руками</h2><span class="sec-count" data-count></span></div>
+    <div class="sec-head"><h2 class="sec">Проверить руками</h2><span class="sec-count" data-count></span><button type="button" class="sec-memo" data-save-memo="check">Сохранить в памятки</button></div>
     <div class="list"></div>
   </section>
 
@@ -886,6 +981,7 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
   <footer>PR #122 (мажорные обновления зависимостей) — трекер, не вливать. Ребрендинг lavaeon отложен.</footer>
   </div>
   </div>
+  <div class="oq-toasts" id="oq-toasts" aria-live="polite"></div>
 </main>
 
 <dialog class="proto-dlg" id="proto-dlg" aria-labelledby="proto-title">
@@ -1060,10 +1156,11 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
   var remote = null;
   // savedVersion — версия документа после своего последнего сохранения: снимок со старшей версией снят до него.
   var inflight = {}, dirty = {}, savedAt = {}, saveErr = {}, conflict = {}, savedVersion = {};
+  var toastAfter = {};
 
   function loadLocal() { try { return JSON.parse(localStorage.getItem(LS_KEY) || '{}') || {}; } catch (e) { return {}; } }
   function saveLocal() { try { localStorage.setItem(LS_KEY, JSON.stringify(state)); } catch (e) { /* приватное окно */ } }
-  function entry(id) { return state[id] || (state[id] = { done: false, choice: null, note: '', at: '' }); }
+  function entry(id) { return state[id] || (state[id] = { done: false, choice: null, note: '', at: '', clarify: false }); }
 
   function chipHtml(c) {
     var cls = c[1] === 'deploy' ? 'chip chip-deploy' : c[1] === 'ssh' ? 'chip chip-ssh' : c[1] === 'wait' ? 'chip chip-wait' : 'chip';
@@ -1071,6 +1168,28 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
   }
   function cmdHtml(text) {
     return '<div class="cmd"><pre><code>' + esc(text) + '</code></pre><button class="copy" type="button">Копировать</button></div>';
+  }
+  // Мини-кнопки карточки: копирование id/ссылки с коротким подтверждением на самой кнопке.
+  function copyText(text, btn) {
+    var ok = function () {
+      var old = btn.textContent; btn.classList.add('ok'); btn.textContent = '✓';
+      setTimeout(function () { btn.classList.remove('ok'); btn.textContent = old; }, 1200);
+    };
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(ok, function () { /* нет доступа */ });
+    } catch (e) { /* нет доступа */ }
+  }
+  // Тост «на задачу X ответ в очереди» со ссылкой на карточку: сам исчезает, ссылка ведёт к пункту.
+  function showTaskToast(id) {
+    var box = document.getElementById('oq-toasts'); if (!box) return;
+    var it = itemById(id), title = it && it.title ? it.title : id;
+    var el = document.createElement('div'); el.className = 'oq-toast';
+    el.innerHTML = '<div>На задачу «' + esc(title) + '» ответ в очереди.</div>' +
+      '<a href="#item=' + encodeURIComponent(id) + '">Открыть задачу</a><button type="button">Скрыть</button>';
+    el.querySelector('button').addEventListener('click', function () { el.remove(); });
+    el.querySelector('a').addEventListener('click', function () { el.remove(); });
+    box.appendChild(el);
+    setTimeout(function () { if (el.isConnected) el.remove(); }, 12000);
   }
 
   // Зависимости пункта (data.dependsOn): пока задача из списка не решена владельцем, карточка дизейблится, а в чипах
@@ -1095,8 +1214,13 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
   }
   function renderItem(it) {
     var lab = LABELS[it.kind];
-    var chips = (it.kind === 'decision' ? [['решение', 'decision']] : []).concat(it.chips || []);
-    var chipsHtml = chips.map(function (c) { return c[1] === 'decision' ? '<span class="chip chip-decision">решение</span>' : chipHtml(c); }).join('');
+    var allChips = (it.chips || []).slice();
+    // «от: …» — на третьем уровне справа; остальные метки — рядом с разделом на первом уровне. Оба набора —
+    // внутри .chips, их читает бот очереди.
+    var srcChips = allChips.filter(function (c) { return /^от: /.test(c[0]); });
+    var statusChips = allChips.filter(function (c) { return !/^от: /.test(c[0]); });
+    var chipsHtml = statusChips.map(chipHtml).join('');
+    var srcHtml = srcChips.map(chipHtml).join('');
     var body = (it.body || '') + (it.cmd ? cmdHtml(it.cmd) : '') + (it.after || '') + (it.cmd2 ? cmdHtml(it.cmd2) : '') + (it.after2 || '');
     var protosHtml = (it.prototypes || []).map(function (p) {
       return '<a class="proto-btn" href="' + esc(p.href) + '" target="_blank" rel="noopener" data-proto="' + esc(p.href) + '" data-proto-title="' + esc(p.text || it.title) + '">' +
@@ -1111,7 +1235,9 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
           return '<button type="button" class="opt" data-opt="' + esc(o.id) + '" aria-pressed="false">' + esc(o.label) + (o.hint ? '<small>' + esc(o.hint) + '</small>' : '') + '</button>';
         }).join('') + '</div>';
     } else {
-      answer += '<label class="done-row"><input type="checkbox" class="cb" id="cb-' + it.id + '"> ' + esc(lab.done) + '</label>';
+      answer += '<div class="done-line"><label class="done-row"><input type="checkbox" class="cb" id="cb-' + it.id + '"> ' + esc(lab.done) + '</label>' +
+        '<button type="button" class="clarify-toggle" role="switch" aria-checked="false" title="Уточнение агенту без закрытия задачи">Уточнить</button></div>' +
+        '<div class="clarify-thread" data-clarify></div>';
     }
     if (it.dateSpec) {
       var ds = it.dateSpec;
@@ -1124,21 +1250,220 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     var fieldLabel = it.field || lab.field;
     var ph = it.placeholder || lab.placeholder;
     var area = it.kind === 'server'
-      ? '<textarea class="field" id="note-' + it.id + '" placeholder="' + esc(ph) + '"></textarea>'
-      : '<input class="field" type="text" id="note-' + it.id + '" placeholder="' + esc(ph) + '">';
-    answer += '<label class="answer-label" for="note-' + it.id + '">' + esc(fieldLabel) + '</label>' + area;
-    answer += '<span class="summary-answer"></span>' + (it.kind === 'inbox' ? '<span class="relay-st" hidden></span><span class="holder-st" hidden></span>' : '') + '<span class="agent-status"></span><button type="button" class="reopen">Изменить ответ</button><span class="saved" aria-live="polite"></span></div>';
+      ? '<textarea class="field" id="note-' + it.id + '" placeholder="' + esc(ph) + '" data-default-ph="' + esc(ph) + '"></textarea>'
+      : '<input class="field" type="text" id="note-' + it.id + '" placeholder="' + esc(ph) + '" data-default-ph="' + esc(ph) + '">';
+    answer += '<label class="answer-label field-label" for="note-' + it.id + '" data-default-label="' + esc(fieldLabel) + '">' + esc(fieldLabel) + '</label>' + area;
+    answer += '<span class="clarify-status" aria-live="polite"></span><span class="summary-answer"></span>' + (it.kind === 'inbox' ? '<span class="relay-st" hidden></span><span class="holder-st" hidden></span>' : '') + '<span class="agent-status"></span>' + '<button type="button" class="reopen">Изменить ответ</button><span class="saved" aria-live="polite"></span></div>';
     // Вложения — вне .item-body: бот очереди переносит тело пункта в сообщение, список файлов ему не нужен.
     var filesHtml = it.kind === 'inbox' && FILES ? FILES.cardHtml(it) : '';
     var kindHtml = KIND_NAME[it.kind] ? '<span class="item-kind">' + KIND_NAME[it.kind] + '</span>' : '';
-    return '<article class="item" data-id="' + it.id + '" data-kind="' + esc(it.kind) + '"><div class="item-head">' + kindHtml + '<h3 class="item-title">' + esc(it.title) + '</h3>' + itemIdHtml(it.id, location.origin) +
-      '<div class="chips">' + chipsHtml + '<span class="deps"></span></div></div>' + (body || protosHtml ? '<div class="item-body">' + body + protosHtml + '</div>' : '') + filesHtml + answer + '</article>';
+    var mini = '<span class="mini-group" role="group" aria-label="id, ссылка и история карточки"><code class="mini-id" title="id пункта">' + esc(it.id) + '</code>' +
+      '<button type="button" class="mini-btn" data-copy-id="' + esc(it.id) + '" title="Скопировать id пункта">id</button>' +
+      '<button type="button" class="mini-btn" data-copy-link="' + esc(it.id) + '" title="Скопировать ссылку на карточку">ссылка</button>' +
+      (it.fromDb ? '<button type="button" class="mini-btn hist-btn" title="Прежние версии карточки">история</button>' : '') + '</span>';
+    // Шапка в три уровня: слева раздел (и метки), справа id/ссылка/история; название; слева продукт, справа «от кого».
+    var head = '<div class="item-head">' +
+      '<div class="item-head-row item-head-top">' + kindHtml + '<div class="chips">' + chipsHtml + '<span class="deps"></span></div><span class="melt-left" hidden></span>' + mini + '</div>' +
+      '<h3 class="item-title">' + esc(it.title) + '</h3>' +
+      '<div class="item-head-row item-head-bottom"><div class="item-meta-left"></div>' + (srcHtml ? '<div class="chips chips-source">' + srcHtml + '</div>' : '') + '</div>' +
+      '</div>';
+    return '<article class="item" data-id="' + it.id + '" data-kind="' + esc(it.kind) + '">' + head + (body || protosHtml ? '<div class="item-body">' + body + protosHtml + '</div>' : '') + filesHtml + answer + '</article>';
   }
   // Метка «ждёт вас снова» — первым чипом (строку чипов читает и бот очереди), только пока пункт снова ждёт владельца.
   function markAgain(el, on) {
     var chips = el.querySelector('.chips'), chip = chips && chips.querySelector('.chip-again');
     if (on && chips && !chip) chips.insertAdjacentHTML('afterbegin', '<span class="chip chip-again">ждёт вас снова</span>');
     else if (!on && chip) chip.remove();
+  }
+
+  // Обновление карточки агентом: браузер помнит последнюю увиденную версию пункта (localStorage oq-item-seen).
+  // Пока владелец не открыл карточку после правки — метка «обновлено» и рамка; клик отмечает просмотренной.
+  var SEEN_KEY = 'oq-item-seen';
+  var itemSeen = loadSeen(), UPDATED = {};
+  function loadSeen() {
+    try { var o = JSON.parse(localStorage.getItem(SEEN_KEY) || '{}'); return o && typeof o === 'object' ? o : {}; } catch (e) { return {}; }
+  }
+  function saveSeen() { try { localStorage.setItem(SEEN_KEY, JSON.stringify(itemSeen)); } catch (e) { /* приватное окно */ } }
+  function checkUpdated(list) {
+    var changed = false;
+    list.forEach(function (it) {
+      if (!it.fromDb || !it.version) { delete UPDATED[it.id]; return; }
+      var rec = itemSeen[it.id];
+      if (!rec) { itemSeen[it.id] = { v: it.version, at: it.updatedAt || 0 }; changed = true; delete UPDATED[it.id]; return; }
+      if (itemSeenChanged(rec, it.version, it.updatedAt || 0)) UPDATED[it.id] = it.updatedAt || 0;
+      else delete UPDATED[it.id];
+    });
+    if (changed) saveSeen();
+  }
+  function markSeen(id) {
+    var it = itemById(id); if (!it || !it.fromDb) return;
+    itemSeen[id] = { v: it.version || 0, at: it.updatedAt || 0 };
+    saveSeen(); delete UPDATED[id];
+    var el = itemEl(id);
+    if (el) { el.classList.remove('is-updated'); var ch = el.querySelector('.chip-updated'); if (ch) ch.remove(); }
+  }
+  function markUpdated(el, it) {
+    var on = Object.prototype.hasOwnProperty.call(UPDATED, it.id);
+    var chips = el.querySelector('.chips'), chip = chips && chips.querySelector('.chip-updated');
+    el.classList.toggle('is-updated', on);
+    if (on && chips && !chip) {
+      var at = UPDATED[it.id], tip = at ? 'Обновлено ' + fmtDT(new Date(at)) : 'Обновлено агентом';
+      chips.insertAdjacentHTML('beforeend', '<span class="chip chip-updated" title="' + esc(tip) + '">обновлено</span>');
+    } else if (!on && chip) chip.remove();
+  }
+
+  // ── Уточнения владельца и ответы сессий ────────────────────────────────────────────────────────────────────
+  // Вопрос — поле note при clarify:true; ответ — agentNote/agentAt сессии после вопроса. «Ознакомился» кладёт
+  // пару вопрос/ответ в clarifyLog (прежние уточнения сворачиваются), очищает поле и разрешает уточнить снова.
+  function clarifyAnswered(e) {
+    if (!e || e.clarify !== true) return false;
+    var a = typeof e.agentNote === 'string' ? e.agentNote.trim() : '';
+    if (!a) return false;
+    var qAt = Date.parse(e.ownerAt || e.at || '');
+    var aAt = Date.parse(e.agentAt || '');
+    return isNaN(qAt) || (!isNaN(aAt) && aAt > qAt);
+  }
+  function ackClarify(e) {
+    var log = Array.isArray(e.clarifyLog) ? e.clarifyLog.slice(-9) : [];
+    log.push({
+      q: String(e.note || '').trim().slice(0, 1500),
+      qAt: typeof e.ownerAt === 'string' && e.ownerAt ? e.ownerAt : (e.at || ''),
+      a: String(e.agentNote || '').trim().slice(0, 1500),
+      aAt: typeof e.agentAt === 'string' ? e.agentAt : '',
+      ackAt: new Date().toISOString(),
+    });
+    e.clarifyLog = log;
+    e.clarify = false;
+    e.clarifyClear = true;
+    e.note = '';
+    if (e.done) e.done = false;
+    markOwnAnswer(e);
+    return e;
+  }
+  function clarifyThreadHtml(e) {
+    var log = Array.isArray(e.clarifyLog) ? e.clarifyLog : [];
+    var html = '';
+    if (log.length) {
+      html += '<details class="clarify-log"><summary>Прошлые уточнения · ' + log.length + '</summary><div class="clarify-log-body">';
+      log.forEach(function (x) {
+        html += '<div class="clarify-log-entry">' +
+          '<div class="clarify-qa clarify-question"><div class="clarify-who">Вы</div><div class="clarify-text">' + textToHtml(String(x && x.q || '').slice(0, 1500)) + '</div></div>' +
+          (x && x.a ? '<div class="clarify-qa clarify-answer"><div class="clarify-who">Ответ сессии</div><div class="clarify-text">' + textToHtml(String(x.a).slice(0, 1500)) + '</div></div>' : '') +
+          '</div>';
+      });
+      html += '</div></details>';
+    }
+    if (e.clarify === true) {
+      var q = String(e.note || '').trim();
+      var answered = clarifyAnswered(e);
+      html += '<div class="clarify-current">' +
+        (q ? '<div class="clarify-qa clarify-question"><div class="clarify-who">Уточнение агенту</div><div class="clarify-text">' + textToHtml(q) + '</div></div>' : '') +
+        (answered
+          ? '<div class="clarify-qa clarify-answer"><div class="clarify-who">Ответ сессии</div><div class="clarify-text">' + textToHtml(String(e.agentNote || '')) + '</div></div>'
+          : '<div class="clarify-wait">' + (q ? 'Ждёт ответа агента…' : 'Напишите уточнение в поле ниже — агент получит его, задача останется открытой.') + '</div>') +
+        '</div>';
+    }
+    return html;
+  }
+
+  // ── История карточки: прежние версии пункта из журнала (GET /api/oq/v1/history/items/:id) ──
+  var HIST_SNAPSHOT = { set: 1, update: 1, import: 1 };
+  var HIST_ACTION = { set: 'создано', update: 'изменено', import: 'импорт', merge: 'мёрж', product: 'смена продукта', delete: 'удалено' };
+  var HIST_FIELD = { title: 'заголовок', body: 'текст', cmd: 'команда 1', cmd2: 'команда 2', after: 'текст после', after2: 'текст после 2', options: 'варианты', chips: 'метки', links: 'ссылки', archived: 'архив', field: 'подпись поля', placeholder: 'подсказка', inbox: 'входящее', source: 'источник', added: 'дата' };
+  var histReq = 0, histItem = '', histLastSnap = undefined;
+  function histFieldName(k) { return HIST_FIELD[k] || k; }
+  var HIST_TAGS = { P: 1, BR: 1, STRONG: 1, B: 1, EM: 1, I: 1, CODE: 1, PRE: 1, UL: 1, OL: 1, LI: 1, A: 1, DIV: 1, SPAN: 1 };
+  // Текст версии: обычные строки — как на карточке (textToHtml), HTML — безопасно, по белому списку тегов и https-ссылкам.
+  function histRichHtml(t) {
+    if (typeof t !== 'string' || !t.trim()) return '';
+    if (!/<\/?[a-z][^>]*>/i.test(t)) return textToHtml(t);
+    var tmp = document.createElement('div');
+    tmp.innerHTML = t;
+    function clean(node) {
+      if (node.nodeType === 3) return esc(node.nodeValue || '');
+      if (node.nodeType !== 1) return '';
+      var tag = node.tagName.toLowerCase(), inner = '';
+      for (var i = 0; i < node.childNodes.length; i++) inner += clean(node.childNodes[i]);
+      if (!HIST_TAGS[node.tagName]) return inner;
+      if (tag === 'br') return '<br>';
+      if (tag === 'a') {
+        var href = node.getAttribute('href') || '';
+        if (/^https:\/\/[^\s"<>]+$/.test(href)) return '<a href="' + esc(href) + '" target="_blank" rel="noopener">' + inner + '</a>';
+        return inner;
+      }
+      return '<' + tag + '>' + inner + '</' + tag + '>';
+    }
+    var out = '';
+    for (var i = 0; i < tmp.childNodes.length; i++) out += clean(tmp.childNodes[i]);
+    return out;
+  }
+  function histSnapHtml(snap) {
+    if (!snap || typeof snap !== 'object' || snap.truncated === true) {
+      if (!snap) return '';
+      if (snap.truncated === true) return '<p class="hist-note">Снимок обрезан в журнале' + (snap.afterLen ? ' (' + esc(String(snap.afterLen)) + ' симв.)' : '') + '.</p>';
+      return '<pre>' + esc(JSON.stringify(snap, null, 2).slice(0, 4000)) + '</pre>';
+    }
+    var h = '<div class="hist-snap">';
+    if (typeof snap.kind === 'string') h += '<div class="hist-keys">вид: ' + esc(snap.kind) + '</div>';
+    if (typeof snap.title === 'string') h += '<div class="hist-title">' + esc(snap.title) + '</div>';
+    if (typeof snap.body === 'string' && snap.body) h += histRichHtml(snap.body.slice(0, 4000));
+    if (typeof snap.cmd === 'string' && snap.cmd) h += '<div class="hist-keys">Команда 1</div><pre>' + esc(snap.cmd.slice(0, 4000)) + '</pre>';
+    if (typeof snap.after === 'string' && snap.after) h += histRichHtml(snap.after.slice(0, 4000));
+    if (typeof snap.cmd2 === 'string' && snap.cmd2) h += '<div class="hist-keys">Команда 2</div><pre>' + esc(snap.cmd2.slice(0, 4000)) + '</pre>';
+    if (typeof snap.after2 === 'string' && snap.after2) h += histRichHtml(snap.after2.slice(0, 4000));
+    if (Array.isArray(snap.options) && snap.options.length) h += '<div class="hist-keys">Варианты: ' + snap.options.map(function (o) { return o && typeof o.label === 'string' ? esc(o.label) : ''; }).filter(Boolean).join(' · ') + '</div>';
+    if (snap.archived === true) h += '<div class="hist-keys">архив</div>';
+    return h + '</div>';
+  }
+  function histEventHtml(e, prev, current) {
+    var time = isNaN(new Date(e.at)) ? '' : fmtDT(new Date(e.at));
+    var keys = histChangedKeys(e.after, prev);
+    var h = '<details class="hist-ev"' + (current ? ' open' : '') + '><summary><span class="hist-at">' + esc(time) + '</span><span>' + esc(HIST_ACTION[e.action] || e.action || '') + '</span>' +
+      (current ? '<span class="chip chip-updated">текущая версия</span>' : '') + '<span class="hist-actor">' + esc(e.actor || '') + '</span></summary>';
+    if (keys && keys.length) h += '<div class="hist-keys">Поля: ' + esc(keys.map(histFieldName).join(', ')) + '</div>';
+    h += histSnapHtml(e.after);
+    return h + '</details>';
+  }
+  function loadHistory(id, before, append) {
+    var body = document.getElementById('oq-history-body');
+    if (!body) return;
+    var token = ++histReq;
+    if (!append) { histLastSnap = undefined; body.innerHTML = '<p class="hist-note">Загружаю историю…</p>'; }
+    var url = '/api/oq/v1/history/items/' + encodeURIComponent(id) + '?limit=25' + (before ? '&before=' + encodeURIComponent(before) : '');
+    fetch(url, { credentials: 'same-origin' }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    }).then(function (j) {
+      if (token !== histReq) return;
+      var events = Array.isArray(j.events) ? j.events : [];
+      if (!append) body.innerHTML = '';
+      var html = '', carry = histLastSnap, oldestSnap = histLastSnap, haveOldest = histLastSnap !== undefined;
+      events.forEach(function (e, i) {
+        var prev = j.next ? null : undefined;
+        if (i === 0 && append && carry !== undefined) prev = carry;
+        for (var k = i + 1; k < events.length; k++) if (HIST_SNAPSHOT[events[k].action]) { prev = events[k].after; break; }
+        html += histEventHtml(e, prev, !append && i === 0);
+      });
+      for (var z = events.length - 1; z >= 0; z--) {
+        if (HIST_SNAPSHOT[events[z].action]) { oldestSnap = events[z].after; haveOldest = true; break; }
+      }
+      histLastSnap = haveOldest ? oldestSnap : undefined;
+      if (!events.length && !append) html = '<p class="hist-note">История пуста.</p>';
+      if (j.next) html += '<button type="button" class="hist-more" data-next="' + esc(String(j.next)) + '">Показать более старые</button>';
+      body.insertAdjacentHTML('beforeend', html);
+    }).catch(function (e) {
+      if (token !== histReq) return;
+      if (!append) body.innerHTML = '';
+      body.insertAdjacentHTML('beforeend', '<p class="hist-note">Не удалось загрузить историю: ' + esc(e.message || String(e)) + '</p>');
+    });
+  }
+  function openHistory(id, opener) {
+    var dlg = document.getElementById('oq-history'); if (!dlg) return;
+    var h = document.getElementById('oq-history-h'), it = itemById(id);
+    if (h) h.textContent = 'История карточки' + (it && it.title ? ': ' + it.title : '');
+    histReq = 0; histItem = id; histLastSnap = undefined;
+    loadHistory(id, '', false);
+    openDialog(dlg, opener);
   }
 
   var DB_ITEMS = [], dbItemsKey = '';
@@ -1259,6 +1584,35 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
   // Пока он тает, он не прячется к выполненным и стоит на месте открытого; вид и 10 с — CSS (.is-melting, oq-melt),
   // конец — animationend. Ответ с другого устройства или от агента не тает: при загрузке страницы выполненных много.
   var MELT = {};
+  var MELT_MS = 10000, meltTick = 0;
+  function meltRemaining(el) {
+    if (typeof el.getAnimations !== 'function') return null;
+    var anims = el.getAnimations();
+    for (var i = 0; i < anims.length; i++) {
+      var a = anims[i];
+      if (a.animationName && /^oq-melt/.test(a.animationName) && a.currentTime != null) {
+        return Math.max(0, Math.ceil((MELT_MS - Number(a.currentTime)) / 1000));
+      }
+    }
+    return null;
+  }
+  // Обратный отсчёт на тающей карточке: число секунд от 10 до 0 идёт по времени CSS-анимации и исчезает вместе с ней.
+  function updateMeltCount() {
+    var any = false;
+    Object.keys(MELT).forEach(function (id) {
+      var el = itemEl(id); if (!el) return;
+      var c = el.querySelector('.melt-left'); if (!c) return;
+      var left = document.body.classList.contains('hide-done') ? meltRemaining(el) : null;
+      if (left === null) { c.hidden = true; if (c.textContent) c.textContent = ''; return; }
+      c.hidden = false;
+      var txt = left > 0 ? left + ' с' : '';
+      if (c.textContent !== txt) c.textContent = txt;
+      if (left > 0) any = true;
+    });
+    clearTimeout(meltTick); meltTick = 0;
+    if (any) meltTick = setTimeout(updateMeltCount, 100);
+  }
+  function kickMeltCount() { if (meltTick) clearTimeout(meltTick); meltTick = 0; updateMeltCount(); if (Object.keys(MELT).length) setTimeout(updateMeltCount, 80); }
   function itemEl(id) { return id ? document.querySelector('.item[data-id="' + id + '"]') : null; }
   function itemById(id) { var all = allItems(); for (var i = 0; i < all.length; i++) if (all[i].id === id) return all[i]; return null; }
   // Вызывать до render(): иначе render сначала спрячет выполненный пункт, и карточка мигнёт. Новый ответ на тающий
@@ -1270,6 +1624,10 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     if (MELT[id] && el) { el.classList.remove('is-melting'); void el.offsetWidth; }
     MELT[id] = true;
   }
+  document.addEventListener('animationstart', function (ev) {
+    var id = ev.target && ev.target.dataset ? ev.target.dataset.id : '';
+    if (/^oq-melt/.test(ev.animationName) && id && MELT[id]) kickMeltCount();
+  });
   document.addEventListener('animationend', function (ev) {
     var id = ev.target && ev.target.dataset ? ev.target.dataset.id : '';
     if (!/^oq-melt/.test(ev.animationName) || !id || !MELT[id]) return;
@@ -1366,6 +1724,44 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
       if (!d) delete MELT[it.id]; // ответ снят или «ждёт вас снова» — таять нечему
       el.classList.toggle('is-melting', !!MELT[it.id]);
       markAgain(el, again);
+      markUpdated(el, it);
+      // Уточнение владельца: задача открыта, сообщение у агента; метка, рамка и строка статуса.
+      var cOn = e.clarify === true && !d;
+      var cAnswered = cOn && clarifyAnswered(e);
+      el.classList.toggle('is-clarify', cOn);
+      var ct = el.querySelector('.clarify-toggle');
+      if (ct) {
+        ct.setAttribute('aria-checked', String(cOn));
+        ct.classList.toggle('is-ack', cAnswered);
+        ct.textContent = cAnswered ? 'Ознакомился' : 'Уточнить';
+        ct.title = cAnswered ? 'Ответ получен — отметить прочитанным; после можно уточнить снова' : 'Уточнение агенту без закрытия задачи';
+      }
+      var chipsEl = el.querySelector('.chips'), cchip = chipsEl && chipsEl.querySelector('.chip-clarify');
+      if (cOn && chipsEl) {
+        if (!cchip) { chipsEl.insertAdjacentHTML('beforeend', '<span class="chip chip-clarify"></span>'); cchip = chipsEl.querySelector('.chip-clarify'); }
+        if (cchip) cchip.textContent = cAnswered ? 'ответ на уточнении' : 'уточнение агенту';
+      } else if (!cOn && cchip) cchip.remove();
+      var cs = el.querySelector('.clarify-status');
+      if (cs) {
+        if (!cOn) { cs.className = 'clarify-status'; cs.textContent = ''; }
+        else if (cAnswered) { cs.className = 'clarify-status on'; cs.textContent = 'Ответ сессии получен — нажмите «Ознакомился», чтобы свернуть уточнение.'; }
+        else {
+          var ansAt = Date.parse(e.ownerAt || e.at || ''), agAt = Date.parse(e.agentAt || '');
+          var working = (e.agentStatus === 'taken' || e.agentStatus === 'doing') && (isNaN(ansAt) || (!isNaN(agAt) && agAt > ansAt));
+          cs.className = 'clarify-status on' + (working ? ' work' : '');
+          cs.textContent = working ? 'Уточнение у агента — в работе' : 'Уточнение доставлено агенту — ждёт ответа';
+        }
+      }
+      var cth = el.querySelector('.clarify-thread');
+      if (cth) {
+        var cthHtml = cOn || (Array.isArray(e.clarifyLog) && e.clarifyLog.length) ? clarifyThreadHtml(e) : '';
+        if (cth._html !== cthHtml) { cth.innerHTML = cthHtml; cth._html = cthHtml; }
+      }
+      var flbl = el.querySelector('.field-label'), finp = el.querySelector('.field');
+      if (flbl && finp) {
+        if (cOn) { flbl.textContent = 'Уточнение агенту (задача не закроется)'; finp.placeholder = 'Что уточнить — сообщение уйдёт агенту, задача останется открытой'; }
+        else { flbl.textContent = flbl.dataset.defaultLabel || flbl.textContent; finp.placeholder = finp.dataset.defaultPh || finp.placeholder; }
+      }
       el.querySelectorAll('.opt').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.opt === e.choice)); });
       // «Ждёт вас снова» — галочка снята: одно нажатие «Сделано» и есть новый ответ (at позже записи агента).
       var cb = el.querySelector('.cb'); if (cb) cb.checked = !!e.done && !again;
@@ -1419,6 +1815,7 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     document.getElementById('progress').textContent = !queueReady() ? 'Загружаю ответы…'
       : (queueStale() ? 'Снимок 16.10, нет связи · сделано ' : 'Сделано ') + done + ' из ' + total;
     document.getElementById('bar').style.width = (queueReady() && total ? Math.round(done * 100 / total) : 0) + '%';
+    kickMeltCount();
     scheduleDash();
     restoreAnchor();
   }
@@ -1458,6 +1855,7 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
         var ok = entry(id);
         ok.serverAt = ok.base || ''; ok.pending = false; delete ok.base;
         savedAt[id] = new Date().toISOString(); saveErr[id] = false; retryWait[id] = 0;
+        if (toastAfter[id]) { delete toastAfter[id]; showTaskToast(id); }
         saveLocal();
       } catch (err) {
         if (err && err.status === 409) dropStaleEdit(id);
@@ -1509,6 +1907,31 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     if (dpick && typeof dpick.showPicker === 'function') {
       try { dpick.showPicker(); } catch (err) { /* без жеста браузер откажет */ }
     }
+    var card = t.closest && t.closest('.item[data-src="db"]');
+    if (card && Object.prototype.hasOwnProperty.call(UPDATED, card.dataset.id)) markSeen(card.dataset.id);
+    var cid = t.closest && t.closest('[data-copy-id]');
+    if (cid) { copyText(cid.getAttribute('data-copy-id') || '', cid); return; }
+    var clink = t.closest && t.closest('[data-copy-link]');
+    if (clink) { var linkId = clink.getAttribute('data-copy-link') || ''; copyText(location.origin + location.pathname + '#item=' + encodeURIComponent(linkId), clink); return; }
+    var ctg = t.closest && t.closest('.clarify-toggle');
+    if (ctg) {
+      var tgId = itemOf(ctg); if (!tgId) return;
+      var te = entry(tgId);
+      if (te.clarify && clarifyAnswered(te)) {
+        ackClarify(te);
+        persist(tgId); render(); return;
+      }
+      if (te.clarify) { te.clarify = false; te.clarifyClear = true; markOwnAnswer(te); persist(tgId); }
+      else { te.clarify = true; te.done = false; te.choice = null; markOwnAnswer(te); if (te.note && te.note.trim()) { toastAfter[tgId] = true; persist(tgId); } else saveLocal(); }
+      render(); return;
+    }
+    var hbtn = t.closest && t.closest('.hist-btn');
+    if (hbtn) { var hid = itemOf(hbtn); if (hid) openHistory(hid, hbtn); return; }
+    var hmore = t.closest && t.closest('.hist-more');
+    if (hmore) {
+      var next = hmore.dataset.next;
+      if (next) { hmore.remove(); loadHistory(histItem, next, true); }
+      return;    }
     var opt = t.closest && t.closest('.opt');
     if (opt) {
       var id = itemOf(opt); if (!id) return;
@@ -1534,8 +1957,11 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
   document.addEventListener('change', function (ev) {
     var t = ev.target, id = itemOf(t); if (!id) return;
     var e = entry(id);
-    if (t.classList.contains('cb')) { e.done = t.checked; markOwnAnswer(e); }
-    else if (t.classList.contains('field')) { e.note = t.value.slice(0, 20000); markOwnAnswer(e); }
+    if (t.classList.contains('cb')) { e.done = t.checked; if (e.done && e.clarify) { e.clarify = false; e.clarifyClear = true; } markOwnAnswer(e); }
+    else if (t.classList.contains('field')) {
+      e.note = t.value.slice(0, 20000); markOwnAnswer(e);
+      if (e.clarify && e.note.trim()) { e.done = false; toastAfter[id] = true; }
+    }
     else if (t.classList.contains('date-input')) {
       var dv = e.dates && typeof e.dates === 'object' ? { from: e.dates.from, to: e.dates.to } : {};
       if (t.value) dv[t.dataset.part] = t.value; else delete dv[t.dataset.part];
@@ -1560,6 +1986,7 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     hideBtn.setAttribute('aria-pressed', String(on));
     hideBtn.textContent = on ? 'Показать выполненные' : 'Скрыть выполненные';
     document.body.classList.toggle('hide-done', on);
+    kickMeltCount();
   }
   setHide(true);
   hideBtn.addEventListener('click', function () { setHide(hideBtn.getAttribute('aria-pressed') !== 'true'); });
@@ -1601,15 +2028,83 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
   }
 
   // ── Пункты владельцу, которые агенты добавляют в базу (items/<id>) ──────────
+  function inlineText(s) {
+    return esc(s).replace(/`([^`]+)`/g, '<code>$1</code>');
+  }
+  function codeBlockHtml(code) {
+    return '<div class="cmd"><pre><code>' + esc(code) + '</code></pre><button class="copy" type="button">Копировать</button></div>';
+  }
+  // Блок без разметки, но похожий на команду или SQL, тоже получает оформление кода с кнопкой «Копировать».
+  function looksLikeCode(text) {
+    var t = text.trim();
+    if (!t) return false;
+    if (/^\s*(?:[-*•]|\d+[.)])\s+/.test(t)) return false;
+    if (/^(WITH|SELECT|INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|EXPLAIN|SHOW|BEGIN|COMMIT|SET|FROM|WHERE|JOIN|ANALYZE|VACUUM)\b/i.test(t)) return true;
+    if (/^(?:\$|#)?\s*(curl|wget|ssh|scp|git|docker|kubectl|node|npm|pnpm|yarn|python3?|bash|sh|cd|export|sudo|systemctl|journalctl|psql|mysql|sqlite3|grep|sed|awk|cat|ls|tail|head|find|chmod|cp|mv|rm|tar|base64)\b/.test(t)) return true;
+    return t.split('\n').length >= 2 && /[{};]/.test(t) && /(?:^|\n)\s*(?:[A-Za-z_][\w]*\s*(?:=|\(|\{)|SELECT\b|FROM\b|WHERE\b|JOIN\b|UNION\b|BEGIN\b|COMMIT\b|function\b|const\b|let\b|var\b)/i.test(t);
+  }
+  function listBlockHtml(lines) {
+    var out = '', para = [], list = null;
+    function flushPara() {
+      if (para.length) { out += '<p>' + para.map(inlineText).join('<br>') + '</p>'; para = []; }
+    }
+    function flushList() {
+      if (!list) return;
+      out += '<' + list.tag + (list.tag === 'ol' && list.start !== 1 ? ' start="' + list.start + '"' : '') + '>' + list.items.join('') + '</' + list.tag + '>';
+      list = null;
+    }
+    lines.forEach(function (line) {
+      var mb = /^\s*[-*•]\s+(.*)$/.exec(line);
+      var mn = /^\s*(\d+)[.)]\s+(.*)$/.exec(line);
+      if (mb) {
+        flushPara();
+        if (!list || list.tag !== 'ul') { flushList(); list = { tag: 'ul', items: [] }; }
+        list.items.push('<li>' + inlineText(mb[1]) + '</li>');
+      } else if (mn) {
+        flushPara();
+        var n = Number(mn[1]);
+        if (!list || list.tag !== 'ol') { flushList(); list = { tag: 'ol', start: n, items: [] }; }
+        var val = n !== list.start + list.items.length ? ' value="' + n + '"' : '';
+        list.items.push('<li' + val + '>' + inlineText(mn[2]) + '</li>');
+      } else {
+        flushList();
+        if (line.trim()) para.push(line);
+      }
+    });
+    flushList(); flushPara();
+    return out;
+  }
   function textToHtml(t) {
     if (typeof t !== 'string' || !t.trim()) return '';
-    return t.slice(0, 12000).split(/\n\s*\n/).map(function (block) {
-      var lines = block.split('\n').filter(function (l) { return l.trim(); });
-      if (!lines.length) return '';
-      if (lines.every(function (l) { return /^\s*-\s+/.test(l); })) return '<ul>' + lines.map(function (l) { return '<li>' + esc(l.replace(/^\s*-\s+/, '')) + '</li>'; }).join('') + '</ul>';
-      if (lines.every(function (l) { return /^\s*\d+[.)]\s+/.test(l); })) return '<ol>' + lines.map(function (l) { return '<li>' + esc(l.replace(/^\s*\d+[.)]\s+/, '')) + '</li>'; }).join('') + '</ol>';
-      return '<p>' + lines.map(esc).join('<br>') + '</p>';
-    }).join('');
+    var lines = t.slice(0, 12000).replace(/\r\n?/g, '\n').split('\n');
+    var out = '', block = [];
+    function flush() {
+      while (block.length && !block[0].trim()) block.shift();
+      while (block.length && !block[block.length - 1].trim()) block.pop();
+      if (!block.length) return;
+      var text = block.join('\n');
+      out += looksLikeCode(text) ? codeBlockHtml(text) : listBlockHtml(block);
+      block = [];
+    }
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      var fence = /^\s*(```+|~~~+)\s*([\w-]*)\s*$/.exec(line);
+      if (fence) {
+        flush();
+        var mark = fence[1], code = [];
+        for (i++; i < lines.length; i++) {
+          var close = /^\s*(```+|~~~+)\s*$/.exec(lines[i]);
+          if (close && close[1].slice(0, 3) === mark.slice(0, 3)) break;
+          code.push(lines[i]);
+        }
+        out += codeBlockHtml(code.join('\n'));
+        continue;
+      }
+      if (!line.trim()) { flush(); continue; }
+      block.push(line);
+    }
+    flush();
+    return out;
   }
   function safeLink(l) {
     if (!l || typeof l.href !== 'string' || !/^https:\/\/[^\s"<>]+$/.test(l.href)) return '';
@@ -1679,9 +2174,11 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     var list = rowsOf(snap).map(function (r) { at[r.id] = r; return itemFromDb(r.id, r.data); }).filter(Boolean)
       .filter(function (it) { return !ITEMS.some(function (b) { return b.id === it.id; }); });
     var key = JSON.stringify(list) + (otherProduct() ? '|other' : '');
-    if (key === dbItemsKey) return;
-    dbItemsKey = key;
     list.forEach(function (it) { it.createdAt = at[it.id].createdAt; it.updatedAt = at[it.id].updatedAt; });
+    list.forEach(function (it) { it.version = at[it.id].version || 0; });
+    if (typeof checkUpdated === 'function') checkUpdated(list);
+    if (key === dbItemsKey) { DB_ITEMS = list; render(); return; }
+    dbItemsKey = key;
     // Тающий пункт не перемонтируется: иначе таяние началось бы заново, а курсор и фокус потеряли бы карточку.
     var inList = {};
     list.forEach(function (it) { inList[it.id] = true; });
@@ -2106,6 +2603,8 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     if (typeof data.note === 'string') e.note = data.note;
     if (data.dates && typeof data.dates === 'object' && !Array.isArray(data.dates)) e.dates = data.dates; else delete e.dates;
     if (typeof data.at === 'string') e.at = data.at;
+    if (typeof data.clarify === 'boolean') { e.clarify = data.clarify; if (!data.clarify) delete e.clarifyClear; }
+    if (Array.isArray(data.clarifyLog)) e.clarifyLog = data.clarifyLog.slice(0, 10);
     if (typeof data.ownerAt === 'string') e.ownerAt = data.ownerAt; else delete e.ownerAt;
     return e;
   }
@@ -2157,6 +2656,9 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
         ? { from: typeof dates.from === 'string' ? dates.from : undefined, to: typeof dates.to === 'string' ? dates.to : undefined }
         : null;
     }
+    if (e && e.clarify) out.clarify = true;
+    else if (e && e.clarifyClear) out.clarify = false;
+    if (e && Array.isArray(e.clarifyLog) && e.clarifyLog.length) out.clarifyLog = e.clarifyLog.slice(0, 10);
     return out;
   }
   function saveOwnerAnswer(db, id, e, base) {
@@ -2237,14 +2739,6 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
   }
   // Ссылка «#item=<id>» из колонки «Связь» на /deploys → id пункта или ''. Шаблон — DOC_ID сервера (store.ts): без
   // кавычек и скобок, поэтому id можно подставить в селектор [data-id="…"].
-  // Id пункта на карточке (владелец 19.12): «Копировать» берёт id из <code>, «Ссылка» — data-copy с /queue#item=<id>
-  // (её открывает targetFromHash). origin — location.origin страницы.
-  function itemIdHtml(id, origin) {
-    var link = origin + '/queue#item=' + encodeURIComponent(id);
-    return '<div class="item-id"><code>' + esc(id) + '</code>' +
-      '<button type="button" class="copy" aria-label="Копировать id ' + esc(id) + '">Копировать</button>' +
-      '<button type="button" class="copy" data-copy="' + esc(link) + '" aria-label="Копировать ссылку на пункт">Ссылка</button></div>';
-  }
   function targetFromHash(hash) {
     var m = /^#item=(.+)$/.exec(hash || '');
     if (!m) return '';
@@ -2269,6 +2763,23 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
         (age === null ? ' · время данных неизвестно' : macStale ? ' · Mac молчит ' + age + ' мин' : ' · с Mac ' + age + ' мин назад');
       return [big, label, stale];
     });
+  }
+  // Пункт обновился с прошлого просмотра: выросла version или updatedAt (см. отметку oq-item-seen).
+  function itemSeenChanged(prev, version, updatedAt) {
+    if (!prev || typeof prev !== 'object') return false;
+    var v = typeof prev.v === 'number' ? prev.v : 0, at = typeof prev.at === 'number' ? prev.at : 0;
+    return (typeof version === 'number' && version > v) || (typeof updatedAt === 'number' && updatedAt > 0 && updatedAt > at);
+  }
+  // Поля карточки, изменившиеся между снимками истории (последний аргумент — прежний снимок).
+  function histChangedKeys(after, prev) {
+    function plain(v) { return !!v && typeof v === 'object' && !Array.isArray(v) && v.truncated !== true; }
+    if (!plain(after)) return null;
+    if (prev === undefined) return Object.keys(after).sort();
+    if (!plain(prev)) return null;
+    var keys = {};
+    Object.keys(after).forEach(function (k) { keys[k] = 1; });
+    Object.keys(prev).forEach(function (k) { keys[k] = 1; });
+    return Object.keys(keys).filter(function (k) { return JSON.stringify(after[k]) !== JSON.stringify(prev[k]); }).sort();
   }
   /* oq-pure:end */
   // То же «ровно один раз» — полю «Изменить приоритеты» (page-plan-now.ts): дубль пункта применил бы изменения дважды.
@@ -3111,8 +3622,6 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
   syncBar();
   // Выбор продукта встаёт в шапку после ответа /products (page-products.ts): «Ход работ» перерисуется с подписями продукта.
   if (window.MutationObserver) new MutationObserver(scheduleDash).observe(headBar, { childList: true });
-  // «Как пользоваться» на телефоне свёрнута: первым экраном — данные очереди (раскрывается касанием).
-  if (isPhone()) document.getElementById('howto-d').open = false;
 
   // Разделы очереди — сколько открыто; «ждёт вас снова» — отдельным числом. Входящие ведут агенты — в общее число не идут.
   var jumpQ = document.getElementById('jump-queue'), jumpQN = document.getElementById('jump-queue-n');
@@ -3308,7 +3817,7 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
   pollRelay();
 
   // Окна шапки: showModal — фокус внутри, Esc закрывает; ✕ (data-close) и клик по подложке — тоже. После — фокус на кнопку.
-  var composeDlg = document.getElementById('compose'), reportsDlg = document.getElementById('reports-dlg');
+  var composeDlg = document.getElementById('compose'), reportsDlg = document.getElementById('reports-dlg'), historyDlg = document.getElementById('oq-history');
   var dashEl = document.getElementById('agents'), reportsBody = document.getElementById('reports-dlg-body');
   var openers = {};
   function openDialog(dlg, opener) {
@@ -3317,7 +3826,7 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     if (typeof dlg.showModal === 'function') dlg.showModal(); else dlg.setAttribute('open', '');
   }
   function closeDialog(dlg) { if (typeof dlg.close === 'function') dlg.close(); else { dlg.removeAttribute('open'); dlg.dispatchEvent(new Event('close')); } }
-  [composeDlg, reportsDlg].forEach(function (dlg) {
+  [composeDlg, reportsDlg, historyDlg].forEach(function (dlg) {
     dlg.addEventListener('click', function (ev) {
       if (ev.target.closest && ev.target.closest('[data-close]')) { closeDialog(dlg); return; }
       if (ev.target !== dlg) return;
@@ -3560,6 +4069,99 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
         paint();
       },
     };
+  })();
+
+  // ── «Сохранить в памятки»: выбрать пункты раздела и отправить агенту запрос на памятку ─────────────────────
+  // Модаль «Памятки» пишут агенты (work/memo-*). Кнопка в шапке разделов «На сервере» и «Проверить руками» шлёт им
+  // входящее с промптом: сессия-создатель дорабатывает текст промптом, Контроль проверяет вторым проходом.
+  (function () {
+    var dlg = document.getElementById('memo-save-dlg'), noteEl = document.getElementById('memo-save-note'), listEl = document.getElementById('memo-save-list');
+    var ta = document.getElementById('memo-save-prompt'), sendBtn = document.getElementById('memo-save-send'), statusEl = document.getElementById('memo-save-status');
+    if (!dlg || !listEl || !ta || !sendBtn) return;
+    var kindNow = '', touched = false, busy = false;
+    var draftState = { draftId: null, draftSent: false };
+    function newInboxId() {
+      var rand = new Uint8Array(2);
+      try { crypto.getRandomValues(rand); } catch (e) { rand[0] = Math.random() * 256; rand[1] = Math.random() * 256; }
+      return inboxDraftId(new Date(), rand);
+    }
+    function chosen() {
+      var out = [];
+      listEl.querySelectorAll('input[type="checkbox"]:checked').forEach(function (cb) {
+        var it = itemById(cb.value) || allItems().filter(function (x) { return x.id === cb.value; })[0];
+        if (it) out.push(it);
+      });
+      return out;
+    }
+    function promptFor(items) {
+      var label = KIND_NAME[kindNow] || kindNow;
+      var lines = ['Вынеси в памятки команды и действия из раздела «' + label + '» очереди задач:'];
+      items.forEach(function (it) { lines.push('- ' + it.id + ' — ' + it.title); });
+      lines.push('');
+      lines.push('Перед сохранением доработай текст промптом: переформулируй шаги и команды коротко и понятно, сохранив точные команды и порядок действий.');
+      lines.push('Проверь результат со стороны сессии-создателя пункта и Контроля (второй проход) и исправь замечания.');
+      lines.push('Запиши памятку в «Памятки» (/queue, work/memo-<id>): title, body, cmds[{label, cmd}] — команды с кнопкой «Скопировать». Мёржить и выкатывать ничего не нужно.');
+      return lines.join('\n');
+    }
+    function refreshPrompt() {
+      if (touched) return;
+      ta.value = promptFor(chosen()).slice(0, 8000);
+    }
+    function say(text, tone) { statusEl.textContent = text || ''; statusEl.className = 'compose-status' + (tone ? ' ' + tone : ''); }
+    function paint() {
+      var picked = chosen().length;
+      sendBtn.disabled = busy || !picked;
+      if (!busy && statusEl.classList.contains('ok')) return;
+    }
+    function open(kind) {
+      kindNow = kind;
+      touched = false; draftState = { draftId: null, draftSent: false };
+      var label = KIND_NAME[kind] || kind;
+      var list = allItems().filter(function (it) { return it.kind === kind && !isDone(it, state[it.id] || {}); });
+      noteEl.textContent = 'Раздел «' + label + '». Отметьте пункты, команды и действия которых сохранить в памятки, и отправьте агенту — сессия-создатель доработает текст, Контроль проверит вторым проходом.';
+      listEl.innerHTML = list.length
+        ? list.map(function (it) {
+            return '<label class="memo-pick"><input type="checkbox" value="' + esc(it.id) + '" checked>' +
+              '<span><b>' + esc(it.title) + '</b><br><small>' + esc(it.id) + '</small></span></label>';
+          }).join('')
+        : '<p class="sec-note">В разделе нет открытых пунктов для сохранения.</p>';
+      ta.value = list.length ? promptFor(list).slice(0, 8000) : '';
+      say('', '');
+      busy = false; paint();
+      if (typeof dlg.showModal === 'function') dlg.showModal(); else dlg.setAttribute('open', '');
+    }
+    document.addEventListener('click', function (ev) {
+      var b = ev.target && ev.target.closest ? ev.target.closest('[data-save-memo]') : null;
+      if (!b) return;
+      open(b.getAttribute('data-save-memo'));
+    });
+    // Клик по подложке и кнопкам data-close закрывает окно.
+    dlg.addEventListener('click', function (ev) {
+      if (ev.target.closest && ev.target.closest('[data-close]')) { if (typeof dlg.close === 'function') dlg.close(); else dlg.removeAttribute('open'); return; }
+      if (ev.target === dlg) { var r = dlg.getBoundingClientRect(); if (ev.clientX < r.left || ev.clientX > r.right || ev.clientY < r.top || ev.clientY > r.bottom) { if (typeof dlg.close === 'function') dlg.close(); else dlg.removeAttribute('open'); } }
+    });
+    ta.addEventListener('input', function () { touched = true; if (statusEl.classList.contains('ok')) statusEl.classList.add('prev'); });
+    listEl.addEventListener('change', function () { if (!touched) refreshPrompt(); paint(); });
+    sendBtn.addEventListener('click', async function () {
+      if (busy) return;
+      var text = inboxCleanText(ta.value);
+      if (!text) { say('Напишите, что сохранить в памятки.', 'err'); return; }
+      busy = true; sendBtn.disabled = true; say('Отправляю агенту…');
+      try {
+        var db = window.claude && window.claude.use ? await window.claude.use('db') : null;
+        if (!db) throw new Error('нет связи с очередью');
+        if (!draftState.draftId) draftState.draftId = newInboxId();
+        var item = inboxItemOf({ text: text, type: 'task', urgency: 'queue' }, new Date().toISOString());
+        item.title = ('В памятки: ' + ((KIND_NAME[kindNow] || kindNow) + ' — ' + chosen().map(function (x) { return x.id; }).join(', '))).slice(0, 120);
+        var id = await inboxCreateOnce(db, item, draftState, newInboxId);
+        if (!id) { say('Прошлая попытка дошла со старым текстом — допишите заново.', 'err'); draftState = { draftId: null, draftSent: false }; }
+        else { draftState = { draftId: null, draftSent: false }; say('Отправлено агенту, номер ' + id + '. Памятка появится в «Памятках» после доработки.', 'ok'); }
+      } catch (e) {
+        say('Не отправлено: ' + (e && e.message ? e.message : 'нет связи с сервером') + '.', 'err');
+      } finally {
+        busy = false; paint();
+      }
+    });
   })();
 
   // Сбой до первого снимка коллекции — числа вшитого снимка с пометкой «нет связи».

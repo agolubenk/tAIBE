@@ -35,6 +35,11 @@ export interface OpsEnv {
   oqPgUrl: string | undefined
   /** Принудительный старт первичной при отставании второго хранилища (§5.3) — только шаг ранбука. */
   oqStoreForce: boolean
+  /**
+   * Упаковка общей Base64-основы cmd/cmd2 полем b64 (OPS-18 AC-2). По умолчанию выключена: откат на прежний
+   * образ консоли иначе показал бы в командах литерал {{b64}}. Чтение упакованного работает всегда.
+   */
+  oqB64Pack: boolean
   /** 32 байта для AES-256-GCM (из base64/hex/любой строки — нормализуется sha256). */
   encryptionKey: Buffer
   /** Bearer для /api/cron/tick (Vercel Cron шлёт `Authorization: Bearer $CRON_SECRET`). */
@@ -132,6 +137,7 @@ export function getEnv(): OpsEnv {
     oqStore,
     oqPgUrl: e.OQ_PG_URL?.trim() || undefined,
     oqStoreForce: e.OQ_STORE_FORCE === '1' || e.OQ_STORE_FORCE === 'true',
+    oqB64Pack: e.OQ_B64_PACK === '1' || e.OQ_B64_PACK === 'true',
     encryptionKey: readKey(e.OPS_ENCRYPTION_KEY, isProduction),
     cronSecret: e.OPS_CRON_SECRET || e.CRON_SECRET || undefined,
     bootstrapEmail: e.OPS_ADMIN_EMAIL?.trim().toLowerCase() || undefined,
