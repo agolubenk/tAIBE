@@ -112,11 +112,42 @@ export const SHIM_JS = String.raw`(function () {
         noteConn(col, e);
         if (s.fail === 3) s.cbs.forEach(function (cb) { if (cb.err) cb.err(e); });
       })
-      .then(function () { s.timer = setTimeout(function () { poll(col); }, document.hidden ? 30000 : 4000); });
+      .then(function () { s.timer = setTimeout(function () { poll(col); }, wsOpen ? (document.hidden ? 300000 : 60000) : (document.hidden ? 30000 : 4000)); });
   }
   document.addEventListener('visibilitychange', function () {
     if (!document.hidden) Object.keys(subs).forEach(function (col) { poll(col); });
   });
+  // Живые события (docs/specs/queue-rust.md, фаза 2): WebSocket /api/oq/v1/ws присылает queue.changed — коллекция
+  // перечитывается сразу, а не через опрос. Пока сокет открыт, опрос редкий (60 с, в фоне 5 мин); сокет закрылся —
+  // прежний опрос раз в 4 с и повторное подключение с нарастающей паузой.
+  var wsOpen = false, wsSocket = null, wsTries = 0, wsTimer = 0;
+  function pollAll() { Object.keys(subs).forEach(function (col) { poll(col); }); }
+  function wsConnect() {
+    if (typeof WebSocket !== 'function' || typeof location === 'undefined') return;
+    var sock;
+    try { sock = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/oq/v1/ws'); }
+    catch (e) { return; }
+    wsSocket = sock;
+    sock.onopen = function () { wsOpen = true; wsTries = 0; };
+    sock.onmessage = function (ev) {
+      var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (!m) return;
+      if (m.method === 'queue.ready') { pollAll(); return; }
+      if (m.method !== 'queue.changed') return;
+      var col = m.params && m.params.collection;
+      if (col && subs[col]) poll(col);
+      else pollAll();
+    };
+    sock.onclose = sock.onerror = function () {
+      if (wsSocket !== sock) return;
+      wsSocket = null; wsOpen = false;
+      var delay = [1000, 2000, 5000, 15000, 30000][Math.min(wsTries, 4)];
+      wsTries++;
+      clearTimeout(wsTimer);
+      wsTimer = setTimeout(wsConnect, delay);
+    };
+  }
+  wsConnect();
   var db = {
     collection: function (col) {
       return {
