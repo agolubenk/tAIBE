@@ -15,6 +15,7 @@
     "start": "tsx --env-file-if-exists=.env server/local.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
+    "test:e2e:queue-menu": "tsx tests/e2e/queue-menu.mjs",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "tsx --env-file-if-exists=.env server/db/migrate-cli.ts",
     "build:vercel": "node scripts/build-vercel.mjs",
