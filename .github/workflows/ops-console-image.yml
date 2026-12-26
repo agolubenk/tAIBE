@@ -17,9 +17,10 @@ permissions:
   contents: read
   packages: write
 
+# Push-сборки одного ref заменяют друг друга; ручной dispatch не отменяется (группа своя).
 concurrency:
-  group: ops-console-image-${{ github.ref }}
-  cancel-in-progress: true
+  group: ops-console-image-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   test:
@@ -101,3 +102,68 @@ jobs:
             echo "OPS_CONSOLE_IMAGE=ghcr.io/agolubenk/hr-helper-v2-ops-console@${{ steps.build.outputs.digest }}"
           } >> "$GITHUB_STEP_SUMMARY"
           echo "digest: ${{ steps.build.outputs.digest }}"
+
+  # Retention: приватный пакет ghcr считается в квоту Packages; каждый push в board-agents добавляет
+  # неизменяемую версию sha-<12>. Оставляем KEEP последних версий, старые удаляем best-effort.
+  # GITHUB_TOKEN может удалять версии пакета, только если у него есть право пакета (админ); при 403/404
+  # шаг печатает ::warning и не валит workflow — тогда чистка остаётся на владельце (runbook HR).
+  retention:
+    needs: image
+    if: github.ref == 'refs/heads/board-agents'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Retention — оставить последние версии пакета
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PKG: hr-helper-v2-ops-console
+          OWNER: agolubenk
+          KEEP: "5"
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, urllib.error, urllib.request
+          owner, pkg, keep = os.environ["OWNER"], os.environ["PKG"], int(os.environ["KEEP"])
+          token = os.environ["GH_TOKEN"]
+          api = f"https://api.github.com/users/{owner}/packages/container/{pkg}/versions?per_page=100"
+          def call(url, method="GET"):
+              req = urllib.request.Request(url, method=method, headers={
+                  "Authorization": f"Bearer {token}",
+                  "Accept": "application/vnd.github+json",
+                  "X-GitHub-Api-Version": "2022-11-28",
+              })
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  return r.status, (r.read() or b"{}")
+          try:
+              _, body = call(api)
+              versions = json.loads(body or b"[]")
+          except urllib.error.HTTPError as e:
+              print(f"::warning title=ops-console image retention::список версий пакета не получен (HTTP {e.code}) — чистка на владельце")
+              raise SystemExit(0)
+          except Exception as e:
+              print(f"::warning title=ops-console image retention::список версий пакета не получен ({type(e).__name__}) — чистка на владельце")
+              raise SystemExit(0)
+          # Версии с тегами sha-* — наши сборки; свежие по updated_at оставляем, остальные удаляем.
+          tagged = [v for v in versions if any(str(t.get("name", "")).startswith("sha-") for t in v.get("metadata", {}).get("container", {}).get("tags", []))]
+          tagged.sort(key=lambda v: str(v.get("updated_at", "")), reverse=True)
+          old = tagged[keep:]
+          if not old:
+              print(f"★ версий с тегом sha-*: {len(tagged)} — в пределах {keep}, чистить нечего")
+              raise SystemExit(0)
+          failed = 0
+          for v in old:
+              tags = ",".join(str(t.get("name")) for t in v.get("metadata", {}).get("container", {}).get("tags", []))
+              url = f"https://api.github.com/users/{owner}/packages/container/{pkg}/versions/{v['id']}"
+              try:
+                  call(url, "DELETE")
+                  print(f"удалена версия {v['id']} ({tags})")
+              except urllib.error.HTTPError as e:
+                  failed += 1
+                  print(f"::warning title=ops-console image retention::версию {v['id']} ({tags}) удалить не удалось (HTTP {e.code}) — нужен токен с правом на пакет; чистка на владельце")
+              except Exception as e:
+                  failed += 1
+                  print(f"::warning title=ops-console image retention::версия {v['id']} не удалена ({type(e).__name__}) — чистка на владельце")
+          if failed:
+              print(f"::warning title=ops-console image retention::не удалено версий: {failed} из {len(old)} — владельцу почистить пакет вручную")
+          PY
