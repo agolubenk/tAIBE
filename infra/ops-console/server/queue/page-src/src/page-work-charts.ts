@@ -8,7 +8,7 @@
   var FMT_NUM = {};
   // Неверная дата — прочерк: format() бросает исключение там, где toLocale*String писал «Invalid Date».
   function fmtD(d) { return d && !isNaN(d) ? FMT_DAY.format(d).replace('.', '') : '—'; }
-  function fmtDT(t) { return t && !isNaN(t) ? FMT_DT.format(t).replace('.', '') : '—'; }
+  function fmtDT(t: any) { return t && !isNaN(t) ? FMT_DT.format(t).replace('.', '') : '—'; }
   function nf(v, dec) { var k = dec || 0; return (FMT_NUM[k] || (FMT_NUM[k] = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: k }))).format(Number(v)); }
   var ST_COLOR = { done: 'var(--st-good)', doing: 'var(--st-warn)', blocked: 'var(--st-crit)', planned: 'var(--st-none)' };
   var ST_NAME = { done: 'сделано', doing: 'в работе', blocked: 'ждёт', planned: 'в плане' };

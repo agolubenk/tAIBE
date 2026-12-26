@@ -1,7 +1,7 @@
 // @ts-nocheck — перенесённый DOM-код страницы: типы на модели (types.d.ts) и чистых модулях; строгий разбор по частям.
 
 var API = '/api/oq/v1/files';
-var state = { enabled: null, limits: OQF_DEFAULT_LIMITS, usage: null, items: {} };
+var state: any = { enabled: null, limits: OQF_DEFAULT_LIMITS, usage: null, items: {} };
 var metas = {};   // id входящего → { expected, failed, receivedAt } из пункта (их передаёт страница через cardHtml)
 var runs = {};    // id входящего → загрузка из карточки: { busy, at, of, errors, xhr, cancelled }
 // Пункты, чьи строки файлов не вошли в сводку (старые): список догружается по «показать» и обновляется со сводкой.
@@ -65,7 +65,7 @@ function recordFailed(itemId, failed, duplicates) {
 }
 
 // ── Сводка: одна на страницу, с ETag ──────────────────────────────────────────────────────────────────────────
-var etag = null, inflight = null, again = false, timer = null;
+var etag: any = null, inflight: any = null, again = false, timer: any = null;
 function readyOf(id) { var s = state.items[id]; return s ? Math.max(s.count || 0, s.files.length) : 0; }
 function filesOf(id) { var s = state.items[id]; return full[id] || (s ? s.files : []); }
 // focus — догрузка по нажатию «показать»: кнопка исчезает, фокус переходит на первый файл, а не теряется.

@@ -686,6 +686,9 @@ pub fn delete_doc(store: &Store, actor: &Actor, collection: &str, id: &str) -> R
     match res {
         Ok(v) => {
             conn.commit()?;
+            if collection == "items" {
+                crate::files::remove_item_files(store, id);
+            }
             Ok(v)
         }
         Err(e) => {

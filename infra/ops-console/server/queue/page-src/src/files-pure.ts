@@ -1,9 +1,10 @@
 
-var OQF_KINDS = { image: 'картинки', pdf: 'PDF', doc: 'docx', sheet: 'xlsx', text: 'текст/лог' };
+var OQF_KINDS: Record<string, string> = { image: 'картинки', pdf: 'PDF', doc: 'docx', sheet: 'xlsx', text: 'текст/лог' };
 var OQF_DEFAULT_LIMITS = { maxBytes: 20971520, maxPerItem: 10, kinds: ['image', 'pdf', 'doc', 'sheet', 'text'], retentionDays: 90 };
 var OQF_MAX_CHIPS = 20;
 var OQF_WAIT_MS = 3600000;
-function oqfEsc(s: unknown): string { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+var OQF_ESC: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+function oqfEsc(s: unknown): string { return String(s).replace(/[&<>"']/g, function (c: any) { return OQF_ESC[c]; }); }
 function oqfPlural(n: number, one: string, few: string, many: string): string { var a = n % 10, b = n % 100; return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many; }
 /** Байты по-русски: «512 Б», «12 КБ», «3,4 МБ», «4 ГБ». */
 function oqfSize(n: any): string {
@@ -19,9 +20,9 @@ function oqfSize(n: any): string {
   return Math.round(n) + ' Б';
 }
 /** Подсказка у «📎» — из настроек консоли: «до 5 файлов, 20 МБ; картинки, PDF, docx, xlsx, текст/лог». */
-function oqfHint(limits) {
+function oqfHint(limits: any) {
   var l = limits || OQF_DEFAULT_LIMITS;
-  var kinds = (l.kinds || []).map(function (k) { return OQF_KINDS[k]; }).filter(Boolean);
+  var kinds = (l.kinds || []).map(function (k: any) { return OQF_KINDS[k]; }).filter(Boolean);
   return 'до ' + l.maxPerItem + ' ' + oqfPlural(l.maxPerItem, 'файла', 'файлов', 'файлов') + ', ' + oqfSize(l.maxBytes) + (kinds.length ? '; ' + kinds.join(', ') : '');
 }
 /**
@@ -29,11 +30,11 @@ function oqfHint(limits) {
  * владелец прикладывал и почему файл не дошёл. room — сколько ещё можно приложить к пункту (по умолчанию — лимит).
  * Тип файла здесь не проверяется: его по содержимому решает консоль, а фильтр по расширению прятал бы .log и .out.
  */
-function oqfPlan(files, limits, room) {
+function oqfPlan(files: any, limits: any, room: any) {
   var l = limits || OQF_DEFAULT_LIMITS;
   var free = room == null ? l.maxPerItem : Math.max(0, room);
-  var rows = [], sent = 0;
-  (files || []).slice(0, OQF_MAX_CHIPS).forEach(function (f) {
+  var rows: any[] = [], sent = 0;
+  (files || []).slice(0, OQF_MAX_CHIPS).forEach(function (f: any) {
     var name = String(f && f.name || 'файл').slice(0, 200);
     var reason = null;
     if (!(f && f.size > 0)) reason = 'пустой файл';
@@ -55,17 +56,17 @@ function oqfPlan(files, limits, room) {
  * Сколько ждать загрузку файла: 15 минут, а для крупного — по скорости 8 КБ/с (медленный 3G) плюс 2 минуты на разбор
  * у консоли; не больше часа. Сервер ждёт тело дольше (requestTimeout в server/local.ts).
  */
-function oqfUploadTimeout(size) {
+function oqfUploadTimeout(size: any) {
   var bySpeed = Math.ceil((Number(size) || 0) / 8192) * 1000 + 120000;
   return Math.min(3600000, Math.max(900000, bySpeed));
 }
 /** Текст задачи, когда владелец прислал только файлы: «Вложение: отчёт.pdf» (и «и ещё 2»). */
-function oqfFallbackText(names) {
+function oqfFallbackText(names: any) {
   if (!names || !names.length) return '';
   return 'Вложение: ' + names[0] + (names.length > 1 ? ' и ещё ' + (names.length - 1) : '');
 }
 /** Ответ консоли на загрузку → строка владельцу и можно ли повторить тем же файлом (таблица одна — и для бота). */
-function oqfUploadError(status, message) {
+function oqfUploadError(status: number, message: any) {
   var m = typeof message === 'string' && message ? message.charAt(0).toLowerCase() + message.slice(1) : '';
   if (status === 0) return { reason: 'нет связи с сервером', retry: true };
   if (status === 401 || status === 403) return { reason: 'сессия истекла — войдите заново и повторите', retry: true };
@@ -79,35 +80,35 @@ function oqfUploadError(status, message) {
  * Едут ли ещё файлы к пункту: создатель обещал filesExpected, а готово и отказано меньше. Ждём час от получения —
  * дальше это «не дошли», а не «грузятся». 'none' — ждать нечего.
  */
-function oqfPending(meta, ready, now) {
+function oqfPending(meta: any, ready: number, now: number) {
   if (!meta || !(meta.expected > 0)) return 'none';
   if (ready + (meta.failed ? meta.failed.length : 0) >= meta.expected) return 'none';
   var at = Date.parse(meta.receivedAt);
   return isFinite(at) && now - at < OQF_WAIT_MS ? 'loading' : 'lost';
 }
 /** Тихая строка места; предупреждение — когда консоль сказала warn (95 %). Пусто — строки нет. */
-function oqfUsage(u) {
+function oqfUsage(u: any) {
   if (!u || !(u.usedBytes > 0) || !(u.capBytes > 0)) return null;
   var text = 'Вложения: ' + oqfSize(u.usedBytes) + ' из ' + oqfSize(u.capBytes);
   return u.warn ? { text: text + ' — место почти кончилось: удалите ненужные вложения в карточках', warn: true } : { text: text, warn: false };
 }
 /** Сводка консоли → то, чему страница доверяет: id — 32 hex, имя — строка, размер — число. */
-function oqfCleanSummary(j) {
+function oqfCleanSummary(j: any) {
   if (!j || j.enabled !== true) return { enabled: false, items: {} };
   var l = j.limits || {};
-  var limits = {
+  var limits: any = {
     maxBytes: l.maxBytes > 0 ? l.maxBytes : OQF_DEFAULT_LIMITS.maxBytes,
     maxPerItem: l.maxPerItem > 0 ? Math.min(l.maxPerItem, OQF_MAX_CHIPS) : OQF_DEFAULT_LIMITS.maxPerItem,
-    kinds: Array.isArray(l.kinds) ? l.kinds.filter(function (k) { return typeof k === 'string'; }) : OQF_DEFAULT_LIMITS.kinds,
+    kinds: Array.isArray(l.kinds) ? l.kinds.filter(function (k: any) { return typeof k === 'string'; }) : OQF_DEFAULT_LIMITS.kinds,
     retentionDays: l.retentionDays > 0 ? Math.round(l.retentionDays) : OQF_DEFAULT_LIMITS.retentionDays,
   };
-  var items = {};
+  var items: Record<string, any> = {};
   var src = j.items && typeof j.items === 'object' ? j.items : {};
-  Object.keys(src).forEach(function (id) {
+  Object.keys(src).forEach(function (id: string) {
     var v = src[id];
     if (!v || typeof v !== 'object') return;
-    var files = Array.isArray(v.files) ? v.files.filter(function (f) { return f && /^[0-9a-f]{32}$/.test(f.id) && typeof f.name === 'string'; })
-      .map(function (f) { return { id: f.id, name: f.name.slice(0, 200), size: Number(f.size) || 0 }; }) : [];
+    var files = Array.isArray(v.files) ? v.files.filter(function (f: any) { return f && /^[0-9a-f]{32}$/.test(f.id) && typeof f.name === 'string'; })
+      .map(function (f: any) { return { id: f.id, name: f.name.slice(0, 200), size: Number(f.size) || 0 }; }) : [];
     // count — живых файлов у пункта; строк в сводке может быть меньше (старые пункты) — их список догружается.
     items[id] = { files: files, count: Math.max(files.length, v.count > 0 ? Math.round(v.count) : 0), expired: v.expired > 0 ? Math.round(v.expired) : 0 };
   });
