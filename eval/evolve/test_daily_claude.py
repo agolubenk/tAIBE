@@ -325,6 +325,10 @@ class NightTest(unittest.TestCase):
         self.assertEqual(len(calls), first)       # no judge call on the same cases
         self.assertEqual([p['path'] for p in state2['pending']], ['.claude/skills/grill-task/SKILL.md'])
         self.assertIn('.claude/skills/grill-task/SKILL.md', state2['weak'])
+        for _ in range(daily.CASES_RETRIES):      # nights without new cases run out: closed, never held forever
+            lines3, state3 = self.run_night(counting)
+        self.assertEqual((len(lines3), len(calls)), (1, first))
+        self.assertEqual((state3['rev'], state3['pending'], state3['weak']), (self.head, [], {}))
 
     def test_switch_off_judges_nothing_and_keeps_the_state(self):  # rule 10
         made = []

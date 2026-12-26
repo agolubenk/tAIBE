@@ -171,8 +171,19 @@ def claude_call(budget, model=CLAUDE_MODEL, timeout=600):
     return call
 
 
-@functools.lru_cache(maxsize=4)
+_KEY_CACHE = {}
+
+
 def _key_from_env_file(path):
+    """The key from `~/.continue/.env`, cached by the file's mtime and size: a key rotated while the night sleeps
+    (a limit reset) is read on the next call; no stale key for hours."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return ''
+    cached = _KEY_CACHE.get(path)
+    if cached and cached[:2] == (st.st_mtime_ns, st.st_size):
+        return cached[2]
     try:
         with open(path, encoding='utf-8') as f:
             lines = f.read().splitlines()
@@ -183,7 +194,9 @@ def _key_from_env_file(path):
         m = re.match(r'\s*(?:export\s+)?([A-Z_][A-Z0-9_]*)\s*=\s*(.*)$', line)
         if m:
             values[m.group(1)] = m.group(2).strip().strip('\'"')
-    return next((values[n] for n in ('ZAI_CODING_API_KEY', 'ZAI_API_KEY') if values.get(n)), '')
+    key = next((values[n] for n in ('ZAI_CODING_API_KEY', 'ZAI_API_KEY') if values.get(n)), '')
+    _KEY_CACHE[path] = (st.st_mtime_ns, st.st_size, key)
+    return key
 
 
 def glm_key(env=None):
@@ -251,7 +264,7 @@ def glm_call(budget, model, timeout=GLM_TIMEOUT):
                                      headers={'Content-Type': 'application/json',
                                               'Authorization': 'Bearer %s' % key})
         try:
-            with _time_limit(timeout):
+            with _time_limit(timeout * 2 + 30):
                 with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:  # noqa: S310
                     data = json.loads(resp.read().decode('utf-8', 'replace'))
         except urllib.error.HTTPError as e:
