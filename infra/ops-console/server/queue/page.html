@@ -1278,22 +1278,45 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
 
   // Обновление карточки агентом: браузер помнит последнюю увиденную версию пункта (localStorage oq-item-seen).
   // Пока владелец не открыл карточку после правки — метка «обновлено» и рамка; клик отмечает просмотренной.
-  var SEEN_KEY = 'oq-item-seen';
+  var SEEN_KEY = 'oq-item-seen', SEEN_MAX = 500;
   var itemSeen = loadSeen(), UPDATED = {};
   function loadSeen() {
     try { var o = JSON.parse(localStorage.getItem(SEEN_KEY) || '{}'); return o && typeof o === 'object' ? o : {}; } catch (e) { return {}; }
   }
   function saveSeen() { try { localStorage.setItem(SEEN_KEY, JSON.stringify(itemSeen)); } catch (e) { /* приватное окно */ } }
+  function setUpdated(id, at) {
+    var had = Object.prototype.hasOwnProperty.call(UPDATED, id);
+    if (at === null) {
+      if (had) { delete UPDATED[id]; return true; }
+      return false;
+    }
+    if (had && UPDATED[id] === at) return false;
+    UPDATED[id] = at;
+    return true;
+  }
+  // Возвращает true, если изменился набор «обновлено» — только тогда странице нужен render() (опрос идёт каждые 20 с).
   function checkUpdated(list) {
-    var changed = false;
+    var changed = false, marks = false;
     list.forEach(function (it) {
-      if (!it.fromDb || !it.version) { delete UPDATED[it.id]; return; }
+      if (!it.fromDb || !it.version) { if (setUpdated(it.id, null)) marks = true; return; }
       var rec = itemSeen[it.id];
-      if (!rec) { itemSeen[it.id] = { v: it.version, at: it.updatedAt || 0 }; changed = true; delete UPDATED[it.id]; return; }
-      if (itemSeenChanged(rec, it.version, it.updatedAt || 0)) UPDATED[it.id] = it.updatedAt || 0;
-      else delete UPDATED[it.id];
+      if (!rec) {
+        itemSeen[it.id] = { v: it.version, at: it.updatedAt || 0 };
+        changed = true;
+        if (setUpdated(it.id, null)) marks = true;
+        return;
+      }
+      if (setUpdated(it.id, itemSeenChanged(rec, it.version, it.updatedAt || 0) ? it.updatedAt || 0 : null)) marks = true;
     });
-    if (changed) saveSeen();
+    if (changed) {
+      var keys = Object.keys(itemSeen);
+      if (keys.length > SEEN_MAX) {
+        keys.sort(function (a, b) { return ((itemSeen[b] && itemSeen[b].at) || 0) - ((itemSeen[a] && itemSeen[a].at) || 0); });
+        keys.slice(SEEN_MAX).forEach(function (k) { delete itemSeen[k]; });
+      }
+      saveSeen();
+    }
+    return marks;
   }
   function markSeen(id) {
     var it = itemById(id); if (!it || !it.fromDb) return;
@@ -1597,11 +1620,20 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     return null;
   }
   // Обратный отсчёт на тающей карточке: число секунд от 10 до 0 идёт по времени CSS-анимации и исчезает вместе с ней.
+  // Секунда отсчёта — тик 250 мс; карточка и её .melt-left кэшируются, пока узел в DOM (render перемонтирует карточки).
+  var MELT_CELLS = {};
+  function meltCell(id) {
+    var c = MELT_CELLS[id];
+    if (c && c.isConnected) return c;
+    var el = itemEl(id); c = el ? el.querySelector('.melt-left') : null;
+    if (c) MELT_CELLS[id] = c; else delete MELT_CELLS[id];
+    return c;
+  }
   function updateMeltCount() {
     var any = false;
     Object.keys(MELT).forEach(function (id) {
-      var el = itemEl(id); if (!el) return;
-      var c = el.querySelector('.melt-left'); if (!c) return;
+      var c = meltCell(id); if (!c) return;
+      var el = c.closest('.item'); if (!el) { delete MELT_CELLS[id]; return; }
       var left = document.body.classList.contains('hide-done') ? meltRemaining(el) : null;
       if (left === null) { c.hidden = true; if (c.textContent) c.textContent = ''; return; }
       c.hidden = false;
@@ -1610,9 +1642,9 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
       if (left > 0) any = true;
     });
     clearTimeout(meltTick); meltTick = 0;
-    if (any) meltTick = setTimeout(updateMeltCount, 100);
+    if (any) meltTick = setTimeout(updateMeltCount, 250);
   }
-  function kickMeltCount() { if (meltTick) clearTimeout(meltTick); meltTick = 0; updateMeltCount(); if (Object.keys(MELT).length) setTimeout(updateMeltCount, 80); }
+  function kickMeltCount() { if (meltTick) clearTimeout(meltTick); meltTick = 0; updateMeltCount(); if (Object.keys(MELT).length) setTimeout(updateMeltCount, 250); }
   function itemEl(id) { return id ? document.querySelector('.item[data-id="' + id + '"]') : null; }
   function itemById(id) { var all = allItems(); for (var i = 0; i < all.length; i++) if (all[i].id === id) return all[i]; return null; }
   // Вызывать до render(): иначе render сначала спрячет выполненный пункт, и карточка мигнёт. Новый ответ на тающий
@@ -2176,8 +2208,8 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     var key = JSON.stringify(list) + (otherProduct() ? '|other' : '');
     list.forEach(function (it) { it.createdAt = at[it.id].createdAt; it.updatedAt = at[it.id].updatedAt; });
     list.forEach(function (it) { it.version = at[it.id].version || 0; });
-    if (typeof checkUpdated === 'function') checkUpdated(list);
-    if (key === dbItemsKey) { DB_ITEMS = list; render(); return; }
+    var marks = typeof checkUpdated === 'function' ? checkUpdated(list) : false;
+    if (key === dbItemsKey) { DB_ITEMS = list; if (marks) render(); return; }
     dbItemsKey = key;
     // Тающий пункт не перемонтируется: иначе таяние началось бы заново, а курсор и фокус потеряли бы карточку.
     var inList = {};
