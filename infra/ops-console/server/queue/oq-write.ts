@@ -10,6 +10,7 @@ import type { OpsDb } from '../db/client'
 import { oqDocs, oqFiles } from '../db/schema'
 import { advisoryLock, hasMirror, isPgPrimary, qDocs, qEvents, qFiles, qTable, queueDb } from './qstore'
 import { kickMirror, mirrorFiles } from './oq-mirror'
+import { publishQueueChanged, type QueueChanged } from './events'
 
 export type OqTx = Parameters<Parameters<OpsDb['transaction']>[0]>[0]
 export type OqDocRow = typeof oqDocs.$inferSelect
@@ -52,7 +53,7 @@ export interface OqWriter {
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const docKey = (t: any, collection: string, id: string) => and(eq(t.collection, collection), eq(t.id, id))
 
-function writer(tx: OqTx, now: Date): OqWriter {
+function writer(tx: OqTx, now: Date, onDoc: (collection: string, id: string) => void): OqWriter {
   const docs = qDocs()
   const events = qEvents()
   const files = qFiles()
@@ -66,15 +67,18 @@ function writer(tx: OqTx, now: Date): OqWriter {
     doc: (collection, id) => (tx as { query: { oqDocs: { findFirst: (a: unknown) => Promise<OqDocRow | undefined> } } }).query.oqDocs.findFirst({ where: docKey(docs, collection, id) }),
     async insertDoc(row) {
       await tx.insert(docs).values({ ...row, createdAt: now, updatedAt: now })
+      onDoc(row.collection, row.id)
     },
     async updateDoc(collection, id, set) {
       await tx
         .update(docs)
         .set({ ...set, updatedAt: now })
         .where(docKey(docs, collection, id))
+      onDoc(collection, id)
     },
     async deleteDoc(collection, id) {
       await tx.delete(docs).where(docKey(docs, collection, id))
+      onDoc(collection, id)
     },
     async event(...list) {
       if (!list.length) return
@@ -119,13 +123,15 @@ function writer(tx: OqTx, now: Date): OqWriter {
  */
 export async function oqWrite<T>(fn: (w: OqWriter) => Promise<T>): Promise<T> {
   let touched: Set<string> = new Set()
+  const changed = new Map<string, QueueChanged>()
   const result = await queueDb().transaction(async (tx) => {
     // Postgres: одна запись за раз, как шлюз SQLite (§5.3 п. 2). Блокировка — первый оператор транзакции.
     if (isPgPrimary()) await advisoryLock(tx as unknown as { execute: (q: ReturnType<typeof sql>) => Promise<unknown> })
-    const w = writer(tx, new Date())
+    const w = writer(tx, new Date(), (collection, id) => changed.set(`${collection}\u0000${id}`, { collection, id }))
     touched = w.touchedFiles
     return fn(w)
   })
+  if (changed.size) publishQueueChanged([...changed.values()])
   if (touched.size) await mirrorFiles([...touched])
   if (hasMirror()) void kickMirror()
   return result

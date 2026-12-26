@@ -35,6 +35,10 @@ export interface OpsEnv {
   oqPgUrl: string | undefined
   /** Принудительный старт первичной при отставании второго хранилища (§5.3) — только шаг ранбука. */
   oqStoreForce: boolean
+  /** Адрес Rust-ядра очереди (docs/specs/queue-rust.md, фаза 2); пусто — события только внутри процесса консоли. */
+  queueRustUrl: string | undefined
+  /** Общий секрет Node → Rust `POST /notify` (QUEUE_RUST_INTERNAL_TOKEN). */
+  queueRustInternalToken: string | undefined
   /**
    * Упаковка общей Base64-основы cmd/cmd2 полем b64 (OPS-18 AC-2). По умолчанию выключена: откат на прежний
    * образ консоли иначе показал бы в командах литерал {{b64}}. Чтение упакованного работает всегда.
@@ -137,6 +141,8 @@ export function getEnv(): OpsEnv {
     oqStore,
     oqPgUrl: e.OQ_PG_URL?.trim() || undefined,
     oqStoreForce: e.OQ_STORE_FORCE === '1' || e.OQ_STORE_FORCE === 'true',
+    queueRustUrl: (e.QUEUE_RUST_URL ?? '').trim().replace(/\/+$/, '') || undefined,
+    queueRustInternalToken: e.QUEUE_RUST_INTERNAL_TOKEN?.trim() || undefined,
     oqB64Pack: e.OQ_B64_PACK === '1' || e.OQ_B64_PACK === 'true',
     encryptionKey: readKey(e.OPS_ENCRYPTION_KEY, isProduction),
     cronSecret: e.OPS_CRON_SECRET || e.CRON_SECRET || undefined,
