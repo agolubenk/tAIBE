@@ -1434,6 +1434,20 @@ describe('раскладка «Одной очередью» / «По разде
     expect(html).toMatch(/\.hb-btn \{[^}]*min-height: 40px;/)
   })
 
+  it('телефон: тема — отдельная кнопка шапки, «Памятки» — строкой меню, верх страницы компактнее', () => {
+    expect(phone).toContain('.hb-nav .hb-layout, .hb-memos { display: none; }')
+    expect(phone).not.toContain('.head-bar .hb-theme')
+    expect(phone).toContain('.jump-phone.jump-theme { display: none; }')
+    expect(html).toContain('<li class="jump-phone jump-memos"><button type="button" class="jump-act" data-proxy="memos-open">Памятки</button></li>')
+    expect(phone).toContain('.page-head .lede { display: none; }')
+    expect(phone).toContain('.wrap { padding-top: 14px; gap: 16px; }')
+  })
+
+  it('«Отчёты» на телефоне помнят прокрутку между открытиями', () => {
+    expect(html).toContain("reportsDlg.addEventListener('scroll', function () { reportsScroll = reportsDlg.scrollTop; }, { passive: true });")
+    expect(html).toContain('reportsDlg.scrollTop = reportsScroll;')
+  })
+
   it('подпись продукта и отбор по продукту — и у пунктов общего списка', () => {
     expect(PRODUCTS_JS).toContain("document.querySelectorAll('section[data-section] .item[data-id], #sec-queue .item[data-id]').forEach(decorateItem);")
     expect(PRODUCTS_JS).toContain("document.querySelectorAll('section[data-section] .list, #sec-queue .list')")

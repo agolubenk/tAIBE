@@ -181,6 +181,9 @@ dialog.cards-dlg::backdrop { background: rgba(15, 19, 25, .45); }
    10.11): у кнопок вместо названий значки (название — в aria-label и title), выбор продукта забирает оставшееся место. */
 .rm-range { justify-self: start; }
 @media (max-width: 640px) {
+  .wrap { padding-top: 14px; gap: 16px; }
+  .page-head .lede { display: none; }
+  .data-head .howto { padding: 10px 12px; }
   .rm-range { display: none; }
   .col-reports { display: none; }
   .hb-reports { display: inline-flex; }
@@ -190,10 +193,11 @@ dialog.cards-dlg::backdrop { background: rgba(15, 19, 25, .45); }
   .head-bar { min-width: 0; }
   .hb-btn { padding: 0 9px; gap: 4px; }
   .hb-compose, .hb-reports, .hb-theme, .hb-layout { flex: none; width: 40px; padding: 0; justify-content: center; }
-  .head-bar .hb-theme, .hb-nav .hb-layout { display: none; }
+  .hb-nav .hb-layout, .hb-memos { display: none; }
   /* Стрелка меню на телефоне — 10 px из строки, где каждый пиксель у выбора продукта; меню видно по счётчику. */
   #jump-queue > summary::after { display: none; }
   .jump-phone { display: list-item; list-style: none; }
+  .jump-phone.jump-theme { display: none; }
   .hb-compose[data-draft="1"] { width: auto; padding: 0 8px; }
   /* width: 0 — иначе ширина текста выбора («Все продукты») раздвигает сетку страницы шире экрана; место даёт flex-grow. */
   #head-bar .oq-product-pick { flex: 1 1 0; width: 0; min-width: 0; max-width: none; }
