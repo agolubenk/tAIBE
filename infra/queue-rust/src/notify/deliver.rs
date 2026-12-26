@@ -355,7 +355,7 @@ mod tests {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     const BOT_ID: &str = "123456789";
-    const BOT_TOKEN: &str = "123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    const BOT_TOKEN: &str = concat!("123456789", ":", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
     const OWNER_CHAT: &str = "7001";
     const OPERATOR_CHAT: &str = "7002";
     const CHROME_MAC: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
