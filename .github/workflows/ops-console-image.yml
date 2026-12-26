@@ -93,9 +93,11 @@ jobs:
           cache-to: type=gha,mode=max,scope=ops-console
       - name: Итог — дайджест для HR-деплоя
         run: |
-          echo "### Образ ops-console" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "TAIBE_SHA: \`${{ steps.meta.outputs.sha }}\`" >> "$GITHUB_STEP_SUMMARY"
-          echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "OPS_CONSOLE_IMAGE=ghcr.io/agolubenk/hr-helper-v2-ops-console@${{ steps.build.outputs.digest }}" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "### Образ ops-console"
+            echo ""
+            echo "TAIBE_SHA: \`${{ steps.meta.outputs.sha }}\`"
+            echo ""
+            echo "OPS_CONSOLE_IMAGE=ghcr.io/agolubenk/hr-helper-v2-ops-console@${{ steps.build.outputs.digest }}"
+          } >> "$GITHUB_STEP_SUMMARY"
           echo "digest: ${{ steps.build.outputs.digest }}"
