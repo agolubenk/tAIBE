@@ -17,5 +17,6 @@
     "allowImportingTsExtensions": false,
     "types": ["node", "vite/client"]
   },
-  "include": ["server", "shared", "web", "tests", "vite.config.ts", "vitest.config.ts", "drizzle.config.ts"]
+  "include": ["server", "shared", "web", "tests", "vite.config.ts", "vitest.config.ts", "drizzle.config.ts"],
+  "exclude": ["server/queue/page-src"]
 }

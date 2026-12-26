@@ -695,7 +695,7 @@ describe('форма «Поставить задачу»: те же правил
     expect(block).toContain("db.doc('items/' + id).get()")
     const composer = html.slice(html.indexOf('var composer = (function'), html.indexOf('return {\n      enable:'))
     expect(composer).toContain('await inboxCreateOnce(db, item, send, newId)')
-    const shim = readFileSync(join(__dirname, '../server/queue/page-scripts.ts'), 'utf8')
+    const shim = readFileSync(join(__dirname, '../server/queue/page-src/src/shim.ts'), 'utf8')
     expect(shim).toMatch(/ifVersion: opts\.ifVersion/)
     expect(shim).toMatch(/err\.status = res\.status/)
     expect(shim).toMatch(/get: function \(\) \{\s*return fetch\(BASE \+ col \+ '\/' \+ encodeURIComponent\(id\)/)
