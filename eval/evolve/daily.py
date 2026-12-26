@@ -174,25 +174,36 @@ def verdict_line(it, status, reasons, pick, per_judge):
             'judges': judges}
 
 
+def legacy_path(key, target):
+    """A legacy flat key from a previous format: a bare path, or `target|path` as the short-lived flat format of
+    26.12 wrote it — the target prefix is dropped, the path stays."""
+    prefix = target + '|'
+    return key[len(prefix):] if key.startswith(prefix) else key
+
+
 def migrate_weak(raw, target):
-    """weak/case_tries are nested by target (`weak[target][path]`); a legacy flat `{path: record}` from the older
-    state is moved under this target on load."""
+    """weak/case_tries are nested by target (`weak[target][path]`); a legacy flat `{path: record}` or
+    `{target|path: record}` from the older state is moved under this target on load."""
     raw = raw or {}
     if not raw:
         return {}
     if all(isinstance(v, dict) and not all(isinstance(x, dict) for x in v.values()) for v in raw.values()):
-        return {target: {p: dict(r) for p, r in raw.items() if isinstance(r, dict)}}
+        out = {target: {}}
+        for p, r in raw.items():
+            if isinstance(r, dict):
+                out[target][legacy_path(p, target)] = dict(r)
+        return out
     return {t: {p: dict(r) for p, r in d.items() if isinstance(r, dict)} for t, d in raw.items()
             if isinstance(d, dict)}
 
 
 def migrate_tries(raw, target):
-    """case_tries nested by target; a legacy flat `{path: n}` is moved under this target on load."""
+    """case_tries nested by target; a legacy flat `{path: n}` or `{target|path: n}` is moved under this target."""
     raw = raw or {}
     if not raw:
         return {}
     if all(isinstance(v, int) and not isinstance(v, bool) for v in raw.values()):
-        return {target: {p: int(n) for p, n in raw.items()}}
+        return {target: {legacy_path(p, target): int(n) for p, n in raw.items()}}
     return {t: {p: int(n) for p, n in d.items()} for t, d in raw.items() if isinstance(d, dict)}
 
 
@@ -355,6 +366,7 @@ def cmd_run(args):
                          % ', '.join(it['path'] for it in held))
         for it in expired:  # CASES_RETRIES nights without new cases: close it, never hold it forever
             tw.pop(it['path'], None)
+            tt.pop(it['path'], None)
             done[it['path']] = it['b_blob']
             queue[:] = [q for q in queue if not (q.get('improve') and q.get('target') == target
                                                         and q.get('path') == it['path'])]
@@ -425,6 +437,7 @@ def cmd_run(args):
                     queue[:] = [q for q in queue if not (q.get('improve') and q.get('target') == target
                                                         and q.get('path') == it['path'])]
                     tw.pop(it['path'], None)
+                    tt.pop(it['path'], None)
                 if it not in pending:
                     done[it['path']] = it['b_blob']
                 t['judged'].append({k: v.get(k) for k in ('id', 'path', 'a', 'b', 'status', 'pick', 'action', 'pr',
