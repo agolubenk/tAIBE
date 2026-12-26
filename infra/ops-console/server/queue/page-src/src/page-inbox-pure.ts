@@ -386,7 +386,7 @@
     { id: 'ops', name: 'Ops-консоль и прод', c: 'var(--c5)' },
   ];
   // TRACKS — дорожки графиков: направления (BASE_TRACKS) или проекты и секторы t-boards (page-lanes.ts, workList).
-  var TRACKS = [], TRACK = {}, BASE_TRACKS = [], BASE_TRACK = {}, DB_TRACKS = [], CARD_STATS = null;
+  var TRACKS = [], TRACK = {}, BASE_TRACKS = [], BASE_TRACK = {}, DB_TRACKS = [], CARD_STATS = null, VERPLAN = null;
   function setTracks(list) {
     TRACKS = list;
     TRACK = {};
@@ -436,7 +436,7 @@
   var REP = window.__oqReports;
   REP.onPrs(scheduleDash);
   var DB_WORK = {}, DB_WORK_LOADED = false;
-  var WORK_FIELDS = ['title', 'track', 'status', 'who', 'session', 'planStart', 'planEnd', 'basePlanEnd', 'start', 'end', 'note', 'linkText'];
+  var WORK_FIELDS = ['title', 'track', 'status', 'who', 'session', 'planStart', 'planEnd', 'basePlanEnd', 'start', 'end', 'note', 'linkText', 'ver'];
   function applyDbWork(snap) {
     var next = {}, tracks = [], stats = null;
     rowsOf(snap).forEach(function (r) {
@@ -447,6 +447,7 @@
       if (d.kind === 'stats') { if (!stats || r.id === 'cards-stats') stats = statsFromDb(d); return; }
       if (d.kind === 'boards') return; // карта доски — для группировки (page-lanes.ts), не строка плана
       if (d.kind === 'memo') return; // памятка владельцу — окно «Памятки» (page-memos.ts), не строка плана
+      if (d.kind === 'verplan') { var vp = verplanFromDb(d); if (vp && (!VERPLAN || vp.at >= VERPLAN.at)) VERPLAN = vp; return; } // зафиксированный план версий и фаз
       WORK_FIELDS.forEach(function (k) { if (typeof d[k] === 'string') w[k] = d[k].slice(0, k === 'note' ? 600 : 200); });
       if (typeof d.order === 'number') w.order = d.order;
       if (typeof d.milestone === 'boolean') w.milestone = d.milestone;

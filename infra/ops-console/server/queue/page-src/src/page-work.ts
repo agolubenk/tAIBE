@@ -294,3 +294,126 @@
     return { open: open.sort(byLag), closed: closed.sort(byLag), onTime: onTime };
   }
 
+  // ── Фазы и версии: темп за 8 недель, фазы-выпуски, план по версиям ──────────
+  var PLAN_WEEKS = 8, PLAN_AHEAD = 4;
+  function weekStart(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() || 7) - 1)); }
+  function isoOf(d) { return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
+  function medianOf(xs) {
+    if (!xs.length) return 0;
+    var s = xs.slice().sort(function (a, b) { return a - b; }), h = s.length >> 1;
+    return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2;
+  }
+  // Наклон прямой по точкам (МНК), x = 0..n-1: сколько строк в неделю прибавляется к темпу.
+  function slopeOf(vals) {
+    var n = vals.length; if (n < 2) return 0;
+    var mx = (n - 1) / 2, my = 0, num = 0, den = 0;
+    vals.forEach(function (v) { my += v; }); my /= n;
+    for (var i = 0; i < n; i++) { num += (i - mx) * (vals[i] - my); den += (i - mx) * (i - mx); }
+    return den ? num / den : 0;
+  }
+  /**
+   * Недели закрытых строк плана: k недель до недели t включительно. Закрытие — статус done и дата конца end.
+   * Ответ: { from, to, counts, total, mean, median, prev, last, slope, trend, ahead } — prev/last — половины окна,
+   * trend — 1/0/-1 (темп рос / ровный / падал), ahead — прогноз на PLAN_AHEAD недель средним темпом окна.
+   */
+  function closureWeeks(rows, t, k) {
+    var n = k || PLAN_WEEKS, ws0 = weekStart(t), start = new Date(ws0.getFullYear(), ws0.getMonth(), ws0.getDate() - 7 * (n - 1));
+    var counts = []; for (var i = 0; i < n; i++) counts.push(0);
+    (rows || []).forEach(function (w) {
+      if (!w || w.status !== 'done') return;
+      var e = dParse(w.end); if (!e) return;
+      var idx = Math.floor(diffD(e, start) / 7);
+      if (idx >= 0 && idx < n) counts[idx]++;
+    });
+    var total = 0; counts.forEach(function (v) { total += v; });
+    var half = n >> 1, prev = 0, last = 0;
+    counts.forEach(function (v, j) { if (j < n - half) prev += v; else last += v; });
+    var mean = total / n, ahead = [];
+    for (var a = 0; a < PLAN_AHEAD; a++) ahead.push(mean);
+    return {
+      from: isoOf(start), to: isoOf(new Date(ws0.getTime() + 6 * 864e5)), counts: counts, total: total,
+      mean: mean, median: medianOf(counts), prev: prev, last: last,
+      slope: slopeOf(counts), trend: last > prev ? 1 : last < prev ? -1 : 0, ahead: ahead,
+    };
+  }
+  /** Фазы-выпуски Lavaeon: вехи плана («Выпуск Lavaeon …» или «Lavaeon vN …») по дате, имя — код и название из кавычек. */
+  function phasesOf(rows) {
+    var out = [];
+    (rows || []).forEach(function (w) {
+      if (!w || !w.milestone || typeof w.title !== 'string') return;
+      var t = w.title.replace(/^Выпуск\s+/, '');
+      if (t.indexOf('Lavaeon') !== 0) return;
+      var at = dParse(w.planEnd) || dParse(w.end);
+      if (!at) return;
+      var m = /^Lavaeon\s+([^\s·]+)/.exec(t), q = /«([^»]+)»/.exec(t);
+      var name = m ? m[1] : '';
+      if (q) name += (name ? ' · ' : '') + q[1];
+      out.push({
+        id: w.id, name: name || w.title.slice(0, 60), title: w.title, date: isoOf(at),
+        ver: typeof w.ver === 'string' ? w.ver : '', released: w.status === 'done',
+      });
+    });
+    return out.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+  }
+  /**
+   * План и прогноз по версиям: строки по версии (opts.verOf), сделано / открыто / по плану к сегодня / просрочено,
+   * темп за окно PLAN_WEEKS недель и ориентир по нему. opts: { verOf, verName, verRank, releases: {id: 'YYYY-MM-DD'} }.
+   */
+  function versionsPlan(rows, t, opts) {
+    opts = opts || {};
+    var verOf = opts.verOf || function () { return '~'; }, verName = opts.verName || function (id) { return id; };
+    var rank = opts.verRank || function () { return 99; }, rel = opts.releases || {};
+    var win = closureWeeks(rows, t, PLAN_WEEKS), ws0 = weekStart(t);
+    var fromD = new Date(ws0.getFullYear(), ws0.getMonth(), ws0.getDate() - 7 * (PLAN_WEEKS - 1));
+    var by = {}, list = [];
+    (rows || []).forEach(function (w) {
+      var id = verOf(w), g = by[id];
+      if (!g) {
+        g = by[id] = { id: id, name: verName(id), total: 0, done: 0, open: 0, due: 0, late: 0, days: 0, closed: 0, pace: 0,
+          release: typeof rel[id] === 'string' ? rel[id] : '', eta: '', etaDays: null, delay: null };
+        list.push(g);
+      }
+      var st = w.status || 'planned', pe = planEndOf(w), e = dParse(w.end);
+      g.total++;
+      if (st === 'done') {
+        g.done++;
+        if (e && e >= fromD && e <= t) g.closed++;
+      } else {
+        g.open++;
+        var lag = lagOf(w, t) || 0;
+        if (lag > 0) { g.late++; g.days += lag; }
+      }
+      if (pe && pe <= t) g.due++;
+    });
+    list.forEach(function (g) {
+      g.pace = g.closed / PLAN_WEEKS;
+      if (g.open > 0 && g.pace > 0) {
+        g.etaDays = Math.ceil(g.open / g.pace * 7);
+        g.eta = isoOf(new Date(t.getTime() + g.etaDays * 864e5));
+      }
+      if (g.eta && g.release) g.delay = Math.round((dParse(g.eta) - dParse(g.release)) / 864e5);
+    });
+    list.sort(function (a, b) { return rank(a.id) - rank(b.id); });
+    return { versions: list, win: win };
+  }
+  /** Зафиксированный план версий и фаз (work/plans-versions, kind: 'verplan'): только проверенные поля. */
+  function verplanFromDb(d) {
+    if (!d || typeof d !== 'object' || d.kind !== 'verplan') return null;
+    function day(v) { return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : ''; }
+    function ver(v) { return typeof v === 'string' ? v.trim().toLowerCase().slice(0, 10) : ''; }
+    var versions = Array.isArray(d.versions) ? d.versions.slice(0, 20).map(function (v) {
+      if (!v || typeof v !== 'object') return null;
+      var id = ver(v.id); if (!id) return null;
+      return { id: id, name: typeof v.name === 'string' ? v.name.slice(0, 60) : '', release: day(v.release), status: typeof v.status === 'string' ? v.status.slice(0, 20) : '' };
+    }).filter(Boolean) : [];
+    var phases = Array.isArray(d.phases) ? d.phases.slice(0, 30).map(function (p) {
+      if (!p || typeof p !== 'object') return null;
+      var date = day(p.date); if (!date) return null;
+      return { id: typeof p.id === 'string' ? p.id.slice(0, 40) : '', name: typeof p.name === 'string' ? p.name.slice(0, 120) : '', date: date, ver: ver(p.ver) };
+    }).filter(Boolean) : [];
+    return {
+      at: day(d.at), source: typeof d.source === 'string' ? d.source.slice(0, 60) : '',
+      note: typeof d.note === 'string' ? d.note.slice(0, 600) : '', versions: versions, phases: phases,
+    };
+  }
+

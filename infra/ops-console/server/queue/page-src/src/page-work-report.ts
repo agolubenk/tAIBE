@@ -318,6 +318,8 @@
     lastW = widthOf(document.getElementById('ch-owner'));
     try { r.owner = ownerChart(t); } catch (e) { document.getElementById('ch-owner').textContent = 'График не построился: ' + e.message; }
     try { planChart(ws, t); } catch (e) { document.getElementById('ch-plan').textContent = 'График не построился: ' + e.message; }
+    try { versionsChart(ws, t); } catch (e) { var vh = document.getElementById('ch-versions'); if (vh) vh.textContent = 'График не построился: ' + e.message; }
+    try { phasesChart(ws, t); } catch (e) { var ph = document.getElementById('ch-phases'); if (ph) ph.textContent = 'График не построился: ' + e.message; }
     try { cardsChart(ws, t); } catch (e) { document.getElementById('ch-plan-cards').textContent = 'График не построился: ' + e.message; }
     REP.loadPrs();
     try { r.pr = prChart(); } catch (e) { document.getElementById('ch-pr').textContent = 'График не построился: ' + e.message; }

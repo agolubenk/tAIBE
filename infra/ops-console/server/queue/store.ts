@@ -165,6 +165,7 @@ const workSchema = z
     start: dateStr.optional(),
     end: dateStr.optional(),
     milestone: z.boolean().optional(),
+    ver: z.string().max(10).optional(),
     note: z.string().max(600).optional(),
     link: z.string().regex(/^https:\/\/[^\s"<>]+$/).max(2000).optional(),
     linkText: z.string().max(200).optional(),
