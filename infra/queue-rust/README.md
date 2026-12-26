@@ -19,3 +19,12 @@ JSON-RPC 2.0, WebSocket и HTTP API `/api/oq/v1` поверх базы очер�
   `b64`, grilling-оценка, правило `planEnd` (`dueRef`/`dueRefs`/`basePlanEnd`), смена продукта, `?open=1` (open-rule).
 
 Тесты: `cargo test`. Спека миграции — [`docs/specs/queue-rust.md`](../../docs/specs/queue-rust.md).
+
+## Прод-включение
+
+- `OQ_STORE=pg` + `OQ_PG_URL` (роль `oq_console`) — документы и журнал в Postgres досок (`oq.docs`/`oq.events`);
+  токены и справочник продуктов — из SQLite консоли (`OQ_DB_PATH`, том `hr_helper_v2_ops_data`).
+- `QUEUE_RUST_INTERNAL_TOKEN` — общий секрет Node → Rust; `GET /healthz` проверяет доступ к базе,
+  `queue-rust --healthcheck` — для Docker HEALTHCHECK образа (`Dockerfile`).
+- Образ публикует CI `.github/workflows/queue-rust-image.yml` (ghcr). Compose, env, nginx, скрипт и пошаговая
+  инструкция — [`docs/ops/queue-rust-prod.md`](../../docs/ops/queue-rust-prod.md) и `infra/queue-rust/deploy/`.

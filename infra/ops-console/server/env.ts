@@ -24,6 +24,8 @@ export interface OqFilesConfig {
 
 export type OqStoreMode = 'sqlite' | 'dual-sqlite' | 'dual-pg' | 'pg'
 const OQ_STORE_MODES: readonly OqStoreMode[] = ['sqlite', 'dual-sqlite', 'dual-pg', 'pg']
+export type OqRustProxyMode = 'off' | 'rpc' | 'read' | 'all'
+const OQ_RUST_PROXY_MODES: readonly OqRustProxyMode[] = ['off', 'rpc', 'read', 'all']
 
 export interface OpsEnv {
   isProduction: boolean
@@ -39,6 +41,11 @@ export interface OpsEnv {
   queueRustUrl: string | undefined
   /** Общий секрет Node → Rust `POST /notify` (QUEUE_RUST_INTERNAL_TOKEN). */
   queueRustInternalToken: string | undefined
+  /**
+   * Постепенный перевод /api/oq/v1 на Rust (docs/specs/queue-rust.md): off — только Node; rpc — прокси
+   * /api/oq/v1/rpc и /api/oq/v1/ws; read — плюс чтение /db/* через Rust; all — плюс запись /db/* (токены).
+   */
+  queueRustProxy: OqRustProxyMode
   /**
    * Упаковка общей Base64-основы cmd/cmd2 полем b64 (OPS-18 AC-2). По умолчанию выключена: откат на прежний
    * образ консоли иначе показал бы в командах литерал {{b64}}. Чтение упакованного работает всегда.
@@ -141,6 +148,14 @@ function readOqStore(raw: string | undefined): OqStoreMode {
   throw new Error(`OQ_STORE=${v}: допустимо ${OQ_STORE_MODES.join(', ')}`)
 }
 
+/** Режим прокси на Rust: пусто — off; неизвестное значение — ошибка конфигурации, а не молчаливый откат. */
+function readRustProxy(raw: string | undefined): OqRustProxyMode {
+  const v = (raw ?? '').trim().toLowerCase()
+  if (!v) return 'off'
+  if ((OQ_RUST_PROXY_MODES as readonly string[]).includes(v)) return v as OqRustProxyMode
+  throw new Error(`OQ_RUST_PROXY=${v}: допустимо ${OQ_RUST_PROXY_MODES.join(', ')}`)
+}
+
 let cached: OpsEnv | null = null
 
 export function getEnv(): OpsEnv {
@@ -159,6 +174,7 @@ export function getEnv(): OpsEnv {
     oqStoreForce: e.OQ_STORE_FORCE === '1' || e.OQ_STORE_FORCE === 'true',
     queueRustUrl: (e.QUEUE_RUST_URL ?? '').trim().replace(/\/+$/, '') || undefined,
     queueRustInternalToken: e.QUEUE_RUST_INTERNAL_TOKEN?.trim() || undefined,
+    queueRustProxy: readRustProxy(e.OQ_RUST_PROXY),
     oqB64Pack: e.OQ_B64_PACK === '1' || e.OQ_B64_PACK === 'true',
     encryptionKey: readKey(e.OPS_ENCRYPTION_KEY, isProduction),
     cronSecret: e.OPS_CRON_SECRET || e.CRON_SECRET || undefined,

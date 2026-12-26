@@ -7,7 +7,7 @@ use axum::{
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{collections::HashMap, env, sync::Arc};
+use std::{collections::HashMap, env, io::{Read, Write}, net::TcpStream, sync::Arc};
 use tokio::sync::broadcast;
 
 mod query;
@@ -749,8 +749,28 @@ fn payload_for_prs(owner: &str, name: &str) -> String {
     json!({"query": query, "variables": {"owner": owner, "name": name, "after": null}}).to_string()
 }
 
+async fn healthz(State(state): State<Arc<AppState>>) -> Response {
+    match state.store.connect_ro() {
+        Ok(_) => (StatusCode::OK, Json(json!({"ok": true, "store": if state.store.is_pg() { "pg" } else { "sqlite" }}))).into_response(),
+        Err(e) => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"ok": false, "error": e.message}))).into_response(),
+    }
+}
+
+fn healthcheck_cli() -> bool {
+    let port = env::var("QUEUE_RUST_PORT").ok().and_then(|v| v.parse::<u16>().ok()).unwrap_or(8798);
+    let Ok(mut stream) = TcpStream::connect(("127.0.0.1", port)) else { return false };
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(3)));
+    if stream.write_all(b"GET /healthz HTTP/1.0\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").is_err() { return false; }
+    let mut buf = String::new();
+    let _ = stream.read_to_string(&mut buf);
+    buf.lines().next().map(|line| line.contains(" 200 ")).unwrap_or(false)
+}
+
 #[tokio::main]
 async fn main() {
+    if env::args().any(|a| a == "--healthcheck") {
+        std::process::exit(if healthcheck_cli() { 0 } else { 1 });
+    }
     let store = match Store::from_env() {
         Ok(s) => s,
         Err(e) => {
@@ -762,7 +782,7 @@ async fn main() {
     let (tx, _rx) = broadcast::channel::<String>(256);
     let state = Arc::new(AppState { store, tx });
     let app = Router::new()
-        .route("/healthz", get(|| async { Json(json!({"ok":true})) }))
+        .route("/healthz", get(healthz))
         .route("/rpc", post(rpc))
         .route("/notify", post(notify))
         .route("/ws", get(ws_handler))
