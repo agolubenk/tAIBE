@@ -772,9 +772,13 @@ fn payload_for_prs(owner: &str, name: &str) -> String {
 
 async fn healthz(State(state): State<Arc<AppState>>) -> Response {
     let st = state.clone();
-    match blocking(move || st.store.connect_ro()).await {
-        Ok(_) => (StatusCode::OK, Json(json!({"ok": true, "store": if state.store.is_pg() { "pg" } else { "sqlite" }}))).into_response(),
-        Err(e) => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"ok": false, "error": e.message}))).into_response(),
+    let res: Result<(), String> = blocking(move || match st.store.connect_ro() {
+        Ok(_conn) => Ok(()),
+        Err(e) => Err(e.message),
+    }).await;
+    match res {
+        Ok(()) => (StatusCode::OK, Json(json!({"ok": true, "store": if state.store.is_pg() { "pg" } else { "sqlite" }}))).into_response(),
+        Err(m) => (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"ok": false, "error": m}))).into_response(),
     }
 }
 
