@@ -59,8 +59,11 @@ export function createApp() {
   // прежний, {ok: true}. Секретов здесь нет.
   app.get('/api/health', (c) => {
     const mode = oqStoreMode()
-    if (mode === 'sqlite') return c.json({ ok: true })
-    return c.json({ ok: true, oqStore: { mode, mirrorFail: mirrorFailCount(), mirrorDisabled: mirrorIsDisabled() } })
+    // Провенанс образа (OPSP-35): коммит tAIBE, из которого собран образ (TAIBE_SHA из CI); в локальной сборке пусто.
+    const sha = process.env.TAIBE_SHA?.trim()
+    const prov = sha ? { taibeSha: sha } : {}
+    if (mode === 'sqlite') return c.json({ ok: true, ...prov })
+    return c.json({ ok: true, ...prov, oqStore: { mode, mirrorFail: mirrorFailCount(), mirrorDisabled: mirrorIsDisabled() } })
   })
   // Mini App ввода пароля бота — своя лёгкая страница, не SPA (см. server/telegram/miniapp.ts).
   app.get('/tg/password', (c) => {
