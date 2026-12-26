@@ -1,21 +1,25 @@
 use axum::{
-    extract::{ws::{Message, WebSocket, WebSocketUpgrade}, Query, State},
-    http::{HeaderMap, StatusCode},
-    response::IntoResponse,
+    extract::{ws::{Message, WebSocket, WebSocketUpgrade}, Path, Query, State},
+    http::{header, HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
-use rusqlite::{Connection, OpenFlags};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, env, sync::Arc};
 use tokio::sync::broadcast;
 
+mod query;
+mod rules;
+mod store;
 mod write;
+
+use store::{Store, Vis};
 
 #[derive(Clone)]
 struct AppState {
-    db_path: String,
+    store: Store,
     tx: broadcast::Sender<String>,
 }
 
@@ -26,21 +30,35 @@ pub(crate) struct Actor {
     pub(crate) products: Vec<String>,
 }
 
-fn db_path() -> String {
-    env::var("OQ_DB_PATH").unwrap_or_else(|_| "data/ops.db".into())
+impl Actor {
+    pub(crate) fn is_owner(&self) -> bool {
+        self.scopes.iter().any(|s| s == "owner")
+    }
+    pub(crate) fn can_read(&self) -> bool {
+        self.scopes.iter().any(|s| matches!(s.as_str(), "read" | "agent" | "owner"))
+    }
+    pub(crate) fn can_write(&self) -> bool {
+        self.scopes.iter().any(|s| s == "owner" || s == "agent")
+    }
+    pub(crate) fn vis(&self) -> Vis {
+        if self.is_owner() {
+            Vis::All
+        } else {
+            Vis::Of(self.products.clone())
+        }
+    }
 }
 
-fn open_ro(path: &str) -> Result<Connection, String> {
-    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI)
-        .map_err(|e| format!("db: {e}"))
+pub(crate) fn can_see(actor: &Actor, product: &str) -> bool {
+    actor.is_owner() || actor.products.iter().any(|p| p == product)
 }
 
-fn actor_from_token(path: &str, token: &str) -> Result<Actor, String> {
+fn actor_from_token(store: &Store, token: &str) -> Result<Actor, String> {
     if !token.starts_with("oq_") || token.len() > 200 {
         return Err("unauthorized".into());
     }
     let hash = hex::encode(Sha256::digest(token.as_bytes()));
-    let conn = open_ro(path)?;
+    let conn = store.sqlite_token_conn()?;
     let mut stmt = conn
         .prepare("select name, scopes, products from oq_tokens where hash = ?1 and revoked_at is null and (expires_at is null or expires_at > strftime('%s','now') * 1000) limit 1")
         .map_err(|e| format!("db: {e}"))?;
@@ -53,104 +71,152 @@ fn actor_from_token(path: &str, token: &str) -> Result<Actor, String> {
 }
 
 fn token_from_headers(headers: &HeaderMap) -> Option<String> {
-    headers.get("authorization")?.to_str().ok()?
-        .strip_prefix("Bearer ").or_else(|| headers.get("authorization")?.to_str().ok()?.strip_prefix("bearer "))
-        .map(|s| s.trim().to_string())
+    let raw = headers.get("authorization")?.to_str().ok()?.trim();
+    let rest = raw
+        .strip_prefix("Bearer ")
+        .or_else(|| raw.strip_prefix("bearer "))
+        .or_else(|| raw.strip_prefix("BEARER "))?;
+    Some(rest.trim().to_string())
 }
 
-fn actor_for(headers: &HeaderMap, path: &str) -> Result<Actor, String> {
+fn actor_for(headers: &HeaderMap, store: &Store) -> Result<Actor, String> {
     let token = token_from_headers(headers).ok_or_else(|| "unauthorized".to_string())?;
-    actor_from_token(path, &token)
+    actor_from_token(store, &token)
 }
 
-pub(crate) fn can_see(actor: &Actor, product: &str) -> bool {
-    actor.scopes.iter().any(|s| s == "owner") || actor.products.iter().any(|p| p == product)
+fn ok(v: Value) -> Response {
+    (StatusCode::OK, Json(v)).into_response()
 }
 
-pub(crate) fn can_write(actor: &Actor) -> bool {
-    actor.scopes.iter().any(|s| s == "owner" || s == "agent")
+fn err_json(status: StatusCode, msg: &str) -> Response {
+    (status, Json(json!({"error": msg}))).into_response()
 }
 
-pub(crate) fn list_products(path: &str) -> Vec<String> {
-    match open_ro(path) {
-        Ok(conn) => conn
-            .prepare("select slug from oq_products")
-            .ok()
-            .and_then(|mut stmt| stmt.query_map([], |r| r.get::<_, String>(0)).ok().map(|rows| rows.flatten().collect()))
-            .unwrap_or_default(),
-        Err(_) => Vec::new(),
+fn write_err_response(e: &write::WriteError) -> Response {
+    let status = StatusCode::from_u16(e.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    err_json(status, &e.message)
+}
+
+fn status_for_write_error(e: &write::WriteError) -> i64 {
+    match e.status {
+        403 => -32003,
+        404 => -32004,
+        409 => -32009,
+        422 => -32022,
+        401 => -32001,
+        _ => -32000,
     }
 }
 
-fn ok(v: Value) -> axum::response::Response { (StatusCode::OK, Json(v)).into_response() }
-
-fn can_read(actor: &Actor) -> bool {
-    actor.scopes.iter().any(|s| matches!(s.as_str(), "read" | "agent" | "owner"))
-}
-
 fn api_error(id: Value, e: &write::WriteError) -> Value {
-    let code = match e.status { 403 => -32003, 404 => -32004, 409 => -32009, 422 => -32022, _ => -32000 };
-    json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":e.message,"data":{"status":e.status}}})
+    json!({"jsonrpc":"2.0","id":id,"error":{"code":status_for_write_error(e),"message":e.message,"data":{"status":e.status}}})
 }
 
 fn rpc_error(id: Value, code: i64, message: &str) -> Value {
     json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":message}})
 }
 
+fn collections_of(raw: Option<&str>) -> Result<Vec<String>, String> {
+    let all = ["items", "checks", "work"];
+    match raw {
+        None | Some("") => Ok(all.iter().map(|s| s.to_string()).collect()),
+        Some(s) => {
+            let want: Vec<&str> = s.split(',').map(|x| x.trim()).collect();
+            for w in &want {
+                if !all.contains(w) {
+                    return Err("Нет такой коллекции: checks, items, work".into());
+                }
+            }
+            Ok(all.iter().filter(|c| want.contains(c)).map(|s| s.to_string()).collect())
+        }
+    }
+}
+
+fn collection_ok(raw: &str) -> Option<&str> {
+    if matches!(raw, "items" | "checks" | "work") {
+        Some(raw)
+    } else {
+        None
+    }
+}
+
+fn with_product_filter(actor: &Actor, slug: Option<&str>) -> Vis {
+    let base = actor.vis();
+    match slug {
+        None | Some("") => base,
+        Some(s) => {
+            let ok = rules_slug(s);
+            let visible = match &base {
+                Vis::All => true,
+                Vis::Of(list) => list.iter().any(|p| p == s),
+            };
+            if ok && visible {
+                Vis::Of(vec![s.to_string()])
+            } else {
+                Vis::Of(vec![])
+            }
+        }
+    }
+}
+
+fn rules_slug(s: &str) -> bool {
+    regex::Regex::new(r"^[a-z][a-z0-9-]{1,30}$").map(|r| r.is_match(s)).unwrap_or(false)
+}
+
+fn emit_changed(state: &AppState, collection: &str, id: &str, action: &str) {
+    let msg = json!({"jsonrpc":"2.0","method":"queue.changed","params":{"collection":collection,"id":id,"action":action}});
+    let _ = state.tx.send(msg.to_string());
+}
+
 async fn rpc(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<Value>,
-) -> axum::response::Response {
+) -> Response {
     let id = body.get("id").cloned().unwrap_or(Value::Null);
     let method = body.get("method").and_then(|v| v.as_str()).unwrap_or("");
     let params = body.get("params").cloned().unwrap_or_else(|| json!({}));
     if method == "queue.ping" {
         return ok(json!({"jsonrpc":"2.0","id":id,"result":{"pong":true}}));
     }
-    let actor = match actor_for(&headers, &state.db_path) {
+    let actor = match actor_for(&headers, &state.store) {
         Ok(a) => a,
-        Err(e) => { let status = if e == "unauthorized" { StatusCode::UNAUTHORIZED } else { StatusCode::INTERNAL_SERVER_ERROR }; return (status, Json(rpc_error(id, -32001, &e))).into_response(); }
+        Err(e) => {
+            let status = if e == "unauthorized" { StatusCode::UNAUTHORIZED } else { StatusCode::INTERNAL_SERVER_ERROR };
+            return (status, Json(rpc_error(id, -32001, &e))).into_response();
+        }
     };
-    if !can_read(&actor) {
+    if !actor.can_read() {
         return ok(rpc_error(id, -32003, "forbidden"));
     }
     match method {
         "queue.list" => {
-            let col = match params.get("collection").and_then(|v| v.as_str()) {
-                Some(c) if matches!(c, "items" | "checks" | "work") => c,
+            let col = match params.get("collection").and_then(|v| v.as_str()).and_then(collection_ok) {
+                Some(c) => c,
                 _ => return ok(rpc_error(id, -32602, "collection must be items|checks|work")),
             };
-            let conn = match open_ro(&state.db_path) { Ok(c) => c, Err(e) => return ok(rpc_error(id, -32603, &e)) };
-            let sql = "select id, data_json, version, updated_at, created_at, product from oq_docs where collection = ?1 order by created_at, id";
-            let mut stmt = match conn.prepare(sql) { Ok(s) => s, Err(e) => return ok(rpc_error(id, -32603, &e.to_string())) };
-            let rows = stmt.query_map([col], |r| {
-                let data: String = r.get(1)?;
-                let product: String = r.get(5).unwrap_or_default();
-                Ok((r.get::<_, String>(0)?, data, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?, r.get::<_, i64>(4)?, product))
-            });
-            let mut docs = Vec::new();
-            if let Ok(rows) = rows {
-                for row in rows.flatten() {
-                    if !can_see(&actor, &row.5) { continue; }
-                    let data: Value = serde_json::from_str(&row.1).unwrap_or(Value::Null);
-                    docs.push(json!({"id":row.0,"data":data,"version":row.2,"updatedAt":row.3,"createdAt":row.4,"product":row.5}));
-                }
+            match query::list_docs(&state.store, col, &actor.vis()) {
+                Ok(list) => ok(json!({"jsonrpc":"2.0","id":id,"result":{"collection":col,"docs":list.docs}})),
+                Err(e) => ok(api_error(id, &e)),
             }
-            ok(json!({"jsonrpc":"2.0","id":id,"result":{"collection":col,"docs":docs}}))
         }
         "queue.get" => {
-            let col = match params.get("collection").and_then(|v| v.as_str()) { Some(c) if matches!(c, "items" | "checks" | "work") => c, _ => return ok(rpc_error(id, -32602, "collection must be items|checks|work")) };
-            let doc_id = match params.get("id").and_then(|v| v.as_str()) { Some(s) => s, None => return ok(rpc_error(id, -32602, "id required")) };
-            let conn = match open_ro(&state.db_path) { Ok(c) => c, Err(e) => return ok(rpc_error(id, -32603, &e)) };
-            let mut stmt = match conn.prepare("select id, data_json, version, updated_at, created_at, product from oq_docs where collection = ?1 and id = ?2 limit 1") { Ok(s) => s, Err(e) => return ok(rpc_error(id, -32603, &e.to_string())) };
-            let row = stmt.query_row([col, doc_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?, r.get::<_, i64>(4)?, r.get::<_, String>(5)?))).ok();
-            let result = row.and_then(|r| if !can_see(&actor, &r.5) { None } else { Some(json!({"id":r.0,"data":serde_json::from_str::<Value>(&r.1).unwrap_or(Value::Null),"version":r.2,"updatedAt":r.3,"createdAt":r.4,"product":r.5})) });
-            ok(json!({"jsonrpc":"2.0","id":id,"result":result}))
+            let col = match params.get("collection").and_then(|v| v.as_str()).and_then(collection_ok) {
+                Some(c) => c,
+                _ => return ok(rpc_error(id, -32602, "collection must be items|checks|work")),
+            };
+            let doc_id = match params.get("id").and_then(|v| v.as_str()) {
+                Some(s) => s,
+                None => return ok(rpc_error(id, -32602, "id required")),
+            };
+            match query::get_doc(&state.store, col, doc_id, &actor.vis()) {
+                Ok(doc) => ok(json!({"jsonrpc":"2.0","id":id,"result":doc})),
+                Err(e) => ok(api_error(id, &e)),
+            }
         }
         "queue.put" | "queue.patch" | "queue.delete" => {
-            let col = match params.get("collection").and_then(|v| v.as_str()) {
-                Some(c) if matches!(c, "items" | "checks" | "work") => c,
+            let col = match params.get("collection").and_then(|v| v.as_str()).and_then(collection_ok) {
+                Some(c) => c,
                 _ => return ok(rpc_error(id, -32602, "collection must be items|checks|work")),
             };
             let doc_id = match params.get("id").and_then(|v| v.as_str()) {
@@ -158,9 +224,9 @@ async fn rpc(
                 None => return ok(rpc_error(id, -32602, "id required")),
             };
             if method == "queue.delete" {
-                return match write::delete_doc(&state.db_path, &actor, col, doc_id) {
+                return match write::delete_doc(&state.store, &actor, col, doc_id) {
                     Ok(change) => {
-                        let _ = state.tx.send(json!({"jsonrpc":"2.0","method":"queue.changed","params":change}).to_string());
+                        emit_changed(&state, col, doc_id, "delete");
                         ok(json!({"jsonrpc":"2.0","id":id,"result":change}))
                     }
                     Err(e) => ok(api_error(id, &e)),
@@ -170,12 +236,17 @@ async fn rpc(
                 Some(d) if d.is_object() => d,
                 _ => return ok(rpc_error(id, -32602, "data object required")),
             };
-            let merge = method == "queue.patch";
-            let if_version = params.get("ifVersion").and_then(|v| v.as_i64());
-            let if_answer_at = params.get("ifAnswerAt").and_then(|v| v.as_str());
-            match write::write_doc(&state.db_path, &actor, col, doc_id, data, merge, if_version, if_answer_at) {
+            let opts = write::WriteOptions {
+                merge: method == "queue.patch",
+                if_version: params.get("ifVersion").and_then(|v| v.as_i64()),
+                if_answer_at: params.get("ifAnswerAt").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                takeover: params.get("takeover").and_then(|v| v.as_str()).map(|s| s.to_string()),
+                release: params.get("release").and_then(|v| v.as_bool()).unwrap_or(false),
+            };
+            match write::write_doc(&state.store, &actor, col, doc_id, data, &opts) {
                 Ok((doc, change)) => {
-                    let _ = state.tx.send(json!({"jsonrpc":"2.0","method":"queue.changed","params":change}).to_string());
+                    let action = change.get("action").and_then(Value::as_str).unwrap_or("update");
+                    emit_changed(&state, col, doc_id, action);
                     ok(json!({"jsonrpc":"2.0","id":id,"result":doc}))
                 }
                 Err(e) => ok(api_error(id, &e)),
@@ -192,10 +263,12 @@ async fn notify(
 ) -> impl IntoResponse {
     let token = token_from_headers(&headers).unwrap_or_default();
     if let Ok(secret) = env::var("QUEUE_RUST_INTERNAL_TOKEN") {
-        if token != secret { return StatusCode::UNAUTHORIZED.into_response(); }
+        if token != secret {
+            return StatusCode::UNAUTHORIZED.into_response();
+        }
     } else {
-        match actor_from_token(&state.db_path, &token) {
-            Ok(a) if a.scopes.iter().any(|s| s == "owner") => {}
+        match actor_from_token(&state.store, &token) {
+            Ok(a) if a.is_owner() => {}
             _ => return StatusCode::UNAUTHORIZED.into_response(),
         }
     }
@@ -211,8 +284,8 @@ async fn ws_handler(
     ws: WebSocketUpgrade,
 ) -> impl IntoResponse {
     let token = token_from_headers(&headers).or_else(|| q.get("token").cloned()).unwrap_or_default();
-    let actor = match actor_from_token(&state.db_path, &token) {
-        Ok(a) if can_read(&a) => a,
+    let actor = match actor_from_token(&state.store, &token) {
+        Ok(a) if a.can_read() => a,
         _ => return (StatusCode::UNAUTHORIZED, "unauthorized").into_response(),
     };
     ws.on_upgrade(move |socket| ws_loop(socket, state, actor))
@@ -220,8 +293,14 @@ async fn ws_handler(
 
 async fn ws_loop(mut socket: WebSocket, state: Arc<AppState>, actor: Actor) {
     let mut rx = state.tx.subscribe();
-    let hello = json!({"jsonrpc":"2.0","method":"queue.ready","params":{"actor":actor.name,"products":actor.products}}).to_string();
-    if socket.send(Message::Text(hello.into())).await.is_err() { return; }
+    let products: Value = match actor.vis() {
+        Vis::All => json!("*"),
+        Vis::Of(l) => json!(l),
+    };
+    let hello = json!({"jsonrpc":"2.0","method":"queue.ready","params":{"actor":actor.name,"products":products}}).to_string();
+    if socket.send(Message::Text(hello.into())).await.is_err() {
+        return;
+    }
     loop {
         tokio::select! {
             msg = rx.recv() => match msg {
@@ -241,46 +320,469 @@ async fn ws_loop(mut socket: WebSocket, state: Arc<AppState>, actor: Actor) {
     }
 }
 
+// ---------- HTTP API /api/oq/v1 ----------
+
+fn etag_matches(header: Option<&str>, tag: &str) -> bool {
+    match header {
+        None => false,
+        Some(v) => v.split(',').any(|part| {
+            let p = part.trim();
+            p == "*" || p == tag || p.trim_start_matches("W/") == tag.trim_start_matches("W/")
+        }),
+    }
+}
+
+async fn api_db_list(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(col): Path<String>,
+    Query(qs): Query<HashMap<String, String>>,
+) -> Response {
+    let actor = match actor_for(&headers, &state.store) {
+        Ok(a) if a.can_read() => a,
+        Ok(_) => return err_json(StatusCode::FORBIDDEN, "Нужна область read или agent"),
+        Err(e) => return err_json(StatusCode::UNAUTHORIZED, if e == "unauthorized" { "Нужен токен очереди или вход владельца консоли" } else { &e }),
+    };
+    let Some(col) = collection_ok(&col) else {
+        return err_json(StatusCode::NOT_FOUND, "Нет такой коллекции: checks, items, work");
+    };
+    let vis = with_product_filter(&actor, qs.get("product").map(|s| s.as_str()));
+    let open = col == "items" && qs.get("open").map(|s| s.as_str()) == Some("1");
+    let tag = if open {
+        match query::open_items_tag(&state.store, &vis) {
+            Ok(t) => t,
+            Err(e) => return write_err_response(&e),
+        }
+    } else {
+        match query::collection_tag(&state.store, col, &vis) {
+            Ok(t) => t,
+            Err(e) => return write_err_response(&e),
+        }
+    };
+    if etag_matches(headers.get("if-none-match").and_then(|v| v.to_str().ok()), &tag) {
+        return (
+            StatusCode::NOT_MODIFIED,
+            [(header::ETAG, tag), (header::VARY, "Accept-Encoding".into())],
+        )
+            .into_response();
+    }
+    let body = if open {
+        match query::list_open_items(&state.store, &vis) {
+            Ok(list) => {
+                let mut b = list.body();
+                if let Some(o) = b.as_object_mut() {
+                    o.insert("open".into(), Value::Bool(true));
+                }
+                b
+            }
+            Err(e) => return write_err_response(&e),
+        }
+    } else {
+        match query::list_docs(&state.store, col, &vis) {
+            Ok(list) => list.body(),
+            Err(e) => return write_err_response(&e),
+        }
+    };
+    (
+        StatusCode::OK,
+        [(header::ETAG, tag), (header::VARY, "Accept-Encoding".into())],
+        Json(body),
+    )
+        .into_response()
+}
+
+async fn api_db_get(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((col, id)): Path<(String, String)>,
+) -> Response {
+    let actor = match actor_for(&headers, &state.store) {
+        Ok(a) if a.can_read() => a,
+        Ok(_) => return err_json(StatusCode::FORBIDDEN, "Нужна область read или agent"),
+        Err(e) => return err_json(StatusCode::UNAUTHORIZED, if e == "unauthorized" { "Нужен токен очереди или вход владельца консоли" } else { &e }),
+    };
+    let Some(col) = collection_ok(&col) else {
+        return err_json(StatusCode::NOT_FOUND, "Нет такой коллекции: checks, items, work");
+    };
+    match query::get_doc(&state.store, col, &id, &actor.vis()) {
+        Ok(Some(doc)) => ok(doc),
+        Ok(None) => err_json(StatusCode::NOT_FOUND, "Нет такого документа"),
+        Err(e) => write_err_response(&e),
+    }
+}
+
+fn parse_write_body(body: &Value, merge: bool) -> Result<write::WriteOptions, String> {
+    let data = body.get("data").ok_or_else(|| "data — объект".to_string())?;
+    if !data.is_object() {
+        return Err("data — объект".into());
+    }
+    let if_version = match body.get("ifVersion") {
+        None | Some(Value::Null) => None,
+        Some(v) => match v.as_i64() {
+            Some(n) if n >= 0 => Some(n),
+            _ => return Err("ifVersion должен быть неотрицательным".into()),
+        },
+    };
+    Ok(write::WriteOptions {
+        merge,
+        if_version,
+        if_answer_at: body.get("ifAnswerAt").and_then(|v| v.as_str()).map(|s| s.to_string()),
+        takeover: body.get("takeover").and_then(|v| v.as_str()).map(|s| s.to_string()),
+        release: body.get("release").and_then(|v| v.as_bool()).unwrap_or(false),
+    })
+}
+
+async fn api_db_put(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((col, id)): Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> Response {
+    api_db_write(state, headers, col, id, body, false).await
+}
+
+async fn api_db_patch(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((col, id)): Path<(String, String)>,
+    Json(body): Json<Value>,
+) -> Response {
+    api_db_write(state, headers, col, id, body, true).await
+}
+
+async fn api_db_write(
+    state: Arc<AppState>,
+    headers: HeaderMap,
+    col: String,
+    id: String,
+    body: Value,
+    merge: bool,
+) -> Response {
+    let actor = match actor_for(&headers, &state.store) {
+        Ok(a) if a.can_write() => a,
+        Ok(_) => return err_json(StatusCode::FORBIDDEN, "Нужна область agent"),
+        Err(e) => return err_json(StatusCode::UNAUTHORIZED, if e == "unauthorized" { "Нужен токен очереди или вход владельца консоли" } else { &e }),
+    };
+    let Some(col) = collection_ok(&col) else {
+        return err_json(StatusCode::NOT_FOUND, "Нет такой коллекции: checks, items, work");
+    };
+    let opts = match parse_write_body(&body, merge) {
+        Ok(o) => o,
+        Err(m) => return err_json(StatusCode::UNPROCESSABLE_ENTITY, &m),
+    };
+    let data = body.get("data").cloned().unwrap_or(Value::Null);
+    match write::write_doc(&state.store, &actor, col, &id, &data, &opts) {
+        Ok((doc, change)) => {
+            emit_changed(&state, col, &id, change.get("action").and_then(Value::as_str).unwrap_or("update"));
+            ok(doc)
+        }
+        Err(e) => write_err_response(&e),
+    }
+}
+
+async fn api_db_delete(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((col, id)): Path<(String, String)>,
+) -> Response {
+    let actor = match actor_for(&headers, &state.store) {
+        Ok(a) if a.is_owner() => a,
+        Ok(_) => return err_json(StatusCode::FORBIDDEN, "Удаляет только владелец; агенту — archived: true"),
+        Err(e) => return err_json(StatusCode::UNAUTHORIZED, if e == "unauthorized" { "Нужен токен очереди или вход владельца консоли" } else { &e }),
+    };
+    let Some(col) = collection_ok(&col) else {
+        return err_json(StatusCode::NOT_FOUND, "Нет такой коллекции: checks, items, work");
+    };
+    match write::delete_doc(&state.store, &actor, col, &id) {
+        Ok(_) => {
+            emit_changed(&state, col, &id, "delete");
+            ok(json!({"ok": true}))
+        }
+        Err(e) => write_err_response(&e),
+    }
+}
+
+async fn api_changes(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(qs): Query<HashMap<String, String>>,
+) -> Response {
+    let actor = match actor_for(&headers, &state.store) {
+        Ok(a) if a.can_read() => a,
+        Ok(_) => return err_json(StatusCode::FORBIDDEN, "Нужна область read или agent"),
+        Err(e) => return err_json(StatusCode::UNAUTHORIZED, if e == "unauthorized" { "Нужен токен очереди или вход владельца консоли" } else { &e }),
+    };
+    let cols = match collections_of(qs.get("col").map(|s| s.as_str())) {
+        Ok(c) => c,
+        Err(m) => return err_json(StatusCode::NOT_FOUND, &m),
+    };
+    let vis = with_product_filter(&actor, qs.get("product").map(|s| s.as_str()));
+    let since = qs.get("since").map(|s| s.as_str());
+    let paged = qs.get("paged").map(|s| s.as_str());
+    let page = qs.get("page").map(|s| s.as_str());
+    if paged.is_some() && paged != Some("1") {
+        return err_json(StatusCode::BAD_REQUEST, "paged=1 — полный список по страницам");
+    }
+    if (page.is_some() || paged.is_some()) && since.is_some() {
+        return err_json(StatusCode::BAD_REQUEST, "since — дельта, paged/page — полный список: одно из двух");
+    }
+    let mut resp = match since {
+        None => match query::lists_with_cursor(&state.store, &cols, &vis) {
+            Ok(v) => ok(v),
+            Err(e) => write_err_response(&e),
+        },
+        Some(since) => {
+            let re = regex::Regex::new(r"^[0-9a-z]{1,12}\.\d{1,15}$").unwrap();
+            if !re.is_match(since) {
+                return err_json(StatusCode::BAD_REQUEST, "since — курсор из прошлого ответа /changes");
+            }
+            match query::changes_since(&state.store, &cols, &vis, since) {
+                Ok(query::Changes::Delta(v)) => ok(v),
+                Ok(query::Changes::Resync(reason)) => {
+                    (StatusCode::GONE, Json(json!({"resync": true, "reason": reason}))).into_response()
+                }
+                Err(e) => write_err_response(&e),
+            }
+        }
+    };
+    resp.headers_mut().insert("cache-control", "no-store".parse().unwrap());
+    resp.headers_mut().insert("vary", "Accept-Encoding".parse().unwrap());
+    resp
+}
+
+async fn api_products(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    let actor = match actor_for(&headers, &state.store) {
+        Ok(a) if a.can_read() => a,
+        Ok(_) => return err_json(StatusCode::FORBIDDEN, "Нужна область read или agent"),
+        Err(e) => return err_json(StatusCode::UNAUTHORIZED, if e == "unauthorized" { "Нужен токен очереди или вход владельца консоли" } else { &e }),
+    };
+    ok(query::products_json(&state.store, &actor.vis()))
+}
+
+async fn api_history(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((col, id)): Path<(String, String)>,
+    Query(qs): Query<HashMap<String, String>>,
+) -> Response {
+    let actor = match actor_for(&headers, &state.store) {
+        Ok(a) if a.can_read() => a,
+        Ok(_) => return err_json(StatusCode::FORBIDDEN, "Нужна область read или agent"),
+        Err(e) => return err_json(StatusCode::UNAUTHORIZED, if e == "unauthorized" { "Нужен токен очереди или вход владельца консоли" } else { &e }),
+    };
+    let Some(col) = collection_ok(&col) else {
+        return err_json(StatusCode::NOT_FOUND, "Нет такой коллекции: checks, items, work");
+    };
+    let limit: usize = qs.get("limit").and_then(|v| v.parse().ok()).unwrap_or(50);
+    let before: Option<i64> = qs.get("before").and_then(|v| v.parse().ok());
+    match query::doc_history(&state.store, col, &id, &actor.vis(), limit, before) {
+        Ok(mut v) => {
+            if qs.get("fields").map(|s| s.as_str()) == Some("meta") {
+                if let Some(events) = v.get_mut("events").and_then(Value::as_array_mut) {
+                    for e in events {
+                        if let Some(o) = e.as_object_mut() {
+                            o.remove("after");
+                        }
+                    }
+                }
+            }
+            ok(v)
+        }
+        Err(e) => write_err_response(&e),
+    }
+}
+
+async fn api_item_product(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let actor = match actor_for(&headers, &state.store) {
+        Ok(a) if a.is_owner() => a,
+        Ok(_) => return err_json(StatusCode::FORBIDDEN, "Продукт пункта меняет только владелец"),
+        Err(e) => return err_json(StatusCode::UNAUTHORIZED, if e == "unauthorized" { "Нужен токен очереди или вход владельца консоли" } else { &e }),
+    };
+    let to = body.get("to").and_then(Value::as_str).unwrap_or("");
+    let reason = body.get("reason").and_then(Value::as_str).unwrap_or("");
+    match write::change_item_product(&state.store, &actor, &id, to, reason) {
+        Ok(v) => {
+            emit_changed(&state, "items", &id, "product");
+            emit_changed(&state, "checks", &id, "product");
+            ok(v)
+        }
+        Err(e) => write_err_response(&e),
+    }
+}
+
+async fn api_work_product(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let actor = match actor_for(&headers, &state.store) {
+        Ok(a) if a.is_owner() => a,
+        Ok(_) => return err_json(StatusCode::FORBIDDEN, "Продукт строки меняет только владелец"),
+        Err(e) => return err_json(StatusCode::UNAUTHORIZED, if e == "unauthorized" { "Нужен токен очереди или вход владельца консоли" } else { &e }),
+    };
+    let to = body.get("to").and_then(Value::as_str).unwrap_or("");
+    let reason = body.get("reason").and_then(Value::as_str).unwrap_or("");
+    match write::change_work_product(&state.store, &actor, &id, to, reason) {
+        Ok(v) => {
+            emit_changed(&state, "work", &id, "product");
+            ok(v)
+        }
+        Err(e) => write_err_response(&e),
+    }
+}
+
+/// PR репозитория консоли за 7 дней для графика «Сколько PR ждали мёржа».
+/// Токен GitHub — OQ_GITHUB_TOKEN (и OQ_GITHUB_REPO owner/name); без него — честный error, как в Node при сбое.
+async fn api_prs(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+    let actor = match actor_for(&headers, &state.store) {
+        Ok(a) if a.can_read() => a,
+        Ok(_) => return err_json(StatusCode::FORBIDDEN, "Нужна область read или agent"),
+        Err(e) => return err_json(StatusCode::UNAUTHORIZED, if e == "unauthorized" { "Нужен токен очереди или вход владельца консоли" } else { &e }),
+    };
+    if !actor.vis().can_see("hr-helper") {
+        return err_json(StatusCode::NOT_FOUND, "Нет PR для продуктов токена: репозиторий консоли — HR");
+    }
+    let now = chrono::Utc::now();
+    let at = now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let empty = |error: &str| ok(json!({"repo": null, "at": at.clone(), "days": 7, "prs": [], "error": error}));
+    let Ok(token) = env::var("OQ_GITHUB_TOKEN") else {
+        return empty("Нет токена GitHub для queue-rust: задайте OQ_GITHUB_TOKEN");
+    };
+    let repo = env::var("OQ_GITHUB_REPO").unwrap_or_else(|_| "agolubenk/hr_helper".into());
+    let Some((owner, name)) = repo.split_once('/') else {
+        return empty("OQ_GITHUB_REPO — owner/name");
+    };
+    let days_ago = now - chrono::Duration::days(7);
+    let payload = payload_for_prs(owner, name);
+    let token = token.clone();
+    let res = tokio::task::spawn_blocking(move || {
+        std::process::Command::new("curl")
+            .arg("-sS")
+            .arg("-H")
+            .arg(format!("Authorization: Bearer {token}"))
+            .arg("-H")
+            .arg("Content-Type: application/json")
+            .arg("-d")
+            .arg(&payload)
+            .arg("https://api.github.com/graphql")
+            .output()
+    })
+    .await;
+    let body = match res.ok().and_then(|r| r.ok()).and_then(|o| if o.status.success() { String::from_utf8(o.stdout).ok() } else { None }) {
+        Some(b) => b,
+        None => return empty("GitHub недоступен"),
+    };
+    let parsed: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+    let nodes = parsed
+        .get("data")
+        .and_then(|d| d.get("repository"))
+        .and_then(|r| r.get("pullRequests"))
+        .and_then(|p| p.get("nodes"))
+        .and_then(Value::as_array)
+        .cloned();
+    let Some(nodes) = nodes else {
+        return empty(parsed.get("errors").map(|e| e.to_string()).unwrap_or_else(|| "GitHub вернул неожиданный ответ".into()).as_str());
+    };
+    let mut prs: Vec<Value> = nodes
+        .into_iter()
+        .filter_map(|n| {
+            let number = n.get("number")?.as_i64()?;
+            let title: String = n.get("title").and_then(Value::as_str).unwrap_or("").chars().take(160).collect();
+            let created = n.get("createdAt").and_then(Value::as_str).unwrap_or("");
+            let merged = n.get("mergedAt").cloned().unwrap_or(Value::Null);
+            let state = n.get("state").and_then(Value::as_str).unwrap_or("");
+            let created_ts = chrono::DateTime::parse_from_rfc3339(created).ok()?.timestamp_millis();
+            if created_ts < days_ago.timestamp_millis() {
+                return None;
+            }
+            if !(state == "OPEN" || (merged.is_string() && !merged.is_null())) {
+                return None;
+            }
+            Some(json!({"n": number, "title": title, "opened": created, "merged": merged, "ours": false}))
+        })
+        .collect();
+    prs.reverse();
+    ok(json!({"repo": repo, "at": at, "days": 7, "prs": prs}))
+}
+
+fn payload_for_prs(owner: &str, name: &str) -> String {
+    let query = "query($owner:String!,$name:String!,$after:String){repository(owner:$owner,name:$name){pullRequests(first:100,after:$after,orderBy:{field:CREATED_AT,direction:DESC}){pageInfo{hasNextPage endCursor}nodes{number title createdAt mergedAt state}}}}";
+    json!({"query": query, "variables": {"owner": owner, "name": name, "after": null}}).to_string()
+}
+
 #[tokio::main]
 async fn main() {
-    let db = db_path();
+    let store = match Store::from_env() {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("[queue-rust] {e}");
+            std::process::exit(1);
+        }
+    };
+    let mode = if store.is_pg() { "postgres" } else { "sqlite" };
     let (tx, _rx) = broadcast::channel::<String>(256);
-    let state = Arc::new(AppState { db_path: db, tx });
+    let state = Arc::new(AppState { store, tx });
     let app = Router::new()
         .route("/healthz", get(|| async { Json(json!({"ok":true})) }))
         .route("/rpc", post(rpc))
         .route("/notify", post(notify))
         .route("/ws", get(ws_handler))
+        .route("/api/oq/v1/ws", get(ws_handler))
+        .route("/api/oq/v1/db/{col}", get(api_db_list))
+        .route("/api/oq/v1/db/{col}/{id}", get(api_db_get).put(api_db_put).patch(api_db_patch).delete(api_db_delete))
+        .route("/api/oq/v1/changes", get(api_changes))
+        .route("/api/oq/v1/products", get(api_products))
+        .route("/api/oq/v1/history/{col}/{id}", get(api_history))
+        .route("/api/oq/v1/items/{id}/product", post(api_item_product))
+        .route("/api/oq/v1/work/{id}/product", post(api_work_product))
+        .route("/api/oq/v1/prs", get(api_prs))
         .with_state(state);
     let port = env::var("QUEUE_RUST_PORT").ok().and_then(|v| v.parse::<u16>().ok()).unwrap_or(8798);
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await.expect("bind");
-    eprintln!("[queue-rust] listening on {port} db={}", db_path());
+    eprintln!("[queue-rust] listening on {port} store={mode}");
     axum::serve(listener, app).await.expect("serve");
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rusqlite::Connection;
     use std::{fs, time::{SystemTime, UNIX_EPOCH}};
 
-    fn setup() -> (String, String) {
+    pub(crate) fn temp_db() -> String {
         let n = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
         let path = std::env::temp_dir().join(format!("queue-rust-test-{n}.db"));
         let conn = Connection::open(&path).unwrap();
         conn.execute_batch(
             "create table oq_docs (collection text not null, id text not null, data_json text not null, version integer not null default 1, created_at integer not null, updated_at integer not null, updated_by text not null default '', product text not null default 'hr-helper', primary key(collection,id));
-             create table oq_tokens (id integer primary key autoincrement, name text not null, hash text not null unique, scopes text not null, products text not null default '[\"hr-helper\"]', created_at integer, last_used_at integer, revoked_at integer, expires_at integer);",
+             create table oq_tokens (id integer primary key autoincrement, name text not null, hash text not null unique, scopes text not null, products text not null default '[\"hr-helper\"]', created_at integer, last_used_at integer, revoked_at integer, expires_at integer);
+             create table oq_events (id integer primary key autoincrement, at integer not null, actor text not null, collection text not null, doc_id text not null, action text not null, before_json text, after_json text, product text);
+             create table oq_products (slug text primary key, name text not null);",
         ).unwrap();
-        let token = "oq_test_token_for_unit_test".to_string();
-        let hash = hex::encode(Sha256::digest(token.as_bytes()));
-        conn.execute("insert into oq_tokens(name, hash, scopes, products, created_at) values (?1, ?2, ?3, ?4, 1)", ("smoke", hash, "read", "[\"hr-helper\"]")).unwrap();
-        (path.to_string_lossy().to_string(), token)
+        conn.execute("insert into oq_products(slug, name) values ('hr-helper', 'HR Helper')", []).unwrap();
+        conn.execute("insert into oq_products(slug, name) values ('taibe', 'tAIBE')", []).unwrap();
+        path.to_string_lossy().to_string()
+    }
+
+    fn store_of(path: &str) -> Store {
+        Store { backend: store::Backend::Sqlite(path.into()), token_db: path.into() }
     }
 
     #[test]
     fn token_actor_keeps_scopes_and_products() {
-        let (path, token) = setup();
-        let actor = actor_from_token(&path, &token).unwrap();
+        let path = temp_db();
+        let store = store_of(&path);
+        let conn = Connection::open(&path).unwrap();
+        let token = "oq_test_token_for_unit_test";
+        let hash = hex::encode(Sha256::digest(token.as_bytes()));
+        conn.execute("insert into oq_tokens(name, hash, scopes, products, created_at) values ('smoke', ?1, 'read', '[\"hr-helper\"]', 1)", [&hash]).unwrap();
+        let actor = actor_from_token(&store, token).unwrap();
         assert_eq!(actor.name, "token:smoke");
         assert_eq!(actor.scopes, vec!["read"]);
         assert!(can_see(&actor, "hr-helper"));
@@ -290,9 +792,10 @@ mod tests {
 
     #[test]
     fn bad_and_foreign_tokens_are_rejected() {
-        let (path, _) = setup();
-        assert!(actor_from_token(&path, "not-a-token").is_err());
-        assert!(actor_from_token(&path, "oq_missing").is_err());
+        let path = temp_db();
+        let store = store_of(&path);
+        assert!(actor_from_token(&store, "not-a-token").is_err());
+        assert!(actor_from_token(&store, "oq_missing").is_err());
         let _ = fs::remove_file(path);
     }
 

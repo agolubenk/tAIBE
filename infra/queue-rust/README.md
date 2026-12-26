@@ -1,12 +1,21 @@
-# queue-rust — ядро очереди на Rust (заготовка)
+# queue-rust — ядро очереди на Rust
 
-Первый этап миграции: JSON-RPC 2.0 и WebSocket поверх существующей SQLite-базы ops-консоли.
-Сервис читает и пишет `oq_docs`/`oq_events`/`oq_tokens`; запись проверяется тестами, но ещё не переключена на прод-маршруты.
+JSON-RPC 2.0, WebSocket и HTTP API `/api/oq/v1` поверх базы очереди: SQLite (как раньше) или Postgres схемы `oq`
+(`OQ_STORE=pg` / `dual-pg` + `OQ_PG_URL`; токены и справочник продуктов всегда из SQLite `OQ_DB_PATH`).
+В режиме `dual-*` зеркалирование второго хранилища пока не реализовано.
 
 Запуск: `OQ_DB_PATH=../ops-console/data/ops.db QUEUE_RUST_PORT=8798 cargo run`
 
 - `POST /rpc` — JSON-RPC 2.0, Bearer-токен `oq_…`: `queue.ping`, `queue.list`, `queue.get`, `queue.put`, `queue.patch`, `queue.delete`.
-- `GET /ws` — WebSocket, `Authorization: Bearer …` или `?token=`; присылает `queue.ready` и `queue.changed`.
-- `POST /notify` — временный вход для Node-консоли, пока она пишет в БД: `{collection,id}` → рассылка в WebSocket; `Authorization: Bearer <QUEUE_RUST_INTERNAL_TOKEN>` или owner-токен очереди.
+- `GET /ws` (и `/api/oq/v1/ws`) — WebSocket, `Authorization: Bearer …` или `?token=`; присылает `queue.ready` и `queue.changed`.
+- `POST /notify` — внутренний вход для Node: `Authorization: Bearer <QUEUE_RUST_INTERNAL_TOKEN>` или owner-токен.
+- `GET /api/oq/v1/db/{col}` — список (`?open=1`, `?product=<slug>`), ETag/304; `GET|PUT|PATCH|DELETE /db/{col}/{id}`.
+- `GET /api/oq/v1/changes` — полные списки с курсором (`full: true`) и дельта (`?since=<epoch>.<id>`, 410 при resync);
+  `?col=`, `?product=`.
+- `GET /api/oq/v1/products`, `GET /history/{col}/{id}` (`?limit=`, `?before=`, `?fields=meta`),
+  `POST /items/{id}/product`, `POST /work/{id}/product`, `GET /prs` (нужен `OQ_GITHUB_TOKEN` + `OQ_GITHUB_REPO`).
+- Правила записи: поля владельца/агента, серверные отметки `agentAt`/`ownerAt`/`blockedAt`, захват входящих
+  (12ч TTL, `takeover`/`release`, наследники линии), `answerCmdHash`/`cmdChangedAt`, идемпотентный `systemd-run`,
+  `b64`, grilling-оценка, правило `planEnd` (`dueRef`/`dueRefs`/`basePlanEnd`), смена продукта, `?open=1` (open-rule).
 
 Тесты: `cargo test`. Спека миграции — [`docs/specs/queue-rust.md`](../../docs/specs/queue-rust.md).
