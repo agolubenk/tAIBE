@@ -5,6 +5,7 @@
  * не помнит прошлый вызов.
  */
 import { and, lt, sql } from 'drizzle-orm'
+import { z } from 'zod'
 import { getDb } from '../db/client'
 import { activity, alerts, checkResults, checkRollups, deliveries, reports } from '../db/schema'
 import { expireStaleCommands } from '../containers/commands'
@@ -21,7 +22,17 @@ import { pruneAuthTables } from '../auth/session'
 import { ensureBuiltinRules } from '../alerts/builtin'
 import { pruneBusyEpisodes } from '../alerts/container-busy'
 import { generateAndSend, redeliverReports, scheduledReportSince, sendDailyDigest } from '../reports/deliver'
-import { getGeneralSettings, getReportSettings, readMarker, readReportPeriod, writeMarker, writeReportPeriod } from '../settings/store'
+import {
+  getGeneralSettings,
+  getReportSettings,
+  getSentrySettings,
+  readMarker,
+  readReportPeriod,
+  readSetting,
+  writeMarker,
+  writeReportPeriod,
+  writeSetting,
+} from '../settings/store'
 import { releaseLease, tryAcquireLease } from './lease'
 import { notifyStableFlaps } from '../alerts/store'
 import { httpRequest } from '../lib/http'
@@ -31,6 +42,30 @@ import { sweepFiles, sweepTmp } from '../queue/files/sweep'
 import { hasMirror } from '../queue/qstore'
 import { kickMirror, reconcileQueue } from '../queue/oq-mirror'
 import { captureException } from '../lib/sentry'
+import { dispatchSentrySession, fetchSentryIssues } from '../lib/sentry-api'
+import { sentryApiToken } from '../sentry'
+
+const sentrySeenSchema = z.object({ ids: z.array(z.string()).default([]) })
+
+/**
+ * Новая проблема из Sentry → одна новая сессия Capy (вебхук автоматии) за тик — «по очереди».
+ * Уже виденные issue запоминаются; если новых больше — следующие разберутся на следующих тиках.
+ */
+async function syncSentryIssues(): Promise<string> {
+  const token = await sentryApiToken()
+  if (!token) return 'skipped: нет токена Sentry API'
+  const settings = await getSentrySettings()
+  const issues = await fetchSentryIssues(token, settings.org, settings.projects)
+  const seen = new Set((await readSetting('sentry-seen', sentrySeenSchema)).ids)
+  const fresh = issues.filter((i) => !seen.has(i.id))
+  const issue = fresh[0]
+  if (!issue) return 'ok'
+  if (!settings.sessionWebhookUrl) return `новых issue: ${fresh.length}, вебхук сессий не задан`
+  const sent = await dispatchSentrySession(settings.sessionWebhookUrl, issue)
+  if (!sent) return `вебхук сессий ответил ошибкой (${issue.shortId})`
+  await writeSetting('sentry-seen', { ids: [issue.id, ...seen].slice(0, 500) })
+  return `сессия: ${issue.shortId}${fresh.length > 1 ? `, ещё ${fresh.length - 1}` : ''}`
+}
 
 /**
  * «Пульс» наружу (healthchecks.io и т. п.): консоль сама не может сообщить о своей смерти или
@@ -184,10 +219,11 @@ export async function runTick(opts: { light?: boolean } = {}): Promise<TickSumma
         (err: unknown) => `error: ${err instanceof Error ? err.message : String(err)}`,
       )
       tasks.redeliver = await every('report-redeliver', 5 * 60_000, now, () => redeliverReports(now))
+      tasks.sentry = await every('sentry', 2 * 60_000, now, syncSentryIssues)
     }
     await writeMarker('tick', now)
   } catch (err) {
-    captureException(err, { tags: { where: 'scheduler.tick' } })
+    captureException(err, { tags: { where: 'scheduler.tick' }, target: 'ops' })
     throw err
   } finally {
     await releaseLease('tick')

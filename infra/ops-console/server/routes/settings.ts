@@ -15,6 +15,7 @@ import {
   getGeneralSettings,
   getGithubSettings,
   getReportSettings,
+  getSentrySettings,
   writeSetting,
 } from '../settings/store'
 import { resolveReceiver } from '../reports/deliver'
@@ -54,9 +55,10 @@ function redactUrl(url: string): string {
 
 export const settingsRoutes = new Hono<AppEnv>()
   .get('/', async (c) => {
-    const [general, github, reports, lastTick, receiver] = await Promise.all([
+    const [general, github, sentry, reports, lastTick, receiver] = await Promise.all([
       getGeneralSettings(),
       getGithubSettings(),
+      getSentrySettings(),
       getReportSettings(),
       readMarker('tick'),
       resolveReceiver(),
@@ -65,6 +67,12 @@ export const settingsRoutes = new Hono<AppEnv>()
     return c.json({
       general,
       github: { repo: github.repo, workflow: github.workflow, tokenMask: safeMask(github.tokenEnc) },
+      sentry: {
+        org: sentry.org,
+        projects: sentry.projects,
+        tokenMask: safeMask(sentry.tokenEnc),
+        sessionWebhookUrl: sentry.sessionWebhookUrl,
+      },
       reports: {
         enabled: reports.enabled,
         period: reports.period,
@@ -114,6 +122,47 @@ export const settingsRoutes = new Hono<AppEnv>()
     await logActivity(
       'config',
       `GitHub: ${body.repo} / ${body.workflow}${body.token ? ' (новый токен)' : ''}`,
+      c.get('user').email,
+      '/settings?tab=integrations',
+    )
+    return c.json({ ok: true })
+  })
+  .put('/sentry', requireRole('owner'), async (c) => {
+    const body = await parseBody(
+      c,
+      z.object({
+        org: z
+          .string()
+          .trim()
+          .max(100)
+          .regex(/^[a-z0-9][a-z0-9-]*$/i, 'slug организации'),
+        projects: z.string().trim().max(1000).default(''),
+        token: z.string().trim().max(300).default(''),
+        clearToken: z.boolean().default(false),
+        sessionWebhookUrl: z
+          .string()
+          .trim()
+          .max(500)
+          .refine((u) => {
+            if (!u) return true
+            try {
+              return assertSafeUrl(u).protocol === 'https:' || !getEnv().isProduction
+            } catch {
+              return false
+            }
+          }, 'нужен https-адрес вебхука'),
+      }),
+    )
+    const projects = body.projects.split(',').map((p) => p.trim()).filter(Boolean)
+    if (!projects.length || projects.some((p) => !/^[a-z0-9][a-z0-9-]*$/i.test(p))) {
+      throw apiError(400, 'Проекты Sentry — slug через запятую, например taibe-ops-console, taibe-owner-queue')
+    }
+    const prev = await getSentrySettings()
+    const tokenEnc = body.clearToken ? null : body.token ? encryptSecret(body.token) : prev.tokenEnc
+    await writeSetting('sentry', { org: body.org, projects, tokenEnc, sessionWebhookUrl: body.sessionWebhookUrl })
+    await logActivity(
+      'config',
+      `Sentry: ${body.org} · ${projects.join(', ')}${body.token ? ' (новый токен)' : ''}`,
       c.get('user').email,
       '/settings?tab=integrations',
     )
