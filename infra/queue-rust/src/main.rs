@@ -11,6 +11,8 @@ use sha2::{Digest, Sha256};
 use std::{collections::HashMap, env, sync::Arc};
 use tokio::sync::broadcast;
 
+mod write;
+
 #[derive(Clone)]
 struct AppState {
     db_path: String,
@@ -18,10 +20,10 @@ struct AppState {
 }
 
 #[derive(Clone, Debug)]
-struct Actor {
-    name: String,
-    scopes: Vec<String>,
-    products: Vec<String>,
+pub(crate) struct Actor {
+    pub(crate) name: String,
+    pub(crate) scopes: Vec<String>,
+    pub(crate) products: Vec<String>,
 }
 
 fn db_path() -> String {
@@ -61,14 +63,34 @@ fn actor_for(headers: &HeaderMap, path: &str) -> Result<Actor, String> {
     actor_from_token(path, &token)
 }
 
-fn visible(actor: &Actor, product: &str) -> bool {
+pub(crate) fn can_see(actor: &Actor, product: &str) -> bool {
     actor.scopes.iter().any(|s| s == "owner") || actor.products.iter().any(|p| p == product)
+}
+
+pub(crate) fn can_write(actor: &Actor) -> bool {
+    actor.scopes.iter().any(|s| s == "owner" || s == "agent")
+}
+
+pub(crate) fn list_products(path: &str) -> Vec<String> {
+    match open_ro(path) {
+        Ok(conn) => conn
+            .prepare("select slug from oq_products")
+            .ok()
+            .and_then(|mut stmt| stmt.query_map([], |r| r.get::<_, String>(0)).ok().map(|rows| rows.flatten().collect()))
+            .unwrap_or_default(),
+        Err(_) => Vec::new(),
+    }
 }
 
 fn ok(v: Value) -> axum::response::Response { (StatusCode::OK, Json(v)).into_response() }
 
 fn can_read(actor: &Actor) -> bool {
     actor.scopes.iter().any(|s| matches!(s.as_str(), "read" | "agent" | "owner"))
+}
+
+fn api_error(id: Value, e: &write::WriteError) -> Value {
+    let code = match e.status { 403 => -32003, 404 => -32004, 409 => -32009, 422 => -32022, _ => -32000 };
+    json!({"jsonrpc":"2.0","id":id,"error":{"code":code,"message":e.message,"data":{"status":e.status}}})
 }
 
 fn rpc_error(id: Value, code: i64, message: &str) -> Value {
@@ -110,7 +132,7 @@ async fn rpc(
             let mut docs = Vec::new();
             if let Ok(rows) = rows {
                 for row in rows.flatten() {
-                    if !visible(&actor, &row.5) { continue; }
+                    if !can_see(&actor, &row.5) { continue; }
                     let data: Value = serde_json::from_str(&row.1).unwrap_or(Value::Null);
                     docs.push(json!({"id":row.0,"data":data,"version":row.2,"updatedAt":row.3,"createdAt":row.4,"product":row.5}));
                 }
@@ -123,8 +145,41 @@ async fn rpc(
             let conn = match open_ro(&state.db_path) { Ok(c) => c, Err(e) => return ok(rpc_error(id, -32603, &e)) };
             let mut stmt = match conn.prepare("select id, data_json, version, updated_at, created_at, product from oq_docs where collection = ?1 and id = ?2 limit 1") { Ok(s) => s, Err(e) => return ok(rpc_error(id, -32603, &e.to_string())) };
             let row = stmt.query_row([col, doc_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, i64>(2)?, r.get::<_, i64>(3)?, r.get::<_, i64>(4)?, r.get::<_, String>(5)?))).ok();
-            let result = row.and_then(|r| if !visible(&actor, &r.5) { None } else { Some(json!({"id":r.0,"data":serde_json::from_str::<Value>(&r.1).unwrap_or(Value::Null),"version":r.2,"updatedAt":r.3,"createdAt":r.4,"product":r.5})) });
+            let result = row.and_then(|r| if !can_see(&actor, &r.5) { None } else { Some(json!({"id":r.0,"data":serde_json::from_str::<Value>(&r.1).unwrap_or(Value::Null),"version":r.2,"updatedAt":r.3,"createdAt":r.4,"product":r.5})) });
             ok(json!({"jsonrpc":"2.0","id":id,"result":result}))
+        }
+        "queue.put" | "queue.patch" | "queue.delete" => {
+            let col = match params.get("collection").and_then(|v| v.as_str()) {
+                Some(c) if matches!(c, "items" | "checks" | "work") => c,
+                _ => return ok(rpc_error(id, -32602, "collection must be items|checks|work")),
+            };
+            let doc_id = match params.get("id").and_then(|v| v.as_str()) {
+                Some(s) => s,
+                None => return ok(rpc_error(id, -32602, "id required")),
+            };
+            if method == "queue.delete" {
+                return match write::delete_doc(&state.db_path, &actor, col, doc_id) {
+                    Ok(change) => {
+                        let _ = state.tx.send(json!({"jsonrpc":"2.0","method":"queue.changed","params":change}).to_string());
+                        ok(json!({"jsonrpc":"2.0","id":id,"result":change}))
+                    }
+                    Err(e) => ok(api_error(id, &e)),
+                };
+            }
+            let data = match params.get("data") {
+                Some(d) if d.is_object() => d,
+                _ => return ok(rpc_error(id, -32602, "data object required")),
+            };
+            let merge = method == "queue.patch";
+            let if_version = params.get("ifVersion").and_then(|v| v.as_i64());
+            let if_answer_at = params.get("ifAnswerAt").and_then(|v| v.as_str());
+            match write::write_doc(&state.db_path, &actor, col, doc_id, data, merge, if_version, if_answer_at) {
+                Ok((doc, change)) => {
+                    let _ = state.tx.send(json!({"jsonrpc":"2.0","method":"queue.changed","params":change}).to_string());
+                    ok(json!({"jsonrpc":"2.0","id":id,"result":doc}))
+                }
+                Err(e) => ok(api_error(id, &e)),
+            }
         }
         _ => ok(rpc_error(id, -32601, "method not found")),
     }
@@ -228,8 +283,8 @@ mod tests {
         let actor = actor_from_token(&path, &token).unwrap();
         assert_eq!(actor.name, "token:smoke");
         assert_eq!(actor.scopes, vec!["read"]);
-        assert!(visible(&actor, "hr-helper"));
-        assert!(!visible(&actor, "taibe"));
+        assert!(can_see(&actor, "hr-helper"));
+        assert!(!can_see(&actor, "taibe"));
         let _ = fs::remove_file(path);
     }
 
@@ -244,8 +299,8 @@ mod tests {
     #[test]
     fn only_owner_sees_all_products() {
         let owner = Actor { name: "owner".into(), scopes: vec!["owner".into()], products: vec![] };
-        assert!(visible(&owner, "any-product"));
+        assert!(can_see(&owner, "any-product"));
         let reader = Actor { name: "reader".into(), scopes: vec!["read".into()], products: vec!["*".into()] };
-        assert!(!visible(&reader, "any-product"));
+        assert!(!can_see(&reader, "any-product"));
     }
 }

@@ -42,7 +42,7 @@ JSON-RPC 2.0 (агенты, бот, скрипты) и держит WebSocket-п
 Ошибки — стандартный объект JSON-RPC: `-32601` неизвестный метод, `-32602` неверные параметры,
 `-32003` нет области чтения. Отсутствующий или просроченный токен — HTTP 401 и код `-32001`.
 
-Следующие методы (фаза 2): `queue.put`, `queue.patch`, `queue.delete`, `queue.answers`, `queue.files`.
+Запись (фаза 2, в работе): `queue.put` — заменить документ, `queue.patch` — слить поля, `queue.delete` — удалить. Параметры: `{ collection, id, data, ifVersion?, ifAnswerAt? }`. Проверяются права областей `agent`/`owner`, поля владельца в `checks`, версия, продукт, grilling-оценка; изменения пишутся в `oq_events` и рассылаются в WebSocket. Ещё не перенесены: захват входящих (`takeover`/`release`), `guardPlanEnd`, пересчёт `answerCmdHash` и идемпотентная нормализация команд.
 
 ### WebSocket (`GET /ws`)
 
@@ -80,7 +80,7 @@ Content-Type: application/json
 
 1. **Фундамент (сделано, PR #886).** Сервис, чтение `items/checks/work`, JSON-RPC и WebSocket, продуктовые
    права, юнит-тесты. Прод-трафик ещё идёт через Node.
-2. **Запись и события.** `queue.put/patch/delete`, ответы владельца и grilling-оценка, запись в `oq_events`,
+2. **Запись и события (частично).** `queue.put/patch/delete`, ответы владельца и grilling-оценка, запись в `oq_events`,
    вызов `POST /notify` из Node на каждое изменение. Переключение страницы `/queue` на WebSocket-подписку
    (через прокси Node на первом этапе или напрямую).
 3. **Бот без Chromium.** `infra/owner-queue-bot` читает очередь через JSON-RPC и подписывается на WebSocket,
