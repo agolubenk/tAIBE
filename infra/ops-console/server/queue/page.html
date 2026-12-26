@@ -300,7 +300,7 @@ body.hide-done .item.is-target.is-done { display: grid; }
 .deps { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 .item.is-blocked { opacity: .64; }
 .item.is-blocked .answer { pointer-events: none; }
-.item.is-blocked .answer .cb, .item.is-blocked .answer .field, .item.is-blocked .answer .opt, .item.is-blocked .answer .reopen, .item.is-blocked .answer .oq-merge { cursor: not-allowed; }
+.item.is-blocked .answer .cb, .item.is-blocked .answer .field, .item.is-blocked .answer .opt, .item.is-blocked .answer .gopt, .item.is-blocked .answer .reopen, .item.is-blocked .answer .oq-merge { cursor: not-allowed; }
 .item-body { display: grid; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
 .item-body p { margin: 0; max-width: 74ch; }
 .item-body ol, .item-body ul { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
@@ -317,10 +317,33 @@ code { font-family: var(--font-mono); font-size: 13px; background: var(--code-bg
 .answer { border-top: 1px dashed var(--line); padding-top: 10px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; }
 .answer-label { font-size: 13px; font-weight: 600; color: var(--muted); }
 .options { display: flex; flex-wrap: wrap; gap: 8px; }
-.opt { font: inherit; font-size: 14px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; cursor: pointer; text-align: left; display: grid; gap: 2px; max-width: 100%; }
-.opt small { color: var(--muted); font-size: 12px; }
-.opt[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
-.opt[aria-pressed="true"] small { color: var(--accent); }
+.grill-form { display: grid; gap: 10px; }
+.gq { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: grid; gap: 8px; }
+.gq-title { font-weight: 600; font-size: 14px; }
+.gq-hint { font-size: 12.5px; color: var(--muted); }
+.gq-custom { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
+.grill-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.gconfirm, .gdone { font: inherit; font-size: 13px; font-weight: 600; color: #fff; background: var(--accent); border: 0; border-radius: 8px; padding: 7px 12px; cursor: pointer; }
+.gconfirm[disabled] { opacity: .45; cursor: not-allowed; }
+.gedit { font: inherit; font-size: 13px; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
+.grill-msg { font-size: 12.5px; color: var(--muted); }
+.grill-result { display: grid; gap: 10px; }
+.grill-summary { display: grid; gap: 6px; }
+.grill-summary-title { font-weight: 600; font-size: 13px; color: var(--muted); }
+.grill-list { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 13.5px; }
+.gq-k { color: var(--muted); }
+.gq-v { font-weight: 600; }
+.grill-assess { border-left: 3px solid var(--line); padding: 6px 10px; font-size: 13px; }
+.grill-assess.grill-ok { border-left-color: var(--done); }
+.grill-assess.grill-warn { border-left-color: var(--deploy); }
+.grill-assess ul { margin: 6px 0 0; padding-left: 18px; }
+.grill-checking { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.grill-spinner { width: 14px; height: 14px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; display: inline-block; animation: grill-spin .8s linear infinite; }
+@keyframes grill-spin { to { transform: rotate(360deg); } }
+.opt, .gopt { font: inherit; font-size: 14px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; cursor: pointer; text-align: left; display: grid; gap: 2px; max-width: 100%; }
+.opt small, .gopt small { color: var(--muted); font-size: 12px; }
+.opt[aria-pressed="true"], .gopt[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.opt[aria-pressed="true"] small, .gopt[aria-pressed="true"] small { color: var(--accent); }
 .done-row { display: flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; width: fit-content; }
 .done-row input { width: 18px; height: 18px; accent-color: var(--done); margin: 0; cursor: pointer; }
 .field { font: inherit; font-size: 14px; width: 100%; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; }
@@ -936,6 +959,8 @@ dialog.cards-dlg::backdrop { background: rgba(15, 19, 25, .45); }
   Продукт пункта меняет только владелец (выбор «Продукт:» у пункта).
   {kind: 'decision'|'merge'|'server'|'check', title, body, cmd, after, cmd2,
    options: [{id, label, hint}]   // только decision; ОБЯЗАТЕЛЬНО: рекомендуемый первым, hint — короткое пояснение, почему он
+   grilling: {questions: [{id, title, hint?, options: [{id, label, hint}]}], conflicts?: [{a: {q, option?}, b: {q, option?}, message?}]}
+   // decision-опросник: серия вопросов, свой вариант у каждого; оценку согласованности считает сервер
    chips: [['деплой','deploy'] | ['ssh','ssh'] | ['после #N','wait'] | ['текст','']],
    links: [{href: 'https://…', text}], added: 'YYYY-MM-DD', source: '&lt;имя сессии&gt;', archived: false,
    prototypes: [{href: 'https://…', text}]   // grilling-карточка: кнопка с иконкой открывает прототип в модальном окне с iframe
@@ -1212,6 +1237,60 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     var title = it && typeof it.title === 'string' && it.title ? it.title : id;
     return '<a class="chip chip-dep" href="#item=' + encodeURIComponent(id) + '" title="Без решения этого пункта задача не выполнится">ждёт: ' + esc(title.slice(0, 80)) + '</a>';
   }
+  var GRILL_CHECKING = {}, GRILL_EDIT = {};
+  function grillingFormHtml(it) {
+    var qs = it.grilling.questions.map(function (q, i) {
+      var opts = q.options.map(function (o) {
+        return '<button type="button" class="gopt" data-opt="' + esc(o.id) + '" aria-pressed="false">' + esc(o.label) + (o.hint ? '<small>' + esc(o.hint) + '</small>' : '') + '</button>';
+      }).join('');
+      return '<div class="gq" data-q="' + esc(q.id) + '"><div class="gq-title">' + (i + 1) + '. ' + esc(q.title) + '</div>' +
+        (q.hint ? '<div class="gq-hint">' + esc(q.hint) + '</div>' : '') +
+        '<div class="gopts options" role="group" aria-label="' + esc(q.title) + '">' + opts + '</div>' +
+        '<label class="gq-custom"><span>Свой вариант</span><input type="text" class="field gcustom" maxlength="2000" aria-label="Свой вариант: ' + esc(q.title) + '"></label></div>';
+    }).join('');
+    return '<div class="grill-form">' + qs +
+      '<div class="grill-actions"><button type="button" class="gconfirm" disabled>Проверить и подтвердить</button><span class="grill-msg" aria-live="polite"></span></div></div>' +
+      '<div class="grill-result" hidden></div>';
+  }
+  function grillingResultHtml(it, e) {
+    var ans = e.answers || {};
+    var html = '<div class="grill-summary"><div class="grill-summary-title">Ваши ответы</div><ul class="grill-list">' +
+      it.grilling.questions.map(function (q) {
+        return '<li><span class="gq-k">' + esc(q.title) + '</span> — <span class="gq-v">' + esc(grillingAnswerLabel(q, ans[q.id])) + '</span></li>';
+      }).join('') + '</ul></div>';
+    var a = e.assessment || {};
+    html += '<div class="grill-assess ' + (a.ok ? 'grill-ok' : 'grill-warn') + '"><b>' + esc(a.summary || (a.ok ? 'Противоречий не найдено' : 'Есть расхождения')) + '</b>';
+    if (Array.isArray(a.issues) && a.issues.length) html += '<ul>' + a.issues.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>';
+    html += '</div><div class="grill-actions">' + (e.done ? '' : '<button type="button" class="gdone">Выполнено</button>') +
+      '<button type="button" class="gedit">' + (e.done ? 'Изменить ответ' : 'Уточнить') + '</button></div>';
+    return html;
+  }
+  function paintGrill(el, it, e) {
+    var form = el.querySelector('.grill-form'), res = el.querySelector('.grill-result');
+    if (!form || !res) return;
+    var id = it.id, checking = !!GRILL_CHECKING[id], editing = !!GRILL_EDIT[id];
+    if (checking) {
+      form.hidden = true; res.hidden = false;
+      res.innerHTML = '<div class="grill-checking"><span class="grill-spinner" aria-hidden="true"></span> Проверяю согласованность ответов…</div>';
+      return;
+    }
+    var hasResult = !!(e.answers && typeof e.answers === 'object' && e.assessment && typeof e.assessment === 'object');
+    if (hasResult && !editing) {
+      form.hidden = true; res.hidden = false; res.innerHTML = grillingResultHtml(it, e);
+      return;
+    }
+    form.hidden = false; res.hidden = true; res.innerHTML = '';
+    var ans = e.answers && typeof e.answers === 'object' ? e.answers : {};
+    form.querySelectorAll('.gq').forEach(function (qEl) {
+      var a = ans[qEl.dataset.q] || {};
+      qEl.querySelectorAll('.gopt').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.opt === a.option)); });
+      var inp = qEl.querySelector('.gcustom');
+      if (inp && document.activeElement !== inp) inp.value = a.option === '__custom' ? (a.text || '') : '';
+    });
+    var ok = grillingComplete(it.grilling, ans);
+    var btn = form.querySelector('.gconfirm'); if (btn) btn.disabled = !ok;
+    var msg = form.querySelector('.grill-msg'); if (msg) msg.textContent = ok ? '' : 'Ответьте на все вопросы';
+  }
   function renderItem(it) {
     var lab = LABELS[it.kind];
     var allChips = (it.chips || []).slice();
@@ -1229,7 +1308,9 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     }).join('');
     if (protosHtml) protosHtml = '<div class="protos">' + protosHtml + '</div>';
     var answer = '<div class="answer">';
-    if (it.kind === 'decision') {
+    if (it.kind === 'decision' && it.grilling) {
+      answer += grillingFormHtml(it);
+    } else if (it.kind === 'decision') {
       answer += '<span class="answer-label">Ваш выбор</span><div class="options" role="group" aria-label="Варианты решения">' +
         it.options.map(function (o) {
           return '<button type="button" class="opt" data-opt="' + esc(o.id) + '" aria-pressed="false">' + esc(o.label) + (o.hint ? '<small>' + esc(o.hint) + '</small>' : '') + '</button>';
@@ -1720,10 +1801,11 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
         var depHtml = blocked.map(function (id) { return depChipHtml(id); }).join('');
         if (depsBox.__html !== depHtml) { depsBox.innerHTML = depHtml; depsBox.__html = depHtml; }
       }
-      el.querySelectorAll('.answer .opt, .answer .cb, .answer .field, .answer .date-input, .answer .reopen').forEach(function (n) { n.disabled = blocked.length > 0; });
+      el.querySelectorAll('.answer .opt, .answer .gopt, .answer .gconfirm, .answer .gdone, .answer .gedit, .answer .cb, .answer .field, .answer .date-input, .answer .reopen').forEach(function (n) { n.disabled = blocked.length > 0; });
       if (!d) delete MELT[it.id]; // ответ снят или «ждёт вас снова» — таять нечему
       el.classList.toggle('is-melting', !!MELT[it.id]);
       markAgain(el, again);
+      if (it.grilling) paintGrill(el, it, e);
       markUpdated(el, it);
       // Уточнение владельца: задача открыта, сообщение у агента; метка, рамка и строка статуса.
       var cOn = e.clarify === true && !d;
@@ -1773,7 +1855,8 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
       if (sum) {
         var opt = it.options && it.options.filter(function (o) { return o.id === e.choice; })[0];
         var dsText = datesSummary(it.dateSpec, e.dates);
-        sum.textContent = d ? ('✓ ' + (opt ? opt.label : (LABELS[it.kind].done || 'Сделано')) + (dsText ? ' · ' + dsText : '') + (e.note ? ' — ' + e.note.slice(0, 140) : '')) : '';
+        sum.textContent = it.grilling ? (d ? '✓ Ответы подтверждены' + (dsText ? ' · ' + dsText : '') : '')
+          : d ? ('✓ ' + (opt ? opt.label : (LABELS[it.kind].done || 'Сделано')) + (dsText ? ' · ' + dsText : '') + (e.note ? ' — ' + e.note.slice(0, 140) : '')) : '';
       }
       paintRelayItem(el, it, e, d);
       var ag = el.querySelector('.agent-status');
@@ -1837,6 +1920,8 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
   // несохранённое повторяется с той же проверкой.
   function persist(id) {
     var e = entry(id);
+    var pit = itemById(id);
+    if (pit && pit.grilling && !e.assessment && !GRILL_CHECKING[id]) { saveLocal(); return; }
     if (!e.pending) { e.base = e.serverAt || ''; e.pending = true; }
     conflict[id] = false;
     saveLocal();
@@ -1850,6 +1935,10 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
           var sent = entry(id).at || '';
           var res = await remote.save(id, entry(id), entry(id).base || '');
           if (res && typeof res.version === 'number') savedVersion[id] = res.version;
+          if (res && res.data && typeof res.data === 'object') {
+            if (res.data.answers && typeof res.data.answers === 'object') entry(id).answers = res.data.answers;
+            if (res.data.assessment && typeof res.data.assessment === 'object') entry(id).assessment = res.data.assessment;
+          }
           entry(id).base = sent; // своё сохранено: следующая правка в этом цикле — уже от него
         } while (dirty[id]);
         var ok = entry(id);
@@ -1861,7 +1950,11 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
         if (err && err.status === 409) dropStaleEdit(id);
         else { saveErr[id] = true; retryLater(id, err); }
       }
-      finally { inflight[id] = false; render(); }
+      finally {
+        inflight[id] = false;
+        if (GRILL_CHECKING[id]) { GRILL_CHECKING[id] = false; if (!saveErr[id]) GRILL_EDIT[id] = false; }
+        render();
+      }
     })();
   }
   // Сохранён другой ответ: своя правка устарела. Повтор снят, следующий снимок покажет сохранённое (at '' — снимок
@@ -1932,6 +2025,33 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
       var next = hmore.dataset.next;
       if (next) { hmore.remove(); loadHistory(histItem, next, true); }
       return;    }
+    var gopt = t.closest && t.closest('.gopt');
+    if (gopt) {
+      var gid = itemOf(gopt); if (!gid) return;
+      var gq = gopt.closest('.gq'); if (!gq) return;
+      var ge = entry(gid); ge.answers = ge.answers && typeof ge.answers === 'object' ? ge.answers : {};
+      ge.answers[gq.dataset.q] = { option: gopt.dataset.opt };
+      delete ge.assessment; saveLocal(); render(); return;
+    }
+    var gconfirm = t.closest && t.closest('.gconfirm');
+    if (gconfirm) {
+      var cid = itemOf(gconfirm); if (!cid) return;
+      var cit = itemById(cid), ce = entry(cid);
+      if (!cit || !cit.grilling || !grillingComplete(cit.grilling, ce.answers)) return;
+      GRILL_CHECKING[cid] = true; GRILL_EDIT[cid] = false; ce.assessment = null; markOwnAnswer(ce); persist(cid); render(); return;
+    }
+    var gedit = t.closest && t.closest('.gedit');
+    if (gedit) {
+      var eid = itemOf(gedit); if (!eid) return;
+      var ee = entry(eid);
+      if (ee.done) { ee.done = false; ee.choice = null; markOwnAnswer(ee); persist(eid); }
+      GRILL_EDIT[eid] = true; render(); return;
+    }
+    var gdone = t.closest && t.closest('.gdone');
+    if (gdone) {
+      var did = itemOf(gdone); if (!did) return;
+      var de = entry(did); de.done = true; de.choice = 'grilled'; markOwnAnswer(de); markMelt(did); persist(did); render(); return;
+    }
     var opt = t.closest && t.closest('.opt');
     if (opt) {
       var id = itemOf(opt); if (!id) return;
@@ -1954,9 +2074,20 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     }
   });
 
+  document.addEventListener('input', function (ev) {
+    var t = ev.target; if (!t || !t.classList || !t.classList.contains('gcustom')) return;
+    var id = itemOf(t); if (!id) return;
+    var q = t.closest('.gq'); if (!q) return;
+    var e = entry(id); e.answers = e.answers && typeof e.answers === 'object' ? e.answers : {};
+    var text = t.value.slice(0, 2000);
+    if (text.trim()) e.answers[q.dataset.q] = { option: '__custom', text: text }; else delete e.answers[q.dataset.q];
+    delete e.assessment; saveLocal(); render();
+  });
+
   document.addEventListener('change', function (ev) {
     var t = ev.target, id = itemOf(t); if (!id) return;
     var e = entry(id);
+    if (t.classList.contains('gcustom')) { return; }
     if (t.classList.contains('cb')) { e.done = t.checked; if (e.done && e.clarify) { e.clarify = false; e.clarifyClear = true; } markOwnAnswer(e); }
     else if (t.classList.contains('field')) {
       e.note = t.value.slice(0, 20000); markOwnAnswer(e);
@@ -2158,9 +2289,11 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
       if (expected || failed.length) it.files = { expected: expected, failed: failed, receivedAt: typeof ib.receivedAt === 'string' ? ib.receivedAt.slice(0, 40) : '' };
     }
     if (d.kind === 'decision') {
+      var gr = grillingOf(d);
+      if (gr) it.grilling = gr;
       var opts = Array.isArray(d.options) ? d.options.filter(function (o) { return o && typeof o.id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(o.id) && typeof o.label === 'string'; })
         .map(function (o) { return { id: o.id, label: o.label.slice(0, 120), hint: typeof o.hint === 'string' ? o.hint.slice(0, 60) : '' }; }) : [];
-      if (!opts.length) return null;
+      if (!opts.length && !it.grilling) return null;
       it.options = opts.slice(0, 5);
     }
     return it;
@@ -2329,6 +2462,41 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
       if (!p || typeof p.href !== 'string' || !/^https:\/\/[^\s"<>]+$/.test(p.href) || p.href.length > 2000) return null;
       return { href: p.href, text: typeof p.text === 'string' && p.text ? p.text.slice(0, 120) : '' };
     }).filter(Boolean);
+  }
+  // Grilling: вопросы с вариантами и своим ответом; оценка согласованности считается сервером.
+  function grillingOf(d) {
+    var g = d && d.grilling;
+    if (!g || typeof g !== 'object' || !Array.isArray(g.questions)) return null;
+    var questions = g.questions.slice(0, 10).map(function (q) {
+      if (!q || typeof q.id !== 'string' || typeof q.title !== 'string' || !Array.isArray(q.options)) return null;
+      var opts = q.options.slice(0, 8).map(function (o) {
+        if (!o || typeof o.id !== 'string' || typeof o.label !== 'string') return null;
+        return { id: o.id, label: o.label.slice(0, 300), hint: typeof o.hint === 'string' ? o.hint.slice(0, 300) : '' };
+      }).filter(Boolean);
+      if (!opts.length) return null;
+      return { id: q.id.slice(0, 40), title: q.title.slice(0, 500), hint: typeof q.hint === 'string' ? q.hint.slice(0, 500) : '', options: opts };
+    }).filter(Boolean);
+    return questions.length ? { questions: questions } : null;
+  }
+  function grillingAnswer(q, a) {
+    if (!a || typeof a !== 'object') return null;
+    var x = {};
+    if (typeof a.option === 'string') x.option = a.option.slice(0, 60);
+    if (typeof a.text === 'string') x.text = a.text.slice(0, 2000);
+    if (x.option === '__custom' || (!x.option && x.text && x.text.trim())) return { option: '__custom', text: (x.text || '').trim() };
+    if (x.option && q.options.some(function (o) { return o.id === x.option; })) return { option: x.option };
+    return null;
+  }
+  function grillingComplete(g, answers) {
+    if (!g || !Array.isArray(g.questions)) return false;
+    var ans = answers && typeof answers === 'object' ? answers : {};
+    return g.questions.every(function (q) { return !!grillingAnswer(q, ans[q.id]); });
+  }
+  function grillingAnswerLabel(q, a) {
+    var x = grillingAnswer(q, a);
+    if (!x) return '—';
+    if (x.option !== '__custom') { var o = q.options.filter(function (o) { return o.id === x.option; })[0]; return o ? o.label : '—'; }
+    return x.text || 'свой вариант';
   }
   // Поле выбора дат у пункта: интервал, «до» или конкретная дата (режим задаёт агент, значения — владелец).
   function dateSpecOf(d) {
@@ -2602,6 +2770,8 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     if (typeof data.choice === 'string' || data.choice === null) e.choice = data.choice;
     if (typeof data.note === 'string') e.note = data.note;
     if (data.dates && typeof data.dates === 'object' && !Array.isArray(data.dates)) e.dates = data.dates; else delete e.dates;
+    if (data.answers && typeof data.answers === 'object' && !Array.isArray(data.answers)) e.answers = data.answers; else delete e.answers;
+    if (data.assessment && typeof data.assessment === 'object' && !Array.isArray(data.assessment)) e.assessment = data.assessment; else delete e.assessment;
     if (typeof data.at === 'string') e.at = data.at;
     if (typeof data.clarify === 'boolean') { e.clarify = data.clarify; if (!data.clarify) delete e.clarifyClear; }
     if (Array.isArray(data.clarifyLog)) e.clarifyLog = data.clarifyLog.slice(0, 10);
