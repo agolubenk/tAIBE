@@ -14,7 +14,7 @@ export const LOCAL_GRACE_MS = 180_000;
 // и сигнал с причиной не приходил вовсе.
 const LOCAL_BACKOFF_MS = [LOCAL_GRACE_MS + 60_000, 300_000, 600_000, 1_800_000];
 
-export function createWatcher({ store, tg, mirror, snap, broadcast, errText, hint, log, isStandby, now = Date.now }) {
+export function createWatcher({ store, tg, mirror, snap, broadcast, errText, hint, log, isStandby, capture, now = Date.now }) {
   let failStreak = 0;
   let lastMode = null;
   let lastGen = 0;
@@ -80,6 +80,7 @@ export function createWatcher({ store, tg, mirror, snap, broadcast, errText, hin
       // причине — второе, менее точное сообщение не шлём.
       if (failStreak >= 4 && !alerted.ready && !alerted.local && !isStandby()) {
         alerted.ready = true;
+        capture?.(e);
         await broadcast({ text: errText(e) });
       }
       if (failStreak % 6 === 3) await mirror.reload().catch(() => {});

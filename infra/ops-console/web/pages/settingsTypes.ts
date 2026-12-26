@@ -12,6 +12,8 @@ export interface GeneralSettings {
   privateEgressHosts: string
   timezone: string
   heartbeatUrl: string
+  /** DSN Sentry (ошибки, замеры, пульсы Crons); пусто — выключен. */
+  sentryDsn: string
   ssoOutageMaxMin: number
 }
 

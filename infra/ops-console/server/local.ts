@@ -21,6 +21,7 @@ import { startPolling } from './telegram/bot'
 import { handleUpdate, updateSchema } from './telegram/updates'
 import { webhookMode } from './telegram/store'
 import { initQueueStore } from './queue/oq-mirror'
+import { initSentry } from './sentry'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const distDir = join(root, 'dist')
@@ -28,6 +29,7 @@ const distDir = join(root, 'dist')
 async function main(): Promise<void> {
   const env = getEnv()
   await runMigrations()
+  await initSentry()
   // Отметка старта: пока консоль была выключена, агенты не могли отчитаться (server/agents/silence.ts).
   await writeMarker('up_since', Date.now())
   await ensureBuiltinRules()

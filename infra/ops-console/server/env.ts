@@ -88,6 +88,11 @@ export interface OpsEnv {
   ssoClientSecret: string
   /** Файлы к входящим очереди (owner-queue): каталог и лимиты — переменные OQ_FILES_*, см. server/queue/files. */
   oqFiles: OqFilesConfig
+  /** Sentry (проект очереди задач): DSN (или пусто — настройка «Sentry: DSN» в общих настройках), окружение, релиз, доля замеров. */
+  sentryDsn: string | undefined
+  sentryEnvironment: string
+  sentryRelease: string | undefined
+  sentryTracesSampleRate: number
 }
 
 function readKey(raw: string | undefined, isProduction: boolean): Buffer {
@@ -105,6 +110,13 @@ function readInt(raw: string | undefined, fallback: number, min: number, max: nu
   const n = Number(raw)
   if (!Number.isFinite(n)) return fallback
   return Math.min(max, Math.max(min, Math.trunc(n)))
+}
+
+/** Доля замеров Sentry — от 0 до 1; нечисловое значение — значение по умолчанию. */
+function readRate(raw: string | undefined, fallback: number): number {
+  const n = Number(raw)
+  if (!Number.isFinite(n)) return fallback
+  return Math.min(1, Math.max(0, n))
 }
 
 const MB = 1024 * 1024
@@ -178,6 +190,10 @@ export function getEnv(): OpsEnv {
       freeReserveBytes: readInt(e.OQ_FILES_FREE_RESERVE_MB, 1024, 0, 1_000_000) * MB,
       kinds: (e.OQ_FILES_KINDS ?? 'image,pdf,doc,sheet,text').split(',').map((k) => k.trim()).filter(Boolean),
     },
+    sentryDsn: e.SENTRY_DSN?.trim() || undefined,
+    sentryEnvironment: e.SENTRY_ENVIRONMENT?.trim() || e.NODE_ENV || 'development',
+    sentryRelease: e.SENTRY_RELEASE?.trim() || (e.TAIBE_SHA?.trim() ? `ops-console@${e.TAIBE_SHA.trim().slice(0, 12)}` : undefined),
+    sentryTracesSampleRate: readRate(e.SENTRY_TRACES_SAMPLE_RATE, 0.2),
   }
   return cached
 }
