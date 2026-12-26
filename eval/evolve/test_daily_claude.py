@@ -300,7 +300,7 @@ class NightTest(unittest.TestCase):
         lines, state = self.run_night(lambda n: judge(marker='NOPE'))
         self.assertEqual([v['status'] for v in lines], ['insufficient'])
         self.assertIn('decisive cases', lines[0]['reasons'][0])
-        self.assertEqual(state['case_tries'], {'.claude/skills/grill-task/SKILL.md': 1})
+        self.assertEqual(state['case_tries'], {'taibe|.claude/skills/grill-task/SKILL.md': 1})
         self.assertEqual(state['rev'], self.since)
         self.assertEqual([p['path'] for p in state['pending']], ['.claude/skills/grill-task/SKILL.md'])
         queue = steps.load_json('queue.json', [])
@@ -324,7 +324,7 @@ class NightTest(unittest.TestCase):
         self.assertEqual(len(lines2), 1)          # no new verdict line
         self.assertEqual(len(calls), first)       # no judge call on the same cases
         self.assertEqual([p['path'] for p in state2['pending']], ['.claude/skills/grill-task/SKILL.md'])
-        self.assertEqual(state2['weak']['.claude/skills/grill-task/SKILL.md']['nights'], 0)  # same day is not a night
+        self.assertEqual(state2['weak']['taibe|.claude/skills/grill-task/SKILL.md']['nights'], 0)  # same day is not a night
         for i in range(daily.CASES_RETRIES + 1):  # nights without new cases run out: closed, never held forever
             sp = os.path.join(self.state, 'state.json')
             with open(sp, encoding='utf-8') as f:
@@ -335,6 +335,16 @@ class NightTest(unittest.TestCase):
             lines3, state3 = self.run_night(counting)
         self.assertEqual((len(lines3), len(calls)), (1, first))
         self.assertEqual((state3['rev'], state3['pending'], state3['weak']), (self.head, [], {}))
+
+    def test_weak_keys_are_scoped_by_target(self):  # SE-222 review 4: one path in two targets
+        sp = os.path.join(self.state, 'state.json')
+        other = {'hr': {'weak': {'hr|.claude/skills/grill-task/SKILL.md': {'b': 'x', 'cases_hash': 'y', 'nights': 1}}}}
+        with open(sp, 'w', encoding='utf-8') as f:
+            json.dump(other, f)
+        self.run_night(lambda n: judge(marker='NOPE'))
+        saved = steps.load_json('state.json', {})
+        self.assertEqual(saved['hr'], other['hr'])
+        self.assertEqual(list(saved['taibe']['weak']), ['taibe|.claude/skills/grill-task/SKILL.md'])
 
     def test_switch_off_judges_nothing_and_keeps_the_state(self):  # rule 10
         made = []
