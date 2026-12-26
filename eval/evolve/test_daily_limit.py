@@ -46,8 +46,8 @@ class LimitRetryTest(unittest.TestCase):
             return call
         return make
 
-    def run_select(self, make, deadline=None):
-        return judging.select_after_limit(judging.candidates(True), make, CASES, NEW, deadline=deadline)
+    def run_select(self, make, deadline=None, names=None):
+        return judging.select_after_limit(names or judging.CLAUDE_CANDIDATES, make, CASES, NEW, deadline=deadline)
 
     def test_waits_for_the_reset_and_calibrates_again(self):
         reset = START.replace(hour=7, minute=0, second=0)
@@ -92,6 +92,20 @@ class LimitRetryTest(unittest.TestCase):
                 passed, rows, retry = self.run_select(make, deadline=deadline)
                 self.assertEqual((self.slept, retry, passed), ([], None, []))
                 self.assertEqual(len(rows), 3)
+
+    def test_glm_failure_does_not_cancel_a_claude_reset(self):
+        reset = START.replace(hour=7, minute=0, second=0)
+        claude = self.factory(until=reset)
+
+        def mixed(name):
+            if name in judging.GLM_CANDIDATES:
+                return lambda s, u: (_ for _ in ()).throw(OSError('glm: no Z.AI key'))
+            return claude(name)
+        passed, rows, retry = self.run_select(mixed, names=list(judging.CLAUDE_CANDIDATES + judging.GLM_CANDIDATES))
+        self.assertEqual(passed, [SONNET, HAIKU])
+        self.assertEqual(retry['models'], [SONNET, HAIKU, OPUS])
+        glm_rows = [r for r in rows if r['model'] in judging.GLM_CANDIDATES]
+        self.assertTrue(all(r['reasons'][0].startswith('unavailable') for r in glm_rows))
 
     def test_two_passed_never_wait(self):
         passed, rows, retry = self.run_select(self.factory(own={SONNET: judge(), HAIKU: judge()}))

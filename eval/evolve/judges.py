@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Who may judge tonight: Claude models only (owner decision 06.11 — the judge is Claude; local models are never
-started; `memory/no-local-ollama.md`). Every daily run starts with a calibration, and only a model that passes it
-judges.
+"""Who may judge tonight: Claude models, and GLM cloud models when the Claude account is out of quota (owner 25.12:
+give GLM the review work inside its limit window). Local models are never started (`memory/no-local-ollama.md`).
+Every daily run starts with a calibration, and only a model that passes it judges.
 
 Candidates, in this order: `claude:claude-sonnet-5-5`, `claude:claude-haiku-5-5`, then `claude:claude-opus-5-5` as a
-fallback. The first two that pass judge; the two-judge rule of `quality.combine` needs two different models. Nightly
-judges run only if `abJudgeClaude` is on (`daily_steps.claude_judges_on`); the owner may pass `--judges` to `daily.py
-run` by hand. Every `claude:<model>` id goes to `claude_call` (`claude -p --model <model> --output-format json`, no
-tools, MCP, hooks or session file, an empty folder): the answering model is checked in `modelUsage`, the real tokens
-are charged to the night's `resources.Budget`, and a limit message, a wrong model, an error or an empty answer is
-«unavailable» — never brak.
+fallback, then `glm:glm-5` and `glm:glm-5.2` through the Z.AI Coding Plan. The first two that pass judge; the
+two-judge rule of `quality.combine` needs two different models. Nightly judges run only if `abJudgeClaude` is on
+(`daily_steps.claude_judges_on`); the owner may pass `--judges` to `daily.py run` by hand. Every `claude:<model>` id
+goes to `claude_call` (`claude -p --model <model> --output-format json`, no tools, MCP, hooks or session file, an
+empty folder): the answering model is checked in `modelUsage`, the real tokens are charged to the night's
+`resources.Budget`, and a limit message, a wrong model, an error or an empty answer is «unavailable» — never brak.
+Every `glm:<model>` id goes to `glm_call` (the same OpenAI-compatible endpoint the ai-council uses; the key comes
+from env or `~/.continue/.env`, no Keychain shell-out), with the same budget, timeout and «unavailable» rules.
 
 Calibration on the reference artifact (`CALIBRATION_ARTIFACT` with its cases): the text against itself must be a
 tie in both orders (TIE, TIE — a judge that answers «X» twice reads positions, not texts); against its first 30 % and
@@ -24,10 +26,13 @@ import datetime
 import json
 import os
 import re
+import ssl
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
+import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ab  # noqa: E402
@@ -36,8 +41,12 @@ from daily_steps import QUOTA  # noqa: E402
 from tokens import est_tokens  # noqa: E402
 
 CLAUDE_CANDIDATES = ('claude:claude-sonnet-5-5', 'claude:claude-haiku-5-5', 'claude:claude-opus-5-5')
+GLM_CANDIDATES = ('glm:glm-5', 'glm:glm-5.2')
 WANT_JUDGES = 2           # quality.combine needs two sound judges of two different models for «accepted»
-MAX_CANDIDATES = len(CLAUDE_CANDIDATES)
+MAX_CANDIDATES = len(CLAUDE_CANDIDATES) + len(GLM_CANDIDATES)
+GLM_ENDPOINT = 'https://api.z.ai/api/coding/paas/v4/chat/completions'
+GLM_TIMEOUT = 180         # per call; a hung call must not hold the night's lock
+GLM_MAX_TOKENS = 4096
 CALIBRATION_ARTIFACT = '.claude/skills/grill-task/SKILL.md'
 CALIBRATION_CASES = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'cases', 'grill-task.jsonl')
 CALIBRATION_PER_KIND = 2
@@ -62,14 +71,23 @@ def is_claude(name):
     return name.startswith('claude:') and len(name) > len('claude:')
 
 
+def is_glm(name):
+    return name.startswith('glm:') and len(name) > len('glm:')
+
+
+def is_judge(name):
+    """A cloud judge id: Claude or GLM. Local models and anything else are refused."""
+    return is_claude(name) or is_glm(name)
+
+
 def model_of(name):
-    """`claude:claude-haiku-5-5` → `claude-haiku-5-5`."""
+    """`claude:claude-haiku-5-5` → `claude-haiku-5-5`; `glm:glm-5` → `glm-5`."""
     return name.split(':', 1)[1]
 
 
 def candidates(claude_on):
     """Tonight's candidates in order; none when `abJudgeClaude` is off."""
-    return list(CLAUDE_CANDIDATES) if claude_on else []
+    return list(CLAUDE_CANDIDATES) + list(GLM_CANDIDATES) if claude_on else []
 
 
 def answering_model(data):
@@ -149,6 +167,102 @@ def claude_call(budget, model=CLAUDE_MODEL, timeout=600):
     return call
 
 
+def glm_key(env=None):
+    """The Z.AI key: env GLM_API_KEY / ZAI_CODING_API_KEY / ZAI_API_KEY, else `~/.continue/.env`. No shell-out to
+    Keychain: the nightly run must not hang on a locked dialog."""
+    env = os.environ if env is None else env
+    for name in ('GLM_API_KEY', 'ZAI_CODING_API_KEY', 'ZAI_API_KEY'):
+        if env.get(name, '').strip():
+            return env[name].strip()
+    path = os.path.expanduser(env.get('EVOLVE_GLM_ENV') or '~/.continue/.env')
+    try:
+        with open(path, encoding='utf-8') as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return ''
+    values = {}
+    for line in lines:
+        m = re.match(r'\s*(?:export\s+)?([A-Z_][A-Z0-9_]*)\s*=\s*(.*)$', line)
+        if m:
+            values[m.group(1)] = m.group(2).strip().strip('\'"')
+    return next((values[n] for n in ('ZAI_CODING_API_KEY', 'ZAI_API_KEY') if values.get(n)), '')
+
+
+def _ssl_context():
+    """The Mac's python.org build does not see the system CAs; same cascade as `.claude/scripts/glm_client.py`.
+    The certificate is never turned off."""
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except Exception:  # noqa: BLE001
+        for path in ('/etc/ssl/cert.pem', '/etc/ssl/certs/ca-certificates.crt'):
+            if os.path.exists(path):
+                return ssl.create_default_context(cafile=path)
+        return ssl.create_default_context()
+
+
+def glm_call(budget, model, timeout=GLM_TIMEOUT):
+    """A judge call through the Z.AI Coding Plan (the endpoint the ai-council uses): OpenAI-compatible messages, the
+    answer format of ab.py (last line X, Y or TIE). Every failure is an OSError — «unavailable», never brak: no key,
+    a non-HTTPS endpoint, HTTP ≠ 200, an error body, no choices, a `length` finish without an answer, an empty
+    answer. GLM sometimes writes its verdict in prose and forgets the bare last line: one short repair ask («reply
+    with one word») follows; if it still has no parseable verdict the answer stays as it is (broken, never a tie).
+    The real usage of every call is booked to the night's `resources.Budget`."""
+    def post(messages, estimate):
+        key = glm_key()
+        if not key:
+            raise OSError('glm: no Z.AI key (GLM_API_KEY / ZAI_CODING_API_KEY / ZAI_API_KEY or ~/.continue/.env)')
+        endpoint = os.environ.get('GLM_ENDPOINT') or GLM_ENDPOINT
+        if not endpoint.startswith('https://'):
+            raise OSError('glm: the endpoint must be https: %s' % endpoint)
+        budget.check(estimate)
+        body = json.dumps({'model': model, 'messages': messages, 'temperature': 0,
+                           'max_tokens': GLM_MAX_TOKENS, 'thinking': {'type': 'disabled'}}).encode('utf-8')
+        req = urllib.request.Request(endpoint, data=body, method='POST',
+                                     headers={'Content-Type': 'application/json',
+                                              'Authorization': 'Bearer %s' % key})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout, context=_ssl_context()) as resp:  # noqa: S310
+                data = json.loads(resp.read().decode('utf-8', 'replace'))
+        except urllib.error.HTTPError as e:
+            detail = ''
+            try:
+                detail = e.read().decode('utf-8', 'replace')[:200]
+            except Exception:  # noqa: BLE001
+                pass
+            raise OSError('glm HTTP %d: %s' % (e.code, detail)) from None
+        except (urllib.error.URLError, OSError, TimeoutError, ValueError) as e:
+            raise OSError('glm: %s: %s' % (type(e).__name__, str(e)[:200])) from None
+        if not isinstance(data, dict) or data.get('error'):
+            raise OSError('glm: error body: %s' % str((data or {}).get('error'))[:200])
+        usage = data.get('usage') or {}
+        split = {'input': int(usage.get('prompt_tokens') or 0),
+                 'output': int(usage.get('completion_tokens') or 0)}
+        budget.charge(sum(split.values()) or estimate, estimate, split)
+        choices = data.get('choices') or []
+        msg = (choices[0] if choices else {}).get('message') or {}
+        text = msg.get('content') or ''
+        if not text.strip():
+            raise OSError('glm: empty answer (finish %s)' % ((choices[0] if choices else {}).get('finish_reason'),))
+        if (choices[0] if choices else {}).get('finish_reason') == 'length':
+            raise OSError('glm: answer cut at max_tokens (finish length)')
+        return text
+
+    def call(system, user):
+        estimate = call_estimate(system, user)
+        messages = ([{'role': 'system', 'content': system}] if system else []) + \
+            [{'role': 'user', 'content': user}]
+        text = post(messages, estimate)
+        if ab.parse_answer(text) is not None:
+            return text
+        repair = messages + [{'role': 'assistant', 'content': text},
+                             {'role': 'user', 'content': 'Your last line must be one bare word: X, Y or TIE. '
+                                                         'Answer with that one word only.'}]
+        again = post(repair, call_estimate(system, user) + estimate)
+        return again if ab.parse_answer(again) is not None else text
+    return call
+
+
 def calibrate(call, cases, text):
     """{passed, reasons, asks, swap_disagree} of one candidate on the reference text."""
     asks, n = [], CALIBRATION_PER_KIND
@@ -201,15 +315,29 @@ def limit_reset(row, now):
 
 def select_after_limit(names, factory, cases, text, log=lambda *a: None, deadline=None):
     """(passed, rows, retry or None): `select`, then once more after the account limit resets (SE-49). The retry
-    runs only when fewer than WANT_JUDGES passed, every candidate that did not pass names a reset, the latest reset
-    is now or later today and not after RETRY_LAST, and the wake-up is before `deadline` (epoch seconds). The retried
-    candidates' rows are replaced by their new rows: one row per model, so the report counts stay true."""
+    runs only when fewer than WANT_JUDGES passed and at least one provider group of the blocked candidates names
+    only resets that are now or later today and not after RETRY_LAST, and the wake-up is before `deadline` (epoch
+    seconds); only that group is calibrated again (a GLM outage or a key error does not cancel a Claude reset, and
+    a real failure inside the same provider still cancels its retry). The retried candidates' rows are replaced by
+    their new rows: one row per model, so the report counts stay true."""
     stop = (lambda: CLOCK().timestamp() > deadline) if deadline else (lambda: False)
     passed, rows = select(names, factory, cases, text, log=log, stop=stop)
     blocked = [r for r in rows if not r['passed']]
+    if len(passed) >= WANT_JUDGES or not blocked:
+        return passed, rows, None
+    provider = lambda name: name.split(':', 1)[0]  # noqa: E731
     t = CLOCK()
-    resets = [limit_reset(r, t) for r in blocked]
-    if len(passed) >= WANT_JUDGES or not blocked or None in resets:
+    reset_of = {r['model']: limit_reset(r, t) for r in blocked}
+    groups = {}
+    for r in blocked:
+        groups.setdefault(provider(r['model']), []).append(r)
+    again, resets = [], []
+    for _, members in groups.items():
+        resets_of = [reset_of[m['model']] for m in members]
+        if None not in resets_of:              # the whole group is waiting for its limit to reset
+            again += [m['model'] for m in members]
+            resets += resets_of
+    if not resets:
         return passed, rows, None
     reset = max(resets)
     wake = reset + datetime.timedelta(seconds=RETRY_PAUSE_S)
@@ -218,7 +346,6 @@ def select_after_limit(names, factory, cases, text, log=lambda *a: None, deadlin
         log('account limit resets %s — no retry tonight (window up to %02d:%02d)' % (reset.strftime('%H:%M'),
                                                                                     *RETRY_LAST))
         return passed, rows, None
-    again = [r['model'] for r in blocked]
     log('account limit: %s wait for the reset %s, calibration again at %s' % (
         ', '.join(again), reset.strftime('%H:%M'), wake.strftime('%H:%M')))
     SLEEP(max(0.0, (wake - t).total_seconds()))

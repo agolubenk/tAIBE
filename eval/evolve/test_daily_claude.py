@@ -37,7 +37,7 @@ def cli_answer(text='reasoning\nTIE', model='claude-sonnet-5-5', tokens=2000, rc
 class CandidatesTest(unittest.TestCase):
     def test_order_and_switch(self):  # rule 1, rule 10
         self.assertEqual(judging.candidates(True), ['claude:claude-sonnet-5-5', 'claude:claude-haiku-5-5',
-                                                    'claude:claude-opus-5-5'])
+                                                    'claude:claude-opus-5-5', 'glm:glm-5', 'glm:glm-5.2'])
         self.assertEqual(judging.candidates(False), [])
 
     def test_the_first_two_that_pass_judge(self):  # rule 1
@@ -48,11 +48,23 @@ class CandidatesTest(unittest.TestCase):
         passed, rows = judging.select(judging.candidates(True), calls.get, CASES, NEW)
         self.assertEqual((passed, len(rows)), ([SONNET, HAIKU], 2))  # opus is never asked
 
-    def test_only_claude_ids_are_accepted(self):  # owner rule: no local models
+    def test_glm_judges_step_in_when_claude_is_unavailable(self):  # owner 25.12
+        def down(system, user):
+            raise OSError("claude -p exit 1: You've hit your weekly limit")
+        calls = {SONNET: down, HAIKU: down, OPUS: down, 'glm:glm-5': judge(), 'glm:glm-5.2': judge()}
+        passed, rows = judging.select(judging.candidates(True), calls.get, CASES, NEW)
+        self.assertEqual(passed, ['glm:glm-5', 'glm:glm-5.2'])
+        self.assertEqual([r['model'] for r in rows], ['claude:claude-sonnet-5-5', 'claude:claude-haiku-5-5',
+                                                      'claude:claude-opus-5-5', 'glm:glm-5', 'glm:glm-5.2'])
+
+    def test_only_cloud_judge_ids_are_accepted(self):  # no local models
         args = mock.Mock(judges='claude:claude-sonnet-5-5,local/qwen2.5:7b', factory=None)
         names, why = daily.judge_names(args, HERE)
         self.assertEqual(names, [])
         self.assertIn('local/qwen2.5:7b', why)
+        args = mock.Mock(judges='glm:glm-5,glm:glm-5.2', factory=None)
+        names, why = daily.judge_names(args, HERE)
+        self.assertEqual(names, ['glm:glm-5', 'glm:glm-5.2'])
 
 
 class RoutingAndCallTest(unittest.TestCase):
@@ -284,6 +296,17 @@ class NightTest(unittest.TestCase):
         self.assertEqual([v['status'] for v in lines], ['insufficient'])
         self.assertEqual([p['path'] for p in state['pending']], ['.claude/skills/grill-task/SKILL.md'])
 
+    def test_tie_heavy_verdict_goes_back_to_the_cases_queue(self):  # SE-222
+        lines, state = self.run_night(lambda n: judge(marker='NOPE'))
+        self.assertEqual([v['status'] for v in lines], ['insufficient'])
+        self.assertIn('decisive cases', lines[0]['reasons'][0])
+        self.assertEqual(state['case_tries'], {'.claude/skills/grill-task/SKILL.md': 1})
+        self.assertEqual(state['rev'], self.since)
+        self.assertEqual([p['path'] for p in state['pending']], ['.claude/skills/grill-task/SKILL.md'])
+        queue = steps.load_json('queue.json', [])
+        self.assertTrue(any(q.get('improve') and q.get('path') == '.claude/skills/grill-task/SKILL.md'
+                            for q in queue), queue)
+
     def test_switch_off_judges_nothing_and_keeps_the_state(self):  # rule 10
         made = []
         with mock.patch.object(steps, 'claude_judges_on', lambda root=None: False):
@@ -312,6 +335,68 @@ class SwitchTest(unittest.TestCase):
         on = {'automation': True, 'toggles': dict(ps.defaults()['toggles'], abJudgeClaude=True)}
         with mock.patch.object(ps, 'load', lambda root: (on, 'defaults (no board settings known)')):
             self.assertFalse(steps.closed_switch('abJudgeClaude'))
+
+
+class GlmCallTest(unittest.TestCase):
+    def test_answer_is_parsed_and_charged(self):  # owner 25.12: GLM as a cloud judge
+        seen = {}
+
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self):
+                return json.dumps({'choices': [{'message': {'content': 'reasoning\nTIE'},
+                                                'finish_reason': 'stop'}],
+                                   'usage': {'prompt_tokens': 120, 'completion_tokens': 8}}).encode()
+
+        def fake_urlopen(req, timeout=None, context=None):
+            seen['url'] = req.full_url
+            seen['body'] = json.loads(req.data.decode())
+            seen['auth'] = req.get_header('Authorization')
+            return Resp()
+        budget = resources.Budget()
+        with mock.patch.object(judging.os, 'environ', {'GLM_API_KEY': 'k'}):
+            with mock.patch.object(judging.urllib.request, 'urlopen', fake_urlopen):
+                got = judging.glm_call(budget, 'glm-5')(None, 'prompt')
+        self.assertEqual(got.splitlines()[-1], 'TIE')
+        self.assertEqual(seen['body']['model'], 'glm-5')
+        self.assertTrue(seen['url'].startswith('https://api.z.ai/'))
+        self.assertEqual(seen['auth'], 'Bearer k')
+        self.assertEqual((budget.calls, budget.tokens), (1, 128))
+
+    def test_no_key_is_unavailable_never_brak(self):
+        empty = {'EVOLVE_GLM_ENV': '/nonexistent/evolve.env'}
+        with mock.patch.object(judging.os, 'environ', empty):
+            with self.assertRaises(OSError):
+                judging.glm_call(resources.Budget(), 'glm-5')(None, 'prompt')
+
+    def test_http_error_and_error_body_are_unavailable(self):
+        import urllib.error
+
+        def boom(req, timeout=None, context=None):
+            raise urllib.error.HTTPError(req.full_url, 429, 'Too Many Requests', None, None)
+        with mock.patch.object(judging.os, 'environ', {'GLM_API_KEY': 'k'}):
+            with mock.patch.object(judging.urllib.request, 'urlopen', boom):
+                with self.assertRaises(OSError):
+                    judging.glm_call(resources.Budget(), 'glm-5')(None, 'prompt')
+
+        class Resp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def read(self):
+                return json.dumps({'error': {'message': 'quota'}}).encode()
+        with mock.patch.object(judging.os, 'environ', {'GLM_API_KEY': 'k'}):
+            with mock.patch.object(judging.urllib.request, 'urlopen', lambda req, timeout=None, context=None: Resp()):
+                with self.assertRaises(OSError):
+                    judging.glm_call(resources.Budget(), 'glm-5')(None, 'prompt')
 
 
 class NoLocalModelsTest(unittest.TestCase):

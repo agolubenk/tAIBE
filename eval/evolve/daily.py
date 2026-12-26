@@ -34,6 +34,7 @@ import hashlib
 import subprocess
 import json
 import os
+import re
 import sys
 import time
 
@@ -58,6 +59,7 @@ TARGETS = {
 AB_KINDS = ('skill', 'rule', 'agent', 'command', 'prompt', 'card')  # text instructions; hooks and genome are code
 NIGHT = (3, 8)            # a scheduled run spends model time only between 03:00 and 08:00 local
 DEADLINE_MIN = 180        # judging stops after 3 hours; what is left waits for the next night
+CASES_RETRIES = 2         # a tie-heavy verdict goes back to the cases queue at most this many times (SE-222)
 UNKNOWN_PRS = 'open evolve PRs unknown'  # `waits` of a queue row when GitHub did not answer (SE-63)
 
 
@@ -172,6 +174,13 @@ def verdict_line(it, status, reasons, pick, per_judge):
             'judges': judges}
 
 
+def weak_on_cases(v):
+    """A verdict that failed only for too few decisive cases: the same versions can win once the cases the diff
+    actually moves are in the file, so the artifact goes back to the cases queue (SE-222)."""
+    return v.get('status') == 'insufficient' and any(
+        re.search(r'\d+ decisive cases \(need', r) for r in v.get('reasons') or [])
+
+
 def no_judge_lines(items, calibration, judged):
     """A night with fewer than two calibrated judges: an insufficient line per artifact, nothing acts, the artifacts
     stay pending. No candidate answered at all (account limit, CLI error, deadline) is not a measurement: no line,
@@ -187,13 +196,13 @@ def no_judge_lines(items, calibration, judged):
 
 
 def judge_names(args, code_root):
-    """(names, why): tonight's candidates — `--judges` (the owner's own run), else the Claude candidates when
-    `abJudgeClaude` is on. Only `claude:<model>` ids: local models are never started (owner rule 06.11)."""
+    """(names, why): tonight's candidates — `--judges` (the owner's own run), else the Claude and GLM candidates
+    when `abJudgeClaude` is on. Only `claude:<model>` and `glm:<model>` ids: local models are never started."""
     if args.judges:
         names = [j.strip() for j in args.judges.split(',') if j.strip()]
-        bad = [j for j in names if not judging.is_claude(j)]
+        bad = [j for j in names if not judging.is_judge(j)]
         if bad:
-            return [], 'only Claude judges (owner decision 06.11), refused: %s' % ', '.join(bad)
+            return [], 'only Claude and GLM judges (owner 06.11, 25.12), refused: %s' % ', '.join(bad)
         return names, 'given by --judges'
     if not steps.claude_judges_on(code_root):
         return [], 'abJudgeClaude is off (board, or the file ~/.claude/evolve/%s)' % steps.CLAUDE_OVERRIDE
@@ -211,11 +220,14 @@ def calibrate_judges(args, wt, deadline, names):
 
 
 def judge_factory(budget):
-    """Every `claude:<model>` id → `judges.claude_call` with that model and the night's budget."""
+    """Every `claude:<model>` id → `judges.claude_call`, `glm:<model>` → `judges.glm_call`, with that model and the
+    night's budget."""
     def factory(name):
-        if not judging.is_claude(name):
-            raise ValueError('not a Claude judge: %s' % name)
-        return judging.claude_call(budget, model=judging.model_of(name))
+        if judging.is_glm(name):
+            return judging.glm_call(budget, model=judging.model_of(name))
+        if judging.is_claude(name):
+            return judging.claude_call(budget, model=judging.model_of(name))
+        raise ValueError('not a Claude or GLM judge: %s' % name)
     return factory
 
 
@@ -244,13 +256,37 @@ def revert(repo, target, v, text_a, no_pr, run_id=''):
                          title, body, run_id, 'revert' if safe else 'manual', expected)
 
 
+def cases_hash(path):
+    """A short fingerprint of a cases file, for an `improve` queue row: it leaves the queue once the file changes."""
+    try:
+        with open(path, 'rb') as f:
+            return hashlib.sha1(f.read()).hexdigest()[:12]
+    except OSError:
+        return ''
+
+
+def queue_from(rows):
+    """Rows still worth the session's attention: `need` rows until the cases file exists, `improve` rows until the
+    cases file changes."""
+    keep = []
+    for q in rows:
+        cases = q.get('cases') or ''
+        full = cases if os.path.isabs(cases) else os.path.join(HERE, cases)
+        if q.get('improve'):
+            if cases_hash(full) and cases_hash(full) == q.get('cases_hash'):
+                keep.append(q)
+        elif not os.path.isfile(full):
+            keep.append(q)
+    return keep
+
+
 def cmd_run(args):
     code_root = os.path.abspath(os.path.join(HERE, '..', '..'))
     repo = g.main_repo(code_root)
     started, deadline = now(), time.time() + args.deadline_min * 60
     report = {'date': started.date().isoformat(), 'started': started.isoformat(timespec='seconds'), 'targets': {}}
     state, queue = load_json('state.json', {}), load_json('queue.json', [])
-    queue = [q for q in queue if not os.path.isfile(os.path.join(HERE, q['cases']))]  # cases written since
+    queue = queue_from(queue)  # cases written since, and improve rows whose cases file changed
     ab_on = switch('abJudge', code_root) and switch('automation', code_root)
     names, names_why = judge_names(args, code_root) if ab_on else ([], 'abJudge or automation is off')
     report['judges'] = {'candidates': names, 'why': names_why}
@@ -272,6 +308,7 @@ def cmd_run(args):
         else:
             head = g.fetch(trepo, cfg['base'])
         old = state.get(target) or {}
+        tries = {} if args.since else dict(old.get('case_tries') or {})
         since = args.since or old.get('rev') or g.since_day_ago(trepo, cfg['base'])
         if g.git(trepo, 'rev-parse', '--verify', '--quiet', since + '^{commit}', check=False) is None:
             report['targets'][target] = {'skipped': 'no revision %s here' % since}
@@ -323,6 +360,17 @@ def cmd_run(args):
                         v['pr'] = 'failed: %s' % e
                 with open(args.verdicts, 'a', encoding='utf-8') as f:
                     f.write(json.dumps(v, ensure_ascii=False) + '\n')
+                if it not in pending and weak_on_cases(v) and not args.since:
+                    key = it['path']
+                    tries[key] = tries.get(key, 0) + 1
+                    if tries[key] <= CASES_RETRIES and not any(q.get('path') == it['path'] for q in queue):
+                        queue.append({'target': target, 'path': it['path'], 'kind': catalog.kind_of(it['path'], 'eval'),
+                                      'since': it['a'],
+                                      'head': it['b'], 'cases': os.path.relpath(it['cases'], HERE),
+                                      'cases_hash': cases_hash(it['cases']), 'improve': True, 'try': tries[key]})
+                        pending.append(it)
+                if it not in pending:
+                    queue[:] = [q for q in queue if not (q.get('improve') and q.get('path') == it['path'])]
                 if it not in pending:
                     done[it['path']] = it['b_blob']
                 t['judged'].append({k: v.get(k) for k in ('id', 'path', 'a', 'b', 'status', 'pick', 'action', 'pr',
@@ -332,7 +380,7 @@ def cmd_run(args):
         if not args.dry_run and not args.keep_state:
             late = list({it['path']: {'path': it['path'], 'a': it['a']} for it in pending}.values())
             state[target] = {'rev': since if late else head, 'date': report['date'], 'pending': late,
-                             'judged': done}
+                             'judged': done, 'case_tries': tries}
         report['targets'][target] = t
     report['budget'] = args.budget.report()
     mark_waiting(queue, g.open_data_cases(repo, steps.BASE) if queue else {})
