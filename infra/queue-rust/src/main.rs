@@ -169,9 +169,13 @@ fn emit_changed(state: &AppState, collection: &str, id: &str, action: &str) {
 }
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
-    match tokio::task::spawn_blocking(f).await {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(f());
+    });
+    match rx.await {
         Ok(v) => v,
-        Err(e) => panic!("blocking task join failed: {e}"),
+        Err(e) => panic!("blocking task failed: {e}"),
     }
 }
 
