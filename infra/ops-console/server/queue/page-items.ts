@@ -227,14 +227,16 @@ export const PAGE_ITEMS = `  var REPO = 'https://github.com/agolubenk/HR_Helper-
   function grillingFormHtml(it) {
     var qs = it.grilling.questions.map(function (q, i) {
       var opts = q.options.map(function (o) {
-        return '<button type="button" class="gopt" data-opt="' + esc(o.id) + '" aria-pressed="false">' + esc(o.label) + (o.hint ? '<small>' + esc(o.hint) + '</small>' : '') + '</button>';
+        return '<button type="button" class="gopt" role="radio" aria-checked="false" data-opt="' + esc(o.id) + '">' + esc(o.label) + (o.hint ? '<small>' + esc(o.hint) + '</small>' : '') + '</button>';
       }).join('');
-      return '<div class="gq" data-q="' + esc(q.id) + '"><div class="gq-title">' + (i + 1) + '. ' + esc(q.title) + '</div>' +
+      opts += '<button type="button" class="gopt gopt-custom" role="radio" aria-checked="false" data-opt="__custom"><span>Свой вариант</span><small>вписать свой ответ</small></button>';
+      return '<div class="gq" data-q="' + esc(q.id) + '"><div class="gq-head"><div class="gq-title">' + (i + 1) + '. ' + esc(q.title) + '</div><span class="gq-mark" aria-hidden="true"></span></div>' +
         (q.hint ? '<div class="gq-hint">' + esc(q.hint) + '</div>' : '') +
-        '<div class="gopts options" role="group" aria-label="' + esc(q.title) + '">' + opts + '</div>' +
-        '<label class="gq-custom"><span>Свой вариант</span><input type="text" class="field gcustom" maxlength="2000" aria-label="Свой вариант: ' + esc(q.title) + '"></label></div>';
+        '<div class="gopts options" role="radiogroup" aria-label="' + esc(q.title) + '">' + opts + '</div>' +
+        '<label class="gq-custom" hidden><span>Свой вариант</span><input type="text" class="field gcustom" maxlength="2000" aria-label="Свой вариант: ' + esc(q.title) + '"></label></div>';
     }).join('');
-    return '<div class="grill-form">' + qs +
+    return '<div class="grill-form"><div class="grill-head"><span class="grill-progress" aria-live="polite"></span></div>' + qs +
+      '<div class="grill-conflicts" hidden></div>' +
       '<div class="grill-actions"><button type="button" class="gconfirm" disabled>Проверить и подтвердить</button><span class="grill-msg" aria-live="polite"></span></div></div>' +
       '<div class="grill-result" hidden></div>';
   }
@@ -242,13 +244,20 @@ export const PAGE_ITEMS = `  var REPO = 'https://github.com/agolubenk/HR_Helper-
     var ans = e.answers || {};
     var html = '<div class="grill-summary"><div class="grill-summary-title">Ваши ответы</div><ul class="grill-list">' +
       it.grilling.questions.map(function (q) {
-        return '<li><span class="gq-k">' + esc(q.title) + '</span> — <span class="gq-v">' + esc(grillingAnswerLabel(q, ans[q.id])) + '</span></li>';
+        var picked = ans[q.id] && ans[q.id].option && ans[q.id].option !== '__custom'
+          ? q.options.filter(function (o) { return o.id === ans[q.id].option; })[0] : null;
+        return '<li><span class="gq-k">' + esc(q.title) + '</span> — <span class="gq-v">' + esc(grillingAnswerLabel(q, ans[q.id])) + '</span>' +
+          (picked && picked.hint ? '<small class="gq-hint gq-opt-hint">' + esc(picked.hint) + '</small>' : '') + '</li>';
       }).join('') + '</ul></div>';
     var a = e.assessment || {};
-    html += '<div class="grill-assess ' + (a.ok ? 'grill-ok' : 'grill-warn') + '"><b>' + esc(a.summary || (a.ok ? 'Противоречий не найдено' : 'Есть расхождения')) + '</b>';
-    if (Array.isArray(a.issues) && a.issues.length) html += '<ul>' + a.issues.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>';
-    html += '</div><div class="grill-actions">' + (e.done ? '' : '<button type="button" class="gdone">Выполнено</button>') +
-      '<button type="button" class="gedit">' + (e.done ? 'Изменить ответ' : 'Уточнить') + '</button></div>';
+    var p = grillingProgress(it.grilling, ans);
+    var issues = Array.isArray(a.issues) ? a.issues : [];
+    html += '<div class="grill-assess ' + (a.ok ? 'grill-ok' : 'grill-warn') + '" aria-live="polite"><b>' + esc(a.summary || (a.ok ? 'Противоречий не найдено' : 'Есть расхождения')) + '</b>';
+    if (issues.length) html += '<ul>' + issues.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul>';
+    html += '<div class="grill-assess-meta">Ответов: ' + p.answered + ' из ' + p.total + ' · противоречий: ' + issues.length + '</div></div>';
+    html += '<div class="grill-actions">' + (e.done ? '' : '<button type="button" class="gdone">Выполнено</button>') +
+      '<button type="button" class="gedit">' + (e.done ? 'Изменить ответ' : 'Уточнить') + '</button>' +
+      '<button type="button" class="grill-copy" data-copy-grill="1">Скопировать ответы</button></div>';
     return html;
   }
   function paintGrill(el, it, e) {
@@ -267,15 +276,42 @@ export const PAGE_ITEMS = `  var REPO = 'https://github.com/agolubenk/HR_Helper-
     }
     form.hidden = false; res.hidden = true; res.innerHTML = '';
     var ans = e.answers && typeof e.answers === 'object' ? e.answers : {};
+    var prog = grillingProgress(it.grilling, ans);
+    var progEl = form.querySelector('.grill-progress');
+    if (progEl) progEl.textContent = 'Отвечено ' + prog.answered + ' из ' + prog.total;
     form.querySelectorAll('.gq').forEach(function (qEl) {
-      var a = ans[qEl.dataset.q] || {};
-      qEl.querySelectorAll('.gopt').forEach(function (b) { b.setAttribute('aria-pressed', String(b.dataset.opt === a.option)); });
-      var inp = qEl.querySelector('.gcustom');
+      var qid = qEl.dataset.q;
+      var q = it.grilling.questions.filter(function (x) { return x.id === qid; })[0];
+      var a = ans[qid] || {};
+      var answered = q ? !!grillingAnswer(q, a) : false;
+      qEl.classList.toggle('is-answered', answered);
+      qEl.classList.toggle('is-missing', !answered);
+      var mark = qEl.querySelector('.gq-mark'); if (mark) mark.textContent = answered ? '✓' : '';
+      qEl.querySelectorAll('.gopt').forEach(function (b) {
+        var on = !!a.option && b.dataset.opt === a.option;
+        b.setAttribute('aria-checked', String(on));
+        b.setAttribute('aria-pressed', String(on));
+      });
+      var custom = qEl.querySelector('.gq-custom'), inp = qEl.querySelector('.gcustom');
+      if (custom) custom.hidden = a.option !== '__custom';
       if (inp && document.activeElement !== inp) inp.value = a.option === '__custom' ? (a.text || '') : '';
     });
+    var conflicts = grillingConflicts(it.grilling, ans);
+    var conflictQ = {};
+    conflicts.forEach(function (c) { conflictQ[c.a] = true; conflictQ[c.b] = true; });
+    form.querySelectorAll('.gq').forEach(function (qEl) { qEl.classList.toggle('is-conflict', !!conflictQ[qEl.dataset.q]); });
+    var cfBox = form.querySelector('.grill-conflicts');
+    if (cfBox) {
+      cfBox.hidden = conflicts.length === 0;
+      cfBox.innerHTML = conflicts.length ? '<b>Возможные противоречия</b><ul>' + conflicts.map(function (c) { return '<li>' + esc(c.message) + '</li>'; }).join('') + '</ul>' : '';
+    }
     var ok = grillingComplete(it.grilling, ans);
     var btn = form.querySelector('.gconfirm'); if (btn) btn.disabled = !ok;
-    var msg = form.querySelector('.grill-msg'); if (msg) msg.textContent = ok ? '' : 'Ответьте на все вопросы';
+    var msg = form.querySelector('.grill-msg');
+    if (msg) {
+      if (ok) msg.textContent = conflicts.length ? 'Можно подтверждать — конфликт проверит сервер.' : '';
+      else msg.textContent = 'Ответьте на все вопросы' + (prog.total > prog.answered ? ': осталось ' + (prog.total - prog.answered) : '');
+    }
   }
   function renderItem(it) {
     var lab = LABELS[it.kind];
@@ -312,7 +348,13 @@ export const PAGE_ITEMS = `  var REPO = 'https://github.com/agolubenk/HR_Helper-
         return '<label class="date-field"><span>' + esc(label) + '</span><input type="date" class="date-input" id="date-' + part + '-' + it.id + '" data-part="' + part + '"></label>';
       };
       var dateFields = ds.mode === 'range' ? dateInput('from', 'с') + dateInput('to', 'по') : ds.mode === 'until' ? dateInput('to', 'до') : dateInput('from', 'дата');
-      answer += '<fieldset class="dates"><legend>' + esc(ds.label || 'Даты') + '</legend>' + dateFields + '</fieldset>';
+      var presets = ds.mode === 'range'
+        ? '<button type="button" class="date-preset" data-preset="week">Неделя</button><button type="button" class="date-preset" data-preset="month">Месяц</button>'
+        : ds.mode === 'until'
+          ? '<button type="button" class="date-preset" data-preset="week">Через неделю</button><button type="button" class="date-preset" data-preset="month">Через месяц</button>'
+          : '<button type="button" class="date-preset" data-preset="today">Сегодня</button><button type="button" class="date-preset" data-preset="tomorrow">Завтра</button>';
+      answer += '<fieldset class="dates"><legend>' + esc(ds.label || 'Даты') + '</legend>' + dateFields +
+        '<div class="date-presets">' + presets + '<button type="button" class="date-preset" data-preset="clear">Сбросить</button></div><span class="date-err" aria-live="polite"></span></fieldset>';
     }
     var fieldLabel = it.field || lab.field;
     var ph = it.placeholder || lab.placeholder;

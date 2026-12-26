@@ -37,6 +37,12 @@ type Pure = {
   inboxCreateOnce: (db: FakeDb, item: Record<string, unknown>, state: { draftId: string | null; draftSent: boolean }, newId: () => string) => Promise<string | null>
   linkHostNote: (label: string, href: string) => string
   prototypesOf: (d: Record<string, unknown>) => { href: string; text: string }[]
+  grillingOf: (d: Record<string, unknown>) => null | {
+    questions: { id: string; title: string; hint: string; options: { id: string; label: string; hint: string }[] }[]
+    conflicts: { a: { q: string; option?: string }; b: { q: string; option?: string }; message?: string }[]
+  }
+  grillingConflicts: (g: unknown, answers: unknown) => { a: string; b: string; message: string }[]
+  grillingProgress: (g: unknown, answers: unknown) => { answered: number; total: number }
   dateSpecOf: (d: Record<string, unknown>) => { mode: string; label: string } | null
   datesSummary: (spec: { mode: string; label: string }, dates: { from?: string; to?: string } | null) => string
   revealInvisible: (s: string) => string
@@ -91,7 +97,8 @@ function pure(): Pure {
     etaLate: fn('etaLate'), etaLateTag: fn('etaLateTag'),
     classifyOwnText: fn('classifyOwnText'), inboxTitleOf: fn('inboxTitleOf'), inboxDraftId: fn('inboxDraftId'), inboxItemOf: fn('inboxItemOf'),
     inboxConflictOutcome: fn('inboxConflictOutcome'), inboxCreateOnce: fn('inboxCreateOnce'), linkHostNote: fn('linkHostNote'),
-    prototypesOf: fn('prototypesOf'), dateSpecOf: fn('dateSpecOf'), datesSummary: fn('datesSummary'),
+    prototypesOf: fn('prototypesOf'), grillingOf: fn('grillingOf'), grillingConflicts: fn('grillingConflicts'), grillingProgress: fn('grillingProgress'),
+    dateSpecOf: fn('dateSpecOf'), datesSummary: fn('datesSummary'),
     revealInvisible: fn('revealInvisible'), inboxHotkey: fn('inboxHotkey'), snapshotIsStale: fn('snapshotIsStale'),
     itemState: fn('itemState'), isDone: fn('isDone'), orderItems: fn('orderItems'), listOfKind: fn('listOfKind'), layoutOf: fn('layoutOf'), relayItemState: fn('relayItemState'), holderState: fn('holderState'), agentFieldsInto: fn('agentFieldsInto'), ownerSnapshotApplies: fn('ownerSnapshotApplies'),
     ownerFieldsInto: fn('ownerFieldsInto'), ownerAnswerOf: fn('ownerAnswerOf'), markOwnAnswer: fn('markOwnAnswer'),
@@ -862,6 +869,34 @@ describe('grilling-карточки: прототипы в iframe и поле в
     expect(datesSummary({ mode: 'until', label: '' }, { to: '2027-01-15' })).toBe('до 15.01.2027')
     expect(datesSummary({ mode: 'on', label: '' }, { from: '2027-01-20' })).toBe('20.01.2027')
     expect(datesSummary({ mode: 'range', label: '' }, null)).toBe('')
+  })
+
+  it('UX grilling: прогресс, радио-семантика, свой вариант как выбор, конфликты и копирование', () => {
+    const { grillingOf, grillingConflicts, grillingProgress } = pure()
+    const g = grillingOf({
+      grilling: {
+        questions: [
+          { id: 'q1', title: 'Первый', options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] },
+          { id: 'q2', title: 'Второй', options: [{ id: 'x', label: 'X' }] },
+        ],
+        conflicts: [
+          { a: { q: 'q1', option: 'b' }, b: { q: 'q2', option: 'x' }, message: 'B и X несовместимы' },
+          { bad: true },
+        ],
+      },
+    })
+    expect(g && g.conflicts).toEqual([{ a: { q: 'q1', option: 'b' }, b: { q: 'q2', option: 'x' }, message: 'B и X несовместимы' }])
+    expect(grillingConflicts(g, { q1: { option: 'b' }, q2: { option: 'x' } })).toEqual([{ a: 'q1', b: 'q2', message: 'B и X несовместимы' }])
+    expect(grillingConflicts(g, { q1: { option: 'a' }, q2: { option: 'x' } })).toEqual([])
+    expect(grillingProgress(g, { q1: { option: 'a' } })).toEqual({ answered: 1, total: 2 })
+    expect(grillingProgress(g, { q1: { option: '__custom', text: ' ' } })).toEqual({ answered: 0, total: 2 })
+    expect(html).toContain('role="radiogroup"')
+    expect(html).toContain('gopt-custom')
+    expect(html).toContain('class="grill-progress"')
+    expect(html).toContain('class="grill-conflicts"')
+    expect(html).toContain('class="grill-copy"')
+    expect(html).toContain('data-preset="week"')
+    expect(html).toContain('id="proto-open"')
   })
 
   it('ответы grilling-карточки уходят на сервер в ответе владельца', () => {

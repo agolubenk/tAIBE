@@ -311,14 +311,29 @@ code { font-family: var(--font-mono); font-size: 13px; background: var(--code-bg
 .answer-label { font-size: 13px; font-weight: 600; color: var(--muted); }
 .options { display: flex; flex-wrap: wrap; gap: 8px; }
 .grill-form { display: grid; gap: 10px; }
-.gq { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: grid; gap: 8px; }
+.grill-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.grill-progress { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.gq { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: grid; gap: 8px; transition: border-color .15s ease; }
+.gq.is-answered { border-color: var(--line); }
+.gq.is-missing { border-color: var(--warn); }
+.gq.is-conflict { border-color: var(--deploy); }
+.gq-head { display: flex; align-items: start; justify-content: space-between; gap: 8px; }
 .gq-title { font-weight: 600; font-size: 14px; }
+.gq-mark { flex: none; font-size: 12px; color: var(--muted); }
+.gq.is-answered .gq-mark { color: var(--done); }
 .gq-hint { font-size: 12.5px; color: var(--muted); }
 .gq-custom { display: grid; gap: 4px; font-size: 12.5px; color: var(--muted); }
+.gq-custom[hidden] { display: none; }
+.gopts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
 .grill-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.gconfirm, .gdone { font: inherit; font-size: 13px; font-weight: 600; color: #fff; background: var(--accent); border: 0; border-radius: 8px; padding: 7px 12px; cursor: pointer; }
+.grill-conflicts { border-left: 3px solid var(--deploy); padding: 6px 10px; font-size: 13px; background: var(--surface); border-radius: 0 8px 8px 0; }
+.grill-conflicts ul { margin: 4px 0 0; padding-left: 18px; }
+.grill-conflicts[hidden] { display: none; }
+.gconfirm, .gdone { font: inherit; font-size: 13px; font-weight: 600; color: #fff; background: var(--accent); border: 0; border-radius: 8px; padding: 7px 12px; cursor: pointer; min-height: 44px; }
 .gconfirm[disabled] { opacity: .45; cursor: not-allowed; }
-.gedit { font: inherit; font-size: 13px; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
+.gedit { font: inherit; font-size: 13px; color: var(--accent); background: none; border: 0; padding: 8px 0; cursor: pointer; text-decoration: underline; min-height: 44px; }
+.grill-copy { font: inherit; font-size: 13px; color: var(--accent); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; cursor: pointer; min-height: 44px; }
+.grill-copy.ok { color: var(--done); border-color: var(--done); }
 .grill-msg { font-size: 12.5px; color: var(--muted); }
 .grill-result { display: grid; gap: 10px; }
 .grill-summary { display: grid; gap: 6px; }
@@ -326,17 +341,22 @@ code { font-family: var(--font-mono); font-size: 13px; background: var(--code-bg
 .grill-list { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 13.5px; }
 .gq-k { color: var(--muted); }
 .gq-v { font-weight: 600; }
+.gq-hint.gq-opt-hint { display: block; margin-top: 2px; }
 .grill-assess { border-left: 3px solid var(--line); padding: 6px 10px; font-size: 13px; }
 .grill-assess.grill-ok { border-left-color: var(--done); }
 .grill-assess.grill-warn { border-left-color: var(--deploy); }
 .grill-assess ul { margin: 6px 0 0; padding-left: 18px; }
+.grill-assess-meta { margin-top: 4px; font-size: 12px; color: var(--muted); }
 .grill-checking { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
 .grill-spinner { width: 14px; height: 14px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; display: inline-block; animation: grill-spin .8s linear infinite; }
 @keyframes grill-spin { to { transform: rotate(360deg); } }
 .opt, .gopt { font: inherit; font-size: 14px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; cursor: pointer; text-align: left; display: grid; gap: 2px; max-width: 100%; }
 .opt small, .gopt small { color: var(--muted); font-size: 12px; }
-.opt[aria-pressed="true"], .gopt[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
-.opt[aria-pressed="true"] small, .gopt[aria-pressed="true"] small { color: var(--accent); }
+.opt[aria-pressed="true"], .gopt[aria-pressed="true"], .gopt[aria-checked="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.opt[aria-pressed="true"] small, .gopt[aria-pressed="true"] small, .gopt[aria-checked="true"] small { color: var(--accent); }
+.gopt { width: 100%; min-height: 44px; }
+.gopt-custom { border-style: dashed; }
+.gopt-custom span { font-weight: 600; }
 .done-row { display: flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer; width: fit-content; }
 .done-row input { width: 18px; height: 18px; accent-color: var(--done); margin: 0; cursor: pointer; }
 .field { font: inherit; font-size: 14px; width: 100%; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; }
@@ -345,7 +365,12 @@ textarea.field { min-height: 84px; font-family: var(--font-mono); font-size: 12.
 .dates { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: end; margin: 0; padding: 0; border: 0; min-width: 0; }
 .dates legend { padding: 0; font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 2px; }
 .date-field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); }
-.date-input { font: inherit; font-size: 14px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+.date-input { font: inherit; font-size: 14px; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; min-height: 44px; }
+.date-presets { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.date-preset { font: inherit; font-size: 12px; color: var(--accent); background: transparent; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; min-height: 32px; cursor: pointer; }
+.date-preset:hover { border-color: var(--accent); }
+.date-err { width: 100%; font-size: 12px; color: var(--warn); }
+.date-err:empty { display: none; }
 .protos { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .proto-btn { font: inherit; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; color: var(--accent); background: var(--accent-soft); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; cursor: pointer; text-align: left; max-width: 100%; text-decoration: none; }
 .proto-btn:hover { border-color: var(--accent); }
@@ -357,9 +382,16 @@ dialog.proto-dlg[open] { display: grid; grid-template-rows: auto minmax(0, 1fr);
 dialog.proto-dlg::backdrop { background: rgba(15, 19, 25, .55); }
 .proto-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
 .proto-head h3 { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
-.proto-close { font: inherit; font-size: 13px; color: var(--accent); background: none; border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+.proto-head-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.proto-close, .proto-open { font: inherit; font-size: 13px; color: var(--accent); background: none; border: 1px solid var(--line); border-radius: 6px; padding: 4px 10px; cursor: pointer; text-decoration: none; min-height: 36px; display: inline-flex; align-items: center; }
+.proto-open:hover, .proto-close:hover { border-color: var(--accent); }
 .proto-frame { width: 100%; height: 100%; border: 0; background: #fff; }
 @media (max-width: 600px) { dialog.proto-dlg { width: 100vw; height: 100dvh; border: 0; border-radius: 0; } }
+@media (max-width: 600px) {
+  .field, .date-input, .gcustom { font-size: 16px; }
+  .grill-actions { position: sticky; bottom: 6px; z-index: 1; padding: 8px 0; background: var(--surface); }
+  .gopts { grid-template-columns: 1fr; }
+}
 /* Форма «Поставить задачу» — окно из шапки, пишет во «Входящие» (тот же поток, что пересылка боту). */
 .compose { display: grid; gap: 10px; padding: 14px 16px 18px; }
 .compose textarea.field { font-family: var(--font-body); font-size: 15px; min-height: 120px; }
