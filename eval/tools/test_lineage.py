@@ -776,7 +776,7 @@ class RealProcessTest(Base):
         osa.chmod(0o700)
         os.environ["LINEAGE_OSASCRIPT"] = str(osa)  # Base.setUp патчит os.environ целиком — вернётся в tearDown
         self.real = subprocess.run(["ps", "-o", "comm=", "-p", str(os.getpid())], capture_output=True,
-                                   text=True).stdout.strip()
+                                   text=True, errors="replace").stdout.strip()
         self.started = []
 
     def tearDown(self):
@@ -787,10 +787,10 @@ class RealProcessTest(Base):
                 except (ProcessLookupError, PermissionError):
                     pass
             p.wait(timeout=5)
-        for ln in subprocess.run(["ps", "-A", "-o", "pid=,command="], capture_output=True, text=True).stdout.splitlines():
+        for ln in subprocess.run(["ps", "-A", "-o", "pid=,command="], capture_output=True, text=True, errors="replace").stdout.splitlines():
             if f"retire --child {CHILD}" in ln and str(L.ldir()) not in ln:  # сторож этого теста (отцеплен, ppid 1)
                 env = subprocess.run(["ps", "-E", "-ww", "-o", "command=", "-p", ln.split()[0]], capture_output=True,
-                                     text=True).stdout
+                                     text=True, errors="replace").stdout
                 if f"TAIBE_LINEAGE_DIR={L.ldir()}" in env:
                     os.kill(int(ln.split()[0]), signal.SIGKILL)
         super().tearDown()
@@ -803,7 +803,7 @@ class RealProcessTest(Base):
         return p
 
     def alive(self, pid):
-        st = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+        st = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, errors="replace").stdout.strip()
         return st[:1] not in ("", "Z")
 
     def wait_log(self, needle, secs=40):
@@ -817,7 +817,7 @@ class RealProcessTest(Base):
         self.fail(f"нет «{needle}» в журнале: {log.read_text(encoding='utf-8') if log.exists() else '—'}")
 
     def group_and_kids(self, pid):
-        out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pgid="], capture_output=True, text=True).stdout
+        out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pgid="], capture_output=True, text=True, errors="replace").stdout
         rows = [tuple(map(int, ln.split())) for ln in out.splitlines() if ln.strip()]
         res = {r[0] for r in rows if r[2] == pid}
         res |= L.descendants({r[0]: L.Proc(r[0], r[1], r[2], "", "", "") for r in rows}, pid)
