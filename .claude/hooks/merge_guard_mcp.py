@@ -69,8 +69,9 @@ def own_line(sid):
 
 def oq_identity(tool, inp, sid, get_sessions, get_line=own_line):
     """None — пропустить; иначе причина отказа. `session` у oq_agent_status — захват входящего (409 у чужой сессии).
-    Своё — имя из реестра, его хвост или своя линия (OPS-88: наследника по линии сервер узнаёт только по r.<…>).
-    source у items и session у work не проверяются: Координатор законно ставит их за исполнителя."""
+    У сессии со своей линией (Т3) — только линия (OPS-132): сервер узнаёт наследника захвата по линии (heirOf), а имя
+    линией не считает, и перехватить пункт после IS-236 было нельзя. Без линии — своё имя из реестра или его хвост
+    (OPS-88). source у items и session у work не проверяются: Координатор законно ставит их за исполнителя."""
     if not re.search(r"owner.?queue", tool) or mcp_op(tool) != "oq_agent_status" or not inp.get("session"):
         return None
     value = str(inp["session"]).strip()
@@ -78,8 +79,12 @@ def oq_identity(tool, inp, sid, get_sessions, get_line=own_line):
     name = str(me.get("name", "")) if me else ""
     if not name:
         return "в oq_agent_status session — только своё имя, а этой сессии нет в реестре (~/.claude, ~/.glm-code)"
-    if value in (name, name.rsplit("-", 1)[-1]):
+    line = get_line(sid)
+    if value.startswith("r.") and value == line:
         return None
-    if value.startswith("r.") and value == get_line(sid):
+    if line:
+        return (f"у этой сессии есть линия {line}: в oq_agent_status session — только она, а не «{value[:60]}» "
+                "(по линии сервер узнаёт наследника захвата)")
+    if value in (name, name.rsplit("-", 1)[-1]):
         return None
     return f"в oq_agent_status session — только своё имя ({name}) или своя линия, а не «{value[:60]}»"
