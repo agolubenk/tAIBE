@@ -116,3 +116,4 @@ infra/scripts/security/.env.strix
 .serena/
 prototipes/
 .playwright-mcp/
+infra/agent-loop/state/
