@@ -144,8 +144,12 @@ jobs:
           except Exception as e:
               print(f"::warning title=ops-console image retention::список версий пакета не получен ({type(e).__name__}) — чистка на владельце")
               raise SystemExit(0)
+          # API отдаёт теги строками (в документации — объекты {name}): принимаем оба вида.
+          def tag_names(v):
+              tags = v.get("metadata", {}).get("container", {}).get("tags", []) or []
+              return [t if isinstance(t, str) else str(t.get("name", "")) for t in tags]
           # Версии с тегами sha-* — наши сборки; свежие по updated_at оставляем, остальные удаляем.
-          tagged = [v for v in versions if any(str(t.get("name", "")).startswith("sha-") for t in v.get("metadata", {}).get("container", {}).get("tags", []))]
+          tagged = [v for v in versions if any(t.startswith("sha-") for t in tag_names(v))]
           tagged.sort(key=lambda v: str(v.get("updated_at", "")), reverse=True)
           old = tagged[keep:]
           if not old:
@@ -153,7 +157,7 @@ jobs:
               raise SystemExit(0)
           failed = 0
           for v in old:
-              tags = ",".join(str(t.get("name")) for t in v.get("metadata", {}).get("container", {}).get("tags", []))
+              tags = ",".join(tag_names(v))
               url = f"https://api.github.com/users/{owner}/packages/container/{pkg}/versions/{v['id']}"
               try:
                   call(url, "DELETE")
