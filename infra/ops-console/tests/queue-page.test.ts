@@ -1441,7 +1441,7 @@ describe('раскладка «Одной очередью» / «По разде
   })
 
   it('шапка карточки — три уровня: раздел / id,ссылка,история; название; продукт / от кого', () => {
-    expect(html).toContain("var KIND_NAME = { decision: 'Решение', merge: 'Мёрж', server: 'На сервере', check: 'Проверить руками' };")
+    expect(html).toContain("var KIND_NAME = { decision: 'Решение', merge: 'Мёрж', server: 'На сервере', check: 'Проверить руками', prompt: 'Промпт агенту' };")
     expect(html).toContain('<div class="item-head-row item-head-top">\' + kindHtml')
     expect(html).toContain('.item-kind { display: inline-block;')
     expect(html).toContain('.item-head { display: flex; flex-direction: column;')

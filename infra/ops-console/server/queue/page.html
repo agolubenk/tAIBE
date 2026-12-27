@@ -27,6 +27,7 @@ try { var oqTheme = localStorage.getItem('owner-queue-theme'); if (oqTheme === '
           <li><a href="#sec-server" data-kind="server">На сервере <span class="jump-c"></span></a></li>
           <li><a href="#sec-check" data-kind="check">Проверить руками <span class="jump-c"></span></a></li>
           <li><a href="#sec-inbox" data-kind="inbox">Входящие <span class="jump-c"></span></a></li>
+          <li><a href="#sec-prompt" data-kind="prompt">Промпты агентам <span class="jump-c"></span></a></li>
           <li class="jump-phone jump-sep"><button type="button" class="jump-act" data-proxy="waiting-btn" aria-label="Показать ожидающие"></button></li>
           <li class="jump-phone"><button type="button" class="jump-act" data-proxy="layout-btn" aria-label="Одной очередью"></button></li>
           <li class="jump-phone jump-theme"><button type="button" class="jump-act" data-proxy="theme-btn" aria-label="Тема: авто"></button></li>
@@ -312,13 +313,19 @@ try { var oqTheme = localStorage.getItem('owner-queue-theme'); if (oqTheme === '
     <p class="oqf-vh" id="oqf-announce" aria-live="polite"></p>
   </section>
 
+  <section data-section="prompt" id="sec-prompt">
+    <div class="sec-head"><h2 class="sec">Промпты агентам</h2><span class="sec-count" data-count></span></div>
+    <p class="sec-note">Готовые промпты для следующей сессии агента: её можно запустить по тексту пункта или взять пункт через MCP. Закрывается, когда агент отметит «Готово».</p>
+    <div class="list"></div>
+  </section>
+
   <details class="agent-howto">
     <summary>Для агентов: как добавить пункт владельцу и отметить свою работу</summary>
     <p>С 18.10.2026 очередь живёт в ops-консоли (переехала из артефакта claude.ai). Писать — MCP-инструментами <code>oq_*</code> из общего хаба или в API <code>/api/oq/v1/db/&lt;коллекция&gt;/&lt;id&gt;</code> (PUT — заменить, PATCH — дополнить; <code>Authorization: Bearer oq_…</code>). Перед правкой существующего документа прочитать его и передать <code>ifVersion</code>. Ответы владельца сервер агенту менять не даст (403), сдвиг planEnd позже без ответа владельца «перенести» (dueRef) — 409.</p>
-    <pre>items/&lt;id&gt;  пункт владельцу (id: d-… решение, m-… мёрж, s-… сервер, c-… ручная проверка)
+    <pre>items/&lt;id&gt;  пункт владельцу (id: d-… решение, m-… мёрж, s-… сервер, c-… ручная проверка, p-… промпт агенту)
   Продукт — hr-helper (Lavaeon (HR Helper): id без префикса) или taibe (tAIBE: id начинается с «taibe-», taibe-m-93).
   Продукт пункта меняет только владелец (выбор «Продукт:» у пункта).
-  {kind: 'decision'|'merge'|'server'|'check', title, body, cmd, after, cmd2,
+  {kind: 'decision'|'merge'|'server'|'check'|'prompt', title, body, cmd, after, cmd2,
    options: [{id, label, hint}]   // только decision; ОБЯЗАТЕЛЬНО: рекомендуемый первым, hint — короткое пояснение, почему он
    grilling: {questions: [{id, title, hint?, options: [{id, label, hint}]}], conflicts?: [{a: {q, option?}, b: {q, option?}, message?}]}
    // decision-опросник: серия вопросов, свой вариант у каждого; оценку согласованности считает сервер

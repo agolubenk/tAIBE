@@ -8,6 +8,7 @@ export const KINDS = {
   server: { icon: '🖥', cmd: 'server' },
   check: { icon: '✋', cmd: 'checks' },
   inbox: { icon: '📥', cmd: 'inbox' },
+  prompt: { icon: '📝', cmd: 'prompts' },
 };
 const ST_ICON = { taken: '🙋', doing: '⚙️', done: '☑️', blocked: '⏸', planned: '🗓' };
 const MAX = 3900; // запас до лимита Telegram 4096
@@ -87,7 +88,7 @@ export function mergeItems(base, part, ids) {
 }
 
 // Входящее закрывает агент («сделано») или владелец («Принято»); остальные пункты — только ответ владельца.
-const isClosed = (it) => it.done || (it.kind === 'inbox' && it.agentStatus === 'done');
+const isClosed = (it) => it.done || ((it.kind === 'inbox' || it.kind === 'prompt') && it.agentStatus === 'done');
 const openOf = (snap, kind) => snap.items.filter((it) => it.kind === kind && !isClosed(it));
 const freshOf = (snap) => snap.items.filter((it) => it.src === 'db' && !it.done);
 
@@ -103,7 +104,7 @@ export function menuView(snap, { notify, hint = 'проверьте, что ops-
   Object.keys(KINDS).forEach((k) => {
     const s = sectionOf(snap, k);
     const open = openOf(snap, k).length;
-    const waiting = k === 'inbox' ? `у агентов: ${open}` : `ждут: ${open}`;
+    const waiting = k === 'inbox' || k === 'prompt' ? `у агентов: ${open}` : `ждут: ${open}`;
     lines.push(`${KINDS[k].icon} <b>${esc(s.title)}</b> — ${esc(s.count)}${open ? ` · <b>${waiting}</b>` : ' · всё закрыто'}`);
   });
   const secBtn = (k) => btn(`${KINDS[k].icon} ${sectionOf(snap, k).title} · ${openOf(snap, k).length}`, `s:${k}:0:0`);
@@ -113,7 +114,7 @@ export function menuView(snap, { notify, hint = 'проверьте, что ops-
     keyboard: [
       [secBtn('decision'), secBtn('merge')],
       [secBtn('server'), secBtn('check')],
-      [secBtn('inbox')],
+      [secBtn('inbox'), secBtn('prompt')],
       ...(fresh ? [[btn(`🆕 От сессий · ${fresh}`, 'f')]] : []),
       [btn('📊 Ход работ', 'w'), btn('📈 Графики и Гант', 'g')],
       [btn('🔄 Обновить', 'm'), btn(notify ? '🔔 Уведомления: вкл' : '🔕 Уведомления: выкл', 't'), btn('ℹ️ Справка', 'v')],
@@ -269,7 +270,7 @@ function itemKeyboard(it, next) {
     kb.push([it.done ? btn(`↩️ Снять «${it.doneLabel || 'Сделано'}»`, `d:${k}:0:${v}`) : btn(`✅ ${it.doneLabel || 'Сделано'}`, `d:${k}:1:${v}`)]);
   }
   if (it.kind === 'merge' && !it.done) kb.unshift([btn('🚀 Влить сейчас…', `M:${k}:${v}`)]);
-  if (it.kind !== 'inbox' && !it.done) {
+  if (it.kind !== 'inbox' && it.kind !== 'prompt' && !it.done) {
     kb.push([it.scheduledAt ? btn('↩️ Вернуть в очередь', `z:${k}:0:${v}`) : btn('⏳ Отложить…', `Z:${k}:${v}`)]);
   }
   const row = [btn(`✏️ ${cut(it.fieldLabel || 'Комментарий', 30)}`, `n:${k}`)];
@@ -376,7 +377,7 @@ export const HELP = [
   '<b>Бот «Очередь задач»</b> повторяет страницу /queue ops-консоли: те же пункты, кнопки и ответы, сохранение в ту же базу.',
   '',
   '/menu — сводка и разделы (сводка обновляется сама)',
-  '/decisions · /merges · /server · /checks · /inbox — разделы',
+  '/decisions · /merges · /server · /checks · /inbox · /prompts — разделы',
   '/work — «Ход работ»: показатели, отставание, отчёт по задачам',
   '/charts — графики, Гант и роадмап картинками',
   '/notify — включить или выключить уведомления',

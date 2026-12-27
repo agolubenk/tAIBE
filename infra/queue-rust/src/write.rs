@@ -249,7 +249,7 @@ fn item_schema(data: &Value) -> Result<(), WriteError> {
     let Some(kind) = obj.get("kind").and_then(Value::as_str) else {
         return Err(WriteError::new(422, "Неверный документ: kind: обязательное поле"));
     };
-    if !matches!(kind, "decision" | "merge" | "server" | "check" | "inbox") {
+    if !matches!(kind, "decision" | "merge" | "server" | "check" | "inbox" | "prompt") {
         return Err(WriteError::new(422, "kind: недопустимый вид пункта"));
     }
     let Some(title) = obj.get("title").and_then(Value::as_str) else {
