@@ -267,7 +267,10 @@ def host_copies():
     glm-route.py — маршрут сессии GLM Code (16.12, вариант А: один headroom :8787), его зовёт ~/.local/bin/glm-code."""
     here, root, dst = Path(__file__).resolve().parent, Path(__file__).resolve().parents[2], home() / ".local" / "bin"
     return [(dst / "glm-tmux", here / "glm_tmux.sh"), (dst / "glm-proxy.mjs", root / "infra/glm-proxy/server.mjs"),
-            (dst / "glm-route.py", root / ".claude/scripts/glm_route.py")]
+            (dst / "glm-route.py", root / ".claude/scripts/glm_route.py"),
+            # OPS-128: панель z.ai под launchd — вне Desktop (TCC интерпретатора uv) и со своим helper'ом рядом
+            (dst / "glm_quota.py", root / ".claude/scripts/glm_quota.py"),
+            (dst / "mcp-secret.sh", root / "infra/scripts/dev-ai/mcp-secret.sh")]
 
 
 def install(log=print):
