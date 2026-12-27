@@ -1921,7 +1921,7 @@ class RoleNumberingTest(unittest.TestCase):
 
     def test_spawn_session_role_num_matches_team_roles(self):
         import re
-        path = os.path.join(HERE, "..", "tools", "spawn_session.sh")
+        path = os.path.join(HERE, "..", "tools", "spawn_lib.sh")
         with open(path, encoding="utf-8") as f:
             body = re.search(r"^role_num\(\) \{\n(.*?)^\}", f.read(), re.S | re.M)
         self.assertIsNotNone(body, f"role_num() not found in {path}")
