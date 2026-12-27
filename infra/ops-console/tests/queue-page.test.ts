@@ -53,7 +53,7 @@ type Pure = {
   orderItems: <T extends OrderIt>(items: T[], doneOf: ((it: T) => boolean) | null) => T[]
   listOfKind: (kind: string, layout: string) => string
   layoutOf: (saved: unknown) => 'one' | 'sections'
-  relayItemState: (relay: unknown, id: string, now: number, product?: string) => null | { k: 'wait' | 'sending' | 'stuck' | 'off'; session?: string; at?: string; dead?: boolean }
+  relayItemState: (relay: unknown, id: string, now: number, product?: string) => null | { k: 'wait' | 'sending' | 'stuck' | 'off' | 'nerve'; session?: string; at?: string; dead?: boolean }
   ownerSnapshotApplies: (local: Record<string, unknown> | undefined, snap: Record<string, unknown> | undefined, pending: boolean) => boolean
   holderState: (relay: unknown, e: Record<string, unknown> | undefined, now: number, product?: string) => null | { k: 'online' | 'silent'; session: string; hours?: number }
   agentFieldsInto: (e: Record<string, unknown>, data: Record<string, unknown>) => Record<string, unknown>
@@ -567,6 +567,12 @@ describe('автопередача входящих на странице: че�
     const relay = { alive: true, sessions: [alive], relayed: { 'i-1': { session: 'hr-helper-v2-43', at: at(2) } } }
     expect(relayItemState(relay, 'i-1', NOW)).toEqual({ k: 'wait', session: 'hr-helper-v2-43', at: at(2) })
     expect(relayItemState(relay, 'i-2', NOW)).toEqual({ k: 'sending', session: 'hr-helper-v2-43' })
+  })
+
+  it('метка Нерва (nerve-coord): передано координатору через Нерв, а не «передаётся сессии»', () => {
+    const { relayItemState } = pure()
+    const nerve = { session: 'nerve-coord', at: at(0.5), alive: true }
+    expect(relayItemState({ alive: true, sessions: [nerve], relayed: {} }, 'i-1', NOW)).toEqual({ k: 'nerve' })
   })
 
   it('передано, но «взял» нет 10 минут или процесс умер — ждать некого: команда руками', () => {

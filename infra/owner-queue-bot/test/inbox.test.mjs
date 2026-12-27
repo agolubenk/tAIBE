@@ -272,6 +272,11 @@ test('автопередача: процесс сессии жив — «пер�
   // «В очередь» при живой автопередаче — карточку заведёт та же сессия.
   const q = { ...d, urgency: 'queue' };
   assert.match(sentView(q, itemOf(q), live).text, /возьмёт в течение минуты и заведёт карточку/);
+  // Метка Нерва (SE-115): доставка координатору через Нерв, а не «передаю сессии nerve-coord».
+  const nerve = sentView(d, item, { alive: true, sessions: [{ session: 'nerve-coord', at: live.sessions[0].at, alive: true }], relayed: {} }).text;
+  assertTelegramHtml(nerve);
+  assert.match(nerve, /Передаю координатору через Нерв/);
+  assert.doesNotMatch(nerve, /nerve-coord/);
   // Имя сессии — в разметке Telegram экранировано.
   assert.match(sentView(d, item, { ...live, sessions: [{ session: '<b>x</b>', at: live.sessions[0].at, alive: true }] }).text, /&lt;b&gt;x/);
 });

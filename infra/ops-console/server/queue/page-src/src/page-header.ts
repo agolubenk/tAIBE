@@ -133,6 +133,7 @@
     var x = relayItemState(relay, id, Date.now(), product);
     if (!x) return '';
     if (x.k === 'wait') return '📨 Передано сессии ' + lineHtml(x.session) + ' в ' + esc(fmtTime(x.at)) + ' — ждём «взял»';
+    if (x.k === 'nerve') return '📨 Передано координатору через Нерв — он доставит сессии';
     if (x.k === 'sending') return '📨 Передаётся сессии ' + lineHtml(x.session) + '…';
     if (x.k === 'stuck') return '<span class="warn">📨 Передано сессии ' + lineHtml(x.session) + ' в ' + esc(fmtTime(x.at)) + ', но «взял» нет' + (x.dead ? ', а автопередача не работает' : ' 10 минут') + ' — вставьте в сессию сами:</span> ' + relayCmd(id);
     return '<span class="warn">⚠️ Автопередача не работает — чтобы агент взял сейчас, вставьте в сессию:</span> ' + relayCmd(id);
@@ -176,6 +177,7 @@
     // Консоль до автопередачи по продуктам (нет products): её сессии — только основного продукта (ревью #173).
     if (!relay.products && product !== window.__oqDefaultProduct) return { ok: false, text: '⚠️ ' + who + 'автопередачи для этого продукта пока нет' };
     // Линия — хвостом (OPS-39), полная — в full для подсказки заметки.
+    if (live && live.session === 'nerve-coord') return { ok: true, full: String(live.session), text: '🔁 ' + who + (named ? 'н' : 'Н') + 'овые входящие передаются координатору через Нерв (отметка в ' + fmtTime(live.at) + ')' };
     if (live) return { ok: true, full: String(live.session), text: '🔁 ' + who + (named ? 'н' : 'Н') + 'овые входящие сами уходят сессии ' + lineTail(live.session, 120) + ' (отметка в ' + fmtTime(live.at) + ')' };
     return { ok: false, full: last ? String(last.session) : '', text: '⚠️ ' + who + (last ? (named ? 'а' : 'А') + 'втопередача не работает: сессия ' + lineTail(last.session, 120) + ' не отмечалась с ' + fmtDT(new Date(last.at)) : (named ? 'а' : 'А') + 'втопередача не включена') };
   }
