@@ -37,7 +37,7 @@ class Heir(unittest.TestCase):
         self.dir = Path(os.path.realpath(self.tmp.name))
         self.tools = self.dir / "layer" / "tools"
         self.tools.mkdir(parents=True)
-        for f in ("spawn_session.sh", "launch_line.py", "heir.py"):
+        for f in ("spawn_session.sh", "spawn_lib.sh", "launch_line.py", "heir.py"):
             (self.tools / f).write_bytes((HERE / f).read_bytes())
         for f in HERE.glob("lineage*.py"):
             (self.tools / f.name).write_bytes(f.read_bytes())
