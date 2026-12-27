@@ -326,6 +326,10 @@ queueRoutes.put('/relay', requireScope('agent'), async (c) => {
   // основного) — 422.
   const none = actor.products !== '*' && actor.products.length === 0
   if (!product) throw beat.product || none ? apiError(404, 'Нет автопередачи для продуктов токена') : apiError(422, 'Укажите product: токен видит несколько продуктов')
+  // OPS-69, п. 4: владелец (`*`) отмечает только существующий продукт — иначе запись живёт 24 ч под выдуманным slug.
+  if (actor.products === '*' && beat.product && !(await listProducts()).some((p) => p.slug === beat.product)) {
+    throw apiError(404, `Нет такого продукта: ${beat.product}`)
+  }
   return c.json(await beatRelay(beat, product, actor.products))
 })
 

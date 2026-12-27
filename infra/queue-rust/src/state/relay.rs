@@ -13,6 +13,8 @@ pub const KEY: &str = "oq-relay";
 pub const RELAY_STALE_MS: i64 = 3 * 60_000;
 const FORGET_MS: i64 = 24 * 3600_000;
 const MAX_SESSIONS: usize = 5;
+/// Записей всего: продукты числом не ограничены (OPS-69, п. 4).
+const MAX_ALL_SESSIONS: usize = 50;
 const MAX_RELAYED: usize = 100;
 const RELAYED_IN_BEAT_MAX: usize = 50;
 const RESERVED: [&str; 3] = ["__proto__", "constructor", "prototype"];
@@ -239,19 +241,14 @@ pub fn view(sessions: &Map<String, Value>, now_ms: i64, vis: &Vis) -> Value {
             }
         }
     }
-    // Между продуктами — последняя передача.
-    let mut relayed_map: BTreeMap<String, Value> = BTreeMap::new();
+    // По продуктам (OPS-69, п. 2): relayed[id][product] — передача каждого продукта своя; после переноса
+    // hr → taibe → hr пункт сверяет передачу своего продукта и становится stuck.
+    let mut relayed_map: BTreeMap<String, Map<String, Value>> = BTreeMap::new();
     for ((id, _), (session, at, product)) in by_pair {
-        let replace = match relayed_map.get(&id).and_then(|v| v.get("at")).and_then(Value::as_str) {
-            Some(cur) => cur < at.as_str(),
-            None => true,
-        };
-        if replace {
-            relayed_map.insert(
-                id,
-                json!({"session": session, "at": at, "product": product}),
-            );
-        }
+        relayed_map
+            .entry(id)
+            .or_default()
+            .insert(product, json!({"session": session, "at": at}));
     }
 
     let mut products = Map::new();
@@ -276,7 +273,10 @@ pub fn view(sessions: &Map<String, Value>, now_ms: i64, vis: &Vis) -> Value {
     let alive = list
         .iter()
         .any(|s| s.get("alive").and_then(Value::as_bool).unwrap_or(false));
-    let relayed_obj: Map<String, Value> = relayed_map.into_iter().collect();
+    let relayed_obj: Map<String, Value> = relayed_map
+        .into_iter()
+        .map(|(id, per)| (id, Value::Object(per)))
+        .collect();
     json!({
         "alive": alive,
         "sessions": list,
@@ -361,7 +361,7 @@ pub fn beat_relay(
         let prod = v.get("product").and_then(Value::as_str).unwrap_or("").to_string();
         let count = per_product.entry(prod).or_insert(0);
         *count += 1;
-        if *count <= MAX_SESSIONS {
+        if *count <= MAX_SESSIONS && next_sessions.len() < MAX_ALL_SESSIONS {
             next_sessions.insert(key, v);
         }
     }
@@ -424,7 +424,7 @@ mod tests {
         assert_eq!(first["alive"], true);
         assert_eq!(first["sessions"][0]["session"], "hr-helper-v2-43");
         assert_eq!(first["sessions"][0]["product"], "hr-helper");
-        let at0 = first["relayed"]["i-20261023-001000-ab12"]["at"].clone();
+        let at0 = first["relayed"]["i-20261023-001000-ab12"]["hr-helper"]["at"].clone();
 
         beat_relay(&store, &beat("hr-helper-v2-43", vec![], None), "hr-helper", &hr, now + 5000).unwrap();
         beat_relay(
@@ -436,7 +436,7 @@ mod tests {
         )
         .unwrap();
         let got = read_relay(&store, &hr, now + 9000);
-        assert_eq!(got["relayed"]["i-20261023-001000-ab12"]["at"], at0);
+        assert_eq!(got["relayed"]["i-20261023-001000-ab12"]["hr-helper"]["at"], at0);
         let _ = std::fs::remove_file(path);
     }
 
@@ -479,7 +479,7 @@ mod tests {
         let all = read_relay(&store, &owner, now);
         assert_eq!(all["products"]["hr-helper"]["alive"], true);
         assert_eq!(all["products"]["taibe"]["alive"], true);
-        assert_eq!(all["relayed"]["i-tb-1"]["product"], "taibe");
+        assert_eq!(all["relayed"]["i-tb-1"]["taibe"]["session"], "taibe-coord-1");
 
         // Запись прежней версии (ключ — одно имя) переезжает под ключ сессии и продукта.
         write_setting(
@@ -494,7 +494,7 @@ mod tests {
         assert_eq!(moved_before["sessions"][0]["product"], "hr-helper");
         beat_relay(&store, &beat("hr-helper-v2-old", vec![], None), "hr-helper", &hr, now + 1000).unwrap();
         let moved = read_relay(&store, &hr, now + 1000);
-        assert_eq!(moved["relayed"]["i-old-1"]["session"], "hr-helper-v2-old");
+        assert_eq!(moved["relayed"]["i-old-1"]["hr-helper"]["session"], "hr-helper-v2-old");
         let raw = read_raw(&store, KEY).unwrap();
         assert!(raw["sessions"].get("hr-helper-v2-old@hr-helper").is_some());
         let _ = std::fs::remove_file(path);
@@ -520,14 +520,15 @@ mod tests {
         )
         .unwrap();
         let all = read_relay(&store, &owner, now);
-        assert_eq!(all["relayed"]["i-move-1"]["session"], "hr-helper-v2-43");
-        assert_eq!(all["relayed"]["i-move-1"]["product"], "hr-helper");
+        assert_eq!(all["relayed"]["i-move-1"]["hr-helper"]["session"], "hr-helper-v2-43");
 
         beat_relay(&store, &beat("taibe-coord-1", vec!["i-move-1"], None), "taibe", &taibe, now).unwrap();
         let all = read_relay(&store, &owner, now);
-        assert_eq!(all["relayed"]["i-move-1"]["product"], "taibe");
+        assert_eq!(all["relayed"]["i-move-1"]["taibe"]["session"], "taibe-coord-1");
+        // Передача HR остаётся рядом: после переноса назад страница HR видит свою передачу (OPS-69, п. 2).
+        assert_eq!(all["relayed"]["i-move-1"]["hr-helper"]["session"], "hr-helper-v2-43");
         let hr_view = read_relay(&store, &hr, now);
-        assert_eq!(hr_view["relayed"]["i-move-1"]["product"], "hr-helper");
+        assert_eq!(hr_view["relayed"]["i-move-1"]["hr-helper"]["session"], "hr-helper-v2-43");
         let _ = std::fs::remove_file(path);
     }
 

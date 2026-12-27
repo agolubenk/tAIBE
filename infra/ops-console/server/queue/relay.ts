@@ -23,6 +23,8 @@ export const RELAY_STALE_MS = 3 * 60_000
 const FORGET_MS = 24 * 3600_000
 /** Сессий автопередачи на продукт одновременно. */
 const MAX_SESSIONS = 5
+/** Записей всего: на продукты — не больше MAX_SESSIONS, но число продуктов не ограничивает размер настройки (OPS-69, п. 4). */
+const MAX_ALL_SESSIONS = 50
 const MAX_RELAYED = 100
 
 const storedSchema = z.object({
@@ -58,10 +60,11 @@ export interface RelayView {
   alive: boolean
   sessions: RelaySession[]
   /**
-   * Кому и когда передано входящее (по id пункта): первая передача внутри продукта, а из передач разных продуктов —
-   * последняя; product — продукт передавшей сессии.
+   * Кому и когда передано входящее: `relayed[id][product]` — первая передача внутри продукта (product — slug продукта
+   * передавшей сессии). По продуктам, а не одна запись на пункт (OPS-69, п. 2): после переноса hr → taibe → hr пункт
+   * сверяет передачу своего продукта и становится stuck, а не висит «Передаётся…» с чужой передачей.
    */
-  relayed: Record<string, { session: string; at: string; product: string }>
+  relayed: Record<string, Record<string, { session: string; at: string }>>
   /** По продукту: последняя отметившаяся сессия и жива ли автопередача продукта (хоть одна сессия жива). */
   products: Record<string, { alive: boolean; session: string; at: string }>
 }
@@ -105,7 +108,8 @@ function view(stored: Stored, now: number, visible: Visibility): RelayView {
   }
   const relayed: RelayView['relayed'] = {}
   for (const { id, session, at, product } of byPair.values()) {
-    if (!relayed[id] || relayed[id].at < at) relayed[id] = { session, at, product }
+    const perProduct = relayed[id] ?? (relayed[id] = {})
+    if (!perProduct[product] || perProduct[product].at < at) perProduct[product] = { session, at }
   }
   // Сессии уже по убыванию времени: первая живая продукта, а без живых — последняя отметившаяся.
   const products: RelayView['products'] = {}
@@ -156,6 +160,7 @@ async function applyBeat(beat: RelayBeat, product: string, visible: Visibility, 
     .filter(([, v]) => now.getTime() - Date.parse(v.at) < FORGET_MS)
     .sort((a, b) => b[1].at.localeCompare(a[1].at))
     .filter(([, v]) => (perProduct[v.product] = (perProduct[v.product] ?? 0) + 1) <= MAX_SESSIONS)
+    .slice(0, MAX_ALL_SESSIONS)
   const next = { sessions: Object.fromEntries(kept) }
   await writeSetting(KEY, next)
   return view(next, now.getTime(), visible)

@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,7 +19,7 @@ const INBOX = (id, product) => ({
 });
 
 // delta — консоль с /changes (OPS-50): тогда полный /db/items отвечает 500, чтобы тест видел, что автопередача на дельте.
-async function consoleFake({ delta = false } = {}) {
+async function consoleFake({ delta = false, status = 0 } = {}) {
   const seen = { auth: [], beats: [], paths: [] };
   const srv = createServer((req, res) => {
     seen.auth.push(req.headers.authorization);
@@ -28,6 +28,7 @@ async function consoleFake({ delta = false } = {}) {
     req.on('data', (c) => { body += c; });
     req.on('end', () => {
       res.setHeader('Content-Type', 'application/json');
+      if (status) { res.statusCode = status; return res.end('{"error":"нет доступа"}'); }
       if (req.url === '/api/oq/v1/relay' && req.method === 'PUT') {
         seen.beats.push(JSON.parse(body));
         return res.end('{"alive":true,"sessions":[],"relayed":{},"products":{}}');
@@ -98,6 +99,12 @@ test('аргументы --relay: неясный продукт или имя �
   assert.match(relayArgs(['n', 's', '--relay', 'sess', '--product', 'Taibe'], ok).error, /не slug/);
   assert.match(relayArgs(['n', 's', '--relay', '--product', 'taibe'], ok).error, /нет имени сессии/);
   assert.match(relayArgs(['n', 's', '--relay', 'sess'], productFromEnv({ TAIBE_PRODUCT: 'taibe_v2' })).error, /TAIBE_PRODUCT/);
+  // OPS-69, п. 1: лишний аргумент после имени сессии — отказ, а не молча продукт из env.
+  assert.match(relayArgs(['n', 's', '--relay', 'sess', 'taibe'], ok).error, /лишний аргумент/);
+  assert.match(relayArgs(['n', 's', '--relay', 'sess', '--product', 'taibe', '--product', 'hr-helper'], ok).error, /дважды/);
+  // OPS-69, п. 3: имя проверяется в relayArgs — Monitor видит причину, а не exit 2 без строки.
+  assert.match(relayArgs(['n', 's', '--relay', 'имя сессии'], ok).error, /не подходит/);
+  assert.match(relayArgs(['n', 's', '--relay', '__proto__'], ok).error, /не подходит/);
   // Неверный OQ_PRODUCT не прячется за верным TAIBE_PRODUCT.
   assert.match(productFromEnv({ OQ_PRODUCT: 'TAIBE', TAIBE_PRODUCT: 'taibe' }).error, /OQ_PRODUCT/);
 });
@@ -186,4 +193,41 @@ test('--relay на дельте /changes (карточка HR Q-38): входя�
   assert.ok(fake.seen.paths.some((p) => p.startsWith('/api/oq/v1/changes?col=checks,items')), 'автопередаче — только checks и items');
   assert.ok(!fake.seen.paths.some((p) => p.includes('work')));
   assert.ok(!fake.seen.paths.some((p) => p.startsWith('/api/oq/v1/db/')), 'полный список не запрошен');
+});
+
+test('--relay: токен не видит продукт (403) — одна строка в stdout и выход 2, а не отметки каждые 20 с (OPS-69, п. 5)', { timeout: 15_000 }, async (t) => {
+  const fake = await consoleFake({ status: 403 });
+  t.after(fake.close);
+  const child = spawn(process.execPath, [SERVER, '--relay', 'hr-coord-1'], { env: env(fake.port, {}), stdio: ['ignore', 'pipe', 'ignore'] });
+  t.after(() => child.kill());
+  const out = [];
+  createInterface({ input: child.stdout }).on('line', (l) => out.push(l));
+  const code = await new Promise((resolve) => child.on('exit', resolve));
+  assert.equal(code, 2);
+  assert.equal(out.length, 1, out.join('\n'));
+  assert.match(out[0], /^Автопередача остановлена: токен не видит продукт hr-helper \(HTTP 403\)/);
+});
+
+// OPS-69, п. 6: `execFileSync` без таймаута вешал старт MCP при запертой связке ключей. Подставной `bash` в PATH
+// «висит» 30 с — сервер обязан ответить на initialize, оборвав секрет через таймаут (~5 с).
+test('MCP стартует, даже если чтение секрета висит: у execFileSync есть таймаут (OPS-69, п. 6)', { timeout: 20_000 }, async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'oq-bin-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const hang = join(dir, 'bash');
+  writeFileSync(hang, '#!/bin/sh\nsleep 30\n');
+  chmodSync(hang, 0o755);
+  const hangSec = join(dir, 'security');
+  writeFileSync(hangSec, '#!/bin/sh\nsleep 30\n');
+  chmodSync(hangSec, 0o755);
+  const child = spawn(process.execPath, [SERVER], {
+    env: env(1, { PATH: `${dir}:${process.env.PATH}`, OQ_TOKEN: '' }), stdio: ['pipe', 'pipe', 'ignore'],
+  });
+  t.after(() => child.kill());
+  const started = Date.now();
+  const lines = createInterface({ input: child.stdout });
+  const reply = new Promise((resolve) => lines.once('line', resolve));
+  child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} }) + '\n');
+  const line = await reply;
+  assert.match(line, /"protocolVersion"/);
+  assert.ok(Date.now() - started < 12_000, `ответ через ${Date.now() - started} мс — таймаут не сработал`);
 });
