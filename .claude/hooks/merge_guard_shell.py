@@ -7,6 +7,7 @@
 """
 import glob
 import os
+from functools import lru_cache
 import re
 import shlex
 
@@ -211,6 +212,7 @@ def normalize(argv):
     return [command_name(rest[0])] + rest[1:] if rest else []
 
 
+@lru_cache(maxsize=8192)
 def command_name(word):
     """Имя команды без пути: `/opt/homebrew/bin/gh` → `gh`; zsh `=gh` (EQUALS) — путь к gh, тоже `gh`. Без регистра:
     на APFS `GIT` и `Gh` — те же git и gh (SE-145). Имя с `$` и подстановкой — как есть: в нём имя переменной.
@@ -219,6 +221,7 @@ def command_name(word):
     return base.lower() if re.fullmatch(r"[\w.+-]+", base) and SUBST not in base else base
 
 
+@lru_cache(maxsize=8192)
 def exact_name(word):
     """Имя команды без пути, как написано: `CD x` — не встроенная `cd`, а /usr/bin/cd в подоболочке (папка та же)."""
     w = word.lstrip("`")

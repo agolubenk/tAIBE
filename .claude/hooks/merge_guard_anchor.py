@@ -3,6 +3,7 @@
 считает прошедшим ревью (`same_blob`, `clean_dir`, `reviewed_test`) и какая ветка remote защищена. Локальные команды
 git и запись служебных файлов git двигают якорь — хук их останавливает. Решений не принимает: отдаёт причину отказа.
 """
+from functools import lru_cache
 import os
 import re
 
@@ -89,6 +90,7 @@ def ref_write(sub, rest, conf, env_config=False):
 ANCHOR_FILES = ("config", "head", "packed-refs", "packed-refs.lock")
 
 
+@lru_cache(maxsize=8192)
 def git_internal(p):
     """Путь внутри git dir, от которого зависит якорь доверия: refs/remotes/*, packed-refs, config, HEAD.
     Индекс, блокировки и прочее (`rm -f .git/index.lock`) хук не трогает."""
