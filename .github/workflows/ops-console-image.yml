@@ -144,6 +144,12 @@ jobs:
           except Exception as e:
               print(f"::warning title=ops-console image retention::список версий пакета не получен ({type(e).__name__}) — чистка на владельце")
               raise SystemExit(0)
+          # API иногда отдаёт не список (сообщение об ошибке/ограничении) или список строк — не падаем на чистке:
+          # сборка образа уже прошла, поэтому предупреждаем и выходим с нулём, а не красным прогоном.
+          if not isinstance(versions, list):
+              print(f"::warning title=ops-console image retention::ответ API не список версий ({type(versions).__name__}) — чистка на владельце")
+              raise SystemExit(0)
+          versions = [v for v in versions if isinstance(v, dict)]
           # API отдаёт теги строками (в документации — объекты {name}): принимаем оба вида.
           def tag_names(v):
               tags = v.get("metadata", {}).get("container", {}).get("tags", []) or []
