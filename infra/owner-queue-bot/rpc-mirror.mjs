@@ -16,6 +16,7 @@ const SECTION_DEFS = [
   { kind: 'server', title: 'На сервере' },
   { kind: 'check', title: 'Проверить руками' },
   { kind: 'inbox', title: 'Входящие' },
+  { kind: 'prompt', title: 'Промпты агентам' },
 ];
 
 const LABELS = {
@@ -24,6 +25,7 @@ const LABELS = {
   check: { done: 'Проверил', field: 'Что не сработало' },
   decision: { field: 'Комментарий' },
   inbox: { done: 'Принято', field: 'Уточнение для агента' },
+  prompt: { done: 'Готово', field: 'Заметка агенту' },
 };
 const ST_LABEL = { taken: 'взял', doing: 'в работе', done: 'сделано', blocked: 'ждёт', planned: 'в плане' };
 const INBOX_TYPE = { bug: '🐞 ошибка', idea: '💡 идея', task: '📝 задача', alert: '🚨 алерт' };
@@ -45,7 +47,7 @@ const escAttr = (s) => escHtml(s).replace(/"/g, '&quot;');
 /** Правило открытости пункта — как у API ?open=1 и страницы (open-rule.ts). */
 export function itemState(kind, c) {
   const check = c || {};
-  const answered = kind === 'decision' ? !!check.choice : kind === 'inbox' ? !!check.done || check.agentStatus === 'done' : !!check.done;
+  const answered = kind === 'decision' ? !!check.choice : kind === 'inbox' || kind === 'prompt' ? !!check.done || check.agentStatus === 'done' : !!check.done;
   if (!answered) return 'open';
   const blocked = typeof check.blockedAt === 'string' ? check.blockedAt : check.agentAt;
   const answeredAt = typeof check.ownerAt === 'string' ? check.ownerAt : check.at;

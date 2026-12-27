@@ -200,7 +200,7 @@ const TOOLS = [
         as_of: { type: 'string', description: 'asOf прошлого ответа — продолжить обход по тому же снимку' },
         ids: { type: 'array', items: { type: 'string' }, description: 'только эти id' },
         prefix: { type: 'string', description: 'id начинается с: «d-», «s-tb-», «w-bb-»' },
-        kind: { type: 'string', description: 'items и work: поле kind (decision, inbox, …; у work — track, stats)' },
+        kind: { type: 'string', description: 'items и work: поле kind (decision, merge, server, check, inbox, prompt; у work — track, stats)' },
         session: { type: 'string', description: 'чья сессия: items — source, work — session, checks — agentBy' },
         since: { type: 'string', description: 'YYYY-MM-DD или ISO: последняя отметка не раньше (checks — at, ownerAt, agentAt, blockedAt; items — added; work — start, end); документ без отметок не проходит' },
         unread: { type: 'boolean', description: 'checks: владелец ответил (done или choice), а агент после ответа ничего не записал' },

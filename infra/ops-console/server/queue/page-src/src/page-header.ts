@@ -17,15 +17,15 @@
     var total = 0, ready = queueReady(), stale = queueStale();
     jumpQ.querySelectorAll('a[data-kind]').forEach(function (a) {
       var k = a.dataset.kind, n = openBy[k] || 0, ag = againBy[k] || 0, c = a.querySelector('.jump-c');
-      if (k !== 'inbox') total += n;
-      c.textContent = !ready ? '…' : !n ? 'всё закрыто' : k === 'inbox' ? 'у агентов: ' + n : 'ждут: ' + n + (ag ? ' · снова: ' + ag : '');
+      if (k !== 'inbox' && k !== 'prompt') total += n;
+      c.textContent = !ready ? '…' : !n ? 'всё закрыто' : k === 'inbox' || k === 'prompt' ? 'у агентов: ' + n : 'ждут: ' + n + (ag ? ' · снова: ' + ag : '');
       c.classList.toggle('hot', ready && ag > 0);
     });
     jumpQN.textContent = ready ? String(total) : '…';
     jumpQN.classList.toggle('zero', ready && !total);
     jumpQN.classList.toggle('stale', stale);
     jumpQN.title = stale ? 'Нет связи с очередью — число из снимка страницы 16.10'
-      : ready ? 'Открытых пунктов: решения, мёржи, сервер, проверки' : 'Загружаю очередь…';
+      : ready ? 'Открытых пунктов: решения, мёржи, сервер, проверки; входящие и промпты ведут агенты' : 'Загружаю очередь…';
   }
   // «Ход работ» — те же числа, что в плитках показателей. У графика очереди по дням своего числа здесь нет: он считает
   // и входящие, а «Очередь» рядом — только ваши пункты, два разных «ждут вас» в одной шапке путали бы.

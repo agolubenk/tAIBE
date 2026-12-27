@@ -150,9 +150,10 @@
     check: { done: 'Проверил', field: 'Что не сработало', placeholder: 'Пусто, если всё в порядке' },
     decision: { field: 'Комментарий', placeholder: 'Необязательно' },
     inbox: { done: 'Принято', field: 'Уточнение для агента', placeholder: 'Необязательно' },
+    prompt: { done: 'Готово', field: 'Заметка агенту', placeholder: 'Необязательно' },
   };
   // Метка вида у пункта «одной очередью» (.item-kind); входящих в общем списке нет.
-  var KIND_NAME: Record<string, string> = { decision: 'Решение', merge: 'Мёрж', server: 'На сервере', check: 'Проверить руками' };
+  var KIND_NAME: Record<string, string> = { decision: 'Решение', merge: 'Мёрж', server: 'На сервере', check: 'Проверить руками', prompt: 'Промпт агенту' };
   var INBOX_TYPE: Record<string, string> = { bug: '🐞 ошибка', idea: '💡 идея', task: '📝 задача', alert: '🚨 алерт' };
   var INBOX_URGENCY: Record<string, string> = { now: '⚡ сейчас', queue: '🗂 в очередь' };
   var INBOX_SEVERITY: Record<string, string> = { critical: '🔴 критично', high: '🟠 высокая', medium: 'средняя', low: 'низкая' };

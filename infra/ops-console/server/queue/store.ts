@@ -103,7 +103,7 @@ const grillingSchema = z.object({
 }).strict()
 const itemSchema = z
   .object({
-    kind: z.enum(['decision', 'merge', 'server', 'check', 'inbox']),
+    kind: z.enum(['decision', 'merge', 'server', 'check', 'inbox', 'prompt']),
     title: z.string().min(1).max(300),
     body: z.string().max(12_000).optional(),
     after: z.string().max(12_000).optional(),
