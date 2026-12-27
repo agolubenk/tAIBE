@@ -46,6 +46,16 @@ for form in (f"ruby -e 'File.write(\"{snap}\", \"G=gh\")'", f"awk 'BEGIN{{print 
              f"python3 -c \"import shutil; shutil.copy('g.sh', '{snap}')\""):
     bash(f"SE-98 отказ, запись интерпретатором: {form!r}", form, True)
 
+# SE-169: путь в переменной на другой строке от записи — скрипт с диска (`python3 script.py`).
+rc_script = TMP / "rc_var.py"
+rc_script.write_text('from pathlib import Path\nRC = Path.home() / ".zshrc"\n'
+                     'with RC.open("a") as f:\n    f.write("x")\n', encoding="utf-8")
+bash("SE-169 отказ: путь в переменной на другой строке от записи", f"python3 {rc_script}", True)
+log_script = TMP / "log_var.py"
+log_script.write_text('from pathlib import Path\nLOG = Path.home() / "notes.txt"\n'
+                      'with LOG.open("a") as f:\n    f.write("x")\n', encoding="utf-8")
+bash("SE-169 проход: свой файл в переменной на другой строке", f"python3 {log_script}", False)
+
 # Модуль: путь вне ~ и $ZDOTDIR с тем же именем — не защищён.
 check("SE-98 .zshrc в чужой папке не защищён", mg.home_protected(str(TMP / "repo" / ".zshrc").casefold(), mg.HOME_CLAUDE) or None, False)
 check("SE-98 ~/.claude/session-env защищён", mg.home_protected(str(env_file.resolve()).casefold(), mg.HOME_CLAUDE) or None, True)
