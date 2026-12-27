@@ -1009,6 +1009,7 @@ async fn main() {
     let app = Router::new()
         .route("/healthz", get(healthz))
         .route("/rpc", post(rpc))
+        .route("/api/oq/v1/rpc", post(rpc))
         .route("/notify", post(notify))
         .route("/ws", get(ws_handler))
         .route("/api/oq/v1/ws", get(ws_handler))

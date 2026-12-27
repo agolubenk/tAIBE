@@ -153,4 +153,16 @@ check "нет записи — код 125 без ожидания" [ "$rc" -eq 1
 not_ran() { ! grep -q gate-ran-marker "$tmp/out9"; }
 check "нет записи — команда не запускалась" not_ran
 
+# 10. В каталоге без записи лежит протухший замок (держатель умер) — тоже 125 сразу: снять его нельзя, а ждали молча
+# и при HEAVY_GATE_WAIT=0.
+mkdir -p "$ro/stale" && printf '999999\nx\n1\ndead\ncmd\n' >"$ro/stale/owner" && chmod 555 "$ro/stale" "$ro"
+for w in 1 0; do
+  HEAVY_GATE_WAIT="$w" HEAVY_GATE_LOCK="$ro/stale" bash "$gate" echo gate-ran-marker >"$tmp/out9" 2>&1 &
+  g=$!
+  if finishes "$g" 5; then wait "$g"; rc=$?; else kill "$g" 2>/dev/null; rc=999; fi
+  check "нет записи, протухший замок, WAIT=$w — код 125 без ожидания" [ "$rc" -eq 125 ]
+  check "нет записи, протухший замок, WAIT=$w — команда не запускалась" not_ran
+done
+chmod 755 "$ro" "$ro/stale"
+
 exit "$fail"
