@@ -37,7 +37,7 @@ export function rustWriteEnabled(): boolean {
 
 /** Полный перевод API очереди: все пути /api/oq/v1/* и WebSocket идут в Rust. */
 export function rustFullProxyEnabled(): boolean {
-  return rustRpcEnabled() && rustProxyMode() === 'all'
+  return rustRpcEnabled() && rustProxyMode() === 'full'
 }
 
 function rpcHttpError(err: RustRpcError): HTTPException {

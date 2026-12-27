@@ -74,8 +74,8 @@ describe('прокси очереди в Rust', () => {
     expect(calls.at(-1)?.method).toBe('queue.list')
   })
 
-  it('OQ_RUST_PROXY=all — весь /api/oq/v1/* и сессионная cookie уходят в Rust', async () => {
-    setEnvForTests({ queueRustProxy: 'all' })
+  it('OQ_RUST_PROXY=full — весь /api/oq/v1/* и сессионная cookie уходят в Rust', async () => {
+    setEnvForTests({ queueRustProxy: 'full' })
     const res = await app.request('/api/oq/v1/files/summary?item=i-1', { headers: { cookie: 'ops_session=abc' } })
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ path: '/api/oq/v1/files/summary?item=i-1', cookie: 'ops_session=abc', method: 'GET' })

@@ -24,8 +24,8 @@ export interface OqFilesConfig {
 
 export type OqStoreMode = 'sqlite' | 'dual-sqlite' | 'dual-pg' | 'pg'
 const OQ_STORE_MODES: readonly OqStoreMode[] = ['sqlite', 'dual-sqlite', 'dual-pg', 'pg']
-export type OqRustProxyMode = 'off' | 'rpc' | 'read' | 'all'
-const OQ_RUST_PROXY_MODES: readonly OqRustProxyMode[] = ['off', 'rpc', 'read', 'all']
+export type OqRustProxyMode = 'off' | 'rpc' | 'read' | 'all' | 'full'
+const OQ_RUST_PROXY_MODES: readonly OqRustProxyMode[] = ['off', 'rpc', 'read', 'all', 'full']
 
 export interface OpsEnv {
   isProduction: boolean
