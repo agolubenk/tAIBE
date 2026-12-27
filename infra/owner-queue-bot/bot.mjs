@@ -6,7 +6,8 @@ import { unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { HOME, Store } from './store.mjs';
 import { TelegramApi } from './telegram.mjs';
-import { ArtifactMirror, NotReadyError } from './mirror.mjs';
+import { NotReadyError } from './mirror-errors.mjs';
+import { createMirror, mirrorKind } from './mirror-kind.mjs';
 import { QueueApi } from './api.mjs';
 import { createNotes } from './notes.mjs';
 import { createWatcher } from './watch.mjs';
@@ -45,12 +46,16 @@ initSentry({
 const BOT_MONITOR = 'owner-queue-bot';
 const tg = new TelegramApi(store.config.token);
 const log = (...a) => console.log(new Date().toISOString(), ...a.map((x) => tg.redact(x instanceof Error ? x.message : x)));
-const mirror = new ArtifactMirror({
-  profileDir: store.profileDir, url: store.config.artifactUrl, log,
-  headless: process.env.OQB_HEADLESS === '1',
-  channel: process.env.OQB_CHANNEL ?? 'chrome',
-  sandbox: process.env.OQB_SANDBOX !== '0',
-  token: store.config.queueToken,
+// Транспорт зеркала: OQB_CHANNEL=rpc — JSON-RPC/WebSocket без Chromium, иначе прежняя страница в браузере.
+const mirror = await createMirror({
+  env: process.env,
+  opts: {
+    profileDir: store.profileDir, url: store.config.artifactUrl, log,
+    headless: process.env.OQB_HEADLESS === '1',
+    channel: process.env.OQB_CHANNEL ?? 'chrome',
+    sandbox: process.env.OQB_SANDBOX !== '0',
+    token: store.config.queueToken,
+  },
 });
 const queueApi = new QueueApi({ url: store.config.artifactUrl, token: store.config.queueToken });
 
@@ -496,9 +501,11 @@ async function main() {
     setTimeout(() => { void stop(1); }, 500).unref();
   });
 
-  log('старт: открываю страницу очереди в браузере бота…');
-  // Сбой первого запуска браузера не фатален: очередь зеркала перезапустит его на следующей операции.
-  await mirror.start().catch((e) => { mirror.broken = true; log('браузер не поднялся с первого раза:', e); });
+  log(mirrorKind(process.env) === 'rpc'
+    ? 'старт: зеркало очереди через JSON-RPC (OQB_CHANNEL=rpc)…'
+    : 'старт: открываю страницу очереди в браузере бота…');
+  // Сбой первого запуска зеркала не фатален: следующая операция повторит подключение.
+  await mirror.start().catch((e) => { mirror.broken = true; log('зеркало не поднялось с первого раза:', e); });
   const me = await tg.call('getMe');
   await tg.call('setMyCommands', {
     commands: [

@@ -6,10 +6,9 @@ import { actOnItem, calmPage, isQueueFrame, setShotLayout, settled, snapshotPage
 import { CALM_CSS, isConsoleUrl, originOf } from './mirror-idle.mjs';
 import { releaseStaleProfileLock } from './profile-lock.mjs';
 import { watchSave } from './save-confirm.mjs';
+import { NotReadyError } from './mirror-errors.mjs';
 
-export class NotReadyError extends Error {
-  constructor(message, reason) { super(message); this.reason = reason; }
-}
+export { NotReadyError };
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const OP_TIMEOUT = 45_000;

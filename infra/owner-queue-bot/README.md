@@ -33,6 +33,7 @@ Telegram-бот очереди задач. С 18.10.2026 очередь живё
 
 ```
 Telegram ⇄ bot.mjs ⇄ mirror.mjs ⇄ headless Chromium ⇄ ops-консоль /queue ⇄ /api/oq/v1 ⇄ oq_docs (SQLite)
+                   ⇅ rpc-mirror.mjs (OQB_CHANNEL=rpc) ⇄ /api/oq/v1 (db, rpc, ws) ⇄ Rust-ядро очереди
                    ⇄ api.mjs (мёрж, деплой) ──────────────────────────────┘
 ```
 
@@ -55,6 +56,7 @@ Telegram ⇄ bot.mjs ⇄ mirror.mjs ⇄ headless Chromium ⇄ ops-консоль
 |---|---|
 | `bot.mjs` | вход: long polling, команды и кнопки, мёрж и деплой, фоновые уведомления |
 | `mirror.mjs` | Chromium под Playwright: страница `/queue`, снимок, действия с подтверждением, скриншоты, перезапуск зависшего браузера |
+| `rpc-mirror.mjs` | Зеркало без браузера (`OQB_CHANNEL=rpc`): снимок из `db/items?open=1`, `db/checks`, `db/work`, ответы через JSON-RPC `queue.patch`, подписка на `/ws` (`queue.changed`) |
 | `save-confirm.mjs` | подтверждение ответа по ответу консоли на запись `checks/<id>` |
 | `frame-scripts.mjs` | функции, выполняемые внутри страницы |
 | `api.mjs` | клиент API консоли: мёрж, перезапуск деплоя, входящие и их вложения |
@@ -75,6 +77,7 @@ queue-bot owner` на сервере консоли); `owners` — Telegram id �
 короткий `https://queue.hrhelper.space/queue` (`QUEUE_DOMAIN`, по умолчанию `queue.hrhelper.space`; пустой
 `QUEUE_DOMAIN` — запасной `OPS_DOMAIN`; прежнее значение `OPS_DOMAIN/queue` в `config.json` заменяется само).
 Переменные окружения: `OQB_TOKEN`, `OQB_QUEUE_TOKEN`, `OQB_QUEUE_URL`, `OQB_HOME`, `OQB_HEADLESS=1`, `OQB_CHANNEL`
+(`chromium` в контейнере, `chrome` на Mac; `rpc` — без Chromium: JSON-RPC/WebSocket через Rust-ядро очереди)
 (`chromium` в контейнере, `chrome` на Mac), `OQB_WATCH_SEC`.
 
 ## Sentry
