@@ -1,0 +1,41 @@
+# Forge — стенд GitLab CE (P0). Поднимается на Windows-машине (ai-server) отдельным продуктом и контейнером.
+# Спека — docs/specs/taibe-forge.md, карточка — FORGE-3.
+#
+# Переменные (forge/.env, в git не кладётся):
+#   FORGE_EXTERNAL_URL  — внешний адрес GitLab (домен решается позже; локально http://localhost:8929)
+#   FORGE_SSH_PORT      — порт SSH для git (по умолчанию 2424)
+#   FORGE_SMTP_HOST     — SMTP, тот же, что у ops-консоли
+#   FORGE_SMTP_PORT     — по умолчанию 587
+#   FORGE_SMTP_USER     — логин SMTP
+#   FORGE_SMTP_PASSWORD — пароль SMTP
+#   FORGE_SMTP_FROM     — адрес отправителя
+services:
+  gitlab:
+    image: gitlab/gitlab-ce:latest # закрепить точной версией после первого подъёма
+    container_name: forge-gitlab
+    hostname: forge
+    restart: unless-stopped
+    shm_size: "256m"
+    environment:
+      GITLAB_OMNIBUS_CONFIG: |
+        external_url '${FORGE_EXTERNAL_URL:-http://localhost:8929}'
+        gitlab_rails['gitlab_shell_ssh_port'] = ${FORGE_SSH_PORT:-2424}
+        gitlab_rails['smtp_enable'] = true
+        gitlab_rails['smtp_address'] = '${FORGE_SMTP_HOST}'
+        gitlab_rails['smtp_port'] = ${FORGE_SMTP_PORT:-587}
+        gitlab_rails['smtp_user_name'] = '${FORGE_SMTP_USER}'
+        gitlab_rails['smtp_password'] = '${FORGE_SMTP_PASSWORD}'
+        gitlab_rails['smtp_tls'] = true
+        gitlab_rails['gitlab_email_from'] = '${FORGE_SMTP_FROM}'
+    ports:
+      - "8929:8929"
+      - "${FORGE_SSH_PORT:-2424}:22"
+    volumes:
+      - forge-gitlab-config:/etc/gitlab
+      - forge-gitlab-logs:/var/log/gitlab
+      - forge-gitlab-data:/var/opt/gitlab
+
+volumes:
+  forge-gitlab-config:
+  forge-gitlab-logs:
+  forge-gitlab-data:
