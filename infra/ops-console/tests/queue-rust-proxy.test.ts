@@ -17,6 +17,11 @@ describe('прокси очереди в Rust', () => {
 
   beforeAll(async () => {
     rust = createServer((req, res) => {
+      if (req.url?.startsWith('/api/oq/v1/files')) {
+        res.setHeader('content-type', 'application/json')
+        res.end(JSON.stringify({ path: req.url, cookie: req.headers.cookie ?? null, method: req.method }))
+        return
+      }
       let raw = ''
       req.on('data', (c) => (raw += c.toString()))
       req.on('end', () => {
@@ -67,6 +72,13 @@ describe('прокси очереди в Rust', () => {
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ docs: [{ id: 'rust-1', data: {}, version: 1, product: 'hr-helper' }] })
     expect(calls.at(-1)?.method).toBe('queue.list')
+  })
+
+  it('OQ_RUST_PROXY=all — весь /api/oq/v1/* и сессионная cookie уходят в Rust', async () => {
+    setEnvForTests({ queueRustProxy: 'all' })
+    const res = await app.request('/api/oq/v1/files/summary?item=i-1', { headers: { cookie: 'ops_session=abc' } })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ path: '/api/oq/v1/files/summary?item=i-1', cookie: 'ops_session=abc', method: 'GET' })
   })
 
   it('OQ_RUST_PROXY=off — /api/oq/v1/rpc не отвечает', async () => {

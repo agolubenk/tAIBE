@@ -14,7 +14,8 @@
 | Токены/продукты — SQLite консоли `hr_helper_v2_ops_data:/app/data` | том в overlay |
 | `QUEUE_RUST_URL`, `QUEUE_RUST_INTERNAL_TOKEN`, `OQ_RUST_PROXY` | env сервиса `ops-console` в `.env.contabo` + его `environment:` |
 | Healthcheck | `docker` HEALTHCHECK образа → `queue-rust --healthcheck` → `GET /healthz` (проверяет БД) |
-| Прокси `/api/oq/v1/rpc`, `/api/oq/v1/ws` и перевод `/api/oq/v1/db/*` | код ops-console (`OQ_RUST_PROXY=off|rpc|read|all`); сам Rust уже отдаёт полный `/api/oq/v1/*` (PR #905) |
+| Прокси `/api/oq/v1/rpc`, `/api/oq/v1/ws` и перевод `/api/oq/v1/db/*` | код ops-console (`OQ_RUST_PROXY=off|rpc|read|all`); сам Rust отдаёт полный `/api/oq/v1/*` (db, changes, products, history, files, relay/team/sessions, merge/redeploy/prs, notify 2FA) |
+| Сессия владельца консоли (cookie/CSRF) и расшифровка секретов | `OPS_SSO_PRODUCT_URL`, `OPS_SSO_API_URL`, `OPS_SSO_CLIENT_SECRET`, `OPS_ENCRYPTION_KEY` — те же, что у `ops-console` |
 
 ## 1. Образ
 
@@ -80,9 +81,10 @@ curl -sS -X POST http://127.0.0.1:8797/api/oq/v1/rpc \
 ```
 
 `/api/health` консоли остаётся `{ok:true}`; `/healthz` Rust отвечает `{"ok":true,"store":"pg"}` (проверяет доступ к базе).
-Rust уже отдаёт полный `/api/oq/v1/*` (db, changes, products, history, prs, ws — PR #905), поэтому после смоука
-можно перевести `/api/oq/v1/` на Rust целиком через nginx-фрагмент `deploy/nginx-queue-rust.conf` (кроме `/files`,
-`/relay`, `/team`, `/sessions`, `/merge`, `/redeploy`, `/notify` 2FA — они остаются в Node) или флагом `OQ_RUST_PROXY`.
+Rust отдаёт полный `/api/oq/v1/*` (db, changes, products, history, files, relay/team/sessions, merge/redeploy/prs,
+notify 2FA, ws). В режиме `OQ_RUST_PROXY=all` ops-console проксирует весь этот префикс и WebSocket в Rust, включая
+сессионную cookie/CSRF; для SSO-перепроверки и расшифровки секретов контейнеру `queue-rust` нужны те же
+`OPS_SSO_*` и `OPS_ENCRYPTION_KEY`, что у `ops-console` (см. overlay compose).
 
 ## 6. Постепенный перевод `/api/oq/v1` на Rust
 
@@ -93,7 +95,7 @@ Rust уже отдаёт полный `/api/oq/v1/*` (db, changes, products, his
 | `off` (по умолчанию) | ничего; Node — как раньше (события в Rust всё равно уходят через `/notify`, если задан `QUEUE_RUST_URL`) |
 | `rpc` | новые пути прокси: `POST /api/oq/v1/rpc`, `GET /api/oq/v1/ws` (по `oq_`-токену) |
 | `read` | + `GET /api/oq/v1/db/:col` и `GET /api/oq/v1/db/:col/:id` для токен-клиентов через `queue.list`/`queue.get` |
-| `all` | + записи `PUT/PATCH/DELETE /api/oq/v1/db/:col/:id` через `queue.put`/`queue.patch`/`queue.delete` (только токены; `takeover`/`release` и сессии консоли остаются на Node) |
+| `all` | Весь `/api/oq/v1/*` (включая файлы, merge/redeploy, notify 2FA, cookie/CSRF сессии владельца) и `GET /api/oq/v1/ws` с сессией идут в Rust; Node остаётся только страницей `/queue` и `/queue/assets` |
 
 Переключение: поднять `OQ_RUST_PROXY` на `rpc` → смоук выше → `read` → сравнить ответы с Node (двойной прогон) → `all`.
 Откат: вернуть `off` и перезапустить `ops-console`; либо `OQ_RUST_PROXY=off` в `.env.contabo`.
@@ -116,5 +118,6 @@ Rust уже отдаёт полный `/api/oq/v1/*` (db, changes, products, his
 
 ## 8. Что осталось до полного выключения Node (спека, фазы 6–9)
 
-Страница `/queue` на WebSocket Rust, файлы, relay/team/sessions, GitHub merge/redeploy, страница и прототипы,
-удаление очереди из ops-console. Сейчас включение — фундамент и постепенный перелив `/rpc`, `/ws`, `/api/oq/v1/db`.
+Рендер страницы `/queue` и `/queue/assets` (пока Node), публичная раздача прототипов, бот без Chromium и удаление
+мёртвого fallback-кода очереди из ops-console. Весь API `/api/oq/v1/*`, включая WebSocket, в режиме `all` уже
+обслуживает Rust.
