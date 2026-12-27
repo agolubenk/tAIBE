@@ -1358,5 +1358,20 @@ try:
 finally:
     os.environ["PATH"] = old_path
 
+# --- SE-170: длинная команда разбирается линейно (100 КБ худших повторов — меньше секунды); срок разбора — отказ ---
+for label, long_cmd in (("100 КБ git ", "git " * 20000), ("100 КБ printf x > f; ", "printf x > f; " * 7000),
+                        ("100 КБ open(", "open(" * 20000)):
+    t0 = time.perf_counter()
+    run("Bash", {"command": long_cmd})
+    took = time.perf_counter() - t0
+    check(f"SE-170, {label}: {took:.3f} с, предел 1 с", took if took >= 1.0 else None, False)
+import merge_guard_partial  # noqa: E402
+_old_seconds = merge_guard_partial.REVIEW_SECONDS
+try:
+    merge_guard_partial.REVIEW_SECONDS = -1
+    bash("SE-170, срок разбора вышел — отказ роли, а не пропуск", "echo hi", True)
+finally:
+    merge_guard_partial.REVIEW_SECONDS = _old_seconds
+
 if __name__ == "__main__":
     finish(" — формы shell")

@@ -5,6 +5,7 @@
 """
 import os
 import re
+from functools import lru_cache
 
 # ~/.claude/<папка> и ~/.glm-code/<папка> (дом GLM Code, владелец 16.12): реестр сессий (кто Контроль), снимок shell и
 # окружение сессии (их shell выполняет до команды).
@@ -33,17 +34,24 @@ def _under(f, d):
     return f == d or f.startswith(d + "/")
 
 
-def home_protected(f, home_claude):
-    """f — realpath пути, приведённый casefold(); home_claude — папка ~/.claude. Защищён ли путь в домашней папке."""
+@lru_cache(maxsize=16)
+def _home_facts(home_claude, zdotdir):
+    """Пути домашней папки — неизменны в процессе; realpath и expanduser — один раз на папку (SE-170)."""
     home = os.path.realpath(home_claude).casefold()
-    if any(_under(f, os.path.join(home, d)) for d in GUARDED_HOME_DIRS):
-        return True
-    if f in {os.path.join(home, n) for n in GUARDED_HOME_FILES}:
-        return True
     real_home = os.path.realpath(os.path.expanduser("~")).casefold()
     xdg = os.path.realpath(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")).casefold()
-    if f in {os.path.join(real_home, n).casefold() for n in GIT_CONFIG} | {os.path.join(xdg, "git", "config").casefold()}:
+    dots = frozenset(os.path.realpath(os.path.expanduser(d)).casefold()
+                     for d in ("~", zdotdir or "~", os.path.dirname(os.path.realpath(home_claude))))
+    git_files = frozenset({os.path.join(real_home, n).casefold() for n in GIT_CONFIG}
+                          | {os.path.join(xdg, "git", "config").casefold()})
+    return home, git_files, dots
+
+
+def home_protected(f, home_claude):
+    """f — realpath пути, приведённый casefold(); home_claude — папка ~/.claude. Защищён ли путь в домашней папке."""
+    home, git_files, dots = _home_facts(home_claude, os.environ.get("ZDOTDIR"))
+    if any(_under(f, os.path.join(home, d)) for d in GUARDED_HOME_DIRS):
         return True
-    dots = {os.path.realpath(os.path.expanduser(d)).casefold()
-            for d in ("~", os.environ.get("ZDOTDIR") or "~", os.path.dirname(os.path.realpath(home_claude)))}
+    if f in {os.path.join(home, n) for n in GUARDED_HOME_FILES} or f in git_files:
+        return True
     return os.path.basename(f) in SHELL_INIT and os.path.dirname(f) in dots

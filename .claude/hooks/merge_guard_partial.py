@@ -4,10 +4,13 @@
 
 Решений не принимает. Отдельный модуль — чтобы merge_guard_shell.py и хук оставались в пределе 500 строк (01-base).
 """
+import time
+
 from merge_guard_crash import crash
 from merge_guard_shell import _lexer
 
 PARTIAL = "\0partial"  # находка-метка: текст разобран только до ошибки (tokens_before_error)
+REVIEW_SECONDS = 8.0  # таймаут хука 10 с: дольше — находка, роли отказ, а не молчаливый пропуск (SE-170)
 
 
 def tokens_before_error(cmd):
@@ -31,8 +34,13 @@ def settle(found):
 
 def settled(run, where=""):
     """settle(run()) и почему разобран не весь текст. run() упал — (crash(exc, where), True, имя исключения): как у
-    неразобранного, решает грубый признак; сбой не по кавычкам — ещё и находка «сбой хука»: роли отказ (SE-152)."""
+    неразобранного, решает грубый признак; сбой не по кавычкам — ещё и находка «сбой хука»: роли отказ (SE-152).
+    Разбор дольше REVIEW_SECONDS — находка «срок разбора»: таймаут хука в харнессе — пропуск, поэтому отказ (SE-170)."""
+    start = time.monotonic()
     try:
-        return (*settle(run()), "кавычки не сошлись")
+        out = settle(run())
     except Exception as exc:
         return crash(exc, where), True, exc.__class__.__name__
+    if time.monotonic() - start > REVIEW_SECONDS:
+        return out[0] + [(f"разбор дольше {REVIEW_SECONDS:.0f} с — разбейте вызов на простые команды", where)], True, "срок разбора"
+    return (*out, "кавычки не сошлись")

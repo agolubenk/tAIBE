@@ -13,6 +13,7 @@ import hashlib
 import os
 import re
 import stat
+from functools import lru_cache
 
 from merge_guard_files import ANY, open_regular
 from merge_guard_shell import EXEC_MAGIC, SHELLS, SUBST, command_name, is_lost, launcher
@@ -32,9 +33,10 @@ def _written(base, written):
     return bool(base) and base.casefold() in names
 
 
+@lru_cache(maxsize=16)
 def _path_dirs(text, cwd):
     """Папки PATH из присваивания той же команды: `PATH="$PWD/bin:$PATH" swiftc …`. `$PWD` — папка shell, `$PATH` —
-    PATH хука; элемент с другой переменной не виден."""
+    PATH хука; элемент с другой переменной не виден. Один текст команды — один поиск (SE-170)."""
     if "PATH=" not in (text or ""):
         return []
     dirs = []
