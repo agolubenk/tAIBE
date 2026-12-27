@@ -13,6 +13,11 @@ services:
       QUEUE_RUST_PORT: "8798"
       # Общий секрет Node → Rust POST /notify (и проверка /rpc), см. QUEUE_RUST_URL у ops-console.
       QUEUE_RUST_INTERNAL_TOKEN: ${QUEUE_RUST_INTERNAL_TOKEN:?QUEUE_RUST_INTERNAL_TOKEN не задан в .env.contabo}
+      # Сессия владельца консоли (SSO-перепроверка) и расшифровка секретов (GitHub/Telegram) — те же, что у ops-console.
+      OPS_SSO_PRODUCT_URL: ${OPS_SSO_PRODUCT_URL:-https://${PROD_DOMAIN}}
+      OPS_SSO_API_URL: ${OPS_SSO_API_URL:-http://backend:3001}
+      OPS_SSO_CLIENT_SECRET: ${OPS_SSO_CLIENT_SECRET:-}
+      OPS_ENCRYPTION_KEY: ${OPS_ENCRYPTION_KEY:-}
     volumes:
       # SQLite консоли: таблицы oq_tokens/oq_products (чтение); сами документы в Postgres.
       - hr_helper_v2_ops_data:/app/data
