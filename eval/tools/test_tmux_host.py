@@ -263,5 +263,34 @@ class ServiceTest(Base):
         self.assertIn(T.default_terminal(), T.TERMINALS)
 
 
+class CloseWindowTest(unittest.TestCase):
+    """OPS-94: окно, открытое запуском роли, закрывается, если сессия не появилась."""
+
+    def test_kills_own_window(self):
+        calls = []
+
+        def fake(*args):
+            calls.append(args)
+            return mock.Mock(returncode=0, stdout="", stderr="")
+
+        with mock.patch.object(T, "tmux", fake):
+            self.assertTrue(T.close_window("@3"))
+        self.assertEqual(calls, [("kill-window", "-t", "@3")])
+
+    def test_bad_id_is_not_a_target(self):
+        with mock.patch.object(T, "tmux", side_effect=AssertionError("tmux не должен зваться")):
+            self.assertFalse(T.close_window("win-1"))
+            self.assertFalse(T.close_window(""))
+
+    def test_window_already_gone_is_success(self):
+        def fake(*args):
+            if args[0] == "kill-window":
+                return mock.Mock(returncode=1, stdout="", stderr="can't find window")
+            return mock.Mock(returncode=0, stdout="@1\n@2\n", stderr="")
+
+        with mock.patch.object(T, "tmux", fake):
+            self.assertTrue(T.close_window("@3"))
+
+
 if __name__ == "__main__":
     unittest.main()

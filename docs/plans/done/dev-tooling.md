@@ -12,6 +12,8 @@
 <!-- Новые записи: ### YYYY-MM (новый месяц — выше предыдущего), запись — одной строкой в конец месяца. -->
 
 ### 2026-12
+- **OPS-91 — llm-gateway: общий GLM отдаёт только бесплатные модели** (2026-12-27 · `b25cb3f3b` (#940) · OPS-91) — `GLM_MODELS_GENERAL` фильтруется по `GLM_GENERAL_FREE`: платные модели в общий ключ не попадают, при пустом списке в лог идёт предупреждение. #llm-gateway
+- **OPS-131 — glm-proxy: юникод-триггер ищется только в описании инструментов** (2026-12-27 · `b25cb3f3b` (#940) · OPS-131) — `\p{` в системном тексте или сообщении пользователя больше не переписывает `tool_reference`; чинятся только tools. #glm-proxy
 
 - **OPS-117 — ai.hrhrm-v2.com: песочница 2×4096m и очередь Ollama 2 применены и замерены** (2026-12-25 · `26223c656` (#613) · OPS-117) — valves taibe_sandbox: max_containers 2, memory 4096m; лог Ollama: MAX_QUEUE=2, NUM_PARALLEL=1, MAX_LOADED_MODELS=1, KEEP_ALIVE=5m, CONTEXT_LENGTH=16384; WSL 12 ГБ. #infra
 - **OPS-112 — local-leaves: precheck ловит синтаксис 3.12, глубину, null byte и неизменённую копию теста** (2026-12-25 · `fa8817011` (#758) · OPS-112) — `envelope.precheck` разбирает `.py` с `feature_version=(3,12)` до compile, MemoryError/RecursionError → «nested too deep», без «line None», копия теста не тратит попытку. #bug
