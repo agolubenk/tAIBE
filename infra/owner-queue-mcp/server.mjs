@@ -61,7 +61,8 @@ function secret(name) {
   ];
   for (const [cmd, args] of tries) {
     try {
-      const out = execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+      // Таймаут: запертая связка ключей вешала старт MCP навсегда (OPS-69, п. 6).
+      const out = execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).trim();
       if (out) return out;
     } catch { /* следующий способ */ }
   }
@@ -439,6 +440,7 @@ const TOOLS = [
   },
 ];
 
+import { RELAY_SESSION } from './relay.mjs';
 export { relayPass } from './relay.mjs';
 
 function reply(id, result, error) {
@@ -476,13 +478,23 @@ const isMain = (() => {
  * будит сессию чужими входящими, хуже упавшего.
  */
 export function relayArgs(argv, envProduct = ENV_PRODUCT) {
-  const session = argv[3];
+  const rest = argv.slice(3);
+  const session = rest[0];
   if (!session || session.startsWith('--')) return { error: 'нет имени сессии' };
-  const i = argv.indexOf('--product');
-  if (i < 0) return envProduct.error ? { error: envProduct.error } : { session, product: envProduct.product };
-  const p = argv[i + 1];
-  if (!p || !PRODUCT_SLUG.test(p)) return { error: `--product «${String(p ?? '').slice(0, 40)}» — не slug продукта` };
-  return { session, product: p };
+  // Имя проверяется здесь, а не в relayLoop: иначе Monitor видел бы exit 2 без причины (OPS-69, п. 3).
+  if (!RELAY_SESSION.test(session)) return { error: `имя сессии «${session.slice(0, 40)}» не подходит (латиница, цифры, «.», «_», «-»)` };
+  // После имени сессии допускается только `--product <slug>`: прочий аргумент раньше молча игнорировался (п. 1).
+  let product = null;
+  for (let i = 1; i < rest.length; i++) {
+    if (rest[i] !== '--product') return { error: `лишний аргумент «${rest[i].slice(0, 40)}» — после имени сессии можно только --product <slug>` };
+    if (product !== null) return { error: '--product указан дважды' };
+    const p = rest[i + 1];
+    if (!p || !PRODUCT_SLUG.test(p)) return { error: `--product «${String(p ?? '').slice(0, 40)}» — не slug продукта` };
+    product = p;
+    i++;
+  }
+  if (product) return { session, product };
+  return envProduct.error ? { error: envProduct.error } : { session, product: envProduct.product };
 }
 
 if (isMain && RELAY_MODE) {

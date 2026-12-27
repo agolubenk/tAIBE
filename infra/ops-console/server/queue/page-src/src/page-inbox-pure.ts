@@ -139,7 +139,11 @@
   function relayItemState(relay, id, now, product) {
     if (!relay || !Array.isArray(relay.sessions) || !relay.relayed || typeof relay.relayed !== 'object') return null;
     var live = relay.sessions.filter(function (s) { return relaySessionFits(s, product) && s.alive; })[0] || null;
-    var r = Object.prototype.hasOwnProperty.call(relay.relayed, id) ? relay.relayed[id] : null;
+    var bucket = Object.prototype.hasOwnProperty.call(relay.relayed, id) ? relay.relayed[id] : null;
+    // Новый ответ консоли — relayed[id][product] (OPS-69, п. 2): передача каждого продукта своя, после переноса
+    // hr → taibe → hr пункт видит передачу своего продукта и становится stuck. Старый — одна запись на пункт.
+    var r = bucket && typeof bucket === 'object' && typeof bucket.at === 'string'
+      ? bucket : (bucket && product && Object.prototype.hasOwnProperty.call(bucket, product) ? bucket[product] : null);
     // Передача сессией другого продукта (пункт перенесли, или процесс прежней версии без фильтра) — не «передано»:
     // ждём сессию своего продукта (ревью #173).
     if (r && product && r.product && r.product !== product) r = null;

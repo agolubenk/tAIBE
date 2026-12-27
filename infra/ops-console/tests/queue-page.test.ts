@@ -613,6 +613,19 @@ describe('автопередача входящих на странице: че�
     expect(relayItemState({ alive: true, sessions: [alive], relayed: {} }, 'i-1', NOW, 'taibe')).toEqual({ k: 'off' })
     expect(relayItemState({ alive: true, sessions: [alive], relayed: {} }, 'i-1', NOW, 'hr-helper')).toEqual({ k: 'sending', session: 'hr-helper-v2-43' })
   })
+
+  it('после переноса hr → taibe → hr страница берёт передачу своего продукта (OPS-69, п. 2)', () => {
+    const { relayItemState } = pure()
+    const hr = { ...alive, product: 'hr-helper' }
+    const tb = { session: 'taibe-coord-1', at: at(0.5), alive: true, product: 'taibe' }
+    const relayed = { 'i-1': { 'hr-helper': { session: 'hr-helper-v2-43', at: at(15) }, taibe: { session: 'taibe-coord-1', at: at(2) } } }
+    // В HR пункт передавали 15 минут назад — «взял» нет: stuck, а не вечное «передаётся…» из-за чужой taibe-передачи.
+    expect(relayItemState({ alive: true, sessions: [hr, tb], relayed }, 'i-1', NOW, 'hr-helper')).toMatchObject({ k: 'stuck', session: 'hr-helper-v2-43' })
+    // В taibe передача свежая: ждём «взял».
+    expect(relayItemState({ alive: true, sessions: [hr, tb], relayed }, 'i-1', NOW, 'taibe')).toEqual({ k: 'wait', session: 'taibe-coord-1', at: at(2) })
+    // Передачи своего продукта нет — ждём живую сессию своего продукта.
+    expect(relayItemState({ alive: true, sessions: [tb], relayed }, 'i-2', NOW, 'hr-helper')).toEqual({ k: 'off' })
+  })
 })
 
 describe('форма «Поставить задачу»: те же правила, что у бота', () => {
