@@ -75,6 +75,7 @@ CLOSE="${SPAWN_AUTOCLOSE:-on}"
 DELAY="${SPAWN_CLOSE_DELAY:-10}"  # с отсчёта перед закрытием окна (Enter — оставить)
 case "$DELAY" in ''|*[!0-9]*) DELAY=10 ;; esac
 SPAWNED_LINE=""  # линия последней открытой сессии (bash 3.2: из функции — только через глобальную)
+SPAWNED_WIN=""   # OPS-94: окно tmux последнего запуска (@N) — закрыть, если сессия не появилась
 SPAWNED_TTY=""   # tty её окна Terminal — сторожу аргументом, не из записи линии (папку линий могут править агенты)
 ORDER="coord release backend frontend plan boards"
 
@@ -377,6 +378,7 @@ spawn_one() {
     case "$tty" in /dev/*) ;; *) tty="" ;; esac  # macOS /dev/ttysN, Linux /dev/pts/N
     record "$lineage" tmux "$wid" "$tty" "$role" "$pane" "$ppid" "$server"
     SPAWNED_TTY="$tty"
+    SPAWNED_WIN="$wid"
     att="$(printf '%s\n' "$out" | sed -n 2p)"
     if [ -n "$att" ] && command -v osascript >/dev/null 2>&1; then
       # Одно окно Terminal на все роли: владелец видит новую роль так же сразу, как раньше видел её окно.
@@ -418,6 +420,7 @@ SUMMARY="" SPAWN_FAILED=0 GATE_CLOSED=0
 note() { SUMMARY="$SUMMARY$(printf '\n  %s' "$*")"; }
 launch_role() {
   local r="$1" live rc got
+  SPAWNED_WIN=""
   role_num "$r" >/dev/null || die "неизвестная роль: $r ($ROLE_LIST)"
   if [ "$FORCE" = 0 ]; then
     rc=0; live="$(python3 -I "$TOOLS/team_status.py" live --role "$r" --cwd "$CWD" ${PRODUCT:+--product "$PRODUCT"} 2>&1)" || rc=$?
@@ -443,6 +446,14 @@ launch_role() {
     [ "$r" != release ] || seat_control
   else
     note "$r — открыта, сессия НЕ появилась: $got"
+    # OPS-94: окно, открытое этим запуском, закрываем — повтор роли не копит окна (42 окна 23.11).
+    if [ "$TERMINAL" = tmux ] && [ -n "$SPAWNED_WIN" ]; then
+      if python3 -I "$TOOLS/tmux_host.py" close-window --id "$SPAWNED_WIN" >/dev/null 2>&1; then
+        note "$r — окно закрыто"
+      else
+        note "$r — окно $SPAWNED_WIN закрыть не удалось"
+      fi
+    fi
   fi
 }
 

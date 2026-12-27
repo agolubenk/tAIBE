@@ -93,6 +93,14 @@ function ensureToken(env) {
   return token
 }
 
+/** OPS-91: бесплатные модели General API — только они допустимы в GLM_MODELS_GENERAL (пулы glm и cascade). */
+export const GLM_GENERAL_FREE = ['glm-4.7-flash']
+
+/** Модели GLM_MODELS_GENERAL вне бесплатного списка: такая модель уходит в платный кошелёк. */
+export function paidGeneralModels(env) {
+  return list(env.GLM_MODELS_GENERAL).filter((m) => !GLM_GENERAL_FREE.includes(m))
+}
+
 export function loadConfig({ envFile = join(PKG_DIR, '.env'), env = process.env } = {}) {
   const fileEnv = existsSync(envFile) ? parseDotenv(readFileSync(envFile, 'utf8')) : {}
   const e = { ...fileEnv, ...pick(env) }
@@ -122,6 +130,10 @@ export function loadConfig({ envFile = join(PKG_DIR, '.env'), env = process.env 
       rpm: int(e.GLM_CODING_RPM, 20),
       upstream: { kind: 'glm', url: (e.ZAI_CODING_URL || 'https://api.z.ai/api/coding/paas/v4').replace(/\/$/, '') },
     })
+  }
+  const paidGeneral = paidGeneralModels(e)
+  if (paidGeneral.length) {
+    console.warn(`[llm-gateway] GLM_MODELS_GENERAL: платные модели вне бесплатного списка (${paidGeneral.join(', ')}) — уйдут в пулы glm/cascade; оставьте только ${GLM_GENERAL_FREE.join(', ')}`)
   }
   if (e.ZAI_GENERAL_KEY && list(e.GLM_MODELS_GENERAL).length) {
     // General = реальные деньги за токены, поэтому ключ добавляется ТОЛЬКО с явным списком моделей
