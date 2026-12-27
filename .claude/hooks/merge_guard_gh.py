@@ -165,6 +165,18 @@ REST_BODY = re.compile(r"commit[_-]?body[\"']?\s*[:=]", re.I)
 REST_UNSEEN = re.compile(r"merge[_-]?method[\"']?\s*[:=]\s*[\"']?(?:\$|%|\{)")
 
 
+def merge_blind_message(found):
+    """Отказ OPSP-17 (squash-мёрж без явного тела) — текст с причиной и подсказкой, и Контролю тоже."""
+    blind = [(k, d) for k, d in found if k in (MERGE_UNSAFE, UNSEEN_MERGE)]
+    if not blind:
+        return None
+    return (f"merge-guard: {blind[0][0]} — {MERGE_UNSAFE_WHY}. Задайте тело явно: --body \"\" (gh шлёт его как "
+            "явное пустое — состав не собирается) или непустое; команду с $/подстановкой перепишите литералом — "
+            "и `$` внутри текста тела (напр. «cost $5») уберите или передайте файл через -F; "
+            "сознательный пропуск деплоя опишите в теле сами. И Контролю тоже. Команда: "
+            f"{blind[0][1]}")
+
+
 def graphql_merge_verdict(blob):
     """GraphQL mergePullRequest: squash без commitBody — MERGE_UNSAFE (тело соберётся из коммитов PR, [skip ci]
     выключит push-workflow); поле из переменной — UNSEEN_MERGE (fail-closed). OPSP-17."""
