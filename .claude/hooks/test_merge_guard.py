@@ -130,6 +130,39 @@ bash("graphql mergePullRequest", "gh api graphql -f query='mutation{mergePullReq
 bash("graphql чтение", "gh api graphql -f query='{viewer{login}}'", False)
 bash("curl merge", "curl -X PUT -H 'Authorization: token x' https://api.github.com/repos/o/r/pulls/1/merge", True)
 bash("api комментарий PR", "gh api repos/o/r/issues/412/comments -f body=ok", False)
+# OPSP-18: squash без явного тела на путях gh api, GraphQL и HTTP — тот же отказ, что у CLI (#688)
+Path(TMP / "merge-squash.json").write_text('{"merge_method":"squash"}')
+Path(TMP / "merge-body.json").write_text('{"merge_method":"squash","commit_body":"fix"}')
+bash("api squash без commit_body — отказ и Контролю", "gh api -X PUT repos/o/r/pulls/412/merge -f merge_method=squash", True, who=D9)
+bash("api squash с commit_body — пропуск", "gh api -X PUT repos/o/r/pulls/412/merge -f merge_method=squash -f commit_body=fix", False, who=D9)
+bash("api squash пустым commit_body — пропуск", "gh api -X PUT repos/o/r/pulls/412/merge -f merge_method=squash -f commit_body=", False, who=D9)
+bash("api --input squash без commit_body — отказ и Контролю",
+     f"gh api -X PUT repos/o/r/pulls/412/merge --input {TMP}/merge-squash.json", True, who=D9)
+bash("api --input squash с commit_body — пропуск",
+     f"gh api -X PUT repos/o/r/pulls/412/merge --input {TMP}/merge-body.json", False, who=D9)
+bash("api squash из $VAR — отказ и Контролю", 'gh api -X PUT repos/o/r/pulls/412/merge -f merge_method="$m"', True, who=D9)
+bash("api merge_method=merge без тела — вне правила", "gh api -X PUT repos/o/r/pulls/412/merge -f merge_method=merge", False, who=D9)
+bash("graphql squash без commitBody — отказ и Контролю",
+     "gh api graphql -f query='mutation{mergePullRequest(input:{pullRequestId:\"x\",mergeMethod:SQUASH}){clientMutationId}}'", True, who=D9)
+bash("graphql squash с commitBody — пропуск",
+     "gh api graphql -f query='mutation{mergePullRequest(input:{pullRequestId:\"x\",mergeMethod:SQUASH,commitBody:\"fix\"}){clientMutationId}}'", False, who=D9)
+bash("graphql squash из переменной — отказ и Контролю",
+     "gh api graphql -f query='mutation($input:MergePullRequestInput!){mergePullRequest(input:$input){clientMutationId}}' "
+     "-f variables='{\"input\":{\"mergeMethod\":\"SQUASH\"}}'", True, who=D9)
+bash("graphql merge MERGE без commitBody — вне правила",
+     "gh api graphql -f query='mutation{mergePullRequest(input:{pullRequestId:\"x\",mergeMethod:MERGE}){clientMutationId}}'", False, who=D9)
+bash("curl merge squash без commit_body — отказ и Контролю",
+     "curl -X PUT -H 'Authorization: token x' -d '{\"merge_method\":\"squash\"}' https://api.github.com/repos/o/r/pulls/1/merge", True, who=D9)
+bash("curl merge squash с commit_body — пропуск",
+     "curl -X PUT -H 'Authorization: token x' -d '{\"merge_method\":\"squash\",\"commit_body\":\"fix\"}' https://api.github.com/repos/o/r/pulls/1/merge", False, who=D9)
+bash("curl merge тело из файла — отказ и Контролю",
+     "curl -X PUT -H 'Authorization: token x' --data-binary @/tmp/payload.json https://api.github.com/repos/o/r/pulls/1/merge", True, who=D9)
+bash("curl graphql squash без commitBody — отказ",
+     "curl -X POST https://api.github.com/graphql -d '{\"query\":\"mutation{mergePullRequest(input:{pullRequestId:\\\"x\\\",mergeMethod:SQUASH}){clientMutationId}}\"}'", True, who=D9)
+bash("interp: python requests PUT squash без commit_body — отказ",
+     "python3 -c \"import requests; requests.put('https://api.github.com/repos/o/r/pulls/1/merge', json={'merge_method':'squash'})\"", True, who=D9)
+bash("interp: python requests PUT squash с commit_body — пропуск",
+     "python3 -c \"import requests; requests.put('https://api.github.com/repos/o/r/pulls/1/merge', json={'merge_method':'squash','commit_body':'fix'})\"", False, who=D9)
 
 # --- деплой руками ---
 bash("workflow run", "gh workflow run deploy-contabo.yml -f ref=abc", True)
