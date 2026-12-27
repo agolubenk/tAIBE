@@ -7,7 +7,7 @@ import http from 'node:http';
 import { mkdtempSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { keyRef, keyStore, keysFromText, rewriteToolReferences, startServer, stripUnicodePatterns } from '../server.mjs';
+import { keyRef, keyStore, keysFromText, rewriteToolReferences, startServer, stripUnicodePatterns, unicodeTriggerInTools } from '../server.mjs';
 
 /** Сырой HTTP-запрос: fetch не умеет request-line с абсолютным URI (так ходят HTTP-прокси-клиенты, curl -x). */
 async function rawRequest(port, requestLine, auth) {
@@ -115,6 +115,15 @@ test('patterns: \\p{…} и \\P{…} убираются на любой глуб
   assert.equal(props.session.type, 'string');
   assert.equal(stripUnicodePatterns(tools).count, 0, 'второй проход без замен');
 });
+
+test('OPS-131: триггер \\p{ считается только в схеме tools, не в тексте истории', () => {
+  const tools = JSON.stringify([boardsTool()]);
+  assert.equal(unicodeTriggerInTools(JSON.stringify({ model: 'x', tools: [boardsTool()], messages: [] })), true);
+  assert.equal(unicodeTriggerInTools(JSON.stringify({ model: 'x', messages: [{ role: 'user', content: 'баг про \\p{L} в regex' }], tools: [{ name: 'Read' }] })), false);
+  assert.equal(unicodeTriggerInTools(JSON.stringify({ model: 'x', tools: [{ name: 'Read' }], messages: [{ role: 'user', content: '\\P{Lu}' }] })), false);
+  assert.equal(unicodeTriggerInTools(JSON.stringify({ model: 'x', messages: [{ role: 'user', content: '\\P{Lu}' }] })), false);
+  assert.equal(unicodeTriggerInTools(JSON.stringify({ model: 'x', messages: [{ role: 'user', content: tools }] })), false, 'tools только строкой в сообщении — не триггер');
+})
 
 test('patterns: нет tools или не массив — без ошибки, 0', () => {
   assert.equal(stripUnicodePatterns(undefined).count, 0);

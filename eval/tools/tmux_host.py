@@ -387,6 +387,19 @@ def next_waiting(client, current):
     return 0
 
 
+def close_window(wid):
+    """OPS-94: закрыть окно, открытое этим запуском (id вида @N из open), — окно сессии, которая не появилась.
+    Возвращает True, если окна больше нет."""
+    wid = str(wid or "")
+    if not wid.startswith("@"):
+        return False
+    r = tmux("kill-window", "-t", wid)
+    if r.returncode == 0:
+        return True
+    # Окна уже нет — закрывать нечего.
+    return wid not in (tmux("list-windows", "-a", "-F", "#{window_id}").stdout or "").split()
+
+
 def close_pane(rec, tty, log):
     """Панель линии rec — только если это она: tty, pid пусковой оболочки и сервер те же, что при открытии (после
     перезапуска сервера id панели достаётся другой роли). Панели нет — успех. True — панели больше нет."""
@@ -434,6 +447,8 @@ def main(argv=None):
     n = sub.add_parser("next")
     n.add_argument("client")
     n.add_argument("window")
+    cw = sub.add_parser("close-window")
+    cw.add_argument("--id", required=True)
     a = ap.parse_args(argv)
     if a.cmd == "ensure":
         return ensure()
@@ -443,6 +458,8 @@ def main(argv=None):
         return status_line()
     if a.cmd == "next":
         return next_waiting(a.client, a.window)
+    if a.cmd == "close-window":
+        return 0 if close_window(a.id) else 1
     if a.cmd == "conf":
         print(conf_text(sys.executable, layer_tools()), end="")
         return 0
