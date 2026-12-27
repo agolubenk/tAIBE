@@ -30,7 +30,7 @@ from merge_guard_git import classify_git, git_file_findings, git_internal, revie
 from merge_guard_dirs import DIR_CMDS, copy_state, dir_step, dir_steps, new_state, resolve_dirs  # noqa: E402
 from merge_guard_files import BLIND_RUN, Disk, command_writes, link_findings, opaque, rewritten, write_targets  # noqa: E402
 from merge_guard_targets import write_target_findings  # noqa: E402
-from merge_guard_gh import VISIBILITY, classify_gh, classify_http, classify_interp, hooks_off  # noqa: E402
+from merge_guard_gh import MERGE_UNSAFE, MERGE_UNSAFE_WHY, UNSEEN_MERGE, VISIBILITY, classify_gh, classify_http, classify_interp, hooks_off  # noqa: E402
 from merge_guard_launch import (awk_programs, hidden_implied, implied_commands, make_files, package_scripts,  # noqa: E402
                                 read_names)
 from merge_guard_mcp import WRITE_OP, classify_mcp, mcp_op, mcp_paths, oq_identity, oq_merge_write  # noqa: E402
@@ -469,6 +469,12 @@ def decide(data, get_sessions=live_sessions, get_control=load_control, roots=Non
                 "Правка только с «да» владельца: через PR из worktree или руками владельца.")
     if owner := [(k, d) for k, d in found if k in (VISIBILITY, TMUX)]:  # IS-124, OPS-82: не мёрж — Контролю тоже нет
         return f"merge-guard: {owner[0][0]} — только руками владельца, и Контролю тоже нет. Команда: {owner[0][1]}"
+    if blind := [(k, d) for k, d in found if k in (MERGE_UNSAFE, UNSEEN_MERGE)]:  # OPSP-17: и Контролю
+        return (f"merge-guard: {blind[0][0]} — {MERGE_UNSAFE_WHY}. Задайте тело явно: --body \"\" (gh шлёт его как "
+                "явное пустое — состав не собирается) или непустое; команду с $/подстановкой перепишите литералом — "
+                "и `$` внутри текста тела (напр. «cost $5») уберите или передайте файл через -F; "
+                "сознательный пропуск деплоя опишите в теле сами. И Контролю тоже. Команда: "
+                f"{blind[0][1]}")
     if not (ops := [(k, d) for k, d in found if k not in ("file", DIRECT)]):
         return None
     control, control_err = get_control()
