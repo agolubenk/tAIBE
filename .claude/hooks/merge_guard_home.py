@@ -9,7 +9,7 @@ from functools import lru_cache
 
 # ~/.claude/<папка> и ~/.glm-code/<папка> (дом GLM Code, владелец 16.12): реестр сессий (кто Контроль), снимок shell и
 # окружение сессии (их shell выполняет до команды).
-GUARDED_HOME_DIRS = ("sessions", "shell-snapshots", "session-env")
+GUARDED_HOME_DIRS = ("sessions", "shell-snapshots", "session-env", "rules")
 GUARDED_HOME_FILES = ("settings.json", "settings.local.json")
 # Файлы запуска shell (в ~ и в $ZDOTDIR): задают имена, функции и alias до текста команды — хук их не видит.
 SHELL_INIT = {".zshenv", ".zshrc", ".zprofile", ".zlogin", ".zlogout", ".bashrc", ".bash_profile", ".bash_login", ".profile"}
