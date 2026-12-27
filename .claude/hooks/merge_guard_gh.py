@@ -156,6 +156,79 @@ def http_write(a):
     return False
 
 
+GQL_MERGE = r"\bmergePullRequest\b"
+GQL_SQUASH = re.compile(r"mergeMethod\s*[:=]\s*[\"']?squash\b", re.I)
+GQL_BODY = re.compile(r"commitBody\s*[:=]")
+GQL_UNSEEN = re.compile(r"mergePullRequest\s*\(\s*(?:input\s*:\s*)?\$|mergeMethod\s*[:=]\s*\$|variable")
+REST_SQUASH = re.compile(r"merge[_-]?method[\"']?\s*[:=]\s*[\"']?squash\b", re.I)
+REST_BODY = re.compile(r"commit[_-]?body[\"']?\s*[:=]", re.I)
+REST_UNSEEN = re.compile(r"merge[_-]?method[\"']?\s*[:=]\s*[\"']?(?:\$|%|\{)")
+
+
+def merge_blind_message(found):
+    """Отказ OPSP-17 (squash-мёрж без явного тела) — текст с причиной и подсказкой, и Контролю тоже."""
+    blind = [(k, d) for k, d in found if k in (MERGE_UNSAFE, UNSEEN_MERGE)]
+    if not blind:
+        return None
+    return (f"merge-guard: {blind[0][0]} — {MERGE_UNSAFE_WHY}. Задайте тело явно: --body \"\" (gh шлёт его как "
+            "явное пустое — состав не собирается) или непустое; команду с $/подстановкой перепишите литералом — "
+            "и `$` внутри текста тела (напр. «cost $5») уберите или передайте файл через -F; "
+            "сознательный пропуск деплоя опишите в теле сами. И Контролю тоже. Команда: "
+            f"{blind[0][1]}")
+
+
+def graphql_merge_verdict(blob):
+    """GraphQL mergePullRequest: squash без commitBody — MERGE_UNSAFE (тело соберётся из коммитов PR, [skip ci]
+    выключит push-workflow); поле из переменной — UNSEEN_MERGE (fail-closed). OPSP-17."""
+    if not re.search(GQL_MERGE, blob):
+        return None
+    if GQL_SQUASH.search(blob):
+        return MERGE if GQL_BODY.search(blob) else MERGE_UNSAFE
+    if GQL_UNSEEN.search(blob) and not GQL_BODY.search(blob):
+        return UNSEEN_MERGE
+    return MERGE
+
+
+def api_merge_verdict(fields, unseen):
+    """`gh api …/pulls/N/merge`: squash без commit_body — MERGE_UNSAFE; тело запроса не видно — UNSEEN_MERGE."""
+    method, body = None, False
+    for flag, raw, text in fields:
+        if flag == "--input":
+            if text is None:
+                return UNSEEN_MERGE
+            try:
+                doc = json.loads(text)
+            except ValueError:
+                return UNSEEN_MERGE
+            if isinstance(doc, dict):
+                if "commit_body" in doc:
+                    body = True
+                if "merge_method" in doc:
+                    method = doc["merge_method"]
+            continue
+        key, _, value = raw.partition("=")
+        if key == "commit_body":
+            body = True
+        elif key == "merge_method":
+            if value.startswith("@") or "$" in value or re.search(SUBST, value) or "{" in value:
+                return UNSEEN_MERGE
+            method = value
+    if method is None:
+        return MERGE
+    if str(method).lower() == "squash":
+        return MERGE if body else MERGE_UNSAFE
+    return MERGE
+
+
+def text_rest_merge_verdict(blob):
+    """REST merge в тексте команды (curl/wget/python/…): squash без commit_body — MERGE_UNSAFE."""
+    if REST_SQUASH.search(blob):
+        return MERGE if REST_BODY.search(blob) else MERGE_UNSAFE
+    if REST_UNSEEN.search(blob) and not REST_BODY.search(blob):
+        return UNSEEN_MERGE
+    return MERGE
+
+
 def classify_gh_api(a, cwd=".", written=()):
     a = a[:2] + api_args(a[2:])
     method, path, fields, unseen = None, None, [], False
@@ -188,7 +261,9 @@ def classify_gh_api(a, cwd=".", written=()):
         # Контроля 14.11, SE-91) — правило не срабатывает, но и не мешает.
         if re.search(r"\bupdateRepository\b", blob) and re.search(r"\bvisibility\b", blob):
             return VISIBILITY
-        if re.search(r"\b(mergePullRequest|enablePullRequestAutoMerge|mergeBranch)\b", blob):
+        if re.search(GQL_MERGE, blob):
+            return graphql_merge_verdict(blob)
+        if re.search(r"\b(enablePullRequestAutoMerge|mergeBranch)\b", blob):
             return MERGE
         if re.search(r"\b(createCommitOnBranch|updateRefs?|deleteRef)\b", blob) and mentions_protected(blob, cwd):
             return MAIN_WRITE
@@ -199,7 +274,9 @@ def classify_gh_api(a, cwd=".", written=()):
         return None
     if re.search(REPO_PATH, p) and repo_visibility(fields):
         return VISIBILITY
-    if re.search(r"/pulls/\d+/merge$", p) or p.endswith("/merges"):
+    if re.search(r"/pulls/\d+/merge$", p):
+        return api_merge_verdict(fields, unseen)
+    if p.endswith("/merges"):
         return MERGE
     if re.search(r"/dispatches$|/actions/runs/\d+/rerun(-failed-jobs)?$|/actions/jobs/\d+/rerun$", p):
         return DEPLOY
@@ -490,8 +567,12 @@ def classify_interp(a, cwd="."):
             if squash_blind(re.split(q, re.sub(r"''|\"\"", "·", seg))):
                 return MERGE_UNSAFE
             break
-    if m or "mergePullRequest" in blob or re.search(r"/pulls/\d+/merge\b", blob):
+    if m:
         return MERGE
+    if "mergePullRequest" in blob:
+        return graphql_merge_verdict(blob)
+    if re.search(r"/pulls/\d+/merge\b", blob):
+        return text_rest_merge_verdict(blob)
     if re.search(rf"\bgh{q}(workflow{q}run|run{q}rerun)\b|/dispatches\b", blob):
         return DEPLOY
     if GIT_PUSH.search(blob) and (re.search(r"(?<![\w-])--(all|mirror)\b", blob) or
@@ -520,7 +601,13 @@ def classify_http(a, cwd="."):
         return VISIBILITY  # любой не-GET к самому репозиторию: тело может быть в файле или stdin, его не видно (SE-91)
     if re.search(r"\bupdateRepository\b", blob) and re.search(r"\bvisibility\b", blob):
         return VISIBILITY
-    if re.search(r"/pulls/\d+/merge\b|/merges\b|mergePullRequest", blob):
+    if "mergePullRequest" in blob:
+        return graphql_merge_verdict(blob)
+    if re.search(r"/pulls/\d+/merge\b", blob):
+        if re.search(r"(?:^|\s)(?:-d|--data[\w-]*|--json|-F|--form(?:-string)?)(?:=|\s+)@|(?:^|\s)(?:-d|--data[\w-]*|--json|-F|--form(?:-string)?)@", blob):
+            return UNSEEN_MERGE  # тело merge-запроса из файла/stdin — squash и commit_body не видны
+        return text_rest_merge_verdict(blob)
+    if re.search(r"/merges\b", blob):
         return MERGE
     if re.search(r"/dispatches\b|/rerun", blob):
         return DEPLOY
