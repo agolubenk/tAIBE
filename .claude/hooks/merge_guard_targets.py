@@ -4,6 +4,7 @@ import re
 from merge_guard_expand import BRACE, NAMES_MAX, SEQ, brace_words
 from merge_guard_files import BRACE_CCL, EMULATE, GLOB, SHELL_OPTS, Unread, _budget, _paths
 from merge_guard_vars import substitute
+from merge_guard_shellopts import active as shell_opts_active
 
 
 def _raw_words(text):
@@ -73,7 +74,7 @@ def write_target_findings(targets, cwd, roots, protected, shell_text="", raw_tex
     unquoted = re.sub(r"['\"\\]", "", shell_text.casefold())
     normalized = re.sub(r"[_-]", "", unquoted)
     try:
-        if (SHELL_OPTS.search(normalized) or EMULATE.search(unquoted)) and any(active_masks):
+        if (SHELL_OPTS.search(normalized) or EMULATE.search(unquoted) or shell_opts_active()) and any(active_masks):
             raise Unread("опция оболочки меняет, что находит маска")
 
         found = []

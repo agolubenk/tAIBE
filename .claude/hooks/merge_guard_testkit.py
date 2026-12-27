@@ -31,9 +31,15 @@ failures = []
 checked = [0]
 
 
-def run(tool, inp, who=C4, sessions=SESSIONS, control=CONTROL, cwd=ROOT):
+def run(tool, inp, who=C4, sessions=SESSIONS, control=CONTROL, cwd=ROOT, keep_state=False):
     data = {"tool_name": tool, "tool_input": inp, "session_id": who["sessionId"], "cwd": str(cwd)}
-    return mg.decide(data, lambda: sessions, lambda: control, roots=[str(ROOT)])
+    if not keep_state:  # опции shell из прошлого вызова (SE-236) — своё состояние у каждого теста
+        mg.shellopts.drop(who["sessionId"])
+    try:
+        return mg.decide(data, lambda: sessions, lambda: control, roots=[str(ROOT)])
+    finally:
+        if not keep_state:
+            mg.shellopts.drop(who["sessionId"])
 
 
 def check(label, got, want_deny):
