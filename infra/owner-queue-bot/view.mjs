@@ -4,6 +4,7 @@ import { cutTg, escText, LINK_UNIT_RE, revealInvisible, safeHttps, sanitizeTg, t
 
 export const KINDS = {
   decision: { icon: '🧭', cmd: 'decisions' },
+  permit: { icon: '🔐', cmd: 'permits' },
   merge: { icon: '🔀', cmd: 'merges' },
   server: { icon: '🖥', cmd: 'server' },
   check: { icon: '✋', cmd: 'checks' },
@@ -112,9 +113,10 @@ export function menuView(snap, { notify, hint = 'проверьте, что ops-
   return {
     text: lines.join('\n'),
     keyboard: [
-      [secBtn('decision'), secBtn('merge')],
-      [secBtn('server'), secBtn('check')],
-      [secBtn('inbox'), secBtn('prompt')],
+      [secBtn('decision'), secBtn('permit')],
+      [secBtn('merge'), secBtn('server')],
+      [secBtn('check'), secBtn('inbox')],
+      [secBtn('prompt')],
       ...(fresh ? [[btn(`🆕 От сессий · ${fresh}`, 'f')]] : []),
       [btn('📊 Ход работ', 'w'), btn('📈 Графики и Гант', 'g')],
       [btn('🔄 Обновить', 'm'), btn(notify ? '🔔 Уведомления: вкл' : '🔕 Уведомления: выкл', 't'), btn('ℹ️ Справка', 'v')],
@@ -264,7 +266,7 @@ function itemKeyboard(it, next) {
   const k = keyOf(it.id);
   const v = verOf(it);
   const kb = [];
-  if (it.kind === 'decision') {
+  if (it.kind === 'decision' || it.kind === 'permit') {
     it.options.forEach((o) => kb.push([btn(`${o.pressed ? '✅ ' : ''}${o.label}${o.hint ? ' · ' + o.hint : ''}`, `o:${k}:${optKey(o.id)}:${v}`)]));
   } else if (it.hasCheckbox) {
     kb.push([it.done ? btn(`↩️ Снять «${it.doneLabel || 'Сделано'}»`, `d:${k}:0:${v}`) : btn(`✅ ${it.doneLabel || 'Сделано'}`, `d:${k}:1:${v}`)]);
@@ -274,7 +276,7 @@ function itemKeyboard(it, next) {
     kb.push([it.scheduledAt ? btn('↩️ Вернуть в очередь', `z:${k}:0:${v}`) : btn('⏳ Отложить…', `Z:${k}:${v}`)]);
   }
   const row = [btn(`✏️ ${cut(it.fieldLabel || 'Комментарий', 30)}`, `n:${k}`)];
-  if (it.kind === 'decision' && it.done) row.push(btn('↩️ Изменить ответ', `r:${k}:${v}`));
+  if ((it.kind === 'decision' || it.kind === 'permit') && it.done) row.push(btn('↩️ Изменить ответ', `r:${k}:${v}`));
   kb.push(row);
   const nav = [btn(`⬅️ ${KINDS[it.kind]?.icon || ''} Раздел`, `s:${it.kind}:0:0`), btn('🔄', `i:${k}:r`)];
   if (next) nav.push(btn('➡️ Следующий', `i:${keyOf(next.id)}`));
@@ -377,7 +379,7 @@ export const HELP = [
   '<b>Бот «Очередь задач»</b> повторяет страницу /queue ops-консоли: те же пункты, кнопки и ответы, сохранение в ту же базу.',
   '',
   '/menu — сводка и разделы (сводка обновляется сама)',
-  '/decisions · /merges · /server · /checks · /inbox · /prompts — разделы',
+  '/decisions · /permits · /merges · /server · /checks · /inbox · /prompts — разделы',
   '/work — «Ход работ»: показатели, отставание, отчёт по задачам',
   '/charts — графики, Гант и роадмап картинками',
   '/notify — включить или выключить уведомления',

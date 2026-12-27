@@ -249,7 +249,7 @@ fn item_schema(data: &Value) -> Result<(), WriteError> {
     let Some(kind) = obj.get("kind").and_then(Value::as_str) else {
         return Err(WriteError::new(422, "Неверный документ: kind: обязательное поле"));
     };
-    if !matches!(kind, "decision" | "merge" | "server" | "check" | "inbox" | "prompt") {
+    if !matches!(kind, "decision" | "merge" | "server" | "check" | "inbox" | "prompt" | "permit") {
         return Err(WriteError::new(422, "kind: недопустимый вид пункта"));
     }
     let Some(title) = obj.get("title").and_then(Value::as_str) else {
@@ -258,11 +258,11 @@ fn item_schema(data: &Value) -> Result<(), WriteError> {
     if title.is_empty() || title.chars().count() > 300 {
         return Err(WriteError::new(422, "title: от 1 до 300 символов"));
     }
-    if kind == "decision" {
+    if kind == "decision" || kind == "permit" {
         let has_options = obj.get("options").and_then(Value::as_array).map(|a| !a.is_empty()).unwrap_or(false);
         let has_grilling = obj.get("grilling").map(|g| g.is_object()).unwrap_or(false);
         if !has_options && !has_grilling {
-            return Err(WriteError::new(422, "У решения должны быть варианты (options) или grilling"));
+            return Err(WriteError::new(422, "У решения/разрешения должны быть варианты (options) или grilling"));
         }
     }
     if (kind == "inbox") != obj.contains_key("inbox") {

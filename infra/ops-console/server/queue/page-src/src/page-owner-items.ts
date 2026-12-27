@@ -130,7 +130,7 @@
         .slice(0, 20).map(function (f: any) { return { name: f.name.slice(0, 200), reason: f.reason.slice(0, 200) }; }) : [];
       if (expected || failed.length) it.files = { expected: expected, failed: failed, receivedAt: typeof ib.receivedAt === 'string' ? ib.receivedAt.slice(0, 40) : '' };
     }
-    if (d.kind === 'decision') {
+    if (d.kind === 'decision' || d.kind === 'permit') {
       var gr = grillingOf(d);
       if (gr) it.grilling = gr;
       var opts = Array.isArray(d.options) ? d.options.filter(function (o: any) { return o && typeof o.id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(o.id) && typeof o.label === 'string'; })

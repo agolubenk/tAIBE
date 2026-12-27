@@ -151,9 +151,10 @@
     decision: { field: 'Комментарий', placeholder: 'Необязательно' },
     inbox: { done: 'Принято', field: 'Уточнение для агента', placeholder: 'Необязательно' },
     prompt: { done: 'Готово', field: 'Заметка агенту', placeholder: 'Необязательно' },
+    permit: { done: 'Разрешено', field: 'Условия или причина', placeholder: 'Необязательно' },
   };
   // Метка вида у пункта «одной очередью» (.item-kind); входящих в общем списке нет.
-  var KIND_NAME: Record<string, string> = { decision: 'Решение', merge: 'Мёрж', server: 'На сервере', check: 'Проверить руками', prompt: 'Промпт агенту' };
+  var KIND_NAME: Record<string, string> = { decision: 'Решение', merge: 'Мёрж', server: 'На сервере', check: 'Проверить руками', prompt: 'Промпт агенту', permit: 'Разрешение' };
   var INBOX_TYPE: Record<string, string> = { bug: '🐞 ошибка', idea: '💡 идея', task: '📝 задача', alert: '🚨 алерт' };
   var INBOX_URGENCY: Record<string, string> = { now: '⚡ сейчас', queue: '🗂 в очередь' };
   var INBOX_SEVERITY: Record<string, string> = { critical: '🔴 критично', high: '🟠 высокая', medium: 'средняя', low: 'низкая' };
@@ -328,9 +329,9 @@
     }).join('');
     if (protosHtml) protosHtml = '<div class="protos">' + protosHtml + '</div>';
     var answer = '<div class="answer">';
-    if (it.kind === 'decision' && it.grilling) {
+    if ((it.kind === 'decision' || it.kind === 'permit') && it.grilling) {
       answer += grillingFormHtml(it);
-    } else if (it.kind === 'decision') {
+    } else if (it.kind === 'decision' || it.kind === 'permit') {
       answer += '<span class="answer-label">Ваш выбор</span><div class="options" role="group" aria-label="Варианты решения">' +
         it.options.map(function (o: any) {
           return '<button type="button" class="opt" data-opt="' + esc(o.id) + '" aria-pressed="false">' + esc(o.label) + (o.hint ? '<small>' + esc(o.hint) + '</small>' : '') + '</button>';

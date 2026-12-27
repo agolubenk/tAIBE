@@ -23,6 +23,7 @@ try { var oqTheme = localStorage.getItem('owner-queue-theme'); if (oqTheme === '
         <summary class="hb-btn" aria-label="Очередь: разделы" title="Очередь: разделы"><svg class="hb-ico" viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" focusable="false"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg><span class="hb-long">Очередь</span> <b class="jump-n" id="jump-queue-n" title="Открытых пунктов: решения, мёржи, сервер, проверки"></b></summary>
         <ul class="jump-list">
           <li><a href="#sec-decision" data-kind="decision">Решения <span class="jump-c"></span></a></li>
+          <li><a href="#sec-permit" data-kind="permit">Разрешения <span class="jump-c"></span></a></li>
           <li><a href="#sec-merge" data-kind="merge">Мёржи <span class="jump-c"></span></a></li>
           <li><a href="#sec-server" data-kind="server">На сервере <span class="jump-c"></span></a></li>
           <li><a href="#sec-check" data-kind="check">Проверить руками <span class="jump-c"></span></a></li>
@@ -279,6 +280,12 @@ try { var oqTheme = localStorage.getItem('owner-queue-theme'); if (oqTheme === '
   <section data-section="decision" id="sec-decision">
     <div class="sec-head"><h2 class="sec">Решения</h2><span class="sec-count" data-count></span></div>
     <p class="sec-note">У каждого пункта — рекомендация. Нажмите кнопку с вариантом.</p>
+    <div class="list"></div>
+  </section>
+
+  <section data-section="permit" id="sec-permit">
+    <div class="sec-head"><h2 class="sec">Разрешения</h2><span class="sec-count" data-count></span></div>
+    <p class="sec-note">Запросы разрешений от агентов: тема, зачем и чем рискуем. «Да» — с условием в комментарии, если условие есть; агент прочтет ответ в следующем цикле.</p>
     <div class="list"></div>
   </section>
 
