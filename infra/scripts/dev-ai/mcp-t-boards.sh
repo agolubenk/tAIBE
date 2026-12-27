@@ -39,6 +39,13 @@ if ! KANEO_API_KEY="$(bash "$SCRIPT_DIR/mcp-secret.sh" T_BOARDS_API_KEY)"; then
   fail "T_BOARDS_API_KEY не найден (env / Keychain hr-helper-mcp) — см. шапку $0"
 fi
 [ -f "$ENTRY" ] || fail "нет $ENTRY — собрать: (cd $BOARDS/packages/mcp && pnpm run build)"
+# OPS-123: исходники новее сборки (основная папка обновилась после мёржа to-do) — пересобрать при старте сервера,
+# чтобы следующий перезапуск хаба отдал новые инструменты t-boards без ручной сборки. Вывод сборки — в stderr
+# (stdout — pipe MCP). Не собралось — работаем с прежней сборкой, предупредив.
+if [ -d "$BOARDS/packages/mcp/src" ] && [ -n "$(find "$BOARDS/packages/mcp/src" -type f -newer "$ENTRY" -print -quit 2>/dev/null)" ]; then
+  echo "t-boards: исходники новее сборки — пересобираю packages/mcp" >&2
+  (cd "$BOARDS/packages/mcp" && pnpm run build >&2) || echo "t-boards: сборка не удалась — работаю с прежней ($ENTRY)" >&2
+fi
 # Сборка без зависимостей падает сразу после exec, и хаб перезапускал бы её без паузы.
 [ -d "$(dirname "$ENTRY")/../node_modules" ] || fail "нет зависимостей t-boards — (cd $BOARDS && pnpm install)"
 export KANEO_API_KEY KANEO_API_URL
