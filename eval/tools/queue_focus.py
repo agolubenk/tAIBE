@@ -10,7 +10,8 @@
 newest signal. Rows: `work/w-<slug>-*` or `work/<slug>-w-*` (the default product: every row without another product's
 prefix), without
 `who: owner`, `blocked` and `done` rows, and rows whose `planStart` is after today (SE-246: they are deferred, not
-proposed). Row order: `work/focus-<slug>.rows` (TB-107), then `planStart`, `order`, id.
+proposed). `--track <name>` (repeatable) keeps only the rows whose `track` is that name — the lane's own cards before
+the rows are glued (SE-206). Row order: `work/focus-<slug>.rows` (TB-107), then `planStart`, `order`, id.
 Inside a row: the board's law below. A card in two rows belongs to the first row by rank. Cards in progress are held
 by a lane and are skipped, except a card marked «без аренды» (TB-106: no lease, no update for 24 h): it comes first.
 Open critical/high bugs of any row come before the rows' own order (SE-101, TB-107 Q-2): by severity, then by the
@@ -326,14 +327,25 @@ def deferred(plan_start, today):
         return False
 
 
-def plan(product=None, top=5, root=ROOT, docs=None, today=None):
+def row_tracks(data):
+    """The row's `track`: a name or a list of names (SE-206)."""
+    value = data.get('track')
+    if isinstance(value, str):
+        return {value}
+    return {str(v) for v in value} if isinstance(value, (list, tuple)) else set()
+
+
+def plan(product=None, top=5, root=ROOT, docs=None, today=None, tracks=()):
     default, slugs = products(root)
     product = product or os.environ.get('TAIBE_PRODUCT') or default
     docs = fetch_work(root, product=product) if docs is None else docs
     today = today or date.today().isoformat()
     order = next(((d.get('data') or {}).get('rows') or [] for d in docs if d.get('id') == 'focus-%s' % product), [])
+    tracks = list(dict.fromkeys(str(t) for t in tracks if str(t)))
     rows, late = [], []
     for rid, d in plan_rows(docs, product, default, slugs):
+        if tracks and not row_tracks(d) & set(tracks):
+            continue
         if deferred(d.get('planStart'), today):
             late.append({'row': rid, 'planStart': str(d.get('planStart') or '')[:10]})
         else:
@@ -341,17 +353,23 @@ def plan(product=None, top=5, root=ROOT, docs=None, today=None):
     late.sort(key=lambda r: (r['planStart'], r['row']))
     rows = rank_rows(rows, order)
     return {'product': product, 'rows': len(rows), 'deferred': len(late), 'deferredRows': late,
-            'next': plan_next(rows, top)}
+            'tracks': tracks, 'next': plan_next(rows, top)}
 
 
 def render_plan(result):
     late = '; ждут planStart %d' % result.get('deferred') if result.get('deferred') else ''
+    tracks = result.get('tracks') or []
     if not result['next']:
-        lines = ['План %s: свободных карточек в строках нет (%d строк%s). Не бери работу вне плана — спроси координатора.'
-                 % (result['product'], result['rows'], late)]
+        if tracks and not result['rows']:
+            what = 'строк с track=%s нет' % ', '.join(tracks)
+            lines = ['План %s: %s (%d строк%s).' % (result['product'], what, result['rows'], late)]
+        else:
+            lines = ['План %s: свободных карточек в строках нет (%d строк%s). Не бери работу вне плана — спроси координатора.'
+                     % (result['product'], result['rows'], late)]
     else:
-        lines = ['Следующее по плану %s (строк %d%s; возьми первое, аренда занята — следующее):'
-                 % (result['product'], result['rows'], late)]
+        rail = '; track %s' % ', '.join(tracks) if tracks else ''
+        lines = ['Следующее по плану %s (строк %d%s%s; возьми первое, аренда занята — следующее):'
+                 % (result['product'], result['rows'], rail, late)]
         for i in result['next']:
             lines.append('  %s · %s · %s · строка %s (#%d) · %s' % (i['key'], i['why'], i['status'], i['row'],
                                                                   i['rank'], i['title'][:70]))
@@ -365,6 +383,7 @@ def main(argv=None):
     ap.add_argument('files', nargs='*')
     ap.add_argument('--plan', action='store_true', help='next cards from the owner-queue plan rows (SE-65)')
     ap.add_argument('--product', help='product slug for --plan (default $TAIBE_PRODUCT, else the default product)')
+    ap.add_argument('--track', action='append', default=[], help='only plan rows with this track (repeatable, SE-206)')
     ap.add_argument('--top', type=int, default=7)
     ap.add_argument('--wip', type=int, default=3, help='open in-progress/review cards before new starts stop')
     ap.add_argument('--session', default=os.environ.get('TAIBE_LINEAGE'),
@@ -373,7 +392,7 @@ def main(argv=None):
     ap.add_argument('--json', action='store_true')
     args = ap.parse_args(argv)
     if args.plan:
-        result = plan(args.product, min(args.top, 5))
+        result = plan(args.product, min(args.top, 5), tracks=args.track)
         print(json.dumps(result, ensure_ascii=False, indent=1) if args.json else render_plan(result))
         return 0
     if not args.files:
