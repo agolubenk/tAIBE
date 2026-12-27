@@ -59,6 +59,18 @@ class GateTest(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(health["events"], 1)
 
+    def test_push_event_has_actor_and_ref(self):
+        payload = {"object_kind": "push", "ref": "refs/heads/main", "after": "abcdef1234567890",
+                   "user_username": "bot-exec", "project": {"path_with_namespace": "taibe/forge"},
+                   "commits": [{"id": "abcdef1"}, {"id": "abcdef2"}]}
+        code, body = self._post("/webhook", payload, {"X-Gitlab-Token": self.secret})
+        self.assertEqual(code, 202)
+        self.assertEqual(body["event"]["kind"], "push")
+        self.assertEqual(body["event"]["user"], "bot-exec")
+        self.assertEqual(body["event"]["ref"], "refs/heads/main")
+        self.assertEqual(body["event"]["after"], "abcdef123456")
+        self.assertEqual(body["event"]["commits"], 2)
+
     def test_bad_token_is_rejected(self):
         code, body = self._post("/webhook", {"object_kind": "issue"}, {"X-Gitlab-Token": "wrong"})
         self.assertEqual(code, 401)

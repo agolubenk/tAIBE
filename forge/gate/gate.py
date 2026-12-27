@@ -22,16 +22,29 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 def event_summary(payload: dict) -> dict:
     """Короткая запись события: что случилось и где."""
-    return {
+    attrs = payload.get("object_attributes") or {}
+    kind = payload.get("object_kind") or payload.get("event_type") or ""
+    user = (
+        (payload.get("user") or {}).get("username")
+        or payload.get("user_username")
+        or payload.get("user_name")
+        or ""
+    )
+    record = {
         "at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "kind": payload.get("object_kind") or payload.get("event_type") or "",
-        "action": payload.get("object_attributes", {}).get("action") or payload.get("action") or "",
+        "kind": kind,
+        "action": attrs.get("action") or payload.get("action") or "",
         "project": (payload.get("project") or {}).get("path_with_namespace", ""),
-        "iid": payload.get("object_attributes", {}).get("iid")
-        or payload.get("issue", {}).get("iid")
-        or payload.get("merge_request", {}).get("iid"),
-        "user": (payload.get("user") or {}).get("username", ""),
+        "iid": attrs.get("iid")
+        or (payload.get("issue") or {}).get("iid")
+        or (payload.get("merge_request") or {}).get("iid"),
+        "user": user,
     }
+    if kind == "push":
+        record["ref"] = payload.get("ref", "")
+        record["after"] = (payload.get("after") or "")[:12]
+        record["commits"] = len(payload.get("commits") or [])
+    return record
 
 
 class Journal:
@@ -102,7 +115,7 @@ def make_server(host: str, port: int, journal: Journal, secret: str) -> Threadin
 
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="forge gate: приёмник вебхуков GitLab")
-    p.add_argument("--host", default="127.0.0.1")
+    p.add_argument("--host", default=os.environ.get("FORGE_GATE_HOST", "127.0.0.1"))
     p.add_argument("--port", type=int, default=int(os.environ.get("FORGE_GATE_PORT", "8088")))
     p.add_argument("--journal", default=os.environ.get("FORGE_JOURNAL", "events.jsonl"))
     args = p.parse_args(argv)

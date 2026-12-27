@@ -4,6 +4,7 @@
 # Переменные (forge/.env, в git не кладётся):
 #   FORGE_EXTERNAL_URL  — внешний адрес GitLab (домен решается позже; локально http://localhost:8929)
 #   FORGE_SSH_PORT      — порт SSH для git (по умолчанию 2424)
+#   FORGE_SMTP_ENABLE   — true включает почту (по умолчанию false)
 #   FORGE_SMTP_HOST     — SMTP, тот же, что у ops-консоли
 #   FORGE_SMTP_PORT     — по умолчанию 587
 #   FORGE_SMTP_USER     — логин SMTP
@@ -20,13 +21,15 @@ services:
       GITLAB_OMNIBUS_CONFIG: |
         external_url '${FORGE_EXTERNAL_URL:-http://localhost:8929}'
         gitlab_rails['gitlab_shell_ssh_port'] = ${FORGE_SSH_PORT:-2424}
-        gitlab_rails['smtp_enable'] = true
-        gitlab_rails['smtp_address'] = '${FORGE_SMTP_HOST}'
+        gitlab_rails['smtp_enable'] = ${FORGE_SMTP_ENABLE:-false}
+        gitlab_rails['smtp_address'] = '${FORGE_SMTP_HOST:-}'
         gitlab_rails['smtp_port'] = ${FORGE_SMTP_PORT:-587}
-        gitlab_rails['smtp_user_name'] = '${FORGE_SMTP_USER}'
-        gitlab_rails['smtp_password'] = '${FORGE_SMTP_PASSWORD}'
+        gitlab_rails['smtp_user_name'] = '${FORGE_SMTP_USER:-}'
+        gitlab_rails['smtp_password'] = '${FORGE_SMTP_PASSWORD:-}'
         gitlab_rails['smtp_tls'] = true
-        gitlab_rails['gitlab_email_from'] = '${FORGE_SMTP_FROM}'
+        gitlab_rails['gitlab_email_from'] = '${FORGE_SMTP_FROM:-}'
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     ports:
       - "8929:8929"
       - "${FORGE_SSH_PORT:-2424}:22"

@@ -27,12 +27,24 @@ docker compose --env-file .env up -d
 После первого подъёма — закрепить точную версию образа в `compose.yml`, снять бэкап (`gitlab-backup`) и проверить
 restore на ту же версию.
 
+Проверено в облачной песочнице (27.12, 4 vCPU / 15 ГБ, образ `gitlab/gitlab-ce:latest` — 19.7.0): подъём ~2 мин 50 с
+до первого 200 на `/users/sign_in`, память в покое ~5 ГБ, тома ~0,5 ГБ. Что стоит знать:
+- образ пинить после первого подъёма (на 27.12 `latest` = 19.7.0);
+- `POST /oauth/token` с `grant_type=password` в 19.7.0 отвечает `unsupported_grant_type` — root-токен делают через
+  `gitlab-rails runner`, а `/api/v4/version` без токена даёт 401 (healthcheck — `/users/sign_in`);
+- вебхуки на локальную сеть GitLab по умолчанию блокирует (`BlockedUrlError`): для внутренней шины включить
+  `PUT /api/v4/application/settings {"allow_local_requests_from_web_hooks_and_services": true}` и подождать пару минут,
+  пока настройка докатится до Sidekiq;
+- `extra_hosts: host.docker.internal:host-gateway` уже в `compose.yml` — gate из контейнера доступен по нему;
+- в пустом репозитории коммит бота с `start_branch: main` даёт 403 — нужен начальный коммит в main от владельца.
+
 ## Приёмник вебхуков (P1)
 
 ```bash
-FORGE_WEBHOOK_SECRET=... FORGE_JOURNAL=/var/lib/forge/events.jsonl python3 gate/gate.py --port 8088
+FORGE_GATE_HOST=0.0.0.0 FORGE_WEBHOOK_SECRET=... FORGE_JOURNAL=/var/lib/forge/events.jsonl python3 gate/gate.py --port 8088
 python3 -m unittest discover -s forge/gate -p 'test_*.py'
 ```
 
 Вебхук GitLab → `POST http://<gate>:8088/webhook` (Secret Token = `FORGE_WEBHOOK_SECRET`); запись журнала:
-`at`, `kind`, `action`, `project`, `iid`, `user`.
+`at`, `kind`, `action`, `project`, `iid`, `user`, а у push — ещё `ref`, `after`, `commits`.
+`FORGE_GATE_HOST` по умолчанию `127.0.0.1` — чтобы gate был виден из контейнера GitLab, ставьте `0.0.0.0`.
