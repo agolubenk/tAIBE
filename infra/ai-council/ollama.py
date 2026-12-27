@@ -549,12 +549,23 @@ class OllamaClient:
         return data.get("embeddings")
 
 
+KEEP_ALIVE_HOST_ENV = "AICOUNCIL_KEEP_ALIVE_ACTIVE"  # OPS-145: переопределение политики выгрузки на хосте
+KEEP_ALIVE_RE = re.compile(r"^(0|-1|\d+(?:\.\d+)?(?:ns|us|µs|ms|s|m|h))$")
+
+
+def keep_alive_value(raw, default: str = "10m") -> str:
+    """keep_alive_active из конфига или окружения (OPS-145). Опечатка вроде «O» или «0min» — дефолт, а не 5m Ollama."""
+    text = str(raw or "").strip()
+    return text if KEEP_ALIVE_RE.fullmatch(text) else default
+
+
 def build(cfg, store=None, holder: str = "council") -> OllamaClient:
     """Собрать клиент из config.Config. https:// — модели ai.hrhrm-v2.com (owui_transport.py, решение 02.12)."""
     client = OllamaClient(
         base_url=cfg.get("models.ollama_url", "http://127.0.0.1:11434"),
         request_timeout=cfg.get("models.request_timeout_seconds", 300),
-        keep_alive_active=cfg.get("models.keep_alive_active", "10m"),
+        keep_alive_active=keep_alive_value(os.environ.get(KEEP_ALIVE_HOST_ENV)
+                                        or cfg.get("models.keep_alive_active"), "10m"),
         store=store,
         holder=holder,
         large=cfg.large_models(),
