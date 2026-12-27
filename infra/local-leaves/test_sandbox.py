@@ -153,6 +153,27 @@ class SandboxTest(unittest.TestCase):
         self.assertEqual(left, "")
         self.assertEqual(sandbox.gate(self.dest, "git --version", 60)[0], 0)
 
+    def test_needs_ts_by_command(self):
+        # OPS-111: TS-лист идёт образом с node, Python-лист — прежним
+        for cmd in ("cd boards && pnpm typecheck", "cd boards/apps/api && pnpm exec vitest run x.test.ts",
+                    "npx vitest run", "pnpm --filter @kaneo/api typecheck", "node script.ts"):
+            self.assertTrue(sandbox.needs_ts(cmd), cmd)
+        for cmd in ("python3 -I -m unittest discover -s eval/nerve", "git --version", "true"):
+            self.assertFalse(sandbox.needs_ts(cmd), cmd)
+
+    @unittest.skipUnless(os.environ.get("LOCAL_LEAVES_DOCKER_TEST") == "1", "docker gate test is opt-in")
+    def test_ts_gate_runs_vitest_without_network(self):
+        """OPS-111: витрина — образ с node и node_modules досок, vitest одного файла в контейнере без сети."""
+        work = tempfile.mkdtemp(prefix="ll-ts-")
+        try:
+            dest = os.path.join(work, "export")
+            sandbox.export(sandbox.os.getcwd(), "HEAD", dest)
+            rc, log = sandbox.gate(dest, "cd boards/apps/api && pnpm exec vitest run ../../tests/api/client-ip.test.ts", 240)
+            self.assertEqual(rc, 0, log[-500:])
+            self.assertIn("passed", log)
+        finally:
+            shutil.rmtree(work, ignore_errors=True)
+
     @unittest.skipUnless(os.environ.get("LOCAL_LEAVES_DOCKER_TEST") == "1", "docker gate test is opt-in")
     def test_a_docker_failure_is_a_sandbox_error_not_a_red_gate(self):
         saved = sandbox.IMAGE
