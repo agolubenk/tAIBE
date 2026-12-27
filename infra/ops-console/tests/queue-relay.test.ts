@@ -40,15 +40,15 @@ describe('отметка автопередачи: PUT/GET /relay', () => {
     const got = await call(reader, 'GET', '/relay')
     expect(got.json.alive).toBe(true)
     expect(got.json.sessions).toMatchObject([{ session: 'hr-helper-v2-43', alive: true }])
-    expect(got.json.relayed['i-20261023-001000-ab12']).toMatchObject({ session: 'hr-helper-v2-43' })
+    expect(got.json.relayed['i-20261023-001000-ab12']['hr-helper']).toMatchObject({ session: 'hr-helper-v2-43' })
     // Повторная отметка без новых id не стирает прежние и не сдвигает время их передачи.
-    const first = got.json.relayed['i-20261023-001000-ab12'].at
+    const first = got.json.relayed['i-20261023-001000-ab12']['hr-helper'].at
     await new Promise((res) => setTimeout(res, 5))
     await call(agent, 'PUT', '/relay', { session: 'hr-helper-v2-43' })
-    expect((await call(reader, 'GET', '/relay')).json.relayed['i-20261023-001000-ab12'].at).toBe(first)
+    expect((await call(reader, 'GET', '/relay')).json.relayed['i-20261023-001000-ab12']['hr-helper'].at).toBe(first)
     // Тот же id в новой отметке (процесс перезапустился без журнала) — время первой передачи не сдвигается.
     await call(agent, 'PUT', '/relay', { session: 'hr-helper-v2-43', relayed: ['i-20261023-001000-ab12'] })
-    expect((await call(reader, 'GET', '/relay')).json.relayed['i-20261023-001000-ab12'].at).toBe(first)
+    expect((await call(reader, 'GET', '/relay')).json.relayed['i-20261023-001000-ab12']['hr-helper'].at).toBe(first)
   })
 
   it('читатель отмечаться не может; имя сессии и id проверяются (400 — как у всех тел parseBody)', async () => {
@@ -117,7 +117,7 @@ describe('автопередача по продуктам (OPS-51, фаза 4a)
 
     const all = (await call(owner, 'GET', '/relay')).json
     expect(all.products).toMatchObject({ 'hr-helper': { alive: true, session: 'hr-helper-v2-43' }, taibe: { alive: true, session: 'taibe-coord-1' } })
-    expect(all.relayed['i-20261113-143043-ef29']).toMatchObject({ session: 'taibe-coord-1' })
+    expect(all.relayed['i-20261113-143043-ef29'].taibe).toMatchObject({ session: 'taibe-coord-1' })
   })
 
   it('отметка за чужой продукт — 404, как у несуществующего; сменивший продукт сессия не тащит чужие id', async () => {
@@ -129,7 +129,30 @@ describe('автопередача по продуктам (OPS-51, фаза 4a)
     const hr = (await call(reader, 'GET', '/relay')).json
     expect(hr.sessions.find((s: { session: string }) => s.session === 'taibe-coord-1')).toMatchObject({ product: 'hr-helper' })
     expect(hr.relayed['i-20261113-143043-ef29']).toBeUndefined()
-    expect((await call(taibe, 'GET', '/relay')).json.relayed['i-20261113-143043-ef29']).toMatchObject({ session: 'taibe-coord-1', product: 'taibe' })
+    expect((await call(taibe, 'GET', '/relay')).json.relayed['i-20261113-143043-ef29'].taibe).toMatchObject({ session: 'taibe-coord-1' })
+  })
+
+  it('владелец (*) отмечает только существующий продукт: выдуманный slug — 404 (OPS-69, п. 4)', async () => {
+    const bad = await call(owner, 'PUT', '/relay', { session: 'owner-sess', relayed: ['i-20261113-100000-aa01'], product: 'nonexistent-product' })
+    expect(bad.status).toBe(404)
+    const okSlug = await call(owner, 'PUT', '/relay', { session: 'owner-sess', relayed: ['i-20261113-100000-aa01'], product: 'taibe' })
+    expect(okSlug.status).toBe(200)
+    // Запись под выдуманным продуктом не появилась.
+    const all = (await call(owner, 'GET', '/relay')).json
+    expect(Object.keys(all.products)).not.toContain('nonexistent-product')
+  })
+
+  it('после переноса hr → taibe → hr передача своего продукта не теряется (OPS-69, п. 2)', async () => {
+    const id = 'i-20261113-090000-hrhr'
+    await writeSetting('oq-relay', { sessions: {} })
+    await call(agent, 'PUT', '/relay', { session: 'hr-helper-v2-43', relayed: [id] })
+    await call(taibe, 'PUT', '/relay', { session: 'taibe-coord-1', relayed: [id] })
+    // Вернули в HR: у владельца видны обе передачи — HR и taibe, каждая со своим продуктом.
+    const all = (await call(owner, 'GET', '/relay')).json
+    expect(all.relayed[id]['hr-helper']).toMatchObject({ session: 'hr-helper-v2-43' })
+    expect(all.relayed[id].taibe).toMatchObject({ session: 'taibe-coord-1' })
+    // Актор HR видит только свою передачу — по ней страница и считает stuck.
+    expect((await call(reader, 'GET', '/relay')).json.relayed[id]['hr-helper']).toMatchObject({ session: 'hr-helper-v2-43' })
   })
 
   it('токен taibe с именем сессии HR не трогает запись HR: ключ — сессия и продукт (ревью #173, п. 1)', async () => {
@@ -145,7 +168,7 @@ describe('автопередача по продуктам (OPS-51, фаза 4a)
     await call(agent, 'PUT', '/relay', { session: 'hr-helper-v2-old' })
     const moved = (await call(reader, 'GET', '/relay')).json
     expect(moved.sessions.map((x: { session: string }) => x.session)).toEqual(['hr-helper-v2-old'])
-    expect(moved.relayed['i-20261113-090000-bb02']).toMatchObject({ session: 'hr-helper-v2-old' })
+    expect(moved.relayed['i-20261113-090000-bb02']['hr-helper']).toMatchObject({ session: 'hr-helper-v2-old' })
   })
 
   it('входящее перенесли HR → taibe после передачи: отметка id — последней передачи по продуктам (ревью #173, цепочка)', async () => {
@@ -156,12 +179,12 @@ describe('автопередача по продуктам (OPS-51, фаза 4a)
       'hr-helper-v2-44@hr-helper': { at: t1.toISOString(), product: 'hr-helper', relayed: { 'i-20261113-143043-ef29': t1.toISOString() } },
     } })
     // Внутри продукта — первая передача (t0), а не повтор второй сессии HR.
-    expect((await call(owner, 'GET', '/relay')).json.relayed['i-20261113-143043-ef29']).toMatchObject({ session: 'hr-helper-v2-43', product: 'hr-helper' })
+    expect((await call(owner, 'GET', '/relay')).json.relayed['i-20261113-143043-ef29']['hr-helper']).toMatchObject({ session: 'hr-helper-v2-43' })
     // Сессия taibe передаёт перенесённый пункт позже — владелец и страница видят передачу taibe, wait → stuck идёт от неё.
     await call(taibe, 'PUT', '/relay', { session: 'taibe-coord-1', relayed: ['i-20261113-143043-ef29'] })
-    expect((await call(owner, 'GET', '/relay')).json.relayed['i-20261113-143043-ef29']).toMatchObject({ session: 'taibe-coord-1', product: 'taibe' })
+    expect((await call(owner, 'GET', '/relay')).json.relayed['i-20261113-143043-ef29'].taibe).toMatchObject({ session: 'taibe-coord-1' })
     // Актор HR передачи taibe не видит — у него остаётся своя.
-    expect((await call(reader, 'GET', '/relay')).json.relayed['i-20261113-143043-ef29']).toMatchObject({ session: 'hr-helper-v2-43', product: 'hr-helper' })
+    expect((await call(reader, 'GET', '/relay')).json.relayed['i-20261113-143043-ef29']['hr-helper']).toMatchObject({ session: 'hr-helper-v2-43' })
   })
 
   it('живость по продукту: мёртвая сессия HR не делает живым taibe и наоборот', async () => {

@@ -21,7 +21,7 @@ const TIMEOUTS_DEFAULT = timeoutsFromEnv({});
 export const SESSION_MAX = 1000;
 /** Основной продукт очереди (server/queue/product-boards.ts консоли). */
 const DEFAULT_PRODUCT = 'hr-helper';
-const RELAY_SESSION = new RegExp(`^(?!(?:__proto__|constructor|prototype)$)[A-Za-z0-9._-]{1,${SESSION_MAX}}$`);
+export const RELAY_SESSION = new RegExp(`^(?!(?:__proto__|constructor|prototype)$)[A-Za-z0-9._-]{1,${SESSION_MAX}}$`);
 /** Сколько id принимает одна отметка (relayBeatSchema в консоли). */
 const RELAY_ACK_BATCH = 50;
 const RELAY_POLL_MS = 20_000;
@@ -146,6 +146,14 @@ export async function relayLoop(session, { BASE, TOKEN, api, product = DEFAULT_P
         beat = now;
       }
     } catch (e) {
+      // Токен не видит продукт (или отозван): отметка каждые 20 с била бы в лимит записи 120/мин до конца жизни
+      // процесса. Одна строка в stdout (её читает Monitor) и выход — пусть владелец исправит токен или продукт.
+      const status = Number(e?.status) || Number((/HTTP (\d{3})/.exec(e?.message || '') || [])[1]);
+      if ([401, 403, 404].includes(status)) {
+        process.stdout.write(`Автопередача остановлена: токен не видит продукт ${product} (HTTP ${status}) — ${e.message}\n`,
+          () => process.exit(2));
+        return;
+      }
       process.stderr.write(`[owner-queue-relay] ${e.message}\n`);
     }
     await new Promise((res) => setTimeout(res, RELAY_POLL_MS));

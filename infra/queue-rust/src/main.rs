@@ -829,6 +829,13 @@ async fn api_relay_put(
                 return err_json(StatusCode::UNPROCESSABLE_ENTITY, "Укажите product: токен видит несколько продуктов");
             }
         };
+        // Владелец (`*`) отмечает только существующий продукт (OPS-69, п. 4): выдуманный slug иначе жил бы 24 ч.
+        if matches!(&vis, Vis::All) && beat.product.is_some() {
+            let known = state.store.list_products();
+            if !known.is_empty() && !known.iter().any(|p| p == &product) {
+                return err_json(StatusCode::NOT_FOUND, &format!("Нет такого продукта: {product}"));
+            }
+        }
         match state::relay::beat_relay(&state.store, &beat, &product, &vis, settings::now_ms()) {
             Ok(v) => ok(v),
             Err(e) => write_err_response(&e),
