@@ -550,7 +550,8 @@ def reliability_grid(cfg, store: Store, board: dict, module: str = GLOBAL_MODULE
     показывала 0.50, а совет и доска брали репутацию модели, например 0.25 (AUTO-125)."""
     minimum = float(cfg.get("learning.min_observations", 3) or 0)
     stats = _stats_snapshot(store, module)
-    table = reliability_table(store, module)
+    on_board = {cand["model"] for cands in (board.get("roles") or {}).values() for cand in cands}
+    table = [row for row in reliability_table(store, module) if row["model"] in on_board]
     seen = {(row["model"], row["role"]) for row in table}
     for role, candidates in (board.get("roles") or {}).items():
         for cand in candidates:
@@ -574,7 +575,9 @@ def role_board(cfg, store: Store, module: str = GLOBAL_MODULE) -> dict:
     clouds = cloud_models(cfg)
     minimum = float(cfg.get("learning.min_observations", 3) or 0)
     stats = _stats_snapshot(store, module)
-    models = {m for roster in rosters.values() for m in roster.values()} | {m for m, _r, _mod in stats}
+    # OPS-142: кандидаты — только модели текущих ростеров: снятая с ростеров модель со строками model_stats давала
+    # строки «пары, из которых совет выбирает», в которых совет её уже не выберет.
+    models = {m for roster in rosters.values() for m in roster.values()}
     roles: dict[str, list[dict]] = {}
     for role in BOARD_ROLES:
         rows = []
