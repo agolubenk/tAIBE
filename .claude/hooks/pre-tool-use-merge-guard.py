@@ -430,7 +430,7 @@ def decide(data, get_sessions=live_sessions, get_control=load_control, roots=Non
     sid = str(data.get("session_id", ""))
     roots = main_roots() if roots is None else roots
     start_budget()
-    if (heir := heir_problem(data, get_sessions, get_control)) == "": return None  # одна точная команда (OPS-143)
+    if (heir := heir_problem(data, get_sessions, get_control)) is not None: return heir and f"merge-guard: {heir.lstrip('. ')}" or None
     shellopts.begin(sid, HOME_CLAUDE)  # опции shell из прошлых вызовов этой сессии (SE-236)
 
     found, shell, code = [], [], None
@@ -478,7 +478,7 @@ def decide(data, get_sessions=live_sessions, get_control=load_control, roots=Non
     return (f"merge-guard: {ops[0][0]} — только сессия «Контроля» (d-merge-guard-3010). {why}. "
             "Автор шлёт «PR #n, голова …» линзам, вливает Контроль; срочное — пункт владельцу. Список Контроля — "
             ".claude/merge-guard.json, локально .claude/merge-guard.local.json (правит владелец)."
-            + "".join(dict.fromkeys(d for k, d in found if k == DIRECT)))
+            + "".join(dict.fromkeys(d for k, d in found if k == DIRECT)) + (heir or ""))
 
 
 def main():
