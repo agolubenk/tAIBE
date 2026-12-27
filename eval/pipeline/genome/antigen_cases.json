@@ -1,6 +1,152 @@
 {
+ "long-bash-output": {
+  "fires": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "cat apps/api/package.json",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "git show HEAD:boards/apps/api/src/task/schema.ts",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "rg -n \"export \" apps/api/src",
+     "description": "x"
+    }
+   }
+  ],
+  "quiet": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "cat apps/api/package.json | head -40",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "git show HEAD:file > /tmp/x",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "rg -n \"export \" apps/api/src | head -20",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "cat apps/api/package.json | wc -l",
+     "description": "x"
+    }
+   }
+  ]
+ },
+ "git-quotepath": {
+  "fires": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "git diff --name-only HEAD~1",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "git status --porcelain",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "git ls-files",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "git diff --name-only HEAD~1"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "git status --porcelain"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "git ls-files"
+    }
+   }
+  ],
+  "quiet": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "git -c core.quotePath=false diff --name-only HEAD~1",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "git diff -z --name-only",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "git status",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "git -c core.quotePath=false diff --name-only HEAD~1"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "git diff -z --name-only"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "git status"
+    }
+   }
+  ]
+ },
  "git-replay": {
   "fires": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "git replay --onto main topic",
+     "description": "x"
+    }
+   },
    {
     "tool": "Bash",
     "input": {
@@ -12,13 +158,934 @@
    {
     "tool": "Bash",
     "input": {
+     "command": "git log --oneline -1\necho replay done",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
      "command": "git rebase --onto main topic"
+    }
+   }
+  ]
+ },
+ "zsh-colon": {
+  "fires": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "R=refs/remotes/pr/1; git show \"$R:apps/x.ts\"",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "git show $B:eval/nerve/config.json",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "git show $t:src/setconf.c",
+     "description": "x"
+    }
+   }
+  ],
+  "quiet": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "git show \"${R}:apps/x.ts\"",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "git show \"$R:infra/x.yml\"",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "PATH=$PATH:/usr/bin",
+     "description": "x"
+    }
+   }
+  ]
+ },
+ "zsh-split": {
+  "fires": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "for f in $files; do echo $f; done",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "for p in ${P}\ndo ps -p $p; done",
+     "description": "x"
+    }
+   }
+  ],
+  "quiet": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "for f in $(git ls-files); do :; done",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "for f in ${=files}; do :; done",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "for f in \"$@\"; do :; done",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "for d in $S/wt-1 $S/wt-2; do :; done",
+     "description": "x"
+    }
+   }
+  ]
+ },
+ "zsh-glob": {
+  "fires": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "grep -rn extraFields apps/api/src --include=*.ts | head",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "grep -r x --exclude-dir=*.cache .",
+     "description": "x"
+    }
+   }
+  ],
+  "quiet": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "grep -rn extraFields apps/api/src --include='*.ts'",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "grep -rn x \"--include=*.sh\" .",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "ls $S/*.jsonl",
+     "description": "x"
+    }
+   }
+  ]
+ },
+ "zsh-equals": {
+  "fires": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "git log -1; echo ====; git status",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "echo ==",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "ls && echo -n ===== x",
+     "description": "x"
+    }
+   }
+  ],
+  "quiet": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "echo '===='",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "echo \"== $x\"",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "[[ $a == b ]] && echo eq",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "python3 -c \"print(1 == 1)\"",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "echo ---",
+     "description": "x"
+    }
+   }
+  ]
+ },
+ "zsh-cmd-var": {
+  "fires": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "G=\"git -C /a/b\"; $G status",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "N=\"python3 -I eval/nerve/nerve.py emit\"\n$N coord \"x\"",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "S=\"git -C wt show origin/main:apps\"; $S/src/a.ts",
+     "description": "x"
+    }
+   }
+  ],
+  "quiet": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "G=(git -C /a/b); $G status",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "PY=/usr/bin/python3; $PY x.py",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "D=\"/a/b c\"; ls \"$D\"",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "g(){ git -C \"$W\" \"$@\"; }; g status",
+     "description": "x"
+    }
+   }
+  ]
+ },
+ "zsh-jq-glob": {
+  "fires": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "gh pr view 1 --json headRefOid --jq .headRefOid[0:8]",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "cat a.json | jq .items[0]",
+     "description": "x"
+    }
+   }
+  ],
+  "quiet": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "gh pr view 1 --json headRefOid --jq '.headRefOid[0:8]'",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "jq '.items[0]' a.json",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "gh pr view 1 --json state --jq .state",
+     "description": "x"
+    }
+   }
+  ]
+ },
+ "unittest-isolated": {
+  "fires": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "python3 -I -m unittest test_genome",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "cd eval/tools && python3 -I -m unittest -q test_lineage",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "/usr/bin/python3 -I -m unittest eval/tools/test_spawn_session.py",
+     "description": "x"
+    }
+   }
+  ],
+  "quiet": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "python3 -I -m unittest discover -s eval/pipeline -p 'test_*.py'",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "python3 -m unittest test_genome",
+     "description": "x"
+    }
+   }
+  ]
+ },
+ "monitor-pipe": {
+  "fires": [
+   {
+    "tool": "Monitor",
+    "input": {
+     "command": "tail -f log | grep ERROR"
+    }
+   }
+  ],
+  "quiet": [
+   {
+    "tool": "Monitor",
+    "input": {
+     "command": "tail -f log | grep --line-buffered ERROR"
+    }
+   },
+   {
+    "tool": "Monitor",
+    "input": {
+     "command": "while true; do n=$(ps ax | grep -c claude); echo $n; sleep 60; done"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "tail -f log | grep ERROR",
+     "description": "x"
+    }
+   }
+  ]
+ },
+ "mem-gate-pipe": {
+  "fires": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "mem-gate.sh heavy | tail -1 && npm test",
+     "description": "x"
+    }
+   }
+  ],
+  "quiet": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "mem-gate.sh heavy && npm test",
+     "description": "x"
+    }
+   }
+  ]
+ },
+ "git-worktree-cd": {
+  "fires": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "cd worktrees/fix/x && git push",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "cd /a/worktrees/fix/x; git status",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "cd /a/worktrees/fix/x\ngit add -A",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "cd .. && git push",
+     "description": "x"
+    }
+   }
+  ],
+  "quiet": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "cd /a/worktrees/fix/x && git status",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "git -C /a/worktrees/fix/x status",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "cd .. && git log -1",
+     "description": "x"
+    }
+   }
+  ]
+ },
+ "mutant-checkout": {
+  "fires": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "git checkout -- src/a.ts",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "sed -i \"\" s/a/b/ f; run; git -C $W restore --source=HEAD -- f",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "bash -c 'git checkout -- src/a.ts'",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "if x; then git restore --source=HEAD -- f; fi",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "xargs -n1 git checkout -- < list",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "ssh host 'cd r && git checkout -- a'",
+     "description": "x"
+    }
+   }
+  ],
+  "quiet": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "git -C $W checkout -- docs/engineering/packages-manifest.md",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "git checkout -b feat/x",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "echo \"then use git checkout -- file\"",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "grep -n \"git checkout -- \" notes.md",
+     "description": "x"
+    }
+   }
+  ]
+ },
+ "t-boards-vitest": {
+  "fires": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "cd t-boards/apps/api && npx vitest run",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "cd ~/d/tAIBE/boards/apps/web && npx vitest run",
+     "description": "x"
+    }
+   }
+  ],
+  "quiet": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "cd apps/frontend && npx vitest run src/x",
+     "description": "x"
+    }
+   }
+  ]
+ },
+ "vps-volume": {
+  "fires": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "docker compose down -v",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "docker volume prune -f",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "mcp__owner-queue__oq_put",
+    "input": {
+     "id": "s-x",
+     "cmd": "docker compose -p tb down -v"
+    }
+   }
+  ],
+  "quiet": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "docker compose -p tb up -d\n/etc/wg/rules.sh down wg0; cp -a a b -v",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "docker compose down",
+     "description": "x"
+    }
+   }
+  ]
+ },
+ "owner-s-command": {
+  "fires": [
+   {
+    "tool": "mcp__owner-queue__oq_put",
+    "input": {
+     "id": "s-x",
+     "cmd": "echo"
+    }
+   }
+  ],
+  "quiet": [
+   {
+    "tool": "mcp__owner-queue__oq_put",
+    "input": {
+     "id": "m-1",
+     "body": "x"
+    }
+   }
+  ]
+ },
+ "oq-note-echo": {
+  "fires": [
+   {
+    "tool": "mcp__owner-queue__oq_get",
+    "input": {
+     "id": "c-tb-ui-check"
+    }
+   },
+   {
+    "tool": "mcp__owner-queue__oq_list",
+    "input": {
+     "kind": "checks"
+    }
+   }
+  ],
+  "quiet": [
+   {
+    "tool": "mcp__owner-queue__oq_get",
+    "input": {
+     "id": "m-1"
+    }
+   }
+  ]
+ },
+ "curl-hook": {
+  "fires": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "curl -s http://x",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "x=$(curl -s -o /dev/null -w %{http_code} http://x)",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "for u in a b; do cu''rl -s $u; done",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "time curl -sI http://x",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "env -i HOME=/x curl -s http://x",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "ssh vps 'curl -s localhost:3000'",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "sudo curl -o f http://x",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "bash -lc \"curl -s http://x\"",
+     "description": "x"
+    }
+   }
+  ],
+  "quiet": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "grep -nE \"curl .*http\" f.sh",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "echo \"uses curl here\"",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "brew install curl",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "man curl",
+     "description": "x"
+    }
+   }
+  ]
+ },
+ "git-history-rewrite": {
+  "fires": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "git commit -q --amend -m x",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "git -C /w push -q --force-with-lease origin fix/a",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "git push -f origin fix/a",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "bash -c 'git commit --amend --no-edit'",
+     "description": "x"
+    }
+   }
+  ],
+  "quiet": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "git commit -m x && git push origin fix/a",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "echo \"git push --force\"",
+     "description": "x"
+    }
+   }
+  ]
+ },
+ "stale-binary": {
+  "fires": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "~/.vscode/extensions/anthropic.claude-code-2.1.311-darwin-arm64/claude -p x",
+     "description": "x"
+    }
+   }
+  ],
+  "quiet": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "claude -p x",
+     "description": "x"
     }
    }
   ]
  },
  "pr-merge": {
   "fires": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "gh pr merge 445 --squash --match-head-commit abc",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "GH_TOKEN=x gh pr merge 1",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "gh_token=x gh pr merge 1",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "bash -c \"gh pr merge 1 --squash\"",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "ssh -i k host 'cd r && gh pr merge 1'",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "if ok; then gh pr merge 1; fi",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "for n in 1 2; do gh pr merge $n; done",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "time gh pr merge 1",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "echo 1 | xargs -I{} gh pr merge {}",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "sudo -u ci gh pr merge 1",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "command gh pr merge 1",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "env GH_TOKEN=x gh pr merge 1",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "nohup gh pr merge 1 &",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "x=$(gh pr merge 1)",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "gh -R o/r pr merge 1",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "ls\ngh pr merge 1",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "true && gh pr merge 1",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "eval \"gh pr merge 1\"",
+     "description": "x"
+    }
+   },
    {
     "tool": "Bash",
     "input": {
@@ -30,29 +1097,302 @@
    {
     "tool": "Bash",
     "input": {
+     "command": "printf 'gh pr merge 1\\n' > m.sh",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "gh pr view 445",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "x=1 # gh pr merge 1",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "echo \"gh pr merge\"",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "grep -rn \"gh pr merge\" .claude/hooks",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "git log --grep='gh pr merge'",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "cat <<'MD' > b.md\nМёрж: `gh pr merge 1` — только Контроль\nMD",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "printf '| `gh pr merge 1` | 25 |\\n'",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
      "command": "gh pr view 445 --json mergeable"
     }
    }
   ]
  },
- "dnm-label-remove": {
+ "toolsearch-big-context": {
+  "fires": [
+   {
+    "tool": "ToolSearch",
+    "input": {
+     "query": "select:Monitor",
+     "max_results": 1
+    },
+    "context": 100000
+   },
+   {
+    "tool": "ToolSearch",
+    "input": {
+     "query": "notebook jupyter"
+    },
+    "context": 812000
+   }
+  ],
+  "quiet": [
+   {
+    "tool": "ToolSearch",
+    "input": {
+     "query": "select:Monitor",
+     "max_results": 1
+    },
+    "context": 60000
+   },
+   {
+    "tool": "ToolSearch",
+    "input": {
+     "query": "select:Monitor"
+    }
+   },
+   {
+    "tool": "ToolSearch",
+    "input": {
+     "query": "select:Monitor"
+    },
+    "context": 99999
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "echo ToolSearch",
+     "description": "x"
+    }
+   }
+  ]
+ },
+ "long-wait": {
+  "fires": [
+   {
+    "tool": "Monitor",
+    "input": {
+     "command": "nerve tap",
+     "timeout_ms": 3600000
+    }
+   },
+   {
+    "tool": "Monitor",
+    "input": {
+     "command": "tail -f x",
+     "timeout_ms": 3300001
+    }
+   },
+   {
+    "tool": "Monitor",
+    "input": {
+     "command": "tail -f x",
+     "timeout_ms": 3350000
+    }
+   },
+   {
+    "tool": "Monitor",
+    "input": {
+     "command": "tail -f x",
+     "timeout_ms": 86400000
+    }
+   },
+   {
+    "tool": "Monitor",
+    "input": {
+     "command": "tail -f x",
+     "persistent": true
+    }
+   },
+   {
+    "tool": "ScheduleWakeup",
+    "input": {
+     "delaySeconds": 3600,
+     "reason": "x",
+     "prompt": "x"
+    }
+   },
+   {
+    "tool": "ScheduleWakeup",
+    "input": {
+     "delaySeconds": 3301,
+     "reason": "x",
+     "prompt": "x"
+    }
+   },
+   {
+    "tool": "ScheduleWakeup",
+    "input": {
+     "delaySeconds": 3400.5,
+     "reason": "x",
+     "prompt": "x"
+    }
+   }
+  ],
+  "quiet": [
+   {
+    "tool": "Monitor",
+    "input": {
+     "command": "nerve tap",
+     "timeout_ms": 1800000
+    }
+   },
+   {
+    "tool": "Monitor",
+    "input": {
+     "command": "tail -f x",
+     "timeout_ms": 3300000
+    }
+   },
+   {
+    "tool": "Monitor",
+    "input": {
+     "command": "tail -f x",
+     "timeout_ms": 340000
+    }
+   },
+   {
+    "tool": "Monitor",
+    "input": {
+     "command": "tail -f x",
+     "persistent": false,
+     "timeout_ms": 60000
+    }
+   },
+   {
+    "tool": "ScheduleWakeup",
+    "input": {
+     "delaySeconds": 1800,
+     "reason": "x",
+     "prompt": "x"
+    }
+   },
+   {
+    "tool": "ScheduleWakeup",
+    "input": {
+     "delaySeconds": 3300,
+     "reason": "x",
+     "prompt": "x"
+    }
+   },
+   {
+    "tool": "ScheduleWakeup",
+    "input": {
+     "stop": true
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "sleep 3600; echo \"timeout_ms\": 3600000",
+     "description": "x"
+    }
+   }
+  ]
+ },
+ "gh-list-limit": {
   "fires": [
    {
     "tool": "Bash",
     "input": {
-     "command": "gh pr edit 390 --remove-label do-not-merge"
+     "command": "gh pr list --state open --json number,title",
+     "description": "x"
     }
    },
    {
     "tool": "Bash",
     "input": {
-     "command": "gh pr edit 412 --remove-label do-not-merge && gh pr merge 412 --squash --match-head-commit abc1234"
+     "command": "gh pr list -R o/r --json number",
+     "description": "x"
     }
    },
    {
     "tool": "Bash",
     "input": {
-     "command": "gh --repo org/app pr edit 7 --remove-label \"needs-lens,do-not-merge\""
+     "command": "gh issue list",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "gh run list --json status",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "x=$(gh pr list --state all --json number)",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "gh pr list --state open | wc -l",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "gh pr list --json number --jq '.[] | .number'",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "gh --repo o/r pr list",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "gh pr list --base dev --json number",
+     "description": "x"
     }
    }
   ],
@@ -60,25 +1400,85 @@
    {
     "tool": "Bash",
     "input": {
-     "command": "gh pr edit 390 --add-label do-not-merge"
+     "command": "gh pr list --limit 500 --state open",
+     "description": "x"
     }
    },
    {
     "tool": "Bash",
     "input": {
-     "command": "gh pr edit 390 --remove-label needs-lens"
+     "command": "gh pr list -L 50",
+     "description": "x"
     }
    },
    {
     "tool": "Bash",
     "input": {
-     "command": "gh pr view 390 --json labels --jq '.labels[].name' | grep do-not-merge"
+     "command": "gh pr list -L50",
+     "description": "x"
     }
    },
    {
     "tool": "Bash",
     "input": {
-     "command": "grep -rn 'remove-label do-not-merge' docs"
+     "command": "gh pr list --limit=500",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "gh pr list --head fix/a --state all --json number",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "gh pr list --search \"SE-92 in:title\" --state all",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "gh run list -w eval-ci.yml",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "gh pr view 12",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "echo \"gh pr list\"",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "grep -rn \"gh pr list\" eval",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "gh pr list --assignee @me",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "gh issue list -a @me --state open",
+     "description": "x"
     }
    }
   ]
@@ -90,6 +1490,13 @@
     "input": {
      "taskId": "x",
      "workspaceId": "w"
+    }
+   },
+   {
+    "tool": "mcp__hub__t-boards_1mcp_list_task_comments",
+    "input": {
+     "taskId": "x",
+     "budget": 2500
     }
    },
    {
@@ -121,6 +1528,27 @@
    {
     "tool": "Bash",
     "input": {
+     "command": "gh pr view 445",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "gh -R o/r pr view 12 --json state",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "bash -c \"gh pr view 1\"",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
      "command": "gh pr view 445"
     }
    },
@@ -132,6 +1560,41 @@
    }
   ],
   "quiet": [
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "python3 -I eval/tools/cm.py pr 172",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "gh pr diff 445",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "gh pr checks 445",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "echo \"gh pr view 1\"",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "grep -rn \"gh pr view\" docs",
+     "description": "x"
+    }
+   },
    {
     "tool": "Bash",
     "input": {
@@ -152,24 +1615,45 @@
    }
   ]
  },
- "git-quotepath": {
+ "dnm-label-remove": {
   "fires": [
    {
     "tool": "Bash",
     "input": {
-     "command": "git diff --name-only HEAD~1"
+     "command": "gh pr edit 390 --remove-label do-not-merge",
+     "description": "x"
     }
    },
    {
     "tool": "Bash",
     "input": {
-     "command": "git status --porcelain"
+     "command": "gh pr edit 412 --remove-label do-not-merge && gh pr merge 412 --squash --match-head-commit a1",
+     "description": "x"
     }
    },
    {
     "tool": "Bash",
     "input": {
-     "command": "git ls-files"
+     "command": "gh --repo org/app pr edit 7 --remove-label \"needs-lens,do-not-merge\"",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "gh pr edit 390 --remove-label do-not-merge"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "gh pr edit 412 --remove-label do-not-merge && gh pr merge 412 --squash --match-head-commit abc1234"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "gh --repo org/app pr edit 7 --remove-label \"needs-lens,do-not-merge\""
     }
    }
   ],
@@ -177,19 +1661,53 @@
    {
     "tool": "Bash",
     "input": {
-     "command": "git -c core.quotePath=false diff --name-only HEAD~1"
+     "command": "gh pr edit 390 --add-label do-not-merge",
+     "description": "x"
     }
    },
    {
     "tool": "Bash",
     "input": {
-     "command": "git diff -z --name-only"
+     "command": "gh pr edit 390 --remove-label needs-lens",
+     "description": "x"
     }
    },
    {
     "tool": "Bash",
     "input": {
-     "command": "git status"
+     "command": "gh pr view 390 --json labels --jq '.labels[].name' | grep do-not-merge",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "grep -rn 'remove-label do-not-merge' docs",
+     "description": "x"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "gh pr edit 390 --add-label do-not-merge"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "gh pr edit 390 --remove-label needs-lens"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "gh pr view 390 --json labels --jq '.labels[].name' | grep do-not-merge"
+    }
+   },
+   {
+    "tool": "Bash",
+    "input": {
+     "command": "grep -rn 'remove-label do-not-merge' docs"
     }
    }
   ]

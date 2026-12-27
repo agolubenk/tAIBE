@@ -52,6 +52,7 @@ from merge_guard_tmux import TMUX, classify_tmux  # noqa: E402  окна сес�
 from merge_guard_crash import crash_verdict  # noqa: E402  сбой decide — роли отказ (SE-152); сбой разбора — в settled
 from merge_guard_home import HOME_WRITE, MORE_WRITES, home_protected  # noqa: E402  файлы ~, которые shell выполняет до команды (SE-98)
 from merge_guard_line import GUARDED_CLAUDE_DIRS, GUARDED_CLAUDE_FILES, JOINED_LINEAGE, lineage_path  # noqa: E402  линия сессии и код линии (TB-120)
+import merge_guard_shellopts as shellopts  # noqa: E402  опции shell из прошлых вызовов Bash (SE-236)
 
 
 FALLBACK = re.compile(  # разбор упал — защищённой считается команда, где есть хоть один из этих признаков
@@ -105,11 +106,11 @@ READS = re.compile(r"\.read|read_text|readFile|load|open\(|glob|listdir|scandir|
 
 
 def path_vars(lines, cwd, roots):
-    """Имена переменных, которым присвоен защищённый путь (не содержимое файла: строки с чтением не берутся)."""
+    """Имена переменных с защищённым путём (не из чтения): .claude/…, lineage… и файлы ~ по HOME_WRITE (SE-169)."""
     names = set()
     for ln in lines:
         m = PATH_VAR.match(ln)
-        if m and not READS.search(ln) and (JOINED_CLAUDE.search(ln) or any(
+        if m and not READS.search(ln) and (JOINED_CLAUDE.search(ln) or HOME_WRITE.search(ln) or any(
                 protected_path(x.group(0), cwd, roots) for x in re.finditer(r"[\w./~-]*(\.claude/[\w./-]+|eval/tools/lineage[\w./-]*)", ln, re.I))):
             names.add(m.group(1))
     return names
@@ -329,8 +330,7 @@ def classify_argv(a, cwd, roots, depth, git_env, whole=("", "", False, None, (""
     http = lambda x: classify_http(x, cwd)  # noqa: E731
     kind = {"gh": lambda x: classify_gh(x, cwd, written), "curl": http, "wget": http, "http": http,
             "xh": http}.get(a[0], classify_tmux)(a)  # остальные — tmux и хвост его цепочки `\;` (OPS-82)
-    if a[0] == "git":
-        kind = classify_git(a, cwd, env_config=git_env)
+    if a[0] == "git": kind = classify_git(a, cwd, env_config=git_env)
     if "$" in exe or SUBST in exe:  # имя не видно: `$GH pr merge 1`, `$(echo gh) pr merge 1`, `${G/x/gh}` — как gh, git, curl
         hidden = not whole[2] and (SUBST in exe or "*" in hid or any(n in hid for n in VAR.findall(exe)))  # не с диска
         if depth < 3 and SUBST_AT.search(exe):  # `$(cat c.txt)`, `x=$(cat c.txt); $x`: слова команды — текст файла
@@ -346,8 +346,7 @@ def classify_argv(a, cwd, roots, depth, git_env, whole=("", "", False, None, (""
             found += classify_argv(normalize(tail), cwd, roots, depth, git_env, whole, tail[0], stdin_files, procs, hid)
     if kind:
         found.append((kind, " ".join(a)[:120]))
-    if a[0] == "claude" and hooks_off(a):
-        found.append(("file", "claude без хуков проекта (disableAllHooks, --setting-sources без project)"))
+    if a[0] == "claude" and hooks_off(a): found.append(("file", "claude без хуков проекта (disableAllHooks, --setting-sources без project)"))
     found += write_target_findings(write_targets(a), cwd, roots, protected_path, whole[4][1], whole[0])
     return found + link_findings(a, cwd, roots, protected_path, HOME_CLAUDE, whole, (procs or {}).get(SUBS, ()), hid)  # IS-249
 
@@ -357,6 +356,7 @@ def classify_bash(cmd, cwd, roots, depth=0, git_env=False, disk=False, written=N
     имена, что пишет команда (дополняется), part — тело `$(…)`/маски: не верхний уровень, опасный комментарий цел;
     alt — второе прочтение комментариев (comment_readings, SE-82). Знак комментария мог смениться (keep — до текста:
     `histchars=…; source x`; текст называет настройку — comment_char_may_change, SE-77): разбор и без снятия (raw)."""
+    if depth == 0: shellopts.record(cmd)
     if raw is None and (keep or CHANGED in (written or ()) or comment_char_may_change(cmd + "\n" + (outer[1] if outer else ""))):  # только raw — код за `'` в комментарии
         return [f for r in (False, True) for f in classify_bash(cmd, cwd, roots, depth, git_env, disk, written, outer, part, alt, keep, r)]
     fresh, written = written is None, set() if written is None else written
@@ -431,6 +431,7 @@ def decide(data, get_sessions=live_sessions, get_control=load_control, roots=Non
     sid = str(data.get("session_id", ""))
     roots = main_roots() if roots is None else roots
     start_budget()
+    shellopts.begin(sid, HOME_CLAUDE)  # опции shell из прошлых вызовов этой сессии (SE-236)
 
     found, shell, code = [], [], None
     if tool in ("Bash", "Monitor"):
@@ -461,8 +462,7 @@ def decide(data, get_sessions=live_sessions, get_control=load_control, roots=Non
         found += got  # разобрана до ошибки — находки этой части, и грубый признак, как у неразобранной
         if partial and FALLBACK.search(cmd):
             return f"merge-guard: команду не разобрать ({why}), а в ней признак защищённого действия. Разбейте её на простые команды."
-    if code is not None:
-        found += interp_found(code, cwd, roots)
+    if code is not None: found += interp_found(code, cwd, roots)
     if files := [d for k, d in found if k == "file"]:  # файл не длиннее 500 строк (01-base) — проверки через :=
         return (f"merge-guard: {files[0]} — законы, настройки хуков, реестр сессий или файлы git (якорь refs/remotes). "
                 "Правка только с «да» владельца: через PR из worktree или руками владельца.")

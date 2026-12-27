@@ -193,6 +193,21 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(only_later['next'], [])
         self.assertIn('Не бери работу вне плана', q.render_plan(only_later))
 
+    def test_track_keeps_only_its_lane_rows_before_gluing(self):
+        """SE-206: two rows share a card and carry different tracks — the lane sees its own row first."""
+        docs = [row('w-taibe-lane-backend', [card('BE-1'), card('SH-1', s='urgent')], track='backend'),
+                row('w-taibe-lane-frontend', [card('FE-1'), card('SH-1', s='urgent')], track='frontend')]
+        root = os.path.join(HERE, '..', '..')
+        front = q.plan('taibe', root=root, docs=docs, today='2026-12-25', tracks=['frontend'])
+        self.assertEqual([i['key'] for i in front['next']], ['SH-1', 'FE-1'])
+        self.assertEqual(front['next'][0]['row'], 'w-taibe-lane-frontend')
+        both = q.plan('taibe', root=root, docs=docs, today='2026-12-25')
+        self.assertEqual([i['key'] for i in both['next']], ['SH-1', 'BE-1', 'FE-1'])  # no flag — as before
+        none = q.plan('taibe', root=root, docs=docs, today='2026-12-25', tracks=['nope'])
+        self.assertEqual(none['next'], [])
+        self.assertEqual(none['rows'], 0)
+        self.assertIn('строк с track=nope нет', q.render_plan(none))
+
     def test_plan_keeps_a_row_with_an_unreadable_plan_start(self):
         res = q.plan('taibe', root=os.path.join(HERE, '..', '..'),
                      docs=[row('w-taibe-a', [card('TB-1')], planStart='soon')], today='2026-12-25')

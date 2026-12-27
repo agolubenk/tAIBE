@@ -155,7 +155,7 @@ class Sys:
 
     def procs(self):
         out = subprocess.run(["ps", "-A", "-ww", "-o", "pid=,ppid=,pgid=,stat=,tty=,lstart=,command="],
-                             capture_output=True, text=True, env=C_ENV, check=True).stdout
+                             capture_output=True, text=True, errors="replace", env=C_ENV, check=True).stdout
         res = {}
         for ln in out.splitlines():
             t = ln.split(None, 10)
@@ -170,7 +170,7 @@ class Sys:
 
     def alive(self, p):
         """Жив ли p (старт тот же — тот же процесс) без полного ps -A: ≈3 мс CPU вместо ≈355 мс (замер роли 6)."""
-        r = subprocess.run(["ps", "-o", "stat=,lstart=", "-p", str(p.pid)], capture_output=True, text=True, env=C_ENV)
+        r = subprocess.run(["ps", "-o", "stat=,lstart=", "-p", str(p.pid)], capture_output=True, text=True, errors="replace", env=C_ENV)
         t = r.stdout.split(None, 1)
         return len(t) == 2 and not t[0].startswith("Z") and norm(t[1]) == norm(p.start)
 
@@ -187,7 +187,7 @@ class Sys:
     def env_line(self, pid):
         """TAIBE_LINEAGE из окружения процесса (ps -E: только свои процессы). Последнее вхождение — окружение
         печатается после аргументов, а в аргументах (первое сообщение) могло встретиться то же слово."""
-        r = subprocess.run(["ps", "-E", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True,
+        r = subprocess.run(["ps", "-E", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, errors="replace",
                            env=C_ENV)
         vals = [tok.split("=", 1)[1] for tok in r.stdout.split() if tok.startswith("TAIBE_LINEAGE=")]
         return vals[-1] if vals else None

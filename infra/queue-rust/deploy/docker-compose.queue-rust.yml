@@ -5,6 +5,8 @@
 services:
   queue-rust:
     image: ${QUEUE_RUST_IMAGE:?QUEUE_RUST_IMAGE не задан — дайджест из CI tAIBE (queue-rust-image.yml)}
+    # ops.db (0600) и /app/data/oq-files в томе принадлежат uid консоли (node=1000) — под ним и читаем.
+    user: "1000:1000"
     environment:
       # Та же база, что у ops-console (OQ_STORE=pg): docs/events в oq.*, токены/продукты — SQLite консоли.
       OQ_STORE: ${OQ_STORE:-pg}
