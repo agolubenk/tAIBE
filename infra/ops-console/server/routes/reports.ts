@@ -1,12 +1,13 @@
 /** Отчёты для ИИ-совета директоров: история, предпросмотр, ручная отправка. */
 import { Hono } from 'hono'
-import { desc, eq } from 'drizzle-orm'
+import { count, desc, eq } from 'drizzle-orm'
 import { z } from 'zod'
 import { getDb } from '../db/client'
 import { reports } from '../db/schema'
 import { apiError, type AppEnv } from '../http-types'
 import { requireRole } from '../auth/middleware'
-import { parseBody, parseId } from '../lib/validate'
+import { parseBody, parseId, parseQuery } from '../lib/validate'
+import { clampedWindow, pageFields, pagingQuery } from '../lib/paging'
 import { buildReport } from '../reports/build'
 import { generateAndSend } from '../reports/deliver'
 
@@ -14,7 +15,10 @@ const periodSchema = z.object({ period: z.enum(['daily', 'weekly']).default('dai
 
 export const reportRoutes = new Hono<AppEnv>()
   .get('/', async (c) => {
-    const rows = await getDb()
+    const paging = parseQuery(c, pagingQuery)
+    const db = getDb()
+    const win = await clampedWindow(paging, 60, async () => (await db.select({ n: count() }).from(reports))[0]?.n ?? 0)
+    const rows = await db
       .select({
         id: reports.id,
         period: reports.period,
@@ -26,9 +30,11 @@ export const reportRoutes = new Hono<AppEnv>()
         createdAt: reports.createdAt,
       })
       .from(reports)
-      .orderBy(desc(reports.createdAt))
-      .limit(60)
+      .orderBy(desc(reports.createdAt), desc(reports.id))
+      .limit(win.limit)
+      .offset(win.offset)
     return c.json({
+      ...pageFields(win.paging, win.total ?? rows.length),
       reports: rows.map((r) => ({
         ...r,
         periodStart: r.periodStart.getTime(),

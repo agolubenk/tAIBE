@@ -94,6 +94,20 @@ class ChecksTest(unittest.TestCase):
             with self.subTest(line):
                 self.assertEqual(secrets_scan.scan_line(line), [])
 
+    def test_secrets_route_path_is_not_a_secret(self):
+        # OPS-90: a route path under a bare `password` name (ASSIGNED had no path filter, only NAMED did).
+        for line in ('password: "/tb/reauth/password",', 'password: "/api/auth/reset/password"',
+                     'passwd = ./secrets/db_password', 'password = ~/secrets/db_password',
+                     'SECRET=/run/tb-secrets/postgres_password:ro'):
+            with self.subTest(line):
+                self.assertEqual(secrets_scan.scan_line(line), [])
+        # A key after the same name is still found, also glued to a path or with capitals.
+        key = 'Qz8Lm4' + 'Rt7Wx2Ny5Kp9Bv3'
+        for line in ('password: "%s"' % key, 'password: "/run/x/%s"' % key, 'password: "//host/%s"' % key,
+                     'password: "/AbCdEfGhIjKlMnOpQrSt"'):
+            with self.subTest(line):
+                self.assertEqual(len(secrets_scan.scan_line(line)), 1)
+
     def test_secrets_env_name_after_lowercase_prefix(self):
         # TB-136 security lens: found on b3e63b792, missed on 6ff80cf69.
         value = 'Qz8Lm4' + 'Rt7Wx2Ny5Kp9Bv3'
@@ -466,6 +480,7 @@ class ChecksTest(unittest.TestCase):
 
     def test_data(self):
         write(self.root, 'bad.json', '{"a": 1,}')
+        write(self.root, 'dup.json', '{"a": 1, "a": 2}')
         write(self.root, 'tsconfig.json', '{ // comments are fine here\n}')
         write(self.root, 'log.jsonl', '{"a": 1}\nnot json\n')
         write(self.root, 'eval/board/plan-1.json', json.dumps({'projects': [{'key': 'P', 'cards': [
@@ -481,6 +496,8 @@ class ChecksTest(unittest.TestCase):
         got = self.findings('data')
         paths = {(p, m) for _, level, p, m in got if level == 'error'}
         self.assertIn(('bad.json', 'invalid JSON'), paths)
+        raw = self.findings_raw('data')
+        self.assertTrue(any(f.path == 'dup.json' and "duplicate key 'a'" in f.message for f in raw))
         self.assertNotIn(('tsconfig.json', 'invalid JSON'), paths)
         self.assertIn(('log.jsonl', 'invalid JSON line'), paths)
         plan = {m for p, m in paths if p == 'eval/board/plan-1.json'}

@@ -1,6 +1,7 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
 import { labelTable, taskTable } from "../../database/schema";
 import { publishEvent } from "../../events";
+import { runInBackground } from "../../events/in-flight";
 import { syncLabelToGitea } from "../../plugins/gitea/utils/sync-label-to-gitea";
 import { syncLabelToGitHub } from "../../plugins/github/utils/sync-label-to-github";
 import { syncLabelToGitlab } from "../../plugins/gitlab/utils/sync-label-to-gitlab";
@@ -50,9 +51,10 @@ async function attachToTasks(
           syncLabelToGitea,
           syncLabelToGitlab,
         ]) {
-          sync(taskId, label.name, label.color).catch((error: unknown) => {
-            console.error("Failed to sync an approved label:", error);
-          });
+          runInBackground(
+            "Failed to sync an approved label:",
+            sync(taskId, label.name, label.color),
+          );
         }
       }
     },

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { eq } from 'drizzle-orm'
 import { api, freshApp, login } from './helpers'
 import { getDb } from '../server/db/client'
-import { alerts, deploys, users } from '../server/db/schema'
+import { alerts, deployProgress, deploys, users } from '../server/db/schema'
 import { hashPassword } from '../server/lib/crypto'
 import { observe } from '../server/alerts/store'
 
@@ -71,6 +71,44 @@ describe('инцидент: работа дежурного', () => {
     expect(dep.deploys[0].incident).toEqual({ incidentId: a.incidentId, afterMin: 4 })
     expect(dep.source).toMatchObject({ lastSyncAt: null, lastSyncOk: false })
     expect(dep.avgOf).toBe(1)
+  })
+
+  it('связанные факты: идущий деплой — первым, с шагом и длительностью, затем завершённые', async () => {
+    const owner = api(app, await login(app))
+    const now = Date.now()
+    const sha = 'abcdef1234567890abcdef1234567890abcdef12'
+    await getDb()
+      .insert(deploys)
+      .values([
+        { runKey: '11', workflow: 'deploy-contabo.yml', status: 'completed', conclusion: 'success', title: 'v2.14.0', headSha: sha.slice(0, 12), startedAt: new Date(now - 12 * 60_000), finishedAt: new Date(now - 4 * 60_000), createdAt: new Date() },
+        { runKey: '12', workflow: 'deploy-contabo.yml', status: 'in_progress', conclusion: null, title: 'v2.15.0', headSha: sha.slice(0, 12), startedAt: new Date(now - 9 * 60_000), finishedAt: null, createdAt: new Date() },
+      ])
+    await getDb()
+      .insert(deployProgress)
+      .values({
+        agentId: 'agent-1',
+        deployId: `${sha}-${Math.floor(now / 1000) - 540}`,
+        sha,
+        status: 'running',
+        startedAt: new Date(now - 9 * 60_000),
+        summaryJson: JSON.stringify({
+          phases: [
+            { key: 'preflight', status: 'ok', startedAt: Math.floor(now / 1000) - 540, endedAt: Math.floor(now / 1000) - 535, rc: 0 },
+            { key: 'build', status: 'running', startedAt: Math.floor(now / 1000) - 535, endedAt: null, rc: null },
+          ],
+          checks: [],
+          rollback: null,
+        }),
+        eventsJson: '[]',
+        lastSeq: 3,
+        lastEventTs: now,
+        lastEventAt: new Date(now),
+        createdAt: new Date(now),
+      })
+    const a = await criticalAlert()
+    const facts = (await owner.get(`/incidents/${a.incidentId}`)).json.facts as Array<{ kind: string; text: string }>
+    expect(facts[0]).toMatchObject({ kind: 'deploy', text: expect.stringMatching(/Деплой «v2\.15\.0» идёт \d+ мин — шаг: Сборка, миграции, подъём стека/) })
+    expect(facts.find((f) => f.text.includes('v2.14.0'))?.text).toContain('завершился')
   })
 })
 

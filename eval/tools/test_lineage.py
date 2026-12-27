@@ -395,6 +395,33 @@ class CommandsTest(Base):
         a = L.read_json(L.ldir() / f"{CHILD}.ack")
         self.assertEqual((a["pid"], a["start"]), (700, ST))
 
+    def test_ack_in_sandbox_prints_one_line_to_rerun_outside(self):
+        """OPS-148: в песочнице Bash `ps` даёт PermissionError — одна строка с командой повтора вне песочницы, код 2."""
+        class Blocked(FakeSys):
+            def procs(self):
+                raise PermissionError(1, "Operation not permitted", "ps")
+
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, {"TAIBE_LINEAGE": CHILD}), mock.patch("sys.stderr", err):
+            self.assertEqual(L.main(["ack"], Blocked([])), 2)
+        text = err.getvalue()
+        self.assertEqual(text.count("\n"), 1, text)
+        self.assertIn("песочница", text)
+        self.assertIn("lineage.py ack", text)
+        self.assertIn("dangerouslyDisableSandbox", text)
+        self.assertFalse((L.ldir() / f"{CHILD}.ack").exists(), "квитанции нет — предшественник не снят")
+
+    def test_ack_write_blocked_outside_allowlist_prints_the_same_line(self):
+        me = os.getpid()
+        sx = FakeSys([P(700, 1, 700, "ttys001", "claude"), P(me, 700, me, "??", "python3 lineage.py ack")])
+        err = io.StringIO()
+        blocked = PermissionError(1, "Operation not permitted", str(L.ldir() / f"{CHILD}.ack"))
+        with mock.patch.dict(os.environ, {"TAIBE_LINEAGE": CHILD}), mock.patch("sys.stderr", err), \
+                mock.patch.object(L, "write_json", side_effect=blocked):
+            self.assertEqual(L.main(["ack"], sx), 2)
+        self.assertIn("песочница", err.getvalue())
+        self.assertEqual(err.getvalue().count("\n"), 1, err.getvalue())
+
     def test_surplus_mark_only_on_that_role(self):
         """d-team-surplus-1711: метка сверх доли — только на claude той самой роли; повтор — 4, затем 3 после coord."""
         me = os.getpid()
@@ -749,7 +776,7 @@ class RealProcessTest(Base):
         osa.chmod(0o700)
         os.environ["LINEAGE_OSASCRIPT"] = str(osa)  # Base.setUp патчит os.environ целиком — вернётся в tearDown
         self.real = subprocess.run(["ps", "-o", "comm=", "-p", str(os.getpid())], capture_output=True,
-                                   text=True).stdout.strip()
+                                   text=True, errors="replace").stdout.strip()
         self.started = []
 
     def tearDown(self):
@@ -760,10 +787,10 @@ class RealProcessTest(Base):
                 except (ProcessLookupError, PermissionError):
                     pass
             p.wait(timeout=5)
-        for ln in subprocess.run(["ps", "-A", "-o", "pid=,command="], capture_output=True, text=True).stdout.splitlines():
+        for ln in subprocess.run(["ps", "-A", "-o", "pid=,command="], capture_output=True, text=True, errors="replace").stdout.splitlines():
             if f"retire --child {CHILD}" in ln and str(L.ldir()) not in ln:  # сторож этого теста (отцеплен, ppid 1)
                 env = subprocess.run(["ps", "-E", "-ww", "-o", "command=", "-p", ln.split()[0]], capture_output=True,
-                                     text=True).stdout
+                                     text=True, errors="replace").stdout
                 if f"TAIBE_LINEAGE_DIR={L.ldir()}" in env:
                     os.kill(int(ln.split()[0]), signal.SIGKILL)
         super().tearDown()
@@ -776,7 +803,7 @@ class RealProcessTest(Base):
         return p
 
     def alive(self, pid):
-        st = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+        st = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, errors="replace").stdout.strip()
         return st[:1] not in ("", "Z")
 
     def wait_log(self, needle, secs=40):
@@ -790,7 +817,7 @@ class RealProcessTest(Base):
         self.fail(f"нет «{needle}» в журнале: {log.read_text(encoding='utf-8') if log.exists() else '—'}")
 
     def group_and_kids(self, pid):
-        out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pgid="], capture_output=True, text=True).stdout
+        out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pgid="], capture_output=True, text=True, errors="replace").stdout
         rows = [tuple(map(int, ln.split())) for ln in out.splitlines() if ln.strip()]
         res = {r[0] for r in rows if r[2] == pid}
         res |= L.descendants({r[0]: L.Proc(r[0], r[1], r[2], "", "", "") for r in rows}, pid)

@@ -9,9 +9,11 @@ import { createContext, runInContext } from 'node:vm'
 import { describe, expect, it } from 'vitest'
 import { OPEN_RULE_JS, oqItemState } from '../server/queue/open-rule'
 import { PRODUCTS_JS } from '../server/queue/page-products'
-import { SHIM_JS } from '../server/queue/page-scripts'
+import { ENHANCE_JS, SHIM_JS } from '../server/queue/page-scripts'
+import { queueCsp, queuePageBuild } from '../server/queue/page'
+import { PAGE_SCRIPT } from '../server/queue/page-script'
 
-const html = readFileSync(join(__dirname, '../server/queue/page.html'), 'utf8')
+const html = queuePageBuild().html + '\n' + PAGE_SCRIPT
 
 type Track = { id: string; name: string; c: string; order: number | null; archived?: boolean }
 type Card = { key: string; ws: string; archived: boolean; t: string; k: string; s: string; st: string; c: string; closed: boolean; review: boolean }
@@ -34,6 +36,15 @@ type Pure = {
   inboxConflictOutcome: (existing: unknown, item: Record<string, unknown>, retried: boolean) => 'same' | 'stale' | 'foreign'
   inboxCreateOnce: (db: FakeDb, item: Record<string, unknown>, state: { draftId: string | null; draftSent: boolean }, newId: () => string) => Promise<string | null>
   linkHostNote: (label: string, href: string) => string
+  prototypesOf: (d: Record<string, unknown>) => { href: string; text: string }[]
+  grillingOf: (d: Record<string, unknown>) => null | {
+    questions: { id: string; title: string; hint: string; options: { id: string; label: string; hint: string }[] }[]
+    conflicts: { a: { q: string; option?: string }; b: { q: string; option?: string }; message?: string }[]
+  }
+  grillingConflicts: (g: unknown, answers: unknown) => { a: string; b: string; message: string }[]
+  grillingProgress: (g: unknown, answers: unknown) => { answered: number; total: number }
+  dateSpecOf: (d: Record<string, unknown>) => { mode: string; label: string } | null
+  datesSummary: (spec: { mode: string; label: string }, dates: { from?: string; to?: string } | null) => string
   revealInvisible: (s: string) => string
   snapshotIsStale: (rowVersion: number | null, savedVersion: number | undefined) => boolean
   inboxHotkey: (e: Partial<Record<'code' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'metaKey', string | boolean>>, mac: boolean) => [string, string] | null
@@ -42,11 +53,12 @@ type Pure = {
   orderItems: <T extends OrderIt>(items: T[], doneOf: ((it: T) => boolean) | null) => T[]
   listOfKind: (kind: string, layout: string) => string
   layoutOf: (saved: unknown) => 'one' | 'sections'
-  relayItemState: (relay: unknown, id: string, now: number, product?: string) => null | { k: 'wait' | 'sending' | 'stuck' | 'off'; session?: string; at?: string; dead?: boolean }
+  relayItemState: (relay: unknown, id: string, now: number, product?: string) => null | { k: 'wait' | 'sending' | 'stuck' | 'off' | 'nerve'; session?: string; at?: string; dead?: boolean }
   ownerSnapshotApplies: (local: Record<string, unknown> | undefined, snap: Record<string, unknown> | undefined, pending: boolean) => boolean
   holderState: (relay: unknown, e: Record<string, unknown> | undefined, now: number, product?: string) => null | { k: 'online' | 'silent'; session: string; hours?: number }
   agentFieldsInto: (e: Record<string, unknown>, data: Record<string, unknown>) => Record<string, unknown>
   ownerFieldsInto: (e: Record<string, unknown>, data: Record<string, unknown>) => Record<string, unknown>
+  ownerAnswerOf: (e: Record<string, unknown>) => Record<string, unknown>
   markOwnAnswer: (e: Record<string, unknown>) => Record<string, unknown>
   tipHtml: (s: string) => string
   roadmapLabelMode: (pxPerWeek: number) => 'weeks' | 'months'
@@ -58,9 +70,14 @@ type Pure = {
   lineTail: (s: string, max: number) => string
   lineHtml: (s: string) => string
   devTiles: (products: unknown, view: string, names: Record<string, string> | null, nowMs: number) => [string, string, boolean][]
+  closureWeeks: (rows: Row[], t: Date, k?: number) => { from: string; to: string; counts: number[]; total: number; mean: number; median: number; prev: number; last: number; slope: number; trend: number; ahead: number[] }
+  phasesOf: (rows: Row[]) => { id: string; name: string; title: string; date: string; ver: string; released: boolean }[]
+  versionsPlan: (rows: Row[], t: Date, opts: { verOf: (w: Row) => string; verName?: (id: string) => string; verRank?: (id: string) => number; releases?: Record<string, string> }) => { versions: { id: string; name: string; total: number; done: number; open: number; due: number; late: number; pace: number; release: string; eta: string; delay: number | null }[]; win: ReturnType<Pure['closureWeeks']> }
+  verplanFromDb: (d: unknown) => null | { at: string; source: string; note: string; versions: { id: string; name: string; release: string; status: string }[]; phases: { id: string; name: string; date: string; ver: string }[] }
+  taskQueueFromDb: (d: unknown) => null | { at: string; atMsk: string; open: number; more: number; kinds: Record<string, number>; items: { key: string; ws: string; t: string; k: string; s: string; st: string; due: string; w: number }[]; version: null | { a: number; b: number; c: number; d: number; number: string; since: string } }
 }
 type FakeDb = { doc: (path: string) => { set: (data: unknown, opts?: { ifVersion?: number }) => Promise<unknown>; get: () => Promise<unknown> } }
-type Row = { id: string; status?: string; planEnd?: string; basePlanEnd?: string; end?: string; eta?: string }
+type Row = { id: string; status?: string; planEnd?: string; basePlanEnd?: string; end?: string; eta?: string; title?: string; milestone?: boolean; ver?: string }
 type OrderIt = { id: string; kind?: string; added?: string; updatedAt?: number; createdAt?: number }
 
 // Блок из самой страницы (код репозитория, не ввод) исполняется в отдельном контексте vm без доступа к тесту.
@@ -85,12 +102,15 @@ function pure(): Pure {
     etaLate: fn('etaLate'), etaLateTag: fn('etaLateTag'),
     classifyOwnText: fn('classifyOwnText'), inboxTitleOf: fn('inboxTitleOf'), inboxDraftId: fn('inboxDraftId'), inboxItemOf: fn('inboxItemOf'),
     inboxConflictOutcome: fn('inboxConflictOutcome'), inboxCreateOnce: fn('inboxCreateOnce'), linkHostNote: fn('linkHostNote'),
+    prototypesOf: fn('prototypesOf'), grillingOf: fn('grillingOf'), grillingConflicts: fn('grillingConflicts'), grillingProgress: fn('grillingProgress'),
+    dateSpecOf: fn('dateSpecOf'), datesSummary: fn('datesSummary'),
     revealInvisible: fn('revealInvisible'), inboxHotkey: fn('inboxHotkey'), snapshotIsStale: fn('snapshotIsStale'),
     itemState: fn('itemState'), isDone: fn('isDone'), orderItems: fn('orderItems'), listOfKind: fn('listOfKind'), layoutOf: fn('layoutOf'), relayItemState: fn('relayItemState'), holderState: fn('holderState'), agentFieldsInto: fn('agentFieldsInto'), ownerSnapshotApplies: fn('ownerSnapshotApplies'),
-    ownerFieldsInto: fn('ownerFieldsInto'), markOwnAnswer: fn('markOwnAnswer'),
+    ownerFieldsInto: fn('ownerFieldsInto'), ownerAnswerOf: fn('ownerAnswerOf'), markOwnAnswer: fn('markOwnAnswer'),
     tipHtml: fn('tipHtml'), roadmapLabelMode: fn('roadmapLabelMode'), rmWindowWeeks: fn('rmWindowWeeks'), roadmapMonthLabel: fn('roadmapMonthLabel'),
     placeRoadmapLabels: fn('placeRoadmapLabels'), roadmapBefore: fn('roadmapBefore'), targetFromHash: fn('targetFromHash'),
     lineTail: fn('lineTail'), lineHtml: fn('lineHtml'), devTiles: fn('devTiles'),
+    closureWeeks: fn('closureWeeks'), phasesOf: fn('phasesOf'), versionsPlan: fn('versionsPlan'), verplanFromDb: fn('verplanFromDb'), taskQueueFromDb: fn('taskQueueFromDb'),
   }
 }
 
@@ -338,10 +358,13 @@ describe('совместимость с ботом очереди', () => {
     expect(html.slice(report, dialog)).toContain('</table>')
   })
 
-  it('«Как пользоваться» — внутри <header>: бот читает его как header .howto', () => {
+  it('«Как пользоваться» — внутри <header>: бот читает его как header .howto, свёрнуто по умолчанию', () => {
     const howto = html.indexOf('<div class="howto">')
     expect(howto).toBeGreaterThan(0)
     expect(html.lastIndexOf('<header', howto)).toBeGreaterThan(html.lastIndexOf('</header>', howto))
+    expect(html).toContain('<details class="howto-d" id="howto-d">')
+    expect(html).not.toContain('<details class="howto-d" id="howto-d" open>')
+    expect(html).not.toContain("document.getElementById('howto-d').open = false")
   })
 
   it('на время скриншотов бот сужает .wrap — две колонки выключаются, а с 1400 px включаются даже с полосой прокрутки', () => {
@@ -457,6 +480,7 @@ describe('«ждёт вас снова»: страница решает тем �
     const docs: [string, Record<string, unknown>][] = [
       ['server', { done: true, at: A, ownerAt: A, agentStatus: 'blocked', blockedAt: B, agentAt: C }],
       ['server', { done: true, at: B, ownerAt: B, agentStatus: 'blocked', blockedAt: A, agentAt: C }],
+      ['server', { done: true, at: A, ownerAt: A, cmdChangedAt: B, agentAt: C }],
       ['check', { done: true, at: A, agentStatus: 'blocked', agentAt: B }],
       ['check', { done: true, at: B, agentStatus: 'blocked', agentAt: A }],
       ['decision', { choice: 'yes', done: true, at: A, ownerAt: A, agentStatus: 'blocked', blockedAt: B, agentAt: B }],
@@ -477,11 +501,12 @@ describe('«ждёт вас снова»: страница решает тем �
     expect(e).not.toHaveProperty('ownerAt')
     expect(e).not.toHaveProperty('blockedAt')
     // «Ждёт вас снова» (blocked после ответа) — владелец отвечает здесь: пункт закрыт сразу, до снимка с новым ownerAt.
-    const again: Record<string, unknown> = { done: true, at: T0, ownerAt: T0, agentStatus: 'blocked', blockedAt: T1, agentAt: T1 }
+    const again: Record<string, unknown> = { done: true, at: T0, ownerAt: T0, agentStatus: 'blocked', blockedAt: T1, agentAt: T1, cmdChangedAt: T1, answerCmdHash: 'hash' }
     expect(itemState({ kind: 'check' }, again)).toBe('again')
     again.done = true
     markOwnAnswer(again)
     expect(again).not.toHaveProperty('ownerAt')
+    expect(again).not.toHaveProperty('cmdChangedAt')
     expect(Date.parse(String(again.at))).toBeGreaterThan(Date.parse(T1))
     expect(itemState({ kind: 'check' }, again)).toBe('done')
     // Ответ из снимка и все свои ответы страницы идут через эти функции, а не мимо них.
@@ -545,6 +570,12 @@ describe('автопередача входящих на странице: че�
     expect(relayItemState(relay, 'i-2', NOW)).toEqual({ k: 'sending', session: 'hr-helper-v2-43' })
   })
 
+  it('метка Нерва (nerve-coord): передано координатору через Нерв, а не «передаётся сессии»', () => {
+    const { relayItemState } = pure()
+    const nerve = { session: 'nerve-coord', at: at(0.5), alive: true }
+    expect(relayItemState({ alive: true, sessions: [nerve], relayed: {} }, 'i-1', NOW)).toEqual({ k: 'nerve' })
+  })
+
   it('передано, но «взял» нет 10 минут или процесс умер — ждать некого: команда руками', () => {
     const { relayItemState } = pure()
     const slow = { alive: true, sessions: [alive], relayed: { 'i-1': { session: 'hr-helper-v2-43', at: at(11) } } }
@@ -581,6 +612,19 @@ describe('автопередача входящих на странице: че�
     // цепочка), для HR — живая.
     expect(relayItemState({ alive: true, sessions: [alive], relayed: {} }, 'i-1', NOW, 'taibe')).toEqual({ k: 'off' })
     expect(relayItemState({ alive: true, sessions: [alive], relayed: {} }, 'i-1', NOW, 'hr-helper')).toEqual({ k: 'sending', session: 'hr-helper-v2-43' })
+  })
+
+  it('после переноса hr → taibe → hr страница берёт передачу своего продукта (OPS-69, п. 2)', () => {
+    const { relayItemState } = pure()
+    const hr = { ...alive, product: 'hr-helper' }
+    const tb = { session: 'taibe-coord-1', at: at(0.5), alive: true, product: 'taibe' }
+    const relayed = { 'i-1': { 'hr-helper': { session: 'hr-helper-v2-43', at: at(15) }, taibe: { session: 'taibe-coord-1', at: at(2) } } }
+    // В HR пункт передавали 15 минут назад — «взял» нет: stuck, а не вечное «передаётся…» из-за чужой taibe-передачи.
+    expect(relayItemState({ alive: true, sessions: [hr, tb], relayed }, 'i-1', NOW, 'hr-helper')).toMatchObject({ k: 'stuck', session: 'hr-helper-v2-43' })
+    // В taibe передача свежая: ждём «взял».
+    expect(relayItemState({ alive: true, sessions: [hr, tb], relayed }, 'i-1', NOW, 'taibe')).toEqual({ k: 'wait', session: 'taibe-coord-1', at: at(2) })
+    // Передачи своего продукта нет — ждём живую сессию своего продукта.
+    expect(relayItemState({ alive: true, sessions: [tb], relayed }, 'i-2', NOW, 'hr-helper')).toEqual({ k: 'off' })
   })
 })
 
@@ -676,7 +720,7 @@ describe('форма «Поставить задачу»: те же правил
     expect(block).toContain("db.doc('items/' + id).get()")
     const composer = html.slice(html.indexOf('var composer = (function'), html.indexOf('return {\n      enable:'))
     expect(composer).toContain('await inboxCreateOnce(db, item, send, newId)')
-    const shim = readFileSync(join(__dirname, '../server/queue/page-scripts.ts'), 'utf8')
+    const shim = readFileSync(join(__dirname, '../server/queue/page-src/src/shim.ts'), 'utf8')
     expect(shim).toMatch(/ifVersion: opts\.ifVersion/)
     expect(shim).toMatch(/err\.status = res\.status/)
     expect(shim).toMatch(/get: function \(\) \{\s*return fetch\(BASE \+ col \+ '\/' \+ encodeURIComponent\(id\)/)
@@ -807,6 +851,101 @@ describe('форма «Поставить задачу»: те же правил
     expect(compose).toBeGreaterThan(html.indexOf('class="page-head"'))
     expect(compose).toBeLessThan(html.indexOf('id="agents"'))
     expect(compose).toBeLessThan(html.indexOf('id="queue-data"'))
+  })
+})
+
+describe('grilling-карточки: прототипы в iframe и поле выбора дат (Q-48)', () => {
+  it('прототипы: только https-адреса, подпись обрезается; страница несёт модалку и CSP для iframe', () => {
+    const { prototypesOf } = pure()
+    const list = prototypesOf({ prototypes: [
+      { href: 'https://proto.example/a?x=1', text: 'Прототип' },
+      { href: 'http://evil.example', text: 'нет' },
+      { href: 'javascript:alert(1)' },
+      { href: 'https://proto.example/' + 'x'.repeat(2100) },
+      { href: 'https://proto.example/b', text: 'я'.repeat(200) },
+    ] })
+    expect(list).toEqual([
+      { href: 'https://proto.example/a?x=1', text: 'Прототип' },
+      { href: 'https://proto.example/b', text: 'я'.repeat(120) },
+    ])
+    expect(prototypesOf({ prototypes: 'nope' })).toEqual([])
+    expect(prototypesOf({})).toEqual([])
+    expect(html).toContain('id="proto-dlg"')
+    expect(html).toContain('<iframe class="proto-frame" id="proto-frame"')
+    expect(html).toContain('class="proto-btn"')
+    expect(queueCsp("'self'", 'hash')).toContain("frame-src 'none'")
+    expect(queueCsp("'self'", 'hash', ['https://proto.example'])).toContain('frame-src https://proto.example')
+    expect(html).toContain("protoDlg.setAttribute('open', '')")
+  })
+
+  it('клик по полю даты открывает нативный календарь (showPicker)', () => {
+    expect(html).toContain("closest('.date-input')")
+    expect(html).toContain('dpick.showPicker()')
+  })
+
+  it('режимы поля дат: интервал, «до» или конкретная дата', () => {
+    const { dateSpecOf, datesSummary } = pure()
+    expect(dateSpecOf({ dates: { mode: 'range', label: 'Период' } })).toEqual({ mode: 'range', label: 'Период' })
+    expect(dateSpecOf({ dates: { mode: 'until' } })).toEqual({ mode: 'until', label: '' })
+    expect(dateSpecOf({ dates: { mode: 'on' } })).toEqual({ mode: 'on', label: '' })
+    expect(dateSpecOf({ dates: { mode: 'week' } })).toBeNull()
+    expect(dateSpecOf({})).toBeNull()
+    expect(datesSummary({ mode: 'range', label: '' }, { from: '2026-12-25', to: '2026-12-31' })).toBe('25.12.2026 – 31.12.2026')
+    expect(datesSummary({ mode: 'until', label: '' }, { to: '2027-01-15' })).toBe('до 15.01.2027')
+    expect(datesSummary({ mode: 'on', label: '' }, { from: '2027-01-20' })).toBe('20.01.2027')
+    expect(datesSummary({ mode: 'range', label: '' }, null)).toBe('')
+  })
+
+  it('UX grilling: прогресс, радио-семантика, свой вариант как выбор, конфликты и копирование', () => {
+    const { grillingOf, grillingConflicts, grillingProgress } = pure()
+    const g = grillingOf({
+      grilling: {
+        questions: [
+          { id: 'q1', title: 'Первый', options: [{ id: 'a', label: 'A' }, { id: 'b', label: 'B' }] },
+          { id: 'q2', title: 'Второй', options: [{ id: 'x', label: 'X' }] },
+        ],
+        conflicts: [
+          { a: { q: 'q1', option: 'b' }, b: { q: 'q2', option: 'x' }, message: 'B и X несовместимы' },
+          { bad: true },
+        ],
+      },
+    })
+    expect(g && g.conflicts).toEqual([{ a: { q: 'q1', option: 'b' }, b: { q: 'q2', option: 'x' }, message: 'B и X несовместимы' }])
+    expect(grillingConflicts(g, { q1: { option: 'b' }, q2: { option: 'x' } })).toEqual([{ a: 'q1', b: 'q2', message: 'B и X несовместимы' }])
+    expect(grillingConflicts(g, { q1: { option: 'a' }, q2: { option: 'x' } })).toEqual([])
+    expect(grillingProgress(g, { q1: { option: 'a' } })).toEqual({ answered: 1, total: 2 })
+    expect(grillingProgress(g, { q1: { option: '__custom', text: ' ' } })).toEqual({ answered: 0, total: 2 })
+    expect(html).toContain('role="radiogroup"')
+    expect(html).toContain('gopt-custom')
+    expect(html).toContain('class="grill-progress"')
+    expect(html).toContain('class="grill-conflicts"')
+    expect(html).toContain('class="grill-copy"')
+    expect(html).toContain('data-preset="week"')
+    expect(html).toContain('id="proto-open"')
+  })
+
+  it('ответы grilling-карточки уходят на сервер в ответе владельца', () => {
+    const { ownerAnswerOf } = pure()
+    const out = ownerAnswerOf({ answers: { q1: { option: 'a' }, q2: { option: '__custom', text: 'свой вариант' }, empty: {} }, done: true, choice: 'grilled' })
+    expect(out.answers).toEqual({ q1: { option: 'a' }, q2: { option: '__custom', text: 'свой вариант' } })
+    expect(out.done).toBe(true)
+    expect(out.choice).toBe('grilled')
+    expect(ownerAnswerOf({})).not.toHaveProperty('answers')
+  })
+
+  it('даты ответа переживают снимок и сохраняются в ответе владельца', () => {
+    const { ownerFieldsInto, ownerAnswerOf } = pure() as unknown as {
+      ownerFieldsInto: (e: Record<string, unknown>, data: Record<string, unknown>) => Record<string, unknown>
+      ownerAnswerOf: (e: Record<string, unknown>) => Record<string, unknown>
+    }
+    const e: Record<string, unknown> = {}
+    ownerFieldsInto(e, { done: true, dates: { from: '2026-12-25', to: '2026-12-27' } })
+    expect(e.dates).toEqual({ from: '2026-12-25', to: '2026-12-27' })
+    const answer = ownerAnswerOf(e)
+    expect(answer.dates).toEqual({ from: '2026-12-25', to: '2026-12-27' })
+    ownerFieldsInto(e, { done: true })
+    expect(e.dates).toBeUndefined()
+    expect(ownerAnswerOf({}).dates).toBeUndefined()
   })
 })
 
@@ -1005,6 +1144,18 @@ describe('роадмап по неделям: подписи не налезаю
 })
 
 describe('переход к пункту по ссылке «#item=<id>» (колонка «Связь» на /deploys)', () => {
+
+  it('id пункта на карточке: код, копия id и ссылка, которую открывает #item= (владелец 19.12)', () => {
+    const { targetFromHash } = pure()
+    expect(targetFromHash(new URL('https://ops.example/queue#item=m-1:a@b+c').hash)).toBe('m-1:a@b+c')
+    // Карточка рисует мини-группу id/ссылка/история в шапке, вне .chips и .item-body (их читает бот);
+    // ссылка собирается из origin и #item=, id экранируется.
+    expect(html).toContain('class="mini-group"')
+    expect(html).toContain('class="mini-id"')
+    expect(html).toContain('data-copy-id="\' + esc(it.id) + \'"')
+    expect(html).toContain('data-copy-link="\' + esc(it.id) + \'"')
+    expect(html).toContain("copyText(location.origin + location.pathname + '#item=' + encodeURIComponent(linkId), clink)")
+  })
   it('id из хэша — только по шаблону id документа: кавычки и скобки не попадут в селектор', () => {
     const { targetFromHash } = pure()
     expect(targetFromHash('#item=c-404-login')).toBe('c-404-login')
@@ -1035,6 +1186,11 @@ describe('шапка, Гант и справка (просьба владель�
     expect(html).not.toContain('hb-short')
   })
 
+  it('телефон: выбор группировки «Хода работ» — строкой ниже, метка «обновлено» не за краем экрана (OPSP-37)', () => {
+    expect(phone).toContain('#agents .sec-head { flex-wrap: wrap; }')
+    expect(phone).toContain('#agents .sec-head .oq-lanes { order: 3; flex-basis: 100%; max-width: 100%; }')
+  })
+
   it('кнопки-значки названы для экранного чтения и подсказкой', () => {
     const bar = html.slice(html.indexOf('<div class="head-bar" id="head-bar">'), html.indexOf('<!-- Форма «Поставить задачу»'))
     expect(bar).toMatch(/id="compose-open"[^>]*aria-label="Поставить задачу" title="Поставить задачу"/)
@@ -1042,7 +1198,7 @@ describe('шапка, Гант и справка (просьба владель�
     expect(bar).toMatch(/id="reports-open"[^>]*aria-label="Отчёты" title="[^"]+">/)
     // Значки — украшение: экранный диктор читает подпись кнопки, а не svg.
     expect(bar).toMatch(/id="layout-btn" aria-label="Одной очередью" title="[^"]+">/)
-    expect(bar.match(/<svg class="hb-ico"[^>]*aria-hidden="true"/g)?.length).toBe(3)
+    expect(bar.match(/<svg class="hb-ico"[^>]*aria-hidden="true"/g)?.length).toBe(4)
   })
 
   it('Гант: строка шириной со шкалу — липкое название не уезжает при прокрутке вбок', () => {
@@ -1217,6 +1373,8 @@ describe('порядок пунктов: от старых к новым (про
       // Таяние ответа (#337): тающих пунктов нет — applyItems перемонтирует все, как раньше.
       MELT: {}, itemEl: () => null,
     })
+    runInContext(fnSource('prototypesOf'), ctx)
+    runInContext(fnSource('dateSpecOf'), ctx)
     runInContext(fnSource('itemFromDb'), ctx)
     runInContext(fnSource('applyItems'), ctx)
     return { apply: (rows: unknown) => runInContext('applyItems', ctx)(rows), mounted }
@@ -1282,11 +1440,14 @@ describe('раскладка «Одной очередью» / «По разде
     expect(html).toContain("if (qc) qc.textContent = queueReady() ? qk + ' из ' + qn : '…';")
   })
 
-  it('метка вида — у четырёх видов, вне строки чипов (её читает бот), видна только в общем списке', () => {
-    expect(html).toContain("var KIND_NAME = { decision: 'Решение', merge: 'Мёрж', server: 'На сервере', check: 'Проверить руками' };")
-    expect(html).toContain(`'" data-kind="' + esc(it.kind) + '"><div class="item-head">' + kindHtml + '<h3 class="item-title">'`)
-    expect(html).toContain('.item-kind { display: none; }')
-    expect(html).toMatch(/#sec-queue \.item-kind \{ display: inline-block;/)
+  it('шапка карточки — три уровня: раздел / id,ссылка,история; название; продукт / от кого', () => {
+    expect(html).toContain("var KIND_NAME = { decision: 'Решение', merge: 'Мёрж', server: 'На сервере', check: 'Проверить руками', prompt: 'Промпт агенту' };")
+    expect(html).toContain('<div class="item-head-row item-head-top">\' + kindHtml')
+    expect(html).toContain('.item-kind { display: inline-block;')
+    expect(html).toContain('.item-head { display: flex; flex-direction: column;')
+    expect(html).toContain('.item-head-top .mini-group { margin-left: auto; }')
+    expect(html).toContain('<div class="item-head-row item-head-bottom"><div class="item-meta-left"></div>')
+    expect(html).toContain("var srcChips = allChips.filter(function (c) { return /^от: /.test(c[0]); });")
   })
 
   it('переходы «Очередь → вид» одной очередью ведут к пункту в общем списке, «К решениям ↓» — к общему списку', () => {
@@ -1298,6 +1459,12 @@ describe('раскладка «Одной очередью» / «По разде
     // В разметке инструкция — в разделе сервера, перед списком; ссылка «как подключиться» ведёт на неё.
     expect(html).toMatch(/<section data-section="server" id="sec-server">[\s\S]*?<div class="howto" id="ssh-howto">[\s\S]*?<div class="list"><\/div>\s*<\/section>/)
     expect(html).toContain('<a href="#ssh-howto">как подключиться</a>')
+    // Сама памятка — в «Памятках» (work/<продукт>-memo-…): в старом блоке только ссылка-кнопка, текста и команд нет.
+    const sshBlock = html.match(/<div class="howto" id="ssh-howto">[\s\S]*?<\/div>/)?.[0] ?? ''
+    expect(sshBlock).toContain('id="ssh-memo-open"')
+    expect(sshBlock).toContain('Памятки')
+    expect(sshBlock).not.toMatch(/ssh root@|ssh-add|~\/\.ssh/)
+    expect(html).toContain("var b = document.getElementById('memos-open');")
     expect(fnSource('paintLayout')).toContain('placeSshHowto(one);')
     const calls: string[] = []
     const howto = { id: 'ssh-howto' }
@@ -1322,9 +1489,33 @@ describe('раскладка «Одной очередью» / «По разде
     expect(calls).toHaveLength(2)
   })
 
+  it('«Показать ожидающие» — кнопка в шапке (desktop) и строка меню «Очередь» (телефон)', () => {
+    expect(html).toContain('id="waiting-btn"')
+    expect(html).toContain('data-proxy="waiting-btn"')
+    expect(html).toContain('id="waiting-n"')
+    expect(html).toContain('body:not(.show-waiting) .item.is-waiting:not(.is-target) { display: none; }')
+    expect(html).toContain('.hb-waiting[aria-pressed="true"]')
+    expect(html).toContain("el.classList.toggle('is-waiting', waiting)")
+    expect(phone).toContain('.hb-nav .hb-layout, .hb-memos, .hb-waiting { display: none; }')
+  })
+
   it('телефон: кнопка — значок 40 px (касание не меньше 36 px), шапка не раздвигается', () => {
     expect(phone).toMatch(/\.hb-compose, \.hb-reports, \.hb-theme, \.hb-layout \{ flex: none; width: 40px;/)
     expect(html).toMatch(/\.hb-btn \{[^}]*min-height: 40px;/)
+  })
+
+  it('телефон: тема — отдельная кнопка шапки, «Памятки» — строкой меню, верх страницы компактнее', () => {
+    expect(phone).toContain('.hb-nav .hb-layout, .hb-memos, .hb-waiting { display: none; }')
+    expect(phone).not.toContain('.head-bar .hb-theme')
+    expect(phone).toContain('.jump-phone.jump-theme { display: none; }')
+    expect(html).toContain('<li class="jump-phone jump-memos"><button type="button" class="jump-act" data-proxy="memos-open">Памятки</button></li>')
+    expect(phone).toContain('.page-head .lede { display: none; }')
+    expect(phone).toContain('.wrap { padding-top: 14px; gap: 16px; }')
+  })
+
+  it('«Отчёты» на телефоне помнят прокрутку между открытиями', () => {
+    expect(html).toContain("reportsDlg.addEventListener('scroll', function () { reportsScroll = reportsDlg.scrollTop; }, { passive: true });")
+    expect(html).toContain('reportsDlg.scrollTop = reportsScroll;')
   })
 
   it('подпись продукта и отбор по продукту — и у пунктов общего списка', () => {
@@ -1461,5 +1652,159 @@ describe('держатель входящего (карточка HR xuc5csrv, d
     const e = { agentStatus: 'doing', agentBy: 'r.ab12', agentAt: ago(6) }
     expect(holderState(relay(live('r.ab12', 'taibe')), e, NOW, 'hr-helper')).toEqual({ k: 'silent', session: 'r.ab12', hours: 6 })
     expect(holderState(relay(live('r.ab12', 'taibe')), e, NOW, 'taibe')).toEqual({ k: 'online', session: 'r.ab12' })
+  })
+})
+
+describe('зависимости пунктов (dependsOn)', () => {
+  it('страница читает dependsOn, показывает жёлтую метку-ссылку и дизейблит карточку до решения', () => {
+    expect(html).toContain('if (Array.isArray(d.dependsOn)) it.dependsOn =')
+    expect(html).toContain('class="chip chip-dep"')
+    expect(html).toContain("el.classList.toggle('is-blocked', blocked.length > 0)")
+    expect(html).toContain('.item.is-blocked')
+    expect(ENHANCE_JS).toContain("host.classList.contains('is-blocked')")
+  })
+})
+
+describe('фазы и версии: темп за 8 недель, фазы-выпуски, план по версиям (d-verphases-2612)', () => {
+  const T = new Date(2026, 11, 26) // сб 26.12.2026; неделя с пн 21.12, окно 8 недель — с пн 02.11
+  const rows: Row[] = [
+    { id: 'a', status: 'done', end: '2026-11-03' },
+    { id: 'b', status: 'done', end: '2026-11-04' },
+    { id: 'c', status: 'done', end: '2026-11-10' },
+    { id: 'd', status: 'done', end: '2026-12-24' },
+    { id: 'e', status: 'done', end: '2026-12-25' },
+    { id: 'f', status: 'done', end: '2026-12-26' },
+    { id: 'g', status: 'done' }, // без даты конца — не в счёт
+    { id: 'h', status: 'doing', planEnd: '2026-12-27' },
+    { id: 'old', status: 'done', end: '2026-10-01' }, // раньше окна — не в счёт
+  ]
+
+  it('закрытые строки по неделям: окно 8 недель до недели t, половины окна, прогноз по тренду не ниже нуля', () => {
+    const w = pure().closureWeeks(rows, T, 8)
+    expect(w.from).toBe('2026-11-02')
+    expect(w.to).toBe('2026-12-27')
+    expect(w.counts).toEqual([2, 1, 0, 0, 0, 0, 0, 3])
+    expect(w.total).toBe(6)
+    expect(w.mean).toBeCloseTo(0.75, 5)
+    expect(w.median).toBe(0)
+    expect([w.prev, w.last]).toEqual([3, 3])
+    expect(w.ahead).toHaveLength(4)
+    w.ahead.forEach((v) => expect(v).toBeCloseTo(0.75, 5))
+    expect(w.trend).toBe(0)
+  })
+
+  it('фазы-выпуски: только вехи Lavaeon («Выпуск Lavaeon …» и «Lavaeon vN …»), по дате; имя — код и название из кавычек', () => {
+    const ph = pure().phasesOf([
+      { id: 'p2', title: 'Выпуск Lavaeon v2 «Онбординг» · ≈12.02', milestone: true, planEnd: '2027-02-12', status: 'planned', ver: 'v2' },
+      { id: 'p1', title: 'Lavaeon v1 «Рекрутинг» · пт 18.12 (вместе с модулем презентаций)', milestone: true, planEnd: '2026-12-18', status: 'done', ver: 'v1' },
+      { id: 'p0', title: 'Выпуск Lavaeon Р1 · пт 20.11 «v0 · стабильность»', milestone: true, planEnd: '2026-11-20', status: 'done', ver: 'v0' },
+      { id: 'x', title: 'Выпуск Lavaeon · без кода', milestone: true, planEnd: '2026-12-30' },
+      { id: 'y', title: 'Не выпуск', milestone: true, planEnd: '2026-12-11' },
+      { id: 'z', title: 'Выпуск Lavaeon v9 «Тест»', planEnd: '2026-12-12' }, // не веха
+    ])
+    expect(ph.map((p) => [p.id, p.name, p.date, p.ver, p.released])).toEqual([
+      ['p0', 'Р1 · v0 · стабильность', '2026-11-20', 'v0', true],
+      ['p1', 'v1 · Рекрутинг', '2026-12-18', 'v1', true],
+      ['x', 'Выпуск Lavaeon · без кода', '2026-12-30', '', false],
+      ['p2', 'v2 · Онбординг', '2027-02-12', 'v2', false],
+    ])
+  })
+
+  it('план по версиям: сделано/открыто/по плану, темп за окно и ориентир; без темпа прогноза нет', () => {
+    const r = pure().versionsPlan([
+      { id: 'a', ver: 'v1', status: 'done', end: '2026-12-24' },
+      { id: 'b', ver: 'v1', status: 'doing', planEnd: '2026-12-20' },
+      { id: 'c', ver: 'v1', status: 'planned', planEnd: '2027-01-10' },
+      { id: 'd', ver: 'v9', status: 'planned' },
+    ], T, {
+      verOf: (w) => w.ver || '~',
+      releases: { v1: '2026-12-18' },
+      verRank: (id) => (id === 'v1' ? 1 : id === 'v9' ? 9 : 99),
+    })
+    const v1 = r.versions.find((v) => v.id === 'v1')!
+    expect([v1.total, v1.done, v1.open, v1.due, v1.late]).toEqual([3, 1, 2, 1, 1])
+    expect(v1.pace).toBeCloseTo(1 / 8, 5)
+    expect(v1.eta).toBe('2027-04-17')
+    expect(v1.delay).toBe(120)
+    const v9 = r.versions.find((v) => v.id === 'v9')!
+    expect([v9.open, v9.pace, v9.eta]).toEqual([1, 0, ''])
+    expect(r.versions.map((v) => v.id)).toEqual(['v1', 'v9'])
+    expect(r.win.counts.reduce((a, b) => a + b, 0)).toBe(1)
+  })
+
+  it('verplan из базы: только kind verplan, даты YYYY-MM-DD, мусор отбрасывается', () => {
+    const vp = pure().verplanFromDb({
+      kind: 'verplan', at: '2026-12-26', source: 'd-verphases-2612',
+      versions: [{ id: 'v1', name: 'Рекрутинг', release: '2026-12-18', status: 'released' }, { id: '' }, { id: 'v2', release: 'потом' }],
+      phases: [{ id: 'v1', name: 'v1 · Рекрутинг', date: '2026-12-18', ver: 'v1' }, { date: '12.02' }],
+    })!
+    expect(vp.at).toBe('2026-12-26')
+    expect(vp.versions).toEqual([
+      { id: 'v1', name: 'Рекрутинг', release: '2026-12-18', status: 'released' },
+      { id: 'v2', name: '', release: '', status: '' },
+    ])
+    expect(vp.phases).toEqual([{ id: 'v1', name: 'v1 · Рекрутинг', date: '2026-12-18', ver: 'v1' }])
+    expect(pure().verplanFromDb({ kind: 'stats' })).toBeNull()
+  })
+
+  it('страница: карточки «План и факт по версиям» и «Фазы и версии» подключены к перерисовке', () => {
+    expect(html).toContain('id="card-versions"')
+    expect(html).toContain('id="card-phases"')
+    expect(html).toContain('id="ch-phases"')
+    expect(html).toContain("try { versionsChart(ws, t); }")
+    expect(html).toContain("try { phasesChart(ws, t); }")
+    expect(html).toContain('work/plans-versions')
+  })
+
+  it('очередь задач и номер версии a.b.c.d из базы (OPS-77): только kind taskqueue, мусор отбрасывается', () => {
+    const tq = pure().taskQueueFromDb({
+      kind: 'taskqueue', at: '2026-12-27T10:13:59Z', atMsk: '27.12 13:13', open: 930, more: 880,
+      kinds: { alert: 0, idea: 7, bug: 55, task: 744, review: 124 },
+      version: { a: 0, b: 1, c: 3, d: 2, number: 'v.0.1.3.2', since: '2026-12-27' },
+      items: [
+        { key: 'IDEA-3', ws: 'hr-helper-lavaeon', t: 'Модуль «Презентации»', k: 'idea', s: 'medium', st: 'to-do', due: '', w: 57 },
+        { key: 'IS-263', ws: 'hr-helper-lavaeon', t: 'Ошибка', k: 'bug', s: 'urgent', st: 'in-review', due: '2026-12-30', w: 51 },
+        { key: 'not-a-key', ws: 'x', w: 1 },
+        { key: 'APP-1', ws: 'bad ws!', k: 'unknown', w: 'много' },
+      ],
+    })!
+    expect(tq.open).toBe(930)
+    expect(tq.kinds.task).toBe(744)
+    expect(tq.version).toEqual({ a: 0, b: 1, c: 3, d: 2, number: 'v.0.1.3.2', since: '2026-12-27' })
+    expect(tq.items.map((c) => [c.key, c.w, c.ws])).toEqual([
+      ['IDEA-3', 57, 'hr-helper-lavaeon'],
+      ['IS-263', 51, 'hr-helper-lavaeon'],
+      ['APP-1', 0, ''],
+    ])
+    expect(tq.items[2]?.k).toBe('task')
+    const noVersion = pure().taskQueueFromDb({ kind: 'taskqueue', version: { number: 'v.1.2' }, items: [] })!
+    expect(noVersion.version).toBeNull()
+    expect(pure().taskQueueFromDb({ kind: 'stats' })).toBeNull()
+  })
+
+  it('страница: карточка «Очередь задач и номер версии» подключена к перерисовке (OPS-77)', () => {
+    expect(html).toContain('id="card-taskqueue"')
+    expect(html).toContain('id="ch-tq"')
+    expect(html).toContain('try { taskQueueChart(); }')
+    expect(html).toContain("d.kind === 'taskqueue'")
+  })
+})
+
+describe('отложить пункт очереди (Q-51)', () => {
+  it('кнопка «Отложить» с периодами минуты/часы/дни/недели, возврат досрочно и срок в scheduledAt', () => {
+    for (const label of ['15 мин', '1 ч', '3 ч', '12 ч', '1 д', '3 д', '1 нед']) expect(html).toContain(label)
+    expect(html).toContain('class="snooze-set" data-ms="')
+    expect(html).toContain('class="snooze-clear"')
+    expect(html).toContain('snoozeControlsHtml(it)')
+    expect(html).toContain('отложено до ')
+    expect(html).toContain('snoozeAt(Number(snz.dataset.ms))')
+    expect(html).toContain("shared.doc('items/' + id).update({ scheduledAt: iso })")
+    expect(html).toContain('.snooze-opts')
+  })
+
+  it('срок scheduledAt прячет пункт из открытых до времени возврата (is-waiting) и возвращает сам', () => {
+    expect(html).toContain("function isWaiting(it) { return !!(it && it.scheduledAt && Date.parse(it.scheduledAt) > Date.now()); }")
+    expect(html).toContain("var sch = typeof d.scheduledAt === 'string' || typeof d.scheduledAt === 'number' ? Date.parse(d.scheduledAt) : NaN;")
+    expect(html).toContain("if (next) waitingTimer = setTimeout(function () { render(); }")
   })
 })

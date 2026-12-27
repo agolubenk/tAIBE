@@ -27,7 +27,7 @@ SLUG_RE = re.compile(r"^[a-z][a-z0-9-]{1,30}[a-z0-9]$")
 
 # Порядок ключей config.json (R-1 спеки M1). Вложенные объекты вне этого списка идут целиком из одного файла.
 TOP = ("repo_root", "product_tree", "layer_home", "interval_seconds", "sources", "team", "github", "queue", "system",
-       "budget", "circadian", "tap", "boards")
+       "budget", "circadian", "tap", "boards", "deploy")
 NESTED = {
     "team": ("projects_root", "project_dir", "roles", "active_hours"),
     "github": ("repo", "min_lenses", "quorum_to", "path_roles", "lens_roles", "wt_sweep_minutes",  # OPS-81: 0 — выкл.
@@ -43,7 +43,7 @@ NESTED = {
 # render не выводит.
 PRODUCT = ("slug", "title", "active", "repo_root", "product_tree", "team.project_dir", "team.roles", "team.active_hours",
            "github", "queue.source_roles", "queue.match", "queue.relay_beat", "genome.disabledMcpjsonServers",
-           "council")
+           "council", "deploy")
 SHARED = ("default_product", "layer_home", "interval_seconds", "sources", "team.projects_root", "queue.url",
           "queue.secret_cmd", "queue.owner_items", "queue.delta", "system", "budget", "circadian", "tap", "boards")
 REQUIRED = ("slug", "repo_root", "product_tree", "team.project_dir", "team.roles", "team.active_hours", "github.repo",
@@ -223,10 +223,15 @@ def config_for(slug, shared=None, products=None):
     return cfg
 
 
+OPTIONAL = ("deploy",)   # блок деплоя (SE-60 S60-3): у продукта без мёржа-деплоя его нет
+
+
 def _ordered(cfg):
     out = {}
     for k in TOP:
         if k not in cfg:
+            if k in OPTIONAL:
+                continue
             raise ProductError(f"render: нет поля {k}")
         v = cfg[k]
         if k in NESTED:

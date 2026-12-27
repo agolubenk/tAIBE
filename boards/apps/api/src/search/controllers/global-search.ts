@@ -60,7 +60,11 @@ async function globalSearch(params: SearchParams): Promise<{
   const match = wordConditions(words);
   // TB-191: a caller with a token gets the newest candidates, scored again
   // on the text it reads; the owner keeps the SQL ranking.
-  const { rows, order, budget, pick } = searchWindow(tokenCaller, words, limit);
+  const { rows, order, budget, pick, filter } = searchWindow(
+    tokenCaller,
+    words,
+    limit,
+  );
 
   let resolvedUserId = userId;
   if (!resolvedUserId && userEmail) {
@@ -158,7 +162,7 @@ async function globalSearch(params: SearchParams): Promise<{
         and(
           workspaceFilter,
           projectId ? eq(taskTable.projectId, projectId) : undefined,
-          match.inAnyField([taskTable.title, taskTable.description]),
+          filter([taskTable.title, taskTable.description]),
         ),
       )
       .orderBy(...order(taskRelevanceScore, taskTable.createdAt))
@@ -223,7 +227,7 @@ async function globalSearch(params: SearchParams): Promise<{
       .where(
         and(
           workspaceFilter,
-          match.inAnyField([projectTable.name, projectTable.description]),
+          filter([projectTable.name, projectTable.description]),
         ),
       )
       .orderBy(...order(projectRelevanceScore, projectTable.createdAt))
@@ -278,7 +282,7 @@ async function globalSearch(params: SearchParams): Promise<{
       .where(
         and(
           inArray(workspaceTable.id, accessibleWorkspaceIds),
-          match.inAnyField([workspaceTable.name, workspaceTable.description]),
+          filter([workspaceTable.name, workspaceTable.description]),
         ),
       )
       .orderBy(...order(workspaceRelevanceScore, workspaceTable.createdAt))
@@ -349,7 +353,7 @@ async function globalSearch(params: SearchParams): Promise<{
         and(
           workspaceFilter,
           projectId ? eq(taskTable.projectId, projectId) : undefined,
-          match.inAnyField([searchableActivityText, taskTable.title]),
+          filter([searchableActivityText, taskTable.title]),
           type === "comments" ? eq(activityTable.type, "comment") : undefined,
         ),
       )

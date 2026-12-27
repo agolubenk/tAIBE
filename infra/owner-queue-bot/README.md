@@ -1,6 +1,6 @@
-# Бот «Очередь владельца» (@hrhelper_owner_queue_bot)
+# Бот «Очередь задач» (@hrhelper_owner_queue_bot)
 
-Telegram-бот очереди владельца. С 18.10.2026 очередь живёт в ops-консоли (`/queue`, спека
+Telegram-бот очереди задач. С 18.10.2026 очередь живёт в ops-консоли (`/queue`, спека
 [`docs/specs/owner-queue.md`](../../docs/specs/owner-queue.md)), а не в артефакте claude.ai.
 
 Бот умеет всё, что страница очереди:
@@ -33,6 +33,7 @@ Telegram-бот очереди владельца. С 18.10.2026 очередь 
 
 ```
 Telegram ⇄ bot.mjs ⇄ mirror.mjs ⇄ headless Chromium ⇄ ops-консоль /queue ⇄ /api/oq/v1 ⇄ oq_docs (SQLite)
+                   ⇅ rpc-mirror.mjs (OQB_CHANNEL=rpc) ⇄ /api/oq/v1 (db, rpc, ws) ⇄ Rust-ядро очереди
                    ⇄ api.mjs (мёрж, деплой) ──────────────────────────────┘
 ```
 
@@ -55,6 +56,7 @@ Telegram ⇄ bot.mjs ⇄ mirror.mjs ⇄ headless Chromium ⇄ ops-консоль
 |---|---|
 | `bot.mjs` | вход: long polling, команды и кнопки, мёрж и деплой, фоновые уведомления |
 | `mirror.mjs` | Chromium под Playwright: страница `/queue`, снимок, действия с подтверждением, скриншоты, перезапуск зависшего браузера |
+| `rpc-mirror.mjs` | Зеркало без браузера (`OQB_CHANNEL=rpc`): снимок из `db/items?open=1`, `db/checks`, `db/work`, ответы через JSON-RPC `queue.patch`, подписка на `/ws` (`queue.changed`) |
 | `save-confirm.mjs` | подтверждение ответа по ответу консоли на запись `checks/<id>` |
 | `frame-scripts.mjs` | функции, выполняемые внутри страницы |
 | `api.mjs` | клиент API консоли: мёрж, перезапуск деплоя, входящие и их вложения |
@@ -72,8 +74,24 @@ Telegram ⇄ bot.mjs ⇄ mirror.mjs ⇄ headless Chromium ⇄ ops-консоль
 
 `token` — токен Telegram; `queueToken` — токен очереди консоли с областью `owner` (`npm run oq -- token-create
 queue-bot owner` на сервере консоли); `owners` — Telegram id владельца; `artifactUrl` — адрес очереди, по умолчанию
-`https://ops.admin.hrhelper.space/queue`. Переменные окружения: `OQB_TOKEN`, `OQB_QUEUE_TOKEN`, `OQB_QUEUE_URL`,
-`OQB_HOME`, `OQB_HEADLESS=1`, `OQB_CHANNEL` (`chromium` в контейнере, `chrome` на Mac), `OQB_WATCH_SEC`.
+короткий `https://queue.hrhelper.space/queue` (`QUEUE_DOMAIN`, по умолчанию `queue.hrhelper.space`; пустой
+`QUEUE_DOMAIN` — запасной `OPS_DOMAIN`; прежнее значение `OPS_DOMAIN/queue` в `config.json` заменяется само).
+Переменные окружения: `OQB_TOKEN`, `OQB_QUEUE_TOKEN`, `OQB_QUEUE_URL`, `OQB_HOME`, `OQB_HEADLESS=1`, `OQB_CHANNEL`
+(`chromium` в контейнере, `chrome` на Mac; `rpc` — без Chromium: JSON-RPC/WebSocket через Rust-ядро очереди)
+(`chromium` в контейнере, `chrome` на Mac), `OQB_WATCH_SEC`.
+
+## Sentry
+
+Ошибки и замеры бота уходят в Sentry, проект **tAIBE Owner Queue** (`hrhelper-1s.sentry.io`). DSN — поле `sentryDsn`
+в `config.json` (или `OQB_SENTRY_DSN` / `SENTRY_DSN` в окружении; переменная главнее). Пусто — выключен.
+Ключей и содержимого переписки в событиях нет: только тип (`where`), сообщение и стек.
+
+- **Ошибки:** исключения обработчиков Telegram и фона, необработанные rejection/exception, фатальный старт;
+  сбой снимка страницы — после 4 подряд и только вместе с сигналом владельцу.
+- **Замеры:** `telegram.update` (длительность обработки сообщения или кнопки), доля `OQB_SENTRY_TRACES_SAMPLE_RATE` (0–1, по умолчанию 0.2).
+- **Пульс:** Cron-монитор `owner-queue-bot` (каждую минуту, ожидание 1 мин) — `ok`, пока опрос Telegram и снимки страницы
+  идут и этот процесс не в резерве; сторож при остановке и фатальный старт шлют `error`. Пропущенный пульс Sentry
+  сам превращает в алерт. Окружение — `OQB_ENV` (по умолчанию `production`).
 
 ## На сервере
 
@@ -83,10 +101,10 @@ queue-bot owner` на сервере консоли); `owners` — Telegram id �
 - остальные capabilities сняты, `no-new-privileges`, файловая система только для чтения, пользователь не root;
 - лимит памяти 2 ГБ без свопа (на 1 ГБ ядро убивало Chromium, 15.11, OPS-76) и `--oom-score-adj 500`: при нехватке
   памяти хоста ядро убьёт бота, а не процесс продукта; `run-server.sh` печатает свободную память хоста до запуска.
-  Куча Node 256 МБ (`--max-old-space-size`), 1 CPU, `--restart unless-stopped`. Раз в час бот
-  открывает страницу в свежей вкладке: Playwright держит объекты запросов вкладки, пока она открыта, а страница
-  опрашивает консоль раз в 4 с. При лимите 768 МБ и перезагрузке в той же вкладке раз в 6 ч контейнер за 28 ч дошёл
-  до 767 МБ (19.10).
+  Куча Node 256 МБ (`--max-old-space-size`), 1 CPU, `--restart unless-stopped`. Раз в час бот перезапускает
+  браузер зеркала: Playwright держит объекты запросов вкладки, пока она открыта, а страница опрашивает консоль раз
+  в 4 с, и долгая работа Chromium копила нагрузку на процессор (Q-cpu). При лимите 768 МБ и перезагрузке в той же
+  вкладке раз в 6 ч контейнер за 28 ч дошёл до 767 МБ (19.10).
 
 Шаги — в пункте очереди «Бот очереди на сервер»: `run-server.sh` собирает образ и запускает контейнер. До его
 запуска бота на Mac нужно остановить (`bash deploy/install-launchd.sh --remove`): один токен Telegram

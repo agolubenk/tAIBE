@@ -45,6 +45,13 @@ tAIBE coordinator in the Nerve (kind `report`): $, calls, $ per merged PR agains
 «не отнесено», products against the 60/40 decision, context per call (reference only), window bands. The weekly table
 on the GL-1 card is the next step of the plan.
 
+## Трассовая проверка (SE-104)
+
+`eval/tools/trace_check.py` разбирает записанные транскрипты Claude Code (JSONL, блоки `tool_use`) на stdlib, без вызовов
+модели: для каждого случая набора SE-48 — ожидаемые, запрещённые и допустимые лишние вызовы инструментов (`cases.jsonl`:
+`id`, `expect`, `forbid`, `extra_ok`); итог — доля прогонов, нарушивших трассу, вход в фитнес `ab.py`.
+Принцип — agno `ReliabilityEval` (Apache-2.0, `eval/reliability.py:80`); код не копируется.
+
 ## Runtime state
 
 `nerve/state/` and `swarm/state/` hold live daemon state (journals, locks, logs) and are gitignored — they are created on first run and never committed.

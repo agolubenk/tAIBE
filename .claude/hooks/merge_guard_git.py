@@ -9,6 +9,8 @@
 reviewed_test и clean_dir — тесты слоя из папки, равной её дереву на ветке (SE-127).
 """
 import hashlib
+import importlib.util
+import marshal
 import os
 import re
 import shlex
@@ -17,6 +19,7 @@ import subprocess
 import time
 
 import merge_guard_identity as identity
+from merge_guard_anchor import ANCHOR_KEY, ANCHOR_WRITE, git_file_findings, git_internal, ref_write, refspec_dst, remote_ref
 from merge_guard_shell import CURRENT, SUBST, expand_word, is_lost
 
 MAIN_WRITE = "запись в защищённую ветку (main, основная ветка remote) мимо PR"
@@ -63,7 +66,8 @@ def _git_run(gdir, *args):
     if left <= 0:
         raise GitTimeout()
     try:
-        r = subprocess.run(["git", "-C", gdir, *args], capture_output=True, text=True, timeout=min(3.0, left))
+        env = dict(os.environ, GIT_NO_REPLACE_OBJECTS="1")  # `git replace` не подменит дерево якоря (SE-141)
+        r = subprocess.run(["git", "-C", gdir, *args], capture_output=True, text=True, timeout=min(3.0, left), env=env)
     except subprocess.TimeoutExpired as exc:
         raise GitTimeout() from exc
     except (OSError, subprocess.SubprocessError):
@@ -131,20 +135,6 @@ CODE_EXT = (".py", ".pyc", ".pyo", ".pth", ".so", ".sh")  # новое имя р
 _clean = {}  # (папка, ls-tree, lstat имён) → чиста ли: цикл `for t in …` спрашивает о той же папке на каждый тест
 
 
-def _ref_entries(d):
-    """{имя: блоб} папки d на `refs/remotes/origin/HEAD` (ls-tree из самой папки, без пути); None — папки на ветке нет,
-    в ней подпапка, ссылка, подмодуль или режим не 100644/100755."""
-    listing = git_out(d, "ls-tree", "-z", "refs/remotes/origin/HEAD")
-    out = {}
-    for entry in filter(None, listing.split("\0")):
-        meta, _, name = entry.partition("\t")
-        mode, kind, oid = (meta.split() + ["", "", ""])[:3]
-        if kind != "blob" or mode not in ("100644", "100755"):
-            return None
-        out[name] = oid
-    return out or None
-
-
 def _read_regular(p):
     """Байты обычного файла p (не ссылки, не FIFO, не больше FILE_MAX) или None — тот же дескриптор, что проверен."""
     try:
@@ -158,18 +148,20 @@ def _read_regular(p):
 
 def clean_dir(d):
     """Папка d (realpath) — ровно её дерево на основной ветке origin репозитория хука или его worktree (как same_blob):
-    имена папки без `__pycache__` — имена на `refs/remotes/origin/HEAD`, каждый — обычный файл с тем же блобом;
-    `__pycache__` — папка, в ней только обычные файлы. Нет — лишний, изменённый или удалённый файл, ссылка, подпапка,
-    папки нет на ветке, репозиторий чужой, git не ответил вовремя (GitTimeout), ошибка чтения."""
+    все обычные файлы папки и её вложенных каталогов — пути на `refs/remotes/origin/HEAD` с тем же блобом;
+    `__pycache__` (в любой папке) — папка, в ней только обычные файлы. Нет — лишний, изменённый или удалённый файл,
+    ссылка, подмодуль, папки нет на ветке, репозиторий чужой, git не ответил вовремя (GitTimeout), ошибка чтения."""
     try:
         home = {c for c in map(_common_dir, HOME_REPOS) if c}
         if _common_dir(d) not in home:
             return False
-        names = sorted(os.listdir(d))
-        sig = (d, git_out(d, "ls-tree", "-z", "refs/remotes/origin/HEAD"),
-               tuple((n, _sig(os.lstat(os.path.join(d, n)))) for n in names))
+        listing = git_out(d, "ls-tree", "-r", "-z", "refs/remotes/origin/HEAD")
+        entries = _local_entries(d)
+        if entries is None:
+            return False
+        sig = (d, listing, tuple((rel, _sig(st)) for rel, (st, _) in sorted(entries.items())))
         if sig not in _clean:
-            _clean[sig] = _clean_now(d, names)
+            _clean[sig] = _clean_now(entries, listing)
         return _clean[sig]
     except (GitTimeout, OSError):
         return False
@@ -179,16 +171,78 @@ def _sig(st):  # без atime: чтение для хеша его меняет
     return st.st_mode, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
 
 
-def _clean_now(d, names):
-    ref, cache = _ref_entries(d), os.path.join(d, "__pycache__")
-    if ref is None or set(names) - {"__pycache__"} != set(ref):
+def _local_entries(d):
+    """{относительный путь: (lstat, путь)} обычных файлов d, включая вложенные папки и файлы `__pycache__`; None —
+    ссылка, особый файл, подпапка в `__pycache__` или нечитаемая папка."""
+    out = {}
+
+    def walk(base, prefix):
+        for n in os.listdir(base):
+            full, rel = os.path.join(base, n), prefix + n
+            st = os.lstat(full)
+            if stat.S_ISDIR(st.st_mode):
+                if n == "__pycache__":
+                    for x in os.listdir(full):
+                        p = os.path.join(full, x)
+                        sx = os.lstat(p)
+                        if not stat.S_ISREG(sx.st_mode):
+                            return False
+                        out[rel + "/" + x] = (sx, p)
+                elif not walk(full, rel + "/"):
+                    return False
+            elif stat.S_ISREG(st.st_mode):
+                out[rel] = (st, full)
+            else:
+                return False
+        return True
+
+    return out if walk(d, "") else None
+
+
+def _pyc_ok(rel, pyc, src):
+    """Кэш `rel` — байткод ровно исходника src (перекомпиляция текущим Python): подложенный .pyc с чужим кодом
+    отклоняется, даже если его заголовок подогнан под mtime/size исходника."""
+    parts = rel.split("/")
+    if len(parts) < 2 or parts[-2] != "__pycache__" or not parts[-1].endswith(".pyc"):
         return False
-    if "__pycache__" in names and not (stat.S_ISDIR(os.lstat(cache).st_mode) and all(
-            stat.S_ISREG(os.lstat(os.path.join(cache, n)).st_mode) for n in os.listdir(cache))):
+    stem = parts[-1].partition(".")[0]
+    src_rel = "/".join(parts[:-2] + [stem + ".py"])
+    if parts[-1] != os.path.basename(importlib.util.cache_from_source(src_rel)):
         return False
-    for name, oid in ref.items():
-        data = _read_regular(os.path.join(d, name))
+    raw = _read_regular(pyc[1])
+    data = _read_regular(src[1]) if src else None
+    if raw is None or data is None or len(raw) < 16:
+        return False
+    try:
+        code = marshal.loads(raw[16:])
+        want = compile(data, code.co_filename, "exec")
+        return marshal.dumps(code) == marshal.dumps(want)
+    except (ValueError, TypeError, EOFError, SyntaxError, AttributeError):
+        return False
+
+
+def _clean_now(entries, listing):
+    out = {}
+    for entry in filter(None, listing.split("\0")):
+        meta, _, name = entry.partition("\t")
+        mode, kind, oid = (meta.split() + ["", "", ""])[:3]
+        if kind != "blob" or mode not in ("100644", "100755"):
+            return False
+        out[name] = oid
+    files = {rel: v for rel, v in entries.items() if "/__pycache__/" not in "/" + rel}
+    caches = {rel: v for rel, v in entries.items() if "/__pycache__/" in "/" + rel}
+    if not out or set(files) != set(out):
+        return False
+    for name, oid in out.items():
+        data = _read_regular(files[name][1])
         if data is None or blob_id(data, len(oid)) != oid:
+            return False
+    for rel, pyc in caches.items():
+        parts = rel.split("/")
+        src_rel = "/".join(parts[:-2] + [parts[-1].partition(".")[0] + ".py"])
+        if src_rel not in files:
+            return False
+        if not _pyc_ok(rel, pyc, files[src_rel]):
             return False
     return True
 
@@ -325,9 +379,9 @@ def implicit_push(gdir, conf):
 
 
 CONFIG_VALUE_OPTS = {"-f", "--file", "--blob", "--type", "--default", "--comment", "--value", "--worktree-file"}
-# Ключи, через которые git push или псевдоним меняют смысл; значение из окружения или чужого файла не проверить.
-RISKY_KEY = re.compile(r"alias\.|include\.|includeif\.|remote\..+\.(push|mirror)$|push\.default$|branch\..+\.merge$",
-                       re.I)
+# Ключи, через которые git push, fetch или псевдоним меняют смысл; значение из окружения или чужого файла не проверить.
+RISKY_KEY = re.compile(r"alias\.|include\.|includeif\.|remote\..+\.(push|mirror|fetch|url)$|url\..+\.insteadof$"
+                       r"|push\.default$|branch\..+\.merge$", re.I)
 
 
 def config_bypass(args, gdir="."):
@@ -353,6 +407,8 @@ def config_bypass(args, gdir="."):
         return MAIN_WRITE
     if re.fullmatch(r"remote\..+\.mirror", key) and value.strip().lower() in TRUE:
         return MAIN_WRITE
+    if ANCHOR_KEY.fullmatch(key):
+        return ANCHOR_WRITE  # карта fetch или адрес remote переназначают refs/remotes/*/HEAD (SE-141)
     return None
 
 
@@ -387,6 +443,10 @@ def classify_git(a, cwd, depth=0, env_config=False, guess=False):
     sub, rest = a[i], [r.replace(CURRENT, "HEAD" if here else SUBST) for r in a[i + 1:]]
     if sub == "config":
         return config_bypass(rest, gdir)
+    if sub in ("update-ref", "symbolic-ref", "remote", "fetch", "pull", "fast-import"):
+        why = ref_write(sub, rest, conf, env_config or conf_env)
+        if why:
+            return why
     if opaque and (sub in PUSHERS or sub not in GIT_BUILTINS):
         return MAIN_WRITE
     if SUBST in sub or "$" in sub:  # `git $X …`: подкоманда не видна, в $X может быть `push origin HEAD:main`
@@ -430,6 +490,8 @@ def classify_git(a, cwd, depth=0, env_config=False, guess=False):
         return MAIN_WRITE if implicit_push(gdir, conf) else None
     if (conf or conf_env) and not all(explicit_ref(r) for r in refspecs):
         return MAIN_WRITE  # настройка на самом push (`-c remote.origin.push=…`) даёт dst голому src — SE-145
+    if any(remote_ref(refspec_dst(r)) for r in refspecs):
+        return ANCHOR_WRITE  # `git push . src:refs/remotes/...` двигает якорь локально (SE-141)
     return MAIN_WRITE if any(hits_main(r, gdir) for r in refspecs) else None
 
 

@@ -41,7 +41,8 @@ MEMGUARD_STATE = Path(os.environ.get("MEMGUARD_STATE", "~/.claude/memguard/state
 MEMGUARD_OK = ("ok", "warn", "")
 # Очередь к замку (OPS-61): flock на macOS не FIFO, а держатель снова берёт замок через миллисекунды после LOCK_UN.
 # Ждущий кладёт метку `<замок>.waiters/<ns>-<pid>`; захват — только когда нет живой метки старше своей. Уступка
-# ограничена YIELD_MAX: живой чужой pid на метке (переиспользованный номер) задерживает не дольше, а не навсегда.
+# ограничена YIELD_MAX: считаем только время, когда замок свободен, а старшая метка его не берёт (OPS-66, FIFO при 3+
+# ждущих). Метку старше 2 × timeout или с мёртвым pid считаем брошенной: переиспользованный pid не держит очередь.
 LOCK_POLL = 0.5
 YIELD_MAX = 10.0
 # Попытка и ожидание замка, с (OPS-53). Замер 14.11, opencode-go/glm-5.3, линза «корректность» на весь дифф:
@@ -97,6 +98,7 @@ class OpencodeClient:
         self.binary = binary
         self.agent = agent
         self.timeout = timeout
+        self.wait_timeout = timeout * 2      # OPS-66: ждём замок не меньше 2 × тайм-аута вызова
         self.lock_path = lock_path or STATE_DIR / "opencode.lock"
         self.runner = runner
         self.clock = clock
@@ -116,7 +118,7 @@ class OpencodeClient:
         with open(self.lock_path, "a+") as lock:
             if not self._wait_lock(lock):
                 # Не 5xx: повтор снова ждал бы замок. Звено останавливается, линзы берёт GLM.
-                return Result(False, error=f"сеть/opencode: замок {self.lock_path} занят дольше {self.timeout} с")
+                return Result(False, error=f"сеть/opencode: замок {self.lock_path} занят дольше {self.wait_timeout} с")
             lock.seek(0)
             lock.truncate()
             lock.write(f"{os.getpid()} {purpose}\n")
@@ -127,35 +129,63 @@ class OpencodeClient:
     def _wait_lock(self, lock) -> bool:
         start = self.clock()
         mark = self._join_queue()
+        fair = 0.0
         try:
             while True:
                 waited = self.clock() - start
-                if waited >= YIELD_MAX or not self._older_waiters(mark):
+                if waited >= self.wait_timeout:
+                    return False
+                if not self._older_waiters(mark):
                     try:
                         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                         return True
                     except BlockingIOError:
                         pass
-                if waited >= self.timeout:
-                    return False
+                elif self._lock_free(lock):
+                    # Замок свободен, но старший ждущий его не берёт: уступаем, но не дольше YIELD_MAX такого времени
+                    # (OPS-66). Время, пока замок занят держателем, уступкой не считается — иначе старые ждущие
+                    # теряют порядок.
+                    fair += LOCK_POLL
+                    if fair >= YIELD_MAX:
+                        try:
+                            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            return True
+                        except BlockingIOError:
+                            pass
                 time.sleep(LOCK_POLL)
         finally:
             mark.unlink(missing_ok=True)
 
+    @staticmethod
+    def _lock_free(lock) -> bool:
+        """Проба LOCK_NB и сразу LOCK_UN: замок сейчас свободен?"""
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(lock, fcntl.LOCK_UN)
+            return True
+        except BlockingIOError:
+            return False
+
     def _join_queue(self) -> Path:
         queue = self.lock_path.with_suffix(".waiters")
         queue.mkdir(parents=True, exist_ok=True)
-        mark = queue / f"{time.time_ns():020d}-{os.getpid()}"
+        mark = queue / f"{time.monotonic_ns():020d}-{os.getpid()}"
         mark.touch()
         return mark
 
     def _older_waiters(self, mark: Path) -> bool:
-        """Есть живой ждущий с меткой старше нашей. Метку мёртвого процесса убирает и не учитывает."""
+        """Есть живой ждущий с меткой старше нашей. Мёртвую или брошенную метку убирает и не учитывает."""
+        now = time.monotonic_ns()
         for other in mark.parent.iterdir():
             if other.name >= mark.name:
                 continue
             pid = other.name.rpartition("-")[2]
-            if pid.isdigit() and _alive(int(pid)):
+            try:
+                born = int(other.name.partition("-")[0])
+            except ValueError:
+                born = 0
+            stale = now - born > 2 * self.timeout * 1_000_000_000
+            if not stale and pid.isdigit() and _alive(int(pid)):
                 return True
             other.unlink(missing_ok=True)
         return False

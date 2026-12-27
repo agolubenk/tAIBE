@@ -11,6 +11,7 @@ import {
 } from "@/fetchers/ssr/ssr-fetchers";
 import { Button } from "@/components/ui/button";
 import { HttpError } from "@/lib/http-error";
+import { toast } from "@/lib/toast";
 import { DiffBlock } from "./diff-block";
 
 // One version of a registry entity: the diff opens before any owner
@@ -100,7 +101,23 @@ export function VersionRow({
     isDraftChanged(approve.error) || isDraftChanged(reject.error);
   const rollback = useMutation({
     mutationFn: () => rollbackSsrEntity(workspaceId, entity.id, version.number),
-    onSuccess: invalidate,
+    // TB-241: the version is rolled back even when the push to the repo failed;
+    // the owner must not think the repo is on the old version then.
+    onSuccess: (result) => {
+      const push = (result as { push?: { pushed?: boolean; reason?: string } })
+        .push;
+      if (push && push.pushed === false) {
+        toast.warning(t("workspace:ssr.rollbackPushedFailed"), {
+          description: push.reason
+            ? t("workspace:ssr.rollbackPushReason", { reason: push.reason })
+            : undefined,
+        });
+      }
+      return invalidate();
+    },
+    onError: () => {
+      toast.error(t("workspace:ssr.rollbackFailed"));
+    },
   });
 
   const isLatest = latestNumber === version.number;

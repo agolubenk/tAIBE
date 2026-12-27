@@ -53,8 +53,8 @@ export const listTasksQuery = z.object({
     .enum(["createdAt", "priority", "dueDate", "position", "title", "number"])
     .optional(),
   sortOrder: z.enum(["asc", "desc"]).optional(),
-  dueBefore: z.string().optional(),
-  dueAfter: z.string().optional(),
+  dueBefore: z.string().datetime({ offset: true }).optional(),
+  dueAfter: z.string().datetime({ offset: true }).optional(),
   permanence: z.enum(PERMANENCE_FILTERS).optional().openapi({
     description:
       "Permanent questions (TB-45): none — cards without a category, any — cards with one, or one category.",

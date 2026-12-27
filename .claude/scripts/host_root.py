@@ -22,15 +22,42 @@ class HostRootError(RuntimeError):
     """`TAIBE_HOST_ROOT` задан, но каталог хоста не годится."""
 
 
+def main_checkout(layer: Path = LAYER_ROOT) -> Path:
+    """Основная папка checkout для слоя: у worktree — общий корень, не папка worktree.
+
+    Без git или в отдельной копии без git-каталога — сама папка слоя.
+    """
+    try:
+        proc = subprocess.run(
+            ["git", "--no-optional-locks", "-C", str(layer), "rev-parse",
+             "--path-format=absolute", "--git-common-dir"],
+            capture_output=True, text=True, timeout=5,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return layer
+    if proc.returncode != 0:
+        return layer
+    raw = proc.stdout.strip()
+    if not raw:
+        return layer
+    common = Path(raw)
+    if not common.is_absolute():
+        common = (layer / common).resolve()
+    if common.name != ".git" or not common.is_dir():
+        return layer
+    main = common.parent
+    return main if main.is_dir() else layer
+
+
 def host_root(require: str = "") -> Path:
-    """Корень хоста: env `TAIBE_HOST_ROOT` или `LAYER_ROOT`, если env пуст.
+    """Корень хоста: env `TAIBE_HOST_ROOT` или основная папка checkout слоя, если env пуст.
 
     `require` — путь файла от корня хоста, без которого процесс работать не должен (council.db,
     индекс DAMS). Проверяется только при заданном env: у слоя без хоста данные создаются на месте.
     """
     raw = os.environ.get(ENV, "").strip()
     if not raw:
-        return LAYER_ROOT
+        return main_checkout()
     root = Path(raw).expanduser()
     if not root.is_absolute():
         raise HostRootError(f"{ENV}={raw!r}: нужен абсолютный путь (относительный зависит от cwd процесса)")

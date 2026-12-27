@@ -1,11 +1,13 @@
 /**
- * Управление очередью владельца на сервере консоли (`npm run oq -- <команда>`):
+ * Управление очередью задач на сервере консоли (`npm run oq -- <команда>`):
  *   token-create <имя> <области через запятую: read,agent,owner> [продукты через запятую, по умолчанию hr-helper;
  *                у owner не указывать — он видит все]            — выпустить токен (показывается один раз)
  *   token-list                                                   — токены без секретов
  *   token-revoke <id>                                            — отозвать
  *   merge-token                                                  — токен GitHub для мёржей: читается из stdin
  *   import <папка выгрузки>                                      — история артефакта (checks/ items/ work/ *.json)
+ *   copy <sqlite|pg> <sqlite|pg>                                 — копия хранилища очереди целиком (TB-28, §5.4): sqlite → pg и обратно
+ *   verify <sqlite|pg> <sqlite|pg>                               — сверка двух хранилищ без записи (0 расхождений → код 0)
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
@@ -14,7 +16,9 @@ import { encryptSecret } from '../lib/crypto'
 import { getGithubSettings, writeSetting } from '../settings/store'
 import { createToken, listTokens, revokeToken } from './auth'
 import { listProducts } from './products'
-import { COLLECTIONS, importDoc, type Scope } from './store'
+import { type Actor, COLLECTIONS, importDoc, movePlanDocs, type Scope } from './store'
+import { copyStore, diffStores, formatReport, reportStore } from './oq-copy'
+import type { Side } from './oq-raw'
 
 async function readStdin(): Promise<string> {
   const chunks: Buffer[] = []
@@ -70,8 +74,45 @@ async function main(): Promise<void> {
       }
       return
     }
+    case 'copy':
+    case 'verify': {
+      const side = (v: string | undefined): Side => {
+        if (v !== 'sqlite' && v !== 'pg') throw new Error(`${cmd} <sqlite|pg> <sqlite|pg> — источник и цель (${v ?? '—'})`)
+        return v
+      }
+      const [from, to] = [side(args[0]), side(args[1])]
+      if (from === to) throw new Error(`${cmd}: источник и цель совпадают`)
+      if (cmd === 'verify') {
+        // Последовательно: reportStore(sqlite) считает SHA-256 по большой базе и блокирует event loop — при
+        // параллельном чтении pg-клиент не успевал подключиться за 5 с (Connection terminated due to connection timeout).
+        const a = await reportStore(from)
+        const b = await reportStore(to)
+        console.log(formatReport(a))
+        console.log(formatReport(b))
+        const d = await diffStores(from, to)
+        console.log(`расхождений: документов нет/различаются ${d.docsMissing.length}/${d.docsDiffer.length}; события ${d.events.differ ? 'различаются' : 'совпадают'} (${d.events.count[0]}/${d.events.count[1]}, max ${d.events.max[0]}/${d.events.max[1]}); вложений различаются ${d.filesDiffer.length}`)
+        if (d.docsMissing.length || d.docsDiffer.length || d.events.differ || d.filesDiffer.length) process.exitCode = 1
+        return
+      }
+      const r = await copyStore(from, to)
+      console.log(formatReport(r.from))
+      console.log(formatReport(r.to))
+      const d = r.after
+      const bad = d.docsMissing.length + d.docsDiffer.length + d.filesDiffer.length + (d.events.differ ? 1 : 0)
+      console.log(bad ? `после копии расхождений: ${bad}` : 'копия сверена: 0 расхождений')
+      if (bad) process.exitCode = 1
+      return
+    }
+    case 'move-plan-docs': {
+      // TB-211: строки плана и фокус продукта из полосы HR в его полосу. По умолчанию пробный прогон.
+      const owner: Actor = { name: 'oq-cli', scopes: ['owner'], products: '*' }
+      const moves = await movePlanDocs(owner, { dryRun: !args.includes('--apply') })
+      for (const m of moves) console.log(`${m.collection}/${m.id}: ${m.from} → ${m.to}`)
+      console.log(moves.length === 0 ? 'Нечего переносить.' : args.includes('--apply') ? `Перенесено ${moves.length}.` : `К переносу ${moves.length}; повторите с --apply.`)
+      return
+    }
     default:
-      console.log('Команды: token-create <имя> <области> · token-list · token-revoke <id> · merge-token (stdin) · import <папка>')
+      console.log('Команды: token-create <имя> <области> · token-list · token-revoke <id> · merge-token (stdin) · import <папка> · copy <sqlite|pg> <sqlite|pg> · verify <sqlite|pg> <sqlite|pg> · move-plan-docs [--apply]')
   }
 }
 

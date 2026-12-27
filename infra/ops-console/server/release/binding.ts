@@ -44,6 +44,11 @@ const toRun = (r: DeployRow): BindingRun => ({
   at: (r.finishedAt ?? r.startedAt ?? r.createdAt).getTime(),
 })
 
+/** Успешные не ручные выкатки от старых к новым: границы деплоев для автоназначения версии (OPSP-28). */
+export function goodDeployRuns(rows: readonly DeployRow[]): DeployRow[] {
+  return rows.filter(isGood).sort((a, b) => startMs(a) - startMs(b) || runKeyNum(a) - runKeyNum(b))
+}
+
 /** Чистая логика привязки: строки в любом порядке, новизна — по старту последней попытки, затем по номеру запуска. */
 export function computeBinding(rows: readonly DeployRow[]): ReleaseBinding {
   const sorted = [...rows].sort((a, b) => startMs(b) - startMs(a) || runKeyNum(b) - runKeyNum(a))

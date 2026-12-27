@@ -13,10 +13,11 @@ Where the switches come from:
    itself at most every 10 minutes when the board's address (`boards.url` in `eval/nerve/config.json` or
    `T_BOARDS_URL`; https, or http only to localhost) and this install's own key (`T_BOARDS_PIPELINE_KEY`: env,
    else Keychain via `infra/scripts/dev-ai/mcp-secret.sh`) are known. A key per product (owner's decision
-   d-tb-product-key-0411): the key must reach exactly one product, and that product is the one read. A key that
-   reaches several (the boards MCP's `T_BOARDS_API_KEY` does) is refused, and there is no fallback to it.
-   `boards.product` / `T_BOARDS_PRODUCT` (name or slug, as people see it) and `boards.workspace` /
-   `T_BOARDS_WORKSPACE` (an id) only check that the key is for the expected product. The board
+   d-tb-product-key-0411): a key that reaches exactly one product reads that product. A key that reaches several
+   (the boards MCP's `T_BOARDS_API_KEY` does) is read only when the install pins its workspace (`boards.workspace`
+   / `T_BOARDS_WORKSPACE`, an id) and the key reaches that workspace; otherwise it is refused (owner's decision
+   27.12: the shared key is used to read this install's switches). `boards.product` / `T_BOARDS_PRODUCT` (name or
+   slug, as people see it) and the pinned workspace still check that the key is for the expected product. The board
    answers `GET /api/pipeline-settings/workspace/{id}`. A cache of another workspace is ignored;
 2. defaults — every switch on — when the board was never read;
 3. on top of either, `TAIBE_PIPELINE` in the environment can only switch parts OFF — `off` (everything) or
@@ -171,9 +172,14 @@ def pick_workspace(workspaces, product='', expected=''):
     if not rows:
         return None, 'not connected: the key reaches no product'
     if len(rows) > 1:
-        names = ', '.join(sorted(str(w.get('name', '?')) for w in rows))
-        return None, ('not connected: the key reaches several products (%s) — issue a key limited to one product '
-                      '(Settings → API keys → product) and keep it as %s' % (names, KEY_NAME))
+        if not expected:
+            names = ', '.join(sorted(str(w.get('name', '?')) for w in rows))
+            return None, ('not connected: the key reaches several products (%s) — issue a key limited to one product '
+                          '(Settings → API keys → product) and keep it as %s' % (names, KEY_NAME))
+        pinned = [w for w in rows if str(w.get('id')) == expected]  # the install pins its workspace (27.12)
+        if not pinned:
+            return None, 'not connected: the key does not reach the workspace %r pinned in the config' % expected
+        rows = pinned
     ws, name = str(rows[0]['id']), str(rows[0].get('name', '?'))
     if expected and ws != expected:
         return None, 'not connected: the key is for %r, not for the workspace %r of the config' % (name, expected)

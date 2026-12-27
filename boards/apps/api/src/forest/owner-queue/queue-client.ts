@@ -63,8 +63,9 @@ export class QueueConflict extends Error {
   }
 }
 
-// 400 or 422 from the queue: it refused this document (schema, size). Only
-// this item is wrong; the next ones may pass (TB-110).
+// 400 or 422 from the queue: it refused this document (schema, size). 404 on a
+// write: the token does not see the product of the id (TB-270). Only this item
+// is wrong; the next ones may pass (TB-110).
 export class QueueRejected extends Error {
   readonly status: number;
   constructor(message: string, status: number) {
@@ -183,7 +184,10 @@ export function httpQueueClient(
     if (!response.ok) {
       const message =
         `owner queue ${method} ${path}: HTTP ${response.status} ${String(json.error ?? "")}`.trim();
-      if (response.status === 400 || response.status === 422) {
+      // A 404 without the queue's own error is a wrong address: every write
+      // would fail, so it is not about this document.
+      const unseen = response.status === 404 && typeof json.error === "string";
+      if (response.status === 400 || response.status === 422 || unseen) {
         throw new QueueRejected(message, response.status);
       }
       if (response.status === 429) throw new QueueThrottled(message);

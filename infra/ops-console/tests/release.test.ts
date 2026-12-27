@@ -16,6 +16,8 @@ import { tryAcquireLease } from '../server/scheduler/lease'
 import { MANUAL_RUN_TITLE, NOT_STARTED } from '../server/deploys/github'
 import { syncGithubDeploysOnce } from '../server/deploys/sync-once'
 import { computeBinding, type DeployRow } from '../server/release/binding'
+import { autoAssignRelease } from '../server/release/auto'
+import { runTick } from '../server/scheduler/tick'
 import { nextReleaseState, readRelease, RELEASE_BACKUP_KEY, RELEASE_KEY, writeRelease } from '../server/release/store'
 import { classifyCommit, commitModules, SUGGESTION_KEY } from '../server/release/suggest'
 import {
@@ -596,5 +598,142 @@ describe('GET /api/public/release', () => {
     // Сессионный ответ — no-store, как остальное API.
     const session = await app.request('/api/release', { headers: { Cookie: await login(app) } })
     expect(session.headers.get('cache-control')).toBe('no-store')
+  })
+})
+
+describe('автоназначение версии за успешным деплоем (OPSP-28)', () => {
+  /** Первая версия — вручную; дальше версия отталкивается от неё. */
+  async function withFirstVersion() {
+    runs = [ghRun(1)]
+    const owner = api(app, await login(app))
+    expect((await put(owner, { version: 'v.0.1.2.3', expectedRev: 0, ...AUTO1 })).status).toBe(200)
+    return owner
+  }
+  /** Новый деплой пришёл с GitHub: чтение панели обновляет таблицу деплоев. */
+  async function syncDeploy(owner: Api, id: number) {
+    runs = [...runs, ghRun(id)]
+    await staleSync()
+    expect((await owner.get('/release')).json.binding).toMatchObject({ mode: 'auto', sha: sha40(id).slice(0, 12) })
+  }
+  const currentOf = async (owner: Api) => (await owner.get('/release')).json.current
+
+  it('успешный деплой сам получает следующую версию по правилу; запись видна в истории и ленте', async () => {
+    const owner = await withFirstVersion()
+    commitPages = [
+      [
+        commit(sha40(2), 'feat(ats): a (#5)', sha40(21)),
+        commit(sha40(21), 'fix: b (#4)', sha40(1)),
+        commit(sha40(1), 'x', null),
+      ],
+    ]
+    await syncDeploy(owner, 2)
+    expect(await autoAssignRelease(2_000_000)).toEqual({ outcome: 'assigned', version: 'v.0.2.3.4' })
+    const g = (await owner.get('/release')).json
+    expect(g.current).toMatchObject({ version: 'v.0.2.3.4', sha: sha40(2).slice(0, 12), setBy: 'авто', runKey: '2' })
+    expect(g.history.map((h: { version: string }) => h.version)).toEqual(['v.0.1.2.3'])
+    const log = await getDb().query.activity.findMany()
+    expect(log.some((a) => a.kind === 'config' && a.route === '/deploys' && a.message.includes('v.0.2.3.4') && a.message.includes('авто'))).toBe(true)
+  })
+
+  it('идемпотентно по запуску: повторный опрос того же деплоя шага не даёт', async () => {
+    const owner = await withFirstVersion()
+    commitPages = [[commit(sha40(2), 'fix: b', sha40(1)), commit(sha40(1), 'x', null)]]
+    await syncDeploy(owner, 2)
+    expect(await autoAssignRelease(2_000_000)).toEqual({ outcome: 'assigned', version: 'v.0.1.2.4' })
+    expect(await autoAssignRelease(2_000_000)).toEqual({ outcome: 'same_deploy' })
+    expect(await currentOf(owner)).toMatchObject({ version: 'v.0.1.2.4', runKey: '2' })
+    expect((await readRelease()).state.rev).toBe(2)
+  })
+
+  it('ручная правка владельца имеет приоритет: следующий деплой растит версию от неё', async () => {
+    const owner = await withFirstVersion()
+    commitPages = [[commit(sha40(2), 'fix: b', sha40(1)), commit(sha40(1), 'x', null)]]
+    await syncDeploy(owner, 2)
+    expect((await autoAssignRelease(2_000_000)).outcome).toBe('assigned')
+    expect((await put(owner, { version: 'v.0.1.9.9', ...(await seenBy(owner)), confirmLower: true })).status).toBe(200)
+    commitPages = [
+      [
+        commit(sha40(3), 'fix: c', sha40(2)),
+        commit(sha40(2), 'fix: b', sha40(1)),
+        commit(sha40(1), 'x', null),
+      ],
+    ]
+    await syncDeploy(owner, 3)
+    expect(await autoAssignRelease(2_000_000)).toEqual({ outcome: 'assigned', version: 'v.0.1.9.10' })
+  })
+
+  it('упавший деплой версию не назначает; следующий успешный — назначает', async () => {
+    const owner = await withFirstVersion()
+    runs = [...runs, ghRun(2, { conclusion: 'failure' })]
+    await staleSync()
+    expect((await owner.get('/release')).json.binding).toMatchObject({ mode: 'confirm', reason: 'failed_run' })
+    expect(await autoAssignRelease(2_000_000)).toEqual({ outcome: 'not_auto', reason: 'failed_run' })
+    expect(await currentOf(owner)).toMatchObject({ version: 'v.0.1.2.3' })
+    commitPages = [[commit(sha40(3), 'feat: a', sha40(1)), commit(sha40(1), 'x', null)]]
+    await syncDeploy(owner, 3)
+    expect(await autoAssignRelease(2_000_000)).toEqual({ outcome: 'assigned', version: 'v.0.1.3.3' })
+  })
+
+  it('ручной запуск версию не назначает: SHA вставляет владелец', async () => {
+    const owner = await withFirstVersion()
+    runs = [...runs, ghRun(2, { event: 'workflow_dispatch' })]
+    await staleSync()
+    expect((await owner.get('/release')).json.binding).toMatchObject({ mode: 'confirm', reason: 'manual_run' })
+    expect(await autoAssignRelease(2_000_000)).toEqual({ outcome: 'not_auto', reason: 'manual_run' })
+    expect(await currentOf(owner)).toMatchObject({ version: 'v.0.1.2.3' })
+  })
+
+  it('первую версию по-прежнему задают вручную', async () => {
+    runs = [ghRun(1)]
+    const owner = api(app, await login(app))
+    expect((await owner.get('/release')).json.binding).toMatchObject({ mode: 'auto' })
+    expect(await autoAssignRelease(2_000_000)).toEqual({ outcome: 'no_current' })
+    expect(await currentOf(owner)).toBeNull()
+  })
+
+  it('только «прочее» — версия не меняется, деплой не падает', async () => {
+    const owner = await withFirstVersion()
+    commitPages = [[commit(sha40(2), 'docs: журнал', sha40(1)), commit(sha40(1), 'x', null)]]
+    await syncDeploy(owner, 2)
+    expect(await autoAssignRelease(2_000_000)).toMatchObject({ outcome: 'no_suggestion' })
+    expect(await currentOf(owner)).toMatchObject({ version: 'v.0.1.2.3' })
+  })
+
+  it('тик назначает версию после опроса деплоев', async () => {
+    const owner = await withFirstVersion()
+    commitPages = [[commit(sha40(2), 'fix: b', sha40(1)), commit(sha40(1), 'x', null)]]
+    runs = [...runs, ghRun(2)]
+    await runTick()
+    expect(await currentOf(owner)).toMatchObject({ version: 'v.0.1.2.4', runKey: '2' })
+  })
+
+  it('деплои, пришедшие между опросами, обрабатываются по границам: каждый даёт свою версию', async () => {
+    const owner = await withFirstVersion()
+    commitPages = [
+      [
+        commit(sha40(3), 'feat(ats): b (#6)', sha40(2)),
+        commit(sha40(2), 'feat(ats): a (#5)', sha40(1)),
+        commit(sha40(1), 'x', null),
+      ],
+    ]
+    runs = [...runs, ghRun(2), ghRun(3)]
+    await staleSync()
+    expect((await owner.get('/release')).json.binding).toMatchObject({ mode: 'auto', sha: sha40(3).slice(0, 12) })
+    expect(await autoAssignRelease(2_000_000)).toEqual({ outcome: 'assigned', version: 'v.0.3.4.3' })
+    const g = (await owner.get('/release')).json
+    expect(g.current).toMatchObject({ version: 'v.0.3.4.3', sha: sha40(3).slice(0, 12), runKey: '3' })
+    expect(g.history.map((h: { version: string }) => h.version)).toEqual(['v.0.2.3.3', 'v.0.1.2.3'])
+  })
+
+  it('сбой опроса GitHub — версия не назначается по устаревшей таблице деплоев', async () => {
+    const owner = await withFirstVersion()
+    commitPages = [[commit(sha40(2), 'fix: b', sha40(1)), commit(sha40(1), 'x', null)]]
+    runs = [...runs, ghRun(2)]
+    spy.mockImplementation(async (url) => {
+      if (url.includes('/actions/workflows/')) throw new Error('GitHub недоступен')
+      return reply(404, {})
+    })
+    await runTick()
+    expect(await currentOf(owner)).toMatchObject({ version: 'v.0.1.2.3' })
   })
 })

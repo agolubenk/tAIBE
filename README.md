@@ -130,7 +130,10 @@ Third-party foundations:
   **[react-doctor](https://github.com/millionco/react-doctor)** (Modified MIT) — the oxlint plugin
   `oxlint-plugin-react-doctor` with a narrow rule set (own Accessibility and Bugs rules, `use-lazy-motion`) → a
   report-only step of `boards-ci`, `boards/scripts/react-doctor.mjs` (TB-168; findings never feed a model, N-005;
-  review — [`docs/integrations/react-doctor/`](docs/integrations/react-doctor/README.md)).
+  review — [`docs/integrations/react-doctor/`](docs/integrations/react-doctor/README.md));
+  **[ai-memory](https://github.com/akitaonrails/ai-memory)** (MIT) — secret-sanitizer regex templates (Google auth /
+  OAuth, Meta, GHL, Slack app, base64 JSON, Telegram, env suffixes) → `boards/packages/redact/src/ai-memory.ts`
+  (IDEA-63; review — [`docs/integrations/ai-memory/`](docs/integrations/ai-memory/README.md)).
 - The MCP hub runs [1mcp](https://github.com/1mcp-app/agent); the AI council and the gateway use local
   [Ollama](https://ollama.com) models and hosted providers (GLM Z.AI, OpenRouter) through their public APIs.
 
@@ -140,6 +143,6 @@ Third-party foundations:
 и качества, без простоев на лимите. **tAI-Boards** — где живёт работа: доски в первую очередь для агентов (лес задач,
 аренды с fencing, состояние после каждого шага, капсулы на карточке, матрица прав, импорт Notion). **eval** — как
 команда работает дёшево: геномы ролей, капсулы, Нерв, рой, замеры. **infra** — сервисы контроля: ИИ-консилиум,
-очередь владельца, MCP-хаб, шлюз моделей. **Слой процесса** — промпты ролей, законы, скиллы, хуки, знания,
+очередь задач, MCP-хаб, шлюз моделей. **Слой процесса** — промпты ролей, законы, скиллы, хуки, знания,
 worktrees и журнал закрытого. Продукт собран из подпроектов `supertick-eval/` и `t-boards/` репозитория-инкубатора
 и его ИИ-инструментов; карта переноса — [`process/TRANSFER.md`](process/TRANSFER.md).

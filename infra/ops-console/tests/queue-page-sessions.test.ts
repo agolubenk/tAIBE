@@ -81,6 +81,14 @@ describe('разметка', () => {
     expect(P.oqsRender({}, NOW, MSK)).toContain('Mac ещё не прислал')
     expect(P.oqsRender({ v: 1, at: iso(T), products: [{ slug: 'taibe', at: iso(T), roles: [], other: [] }] }, NOW, MSK)).toContain('Сессий нет.')
   })
+  it('строка здоровья: счёт по ролям, выше нормы — красным, старше 2 ч — нет данных', () => {
+    expect(html).toContain('<p class="sess-health">сессии: <span class="">boards → 1</span> · <span class="">coord → 1</span></p>')
+    const three = [1, 2, 3].map((n) => ({ ...S, line: 'r.b' + n, name: 'taibe-backend-' + n }))
+    const over = { v: 1, at: iso(T - 30), products: [{ slug: 'taibe', at: iso(T - 30), roles: [{ role: 'backend', card: '', cardAt: null, chain: three, hand: [] }], other: [] }] }
+    expect(P.oqsRender(over, NOW, MSK)).toContain('<span class="is-over">backend → 3</span>')
+    const old = { v: 1, at: iso(T - 7300), products: [{ slug: 'taibe', at: iso(T - 7300), roles: [{ role: 'coord', card: '', cardAt: null, chain: [{ ...S }], hand: [] }], other: [] }] }
+    expect(P.oqsRender(old, NOW, MSK)).toContain('сессии: нет данных')
+  })
   it('экранирует строки снимка', () => {
     const evil = { ...VIEW, products: [{ slug: '<b>x', at: iso(T), roles: [{ role: 'r"><img>', card: '<i>', cardAt: null, chain: [{ ...S, name: '<script>' }], hand: [] }], other: [] }] }
     const out = P.oqsRender(evil, NOW, MSK)

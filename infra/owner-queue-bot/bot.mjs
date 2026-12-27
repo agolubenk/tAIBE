@@ -1,12 +1,13 @@
 #!/usr/bin/env node
-// Telegram-бот «Очередь владельца»: страница очереди /queue в ops-консоли (переехала из артефакта claude.ai).
+// Telegram-бот «Очередь задач»: страница очереди /queue в ops-консоли (переехала из артефакта claude.ai).
 // Разделы, пункты, ответы (выбор, «Сделано», комментарий/вывод, «Изменить ответ»), «Ход работ», графики,
 // живая сводка, поиск, уведомления, мёрж с деплоем и без, перезапуск деплоя. Ответы пишет сама страница.
 import { unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { HOME, Store } from './store.mjs';
 import { TelegramApi } from './telegram.mjs';
-import { ArtifactMirror, NotReadyError } from './mirror.mjs';
+import { NotReadyError } from './mirror-errors.mjs';
+import { createMirror, mirrorKind } from './mirror-kind.mjs';
 import { QueueApi } from './api.mjs';
 import { createNotes } from './notes.mjs';
 import { createWatcher } from './watch.mjs';
@@ -17,6 +18,7 @@ import { createCards, telegramCardOps } from './cards.mjs';
 const INBOX_ID = /^i-\d{8}-\d{6}-[0-9a-f]{4}$/;
 import { hasMediaOf, isForwarded } from './classify.mjs';
 import { toPlain } from './tg-html.mjs';
+import { captureException, captureMessage, cronCheckIn, initSentry, trace } from './sentry.mjs';
 import {
   HELP, KINDS, btn, cut, esc, freshView, guideMessages, itemMessages, keyOf, menuFingerprint, menuView, mergeItems,
   nextOpen, optKey, searchView, sectionView, sshMessages, verOf, workMessages,
@@ -35,14 +37,25 @@ if (!store.config.token || !store.config.queueToken) {
   process.exit(2);
 }
 store.state.chats = store.state.chats || {};
+initSentry({
+  dsn: process.env.OQB_SENTRY_DSN || process.env.SENTRY_DSN || store.config.sentryDsn,
+  environment: process.env.OQB_ENV || process.env.NODE_ENV || 'production',
+  release: process.env.OQB_RELEASE || undefined,
+  tracesSampleRate: Number(process.env.OQB_SENTRY_TRACES_SAMPLE_RATE ?? 0.2),
+});
+const BOT_MONITOR = 'owner-queue-bot';
 const tg = new TelegramApi(store.config.token);
 const log = (...a) => console.log(new Date().toISOString(), ...a.map((x) => tg.redact(x instanceof Error ? x.message : x)));
-const mirror = new ArtifactMirror({
-  profileDir: store.profileDir, url: store.config.artifactUrl, log,
-  headless: process.env.OQB_HEADLESS === '1',
-  channel: process.env.OQB_CHANNEL ?? 'chrome',
-  sandbox: process.env.OQB_SANDBOX !== '0',
-  token: store.config.queueToken,
+// Транспорт зеркала: OQB_CHANNEL=rpc — JSON-RPC/WebSocket без Chromium, иначе прежняя страница в браузере.
+const mirror = await createMirror({
+  env: process.env,
+  opts: {
+    profileDir: store.profileDir, url: store.config.artifactUrl, log,
+    headless: process.env.OQB_HEADLESS === '1',
+    channel: process.env.OQB_CHANNEL ?? 'chrome',
+    sandbox: process.env.OQB_SANDBOX !== '0',
+    token: store.config.queueToken,
+  },
 });
 const queueApi = new QueueApi({ url: store.config.artifactUrl, token: store.config.queueToken });
 
@@ -118,7 +131,10 @@ const inbox = createInbox({
 });
 setInterval(() => inbox.prune(), 10 * 60_000).unref();
 const SEARCH_TEXT_TTL_MS = 10 * 60_000;
-const watcher = createWatcher({ store, tg, mirror, snap, broadcast, errText, hint: HINT, log, isStandby: () => conflicts >= 3 });
+const watcher = createWatcher({
+  store, tg, mirror, snap, broadcast, errText, hint: HINT, log, isStandby: () => conflicts >= 3,
+  capture: (e) => captureException(e, { tags: { where: 'watch.snapshot' } }),
+});
 
 // ── Экраны ──────────────────────────────────────────────────────────────────
 async function showMenu(chatId, editId) {
@@ -136,9 +152,13 @@ const showSection = async (chatId, kind, page, showDone, editId) => {
 };
 
 async function openItem(chatId, key, editId) {
-  const s = await snap();
-  const it = byKey(s, key);
+  let s = await snap();
+  let it = byKey(s, key);
   if (!it) return send(chatId, { text: 'Пункт не найден — возможно, его убрали из очереди.', keyboard: [[btn('🏠 Меню', 'm')]] });
+  if (it.done && !it.parts) {
+    s = await snapItem(s, it.id);
+    it = byKey(s, key) || it;
+  }
   const msgs = cardOf(s, it);
   if (editId) return cards.refreshCard(chatId, editId, msgs); // 🔄 на карточке — все её сообщения, не только последнее
   return cards.sendCard(chatId, msgs);
@@ -176,6 +196,11 @@ async function doAction(q, key, op, arg, ver) {
     value = o.id;
     expect = (d) => d.choice === o.id;
   } else if (op === 'done') expect = (d) => !!d.done === arg;
+  else if (op === 'snooze') {
+    value = Number(arg);
+    if (!Number.isFinite(value) || value < 60_000) return send(chatId, { text: 'Неверный срок отложения.' });
+    expect = (d) => typeof d.scheduledAt === 'string' && Date.parse(d.scheduledAt) > Date.now();
+  } else if (op === 'unsnooze') expect = (d) => !d.scheduledAt;
   else expect = (d) => !d.choice && !d.done;
   const res = await mirror.act(it.id, op, value, expect);
   if (!res.ok) return send(chatId, { text: `⚠️ ${esc(res.error)}` });
@@ -374,6 +399,20 @@ async function onCallback(q) {
       case 'o': answered = true; return await doAction(q, a, 'choose', b, c);
       case 'd': answered = true; return await doAction(q, a, 'done', b === '1', c);
       case 'r': answered = true; return await doAction(q, a, 'reopen', null, b);
+      case 'z': answered = true; return await doAction(q, a, b === '0' ? 'unsnooze' : 'snooze', b === '0' ? null : b, c);
+      case 'Z': {
+        await ack();
+        const v = b;
+        return await send(chatId, {
+          text: '⏳ <b>Отложить пункт</b>\nНа сколько скрыть пункт из очереди? Он вернётся сам в выбранный срок.',
+          keyboard: [
+            [btn('15 мин', `z:${a}:900000:${v}`), btn('1 ч', `z:${a}:3600000:${v}`), btn('3 ч', `z:${a}:10800000:${v}`)],
+            [btn('12 ч', `z:${a}:43200000:${v}`), btn('1 д', `z:${a}:86400000:${v}`)],
+            [btn('3 д', `z:${a}:259200000:${v}`), btn('1 нед', `z:${a}:604800000:${v}`)],
+            [btn('✖️ Отмена', 'MN')],
+          ],
+        });
+      }
       case 'n': {
         await ack();
         const it = byKey(last, a) || byKey(await snap(), a);
@@ -393,6 +432,7 @@ async function onCallback(q) {
     }
   } catch (e) {
     log('кнопка:', e);
+    captureException(e, { tags: { where: 'callback' } });
     if (answered) await send(chatId, { text: errText(e) }).catch(() => {});
     else await tg.answer(q.id, toPlain(errText(e)).slice(0, 190), true);
   }
@@ -401,7 +441,7 @@ async function onCallback(q) {
 // ── Циклы ───────────────────────────────────────────────────────────────────
 async function watchLoop() {
   for (;;) {
-    await watcher.tick().catch((e) => log('фон:', e));
+    await watcher.tick().catch((e) => { log('фон:', e); captureException(e, { tags: { where: 'watch.tick' } }); });
     progress.watch = Date.now(); // цикл жив (даже если снимок не удался) — сторож ловит только зависание
     await sleep(WATCH_MS);
   }
@@ -431,10 +471,13 @@ async function pollLoop() {
       store.state.offset = u.update_id + 1;
       store.saveState();
       try {
-        if (u.message) await onMessage(u.message);
-        else if (u.callback_query) await onCallback(u.callback_query);
+        await trace('telegram.update', u.message ? 'update:message' : 'update:callback', async () => {
+          if (u.message) await onMessage(u.message);
+          else if (u.callback_query) await onCallback(u.callback_query);
+        });
       } catch (e) {
         log('обработка:', e);
+        captureException(e, { tags: { where: 'update' } });
         const chatId = u.message?.chat?.id;
         if (chatId && store.isOwner(u.message.from?.id)) await send(chatId, { text: errText(e) }).catch(() => {});
       }
@@ -453,14 +496,35 @@ async function main() {
   process.on('SIGINT', () => stop(0));
   process.on('SIGTERM', () => stop(0));
   // Сторож: если ни опрос Telegram, ни снимок страницы не продвигались 10 минут — выходим, супервизор поднимет.
+  const stalledNow = () => Date.now() - Math.min(progress.poll, progress.watch) > STALL_MS;
   setInterval(() => {
-    const stalled = Date.now() - Math.min(progress.poll, progress.watch);
-    if (stalled > STALL_MS) { log(`работа встала на ${Math.round(stalled / 60000)} мин — перезапуск процесса`); stop(1); }
+    if (stalledNow()) {
+      const min = Math.round((Date.now() - Math.min(progress.poll, progress.watch)) / 60000);
+      log(`работа встала на ${min} мин — перезапуск процесса`);
+      captureMessage(`бот встал: нет продвижения ${min} мин`, { level: 'fatal', tags: { where: 'watchdog' } });
+      void cronCheckIn(BOT_MONITOR, 'error');
+      stop(1);
+    }
   }, 60_000).unref();
+  // Пульс Cron-монитора owner-queue-bot в Sentry: пока опрос и снимки идут (и этот процесс не в резерве), раз в минуту — ok.
+  const healthy = () => conflicts < 3 && Date.now() - Math.min(progress.poll, progress.watch) < 2 * 60_000;
+  setInterval(() => { if (healthy()) void cronCheckIn(BOT_MONITOR, 'ok'); }, 30_000).unref();
+  process.on('unhandledRejection', (e) => {
+    log('необработанный reject:', e);
+    captureException(e, { tags: { where: 'unhandledRejection' } });
+    setTimeout(() => { void stop(1); }, 500).unref();
+  });
+  process.on('uncaughtException', (e) => {
+    log('необработанное исключение:', e);
+    captureException(e, { tags: { where: 'uncaughtException' } });
+    setTimeout(() => { void stop(1); }, 500).unref();
+  });
 
-  log('старт: открываю страницу очереди в браузере бота…');
-  // Сбой первого запуска браузера не фатален: очередь зеркала перезапустит его на следующей операции.
-  await mirror.start().catch((e) => { mirror.broken = true; log('браузер не поднялся с первого раза:', e); });
+  log(mirrorKind(process.env) === 'rpc'
+    ? 'старт: зеркало очереди через JSON-RPC (OQB_CHANNEL=rpc)…'
+    : 'старт: открываю страницу очереди в браузере бота…');
+  // Сбой первого запуска зеркала не фатален: следующая операция повторит подключение.
+  await mirror.start().catch((e) => { mirror.broken = true; log('зеркало не поднялось с первого раза:', e); });
   const me = await tg.call('getMe');
   await tg.call('setMyCommands', {
     commands: [
@@ -470,6 +534,7 @@ async function main() {
       { command: 'server', description: 'На сервере' },
       { command: 'checks', description: 'Проверить руками' },
       { command: 'inbox', description: 'Входящие: пересланное вами' },
+      { command: 'prompts', description: 'Промпты агентам' },
       { command: 'work', description: 'Ход работ: показатели и отчёт' },
       { command: 'charts', description: 'Графики, Гант и роадмап' },
       { command: 'notify', description: 'Уведомления вкл/выкл' },
@@ -479,6 +544,7 @@ async function main() {
   const code = store.pairingCode();
   if (code) log(`владелец не привязан: откройте https://t.me/${me.username}?start=${code} и нажмите «Начать»`);
   else log(`бот @${me.username} готов, владельцев: ${store.config.owners.length}`);
+  void cronCheckIn(BOT_MONITOR, 'ok');
   // Вложения, недогруженные до перезапуска: очередь в state, временные файлы — в каталоге бота.
   uploader.kick().catch((e) => log('очередь файлов не продолжилась:', e));
   watchLoop();
@@ -487,6 +553,8 @@ async function main() {
 
 main().catch(async (e) => {
   log('фатально:', e);
+  captureException(e, { tags: { where: 'main' } });
+  void cronCheckIn(BOT_MONITOR, 'error').catch(() => {});
   await mirror.stop();
-  process.exit(1);
+  setTimeout(() => process.exit(1), 300).unref();
 });

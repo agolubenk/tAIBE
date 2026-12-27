@@ -151,7 +151,7 @@ python3 -I ~/.claude/projects/-Users-agolubenko-Desktop-Development-HR-Helper-v2
     `infra/ai-council/review_policy.py:109-110, 164-166`. Предложенный переход «→ открыто» не подтверждать, «Контролю»
     сообщено.
   - NEEDS_HUMAN «висят major» на остальных — той же природы.
-- **Очередь владельца:** 14 открытых пунктов (список — `SUCCESSOR-PROMPT.md` §2) плюс `d-dependabot-gradle` и
+- **Очередь задач:** 14 открытых пунктов (список — `SUCCESSOR-PROMPT.md` §2) плюс `d-dependabot-gradle` и
   `c-210-apidocs`, добавлены 19.10. Новых ответов роли нет с 18.10 17:50. Все `m-*` роли закрыты.
   - `s-wt-cleanup` расширен до 24 рабочих копий: +11 влитых #201–#212 (19.10).
   - Не удалять сам: `feature/ps03-nginx-put` и `fix/revert-181-swagger-chunk` (по одному коммиту вне main, устаревшие

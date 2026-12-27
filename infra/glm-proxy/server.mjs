@@ -164,6 +164,42 @@ const UNICODE_CLASS_RE = /\\[pP]\{/;  // \p{L}, \P{Lu} — Z.AI не прини�
 
 /** Убирает строковые `pattern` с классами Unicode из input_schema инструментов (рекурсивно: properties, items,
  * anyOf…). Свойство с именем `pattern` (значение — объект схемы) не трогает. Возвращает {count}; тело мутирует. */
+/**
+ * OPS-131: триггер `\p{`/`\P{` считается только в схеме tools (JSON-строка `\\p{`), а не в тексте истории:
+ * упоминание последовательности в сообщениях не должно включать разбор всего растущего тела на каждом ходу.
+ */
+export function unicodeTriggerInTools(raw) {
+  const text = Buffer.isBuffer(raw) ? raw.toString('utf8') : String(raw || '');
+  const has = (s) => s.includes('\\\\p{') || s.includes('\\\\P{');
+  if (!has(text)) return false;
+  const key = '"tools"';
+  let i = text.indexOf(key);
+  while (i >= 0) {
+    let j = i + key.length;
+    while (j < text.length && /\s/.test(text[j])) j++;
+    if (text[j] === ':') {
+      j++;
+      while (j < text.length && /\s/.test(text[j])) j++;
+      if (text[j] === '[') {
+        let depth = 0, k = j;
+        while (k < text.length) {
+          const c = text[k];
+          if (c === '"') {
+            k++;
+            while (k < text.length && text[k] !== '"') k += text[k] === '\\' ? 2 : 1;
+            if (k >= text.length) return false;
+          } else if (c === '[' || c === '{') depth++;
+          else if (c === ']' || c === '}') { depth--; if (depth === 0) break; }
+          k++;
+        }
+        if (depth === 0) return has(text.slice(j, k + 1));
+      }
+    }
+    i = text.indexOf(key, i + key.length);
+  }
+  return false;
+}
+
 export function stripUnicodePatterns(tools, stats = { count: 0 }) {
   const walk = (node) => {
     if (Array.isArray(node)) {
@@ -236,13 +272,23 @@ export function startServer({ port = PORT, upstream = UPSTREAM, keys = keyStore(
         const raw = await readBody(req);
         const refs = raw.includes('tool_reference');
         // в JSON-строке `\p{` записано как `\\p{`: признак без парсинга
-        const unicode = raw.includes('\\\\p{') || raw.includes('\\\\P{');
-        // быстрый путь: без tool_reference и без `\p{` в теле — уходит как есть, без парсинга
-        if ((refs || unicode) && (req.headers['content-type'] || '').includes('json')) {
-          const parsed = JSON.parse(raw.toString('utf8'));
-          if (refs) rewritten = rewriteToolReferences(parsed).count;
-          if (unicode) patterns = stripUnicodePatterns(parsed.tools).count;
-          body = rewritten || patterns ? Buffer.from(JSON.stringify(parsed), 'utf8') : raw;
+        const unicode = unicodeTriggerInTools(raw);
+        // быстрый путь: без tool_reference и без `\p{` в теле — уходит как есть, без парсинга.
+        // OPS-130: тело с признаками разбираем и без content-type: json (клиент мог не прислать заголовок).
+        if (refs || unicode) {
+          let parsed = null;
+          try {
+            parsed = JSON.parse(raw.toString('utf8'));
+          } catch {
+            parsed = null;
+          }
+          if (parsed && typeof parsed === 'object') {
+            if (refs) rewritten = rewriteToolReferences(parsed).count;
+            if (unicode) patterns = stripUnicodePatterns(parsed.tools).count;
+            body = rewritten || patterns ? Buffer.from(JSON.stringify(parsed), 'utf8') : raw;
+          } else {
+            body = raw;
+          }
         } else {
           body = raw;
         }

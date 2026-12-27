@@ -17,6 +17,7 @@ export const MACHINE_LOCK = join(homedir(), '.local', 'state', 'taibe', 'council
 const HELPER = `
 import fcntl, os, signal, sys
 path, wait = sys.argv[1], float(sys.argv[2])
+who = sys.argv[3] if len(sys.argv) > 3 and sys.argv[3] else "gateway"
 os.makedirs(os.path.dirname(path), exist_ok=True)
 f = open(path, "a+")
 signal.signal(signal.SIGALRM, lambda *a: sys.exit(3))
@@ -28,7 +29,7 @@ signal.setitimer(signal.ITIMER_REAL, 0)
 try:  # кто держит — для supervisor.py status (OPS-31); не записали — замок всё равно наш
     f.seek(0)
     f.truncate()
-    f.write("%d gateway %d\\n" % (os.getpid(), os.getppid()))
+    f.write("%d %s %d\\n" % (os.getpid(), who, os.getppid()))
     f.flush()
 except OSError:
     pass
@@ -61,11 +62,12 @@ export function lockHolder(path) {
 
 // → { held: true, release(), onLost(cb) } | { busy: true } | { failed: '<причина>' }. Никогда не бросает.
 // busy — замок не освободился за waitMs или клиент ушёл; failed — держатель не запустился или упал до замка.
-export function acquireMachineLock({ path, waitMs, signal, python = 'python3', spawnImpl = spawn }) {
+export function acquireMachineLock({ path, waitMs, signal, python = 'python3', spawnImpl = spawn, holder = 'gateway' }) {
   return new Promise((resolve) => {
     let child
     try {
-      child = spawnImpl(python, ['-I', '-S', '-c', HELPER, path, String(Math.max(0, waitMs) / 1000)], { stdio: ['pipe', 'pipe', 'pipe'] })
+      const who = String(holder).replace(/\s+/g, ' ').trim().slice(0, 40) || 'gateway'
+      child = spawnImpl(python, ['-I', '-S', '-c', HELPER, path, String(Math.max(0, waitMs) / 1000), who], { stdio: ['pipe', 'pipe', 'pipe'] })
     } catch (e) {
       return resolve({ failed: e.message })
     }

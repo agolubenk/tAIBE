@@ -9,6 +9,11 @@ export { looksLikePassphrase, looksLikeSecret } from "./value-shape.js";
 
 import { NAME_PATTERNS } from "./names.js";
 import { pem } from "./pem.js";
+import {
+  aiMemoryDetectors,
+  envPassphraseSecretPattern,
+  envSuffixSecretPattern,
+} from "./ai-memory.js";
 
 export type SecretKind =
   | "api_key"
@@ -441,6 +446,31 @@ const base64Blob: Detector = (text) => {
   return hits;
 };
 
+const HYPHENATED_PHRASE = /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+){2,}$/;
+
+// A kebab-case identifier: `import-linear-api-key`, `test-access-key`,
+// `utf-8-encoded`. A UUID or hyphenated key material (550e8400-e29b-…,
+// abcd1234-efgh5678-…) has no letter-only segments and stays masked.
+function codeKebab(value: string): boolean {
+  if (!HYPHENATED_PHRASE.test(value)) return false;
+  return (
+    value.split("-").filter((part) => /^[A-Za-z]{2,}$/.test(part)).length >= 2
+  );
+}
+
+// IDEA-63: for the env suffixes outside `*_PASSPHRASE` a hyphenated value is
+// an identifier, not a secret, so the passphrase filter runs without the
+// hyphenated branch.
+function envSuffixValue(value: string, next: string): boolean {
+  return looksLikePassphrase(value, next) && !codeKebab(value);
+}
+
+// IDEA-63: a `*_PASSPHRASE` value is often a hyphenated phrase, which the
+// generic passphrase filter leaves open as a words-joined name.
+function envPassphraseValue(value: string, next: string): boolean {
+  return looksLikePassphrase(value, next) || HYPHENATED_PHRASE.test(value);
+}
+
 // Order matters: earlier detectors win overlaps (a PEM body is also a valid
 // base64 blob, a JWT inside a Bearer header stays one hit).
 const detectors: Detector[] = [
@@ -457,6 +487,19 @@ const detectors: Detector[] = [
   secretAssignment,
   passphraseAssignment,
   ...nameAssignments,
+  ...aiMemoryDetectors,
+  collectGroup(
+    envSuffixSecretPattern,
+    "password_assignment",
+    1,
+    envSuffixValue,
+  ),
+  collectGroup(
+    envPassphraseSecretPattern,
+    "password_assignment",
+    1,
+    envPassphraseValue,
+  ),
   base64Blob,
 ];
 

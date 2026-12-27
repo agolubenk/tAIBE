@@ -117,6 +117,51 @@ def tokenize(cmd):
     return list(_lexer(cmd))
 
 
+def case_filter(tokens):
+    """OPS-146: из потока токенов убрать синтаксис `case`: заголовок (`case X in`), шаблоны (`a|b)`, `@(a|b))`) и `esac`;
+    `;;`, `;&`, `;;&` в конце тела — разделитель команд. Тело case разбирается как обычная команда, шаблон — нет:
+    иначе `@(a|tmux))` читался как вызов tmux. Закрывающая скобка шаблона — та, что при глубине групп 0."""
+    out, stack, popen = [], [], 0
+    for t in tokens:
+        st = stack[-1] if stack else None
+        if st == "header":
+            if t == "in":
+                stack[-1], popen = "pattern", 0
+            continue
+        if st == "pattern":
+            if t == "esac":  # шаблонов больше нет — конец case
+                stack.pop()
+                out.append(";")
+            elif t and t[0] == ";":  # битый заголовок `case x in; cmd`: дальше команды, а не шаблон
+                stack[-1] = "body"
+                out.append(";")
+            elif t and set(t) <= set("()&|;"):
+                for ch in t:
+                    if ch == "(":
+                        popen += 1
+                    elif ch == ")":
+                        if popen:
+                            popen -= 1
+                        else:
+                            stack[-1] = "body"
+                            break
+            continue
+        if t in (";;", ";&", ";;&"):
+            if stack and stack[-1] == "body":
+                stack[-1] = "pattern"
+            out.append(";")
+            continue
+        if t == "esac" and stack and stack[-1] == "body":
+            stack.pop()
+            out.append(";")
+            continue
+        if t == "case":
+            stack.append("header")
+            continue
+        out.append(t)
+    return out
+
+
 def split_commands(tokens):
     """[(argv, цели записи-перенаправления, файлы на stdin через `<`, stdin из конвейера `|`, (дно, уровень))] по
     разделителям ; && || | ( ) и переводу строки. Слово после `<<<` — строка, не файл: в sources на её месте None, как
@@ -126,7 +171,7 @@ def split_commands(tokens):
     argv, targets, sources, piped, skip = [], [], [], False, None
     depth = floor = 0
     mark = None
-    for t in (p for x in tokens for p in (NL_REDIRECT.split(x) if set(x) <= SEPARATORS else (x,))):
+    for t in (p for x in case_filter(tokens) for p in (NL_REDIRECT.split(x) if set(x) <= SEPARATORS else (x,))):
         if t and set(t) <= SEPARATORS:
             depth = max(0, depth + t.count("(") - t.count(")"))
             floor = min(floor, depth)
@@ -409,3 +454,14 @@ def syntax_only(opts):
             on = x[0] == "-" if "n" in x else on
             names += [x[0] if c == "o" else None for c in x[1:] if c in "oO"]
     return on
+
+def write_windows(chunk, write_re):
+    """Куски кода вокруг каждой записи (OPS-147): от `;`/перевода строки до следующего. Защищённый путь в другом
+    операторе — упоминание, а не запись: `sys.path.insert(0, '.claude/hooks')` рядом с `open('/tmp/x','w')` — проход,
+    `open('.claude/settings.json','w')` — отказ."""
+    start, spans = 0, []
+    for part in re.finditer(r"[;\n]", chunk):
+        spans.append((start, part.start()))
+        start = part.end()
+    spans.append((start, len(chunk)))
+    return [chunk[a:b] for m in write_re.finditer(chunk) for a, b in [next(((a, b) for a, b in spans if a <= m.start() <= b), (0, len(chunk)))]]

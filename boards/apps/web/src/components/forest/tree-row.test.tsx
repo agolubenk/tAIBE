@@ -18,7 +18,8 @@ vi.mock("@/lib/format", () => ({
 }));
 
 vi.mock("@/lib/i18n/domain", () => ({
-  getStatusLabel: (status: string) => `label:${status}`,
+  getStatusDisplayLabel: (status: string, columnName?: string) =>
+    columnName ? `own:${columnName}` : `label:${status}`,
 }));
 
 vi.mock("./forest-task-link", () => ({
@@ -30,7 +31,7 @@ vi.mock("./fell-dialog", () => ({ FellDialog: () => null }));
 const SECTOR =
   "Очень длинное имя сектора, которое не влезает в строку на 390 px";
 
-function tree(status: string) {
+function tree(status: string, statusName: string | null = null) {
   return {
     id: "task-1",
     projectId: "project-1",
@@ -38,6 +39,7 @@ function tree(status: string) {
     number: 7,
     title: "Root task",
     status,
+    statusName,
     isCompleted: false,
     branchCount: 0,
     lease: null,
@@ -59,6 +61,20 @@ describe("TreeRow (TB-220, TB-222)", () => {
 
     expect(screen.getByText("label:in-progress")).toBeTruthy();
     expect(screen.queryByText("in-progress")).toBeNull();
+  });
+
+  it("shows a custom column by its own name", () => {
+    render(
+      <ul>
+        <TreeRow
+          workspaceId="workspace-1"
+          tree={tree("qa-check", "QA Check")}
+          sectorNames={new Map([["sector-1", SECTOR]])}
+        />
+      </ul>,
+    );
+
+    expect(screen.getByText("own:QA Check")).toBeTruthy();
   });
 
   it("keeps the full sector name in the title of the truncated chip", () => {

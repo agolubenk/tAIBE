@@ -25,6 +25,7 @@ const loaders = {
   incidents: () => import('./pages/Incidents'),
   incident: () => import('./pages/incidents/IncidentPage'),
   deploys: () => import('./pages/Deploys'),
+  sentry: () => import('./pages/Sentry'),
   events: () => import('./pages/Events'),
   reports: () => import('./pages/Reports'),
   settings: () => import('./pages/Settings'),
@@ -39,6 +40,7 @@ const ENTRY: Array<[RegExp, () => Promise<unknown>]> = [
   [/^\/incidents\/[^/]+/, loaders.incident],
   [/^\/incidents/, loaders.incidents],
   [/^\/deploys/, loaders.deploys],
+  [/^\/sentry/, loaders.sentry],
   [/^\/events/, loaders.events],
   [/^\/reports/, loaders.reports],
   [/^\/settings/, loaders.settings],
@@ -74,6 +76,7 @@ const AlertsPage = screen(loaders.alerts, (m) => m.AlertsPage)
 const IncidentsPage = screen(loaders.incidents, (m) => m.IncidentsPage)
 const IncidentPage = screen(loaders.incident, (m) => m.IncidentPage)
 const DeploysPage = screen(loaders.deploys, (m) => m.DeploysPage)
+const SentryPage = screen(loaders.sentry, (m) => m.SentryPage)
 const EventsPage = screen(loaders.events, (m) => m.EventsPage)
 const ReportsPage = screen(loaders.reports, (m) => m.ReportsPage)
 const ReportPage = screen(loaders.reports, (m) => m.ReportPage)
@@ -137,6 +140,7 @@ export function App() {
               <Route path="/incidents" element={page(<IncidentsPage />)} />
               <Route path="/incidents/:id" element={page(<IncidentPage />)} />
               <Route path="/deploys" element={page(<DeploysPage />)} />
+              <Route path="/sentry" element={page(<SentryPage />)} />
               <Route path="/events" element={page(<EventsPage />)} />
               <Route path="/reports" element={page(<ReportsPage />)} />
               <Route path="/reports/:id" element={page(<ReportPage />)} />

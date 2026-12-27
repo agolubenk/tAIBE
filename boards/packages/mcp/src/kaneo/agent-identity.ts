@@ -5,6 +5,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 export type AgentIdentity = { harness: string; session?: string };
 
 const current = new AsyncLocalStorage<AgentIdentity>();
+const sessionLabel = new AsyncLocalStorage<string | undefined>();
 
 export function withAgentIdentity<T>(identity: AgentIdentity, fn: () => T): T {
   return current.run(identity, fn);
@@ -12,6 +13,16 @@ export function withAgentIdentity<T>(identity: AgentIdentity, fn: () => T): T {
 
 export function currentAgentIdentity(): AgentIdentity | undefined {
   return current.getStore();
+}
+
+// TB-295: the session label of the call in flight, also when agent sessions
+// are off; the journal headers follow it.
+export function withSession<T>(session: string | undefined, fn: () => T): T {
+  return sessionLabel.run(session, fn);
+}
+
+export function currentSessionLabel(): string | undefined {
+  return sessionLabel.getStore();
 }
 
 // Same slug the API accepts: lowercase, digits, . _ -, up to 40.

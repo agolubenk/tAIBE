@@ -74,6 +74,43 @@ export function GeneralForm({ data }: { data: SettingsResponse }) {
               placeholder="https://hc-ping.com/…"
             />
           </Field>
+          <Field
+            label="Sentry: DSN проекта очереди"
+            wide
+            hint="DSN из Sentry (hrhelper-1s → taibe-owner-queue): ошибки и замеры /api/oq и /queue. Пусто — отправляется в DSN панели или выключено; SENTRY_DSN из окружения главнее."
+          >
+            <Input
+              value={d.sentryDsn}
+              disabled={!owner}
+              onChange={(e) => set('sentryDsn', e.target.value)}
+              placeholder="https://<key>@o….ingest.de.sentry.io/<project>"
+            />
+          </Field>
+          <Field
+            label="Sentry: DSN ops-панели"
+            wide
+            hint="DSN из Sentry (hrhelper-1s → taibe-ops-console): ошибки и замеры остальных ручек консоли и сбои фонового тика. Пусто — идут в приёмник очереди; SENTRY_OPS_DSN из окружения главнее."
+          >
+            <Input
+              value={d.sentryOpsDsn}
+              disabled={!owner}
+              onChange={(e) => set('sentryOpsDsn', e.target.value)}
+              placeholder="https://<key>@o….ingest.de.sentry.io/<project>"
+            />
+          </Field>
+          <Field
+            label="Потолок входа через платформу при сбое, мин"
+            hint="Продукт не подтверждал доступ дольше — 401 (сессию не удаляем): 0 — OFF. Действия владельца через платформу на сбое запрещены всегда."
+          >
+            <Input
+              type="number"
+              min={0}
+              max={1440}
+              disabled={!owner}
+              value={d.ssoOutageMaxMin}
+              onChange={(e) => set('ssoOutageMaxMin', Number(e.target.value))}
+            />
+          </Field>
           <Field label="Хранить проверки, дней">
             <Input
               type="number"

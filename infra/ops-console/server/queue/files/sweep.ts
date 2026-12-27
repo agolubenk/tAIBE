@@ -3,8 +3,7 @@
  * оборванные загрузки, фактический объём каталога против потолка и свободного места.
  */
 import { and, eq, inArray } from 'drizzle-orm'
-import { getDb } from '../../db/client'
-import { oqDocs } from '../../db/schema'
+import { qDocs, queueDb } from '../qstore'
 import { getEnv } from '../../env'
 import { finalPath, freeBytes, listDisk, removeQuiet, tmpPath } from './storage'
 import { allFileRows, deleteRows, markExpired, type FileRow } from './store'
@@ -44,10 +43,11 @@ type DocLite = { updatedAt: Date; data: Record<string, unknown> }
 async function loadDocs(collection: 'items' | 'checks', ids: string[]): Promise<Map<string, DocLite>> {
   const out = new Map<string, DocLite>()
   for (let i = 0; i < ids.length; i += 200) {
-    const rows = await getDb()
+    const docs = qDocs()
+    const rows = await queueDb()
       .select()
-      .from(oqDocs)
-      .where(and(eq(oqDocs.collection, collection), inArray(oqDocs.id, ids.slice(i, i + 200))))
+      .from(docs)
+      .where(and(eq(docs.collection, collection), inArray(docs.id, ids.slice(i, i + 200))))
     for (const r of rows) {
       try {
         out.set(r.id, { updatedAt: r.updatedAt, data: JSON.parse(r.dataJson) as Record<string, unknown> })

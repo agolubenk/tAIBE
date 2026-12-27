@@ -19,12 +19,25 @@
 ## Команды (в `infra/ops-console`)
 
 `npm ci` · `npm run dev` (API `:8797`, Vite `:5180`) · `npm run build && npm start` · `npm run typecheck` · `npm test`
-(сквозной сценарий на временной БД + чистая логика) · `npm run db:migrate`.
+(сквозной сценарий на временной БД + чистая логика) · `npm run test:e2e:queue-menu` (Playwright, Chromium и WebKit;
+локально после `npx playwright install chromium webkit`) · `npm run db:migrate`.
 
 ## Гейт
 
 `npm run typecheck && npm test`; изменение агента или перезапуска — живая проверка на стенде; прод-подключение
 сервера — по `docs/ops/deploy-contabo.md` («Ops-консоль на проде»).
+
+## Канон tAIBE, HR-копия заморожена (Q-50, 27.12.2026)
+
+Прод собирается из CI tAIBE: образ `ops-console` публикует workflow tAIBE, HR-деплой тянет закреплённый
+дайджест (OPSP-35 шаг 2, 27.12.2026; runbook переключения лежит в HR). HR-копия `infra/ops-console`
+заморожена (CODEOWNERS), зеркальные PR в HR больше не делаются: правка канонического PR сразу попадает в прод, и
+расхождение вроде Q-45 (фикс в одном репо без теста/правки в другом) не возникает (Q-50). Карточка уходит в
+`In Review`, когда:
+
+- канонический PR влит в tAIBE (`board-agents`), зеркальный PR в HR не нужен;
+- тест в tAIBE ловит поведение и падает без правки;
+- `npm run typecheck` и `npm test` зелёные, после деплоя прод проверен (`/api/health` → `taibeSha` = коммит).
 
 ## Адверсариальная проверка — ≥ 3 участника (обязательно)
 

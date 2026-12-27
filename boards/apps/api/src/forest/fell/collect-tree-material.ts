@@ -1,14 +1,4 @@
-import {
-  and,
-  eq,
-  gt,
-  inArray,
-  isNull,
-  ne,
-  or,
-  type SQL,
-  sql,
-} from "drizzle-orm";
+import { and, eq, gt, inArray, ne, or, type SQL, sql } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import type { Tx } from "../tx";
 import { cardMetaTable, taskLeaseTable } from "../../database/forest-schema";
@@ -49,23 +39,36 @@ async function descendantsByRoot(tx: Tx, rootIds: string[]) {
 }
 
 // TB-45 rule 10: an episode under a permanent question is felled on its own
-// once it is final; felling drops its link to the parent (fellInTx).
+// once it is final; felling drops its link to the parent (fellInTx). The
+// parent's category is read under a share lock so a concurrent «да» that
+// removes it cannot slip between this check and the relation delete.
 async function assertRootsAreTrees(tx: Tx, rootIds: string[]) {
-  const [parented] = await tx
-    .select({ childId: taskRelationTable.targetTaskId })
+  const parents = await tx
+    .select({
+      childId: taskRelationTable.targetTaskId,
+      parentId: taskRelationTable.sourceTaskId,
+    })
     .from(taskRelationTable)
-    .leftJoin(
-      cardMetaTable,
-      eq(cardMetaTable.taskId, taskRelationTable.sourceTaskId),
-    )
     .where(
       and(
         inArray(taskRelationTable.targetTaskId, rootIds),
         eq(taskRelationTable.relationType, "subtask"),
-        isNull(cardMetaTable.permanence),
       ),
-    )
-    .limit(1);
+    );
+  if (parents.length === 0) return;
+  const parentIds = [...new Set(parents.map((parent) => parent.parentId))];
+  const metas = await tx
+    .select({
+      taskId: cardMetaTable.taskId,
+      permanence: cardMetaTable.permanence,
+    })
+    .from(cardMetaTable)
+    .where(inArray(cardMetaTable.taskId, parentIds))
+    .for("share");
+  const permanent = new Set(
+    metas.filter((meta) => meta.permanence !== null).map((meta) => meta.taskId),
+  );
+  const parented = parents.find((parent) => !permanent.has(parent.parentId));
   if (parented) {
     throw new ForestError(
       "not_a_tree",

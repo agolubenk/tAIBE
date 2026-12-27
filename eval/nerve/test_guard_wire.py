@@ -247,8 +247,9 @@ class RegistrationTest(unittest.TestCase):
 
     def test_old_sources_keep_their_order(self):
         self.assertEqual([n for n, _ in nerve.POLLS],
-                         ["github", "release", "queue", "system", "budget", "role_watch", "mem", "guard"])
-        self.assertEqual([n for n, _ in nerve.PRODUCT_POLLS], ["github", "release", "guard"])
+                         ["github", "release", "queue", "system", "budget", "role_watch", "asleep", "mem",
+                          "guard"])
+        self.assertEqual([n for n, _ in nerve.PRODUCT_POLLS], ["github", "release", "queue", "guard"])
 
 
 if __name__ == "__main__":

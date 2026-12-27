@@ -1,0 +1,179 @@
+# OPSP-35: образ ops-консоли собирает и публикует CI tAIBE (приватный пакет ghcr), прод HR тянет дайджест.
+# Публикация — только с защищённой ветки board-agents; дайджест берётся из шага «digest» (и из
+# `docker buildx imagetools inspect ghcr.io/agolubenk/hr-helper-v2-ops-console:sha-<sha>`), в HR-деплое он
+# закреплён в OPS_CONSOLE_IMAGE (docs/ops/ops-console-switch-runbook.md в hr_helper-v2). Тег — sha коммита,
+# не мутабельный latest: образы неизменяемы, откат — прежний дайджест или rollback-prev.
+name: ops-console image
+
+on:
+  push:
+    branches: [board-agents]
+    paths:
+      - "infra/ops-console/**"
+      - ".github/workflows/ops-console-image.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+# Push-сборки одного ref заменяют друг друга; ручной dispatch не отменяется (группа своя).
+concurrency:
+  group: ops-console-image-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: infra/ops-console
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: oq_test
+          POSTGRES_DB: oq_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d oq_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: infra/ops-console/package-lock.json
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - run: npm ci --no-audit --no-fund
+      - run: npm run typecheck
+      - name: tests (SQLite + Postgres очереди)
+        env:
+          OQ_TEST_PG_URL: postgres://postgres:oq_test@127.0.0.1:5432/oq_test
+        run: npm test
+      - name: host agent
+        working-directory: infra/ops-console/agent
+        run: for t in test_*.py; do python3 "$t"; done
+
+  image:
+    needs: test
+    if: github.ref == 'refs/heads/board-agents'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Шорт-sha и имя образа
+        id: meta
+        run: |
+          echo "short=$(git rev-parse --short=12 HEAD)" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Собрать и опубликовать образ (дайджест — в выводе)
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: infra/ops-console
+          file: infra/ops-console/Dockerfile
+          push: true
+          tags: ghcr.io/agolubenk/hr-helper-v2-ops-console:sha-${{ steps.meta.outputs.short }}
+          labels: org.tAIBE.sha=${{ steps.meta.outputs.sha }}
+          build-args: TAIBE_SHA=${{ steps.meta.outputs.sha }}
+          cache-from: type=gha,scope=ops-console
+          cache-to: type=gha,mode=max,scope=ops-console
+      - name: Итог — дайджест для HR-деплоя
+        run: |
+          {
+            echo "### Образ ops-console"
+            echo ""
+            echo "TAIBE_SHA: \`${{ steps.meta.outputs.sha }}\`"
+            echo ""
+            echo "OPS_CONSOLE_IMAGE=ghcr.io/agolubenk/hr-helper-v2-ops-console@${{ steps.build.outputs.digest }}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "digest: ${{ steps.build.outputs.digest }}"
+
+  # Retention: приватный пакет ghcr считается в квоту Packages; каждый push в board-agents добавляет
+  # неизменяемую версию sha-<12>. Оставляем KEEP последних версий, старые удаляем best-effort.
+  # GITHUB_TOKEN может удалять версии пакета, только если у него есть право пакета (админ); при 403/404
+  # шаг печатает ::warning и не валит workflow — тогда чистка остаётся на владельце (runbook HR).
+  retention:
+    needs: image
+    if: github.ref == 'refs/heads/board-agents'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Retention — оставить последние версии пакета
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PKG: hr-helper-v2-ops-console
+          OWNER: agolubenk
+          KEEP: "5"
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, urllib.error, urllib.request
+          owner, pkg, keep = os.environ["OWNER"], os.environ["PKG"], int(os.environ["KEEP"])
+          token = os.environ["GH_TOKEN"]
+          api = f"https://api.github.com/users/{owner}/packages/container/{pkg}/versions?per_page=100"
+          def call(url, method="GET"):
+              req = urllib.request.Request(url, method=method, headers={
+                  "Authorization": f"Bearer {token}",
+                  "Accept": "application/vnd.github+json",
+                  "X-GitHub-Api-Version": "2022-11-28",
+              })
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  return r.status, (r.read() or b"{}")
+          try:
+              _, body = call(api)
+              versions = json.loads(body or b"[]")
+          except urllib.error.HTTPError as e:
+              print(f"::warning title=ops-console image retention::список версий пакета не получен (HTTP {e.code}) — чистка на владельце")
+              raise SystemExit(0)
+          except Exception as e:
+              print(f"::warning title=ops-console image retention::список версий пакета не получен ({type(e).__name__}) — чистка на владельце")
+              raise SystemExit(0)
+          # API иногда отдаёт не список (сообщение об ошибке/ограничении) или список строк — не падаем на чистке:
+          # сборка образа уже прошла, поэтому предупреждаем и выходим с нулём, а не красным прогоном.
+          if not isinstance(versions, list):
+              print(f"::warning title=ops-console image retention::ответ API не список версий ({type(versions).__name__}) — чистка на владельце")
+              raise SystemExit(0)
+          versions = [v for v in versions if isinstance(v, dict)]
+          # API отдаёт теги строками (в документации — объекты {name}): принимаем оба вида.
+          def tag_names(v):
+              tags = v.get("metadata", {}).get("container", {}).get("tags", []) or []
+              return [t if isinstance(t, str) else str(t.get("name", "")) for t in tags]
+          # Версии с тегами sha-* — наши сборки; свежие по updated_at оставляем, остальные удаляем.
+          tagged = [v for v in versions if any(t.startswith("sha-") for t in tag_names(v))]
+          tagged.sort(key=lambda v: str(v.get("updated_at", "")), reverse=True)
+          old = tagged[keep:]
+          if not old:
+              print(f"★ версий с тегом sha-*: {len(tagged)} — в пределах {keep}, чистить нечего")
+              raise SystemExit(0)
+          failed = 0
+          for v in old:
+              tags = ",".join(tag_names(v))
+              url = f"https://api.github.com/users/{owner}/packages/container/{pkg}/versions/{v['id']}"
+              try:
+                  call(url, "DELETE")
+                  print(f"удалена версия {v['id']} ({tags})")
+              except urllib.error.HTTPError as e:
+                  failed += 1
+                  print(f"::warning title=ops-console image retention::версию {v['id']} ({tags}) удалить не удалось (HTTP {e.code}) — нужен токен с правом на пакет; чистка на владельце")
+              except Exception as e:
+                  failed += 1
+                  print(f"::warning title=ops-console image retention::версия {v['id']} не удалена ({type(e).__name__}) — чистка на владельце")
+          if failed:
+              print(f"::warning title=ops-console image retention::не удалено версий: {failed} из {len(old)} — владельцу почистить пакет вручную")
+          PY

@@ -1,6 +1,6 @@
 """
 MCP для merge-guard (pre-tool-use-merge-guard.py): мёрж, деплой и запись в защищённую ветку через GitHub MCP, вердикт мёржа и
-подпись в очереди владельца, пути пишущих MCP-инструментов (serena и подобные). Имена — и прямые, и через хаб
+подпись в очереди задач, пути пишущих MCP-инструментов (serena и подобные). Имена — и прямые, и через хаб
 (`mcp__hub__<сервер>_1mcp_<операция>`).
 """
 import re
@@ -42,7 +42,7 @@ def oq_merge_write(tool, inp):
     keys = {k for k, v in data.items() if v is not None}
     merge_item = str(inp.get("id", "")).startswith("m-") or data.get("kind") == "merge"
     if keys & APPROVAL_FIELDS or (merge_item and keys & MERGE_ITEM_FIELDS):
-        return "вердикт или параметры мёржа в очереди владельца (sha, base, deploy, pr, cmd)"
+        return "вердикт или параметры мёржа в очереди задач (sha, base, deploy, pr, cmd)"
     return None
 
 
@@ -57,23 +57,21 @@ def mcp_paths(inp):
 
 
 def own_line(sid):
-    """Линия сессии (r.<…>) из первого промпта её транскрипта — его пишет spawn_session.sh. Код линии берётся из
-    основного checkout: копию в worktree могли изменить. None — линии нет или её не прочесть."""
-    import importlib.util
-    from merge_guard_identity import MAIN_ROOT
+    """Линия сессии (r.<…>) из первого промпта её транскрипта — его пишет spawn_session.sh. Код чтения — в
+    защищённой папке хуков (merge_guard_line, TB-120): eval/tools/lineage.py основной папки хук не исполняет.
+    None — линии нет или её не прочесть."""
+    from merge_guard_line import transcript_line
     try:
-        spec = importlib.util.spec_from_file_location("lineage", MAIN_ROOT / "eval" / "tools" / "lineage.py")
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
-        return mod.transcript_line(sid)
+        return transcript_line(sid)
     except Exception:  # noqa: BLE001 — любой сбой = линии нет, значит отказ, а не проход хука
         return None
 
 
 def oq_identity(tool, inp, sid, get_sessions, get_line=own_line):
     """None — пропустить; иначе причина отказа. `session` у oq_agent_status — захват входящего (409 у чужой сессии).
-    Своё — имя из реестра, его хвост или своя линия (OPS-88: наследника по линии сервер узнаёт только по r.<…>).
-    source у items и session у work не проверяются: Координатор законно ставит их за исполнителя."""
+    У сессии со своей линией (Т3) — только линия (OPS-132): сервер узнаёт наследника захвата по линии (heirOf), а имя
+    линией не считает, и перехватить пункт после IS-236 было нельзя. Без линии — своё имя из реестра или его хвост
+    (OPS-88). source у items и session у work не проверяются: Координатор законно ставит их за исполнителя."""
     if not re.search(r"owner.?queue", tool) or mcp_op(tool) != "oq_agent_status" or not inp.get("session"):
         return None
     value = str(inp["session"]).strip()
@@ -81,8 +79,12 @@ def oq_identity(tool, inp, sid, get_sessions, get_line=own_line):
     name = str(me.get("name", "")) if me else ""
     if not name:
         return "в oq_agent_status session — только своё имя, а этой сессии нет в реестре (~/.claude, ~/.glm-code)"
-    if value in (name, name.rsplit("-", 1)[-1]):
+    line = get_line(sid)
+    if value.startswith("r.") and value == line:
         return None
-    if value.startswith("r.") and value == get_line(sid):
+    if line:
+        return (f"у этой сессии есть линия {line}: в oq_agent_status session — только она, а не «{value[:60]}» "
+                "(по линии сервер узнаёт наследника захвата)")
+    if value in (name, name.rsplit("-", 1)[-1]):
         return None
     return f"в oq_agent_status session — только своё имя ({name}) или своя линия, а не «{value[:60]}»"

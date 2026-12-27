@@ -1,4 +1,4 @@
-import { eq, inArray } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
 import db, { schema } from "../../../apps/api/src/database";
 import type { Tx } from "../../../apps/api/src/forest/tx";
 
@@ -42,5 +42,12 @@ export function holdCardMetaLock(taskId: string) {
       .from(schema.cardMetaTable)
       .where(eq(schema.cardMetaTable.taskId, taskId))
       .for("update"),
+  );
+}
+
+// Even a plain read of the table waits, as it does behind TRUNCATE.
+export function holdNotificationTable() {
+  return holdRows((tx) =>
+    tx.execute(sql`LOCK TABLE notification IN ACCESS EXCLUSIVE MODE`),
   );
 }

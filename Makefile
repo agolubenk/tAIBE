@@ -88,6 +88,7 @@ check-eval:
 	python3 -I -m unittest discover -s eval/pipeline/genome -p 'test_*.py'
 	python3 -I -m unittest discover -s eval/swarm -p 'test_*.py'
 	python3 -I -m unittest discover -s eval/evolve -p 'test_*.py'
+	python3 -I -m unittest discover -s eval/router -p 'test_*.py'
 
 check-layer:
 	@for t in .claude/hooks/test_*.py .claude/scripts/test_*.py eval/tools/test_*.py; do python3 "$$t" || exit 1; done

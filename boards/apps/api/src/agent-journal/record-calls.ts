@@ -8,6 +8,7 @@ import {
   workspaceUserTable,
 } from "../database/schema";
 import type { ForestActor } from "../forest/actor";
+import { journalContext } from "../forest/journal";
 import { callDetail, callTarget, toolTarget } from "../mcp/call-detail";
 import { projectAccessCondition } from "../project-access/project-access-condition";
 import type { McpCallInput } from "./schema";
@@ -71,6 +72,7 @@ export async function recordCalls(actor: ForestActor, calls: McpCallInput[]) {
       ...filed,
       outcome: call.ok ? ("allowed" as const) : ("denied" as const),
       detail: callDetail(call).slice(0, 2000),
+      ...journalContext(actor),
     };
   });
 

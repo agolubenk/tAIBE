@@ -160,12 +160,18 @@ def extension_installed():
     return any(venv.glob(f"lib/python*/site-packages/{EXTENSION_DIST}"))
 
 
+def quota_script() -> Path:
+    """Скрипт квоты для панели z.ai: копия в ~/.local/bin (dev_power.py install, вне Desktop — OPS-128), иначе
+    основной checkout."""
+    copy = home() / ".local/bin/glm_quota.py"
+    return copy if copy.exists() else main_checkout() / ".claude/scripts/glm_quota.py"
+
+
 def layer_env():
     """Окружение слоя tAIBE: список адресов — всегда, расширение — если оно стоит."""
     env = {"HEADROOM_ALLOWED_BASE_URLS": ALLOWED_BASE_URLS}
     if extension_installed():
-        env.update(HEADROOM_PROXY_EXTENSIONS=EXTENSION,
-                   HEADROOM_ZAI_QUOTA_SCRIPT=str(main_checkout() / ".claude/scripts/glm_quota.py"))
+        env.update(HEADROOM_PROXY_EXTENSIONS=EXTENSION, HEADROOM_ZAI_QUOTA_SCRIPT=str(quota_script()))
     return env
 
 

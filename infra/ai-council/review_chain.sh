@@ -43,7 +43,20 @@ review() { # backend model [флаги]
 }
 
 # Отчёт прошлого прогона не продолжается: следующее звено берёт только то, что не прошло в этом прогоне.
-rm -f "$out"
+# OPS-118: --resume (или REVIEW_CHAIN_RESUME=1) сохраняет прошлый отчёт — glm_pr_review продолжит части
+# после курсора (_meta.pr и diff_sha сверяются в resume_mismatch; другой diff — все части заново).
+chain_resume="${REVIEW_CHAIN_RESUME:-0}"
+chain_args=()
+while [[ $# -gt 0 ]]; do
+  if [[ "$1" == "--resume" && ( $# -eq 1 || "${2:0:1}" == "-" ) ]]; then
+    chain_resume=1; shift
+  else
+    chain_args+=("$1"); shift
+  fi
+done
+# shellcheck disable=SC2206
+set -- ${chain_args[@]+"${chain_args[@]}"}
+[[ "$chain_resume" == 1 ]] || rm -f "$out"
 
 # Владелец 16.12: ещё один участник каждого цикла — Inkling-2-Mini с сервиса ai.hrhrm-v2.com (тот же API, что у
 # других моделей, не железо Mac), линза «целостность и цель» (lenses/inkling.json). Тег на сервисе находит
@@ -51,7 +64,7 @@ rm -f "$out"
 # свой отчёт <out>.inkling.json, код выхода цепочки не меняет.
 extra=("$@")
 ink_out="${out%.json}.inkling.json"
-rm -f "$ink_out"
+[[ "$chain_resume" == 1 ]] || rm -f "$ink_out"
 # По умолчанию — с 18.12 21:00 МСК (сброс недели GLM 20:56; решение владельца 16.12), REVIEW_INKLING=0|1 — вручную.
 INKLING_FROM=1797616800
 inkling() {

@@ -46,6 +46,8 @@ SE-219 (coord tAIBE стоял 02.12 16:31–00:37: после Esc в строк
   (линза backend N1 на #575: иначе Ctrl+S сделал бы другое действие); под строкой ввода нет «draft stashed» (тайник
   занят — клавиш нет); после Ctrl+S строка пуста и признак есть, иначе дальше клавиш нет; Enter — только на TEXT
   (условие 1). Каждая клавиша — через `press` (режим панели перед каждой). С экрана по-прежнему ничего не вводится (S3).
+- OPS-121: серая подсказка Claude Code в пустой строке ввода — не текст: Ctrl+S прятать нечего, и подъём вставал на
+  «stash; not confirmed». Снимок берётся с атрибутами (`capture-pane -e`): тусклый (SGR 2) текст строки ввода — пусто.
 - Импорт: под `python3 -I` папки скрипта в sys.path нет — она добавляется до `import lineage` (как в tmux_host).
 """
 import hashlib
@@ -65,6 +67,9 @@ WAIT_RE = re.compile(r"\d+\.\s+(?:Wait here, then continue automatically\b.*|Don
 OPTION_RE = re.compile(r"\d+\.\s+\S.*")
 GUIDE_RE = re.compile(r".*\b(?:Esc|Enter)\b.*\b(?:cancel|confirm|select)\b.*", re.I)
 PROMPT_RE = re.compile(r"[>❯](?:\s(?P<draft>.*))?")
+CSI_RE = re.compile(r"\x1b\[([0-9;:]*)[ -/]*([@-~])")            # атрибуты в снимке `capture-pane -e`
+OSC_RE = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|[\x0e\x0f]")  # гиперссылки и смена набора знаков
+HINT_RE = re.compile(r"[│┃\s]*[>❯]\s")
 FRAME = "│┃╭╮╰╯─━┌┐└┘❯› \t"
 RULE = set("─━-╭╮╰╯┌┐└┘")
 NAMED_RULE_RE = re.compile(r"[─━]{8,}\s+[^─━│┃\s][^─━│┃]{0,63}?\s+[─━]{1,8}")  # «──── taibe-plan-czc6 ─» (живой снимок)
@@ -193,9 +198,49 @@ def status_of(sessions):
     return f"status {s.get('status') or '?'}" + (f" ({s['waitingFor']})" if s.get("waitingFor") else "")
 
 
+def sgr(params, dim, cursor):
+    """(тусклый, инверсия) после SGR с этими параметрами. 38/48/58 — цвет: их «2» и «5» — не атрибуты."""
+    p = params.split(";")
+    i = 0
+    while i < len(p):
+        n = p[i]
+        if n in ("38", "48", "58"):
+            i += 4 if p[i + 1:i + 2] == ["2"] else 2
+        elif n in ("", "0"):
+            dim = cursor = False
+        elif n in ("2", "22"):
+            dim = n == "2"
+        elif n in ("7", "27"):
+            cursor = n == "7"
+        i += 1
+    return dim, cursor
+
+
+def plain(raw):
+    """Снимок `capture-pane -e` → текст экрана. OPS-121: подсказка в строке ввода — весь текст после «❯» тусклый, а
+    первый знак может быть под курсором (инверсия) — выброшена; остальное — как без атрибутов."""
+    out, dim, cursor = [], False, False
+    for ln in OSC_RE.sub("", raw).split("\n"):
+        text, marks, pos = "", [], 0
+        for m in CSI_RE.finditer(ln):
+            text += ln[pos:m.start()]
+            marks += [(dim, cursor)] * (m.start() - pos)
+            pos = m.end()
+            if m.group(2) == "m":
+                dim, cursor = sgr(m.group(1), dim, cursor)
+        text += ln[pos:]
+        marks += [(dim, cursor)] * (len(ln) - pos)
+        m = HINT_RE.match(text)
+        seen = [marks[i] for i in range(m.end(), len(text)) if not text[i].isspace()] if m else []
+        if len(seen) > 1 and any(seen[0]) and all(d for d, _ in seen[1:]):
+            text = text[:m.end()]
+        out.append(text)
+    return "\n".join(out)
+
+
 def screen(pane):
-    r = T.tmux("capture-pane", "-p", "-t", pane)
-    return r.stdout if r.returncode == 0 else None
+    r = T.tmux("capture-pane", "-p", "-e", "-t", pane)
+    return plain(r.stdout) if r.returncode == 0 else None
 
 
 def keys(pane, *args):

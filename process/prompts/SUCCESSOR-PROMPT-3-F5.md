@@ -23,7 +23,7 @@
 вопросом в `SendMessage`.
 - «Контроль» — ревью PR до мёржа, проба прода, Notion; файл `SUCCESSOR-PROMPT-2-CONTROL.md`;
 - «Исполнитель» — код плана 13.10; файл `SUCCESSOR-PROMPT-1-QUEUE.md`;
-- `hr-helper-v2-09` — очередь владельца; файл `SUCCESSOR-PROMPT-3-OWNER-QUEUE.md`.
+- `hr-helper-v2-09` — очередь задач; файл `SUCCESSOR-PROMPT-3-OWNER-QUEUE.md`.
 
 Свои PR не ревьюишь. Карточки без «да» владельца не закрываешь.
 
@@ -132,7 +132,7 @@ gh run view <id> --log | grep -E "startup graph|Стек поднят|nginx пе
   `python3 <path>/glm_pr_review.py <PR> out.json glm-5 <lenses.json> 6000`. Входы #164 —
   `handoff/2026-10-16/{pr164.diff, pr164-body.md, lenses-164.json}`.
 
-## Твои пункты в очереди владельца (source `hr-helper-v2-f5`)
+## Твои пункты в очереди задач (source `hr-helper-v2-f5`)
 
 **Ждут владельца:**
 - `c-218` — разрешить и проверить на своих ключах OpenRouter, DeepSeek, Mistral. Если на проде задан

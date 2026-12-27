@@ -1,0 +1,36 @@
+# Overlay к прод-compose HR (/opt/hr-helper/infra/docker/docker-compose.contabo.yml):
+#   docker compose -f docker-compose.contabo.yml -f docker-compose.queue-rust.yml up -d queue-rust
+# Сеть oq_net и том hr_helper_v2_ops_data определены в базовом compose HR.
+# env (QUEUE_RUST_IMAGE, QUEUE_RUST_INTERNAL_TOKEN) — в infra/docker/.env.contabo; см. docs/ops/queue-rust-prod.md.
+services:
+  queue-rust:
+    image: ${QUEUE_RUST_IMAGE:?QUEUE_RUST_IMAGE не задан — дайджест из CI tAIBE (queue-rust-image.yml)}
+    # ops.db (0600) и /app/data/oq-files в томе принадлежат uid консоли (node=1000) — под ним и читаем.
+    user: "1000:1000"
+    environment:
+      # Та же база, что у ops-console (OQ_STORE=pg): docs/events в oq.*, токены/продукты — SQLite консоли.
+      OQ_STORE: ${OQ_STORE:-pg}
+      OQ_PG_URL: ${OQ_PG_URL:?OQ_PG_URL не задан — строка подключения роли oq_console из .env.contabo}
+      OQ_DB_PATH: /app/data/ops.db
+      QUEUE_RUST_PORT: "8798"
+      # Общий секрет Node → Rust POST /notify (и проверка /rpc), см. QUEUE_RUST_URL у ops-console.
+      QUEUE_RUST_INTERNAL_TOKEN: ${QUEUE_RUST_INTERNAL_TOKEN:?QUEUE_RUST_INTERNAL_TOKEN не задан в .env.contabo}
+      # Сессия владельца консоли (SSO-перепроверка) и расшифровка секретов (GitHub/Telegram) — те же, что у ops-console.
+      OPS_SSO_PRODUCT_URL: ${OPS_SSO_PRODUCT_URL:-https://${PROD_DOMAIN}}
+      OPS_SSO_API_URL: ${OPS_SSO_API_URL:-http://backend:3001}
+      OPS_SSO_CLIENT_SECRET: ${OPS_SSO_CLIENT_SECRET:-}
+      OPS_ENCRYPTION_KEY: ${OPS_ENCRYPTION_KEY:-}
+    volumes:
+      # SQLite консоли: таблицы oq_tokens/oq_products (чтение); сами документы в Postgres.
+      - hr_helper_v2_ops_data:/app/data
+    networks:
+      - default
+      - oq_net
+    read_only: true
+    tmpfs:
+      - /tmp
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 128m

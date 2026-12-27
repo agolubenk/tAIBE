@@ -28,6 +28,7 @@ function errorBody(
     return {
       message,
       code: error.code,
+      ...(error.reason ? { reason: error.reason } : {}),
       ...(error.issues ? { issues: error.issues } : {}),
       ...(error.missingPermissions
         ? { missingPermissions: error.missingPermissions }
@@ -35,10 +36,12 @@ function errorBody(
       ...(error.target ? { target: error.target } : {}),
     };
   }
+  const reason = (error as { reason?: unknown }).reason;
   return {
     message,
     code:
       typeof customCode === "string" ? customCode : errorCodeForStatus(status),
+    ...(typeof reason === "string" ? { reason } : {}),
   };
 }
 

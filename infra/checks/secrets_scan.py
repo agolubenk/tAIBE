@@ -99,6 +99,10 @@ IDENTIFIER = re.compile(r'[a-z]*(?:[A-Z][a-z]+|[A-Z](?![a-z])|[0-9])+')
 # A data: URI is media and an SRI hash (integrity="sha384-…") is public: neither is key material.
 NOT_KEY_PREFIXES = ('base64,', 'sha256-', 'sha384-', 'sha512-')
 PATH_WORD = re.compile(r'[a-z]{3,}')
+# OPS-90: a route or a file path (/tb/reauth/password, ./secrets/db_password) is not a value — the same shape the
+# code filter of NAMED drops (NAME_CODE). ASSIGNED and ENV_ASSIGNED have no such filter: a bare `password:` with a
+# route path was reported as a secret.
+PATH = re.compile(r'^(?:\.{1,2}|~)?/[a-z0-9._-]+(?:/[a-z0-9._-]+)+(?:[:@][a-z0-9.,=_-]+)?$')
 PRINTABLE = re.compile(r'^[\x21-\x7e]+$')
 CODE_CHARS = re.compile(r'[(){}\[\];,<>\\]')
 DOTTED_NAME = re.compile(r'^[A-Za-z_$]+(?:\.[A-Za-z_$]+)+$')
@@ -179,11 +183,11 @@ def looks_like_password(value, after=''):
 
 
 def secret_chars(value):
-    """8+ printable ASCII characters, no code punctuation, not a dotted name, words joined by _ or - or a list of
-    validation rules."""
+    """8+ printable ASCII characters, no code punctuation, not a dotted name, words joined by _ or -, a path
+    (OPS-90) or a list of validation rules."""
     if len(value) < 8 or not PRINTABLE.match(value) or CODE_CHARS.search(value):
         return False
-    return not (DOTTED_NAME.match(value) or JOINED_WORDS.match(value) or validation_rules(value))
+    return not (DOTTED_NAME.match(value) or JOINED_WORDS.match(value) or PATH.match(value) or validation_rules(value))
 
 
 def validation_rules(value):

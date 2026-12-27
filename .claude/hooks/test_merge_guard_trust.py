@@ -6,6 +6,7 @@
 Запуск: python3 -I .claude/hooks/test_merge_guard_trust.py
 """
 import os
+import py_compile
 import re
 import subprocess
 import sys
@@ -30,7 +31,8 @@ MAKEFILE = (".PHONY: check check-layer other\n"
 LAYER = ((".claude/hooks/test_x.py", MERGE), (".claude/hooks/merge_guard_helper.py", "X = 1\n"),
          (".claude/hooks/test_y.sh", "gh pr merge 2\n"), (".claude/scripts/test_s.py", MERGE),
          ("sub/.claude/hooks/test_x.py", MERGE), ("tools/test_z.py", MERGE), ("Makefile", MAKEFILE),
-         ("bad/Makefile", ".PHONY: check\ncheck:\n\tgh pr merge 5\n"), ("eval/tools/budget.py", "B = 1\n"))
+         ("bad/Makefile", ".PHONY: check\ncheck:\n\tgh pr merge 5\n"), ("eval/tools/budget.py", "B = 1\n"),
+         ("eval/tools/codemode/nested.py", "C = 1\n"))
 
 
 def expect(label, ok):
@@ -60,8 +62,8 @@ def layer_repo(prefix, home=True, origin=True, extra=(), drop=()):
 
 merge_guard_git.HOME_REPOS = []
 ok = layer_repo("trust-ok-")
-(ok / ".claude" / "hooks" / "__pycache__").mkdir()
-(ok / ".claude" / "hooks" / "__pycache__" / "merge_guard_helper.cpython-313.pyc").write_bytes(b"\0")
+py_compile.compile(str(ok / ".claude" / "hooks" / "merge_guard_helper.py"), doraise=True)
+py_compile.compile(str(ok / "eval" / "tools" / "codemode" / "nested.py"), doraise=True)
 
 for form in ("python3 .claude/hooks/test_x.py", "python3 -I .claude/hooks/test_x.py",
              "python3 -I -B -u .claude/hooks/test_x.py", "python3.12 .claude/hooks/test_x.py",
@@ -121,14 +123,30 @@ def tools_link(h):  # eval/tools — ссылка на чистую копию: 
 
 def tools_gone(h):  # на ветке есть, на диске нет: тест взял бы код по $TAIBE_ROOT
     tools = h.parent.parent / "eval" / "tools"
-    (tools / "budget.py").unlink()
+    for p in sorted(tools.rglob("*"), reverse=True):
+        p.unlink() if p.is_file() else p.rmdir()
     tools.rmdir()
+
+
+def forged_pyc(h):  # .pyc чужого кода под именем кэша чистого помощника
+    import importlib.util
+    evil = h.parent.parent / "evil.py"
+    evil.write_text("X = 2\n")
+    target = importlib.util.cache_from_source(str(h / "merge_guard_helper.py"))
+    py_compile.compile(str(evil), cfile=target, doraise=True)
+    evil.unlink()
 
 
 # Тесты слоя запускают и импортируют код из .claude/scripts и eval/tools (линза Claude к #419): грязная любая из них —
 # отказ и тесту из чистой .claude/hooks.
 for label, change, kw in (
         ("изменён eval/tools", lambda h: (h.parent.parent / "eval/tools/budget.py").write_text("B = 2\n"), {}),
+        ("изменён eval/tools/codemode", lambda h: (h.parent.parent / "eval/tools/codemode/nested.py")
+         .write_text("C = 2\n"), {}),
+        ("лишний файл в eval/tools/codemode", lambda h: (h.parent.parent / "eval/tools/codemode/new.py")
+         .write_text("N = 1\n"), {}),
+        ("ссылка в eval/tools/codemode", lambda h: (h.parent.parent / "eval/tools/codemode/nested.py").unlink() or
+         (h.parent.parent / "eval/tools/codemode/nested.py").symlink_to(h / "merge_guard_helper.py"), {}),
         ("лишний файл в .claude/scripts", lambda h: (h.parent / "scripts/dams_common.py").write_text("X = 1\n"), {}),
         ("eval/tools — ссылка", tools_link, {}),
         ("нет eval/tools на диске", tools_gone, {}),
@@ -139,12 +157,20 @@ for label, change, kw in (
         ("ссылка вместо файла", link_same, {}),
         ("__pycache__ — ссылка", cache_link, {}),
         ("ссылка в __pycache__", cache_entry_link, {}),
+        ("подложенный __pycache__", forged_pyc, {}),
         ("репозиторий не хука", lambda h: None, {"home": False}),
         ("нет origin/HEAD", lambda h: None, {"origin": False}),
-        ("подпапка на ветке", lambda h: None, {"extra": ((".claude/hooks/lib/x.py", "X = 1\n"),)})):
+        ("изменён файл во вложенном каталоге", lambda h: (h / "lib" / "x.py").write_text("X = 2\n"),
+         {"extra": ((".claude/hooks/lib/x.py", "X = 1\n"),)})):
     d = dirty("trust-dirty-", change, **kw)
     bash(f"грязная папка слоя ({label}): отказ теста", "python3 .claude/hooks/test_x.py", True, cwd=d)
     bash(f"грязная папка слоя ({label}): отказ make check-layer", "make check-layer", True, cwd=d)
+
+# Вложенный каталог в папке слоя — не повод для отказа, если он сам с ветки: `eval/tools/codemode` в реальном дереве
+# (SE-127, баг A). Чистый — проход, изменённый/лишний в нём — отказ (выше).
+nested_ok = layer_repo("trust-nested-", extra=((".claude/hooks/lib/x.py", "X = 1\n"),))
+bash("чистый вложенный каталог слоя: проход", "python3 .claude/hooks/test_x.py", False, cwd=nested_ok)
+bash("чистый вложенный каталог слоя: make check-layer", "make check-layer", False, cwd=nested_ok)
 
 # Инстанс без eval/tools (HR): тест слоя взял бы spawn_session.sh по $TAIBE_ROOT или $HOME — вне репозитория, текст не
 # проверен (линза Claude #419, B1). Гейт — CI.

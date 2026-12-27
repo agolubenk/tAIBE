@@ -2,6 +2,7 @@ import { and, desc, eq, gt } from "drizzle-orm";
 import db from "../../database";
 import {
   ownerApprovalTable,
+  sessionWorkStateTable,
   taskLeaseTable,
 } from "../../database/forest-schema";
 
@@ -20,6 +21,25 @@ export async function loadContextLease(taskId: string, now: Date) {
     )
     .limit(1);
   return lease ?? null;
+}
+
+// Sessions whose t-boards work state names this card: the structural link
+// between a card and the work state (TB-113, Р-2). Step, branch and waiting
+// are the session's own words, the same as in the work state list.
+export async function loadContextWorkState(taskId: string, take: number) {
+  return db
+    .select({
+      actorName: sessionWorkStateTable.actorName,
+      actorKind: sessionWorkStateTable.actorKind,
+      step: sessionWorkStateTable.step,
+      branch: sessionWorkStateTable.branch,
+      waiting: sessionWorkStateTable.waiting,
+      updatedAt: sessionWorkStateTable.updatedAt,
+    })
+    .from(sessionWorkStateTable)
+    .where(eq(sessionWorkStateTable.taskId, taskId))
+    .orderBy(desc(sessionWorkStateTable.updatedAt))
+    .limit(take);
 }
 
 // Requests for the owner's «да» on this card that can still be answered.

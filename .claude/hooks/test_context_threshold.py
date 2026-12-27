@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -149,6 +150,28 @@ class HookRunTest(unittest.TestCase):
         outs = [pr.communicate(json.dumps({"session_id": "test-ct-c", "transcript_path": str(self.big)}),
                                timeout=20)[0] for pr in procs]
         self.assertEqual(sum("successor-threshold" in o for o in outs), 1)
+
+    def test_budget_warn_label_for_busy_role(self):
+        self.budget.mkdir()
+        (self.budget / "warn.json").write_text(json.dumps({
+            "at": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime()), "roles": ["backend"],
+            "text": "окно 5 ч израсходовано на 80%",
+        }), encoding="utf-8")
+        small = self.root / "small.jsonl"
+        small.write_text(line("assistant", 1000), encoding="utf-8")
+        env = dict(self.env, T3_ROLE_KEY="backend")
+
+        def run(sid):
+            proc = subprocess.run([sys.executable, "-I", str(HOOK)], input=json.dumps(
+                {"session_id": sid, "transcript_path": str(small)}), capture_output=True, text=True,
+                timeout=20, env=env)
+            self.assertEqual(proc.returncode, 0)
+            return proc.stdout
+
+        first = run("test-ct-warn")
+        self.assertIn("<budget-warn>", first)
+        self.assertIn("окно 5 ч", first)
+        self.assertNotIn("<budget-warn>", run("test-ct-warn"))
 
 
 def spawn_script():

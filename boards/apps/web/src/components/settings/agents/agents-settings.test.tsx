@@ -24,6 +24,8 @@ type TestAgent = {
 const m = vi.hoisted(() => ({
   agents: [] as TestAgent[],
   mutate: vi.fn(),
+  // R-023: the owner's entry to an agent's edits; undefined for others.
+  openRollback: undefined as undefined | ((target: unknown) => void),
 }));
 
 vi.mock("react-i18next", () => ({
@@ -45,6 +47,15 @@ vi.mock("@/hooks/queries/agent-identity/use-agents", () => ({
 }));
 vi.mock("@/hooks/mutations/agent-identity/use-set-agent-enabled", () => ({
   default: () => ({ mutate: m.mutate, isPending: false }),
+}));
+vi.mock("@/hooks/queries/workspace/use-active-workspace", () => ({
+  default: () => ({ data: { id: "ws" } }),
+}));
+vi.mock("@/components/forest/actor-rollback/use-actor-rollback", () => ({
+  useActorRollback: (workspaceId: string | undefined) => ({
+    open: workspaceId === "ws" ? m.openRollback : undefined,
+    sheet: null,
+  }),
 }));
 vi.mock("./tool-sets-section", () => ({ ToolSetsSection: () => null }));
 vi.mock("./model-section", () => ({ ModelSection: () => null }));
@@ -150,5 +161,40 @@ describe("AgentsSettings and the archive (TB-74)", () => {
     expect(
       screen.queryByRole("button", { name: /archive\.title/ }),
     ).not.toBeInTheDocument();
+  });
+});
+
+describe("AgentsSettings — an agent's edits (R-023, TB-43 S43-2)", () => {
+  afterEach(cleanup);
+
+  it("gives the owner the edits of each listed agent as agent:<userId>", () => {
+    m.agents = [
+      agent("working", { keys: [{}] }),
+      agent("off", { disabledAt: day }),
+    ];
+    m.openRollback = vi.fn();
+    render(<AgentsSettings />);
+
+    const buttons = screen.getAllByRole("button", {
+      name: /workspace:forest\.actorRollback\.open/,
+    });
+    expect(buttons).toHaveLength(2);
+    fireEvent.click(buttons[1] as HTMLElement);
+    expect(m.openRollback).toHaveBeenCalledWith({
+      actor: "agent:off",
+      name: "off · Codex",
+    });
+  });
+
+  it("shows no rollback to anyone but the owner", () => {
+    m.agents = [agent("working", { keys: [{}] })];
+    m.openRollback = undefined;
+    render(<AgentsSettings />);
+
+    expect(
+      screen.queryByRole("button", {
+        name: /workspace:forest\.actorRollback\.open/,
+      }),
+    ).toBeNull();
   });
 });

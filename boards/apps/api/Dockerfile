@@ -19,6 +19,7 @@ COPY packages/mcp/package.json ./packages/mcp/
 COPY packages/agent-format/package.json ./packages/agent-format/
 COPY packages/redact/package.json ./packages/redact/
 COPY packages/forms/package.json ./packages/forms/
+COPY packages/forest/package.json ./packages/forest/
 COPY packages/claude-mem-reader/package.json ./packages/claude-mem-reader/
 COPY apps/api/package.json ./apps/api/
 
@@ -35,6 +36,7 @@ COPY packages/mcp ./packages/mcp
 COPY packages/agent-format ./packages/agent-format
 COPY packages/redact ./packages/redact
 COPY packages/forms ./packages/forms
+COPY packages/forest ./packages/forest
 COPY packages/claude-mem-reader ./packages/claude-mem-reader
 COPY i18n ./i18n
 COPY apps/api ./apps/api
@@ -49,6 +51,10 @@ RUN pnpm run build
 
 # Build importers package
 WORKDIR /app/packages/importers
+RUN pnpm run build
+
+# Build forest package
+WORKDIR /app/packages/forest
 RUN pnpm run build
 
 # Fix TypeScript config and build API
@@ -75,6 +81,7 @@ COPY packages/mcp/package.json ./packages/mcp/
 COPY packages/agent-format/package.json ./packages/agent-format/
 COPY packages/redact/package.json ./packages/redact/
 COPY packages/forms/package.json ./packages/forms/
+COPY packages/forest/package.json ./packages/forest/
 COPY packages/claude-mem-reader/package.json ./packages/claude-mem-reader/
 COPY apps/api/package.json ./apps/api/
 
@@ -106,6 +113,7 @@ COPY --from=builder --chown=appuser:appuser /app/packages/mcp/dist ./packages/mc
 COPY --from=builder --chown=appuser:appuser /app/packages/agent-format/dist ./packages/agent-format/dist
 COPY --from=builder --chown=appuser:appuser /app/packages/redact/dist ./packages/redact/dist
 COPY --from=builder --chown=appuser:appuser /app/packages/forms/dist ./packages/forms/dist
+COPY --from=builder --chown=appuser:appuser /app/packages/forest/dist ./packages/forest/dist
 COPY --from=builder --chown=appuser:appuser /app/packages/claude-mem-reader/dist ./packages/claude-mem-reader/dist
 
 # Fail the build early if the runtime dependency layout is broken on the target architecture

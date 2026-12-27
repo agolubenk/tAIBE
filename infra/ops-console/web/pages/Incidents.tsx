@@ -1,16 +1,21 @@
 import { useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { api } from '../lib/api'
 import { useSession } from '../lib/session'
 import { useAction } from '../lib/hooks'
 import { fullDateTime, incidentCode, preciseDuration, timeAgo } from '../lib/format'
 import { plural } from '../../shared/plural'
+import { pageRows, pollEvery, slowPoll, type PageInfo } from '../../shared/paging'
+import { useFitPage, usePaging } from '../lib/paging'
 import type { Incident, UiStatus } from '../lib/types'
 import { SeverityBadge, StatusBadge } from '../ui/Badge'
 import { Button, Dialog, Field, FormError, Input, Select, Tabs, Textarea } from '../ui/Controls'
 import { Empty, LoadError, PageHero, Panel, Skeleton } from '../ui/Glass'
+import { Pager } from '../ui/Pager'
 import ui from '../ui/styles'
+
+const INCIDENTS_POLL_MS = 20_000
 
 const STATUS: Record<Incident['status'], [string, UiStatus]> = {
   active: ['Активен', 'critical'],
@@ -85,11 +90,16 @@ export function IncidentsPage() {
   const [params, setParams] = useSearchParams()
   const [creating, setCreating] = useState(false)
   const filter = (params.get('status') as 'open' | 'resolved' | 'all' | null) ?? 'open'
+  const paging = usePaging('incidents', filter)
   const q = useQuery({
-    queryKey: ['incidents', filter],
-    queryFn: () => api.get<{ incidents: Incident[] }>(`/incidents?status=${filter}`),
-    refetchInterval: 20_000,
+    queryKey: ['incidents', filter, paging.page, paging.pageSize],
+    queryFn: () =>
+      api.get<{ incidents: Incident[] } & PageInfo>(`/incidents?status=${filter}&page=${paging.page}&pageSize=${paging.pageSize}`),
+    // Прошлая страница — только того же фильтра: «Открытые» не показывают закрытые даже на миг.
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] === filter ? keepPreviousData(prev) : undefined),
+    refetchInterval: (query) => pollEvery(INCIDENTS_POLL_MS, pageRows(query.state.data, paging.pageSize)),
   })
+  useFitPage(paging, q.data?.total)
   return (
     <>
       <PageHero
@@ -125,47 +135,50 @@ export function IncidentsPage() {
           ) : q.data.incidents.length === 0 ? (
             <Empty title={filter === 'open' ? 'Открытых инцидентов нет' : 'Инцидентов нет'} />
           ) : (
-            <div className={ui.tableWrap}>
-              <table className={ui.table}>
-                <thead>
-                  <tr>
-                    <th>Инцидент</th>
-                    <th>Важность</th>
-                    <th>Затронуто</th>
-                    <th>Начало</th>
-                    <th>Длительность</th>
-                    <th>Ответственный</th>
-                    <th>Статус</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {q.data.incidents.map((i) => (
-                    <tr key={i.id}>
-                      <td>
-                        <Link className={ui.rowLink} to={`/incidents/${i.id}`}>
-                          {incidentCode(i.id)} · {i.title}
-                        </Link>
-                        <span className={ui.cellSub}>
-                          {i.summary ? i.summary.slice(0, 90) : i.createdBy === 'system' ? 'открыт правилом' : `открыл(а) ${i.createdBy}`}
-                        </span>
-                      </td>
-                      <td>
-                        <SeverityBadge severity={i.severity} />
-                      </td>
-                      <td className={ui.num}>{i.affected ? plural(i.affected, ['объект', 'объекта', 'объектов']) : '—'}</td>
-                      <td className={ui.num} title={timeAgo(i.startedAt)}>
-                        {fullDateTime(i.startedAt)}
-                      </td>
-                      <td className={ui.num}>{preciseDuration(i.startedAt, i.resolvedAt ?? Date.now())}</td>
-                      <td>{i.assignee ?? <span className={ui.cellSub}>не назначен</span>}</td>
-                      <td>
-                        <IncidentStatusBadge status={i.status} />
-                      </td>
+            <>
+              <div className={ui.tableWrap}>
+                <table className={ui.table} aria-busy={q.isPlaceholderData || undefined}>
+                  <thead>
+                    <tr>
+                      <th>Инцидент</th>
+                      <th>Важность</th>
+                      <th>Затронуто</th>
+                      <th>Начало</th>
+                      <th>Длительность</th>
+                      <th>Ответственный</th>
+                      <th>Статус</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {q.data.incidents.map((i) => (
+                      <tr key={i.id}>
+                        <td>
+                          <Link className={ui.rowLink} to={`/incidents/${i.id}`}>
+                            {incidentCode(i.id)} · {i.title}
+                          </Link>
+                          <span className={ui.cellSub}>
+                            {i.summary ? i.summary.slice(0, 90) : i.createdBy === 'system' ? 'открыт правилом' : `открыл(а) ${i.createdBy}`}
+                          </span>
+                        </td>
+                        <td>
+                          <SeverityBadge severity={i.severity} />
+                        </td>
+                        <td className={ui.num}>{i.affected ? plural(i.affected, ['объект', 'объекта', 'объектов']) : '—'}</td>
+                        <td className={ui.num} title={timeAgo(i.startedAt)}>
+                          {fullDateTime(i.startedAt)}
+                        </td>
+                        <td className={ui.num}>{preciseDuration(i.startedAt, i.resolvedAt ?? Date.now())}</td>
+                        <td>{i.assignee ?? <span className={ui.cellSub}>не назначен</span>}</td>
+                        <td>
+                          <IncidentStatusBadge status={i.status} />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <Pager paging={paging} total={q.data.total} label="инциденты" refreshMs={slowPoll(INCIDENTS_POLL_MS, q.data, paging.pageSize)} />
+            </>
           )}
         </Panel>
       )}

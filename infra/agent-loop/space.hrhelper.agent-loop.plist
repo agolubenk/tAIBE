@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- agent-loop: круг из шести ролей, цикл раз в час.
+     Установка: cp infra/agent-loop/space.hrhelper.agent-loop.plist ~/Library/LaunchAgents/
+                 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/space.hrhelper.agent-loop.plist
+     Откат:      launchctl bootout gui/$(id -u)/space.hrhelper.agent-loop -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>space.hrhelper.agent-loop</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/Library/Frameworks/Python.framework/Versions/3.14/bin/python3</string>
+    <string>-I</string>
+    <string>/Users/agolubenko/Desktop/Development/tAIBE/infra/agent-loop/agent_loop.py</string>
+    <string>serve</string>
+    <string>--interval</string>
+    <string>3600</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/Users/agolubenko/Desktop/Development/tAIBE/infra/agent-loop</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <dict>
+    <key>SuccessfulExit</key>
+    <false/>
+  </dict>
+  <key>ThrottleInterval</key>
+  <integer>30</integer>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>LowPriorityIO</key>
+  <true/>
+  <key>Nice</key>
+  <integer>10</integer>
+  <key>StandardOutPath</key>
+  <string>/Users/agolubenko/Desktop/Development/tAIBE/infra/agent-loop/state/agent-loop.log</string>
+  <key>StandardErrorPath</key>
+  <string>/Users/agolubenko/Desktop/Development/tAIBE/infra/agent-loop/state/agent-loop.log</string>
+</dict>
+</plist>

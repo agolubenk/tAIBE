@@ -16,12 +16,13 @@ export type ItemState = 'open' | 'again' | 'done'
 
 export function oqItemState(kind: unknown, e: Record<string, unknown> | null | undefined): ItemState {
   const c = e || {}
-  const answered = kind === 'decision' ? !!c.choice : kind === 'inbox' ? !!c.done || c.agentStatus === 'done' : !!c.done
+  const answered = kind === 'decision' ? !!c.choice : kind === 'inbox' || kind === 'prompt' ? !!c.done || c.agentStatus === 'done' : !!c.done
   if (!answered) return 'open'
   const blocked = typeof c.blockedAt === 'string' ? c.blockedAt : c.agentAt
   const answeredAt = typeof c.ownerAt === 'string' ? c.ownerAt : c.at
   const again = c.agentStatus === 'blocked' && typeof blocked === 'string' && typeof answeredAt === 'string' && Date.parse(blocked) > Date.parse(answeredAt)
-  return again ? 'again' : 'done'
+  const changed = typeof c.cmdChangedAt === 'string' && typeof answeredAt === 'string' && Date.parse(c.cmdChangedAt) >= Date.parse(answeredAt)
+  return again || changed ? 'again' : 'done'
 }
 
 export const OPEN_RULE_JS = String(oqItemState)

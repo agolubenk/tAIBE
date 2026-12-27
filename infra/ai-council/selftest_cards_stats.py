@@ -1,4 +1,4 @@
-"""Сводка карточек для очереди владельца (`cards_stats.py`, OPS-38): подсчёт, «в плане», история по дням.
+"""Сводка карточек для очереди задач (`cards_stats.py`, OPS-38): подсчёт, «в плане», история по дням.
 
 Без сети: доска — подставной клиент, очередь не трогается. Запуск — из `selftest.py` (раздел 31).
 """
@@ -40,7 +40,7 @@ class FakeClient:
 
 def run(tmp: Path, check) -> None:
     import cards_stats as cs
-    print("\n31. сводка карточек t-boards для очереди владельца (OPS-38)")
+    print("\n31. сводка карточек t-boards для очереди задач (OPS-38)")
     client = FakeClient()
     cards = cs.board_cards(client, {"done", "closed", "выполненные"})
     keys = sorted(c["key"] for c in cards)
@@ -139,7 +139,7 @@ class BoardsClient:
                               {"id": "r2", "number": 7, "projectSlug": "TB"}], "truncated": False}
         if template == "/api/forest/{}/sectors":
             assert query == {"status": "active"}
-            return [{"id": "s1", "name": "Sector: Очередь владельца: короткие ответы +1", "treeIds": ["r1"]},
+            return [{"id": "s1", "name": "Sector: Очередь задач: короткие ответы +1", "treeIds": ["r1"]},
                     {"id": "s2", "name": "Sector: Доски", "treeIds": ["r2"]}]
         if template == "/api/forest/{}/trees/{}" and segments[1] == "r1":
             return {"rootId": "r1", "branches": [{"id": "r1", "number": 34, "projectId": "p-ops"},
@@ -163,7 +163,7 @@ def run_boards(check) -> None:
     m = cs.board_map(BoardsClient(), now)
     check("cards_stats: карта доски — проекты, секторы с ключами корня и веток",
           m["projects"] == [{"slug": "OPS", "name": "Инфраструктура"}, {"slug": "TB", "name": "t-boards"}]
-          and m["sectors"] == [{"id": "s1", "name": "Очередь владельца: короткие ответы", "keys": ["OPS-34", "TB-40"]},
+          and m["sectors"] == [{"id": "s1", "name": "Очередь задач: короткие ответы", "keys": ["OPS-34", "TB-40"]},
                                {"id": "s2", "name": "Доски", "keys": ["TB-7"]}]
           and (m["kind"], m["ws"], m["partial"]) == ("boards", "aiboards-eval", False), str(m))
     tight = cs.board_map(BoardsClient(budget=5), now)

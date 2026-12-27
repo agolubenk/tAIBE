@@ -62,7 +62,6 @@
     ]
   },
   "disabledMcpjsonServers": [
-    "ai-council",
     "docker",
     "github",
     "notion",

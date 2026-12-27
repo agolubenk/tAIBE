@@ -126,7 +126,7 @@ export async function getVerifiedInstallationOctokit(
   const { data: repository } = await octokit.rest.repos.get({
     owner: config.repositoryOwner,
     repo: config.repositoryName,
-    request: { timeout: 10_000 },
+    request: { signal: AbortSignal.timeout(10_000), retries: 0 },
   });
   if (repository.id !== config.repositoryId) {
     throw new Error(

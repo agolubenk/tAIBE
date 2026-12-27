@@ -10,6 +10,10 @@ export const DEPLOY_PHASE_LABEL: Record<string, string> = {
   cleanup: 'Чистка образов и кэша сборки',
   nginx: 'Конфиги nginx',
   checks: 'Проверки по публичным адресам',
+  // IS-3: фазы старта backend внутри build (lib/backend-start-phases.py), только если compose пересоздал backend.
+  be_prep: 'Backend: подготовка entrypoint',
+  be_nest: 'Backend: загрузка Nest до listen',
+  be_health: 'Backend: до первой удачной проверки',
 }
 
 export const DEPLOY_CHECK_LABEL: Record<string, string> = {

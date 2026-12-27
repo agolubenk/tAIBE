@@ -15,6 +15,8 @@ const MESSAGES: Record<EmailChangeError, string> = {
   EMAIL_CHANGE_LINK_INVALID: "The link is not valid any more.",
   EMAIL_CHANGE_EMAIL_TAKEN: "Another account uses this address now.",
   EMAIL_CHANGE_OWN_VIA_PROFILE: "Change your own email in your profile.",
+  EMAIL_CHANGE_EMAIL_RESERVED:
+    "Another user's email change reserves this address.",
 };
 
 export function changeError(status: Status, code: EmailChangeError) {
