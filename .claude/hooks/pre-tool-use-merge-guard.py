@@ -105,11 +105,11 @@ READS = re.compile(r"\.read|read_text|readFile|load|open\(|glob|listdir|scandir|
 
 
 def path_vars(lines, cwd, roots):
-    """Имена переменных, которым присвоен защищённый путь (не содержимое файла: строки с чтением не берутся)."""
+    """Имена переменных с защищённым путём (не из чтения): .claude/…, lineage… и файлы ~ по HOME_WRITE (SE-169)."""
     names = set()
     for ln in lines:
         m = PATH_VAR.match(ln)
-        if m and not READS.search(ln) and (JOINED_CLAUDE.search(ln) or any(
+        if m and not READS.search(ln) and (JOINED_CLAUDE.search(ln) or HOME_WRITE.search(ln) or any(
                 protected_path(x.group(0), cwd, roots) for x in re.finditer(r"[\w./~-]*(\.claude/[\w./-]+|eval/tools/lineage[\w./-]*)", ln, re.I))):
             names.add(m.group(1))
     return names
