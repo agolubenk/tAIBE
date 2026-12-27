@@ -1194,11 +1194,14 @@ async function renderQuality() {
     const scopeReady = !!ld.role_board;
     if (!scopeReady) learnScope = "all";
     const relRows = (ld.reliability || []).filter((x) => inScope(x.cloud));
+    // OPS-141: приоры (пары без наблюдений) — не строки статистики: по ним не пустой экран, не «0.50» в итоге
+    // и не счётчики выборки; пустое состояние — как до #164 («вердиктов ещё не было»).
+    const relObserved = relRows.filter((x) => !x.prior);
     // «В общей массе»: один апостериор по выборке — наблюдения складываются, приор 1/1 берётся один раз.
-    const relSum = relRows.reduce((acc, x) => ({ a: acc.a + (x.alpha - 1), b: acc.b + (x.beta - 1) }), { a: 0, b: 0 });
-    const relTotal = relRows.length ? (relSum.a + 1) / (relSum.a + relSum.b + 2) : null;
+    const relSum = relObserved.reduce((acc, x) => ({ a: acc.a + (x.alpha - 1), b: acc.b + (x.beta - 1) }), { a: 0, b: 0 });
+    const relTotal = relObserved.length ? (relSum.a + 1) / (relSum.a + relSum.b + 2) : null;
     const relCounts = { local: 0, cloud: 0 };
-    for (const x of ld.reliability || []) relCounts[x.cloud ? "cloud" : "local"]++;
+    for (const x of ld.reliability || []) if (!x.prior) relCounts[x.cloud ? "cloud" : "local"]++;
     const scopeOpts = Object.entries(SCOPE_LABELS).map(([v, label]) =>
       `<option value="${v}"${v === learnScope ? " selected" : ""}>${label}${
         v === "all" ? "" : ` (${relCounts[v]})`}</option>`).join("");
@@ -1385,12 +1388,12 @@ async function renderQuality() {
         <div class="tablewrap"><table>
           <thead><tr><th>Модель</th><th>Где</th><th>Роль</th><th>Надёжность</th><th></th>
             <th>α / β</th><th>Наблюдений</th></tr></thead>
-          <tbody>${rel || emptyRow(7, (ld.reliability || []).length
+          <tbody>${rel || emptyRow(7, relObserved.length
             ? `в выборке «${SCOPE_LABELS[learnScope]}» строк нет`
             : "вердиктов ещё не было — статистике неоткуда взяться")}</tbody>
           ${relTotal !== null ? `<tfoot><tr>
             <td colspan="3"><b>В общей массе</b> <span class="sub">— ${esc(SCOPE_LABELS[learnScope])},
-              строк ${relRows.length}; взвешено числом наблюдений, роли не разделены</span></td>
+              строк ${relObserved.length}; взвешено числом наблюдений, роли не разделены</span></td>
             <td class="mono"><b>${num(relTotal, 2)}</b></td><td>${reliabilityBar(relTotal)}</td>
             <td class="mono">${num(relSum.a + 1, 1)} / ${num(relSum.b + 1, 1)}</td>
             <td class="mono">${num(relSum.a + relSum.b, 0)}</td></tr></tfoot>` : ""}
