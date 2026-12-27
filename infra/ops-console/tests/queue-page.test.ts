@@ -74,6 +74,7 @@ type Pure = {
   phasesOf: (rows: Row[]) => { id: string; name: string; title: string; date: string; ver: string; released: boolean }[]
   versionsPlan: (rows: Row[], t: Date, opts: { verOf: (w: Row) => string; verName?: (id: string) => string; verRank?: (id: string) => number; releases?: Record<string, string> }) => { versions: { id: string; name: string; total: number; done: number; open: number; due: number; late: number; pace: number; release: string; eta: string; delay: number | null }[]; win: ReturnType<Pure['closureWeeks']> }
   verplanFromDb: (d: unknown) => null | { at: string; source: string; note: string; versions: { id: string; name: string; release: string; status: string }[]; phases: { id: string; name: string; date: string; ver: string }[] }
+  taskQueueFromDb: (d: unknown) => null | { at: string; atMsk: string; open: number; more: number; kinds: Record<string, number>; items: { key: string; ws: string; t: string; k: string; s: string; st: string; due: string; w: number }[]; version: null | { a: number; b: number; c: number; d: number; number: string; since: string } }
 }
 type FakeDb = { doc: (path: string) => { set: (data: unknown, opts?: { ifVersion?: number }) => Promise<unknown>; get: () => Promise<unknown> } }
 type Row = { id: string; status?: string; planEnd?: string; basePlanEnd?: string; end?: string; eta?: string; title?: string; milestone?: boolean; ver?: string }
@@ -109,7 +110,7 @@ function pure(): Pure {
     tipHtml: fn('tipHtml'), roadmapLabelMode: fn('roadmapLabelMode'), rmWindowWeeks: fn('rmWindowWeeks'), roadmapMonthLabel: fn('roadmapMonthLabel'),
     placeRoadmapLabels: fn('placeRoadmapLabels'), roadmapBefore: fn('roadmapBefore'), targetFromHash: fn('targetFromHash'),
     lineTail: fn('lineTail'), lineHtml: fn('lineHtml'), devTiles: fn('devTiles'),
-    closureWeeks: fn('closureWeeks'), phasesOf: fn('phasesOf'), versionsPlan: fn('versionsPlan'), verplanFromDb: fn('verplanFromDb'),
+    closureWeeks: fn('closureWeeks'), phasesOf: fn('phasesOf'), versionsPlan: fn('versionsPlan'), verplanFromDb: fn('verplanFromDb'), taskQueueFromDb: fn('taskQueueFromDb'),
   }
 }
 
@@ -1740,6 +1741,39 @@ describe('фазы и версии: темп за 8 недель, фазы-вы�
     expect(html).toContain("try { versionsChart(ws, t); }")
     expect(html).toContain("try { phasesChart(ws, t); }")
     expect(html).toContain('work/plans-versions')
+  })
+
+  it('очередь задач и номер версии a.b.c.d из базы (OPS-77): только kind taskqueue, мусор отбрасывается', () => {
+    const tq = pure().taskQueueFromDb({
+      kind: 'taskqueue', at: '2026-12-27T10:13:59Z', atMsk: '27.12 13:13', open: 930, more: 880,
+      kinds: { alert: 0, idea: 7, bug: 55, task: 744, review: 124 },
+      version: { a: 0, b: 1, c: 3, d: 2, number: 'v.0.1.3.2', since: '2026-12-27' },
+      items: [
+        { key: 'IDEA-3', ws: 'hr-helper-lavaeon', t: 'Модуль «Презентации»', k: 'idea', s: 'medium', st: 'to-do', due: '', w: 57 },
+        { key: 'IS-263', ws: 'hr-helper-lavaeon', t: 'Ошибка', k: 'bug', s: 'urgent', st: 'in-review', due: '2026-12-30', w: 51 },
+        { key: 'not-a-key', ws: 'x', w: 1 },
+        { key: 'APP-1', ws: 'bad ws!', k: 'unknown', w: 'много' },
+      ],
+    })!
+    expect(tq.open).toBe(930)
+    expect(tq.kinds.task).toBe(744)
+    expect(tq.version).toEqual({ a: 0, b: 1, c: 3, d: 2, number: 'v.0.1.3.2', since: '2026-12-27' })
+    expect(tq.items.map((c) => [c.key, c.w, c.ws])).toEqual([
+      ['IDEA-3', 57, 'hr-helper-lavaeon'],
+      ['IS-263', 51, 'hr-helper-lavaeon'],
+      ['APP-1', 0, ''],
+    ])
+    expect(tq.items[2]?.k).toBe('task')
+    const noVersion = pure().taskQueueFromDb({ kind: 'taskqueue', version: { number: 'v.1.2' }, items: [] })!
+    expect(noVersion.version).toBeNull()
+    expect(pure().taskQueueFromDb({ kind: 'stats' })).toBeNull()
+  })
+
+  it('страница: карточка «Очередь задач и номер версии» подключена к перерисовке (OPS-77)', () => {
+    expect(html).toContain('id="card-taskqueue"')
+    expect(html).toContain('id="ch-tq"')
+    expect(html).toContain('try { taskQueueChart(); }')
+    expect(html).toContain("d.kind === 'taskqueue'")
   })
 })
 
