@@ -88,6 +88,7 @@
 - **OPS-68 — CSP переведён с Report-Only на enforce** (2026-12-25 · `05edbe68a` (#834) · OPS-68) — `boards/apps/web/env.awk` отдаёт `Content-Security-Policy`, тесты и `selftest.sh` обновлены; политика прежняя. Образ `t-boards:ops68-6d10d2806` выкачен на d4dev, заголовок и `/api/health` проверены. #security
 - **TB-332 — пределы ожидания у меток GitHub, мест Creem и удаления в S3** (2026-12-25 · `4e07887` (#863) · TB-332) — метки GitHub идут через bounded App transport (10 с на вызов, включая токен; retry/throttle off), `repos.get` в верификации — `signal + retries: 0` вместо мёртвого `timeout`, ошибка поиска метки не путается с 404; Creem — `timeoutMs: 10_000` и read-back после `RequestTimeoutError` (места сходятся с подпиской); `deleteS3Object` — `AbortSignal.timeout(10_000)`. #bug
 - **OPS-90 — проверка secrets: путь маршрута после имени password — не секрет** (2026-12-27 · `b7d0ed560` (#747) · OPS-90) — `secrets_scan.py` пропускает значение-путь (`/tb/reauth/password`), путь с ключом в query по-прежнему находка; маркер `checks: allow-secret` на такой код больше не нужен. #checks
+- **OPS-139 — SSR-синк: файл из дома продукта подписан его коммитом** (2026-12-27 · `45f8df4ff` (#231) · OPS-139) — TB-98: версия файла из tAIBE несёт коммит tAIBE, а не HEAD хоста HR; сравнение с upstream — по каждому корню. #data
 
 ### 2026-11
 
