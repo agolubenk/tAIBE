@@ -311,3 +311,13 @@ test('памятка «Вход и выход на сервер»: справк�
   // Без памятки — прежний текст блока ssh-howto.
   assert.match(sshMessages({ ...snapOf([]), sshGuide: 'Старая инструкция' })[0].text, /Старая инструкция/);
 });
+
+test('Q-51: карточка пункта — кнопка «Отложить…», у отложенного — «Вернуть в очередь»', () => {
+  const msgs = itemMessages(item());
+  const cbs = callbacks(msgs.at(-1).keyboard);
+  assert.ok(cbs.some((c) => c.startsWith('Z:')), 'есть «Отложить…»');
+  const back = itemMessages(item({ scheduledAt: '2026-12-27T12:00:00Z' }));
+  assert.ok(callbacks(back.at(-1).keyboard).some((c) => c.startsWith('z:') && c.split(':')[2] === '0'), 'есть «Вернуть в очередь»');
+  const done = itemMessages(item({ done: true, summary: '✓ Да' }));
+  assert.ok(!callbacks(done.at(-1).keyboard).some((c) => c.startsWith('Z:') || c.startsWith('z:')), 'у выполненного — нет отложить');
+});

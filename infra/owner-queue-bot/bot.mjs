@@ -196,6 +196,11 @@ async function doAction(q, key, op, arg, ver) {
     value = o.id;
     expect = (d) => d.choice === o.id;
   } else if (op === 'done') expect = (d) => !!d.done === arg;
+  else if (op === 'snooze') {
+    value = Number(arg);
+    if (!Number.isFinite(value) || value < 60_000) return send(chatId, { text: 'Неверный срок отложения.' });
+    expect = (d) => typeof d.scheduledAt === 'string' && Date.parse(d.scheduledAt) > Date.now();
+  } else if (op === 'unsnooze') expect = (d) => !d.scheduledAt;
   else expect = (d) => !d.choice && !d.done;
   const res = await mirror.act(it.id, op, value, expect);
   if (!res.ok) return send(chatId, { text: `⚠️ ${esc(res.error)}` });
@@ -394,6 +399,20 @@ async function onCallback(q) {
       case 'o': answered = true; return await doAction(q, a, 'choose', b, c);
       case 'd': answered = true; return await doAction(q, a, 'done', b === '1', c);
       case 'r': answered = true; return await doAction(q, a, 'reopen', null, b);
+      case 'z': answered = true; return await doAction(q, a, b === '0' ? 'unsnooze' : 'snooze', b === '0' ? null : b, c);
+      case 'Z': {
+        await ack();
+        const v = b;
+        return await send(chatId, {
+          text: '⏳ <b>Отложить пункт</b>\nНа сколько скрыть пункт из очереди? Он вернётся сам в выбранный срок.',
+          keyboard: [
+            [btn('15 мин', `z:${a}:900000:${v}`), btn('1 ч', `z:${a}:3600000:${v}`), btn('3 ч', `z:${a}:10800000:${v}`)],
+            [btn('12 ч', `z:${a}:43200000:${v}`), btn('1 д', `z:${a}:86400000:${v}`)],
+            [btn('3 д', `z:${a}:259200000:${v}`), btn('1 нед', `z:${a}:604800000:${v}`)],
+            [btn('✖️ Отмена', 'MN')],
+          ],
+        });
+      }
       case 'n': {
         await ack();
         const it = byKey(last, a) || byKey(await snap(), a);

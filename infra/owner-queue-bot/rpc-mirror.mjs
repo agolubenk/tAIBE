@@ -249,6 +249,7 @@ export function itemFromDoc(id, data, check) {
     holder: '',
     saved: at && !Number.isNaN(Date.parse(at)) ? 'Сохранено ' + timeText(at) : '',
     saveErr: false,
+    scheduledAt: typeof data.scheduledAt === 'string' && !Number.isNaN(Date.parse(data.scheduledAt)) ? data.scheduledAt : '',
   };
 }
 
@@ -297,8 +298,10 @@ export function buildSnapshot({ items = [], headerItems = items, checks = [], wo
       updatedAt: Number(doc.updatedAt || 0),
     };
   };
-  const headerAll = rowsOf(headerItems).map((r) => toItem(r.doc)).filter(Boolean);
-  const shown = rowsOf(items).map((r) => toItem(r.doc)).filter(Boolean);
+  // Отложенные (scheduledAt в будущем) скрыты до срока — как на странице /queue (is-waiting).
+  const waiting = (it) => !!it.scheduledAt && Date.parse(it.scheduledAt) > now;
+  const headerAll = rowsOf(headerItems).map((r) => toItem(r.doc)).filter(Boolean).filter((it) => !waiting(it));
+  const shown = rowsOf(items).map((r) => toItem(r.doc)).filter(Boolean).filter((it) => !waiting(it));
   sortItems(headerAll);
   sortItems(shown);
   const strip = (it) => { const { added, createdAt, updatedAt, ...rest } = it; return rest; };
@@ -616,6 +619,22 @@ export class RpcMirror {
 
   /** Ответ владельца через JSON-RPC queue.patch в checks/<id>; подтверждение — по возвращённой записи. */
   async act(id, op, value, expect) {
+    if (op === 'snooze' || op === 'unsnooze') {
+      const scheduledAt = op === 'snooze' ? new Date(this.now() + Number(value)).toISOString() : null;
+      let body;
+      try {
+        body = await this._rpc('queue.patch', { collection: 'items', id, data: { scheduledAt } });
+      } catch (e) {
+        if (e instanceof NotReadyError) throw e;
+        return { ok: false, error: e.message || String(e) };
+      }
+      if (body.error) return { ok: false, error: body.error.message || 'Не удалось отложить пункт' };
+      const doc = body.result || {};
+      const saved = doc.data && typeof doc.data === 'object' ? doc.data : doc;
+      this._applyItemWrite(id, doc);
+      const confirmed = typeof expect === 'function' ? !!expect(saved) : true;
+      return { ok: true, confirmed };
+    }
     const data = answerData(op, value, new Date(this.now()).toISOString());
     if (!data) return { ok: false, error: 'Неизвестное действие' };
     let body;
@@ -643,6 +662,14 @@ export class RpcMirror {
     const idx = this.cache.checks.findIndex((c) => c.id === id);
     if (idx >= 0) this.cache.checks[idx] = { ...this.cache.checks[idx], ...row };
     else this.cache.checks.push(row);
+  }
+
+  _applyItemWrite(id, doc) {
+    if (!doc || typeof doc !== 'object' || !doc.data || typeof doc.data !== 'object') return;
+    const row = { id, data: doc.data, version: doc.version, updatedAt: doc.updatedAt, createdAt: doc.createdAt };
+    const idx = this.cache.items.findIndex((c) => c.id === id);
+    if (idx >= 0) this.cache.items[idx] = { ...this.cache.items[idx], ...row };
+    else this.cache.items.push(row);
   }
 
   /** Графики «Хода работ» — только через страницу в Chromium (фаза 7 ещё не перенесла их в API). */

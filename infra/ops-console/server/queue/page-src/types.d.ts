@@ -108,6 +108,7 @@ interface Window {
   __oqFiles?: any
   __oqReports?: any
   __oqLanes?: any
+  claude?: { use: (cap: string) => Promise<any> }
 }
 
 interface Views {

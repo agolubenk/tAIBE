@@ -269,6 +269,9 @@ function itemKeyboard(it, next) {
     kb.push([it.done ? btn(`↩️ Снять «${it.doneLabel || 'Сделано'}»`, `d:${k}:0:${v}`) : btn(`✅ ${it.doneLabel || 'Сделано'}`, `d:${k}:1:${v}`)]);
   }
   if (it.kind === 'merge' && !it.done) kb.unshift([btn('🚀 Влить сейчас…', `M:${k}:${v}`)]);
+  if (it.kind !== 'inbox' && !it.done) {
+    kb.push([it.scheduledAt ? btn('↩️ Вернуть в очередь', `z:${k}:0:${v}`) : btn('⏳ Отложить…', `Z:${k}:${v}`)]);
+  }
   const row = [btn(`✏️ ${cut(it.fieldLabel || 'Комментарий', 30)}`, `n:${k}`)];
   if (it.kind === 'decision' && it.done) row.push(btn('↩️ Изменить ответ', `r:${k}:${v}`));
   kb.push(row);

@@ -175,6 +175,14 @@ h2.sec { font-size: 18px; font-weight: 700; margin: 0; }
 body.hide-done .item.is-done:not(.is-melting) { display: none; }
 /* Пункты с scheduledAt в будущем: в обычной очереди скрыты, видны только в режиме «Показать ожидающие». */
 body:not(.show-waiting) .item.is-waiting:not(.is-target) { display: none; }
+/* Отложить пункт (Q-51): кнопка «Отложить» с выбором периода и возврат в очередь досрочно. */
+.snooze { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 4px; }
+.snooze-more summary { display: inline-block; font-size: 13px; color: var(--muted); cursor: pointer; padding: 3px 9px; border: 1px solid var(--line); border-radius: 6px; list-style: none; }
+.snooze-more summary::-webkit-details-marker { display: none; }
+.snooze-opts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.snooze-set, .snooze-clear { font: inherit; font-size: 12px; padding: 4px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); cursor: pointer; }
+.snooze-set:hover, .snooze-clear:hover { border-color: var(--accent); color: var(--accent); }
+.snooze-until { font-size: 12px; color: var(--muted); }
 body.hide-done .item.is-waiting.is-done:not(.is-melting):not(.is-target) { display: none; }
 /* Таяние ответа (просьба владельца 15.11): пункт, на который владелец ответил на этой странице, 10 с остаётся на месте
    раскрытым — ответ можно поменять — и медленно тает. Курсор на карточке (или фокус клавиатуры в ней) — таяние стоит и

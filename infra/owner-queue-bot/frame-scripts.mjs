@@ -215,6 +215,16 @@ export function actOnItem({ id, op, value }) {
     const r = el.querySelector('.reopen');
     if (!r) return { ok: false, error: 'Нечего менять.' };
     r.click();
+  } else if (op === 'snooze') {
+    const d = el.querySelector('.snooze-more');
+    if (d) d.open = true;
+    const b = el.querySelector('.snooze-set[data-ms="' + CSS.escape(String(value)) + '"]');
+    if (!b) return { ok: false, error: 'У пункта нет кнопки «Отложить».' };
+    b.click();
+  } else if (op === 'unsnooze') {
+    const b = el.querySelector('.snooze-clear');
+    if (!b) return { ok: false, error: 'Пункт не отложен.' };
+    b.click();
   } else return { ok: false, error: 'Неизвестное действие' };
   return { ok: true };
 }

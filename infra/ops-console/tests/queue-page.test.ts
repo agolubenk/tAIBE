@@ -1736,3 +1736,22 @@ describe('фазы и версии: темп за 8 недель, фазы-вы�
     expect(html).toContain('work/plans-versions')
   })
 })
+
+describe('отложить пункт очереди (Q-51)', () => {
+  it('кнопка «Отложить» с периодами минуты/часы/дни/недели, возврат досрочно и срок в scheduledAt', () => {
+    for (const label of ['15 мин', '1 ч', '3 ч', '12 ч', '1 д', '3 д', '1 нед']) expect(html).toContain(label)
+    expect(html).toContain('class="snooze-set" data-ms="')
+    expect(html).toContain('class="snooze-clear"')
+    expect(html).toContain('snoozeControlsHtml(it)')
+    expect(html).toContain('отложено до ')
+    expect(html).toContain('snoozeAt(Number(snz.dataset.ms))')
+    expect(html).toContain("shared.doc('items/' + id).update({ scheduledAt: iso })")
+    expect(html).toContain('.snooze-opts')
+  })
+
+  it('срок scheduledAt прячет пункт из открытых до времени возврата (is-waiting) и возвращает сам', () => {
+    expect(html).toContain("function isWaiting(it) { return !!(it && it.scheduledAt && Date.parse(it.scheduledAt) > Date.now()); }")
+    expect(html).toContain("var sch = typeof d.scheduledAt === 'string' || typeof d.scheduledAt === 'number' ? Date.parse(d.scheduledAt) : NaN;")
+    expect(html).toContain("if (next) waitingTimer = setTimeout(function () { render(); }")
+  })
+})
