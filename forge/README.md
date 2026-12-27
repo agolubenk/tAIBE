@@ -48,3 +48,20 @@ python3 -m unittest discover -s forge/gate -p 'test_*.py'
 Вебхук GitLab → `POST http://<gate>:8088/webhook` (Secret Token = `FORGE_WEBHOOK_SECRET`); запись журнала:
 `at`, `kind`, `action`, `project`, `iid`, `user`, а у push — ещё `ref`, `after`, `commits`.
 `FORGE_GATE_HOST` по умолчанию `127.0.0.1` — чтобы gate был виден из контейнера GitLab, ставьте `0.0.0.0`.
+
+Журнал аудита агентов и квоты:
+
+- `POST /audit` — тот же `X-Gitlab-Token`; обязательны `bot` и `session`, по желанию `model`, `prompt_hash`,
+  `branch`, `task`, `action`; запись идёт в `audit.jsonl` рядом с журналом событий (или `FORGE_AUDIT_JOURNAL`).
+- `FORGE_RATE_PER_MIN=N` — лимит запросов в минуту на вызывающего (по `Authorization`), 0 — выключен; сверх лимита — 429.
+
+## Боты, токены, проект и вебхук (provision, P1)
+
+```bash
+FORGE_GITLAB_URL=http://localhost:8929 GITLAB_TOKEN=<root PAT> \
+  python3 forge/provision/provision.py --hook-url http://host.docker.internal:8088/webhook --hook-secret test-secret
+```
+
+Заводит ботов `forge-executor` (Developer), `forge-reviewer` (Reporter), `forge-triage` (Reporter), `forge-ci` (Developer),
+выдаёт каждому personal access token (печатается один раз — в git не пишется), создаёт проект `forge-smoke` и ставит
+вебхук проекта на gate. Идемпотентно: существующих ботов и вебхук не дублирует.

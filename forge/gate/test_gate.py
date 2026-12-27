@@ -15,9 +15,11 @@ class GateTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.journal_path = os.path.join(self.tmp.name, "events.jsonl")
+        self.audit_path = os.path.join(self.tmp.name, "audit.jsonl")
         self.journal = gate.Journal(self.journal_path)
+        self.audit = gate.Journal(self.audit_path)
         self.secret = "s3cret"
-        self.server = gate.make_server("127.0.0.1", 0, self.journal, self.secret)
+        self.server = gate.make_server("127.0.0.1", 0, self.journal, self.secret, self.audit)
         self.port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -91,6 +93,51 @@ class GateTest(unittest.TestCase):
     def test_unknown_path_is_404(self):
         code, _ = self._post("/nope", {})
         self.assertEqual(code, 404)
+
+    def test_audit_record_written(self):
+        body = {"bot": "bot-exec", "model": "particle-1", "session": "r.abc", "prompt_hash": "sha256:abc",
+                "branch": "feat/x", "task": "FORGE-3", "action": "create_mr"}
+        code, resp = self._post("/audit", body, {"X-Gitlab-Token": self.secret})
+        self.assertEqual(code, 202)
+        self.assertTrue(resp["ok"])
+        self.assertEqual(resp["record"]["bot"], "bot-exec")
+        self.assertEqual(resp["record"]["session"], "r.abc")
+        with open(self.audit_path, encoding="utf-8") as f:
+            lines = [json.loads(line) for line in f if line.strip()]
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(lines[0]["task"], "FORGE-3")
+        code, health = self._get("/health")
+        self.assertEqual(health["audits"], 1)
+
+    def test_audit_requires_session(self):
+        code, resp = self._post("/audit", {"bot": "bot-exec"}, {"X-Gitlab-Token": self.secret})
+        self.assertEqual(code, 400)
+        self.assertFalse(resp["ok"])
+
+    def test_audit_requires_token(self):
+        code, _ = self._post("/audit", {"bot": "bot-exec", "session": "r.abc"})
+        self.assertEqual(code, 401)
+
+    def test_rate_limit(self):
+        limiter = gate.RateLimiter(2)
+        srv = gate.make_server("127.0.0.1", 0, self.journal, self.secret, self.audit, limiter)
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            def post():
+                req = urllib.request.Request(f"http://127.0.0.1:{port}/webhook", data=b"{}", method="POST",
+                                             headers={"X-Gitlab-Token": self.secret, "Content-Type": "application/json",
+                                                      "Authorization": "Bearer agent-1"})
+                try:
+                    with urllib.request.urlopen(req, timeout=5) as r:
+                        return r.status
+                except urllib.error.HTTPError as e:
+                    return e.code
+            self.assertEqual([post(), post()], [202, 202])
+            self.assertEqual(post(), 429)
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
 
 if __name__ == "__main__":
