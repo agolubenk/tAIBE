@@ -45,7 +45,7 @@ interface Track {
   archived?: boolean
 }
 
-/** Пункт очереди владельцу (коллекция items) или задача входящих (inbox). */
+/** Пункт очереди задач (коллекция items) или задача входящих (inbox). */
 interface Item {
   id: string
   kind?: string
