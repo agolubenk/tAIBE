@@ -379,6 +379,12 @@
       var r = entry(rid); r.choice = null; r.done = false; markOwnAnswer(r);
       persist(rid); render(); return;
     }
+    var snz = t.closest && t.closest('.snooze-set, .snooze-clear');
+    if (snz) {
+      var zid = itemOf(snz); if (!zid) return;
+      snoozeItem(zid, snz.classList.contains('snooze-clear') ? null : snoozeAt(Number(snz.dataset.ms)));
+      return;
+    }
     var b = t.closest && t.closest('.copy');
     if (b) {
       var code: any = b.parentElement.querySelector('code');

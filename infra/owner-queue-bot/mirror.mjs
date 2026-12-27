@@ -215,7 +215,8 @@ export class ArtifactMirror {
   act(id, op, value, expect) {
     return this.run(async () => {
       const f = await this.readyFrame();
-      const save = watchSave(this.page, id); // до нажатия: ответ консоли может прийти раньше, чем вернётся evaluate
+      const col = op === 'snooze' || op === 'unsnooze' ? 'items' : 'checks';
+      const save = watchSave(this.page, id, col); // до нажатия: ответ консоли может прийти раньше, чем вернётся evaluate
       try {
         const res = await f.evaluate(actOnItem, { id, op, value });
         if (!res.ok) return res;

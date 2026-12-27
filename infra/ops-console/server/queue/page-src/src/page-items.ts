@@ -359,6 +359,7 @@
       ? '<textarea class="field" id="note-' + it.id + '" placeholder="' + esc(ph) + '" data-default-ph="' + esc(ph) + '"></textarea>'
       : '<input class="field" type="text" id="note-' + it.id + '" placeholder="' + esc(ph) + '" data-default-ph="' + esc(ph) + '">';
     answer += '<label class="answer-label field-label" for="note-' + it.id + '" data-default-label="' + esc(fieldLabel) + '">' + esc(fieldLabel) + '</label>' + area;
+    answer += snoozeControlsHtml(it);
     answer += '<span class="clarify-status" aria-live="polite"></span><span class="summary-answer"></span>' + (it.kind === 'inbox' ? '<span class="relay-st" hidden></span><span class="holder-st" hidden></span>' : '') + '<span class="agent-status"></span>' + '<button type="button" class="reopen">Изменить ответ</button><span class="saved" aria-live="polite"></span></div>';
     // Вложения — вне .item-body: бот очереди переносит тело пункта в сообщение, список файлов ему не нужен.
     var filesHtml = it.kind === 'inbox' && FILES ? FILES.cardHtml(it) : '';

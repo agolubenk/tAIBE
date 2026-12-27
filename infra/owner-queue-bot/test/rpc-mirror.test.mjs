@@ -289,3 +289,33 @@ test('выбор адаптера: OQB_CHANNEL=rpc — RpcMirror, остальн
   await createMirror({ env: { OQB_CHANNEL: 'chrome' }, opts, rpc: fakeRpc, chromium: fakeChromium });
   assert.deepEqual(made, [['rpc', opts], ['chromium', opts]]);
 });
+
+test('Q-51: itemFromDoc отдаёт scheduledAt; отложенный пункт скрыт из снимка до срока', () => {
+  const it = itemFromDoc('s-1', { kind: 'merge', title: 'Мёрж', scheduledAt: '2026-12-27T10:00:00Z' }, {});
+  assert.equal(it.scheduledAt, '2026-12-27T10:00:00Z');
+  const snap = buildSnapshot({
+    items: [
+      itemDoc('s-1', { kind: 'merge', title: 'Мёрж', scheduledAt: '2026-12-27T10:00:00Z' }),
+      itemDoc('s-2', { kind: 'merge', title: 'Мёрж 2', scheduledAt: '2026-12-27T08:00:00Z' }),
+    ],
+    now: Date.parse('2026-12-27T09:05:00Z'),
+  });
+  assert.deepEqual(snap.items.map((i) => i.id), ['s-2']);
+});
+
+test('Q-51: RpcMirror.act snooze пишет scheduledAt в items/<id>, unsnooze снимает срок', async () => {
+  const routes = baseRoutes();
+  const patches = [];
+  routes['POST /api/oq/v1/rpc'] = (body) => {
+    patches.push(body);
+    return { jsonrpc: '2.0', id: body.id, result: { id: body.params.id, data: { ...body.params.data }, version: 2 } };
+  };
+  const { mirror } = makeMirror(routes);
+  const res = await mirror.act('m-1', 'snooze', 3600000, (d) => typeof d.scheduledAt === 'string' && Date.parse(d.scheduledAt) > Date.parse('2026-12-27T09:05:00Z'));
+  assert.deepEqual(res, { ok: true, confirmed: true });
+  assert.equal(patches[0].params.collection, 'items');
+  assert.equal(patches[0].params.data.scheduledAt, '2026-12-27T10:05:00.000Z');
+  const back = await mirror.act('m-1', 'unsnooze', null, (d) => !d.scheduledAt);
+  assert.deepEqual(back, { ok: true, confirmed: true });
+  assert.equal(patches[1].params.data.scheduledAt, null);
+});
