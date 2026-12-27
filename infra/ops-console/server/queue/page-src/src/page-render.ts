@@ -182,7 +182,7 @@
           : e.pending ? 'Сохраняю…'
           : (savedAt[it.id] || e.at) ? 'Сохранено ' + fmtTime(savedAt[it.id] || e.at) : '';
       }
-      if (it.kind !== 'inbox' && !waiting) { total++; if (d) done++; } // входящие и будущие — не дела владельца сейчас
+      if (it.kind !== 'inbox' && it.kind !== 'prompt' && !waiting) { total++; if (d) done++; } // входящие, промпты и будущие — не дела владельца сейчас
     });
     var openBy: Record<string, any> = {}, againBy: Record<string, any> = {}, qn = 0, qk = 0;
     document.querySelectorAll('section[data-section]').forEach(function (sec: any) {

@@ -60,7 +60,7 @@ const TEXT_MAX_REFS = 3
 // Ячейка показывает две строки (~60 знаков), полный заголовок — в подсказке: 100 знаков хватает, а ответ /deploys
 // опрашивается раз в минуту без сжатия (gzip для API выключен — BREACH).
 const TITLE_MAX = 100
-const KIND_ORDER = ['merge', 'check', 'decision', 'server', 'inbox']
+const KIND_ORDER = ['merge', 'check', 'decision', 'server', 'inbox', 'prompt']
 
 const str = (v: unknown) => (typeof v === 'string' ? v : '')
 // «&#8212;» в старых пунктах с HTML — не PR.

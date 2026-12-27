@@ -26,6 +26,8 @@ const CASES: [string, unknown, Record<string, unknown> | null, ItemState][] = [
   ['без времени ответа сравнить не с чем', 'server', { done: true, agentStatus: 'blocked', agentAt: T1 }, 'done'],
   ['битое время ответа', 'server', { done: true, at: 'вчера', agentStatus: 'blocked', agentAt: T1 }, 'done'],
   ['входящее: агент «сделано»', 'inbox', { agentStatus: 'done', agentAt: T1 }, 'done'],
+  ['промпт: агент «сделано»', 'prompt', { agentStatus: 'done', agentAt: T1 }, 'done'],
+  ['промпт без ответа агента', 'prompt', { agentStatus: 'taken', agentAt: T1 }, 'open'],
   ['входящее: «Принято», потом blocked', 'inbox', { done: true, at: T0, agentStatus: 'blocked', agentAt: T1 }, 'again'],
   ['входящее без ответа владельца, агент ждёт', 'inbox', { agentStatus: 'blocked', agentAt: T1 }, 'open'],
   // Серверные отметки (ревью «Контроля» #324, п. 4) главнее часов устройства и agentAt любой записи агента.

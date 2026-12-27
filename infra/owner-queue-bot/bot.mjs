@@ -534,6 +534,7 @@ async function main() {
       { command: 'server', description: 'На сервере' },
       { command: 'checks', description: 'Проверить руками' },
       { command: 'inbox', description: 'Входящие: пересланное вами' },
+      { command: 'prompts', description: 'Промпты агентам' },
       { command: 'work', description: 'Ход работ: показатели и отчёт' },
       { command: 'charts', description: 'Графики, Гант и роадмап' },
       { command: 'notify', description: 'Уведомления вкл/выкл' },
