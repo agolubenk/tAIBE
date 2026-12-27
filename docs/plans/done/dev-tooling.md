@@ -12,6 +12,8 @@
 <!-- Новые записи: ### YYYY-MM (новый месяц — выше предыдущего), запись — одной строкой в конец месяца. -->
 
 ### 2026-12
+- **OPS-106 — glm_pr_review.py разделён: разбор диффа и вызовов линз — в glm_review_plan.py** (2026-12-27 · `53990e32f` · OPS-106) — `glm_pr_review.py` 527 → 380 строк: `file_group`, `split_diff`, `plan_parts`, `plan_calls`, `build_prompt`, `Part`, `Call`, `normalize_lenses` вынесены, имена реэкспортируются; dry-run и selftest зелёные. #ai-council
+- **OPS-145 — ai-council: политика keep_alive переопределяется на хосте и проверяется** (2026-12-27 · `967d1273c` · OPS-145) — `AICOUNCIL_KEEP_ALIVE_ACTIVE` поверх `models.keep_alive_active` (`ollama.keep_alive_value`): `0`/`-1`/длительности, опечатка вроде `0min` — дефолт 10m, а не 5m Ollama; раздел 33 `selftest_keep_alive.py`. #ai-council
 - **OPS-91 — llm-gateway: общий GLM отдаёт только бесплатные модели** (2026-12-27 · `b25cb3f3b` (#940) · OPS-91) — `GLM_MODELS_GENERAL` фильтруется по `GLM_GENERAL_FREE`: платные модели в общий ключ не попадают, при пустом списке в лог идёт предупреждение. #llm-gateway
 - **OPS-131 — glm-proxy: юникод-триггер ищется только в описании инструментов** (2026-12-27 · `b25cb3f3b` (#940) · OPS-131) — `\p{` в системном тексте или сообщении пользователя больше не переписывает `tool_reference`; чинятся только tools. #glm-proxy
 
