@@ -103,7 +103,7 @@ const grillingSchema = z.object({
 }).strict()
 const itemSchema = z
   .object({
-    kind: z.enum(['decision', 'merge', 'server', 'check', 'inbox', 'prompt']),
+    kind: z.enum(['decision', 'merge', 'server', 'check', 'inbox', 'prompt', 'permit']),
     title: z.string().min(1).max(300),
     body: z.string().max(12_000).optional(),
     after: z.string().max(12_000).optional(),
@@ -142,7 +142,7 @@ const itemSchema = z
       .refine((m) => Object.keys(m).length <= 100, { message: 'moveTo — не больше 100 строк' }).optional(),
   })
   .passthrough()
-  .refine((d) => d.kind !== 'decision' || (d.options?.length ?? 0) > 0 || !!d.grilling, { message: 'У решения должны быть варианты (options) или grilling' })
+  .refine((d) => (d.kind !== 'decision' && d.kind !== 'permit') || (d.options?.length ?? 0) > 0 || !!d.grilling, { message: 'У решения/разрешения должны быть варианты (options) или grilling' })
   .refine((d) => (d.kind === 'inbox') === (d.inbox !== undefined), { message: 'Поле inbox — у пункта kind: inbox, и только у него' })
   .superRefine((d, ctx) => {
     const unseen = moveToUnseen(d.moveTo, `${d.title}\n${d.body ?? ''}`)

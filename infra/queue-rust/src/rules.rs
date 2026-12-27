@@ -321,7 +321,7 @@ pub fn parse_ts(s: &str) -> Option<i64> {
 pub fn oq_item_state(kind: Option<&str>, check: Option<&Value>) -> ItemState {
     let c = check.cloned().unwrap_or_else(|| json!({}));
     let answered = match kind {
-        Some("decision") => c.get("choice").map(|v| !v.is_null() && v.as_str() != Some("")).unwrap_or(false),
+        Some("decision") | Some("permit") => c.get("choice").map(|v| !v.is_null() && v.as_str() != Some("")).unwrap_or(false),
         Some("inbox") | Some("prompt") => {
             c.get("done").and_then(Value::as_bool) == Some(true)
                 || c.get("agentStatus").and_then(Value::as_str) == Some("done")

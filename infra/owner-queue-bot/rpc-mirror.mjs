@@ -12,6 +12,7 @@ const OP_TIMEOUT = 45_000;
 
 const SECTION_DEFS = [
   { kind: 'decision', title: 'Решения' },
+  { kind: 'permit', title: 'Разрешения' },
   { kind: 'merge', title: 'Мёржи' },
   { kind: 'server', title: 'На сервере' },
   { kind: 'check', title: 'Проверить руками' },
@@ -24,6 +25,7 @@ const LABELS = {
   server: { done: 'Выполнил', field: 'Вставьте сюда вывод команды' },
   check: { done: 'Проверил', field: 'Что не сработало' },
   decision: { field: 'Комментарий' },
+  permit: { field: 'Условия или причина' },
   inbox: { done: 'Принято', field: 'Уточнение для агента' },
   prompt: { done: 'Готово', field: 'Заметка агенту' },
 };
@@ -47,7 +49,7 @@ const escAttr = (s) => escHtml(s).replace(/"/g, '&quot;');
 /** Правило открытости пункта — как у API ?open=1 и страницы (open-rule.ts). */
 export function itemState(kind, c) {
   const check = c || {};
-  const answered = kind === 'decision' ? !!check.choice : kind === 'inbox' || kind === 'prompt' ? !!check.done || check.agentStatus === 'done' : !!check.done;
+  const answered = kind === 'decision' || kind === 'permit' ? !!check.choice : kind === 'inbox' || kind === 'prompt' ? !!check.done || check.agentStatus === 'done' : !!check.done;
   if (!answered) return 'open';
   const blocked = typeof check.blockedAt === 'string' ? check.blockedAt : check.agentAt;
   const answeredAt = typeof check.ownerAt === 'string' ? check.ownerAt : check.at;
@@ -208,7 +210,7 @@ export function itemFromDoc(id, data, check) {
   const state = itemState(kind, c);
   const done = state === 'done';
   let options = [];
-  if (kind === 'decision') {
+  if (kind === 'decision' || kind === 'permit') {
     const raw = Array.isArray(data.options) ? data.options : [];
     options = raw.filter((o) => o && typeof o.id === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(o.id) && typeof o.label === 'string')
       .map((o) => ({
@@ -239,7 +241,7 @@ export function itemFromDoc(id, data, check) {
     done,
     parts: itemParts(data),
     options,
-    hasCheckbox: kind !== 'decision',
+    hasCheckbox: kind !== 'decision' && kind !== 'permit',
     doneLabel,
     fieldLabel: (typeof data.field === 'string' ? data.field.slice(0, 120) : '') || LABELS[kind].field || '',
     multiline: kind === 'server',
