@@ -18,7 +18,7 @@ export const queueRustRoutes = new Hono<QueueEnv>()
  * так вложения до 20 МБ идут одним потоком, как раньше.
  */
 export async function queueRustProxy(c: Context, next: () => Promise<void>): Promise<Response | void> {
-  if (!rustFullProxyEnabled() || c.req.path === '/api/oq/v1/ws') {
+  if (!rustFullProxyEnabled() || c.req.path === '/api/oq/v1/ws' || c.req.path === '/api/oq/v1/rpc') {
     await next()
     return
   }

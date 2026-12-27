@@ -78,7 +78,7 @@ python3 -I -m unittest discover -s infra/agent-loop -p 'test_*.py'
 ## Владелец и очередь
 
 Пока страница `/queue` не готова принимать пункты «Разрешения», запросы разрешения живут в
-`state/journal.jsonl` и видны в `outbox`. Следующий шаг — новый `kind: permit` в очереди владельца
+`state/journal.jsonl` и видны в `outbox`. Следующий шаг — новый `kind: permit` в очереди задач
 (`infra/owner-queue-mcp`, `oq_put`): поля `{topic, why, risk, status}` и секция «Разрешения» на `/queue` и в боте.
 
 ## Демон (launchd)

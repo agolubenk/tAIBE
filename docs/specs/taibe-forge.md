@@ -78,7 +78,7 @@
   Copilot, Dependabot, Marketplace — свой слой или не берём.
 - Эксплуатация: Puma/Rails, Sidekiq, Gitaly, PostgreSQL, Redis, Workhorse; обновления раз в месяц + security-патчи,
   upgrade path через stop-версии; restore только на ту же версию; NFS и burstable-диски не рекомендуются.
-- Полные реестры — в архиве очереди владельца: `taibe-c-gl4a-spec-2612`, `taibe-c-gl4a-gaps-2612`,
+- Полные реестры — в архиве очереди задач: `taibe-c-gl4a-spec-2612`, `taibe-c-gl4a-gaps-2612`,
   `taibe-c-gl4a-agents-2612`.
 
 ## Не входит (v1)
@@ -92,6 +92,6 @@
 ## Связи
 
 - Карточки: t-boards, проект FORGE (id `c3cjitjh800zx4ewad0gf26y`), FORGE-1…FORGE-7.
-- Очередь владельца: реестры в архиве; развилки — `taibe-d-forge-shared-2612`, `taibe-c-forge-project-2612` (решены 27.12).
+- Очередь задач: реестры в архиве; развилки — `taibe-d-forge-shared-2612`, `taibe-c-forge-project-2612` (решены 27.12).
 - t-boards: интеграция GitLab — `boards/apps/api/src/gitlab-integration`.
 - Строка закрытия — журнал закрытого (раздел forge) при закрытии пунктов FORGE.
