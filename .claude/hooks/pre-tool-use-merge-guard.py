@@ -40,7 +40,8 @@ from merge_guard_identity import MAIN_ROOT, control_verdict, live_sessions, load
 from merge_guard_shell import (LOST, PROC, SCRIPT_EXT, SHELLS, SUBST, cat_files, command_name, cut_heredocs,  # noqa: E402
                                cut_substitutions, device, dir_vars, expand_vars, expand_word, is_lost, launch_args,
                                launcher, normalize, note_vars, proc_files, read_script, split_commands, CHANGED, strip_prefix,
-                               subst_code, SUBST_AT, syntax_only, comment_readings, uncommented, heredoc_text, join_lines)
+                               subst_code, SUBST_AT, syntax_only, comment_readings, uncommented, heredoc_text, join_lines,
+                               write_windows)
 from merge_guard_alias import alias_argv  # noqa: E402  инструмент под другим именем: ссылка, копия (SE-223)
 from merge_guard_comments import comment_char_may_change, comment_char_seen, zsh_interactive  # noqa: E402  SE-77
 from merge_guard_partial import PARTIAL, settle, settled, tokens_before_error  # noqa: E402  разбор до ошибки (SE-76)
@@ -117,25 +118,24 @@ def path_vars(lines, cwd, roots):
 def interp_found(text, cwd, roots, by_line=False):
     """Код python/node/…: защищённая команда в subprocess и запись в защищённые файлы. by_line — скрипт с диска:
     запись и защищённый путь ищутся в одной строке (или путь в переменной из path_vars), иначе любой скрипт, который
-    читает законы и пишет своё, — отказ."""
+    читает законы и пишет своё, — отказ. Защищённый путь — цель, лишь когда он в операторе записи (OPS-147)."""
     found = [(kind, text[:120])] if (kind := classify_interp(["_", text], cwd)) else []
     chunks = text.splitlines() if by_line else [text]
-    names = path_vars(chunks, cwd, roots) if by_line else set()
+    names = path_vars([part for chunk in chunks for line in chunk.splitlines() for part in line.split(";")], cwd, roots)
     for chunk in chunks:
         if not INTERP_WRITE.search(chunk):
             continue
-        hit = next((n for n in names if re.search(rf"(?<![\w.]){re.escape(n)}\b", chunk)), None)
-        if hit:
+        windows = write_windows(chunk, INTERP_WRITE)
+        if hit := next((n for n in names if any(re.search(rf"(?<![\w.]){re.escape(n)}\b", w) for w in windows)), None):
             found.append(("file", f".claude/… (путь в переменной {hit} — правьте через Edit)"))
-        for m in re.finditer(r"[\w./~-]*(\.claude/[\w./-]+|eval/tools/lineage[\w./-]*)", chunk, re.I):
-            p = protected_path(m.group(0), cwd, roots)
-            if p:
-                found.append(("file", p))
-        if JOINED_CLAUDE.search(chunk):
-            found.append(("file", ".claude/… (путь собран из частей — правьте через Edit)"))
-        if JOINED_LINEAGE.search(chunk):
-            found.append(("file", "eval/tools/lineage… (путь собран из частей — правьте через Edit)"))
-        found += git_file_findings(chunk, cwd, roots, protected_path, found)
+        for w in windows:
+            for m in re.finditer(r"[\w./~-]*(\.claude/[\w./-]+|eval/tools/lineage[\w./-]*)", w, re.I):
+                if (p := protected_path(m.group(0), cwd, roots)) and ("file", p) not in found:
+                    found.append(("file", p))
+            for pat, label in ((JOINED_CLAUDE, ".claude/…"), (JOINED_LINEAGE, "eval/tools/lineage…")):
+                if pat.search(w):
+                    found.append(("file", f"{label} (путь собран из частей — правьте через Edit)"))
+            found += git_file_findings(w, cwd, roots, protected_path, found)
         if (m := HOME_WRITE.search(chunk)) and not any(k == "file" for k, _ in found):
             found.append(("file", f"{m.group(0)} (файл, который shell выполняет до команды)"))
     return found
