@@ -1359,12 +1359,21 @@ finally:
     os.environ["PATH"] = old_path
 
 # --- SE-170: длинная команда разбирается линейно (100 КБ худших повторов — меньше секунды); срок разбора — отказ ---
+# Предел с запасом на раннер GitHub (x64, ~2,5× Mac): на Mac 0,55 с, раннер 1,2–2 с; таймаут хука 10 с. Линейность
+# проверяется отдельно: 200 КБ не дольше, чем 3 × 100 КБ.
 for label, long_cmd in (("100 КБ git ", "git " * 20000), ("100 КБ printf x > f; ", "printf x > f; " * 7000),
                         ("100 КБ open(", "open(" * 20000)):
     t0 = time.perf_counter()
     run("Bash", {"command": long_cmd})
     took = time.perf_counter() - t0
-    check(f"SE-170, {label}: {took:.3f} с, предел 1 с", took if took >= 1.0 else None, False)
+    check(f"SE-170, {label}: {took:.3f} с, предел 3 с", took if took >= 3.0 else None, False)
+t0 = time.perf_counter()
+run("Bash", {"command": "printf x > f; " * 7000})
+one = time.perf_counter() - t0
+t0 = time.perf_counter()
+run("Bash", {"command": "printf x > f; " * 14000})
+two = time.perf_counter() - t0
+check(f"SE-170, линейно: 200 КБ {two:.3f} с ≤ 3 × 100 КБ {one:.3f} с", two if two > 3 * one + 0.05 else None, False)
 import merge_guard_partial  # noqa: E402
 _old_seconds = merge_guard_partial.REVIEW_SECONDS
 try:

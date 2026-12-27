@@ -5,6 +5,7 @@
 Решений не принимает. Отдельный модуль — чтобы merge_guard_shell.py и хук оставались в пределе 500 строк (01-base).
 """
 import time
+from functools import lru_cache
 
 from merge_guard_crash import crash
 from merge_guard_shell import _lexer
@@ -13,6 +14,7 @@ PARTIAL = "\0partial"  # находка-метка: текст разобран 
 REVIEW_SECONDS = 8.0  # таймаут хука 10 с: дольше — находка, роли отказ, а не молчаливый пропуск (SE-170)
 
 
+@lru_cache(maxsize=32)
 def tokens_before_error(cmd):
     """(слова, разобран ли весь текст): слова до места, где разбор упал, — кавычка не закрылась, `\\` в конце текста.
     bash (файл, stdin, `-c`, eval, source) и zsh со скрипта выполняют команды до такой ошибки (SE-76); среди слов —
