@@ -2880,6 +2880,8 @@ def main() -> int:
         selftest_cards_stats.run(tmp, check)
         import selftest_task_queue          # очередь задач и номер версии a.b.c.d (OPS-77)
         selftest_task_queue.run(tmp, check)
+        import selftest_keep_alive          # политика выгрузки: пер-хост override (OPS-145)
+        selftest_keep_alive.run(tmp, check)
 
     failed = [name for name, ok, _ in results if not ok]
     print(f"\n{len(results) - len(failed)}/{len(results)} проверок пройдено")
