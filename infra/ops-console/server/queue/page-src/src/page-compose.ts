@@ -35,7 +35,9 @@
         : up && up.done ? ', файлов: ' + up.done : '');
       var live = relayLive();
       status(live
-        ? saved + ' — передаю сессии ' + lineHtml(live.session) + ': возьмёт в течение минуты, статус появится у пункта. Номер: <code>' + esc(id) + '</code>'
+        ? saved + (live.session === 'nerve-coord'
+          ? ' — передаю координатору через Нерв: он доставит сессии, статус появится у пункта. Номер: <code>' + esc(id) + '</code>'
+          : ' — передаю сессии ' + lineHtml(live.session) + ': возьмёт в течение минуты, статус появится у пункта. Номер: <code>' + esc(id) + '</code>')
         : now
           ? saved + '. ' + (relay ? 'Автопередача сейчас не работает. ' : '') + 'Чтобы агент взял её сейчас, вставьте в сессию Claude: ' +
             '<span><code>Возьми входящее ' + esc(id) + '</code> <button type="button" class="copy">Копировать</button></span>'

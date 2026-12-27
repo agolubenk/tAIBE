@@ -145,7 +145,8 @@
     if (r && product && r.product && r.product !== product) r = null;
     if (r && (!live || now - Date.parse(r.at) > RELAY_SLOW_MS)) return { k: 'stuck', session: r.session, at: r.at, dead: !live };
     if (r) return { k: 'wait', session: r.session, at: r.at };
-    if (live) return { k: 'sending', session: live.session };
+    // Метка Нерва (SE-115): сессия nerve-coord — не процесс-передатчик, а доставка входящего координатору через Нерв.
+    if (live) return live.session === 'nerve-coord' ? { k: 'nerve' } : { k: 'sending', session: live.session };
     return { k: 'off' };
   }
   // Держатель входящего (карточка HR xuc5csrv, решение владельца d-silent-holder-1511 «a»). У входящего со статусом
