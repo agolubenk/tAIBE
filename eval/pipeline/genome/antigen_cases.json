@@ -1166,18 +1166,14 @@
      "query": "select:Monitor",
      "max_results": 1
     },
-    "context": [
-     100000
-    ]
+    "context": 100000
    },
    {
     "tool": "ToolSearch",
     "input": {
      "query": "notebook jupyter"
     },
-    "context": [
-     812000
-    ]
+    "context": 812000
    }
   ],
   "quiet": [
@@ -1187,9 +1183,7 @@
      "query": "select:Monitor",
      "max_results": 1
     },
-    "context": [
-     60000
-    ]
+    "context": 60000
    },
    {
     "tool": "ToolSearch",
@@ -1202,9 +1196,7 @@
     "input": {
      "query": "select:Monitor"
     },
-    "context": [
-     99999
-    ]
+    "context": 99999
    },
    {
     "tool": "Bash",

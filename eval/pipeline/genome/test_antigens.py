@@ -28,7 +28,8 @@ with open(os.path.join(HERE, 'antigen_cases.json'), encoding='utf-8') as _f:
 
 
 def _case(item):
-    return (item['tool'], item.get('input', {}), *item.get('context', []))
+    ctx = item.get('context')
+    return (item['tool'], item.get('input', {}), *([] if ctx is None else [ctx]))
 
 
 CASES = {aid: {'fire': [_case(i) for i in (c.get('fires') or [])],
