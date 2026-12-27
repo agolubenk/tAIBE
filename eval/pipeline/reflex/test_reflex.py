@@ -57,10 +57,12 @@ class AntigenTest(unittest.TestCase):
             self.assertIn(aid, ids, 'cases for an unknown antigen')
             for case in own.get('fires', []):
                 with self.subTest(aid, fires=case):
-                    self.assertIn(aid, [r['id'] for r in antigen.matches(self.table, case['tool'], case['input'])])
+                    self.assertIn(aid, [r['id'] for r in antigen.matches(self.table, case['tool'], case['input'],
+                                                                        case.get('context'))])
             for case in own.get('quiet', []):
                 with self.subTest(aid, quiet=case):
-                    self.assertNotIn(aid, [r['id'] for r in antigen.matches(self.table, case['tool'], case['input'])])
+                    self.assertNotIn(aid, [r['id'] for r in antigen.matches(self.table, case['tool'], case['input'],
+                                                                           case.get('context'))])
 
     def test_quiet_commands_stay_silent(self):
         for command in ('git -C /a/b status', 'ls -la', 'echo "${R}:apps/x"', 'while read f; do :; done < list'):
