@@ -16,4 +16,13 @@ describe('прототипы grilling-карточек', () => {
     expect((await app.request('/api/public/prototypes/..%2F..%2Fsecret.html')).status).toBe(404)
     expect((await app.request('/api/public/prototypes/unknown.html')).status).toBe(404)
   })
+  it('отдаёт прототип редизайна очереди «Пульт»', async () => {
+    const res = await app.request('/api/public/prototypes/queue-redesign.html')
+    expect(res.status).toBe(200)
+    expect(res.headers.get('content-type')).toContain('text/html')
+    const html = await res.text()
+    expect(html).toContain('«Пульт»')
+    expect(html).toContain('Поставить задачу')
+  })
+
 })
