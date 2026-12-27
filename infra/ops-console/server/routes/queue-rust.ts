@@ -74,7 +74,8 @@ queueRustRoutes.post('/rpc', async (c) => {
 queueRustRoutes.get('/ws', async (c, next) => {
   if (!rustRpcEnabled()) return next()
   const token = bearerToken(c.req.header('authorization')) ?? c.req.query('token')
-  const cookie = c.req.header('cookie')
+  // Cookie-сессию владельца переводим в Rust только в режиме full: там уже требуется SSO-env у контейнера.
+  const cookie = rustFullProxyEnabled() ? c.req.header('cookie') : undefined
   if (!token && !cookie) return next()
   return upgradeWebSocket((_ctx) => {
     let upstream: WebSocket | null = null
