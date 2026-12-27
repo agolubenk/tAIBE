@@ -386,7 +386,7 @@
     { id: 'ops', name: 'Ops-консоль и прод', c: 'var(--c5)' },
   ];
   // TRACKS — дорожки графиков: направления (BASE_TRACKS) или проекты и секторы t-boards (page-lanes.ts, workList).
-  var TRACKS = [], TRACK = {}, BASE_TRACKS = [], BASE_TRACK = {}, DB_TRACKS = [], CARD_STATS = null, VERPLAN = null;
+  var TRACKS = [], TRACK = {}, BASE_TRACKS = [], BASE_TRACK = {}, DB_TRACKS = [], CARD_STATS = null, VERPLAN = null, TASKQUEUE = null;
   function setTracks(list) {
     TRACKS = list;
     TRACK = {};
@@ -448,6 +448,8 @@
       if (d.kind === 'boards') return; // карта доски — для группировки (page-lanes.ts), не строка плана
       if (d.kind === 'memo') return; // памятка владельцу — окно «Памятки» (page-memos.ts), не строка плана
       if (d.kind === 'verplan') { var vp = verplanFromDb(d); if (vp && (!VERPLAN || vp.at >= VERPLAN.at)) VERPLAN = vp; return; } // зафиксированный план версий и фаз
+      // Очередь задач и номер версии a.b.c.d (OPS-77): пишет task_queue.py дважды в сутки, страница только читает.
+      if (d.kind === 'taskqueue') { var tq = taskQueueFromDb(d); if (tq && (!TASKQUEUE || tq.at >= TASKQUEUE.at)) TASKQUEUE = tq; return; }
       WORK_FIELDS.forEach(function (k) { if (typeof d[k] === 'string') w[k] = d[k].slice(0, k === 'note' ? 600 : 200); });
       if (typeof d.order === 'number') w.order = d.order;
       if (typeof d.milestone === 'boolean') w.milestone = d.milestone;

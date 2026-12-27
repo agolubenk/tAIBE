@@ -416,4 +416,36 @@
       note: typeof d.note === 'string' ? d.note.slice(0, 600) : '', versions: versions, phases: phases,
     };
   }
+  var KINDS_ORDER = ['alert', 'idea', 'bug', 'task', 'review'];
+  /**
+   * Очередь задач и номер версии a.b.c.d (work/task-queue, kind: 'taskqueue'; пишет infra/ai-council/task_queue.py
+   * в 00:00 и 12:00 МСК без ИИ). Номер версии — только у продукта с версионированием; у остальных version: null.
+   */
+  function taskQueueFromDb(d) {
+    if (!d || typeof d !== 'object' || d.kind !== 'taskqueue') return null;
+    function num(v, max) { v = Number(v); return isFinite(v) && v >= 0 ? Math.min(Math.round(v), max == null ? 9999 : max) : 0; }
+    function kind(v) { return KINDS_ORDER.indexOf(v) >= 0 ? v : 'task'; }
+    var kinds = {};
+    KINDS_ORDER.forEach(function (k) { kinds[k] = num(d.kinds && d.kinds[k], 1e6); });
+    var items = Array.isArray(d.items) ? d.items.slice(0, 60).map(function (c) {
+      if (!c || typeof c !== 'object') return null;
+      var key = typeof c.key === 'string' ? c.key.slice(0, 24) : '';
+      if (!CARD_KEY.test(key)) return null;
+      return {
+        key: key, ws: typeof c.ws === 'string' && CARD_WS.test(c.ws) ? c.ws : '',
+        t: typeof c.t === 'string' ? c.t.slice(0, 160) : '', k: kind(c.k), s: typeof c.s === 'string' ? c.s.slice(0, 14) : '',
+        st: typeof c.st === 'string' ? c.st.slice(0, 40) : '', due: typeof c.due === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(c.due) ? c.due : '',
+        w: num(c.w, 1e4),
+      };
+    }).filter(Boolean) : [];
+    var v = d.version;
+    var version = v && typeof v === 'object' && typeof v.number === 'string' && /^v\.\d{1,4}\.\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(v.number)
+      ? { a: num(v.a), b: num(v.b), c: num(v.c), d: num(v.d), number: v.number,
+          since: typeof v.since === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v.since) ? v.since : '' }
+      : null;
+    return {
+      at: typeof d.at === 'string' ? d.at.slice(0, 30) : '', atMsk: typeof d.atMsk === 'string' ? d.atMsk.slice(0, 20) : '',
+      open: num(d.open, 1e6), more: num(d.more, 1e6), kinds: kinds, items: items, version: version,
+    };
+  }
 

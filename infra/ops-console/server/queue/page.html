@@ -168,6 +168,12 @@ try { var oqTheme = localStorage.getItem('owner-queue-theme'); if (oqTheme === '
       <div class="chart" id="ch-phases"></div>
       <div class="hbars" id="ch-phases-list"></div>
     </div>
+    <div class="card" id="card-taskqueue">
+      <h3>Очередь задач и номер версии</h3>
+      <p class="sub">Очередь открытых карточек t-boards по весу — без ИИ, пересчёт в 00:00 и 12:00 МСК (документ <code>work/task-queue</code>, kind: taskqueue; пишет <code>infra/ai-council/task_queue.py</code>). Вес: вид (алерт, идея, ошибка, задача, ревью), приоритет или severity, срок и возраст карточки. Номер версии Lavaeon <code>v.a.b.c.d</code>: a — глобальная версия, b — фичи её плана, c — фичи вне плана, d — ошибки; при подъёме a счёт с нуля. У tAIBE версионирования нет — только очередь.</p>
+      <p class="sub" id="tq-sum"></p>
+      <div class="hbars" id="ch-tq"></div>
+    </div>
     <div class="card" id="card-status">
       <h3>Готовность по разделам</h3>
       <p class="sub">Карточки t-boards задач агентов — по продуктам, внутри продукта — по выбранному разрезу. Полоса — все карточки раздела: закрытые, на ревью и открытые; чёрточка — сколько из них по плану закрыто к сегодня (карточки задач со сроком не позже сегодня). Выделенное число «план» — раздел отстаёт.</p>

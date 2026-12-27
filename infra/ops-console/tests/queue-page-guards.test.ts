@@ -1,7 +1,7 @@
 /**
  * Стража страницы /queue: модули после сплита Q-17 не растут без предела, собранный код остаётся валидным JS,
- * а разметка сохраняет базовые вещи доступности. Бюджет gzip — по замерам 26.12: JS 91,7 КБ (с фазами и версиями,
- * d-verphases-2612), CSS 15,1 КБ.
+ * а разметка сохраняет базовые вещи доступности. Бюджет gzip — по замерам 27.12: JS 96,3 КБ (с очередью задач и номером
+ * версии, OPS-77; до этого 91,7 КБ с фазами и версиями, d-verphases-2612), CSS 15,1 КБ.
  */
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
@@ -13,7 +13,7 @@ import { PAGE_CSS_BASE } from '../server/queue/page-css-base'
 import { PAGE_CSS_WORK } from '../server/queue/page-css-work'
 
 const DIR = join(__dirname, '../server/queue')
-const MONTHLY_GZIP_BUDGET = { js: 96_000, css: 16_000 }
+const MONTHLY_GZIP_BUDGET = { js: 98_000, css: 16_000 }
 
 describe('модули страницы /queue', () => {
   it('каждый page-модуль — не больше 500 строк: сплит Q-17 не размывается', () => {

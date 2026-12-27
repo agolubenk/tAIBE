@@ -447,3 +447,47 @@
     listEl.innerHTML = html;
   }
 
+  // «Очередь задач и номер версии» (OPS-77): документ work/task-queue (TASKQUEUE, page-inbox-pure.ts) — пересчёт
+  // без ИИ дважды в сутки. Очередь уже отсортирована по весу; страница показывает номер a.b.c.d и верх очереди.
+  function taskQueueChart() {
+    var host = document.getElementById('ch-tq'), sumEl = document.getElementById('tq-sum');
+    if (!host) return;
+    var q = typeof TASKQUEUE !== 'undefined' ? TASKQUEUE : null;
+    if (!q) {
+      host.innerHTML = '<p class="empty">' + esc(noRows('Очередь задач ещё не пересчитана — документ work/task-queue.')) + '</p>';
+      if (sumEl) sumEl.textContent = '';
+      return;
+    }
+    var v = q.version;
+    if (sumEl) sumEl.textContent = 'Пересчёт: ' + (q.atMsk || q.at) + ' МСК · без ИИ · открыто карточек: ' + q.open +
+      (q.more ? ' (в очереди ' + q.items.length + ', ещё ' + q.more + ')' : '') +
+      (v ? ' · номер ' + v.number + ' с ' + fmtD(dParse(v.since)) : ' · версионирования нет');
+    var html = '';
+    if (v) {
+      var parts = [
+        { n: v.a, t: 'a · глобальная версия' }, { n: v.b, t: 'b · фичи плана' },
+        { n: v.c, t: 'c · фичи вне плана' }, { n: v.d, t: 'd · ошибки' },
+      ];
+      html += '<div class="hb hb-prod"' + tipAttr(['номер версии ' + v.number, 'a — глобальная версия, поднимает владелец',
+        'b — фичи текущей версии плана, закрытые с ' + fmtD(dParse(v.since)),
+        'c — фичи других версий, закрытые с ' + fmtD(dParse(v.since)),
+        'd — ошибки, закрытые с ' + fmtD(dParse(v.since)) + ', без дублей', 'при подъёме a счёт начинается с нуля']) + '>' +
+        '<span class="hb-name" title="Номер версии">' + esc(v.number) + '</span>' +
+        '<div class="hb-bar rd"><span style="width:100%;background:var(--accent)"></span></div>' +
+        '<span class="hb-val">' + esc(parts.map(function (p) { return p.t + ' ' + p.n; }).join(' · ')) + '</span></div>';
+    }
+    var top = q.items.slice(0, 12);
+    if (!top.length) html += '<p class="empty">' + esc(noRows('Открытых карточек в очереди нет.')) + '</p>';
+    else html += top.map(function (c, i) {
+      var url = c.ws ? T_BOARDS + '/' + c.ws + '/task/' + c.key : '';
+      return '<div class="hb hb-prod"' + tipAttr(['#' + (i + 1) + ' · вес ' + c.w, c.k + (c.s ? ' · ' + c.s : ''),
+        c.st || 'без статуса', c.due ? 'срок ' + c.due : '']) + '>' +
+        '<span class="hb-name" title="' + esc(c.t) + '">' + (i + 1) + '. ' +
+        (url ? '<a href="' + esc(url) + '" target="_blank" rel="noopener">' + esc(c.key) + '</a>' : esc(c.key)) +
+        ' · ' + esc(c.t) + '</span>' +
+        '<span class="hb-val">вес ' + c.w + (c.due ? ' · до ' + fmtD(dParse(c.due)) : '') + '</span></div>';
+    }).join('');
+    if (q.more) html += '<p class="empty">Ещё ' + q.more + ' карточек — в документе очереди.</p>';
+    host.innerHTML = html;
+  }
+
