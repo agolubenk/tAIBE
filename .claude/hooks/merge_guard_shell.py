@@ -409,3 +409,14 @@ def syntax_only(opts):
             on = x[0] == "-" if "n" in x else on
             names += [x[0] if c == "o" else None for c in x[1:] if c in "oO"]
     return on
+
+def write_windows(chunk, write_re):
+    """Куски кода вокруг каждой записи (OPS-147): от `;`/перевода строки до следующего. Защищённый путь в другом
+    операторе — упоминание, а не запись: `sys.path.insert(0, '.claude/hooks')` рядом с `open('/tmp/x','w')` — проход,
+    `open('.claude/settings.json','w')` — отказ."""
+    start, spans = 0, []
+    for part in re.finditer(r"[;\n]", chunk):
+        spans.append((start, part.start()))
+        start = part.end()
+    spans.append((start, len(chunk)))
+    return [chunk[a:b] for m in write_re.finditer(chunk) for a, b in [next(((a, b) for a, b in spans if a <= m.start() <= b), (0, len(chunk)))]]
