@@ -43,7 +43,8 @@ export interface OpsEnv {
   queueRustInternalToken: string | undefined
   /**
    * Постепенный перевод /api/oq/v1 на Rust (docs/specs/queue-rust.md): off — только Node; rpc — прокси
-   * /api/oq/v1/rpc и /api/oq/v1/ws; read — плюс чтение /db/* через Rust; all — плюс запись /db/* (токены).
+   * /api/oq/v1/rpc и /api/oq/v1/ws; read — плюс чтение /db/* через Rust; all — плюс запись /db/* (токены);
+   * full — весь /api/oq/v1/* и WebSocket с сессией владельца через Rust.
    */
   queueRustProxy: OqRustProxyMode
   /**
