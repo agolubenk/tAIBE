@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import argparse
+import datetime
 import json
 import os
 import sys
@@ -60,7 +61,7 @@ def ensure_bot(api: Api, username: str, name: str, access_level: int, project_id
     if not user:
         user = api.call("POST", "/api/v4/users", {
             "username": username, "name": name, "email": f"{username}@forge.local",
-            "skip_password": True, "skip_confirmation": True, "can_create_group": False,
+            "force_random_password": True, "skip_confirmation": True, "can_create_group": False,
         })
     member = None
     try:
@@ -69,7 +70,8 @@ def ensure_bot(api: Api, username: str, name: str, access_level: int, project_id
     except RuntimeError as e:
         member = "exists" if "already" in str(e).lower() or "409" in str(e) else f"error: {e}"
     token = api.call("POST", f"/api/v4/users/{user['id']}/personal_access_tokens", {
-        "name": f"forge-{username}", "scopes": ["api", "write_repository"], "expires_at": "2027-12-31",
+        "name": f"forge-{username}", "scopes": ["api", "write_repository"],
+        "expires_at": (datetime.date.today() + datetime.timedelta(days=300)).isoformat(),
     })
     return {"id": user["id"], "username": username, "member": member, "token": token.get("token", "")}
 

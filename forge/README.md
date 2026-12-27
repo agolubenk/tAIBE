@@ -65,3 +65,7 @@ FORGE_GITLAB_URL=http://localhost:8929 GITLAB_TOKEN=<root PAT> \
 Заводит ботов `forge-executor` (Developer), `forge-reviewer` (Reporter), `forge-triage` (Reporter), `forge-ci` (Developer),
 выдаёт каждому personal access token (печатается один раз — в git не пишется), создаёт проект `forge-smoke` и ставит
 вебхук проекта на gate. Идемпотентно: существующих ботов и вебхук не дублирует.
+
+Проверено на стенде (27.12): после включения `allow_local_requests_from_web_hooks_and_services` настройка доезжает до
+Sidekiq около минуты — первый вебхук сразу после провижина может потеряться (`BlockedUrlError`), следующие доходят.
+Срок PAT — 300 дней (GitLab не даёт больше 365).

@@ -165,7 +165,7 @@ def make_handler(journal: Journal, secret: str, audit: Journal | None = None, li
             if not self._authorize():
                 return
             if limiter is not None:
-                caller = self.headers.get("Authorization", "") or "anonymous"
+                caller = self.headers.get("Authorization", "") or self.client_address[0]
                 if not limiter.allow(caller):
                     self._json(429, {"ok": False, "error": "rate limit exceeded"})
                     return
