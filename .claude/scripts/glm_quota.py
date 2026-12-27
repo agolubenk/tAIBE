@@ -78,10 +78,29 @@ def host_root(env=os.environ) -> Path:
     return Path(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip() else LAYER
 
 
-def read_key(env=os.environ, helper: "Path | None" = LAYER / "infra/scripts/dev-ai/mcp-secret.sh", host=None) -> str:
+def helper_path() -> Path:
+    """Helper рядом с этим файлом — копия в ~/.local/bin (OPS-128, dev_power.py install), иначе основной checkout."""
+    near = HERE / "mcp-secret.sh"
+    return near if near.exists() else LAYER / "infra/scripts/dev-ai/mcp-secret.sh"
+
+
+def _launchd_skip(path: Path, env=os.environ) -> bool:
+    """Под launchd (XPC_SERVICE_NAME) папки Desktop/Documents/Downloads закрыты TCC для интерпретатора uv: open() там
+    висит или даёт EPERM (OPS-128). Такие файлы не читаем — ключ возьмём из env или Keychain."""
+    if not env.get("XPC_SERVICE_NAME"):
+        return False
+    home = os.path.normpath(os.path.expanduser(env.get("HOME") or "~"))
+    target = os.path.normpath(str(path))
+    if not target.startswith(home + os.sep):
+        return False
+    return target[len(home) + 1:].split(os.sep, 1)[0] in ("Desktop", "Documents", "Downloads")
+
+
+def read_key(env=os.environ, helper: "Path | None" = None, host=None) -> str:
     for name in KEY_NAMES:
         if env.get(name, "").strip():
             return env[name].strip()
+    helper = helper if helper is not None else helper_path()
     if helper and Path(helper).exists():
         try:  # a locked Keychain can wait for a dialog: no answer in TIMEOUT_S -> the next source
             r = subprocess.run(["bash", str(helper), KEY_NAMES[0]], capture_output=True, text=True,
@@ -91,7 +110,8 @@ def read_key(env=os.environ, helper: "Path | None" = LAYER / "infra/scripts/dev-
                 return r.stdout.strip()
         except subprocess.TimeoutExpired:
             pass
-    values = dotenv((host or host_root(env)) / ".continue/.env")
+    env_file = (host or host_root(env)) / ".continue/.env"
+    values = {} if _launchd_skip(env_file, env) else dotenv(env_file)
     return next((values[n] for n in KEY_NAMES if values.get(n)), "")
 
 
