@@ -22,6 +22,7 @@ WG_PORT=51820
 TLS_PORT=8443
 CONF=/etc/wireguard/$WG_IF.conf
 RULES=/etc/wireguard/t-boards-rules.sh
+RESTRICTED=/etc/wireguard/t-boards-restricted
 SYSCTL=/etc/sysctl.d/99-t-boards-wg.conf
 TB_ENV=/opt/t-boards/.env
 # Bridge and app address of the t-boards compose network (compose.yml, networks.tb).
@@ -45,7 +46,11 @@ fi
 peer_pub="${1:-}"
 label="${2:-mac}"
 mode="${3:-split}"
-case "$mode" in split | full) ;; *) die "режим — split или full, не «$mode»" ;; esac
+case "$mode" in
+  internal | split) route=split ;;
+  internet | full) route=full ;;
+  *) die "режим — internal, internet, split или full, не «$mode»" ;;
+esac
 [[ "$label" =~ ^[A-Za-z0-9._-]{1,32}$ ]] || die "имя устройства — латиница, цифры, . _ -"
 if [ "$rules_only" = 0 ]; then
   if [ -z "$peer_pub" ]; then
@@ -130,6 +135,15 @@ action="\$1"
 wg_if="\${2:-$WG_IF}"
 ext_if=$ext_if
 CHAIN=TB-WG
+RESTRICTED_FILE=$RESTRICTED
+restricted_ips() {
+  [ -r "\$RESTRICTED_FILE" ] || return 0
+  while read -r _label ip; do
+    case "\$ip" in
+      10.77.0.[0-9] | 10.77.0.[0-9][0-9] | 10.77.0.1[0-9][0-9] | 10.77.0.2[0-4][0-9] | 10.77.0.25[0-4]) printf '%s\n' "\$ip" ;;
+    esac
+  done < "\$RESTRICTED_FILE"
+}
 rule() {
   if [ "\$action" = up ]; then
     iptables "\$@" -C "\${spec[@]}" 2>/dev/null || iptables "\$@" -I "\${spec[@]}"
@@ -147,6 +161,10 @@ rule -t filter
 if [ "\$action" = up ]; then
   iptables -N "\$CHAIN" 2>/dev/null || iptables -F "\$CHAIN"
   iptables -A "\$CHAIN" -i "\$wg_if" -o "\$ext_if" -j ACCEPT
+  # internet-профили (OPS-85): выход в интернет есть, доступа к внутренним сервисам и хосту нет.
+  while read -r _rip; do
+    [ -n "\$_rip" ] && iptables -A "\$CHAIN" -i "\$wg_if" -s "\$_rip" -j DROP
+  done < <(restricted_ips)
   iptables -A "\$CHAIN" -i "\$ext_if" -o "\$wg_if" -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
   iptables -A "\$CHAIN" -i $TB_BRIDGE -o "\$wg_if" -s $TB_APP_IP -d $mem_host -p tcp --dport $mem_port -m conntrack --ctstate NEW -j RETURN
 ${ssh_rules}  iptables -A "\$CHAIN" -o "\$wg_if" -m conntrack ! --ctstate RELATED,ESTABLISHED -j DROP
@@ -157,10 +175,17 @@ ${ssh_rules}  iptables -A "\$CHAIN" -o "\$wg_if" -m conntrack ! --ctstate RELATE
   iptables -N "\$CHAIN-OUT" 2>/dev/null || iptables -F "\$CHAIN-OUT"
   iptables -A "\$CHAIN-OUT" -o "\$wg_if" -d $mem_host -p tcp --dport $mem_port -j DROP
 ${ssh_out}
+  # internet-профили не пускают на этот хост: ни на 10.77.0.1, ни на опубликованные порты edge-nginx.
+  iptables -N "\$CHAIN-IN" 2>/dev/null || iptables -F "\$CHAIN-IN"
+  while read -r _rip; do
+    [ -n "\$_rip" ] && iptables -A "\$CHAIN-IN" -i "\$wg_if" -s "\$_rip" -j DROP
+  done < <(restricted_ips)
 fi
 spec=(FORWARD -j "\$CHAIN")
 rule -t filter
 spec=(OUTPUT -j "\$CHAIN-OUT")
+rule -t filter
+spec=(INPUT -j "\$CHAIN-IN")
 rule -t filter
 # Docker evaluates DOCKER-USER before its own rules, also after it restarts. When wg0 comes
 # up first (boot), the chain is made here: Docker keeps it and jumps to it ahead of its accepts.
@@ -175,6 +200,7 @@ if [ "\$action" = up ]; then
 else
   iptables -F "\$CHAIN" 2>/dev/null && iptables -X "\$CHAIN" 2>/dev/null
   iptables -F "\$CHAIN-OUT" 2>/dev/null && iptables -X "\$CHAIN-OUT" 2>/dev/null
+  iptables -F "\$CHAIN-IN" 2>/dev/null && iptables -X "\$CHAIN-IN" 2>/dev/null
 fi
 exit 0
 EOF
@@ -263,6 +289,11 @@ else
   psk="$(wg genpsk)"
   printf '\n[Peer]\n# %s (%s)\nPublicKey = %s\nPresharedKey = %s\nAllowedIPs = %s/32\n' \
     "$label" "$mode" "$peer_pub" "$psk" "$peer_ip" >>"$CONF"
+  if [ "$mode" = internet ]; then
+    [ ! -f "$RESTRICTED" ] || { awk -v l="$label" '$1 != l' "$RESTRICTED" >"$RESTRICTED.tmp" && mv "$RESTRICTED.tmp" "$RESTRICTED"; }
+    printf '%s %s\n' "$label" "$peer_ip" >>"$RESTRICTED"
+    chmod 0600 "$RESTRICTED"
+  fi
   log "добавлено устройство $label ($mode): $peer_ip"
 fi
 
@@ -292,7 +323,7 @@ if [ -n "$psk" ]; then
     die "у нового пира в $WG_IF нет PresharedKey"
 fi
 
-if [ "$mode" = full ]; then
+if [ "$route" = full ]; then
   allowed="0.0.0.0/0, ::/0"
   dns="DNS = $FULL_DNS"
 else
