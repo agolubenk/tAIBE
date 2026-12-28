@@ -4,6 +4,8 @@ export const projectIdParam = z.object({ projectId: z.string() });
 
 export const columnParam = z.object({ id: z.string() });
 
+export const workspaceIdParam = z.object({ workspaceId: z.string() });
+
 export const createColumnBody = z.object({
   name: z.string(),
   icon: z.string().optional(),
