@@ -117,3 +117,6 @@ infra/scripts/security/.env.strix
 prototipes/
 .playwright-mcp/
 infra/agent-loop/state/
+
+# forge: архивы gitlab-backup (forge/README.md)
+forge/backups/
