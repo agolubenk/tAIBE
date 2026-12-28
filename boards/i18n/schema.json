@@ -2338,6 +2338,9 @@
 								"rateLimitedFor": {
 									"type": "string"
 								},
+								"rateLimitedForMinutes": {
+									"type": "string"
+								},
 								"signedOut": {
 									"type": "string"
 								},
@@ -2367,6 +2370,7 @@
 								"offline",
 								"rateLimited",
 								"rateLimitedFor",
+								"rateLimitedForMinutes",
 								"signedOut",
 								"failed",
 								"stillNotFresh",
