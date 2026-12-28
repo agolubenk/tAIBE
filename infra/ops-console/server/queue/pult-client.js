@@ -2241,7 +2241,7 @@
     if (!t || !t.closest) return;
     var b;
     if ((b = t.closest('[data-copy-id]'))) { e.preventDefault(); pultCopy(b.dataset.copyId, 'id скопирован'); return; }
-    if ((b = t.closest('[data-copy-link]'))) { e.preventDefault(); pultCopy(location.origin + '/queue/pult#item=' + b.dataset.copyLink, 'Ссылка на карточку скопирована'); return; }
+    if ((b = t.closest('[data-copy-link]'))) { e.preventDefault(); pultCopy(location.origin + '/queue#item=' + b.dataset.copyLink, 'Ссылка на карточку скопирована'); return; }
     if ((b = t.closest('[data-hist]'))) { e.preventDefault(); showHistory(b.dataset.hist); return; }
     if ((b = t.closest('[data-clarify]'))) {
       e.preventDefault();

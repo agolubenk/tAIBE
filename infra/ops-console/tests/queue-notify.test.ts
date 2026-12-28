@@ -207,14 +207,15 @@ describe('область notify', () => {
     expect((await post(await notifyToken(['owner']), event())).status).toBe(202)
   })
 
-  it('токен notify не читает и не пишет очередь и не открывает страницу /queue', async () => {
+  it('токен notify не читает и не пишет очередь и не открывает /queue и /queue/pult', async () => {
     const t = await notifyToken()
     expect((await call(t, 'GET', '/db/items')).status).toBe(403)
     expect((await call(t, 'PUT', '/db/items/d-x', { data: { kind: 'decision', title: 'x' } })).status).toBe(403)
     expect((await call(t, 'GET', '/relay')).status).toBe(403)
     expect((await call(t, 'GET', '/files')).status).toBe(403)
     const page = await app.request('/queue', { headers: { Authorization: `Bearer ${t}` } })
-    expect(page.status).toBe(302)
+    expect(page.status).toBe(403)
+    expect((await app.request('/queue/pult', { headers: { Authorization: `Bearer ${t}` } })).status).toBe(403)
   })
 
   it('notify не смешивается с другими областями при выпуске', async () => {

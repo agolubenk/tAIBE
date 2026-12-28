@@ -689,7 +689,7 @@ describe('области проверяются в каждом слое отд�
   })
 })
 
-describe('страница /queue/classic (прежний канон)', () => {
+describe('страница /queue (полная очередь, прежний канон)', () => {
   const HOST = 'ops.example.test:8797'
   const sha256 = (text: string, encoding: 'hex' | 'base64') => createHash('sha256').update(text, 'utf8').digest(encoding)
   const scriptSrc = (res: Response) =>
@@ -697,10 +697,10 @@ describe('страница /queue/classic (прежний канон)', () => {
   const srcsOf = (html: string) => [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map((m) => m[1] ?? '')
 
   it('без входа — на страницу входа; с сессией — скрипты файлами по порядку, CSP без nonce и unsafe-inline', async () => {
-    const anon = await app.request('/queue/classic')
+    const anon = await app.request('/queue')
     expect(anon.status).toBe(302)
     expect(anon.headers.get('location')).toContain('/login')
-    const res = await app.request('/queue/classic', { headers: { Cookie: cookie, Host: HOST } })
+    const res = await app.request('/queue', { headers: { Cookie: cookie, Host: HOST } })
     expect(res.status).toBe(200)
     expect(res.headers.get('cache-control')).toBe('no-store')
     const csp = res.headers.get('content-security-policy') ?? ''
@@ -734,7 +734,7 @@ describe('страница /queue/classic (прежний канон)', () => {
   })
 
   it('файл скрипта — с той же авторизацией, кэшируется надолго, имя несёт хэш содержимого', async () => {
-    const html = await (await app.request('/queue/classic', { headers: { Cookie: cookie } })).text()
+    const html = await (await app.request('/queue', { headers: { Cookie: cookie } })).text()
     const src = srcsOf(html).find((s) => s.includes('/page.')) ?? ''
     const res = await app.request(src, { headers: { Cookie: cookie } })
     expect(res.status).toBe(200)
@@ -750,20 +750,25 @@ describe('страница /queue/classic (прежний канон)', () => {
   })
 
   it('Host не похож на имя и порт — в CSP не попадает, остаётся \'self\'', async () => {
-    const res = await app.request('/queue/classic', { headers: { Cookie: cookie, Host: "evil.test; script-src *" } })
+    const res = await app.request('/queue', { headers: { Cookie: cookie, Host: "evil.test; script-src *" } })
     expect(res.status).toBe(200)
     expect(scriptSrc(res)).toMatch(/^script-src 'self' 'sha256-[A-Za-z0-9+/]+=*'$/)
   })
 
   it('токен бота открывает страницу и её скрипты заголовком Authorization', async () => {
-    const res = await app.request('/queue/classic', { headers: { Authorization: `Bearer ${owner}` } })
+    const res = await app.request('/queue', { headers: { Authorization: `Bearer ${owner}` } })
     expect(res.status).toBe(200)
     for (const src of srcsOf(await res.text())) {
       expect((await app.request(src, { headers: { Authorization: `Bearer ${owner}` } })).status).toBe(200)
     }
   })
-})
 
+  it('/queue/classic — постоянный редирект на /queue', async () => {
+    const res = await app.request('/queue/classic', { headers: { Cookie: cookie, Host: HOST } })
+    expect(res.status).toBe(301)
+    expect(res.headers.get('location')).toBe('/queue')
+  })
+})
 describe('ответ владельца со страницы не стирает поля агента (линза GLM #214, major)', () => {
   type SaveOwnerAnswer = (db: unknown, id: string, e: Record<string, unknown>, base?: string) => Promise<unknown>
   // Код страницы как в браузере: подмена базы (SHIM_JS) и блок oq-pure из PAGE_SCRIPT; fetch уходит в приложение
@@ -1455,8 +1460,8 @@ describe('страница /queue — полная очередь, /queue/pult �
     ]) expect(html).toContain(need)
     expect(srcsOf(html).some((s) => s.includes('/page.'))).toBe(true)
     const same = await app.request('/queue/classic', { headers: { Cookie: cookie, Host: HOST } })
-    expect(same.status).toBe(200)
-    expect(await same.text()).toBe(html)
+    expect(same.status).toBe(301)
+    expect(same.headers.get('location')).toBe('/queue')
   })
 
   it('«Пульт» на /queue/pult: новый каркас, скрипт файлом с хэшем, CSP по хэшу темы', async () => {
