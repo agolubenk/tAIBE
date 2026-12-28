@@ -165,7 +165,15 @@
     }).join('') + '<h4 style="margin-top:8px">Подписывать ответы как</h4><label><input type="radio" name="as-role" checked><span>' + esc((ROLES.filter(function(r){ return r.id === state.roles[0]; })[0] || ROLES[0]).name) + '</span></label>';
     document.querySelectorAll('#pop-roles input[data-r]').forEach(function(cb){
       cb.addEventListener('change', function(){
-        var id = cb.dataset.r; var i = state.roles.indexOf(id);
+        var id = cb.dataset.r;
+        var teamIt = ITEMS.filter(function (x) { return x.id === 'd-team-split'; })[0];
+        if (teamIt) {
+          state.roles = [id]; save();
+          saveChecks(teamIt, { done: true, choice: id, note: '', at: new Date().toISOString() },
+            'Роли: ' + ((ROLES.filter(function (r) { return r.id === id; })[0] || {}).name || id));
+          return;
+        }
+        var i = state.roles.indexOf(id);
         if (cb.checked && i === -1) state.roles.push(id);
         if (!cb.checked && i !== -1) state.roles.splice(i, 1);
         if (!state.roles.length){ state.roles = [id]; cb.checked = true; }
@@ -396,7 +404,13 @@
         if (b.dataset.g !== undefined){
           host.querySelectorAll('.opt[data-g="' + b.dataset.g + '"]').forEach(function(x){ x.setAttribute('aria-pressed', 'false'); });
           b.setAttribute('aria-pressed', 'true');
-          var all = Array.prototype.slice.call(host.querySelectorAll('.grill')).every(function(g){ return g.querySelector('.opt[aria-pressed="true"]'); });
+          var cg = host.querySelector('.gcustom[data-gcustom="' + b.dataset.g + '"]');
+          if (cg) cg.value = '';
+          var all = Array.prototype.slice.call(host.querySelectorAll('.grill')).every(function(g){
+            if (g.querySelector('.opt[aria-pressed="true"]')) return true;
+            var inp = g.querySelector('.gcustom');
+            return !!(inp && inp.value.trim());
+          });
           chosen = all ? 'grill' : null;
         } else {
           host.querySelectorAll('.opt[data-opt]').forEach(function(x){ x.setAttribute('aria-pressed', 'false'); });
@@ -1441,9 +1455,17 @@
         return { id: o.id, label: o.label.slice(0, 300), hint: typeof o.hint === 'string' ? o.hint.slice(0, 300) : '' };
       }).filter(Boolean);
       if (!opts.length) return null;
-      return { q: q.title.slice(0, 500), opts: opts.map(function (o) { return o.label; }), ids: opts.map(function (o) { return o.id; }), qid: q.id };
+      return { q: q.title.slice(0, 500), hint: typeof q.hint === 'string' ? q.hint.slice(0, 500) : '', opts: opts.map(function (o) { return o.label; }), hints: opts.map(function (o) { return o.hint; }), ids: opts.map(function (o) { return o.id; }), qid: q.id };
     }).filter(Boolean);
     return qs.length ? qs : null;
+  }
+  function grillingConflictsOf(d) {
+    var g = d && d.grilling;
+    if (!g || !Array.isArray(g.conflicts)) return [];
+    return g.conflicts.slice(0, 20).map(function (c) {
+      if (!c || typeof c !== 'object' || !c.a || !c.b || typeof c.a.q !== 'string' || typeof c.b.q !== 'string') return null;
+      return { aq: c.a.q.slice(0, 40), bq: c.b.q.slice(0, 40), message: typeof c.message === 'string' ? c.message.slice(0, 500) : '' };
+    }).filter(Boolean);
   }
 
   function mapItem(doc, checks) {
@@ -1469,6 +1491,8 @@
     if (opts) item.options = opts;
     var g = grillingOf(d);
     if (g) item.grilling = g;
+    var gc = grillingConflictsOf(d);
+    if (gc.length) item.grillingConflicts = gc;
     var cmd = typeof d.cmd === 'string' && d.cmd.trim() ? d.cmd : mergeCmd(d);
     if (cmd) item.command = cmd;
     var links = linksOf(d);
@@ -1574,8 +1598,14 @@
       if (!Array.isArray(state.products) || !state.products.length) state.products = ids.slice();
       state.products = state.products.filter(function (id) { return ids.indexOf(id) !== -1; });
       if (!state.products.length && ids.length) state.products = ids.slice();
-      ROLES = [{ id: 'all', name: 'все' }];
-      if (!Array.isArray(state.roles) || !state.roles.length) state.roles = ['all'];
+      var teamDoc = LIVE.items.filter(function (x) { return x.id === 'd-team-split'; })[0];
+      var teamOpts = teamDoc && teamDoc.data && Array.isArray(teamDoc.data.options) ? teamDoc.data.options : [];
+      var tr = teamOpts.filter(function (o) { return o && typeof o.id === 'string' && /^\d{1,2}(-\d{1,2})+$/.test(o.id) && typeof o.label === 'string'; }).slice(0, 8)
+        .map(function (o) { return { id: o.id, name: o.label.slice(0, 60) }; });
+      if (tr.length) tr.push({ id: 'pause', name: 'Пауза — новые роли не открывать' });
+      ROLES = tr.length ? tr : [{ id: 'all', name: 'все' }];
+      var tChoice = (LIVE.checks['d-team-split'] || {}).choice;
+      state.roles = [tr.length && typeof tChoice === 'string' && tChoice ? tChoice : (ROLES[0] && ROLES[0].id) || 'all'];
 
       var openItems = [];
       LIVE.items.forEach(function (doc) {
@@ -2112,6 +2142,22 @@
     toast('Прототип не найден в пунктах', { kind: 'info' });
   };
 
+  document.addEventListener('input', function (e) {
+    var t = e.target;
+    if (!t || !t.matches || !t.matches('.gcustom')) return;
+    var host = t.closest('[data-id]'); if (!host) return;
+    var gi = t.dataset.gcustom;
+    if (t.value.trim()) host.querySelectorAll('.opt[data-g="' + gi + '"]').forEach(function (x) { x.setAttribute('aria-pressed', 'false'); });
+    var all = Array.prototype.slice.call(host.querySelectorAll('.grill')).every(function (g) {
+      if (g.querySelector('.opt[aria-pressed="true"]')) return true;
+      var inp = g.querySelector('.gcustom');
+      return !!(inp && inp.value.trim());
+    });
+    chosen = all ? 'grill' : null;
+    var c = host.querySelector('[data-confirm]');
+    if (c) c.disabled = !all;
+  }, true);
+
   /* ── сохранение ответа владельца в базу очереди ─────────────────── */
   wsEl.addEventListener('click', function (e) {
     var btn = e.target.closest('[data-confirm]');
@@ -2128,11 +2174,18 @@
       var answers = {}, ok = true;
       host.querySelectorAll('.grill').forEach(function (gEl, gi) {
         var q = it.grilling[gi];
+        if (!q) { ok = false; return; }
         var on = gEl.querySelector('.opt[aria-pressed="true"]');
-        if (!q || !on) { ok = false; return; }
-        var oi = parseInt(on.dataset.o, 10);
-        if (!q.ids || !q.ids[oi]) { ok = false; return; }
-        answers[q.qid] = { option: q.ids[oi] };
+        if (on) {
+          var oi = parseInt(on.dataset.o, 10);
+          if (!q.ids || !q.ids[oi]) { ok = false; return; }
+          answers[q.qid] = { option: q.ids[oi] };
+          return;
+        }
+        var inp = gEl.querySelector('.gcustom');
+        var txt = inp ? inp.value.trim() : '';
+        if (txt) { answers[q.qid] = { option: '__custom', text: txt.slice(0, 2000) }; return; }
+        ok = false;
       });
       if (!ok) { toast('Ответьте на все вопросы', { kind: 'warn' }); return; }
       data.answers = answers;
@@ -2272,11 +2325,14 @@
     if (it.grilling) {
       html += it.grilling.map(function (g, gi) {
         var at = gAns && gAns[gi];
-        return '<div class="grill" data-g="' + gi + '" style="margin-bottom:14px"><div style="font-size:12.5px;color:var(--muted);margin-bottom:6px">' + esc(g.q) + '</div><div class="opts">' +
+        return '<div class="grill" data-g="' + gi + '" style="margin-bottom:14px"><div style="font-size:12.5px;color:var(--muted);margin-bottom:6px">' + esc(g.q) + '</div>' +
+          (g.hint ? '<div class="grill-hint">' + esc(g.hint) + '</div>' : '') + '<div class="opts">' +
           g.opts.map(function (o, oi) {
-            return '<button type="button" class="opt" data-g="' + gi + '" data-o="' + oi + '" aria-pressed="' + (at === oi) + '"><span class="k">' + (oi + 1) + '</span><span><b>' + esc(o) + '</b></span></button>';
-          }).join('') + '</div></div>';
-      }).join('');
+            return '<button type="button" class="opt" data-g="' + gi + '" data-o="' + oi + '" aria-pressed="' + (at === oi) + '"><span class="k">' + (oi + 1) + '</span><span><b>' + esc(o) + '</b>' + (g.hints && g.hints[oi] ? '<small>' + esc(g.hints[oi]) + '</small>' : '') + '</span></button>';
+          }).join('') + '</div>' +
+          '<label class="grill-custom-l"><span>Свой вариант</span><input type="text" class="field gcustom" data-gcustom="' + gi + '" maxlength="2000" placeholder="Свой ответ на вопрос ' + (gi + 1) + '"></label></div>';
+      }).join('') +
+        (it.grillingConflicts && it.grillingConflicts.length ? '<div class="grill-conflicts">Возможные противоречия:<ul>' + it.grillingConflicts.map(function (c) { return '<li>' + esc(c.message || 'Ответы противоречат друг другу') + '</li>'; }).join('') + '</ul></div>' : '');
     } else if (it.options) {
       html += '<div class="opts">' + it.options.map(function (o, i) {
         return '<button type="button" class="opt" data-opt="' + esc(o.id) + '" aria-pressed="' + (selOpt === o.id) + '"><span class="k">' + (i + 1) + '</span><span><b>' + esc(o.label) + '</b>' + (o.hint ? '<small>' + esc(o.hint) + '</small>' : '') + '</span></button>';
