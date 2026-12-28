@@ -183,7 +183,11 @@ export function httpQueueClient(
       string,
       unknown
     >;
-    if (response.status === 404 && method === "GET") return null;
+    // The console answers an unknown path with a 404 and JSON error too
+    // (code «not_found», TB-335): that is a wrong address, not a missing doc.
+    const wrongAddress = response.status === 404 && json.code === "not_found";
+    if (response.status === 404 && method === "GET" && !wrongAddress)
+      return null;
     if (response.status === 409) {
       throw new QueueConflict(String(json.error ?? "version conflict"));
     }
@@ -192,7 +196,10 @@ export function httpQueueClient(
         `owner queue ${method} ${path}: HTTP ${response.status} ${String(json.error ?? "")}`.trim();
       // A 404 without the queue's own error is a wrong address: every write
       // would fail, so it is not about this document.
-      const unseen = response.status === 404 && typeof json.error === "string";
+      const unseen =
+        response.status === 404 &&
+        typeof json.error === "string" &&
+        !wrongAddress;
       if (response.status === 400 || response.status === 422 || unseen) {
         throw new QueueRejected(message, response.status);
       }
