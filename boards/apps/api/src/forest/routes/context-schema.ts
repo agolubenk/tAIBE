@@ -17,6 +17,10 @@ export const cardContextSchema = z
     number: z.number().nullable(),
     title: z.string(),
     status: z.string(),
+    statusName: z.string().nullable().openapi({
+      description:
+        "The column's display name. Null for tasks outside a column, such as planned ones, or a deleted column.",
+    }),
     isCompleted: z.boolean(),
     priority: z.string(),
     assigneeName: z.string().nullable(),
