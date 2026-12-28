@@ -64,7 +64,11 @@ export function TreeRow({ workspaceId, tree, sectorNames }: TreeRowProps) {
           {tree.lease ? (
             <Badge
               variant="warning"
-              title={formatDateTime(tree.lease.expiresAt)}
+              title={
+                tree.lease.step
+                  ? `${formatDateTime(tree.lease.expiresAt)} · ${tree.lease.step}`
+                  : formatDateTime(tree.lease.expiresAt)
+              }
             >
               <Lock aria-hidden="true" />
               {t("workspace:forest.trees.leasedBy", {

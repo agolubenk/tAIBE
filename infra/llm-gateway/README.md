@@ -41,6 +41,12 @@
 | `<alias>` | свой пул из `GW_ALIAS_<NAME>=a,b,local/c` |
 | любой другой id | модель OpenRouter с этим id; за ней запасные из `free` (снятая или упёршаяся в лимит модель не роняет запрос, подмена видна в `x-gateway-model`; пауза выбранной до 10 с — шлюз ждёт её, а не подменяет). Платный id при `GW_OPENROUTER_FREE_ONLY=1` (по умолчанию) в OpenRouter не уходит: вместо него `:free`-вариант, если он есть, иначе пул `free` |
 
+### Уровень задачи confidential (IDEA-70)
+
+Заголовок `X-Task-Level: confidential` — шлюз по умолчанию берёт только локальные модели Ollama, даже если клиент
+просит облачную. Облако для такой задачи — только с явным разрешением `X-Allow-Cloud: 1`; ответ несёт
+`x-gateway-level: confidential`. Нет подходящей локальной модели — 503 с причиной.
+
 Автокомплит и эмбеддинги Continue идут не через шлюз, а прямо в Ollama: `tiel-coder-fim:latest` и
 `qwen3-embedding:0.6b` (`GW_CONTINUE_AUTOCOMPLETE`/`GW_CONTINUE_EMBED`) — исключения из замка, см. «Мимо замка». FIM-эндпоинта `/completions` у Z.AI нет —
 облачный GLM в роли autocomplete давал `HTTP 404 … api.z.ai/api/paas/v4/completions`. Шлюз запрос на

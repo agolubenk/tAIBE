@@ -23,8 +23,16 @@ def parse_ts(s):
         return None
 
 
-def week_start(now_local, weekday, hh, mm):
-    """Последний сброс недельной квоты не позже now_local (weekday: пн=0)."""
+def week_start(now_local, weekday, hh, mm, reset_at=None):
+    """Последний сброс недельной квоты не позже now_local: по наблюдённому сбросу reset_at (SE-224), иначе
+    по календарю (weekday: пн=0)."""
+    if reset_at is not None:
+        d = reset_at.astimezone(now_local.tzinfo)
+        while d > now_local:
+            d -= timedelta(days=7)
+        while d + timedelta(days=7) <= now_local:
+            d += timedelta(days=7)
+        return d
     d = now_local.replace(hour=hh, minute=mm, second=0, microsecond=0)
     d -= timedelta(days=(now_local.weekday() - weekday) % 7)
     if d > now_local:

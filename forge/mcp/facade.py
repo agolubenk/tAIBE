@@ -48,7 +48,8 @@ DEFAULT_TOOL_ACTIONS = {
     "update_merge_request": "create_mr",
 }
 PROJECT_KEYS = ("project", "project_path", "projectPath", "path_with_namespace")
-PROJECT_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+PROJECT_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
+CONTENT_LENGTH_RE = re.compile(r"^[0-9]{1,10}$")
 
 
 def _import_sibling(subdir: str, name: str):
@@ -230,11 +231,15 @@ def make_handler(facade: Facade):
                 if left <= 0:
                     raise RequestError(408, "request body timeout")
                 self.connection.settimeout(left)
-                chunk = self.rfile.read(min(65536, remaining))
+                try:
+                    chunk = self.rfile.read(min(65536, remaining))
+                except TimeoutError:
+                    raise RequestError(408, "request body timeout")
                 if not chunk:
                     raise RequestError(400, "truncated body")
                 chunks.append(chunk)
                 remaining -= len(chunk)
+            self.connection.settimeout(self.timeout)
             return b"".join(chunks)
 
         def _dispatch(self, fn) -> None:
@@ -286,15 +291,11 @@ def make_handler(facade: Facade):
                 lengths = self.headers.get_all("Content-Length") or []
                 if len(lengths) != 1:
                     raise RequestError(411 if not lengths else 400, "exactly one Content-Length is required")
-                try:
-                    length = int(lengths[0])
-                except ValueError:
+                if not CONTENT_LENGTH_RE.match(lengths[0]):
                     raise RequestError(400, "bad Content-Length")
-                if length < 0:
-                    raise RequestError(400, "bad Content-Length")
+                length = int(lengths[0])
                 if length > MAX_BODY:
                     raise RequestError(413, "body too large")
-                facade.quota.consume_request(meta["id"], meta["role"])
                 raw = self._read_body(length) if length else b""
                 try:
                     payload = json.loads(raw.decode("utf-8") or "{}")
@@ -319,7 +320,13 @@ def make_handler(facade: Facade):
                     facade.audit_record("mcp.denied", meta, self.headers, f"{code}:{label if 'label' in locals() else 'scope'}",
                                         project=project if 'project' in locals() else None)
                     raise
-                facade.audit_record("mcp.call", meta, self.headers, label, project=project)
+                facade.quota.consume_request(meta["id"], meta["role"])
+                try:
+                    facade.audit_record("mcp.call", meta, self.headers, label, project=project)
+                except Exception as e:  # noqa: BLE001 — аудит fail-closed: без записи не зовём upstream
+                    print(f"forge mcp: audit failed: {type(e).__name__}", file=sys.stderr)
+                    self._json(503, {"ok": False, "error": "audit unavailable"}, close=True)
+                    return
                 status, content_type, data = facade.forward(
                     raw, self.headers.get("Content-Type", "application/json"),
                     self.headers.get("Accept", "application/json"))

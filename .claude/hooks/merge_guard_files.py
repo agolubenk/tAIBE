@@ -48,7 +48,8 @@ GH_WRITTEN = ANY + "\0gh-config"  # запись по пути конфига gh
 # Сам конфиг или папка-предок: `ln -sfn d ~/.config/gh`, `mv d ~/.config`, `tar -xf a.tar -C ~/.config/gh`, `cp -R d gh`.
 GH_CONFIG_PATH = re.compile(r"(^|/)gh/config\.yml$|GH_CONFIG_DIR|XDG_CONFIG_HOME|(^|/)(gh|\.config)/*$|^(~|\$\{?HOME\}?)/*$")
 GIT_BLIND = {"checkout", "switch", "restore", "reset", "merge", "pull", "rebase", "cherry-pick", "revert", "am",
-             "apply", "stash", "read-tree", "checkout-index", "submodule", "sparse-checkout", "bisect", "subtree", "clone"}
+             "apply", "stash", "read-tree", "checkout-index", "merge-file", "merge-index", "unpack-file", "submodule",
+             "sparse-checkout", "bisect", "subtree", "clone"}
 GH_BLIND = {("pr", "checkout"), ("repo", "clone"), ("repo", "fork"), ("repo", "sync"), ("run", "download"),
             ("release", "download"), ("gist", "clone"), ("codespace", "cp")}
 BLIND = {"unzip", "7z", "7za", "cpio", "patch", "rsync", "ditto", "ed", "ex", "vi", "vim", "nvim"}

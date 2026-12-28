@@ -30,6 +30,7 @@ export type GetTasksOptions = {
   relatedPage?: number;
   priority?: string;
   permanence?: PermanenceFilter;
+  fingerprint?: string;
   sortBy?:
     | "createdAt"
     | "priority"
@@ -75,6 +76,12 @@ export function listConditions(projectId: string, options: GetTasksOptions) {
   }
   if (options.permanence) {
     conditions.push(permanenceCondition(options.permanence));
+  }
+  if (options.fingerprint) {
+    // TB-170: the cards of one finding, the closed ones too (regressions).
+    conditions.push(
+      sql`exists (select 1 from ${cardMetaTable} where ${cardMetaTable.taskId} = ${taskTable.id} and ${cardMetaTable.fingerprint} = ${options.fingerprint})`,
+    );
   }
   return and(...conditions);
 }

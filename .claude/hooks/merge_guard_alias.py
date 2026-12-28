@@ -72,7 +72,8 @@ def _shim():
 
 
 def _candidates():
-    """Бинарники git/gh из PATH и обычных папок: (инструмент, раскрытый путь, stat) без повторов."""
+    """Бинарники git/gh из PATH и обычных папок: (инструмент, раскрытый путь, stat) без повторов. На macOS
+    /usr/bin/git — заглушка xcrun, общий inode со всеми /usr/bin-заглушками (`swiftc`, `python3`…): не git."""
     path = os.environ.get("PATH", "")
     if path not in _cands:
         shim, out, seen = _shim(), [], set()

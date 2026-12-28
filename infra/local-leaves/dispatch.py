@@ -146,18 +146,37 @@ def call(run: Run, model: str, messages: list, options: dict, timeout_s: int, ti
     return res
 
 
-def confirm(verdicts: dict, export: str, module_dir: str) -> None:
-    """Run the probe of each critical or major finding in the sandbox; set "confirmed" and "probe_out" in place."""
-    n = 0
-    for lens_id, v in verdicts.items():
-        for f in (v or {}).get("findings", []):
-            if f["severity"] == "minor":
-                continue
-            if not f.get("probe"):
-                f["confirmed"] = False
-                continue
-            n += 1
-            f["confirmed"], f["probe_out"] = sandbox.probe(export, f["probe"], module_dir, f"{lens_id}-{n}")
+def confirm(verdicts: dict, export: str, module_dir: str, base: str = "") -> None:
+    """Run the probe of each critical or major finding in the sandbox; set "confirmed" and "probe_out" in place.
+
+    OPS-149: a probe must separate the code of the leaf from the code before the diff (`base`). A probe that prints
+    DEFECT on the base tree too checks its own wrong fixture (a path that is never in scope, a query that is not the
+    schema's), not the leaf; it is not a confirmation. The base export is made only when a probe confirms on the leaf.
+    """
+    n, clean = 0, None
+    try:
+        for lens_id, v in verdicts.items():
+            for f in (v or {}).get("findings", []):
+                if f["severity"] == "minor":
+                    continue
+                if not f.get("probe"):
+                    f["confirmed"] = False
+                    continue
+                n += 1
+                f["confirmed"], f["probe_out"] = sandbox.probe(export, f["probe"], module_dir, f"{lens_id}-{n}")
+                if not f["confirmed"] or not base:
+                    continue
+                if clean is None:
+                    clean = tempfile.mkdtemp(prefix="ll-clean-")
+                    sandbox.export(treestate.REPO, base, clean)
+                on_base, base_out = sandbox.probe(clean, f["probe"], module_dir, f"{lens_id}-{n}")
+                if on_base:
+                    f["confirmed"] = False
+                    f["probe_out"] = (f["probe_out"] + "\n[not confirmed: DEFECT on the code before the diff too]")
+                    f["base_out"] = base_out
+    finally:
+        if clean:
+            shutil.rmtree(clean, ignore_errors=True)
 
 
 def lens_verdict(run: Run, lid: str, lens: dict, msgs: list, out_dir: str):
@@ -179,7 +198,7 @@ def lens_verdict(run: Run, lid: str, lens: dict, msgs: list, out_dir: str):
     return None
 
 
-def lenses(run: Run, lid: str, text: str, diff: str, gate_log: str, out_dir: str, key: str) -> dict:
+def lenses(run: Run, lid: str, text: str, diff: str, gate_log: str, out_dir: str, key: str, base: str) -> dict:
     """Run the lenses (review.LENSES) one by one. A lens with a saved verdict for this packet is not called again.
 
     The lens prompt holds the gate log: the output of code that nobody has read yet. If egress.scan finds data in it,
@@ -202,7 +221,7 @@ def lenses(run: Run, lid: str, text: str, diff: str, gate_log: str, out_dir: str
         else:
             verdicts[lens["id"]] = lens_verdict(run, lid, lens, msgs, out_dir)
         treestate.stage_put(out_dir, f"lens-{lens['id']}", key, {"verdict": verdicts[lens["id"]]})
-    confirm(verdicts, os.path.join(out_dir, "export"), os.path.dirname(run.by_id[lid]["files"][0]))
+    confirm(verdicts, os.path.join(out_dir, "export"), os.path.dirname(run.by_id[lid]["files"][0]), base)
     decision = review.decide(verdicts)
     if why:
         decision["why"] = why
@@ -347,7 +366,7 @@ def judge(run: Run, lid: str, rec: dict, content: str, base: str, d: str, text: 
     if res["step"] == "gate_fail":
         run.st["retry"][lid] = {"reason": "the gate failed", "diff": diff, "log": res["log"]}
         return state.step(rec, "gate_fail"), entry
-    dec = lenses(run, lid, text, diff, res["log"], d, key)
+    dec = lenses(run, lid, text, diff, res["log"], d, key, base)
     entry.update(review=dec["step"], blocking=len(dec["blocking"]), notes=len(dec["notes"]))
     if dec.get("why"):
         entry["why"] = dec["why"]

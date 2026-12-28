@@ -22,7 +22,15 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import cm  # noqa: E402
+from clean_env import clean_env  # noqa: E402
 from codemode import NotAllowed, SourceDown, board, brief, free, gh, keys, mem, net, out, pr, queue  # noqa: E402
+
+
+def setUpModule():
+    # SE-132: продукт и линия живой сессии роли не меняют проверки (TAIBE_PRODUCT иначе задаёт продукт по умолчанию)
+    patch = mock.patch.dict(os.environ, clean_env(), clear=True)
+    patch.start()
+    unittest.addModuleCleanup(patch.stop)
 
 HEAD = "d840d5d81b22a3423235b420c79d4b3c555a0119"
 OLD = "5a1c5cffa0000000000000000000000000000000"
