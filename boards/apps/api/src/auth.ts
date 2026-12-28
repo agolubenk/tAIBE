@@ -21,6 +21,7 @@ import {
   APIError,
   createAuthMiddleware,
   getSessionFromCtx,
+  isAPIError,
 } from "better-auth/api";
 import {
   admin as adminPlugin,
@@ -115,6 +116,7 @@ import { isCloud } from "./utils/is-cloud";
 import { isDisposableEmail } from "./utils/is-disposable-email";
 import { isLocalSignInPath } from "./utils/is-local-sign-in-path";
 import { trackPasswordResetDelivery } from "./utils/password-reset-delivery";
+import { notifyPasswordChanged } from "./user/password-changed";
 import {
   assertEmailCodeRecipientAllowed,
   assertGuestRegistrationAllowed,
@@ -1040,6 +1042,24 @@ export const auth = betterAuth({
             viewer.user.id,
             Array.isArray(returned) ? returned : returned?.invitations,
           );
+      }
+
+      if (ctx.path === "/change-password") {
+        // TB-31 R-3: the password is changed already; the email is best effort.
+        const returned = ctx.context.returned as
+          | { user?: { id?: string } }
+          | undefined;
+        const userId =
+          !isAPIError(returned) && typeof returned?.user?.id === "string"
+            ? returned.user.id
+            : null;
+        if (userId) {
+          await notifyPasswordChanged(
+            userId,
+            clientUrl,
+            ctx.request?.headers ?? ctx.headers,
+          );
+        }
       }
 
       if (ctx.path === "/organization/leave") {
