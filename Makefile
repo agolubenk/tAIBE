@@ -84,10 +84,7 @@ check-repo:
 	python3 -I infra/checks/run.py
 
 check-forge:
-	@for suite in identity audit quota gate bus mcp model; do \
-		echo "== forge/$$suite"; \
-		python3 -I -m unittest discover -s "forge/$$suite" -p 'test_*.py' || exit 1; \
-	done
+	@for suite in identity audit quota gate bus mcp model; do echo "== forge/$$suite"; python3 -I -m unittest discover -s "forge/$$suite" -p 'test_*.py' || exit 1; done
 
 check-eval:
 	python3 -I -m unittest discover -s eval/nerve -p 'test_*.py'
