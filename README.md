@@ -136,6 +136,10 @@ Third-party foundations:
   **[ai-memory](https://github.com/akitaonrails/ai-memory)** (MIT) — secret-sanitizer regex templates (Google auth /
   OAuth, Meta, GHL, Slack app, base64 JSON, Telegram, env suffixes) → `boards/packages/redact/src/ai-memory.ts`
   (IDEA-63; review — [`docs/integrations/ai-memory/`](docs/integrations/ai-memory/README.md)).
+  **[open-notebook](https://github.com/lfnovo/open-notebook)** (MIT) — the idea of a file-type extraction cascade
+  (type → own extractor → text) for the board notebook's PDF sources → `boards/apps/api/src/notebook/sources/link-extract.ts`
+  (TB-257, idea only, own TS code; PDF text via `unpdf`, MIT; review —
+  [`docs/integrations/open-notebook/README.md`](docs/integrations/open-notebook/README.md)).
 - The MCP hub runs [1mcp](https://github.com/1mcp-app/agent); the AI council and the gateway use local
   [Ollama](https://ollama.com) models and hosted providers (GLM Z.AI, OpenRouter) through their public APIs.
 
