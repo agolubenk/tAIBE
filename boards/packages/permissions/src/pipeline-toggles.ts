@@ -31,10 +31,40 @@ export const PIPELINE_TOGGLE_NAMES = Object.keys(
   pipelineToggles,
 ) as PipelineToggle[];
 
+// WIP limit of the product (TB-268): at most N cards «в работе» at once.
+// normal — the workspace's own limit (5 by default), strict — one card until
+// the resources and the quota recover.
+export type WipMode = "normal" | "strict";
+export type WipSettings = { limit: number; mode: WipMode };
+
+export const WIP_DEFAULT_LIMIT = 5;
+export const WIP_LIMIT_MAX = 50;
+
+export function defaultWipSettings(): WipSettings {
+  return { limit: WIP_DEFAULT_LIMIT, mode: "normal" };
+}
+
+export function normalizeWipSettings(value: unknown): WipSettings {
+  const settings = defaultWipSettings();
+  if (!value || typeof value !== "object") return settings;
+  const raw = value as { limit?: unknown; mode?: unknown };
+  if (
+    typeof raw.limit === "number" &&
+    Number.isInteger(raw.limit) &&
+    raw.limit >= 1 &&
+    raw.limit <= WIP_LIMIT_MAX
+  ) {
+    settings.limit = raw.limit;
+  }
+  if (raw.mode === "normal" || raw.mode === "strict") settings.mode = raw.mode;
+  return settings;
+}
+
 export type PipelineSettings = {
   // Master switch: off turns every toggle off without losing their values.
   automation: boolean;
   toggles: Record<PipelineToggle, boolean>;
+  wip: WipSettings;
 };
 
 export function defaultPipelineSettings(): PipelineSettings {
@@ -42,7 +72,7 @@ export function defaultPipelineSettings(): PipelineSettings {
   for (const name of PIPELINE_TOGGLE_NAMES) {
     toggles[name] = pipelineToggles[name].default;
   }
-  return { automation: true, toggles };
+  return { automation: true, toggles, wip: defaultWipSettings() };
 }
 
 // Stored settings may predate a toggle or carry a removed one: unknown keys are
@@ -58,6 +88,7 @@ export function normalizePipelineSettings(value: unknown): PipelineSettings {
       if (typeof v === "boolean") settings.toggles[name] = v;
     }
   }
+  settings.wip = normalizeWipSettings((raw as { wip?: unknown }).wip);
   return settings;
 }
 
