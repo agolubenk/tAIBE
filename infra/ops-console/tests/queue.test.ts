@@ -2,6 +2,9 @@
 // страница /queue (скрипты — файлами с хэшем, CSP без nonce) и подмена базы, мёрж по закреплённому SHA с [skip ci]
 // и запретом во время деплоя.
 import { createHash } from 'node:crypto'
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { eq } from 'drizzle-orm'
 import { getDb } from '../server/db/client'
 import { oqDocs } from '../server/db/schema'
@@ -1492,6 +1495,20 @@ describe('страница /queue — «Пульт», /queue/classic — пол�
     expect(js).toContain("method: 'PATCH'")
     expect(srcs[0]).toContain(`.${sha256(js, 'hex').slice(0, 16)}.js`)
     expect(await (await app.request(srcs[0] ?? '')).status).toBe(401)
+  })
+
+  it('образ копирует в server-dist все файлы, которые бандл читает с диска', () => {
+    const root = fileURLToPath(new URL('..', import.meta.url))
+    const queueDir = join(root, 'server/queue')
+    const dockerfile = readFileSync(join(root, 'Dockerfile'), 'utf8')
+    const assets = new Set<string>()
+    for (const f of readdirSync(queueDir)) {
+      if (!f.endsWith('.ts')) continue
+      const src = readFileSync(join(queueDir, f), 'utf8')
+      for (const m of src.matchAll(/readFileSync\(join\([^,]+,\s*'([^']+)'/g)) assets.add(m[1] ?? '')
+    }
+    expect([...assets].sort()).toEqual(['page.html', 'pult-client.js', 'pult.html'])
+    for (const a of assets) expect(dockerfile).toContain(`server/queue/${a}`)
   })
 
   it('«Пульт» без примера-данных прототипа и с переключателем на полную очередь', async () => {
