@@ -25,12 +25,19 @@ from merge_guard_shell import CURRENT, SUBST, expand_word, is_lost
 MAIN_WRITE = "запись в защищённую ветку (main, основная ветка remote) мимо PR"
 PROTECTED_BRANCHES = {"main", "master"}
 # Встроенные подкоманды: для них псевдоним не ищем (git сам не даёт псевдониму перекрыть встроенную).
-GIT_BUILTINS = set("""add am apply archive bisect blame branch bundle cat-file check-ignore checkout cherry cherry-pick
-clean clone commit config count-objects describe diff diff-tree difftool fetch for-each-ref format-patch fsck gc grep
-hash-object help init log ls-files ls-remote ls-tree maintenance merge merge-base mv notes prune pull push range-diff
-read-tree rebase reflog remote repack replace reset restore rev-list rev-parse revert rm shortlog show show-ref
-sparse-checkout stash status submodule switch symbolic-ref tag update-index update-ref var verify-commit version
-whatchanged worktree write-tree""".split())
+GIT_BUILTINS = set("""add am annotate apply archive backfill bisect blame branch bugreport bundle cat-file check-attr
+check-ignore check-mailmap check-ref-format checkout checkout-index cherry cherry-pick clean clone column commit
+commit-graph commit-tree config count-objects credential credential-cache credential-store describe diagnose diff
+diff-files diff-index diff-pairs diff-tree difftool fast-export fast-import fetch fetch-pack fmt-merge-msg
+for-each-ref for-each-repo format-patch format-rev fsck fsck-objects gc get-tar-commit-id grep hash-object help
+history hook index-pack init init-db interpret-trailers last-modified log ls-files ls-remote ls-tree mailinfo
+mailsplit maintenance merge merge-base merge-file merge-index merge-ours merge-recursive merge-subtree merge-tree
+mktag mktree multi-pack-index mv name-rev notes pack-objects pack-redundant pack-refs patch-id prune prune-packed
+pull push range-diff read-tree rebase receive-pack reflog refs remote remote-ext remote-fd repack replace replay
+repo rerere reset restore rev-list rev-parse revert rm send-pack shortlog show show-branch show-index show-ref
+sparse-checkout stage stash status stripspace submodule switch symbolic-ref tag unpack-file unpack-objects
+update-index update-ref update-server-info upload-archive upload-pack url-parse var verify-commit verify-pack
+verify-tag version whatchanged worktree write-tree""".split())
 PUSHERS = {"push", "send-pack", "http-push"}
 PUSH_ONLY = {"--force", "--force-with-lease", "--force-if-includes", "-u", "--set-upstream", "--tags", "--follow-tags",
              "--atomic", "--prune", "--delete"}  # догадка `$G $S --force`: флаг, которого у других команд почти нет
