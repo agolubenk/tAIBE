@@ -224,14 +224,38 @@ class WindowTest(unittest.TestCase):
         self.assertEqual((spend.p90([]), spend.p90(list(range(1, 11))), spend.p90([7])), (0, 9, 7))
 
 
+class NewModelScanTest(unittest.TestCase):
+    def test_scan_prices_opus_5_6_and_sonnet_cache(self):
+        with tempfile.TemporaryDirectory() as root:
+            home, inst = os.path.join(root, '.claude'), os.path.join(root, 'instances')
+            write_instances(inst)
+            opus = call('o1', 15, 10, 1, inp=1_000_000, read=2_000_000, out=1_000_000, model='claude-opus-5-6')
+            sonnet = call('s1', 15, 10, 2, read=10_000_000, out=0, model='claude-sonnet-5-6')
+            write_files(home, [('-x-tAIBE/s5.jsonl', [user(PROMPT, 15, 10), opus, sonnet])],
+                        datetime(2026, 11, 15, 12, 0).timestamp())
+            roll, _ = spend.scan(SINCE, UNTIL, home=home, instances=inst)
+            # Opus 5.6: 1M вход × $4 + 2M чтения × $0,20 + 1M выход × $20 = $24,4; Sonnet 5.6: 10M чтения × $0,10 = $1.
+            self.assertAlmostEqual(roll[('s5', '2026-11-15', 'taibe')]['usd'], 25.4, places=9)
+
+
 class PricesTest(unittest.TestCase):
     U = {'input_tokens': 1_000, 'cache_creation_input_tokens': 30_000, 'cache_read_input_tokens': 200_000,
          'output_tokens': 2_000, 'cache_creation': {'ephemeral_1h_input_tokens': 10_000}}
 
     def test_lookup_order_and_default(self):
+        self.assertEqual(prices.price('claude-opus-5-6'), (4, 20, 0.2))        # не по ключу opus-5 ($5/$25/$0,50)
         self.assertEqual(prices.price('claude-opus-5-5'), (4, 20, 0.2))
         self.assertEqual(prices.price('claude-opus-5-20260101'), (5, 25, 0.5))
-        self.assertEqual(prices.price('claude-fable-5-2'), (10, 50, 0.25))
+        self.assertEqual(prices.price('claude-opus-4-5'), (5, 25, 0.5))
+        self.assertEqual(prices.price('claude-opus-4-1'), (15, 75, 1.5))
+        self.assertEqual(prices.price('claude-sonnet-5-6'), (2, 10, 0.1))      # чтение кэша 0,05x = $0,10
+        self.assertEqual(prices.price('claude-sonnet-5-5'), (2, 10, 0.1))
+        self.assertEqual(prices.price('claude-sonnet-5'), (2, 10, 0.2))
+        self.assertEqual(prices.price('claude-sonnet-4-5'), (3, 15, 0.3))
+        self.assertEqual(prices.price('claude-fable-5-2'), (8, 40, 0.2))
+        self.assertEqual(prices.price('claude-fable-5-1'), (10, 50, 0.25))
+        self.assertEqual(prices.price('claude-haiku-5-5'), (0.1, 0.5, 0.01))
+        self.assertEqual(prices.price('claude-haiku-4-5-20251001'), (1, 5, 0.1))
         self.assertEqual(prices.price('кто-то'), prices.PRICES[prices.DEFAULT])
         self.assertEqual(prices.price('glm-5.3'), (0, 0, 0))  # GLM-помощник не тратит лимит Claude
         self.assertEqual(prices.price(None), prices.PRICES[prices.DEFAULT])
