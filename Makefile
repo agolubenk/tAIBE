@@ -106,9 +106,12 @@ check-infra:
 	python3 -I -m unittest discover -s infra/mcp-hub -p 'test_*.py'
 	python3 -I infra/headroom/developer/test_headroom_launchd.py
 	python3 -I infra/headroom/zai_window/test_zai_window.py
+	python3 -I infra/agent-host/test_install.py
+	python3 -I infra/agent-bridge/ab-back/test_server.py
+	@cd infra/agent-bridge/ab-pty && go test ./...
 	python3 infra/scripts/misc/done-index.py --check
 	python3 .claude/scripts/docs_linkcheck.py
-	@for f in infra/scripts/dev-ai/*.sh infra/scripts/dev-ai/lib/*.sh infra/scripts/dev/*.sh; do bash -n "$$f" || exit 1; done
+	@for f in infra/scripts/dev-ai/*.sh infra/scripts/dev-ai/lib/*.sh infra/scripts/dev/*.sh infra/agent-host/*.sh; do bash -n "$$f" || exit 1; done
 
 check-boards:
 	bash .claude/scripts/heavy-gate.sh bash -c 'cd boards && pnpm lint && pnpm typecheck && pnpm test'

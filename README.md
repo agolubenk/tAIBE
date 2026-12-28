@@ -126,7 +126,9 @@ Third-party foundations:
   `.claude/rules/00-agent-comms.md` (a short subset in own words, not the specification text);
   **[agent-bridges/ab](https://github.com/agent-bridges/ab)** (MIT) — the principle «a session lives apart from its
   window» → roles as windows of one `tmux` server under launchd, `eval/tools/tmux_host.py` (principle only, own code;
-  review — [`docs/integrations/agent-bridge/`](docs/integrations/agent-bridge/README.md));
+  review — [`docs/integrations/agent-bridge/`](docs/integrations/agent-bridge/README.md)); its `ab-pty`, `ab-back` and
+  `ab-front` (MIT) are vendored as forks under [`infra/agent-bridge/`](infra/agent-bridge/UPSTREAM.md) (OPS-82 phase 2:
+  darwin port, tmux view sessions, 256 KB history ring, WireGuard-only bind);
   **[react-doctor](https://github.com/millionco/react-doctor)** (Modified MIT) — the oxlint plugin
   `oxlint-plugin-react-doctor` with a narrow rule set (own Accessibility and Bugs rules, `use-lazy-motion`) → a
   report-only step of `boards-ci`, `boards/scripts/react-doctor.mjs` (TB-168; findings never feed a model, N-005;
