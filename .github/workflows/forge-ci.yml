@@ -1,0 +1,33 @@
+name: forge CI
+
+on:
+  push:
+    branches: [board-agents, main]
+    paths: ["forge/**", ".github/workflows/forge-ci.yml"]
+  pull_request:
+    paths: ["forge/**", ".github/workflows/forge-ci.yml"]
+  workflow_dispatch:
+
+concurrency:
+  group: forge-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  unittest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: forge tests (identity, audit, quota, gate, bus, mcp, model)
+        run: |
+          set -e
+          for suite in identity audit quota gate bus mcp model; do
+            echo "== forge/$suite"
+            python3 -I -m unittest discover -s "forge/$suite" -p 'test_*.py'
+          done
