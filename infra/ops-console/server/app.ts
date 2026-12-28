@@ -113,9 +113,9 @@ export function createApp() {
   app.use('/api/oq/v1/*', queueRustProxy)
   app.route('/api/oq/v1', queueRustRoutes)
   app.route('/api/oq/v1', queueRoutes)
-  app.get('/queue', queuePage)
-  app.get('/queue/classic', (c) => c.redirect('/queue', 301))
-  app.get('/queue/pult', pultPage)
+  app.get('/queue', pultPage)
+  app.get('/queue/classic', queuePage)
+  app.get('/queue/pult', (c) => c.redirect('/queue', 301))
   app.get('/queue/assets/:name', queueAsset)
 
   const api = new Hono<AppEnv>()

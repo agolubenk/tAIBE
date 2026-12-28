@@ -689,7 +689,7 @@ describe('области проверяются в каждом слое отд�
   })
 })
 
-describe('страница /queue (полная очередь, прежний канон)', () => {
+describe('страница /queue/classic (полная очередь, прежний канон)', () => {
   const HOST = 'ops.example.test:8797'
   const sha256 = (text: string, encoding: 'hex' | 'base64') => createHash('sha256').update(text, 'utf8').digest(encoding)
   const scriptSrc = (res: Response) =>
@@ -697,10 +697,10 @@ describe('страница /queue (полная очередь, прежний �
   const srcsOf = (html: string) => [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map((m) => m[1] ?? '')
 
   it('без входа — на страницу входа; с сессией — скрипты файлами по порядку, CSP без nonce и unsafe-inline', async () => {
-    const anon = await app.request('/queue')
+    const anon = await app.request('/queue/classic')
     expect(anon.status).toBe(302)
     expect(anon.headers.get('location')).toContain('/login')
-    const res = await app.request('/queue', { headers: { Cookie: cookie, Host: HOST } })
+    const res = await app.request('/queue/classic', { headers: { Cookie: cookie, Host: HOST } })
     expect(res.status).toBe(200)
     expect(res.headers.get('cache-control')).toBe('no-store')
     const csp = res.headers.get('content-security-policy') ?? ''
@@ -734,7 +734,7 @@ describe('страница /queue (полная очередь, прежний �
   })
 
   it('файл скрипта — с той же авторизацией, кэшируется надолго, имя несёт хэш содержимого', async () => {
-    const html = await (await app.request('/queue', { headers: { Cookie: cookie } })).text()
+    const html = await (await app.request('/queue/classic', { headers: { Cookie: cookie } })).text()
     const src = srcsOf(html).find((s) => s.includes('/page.')) ?? ''
     const res = await app.request(src, { headers: { Cookie: cookie } })
     expect(res.status).toBe(200)
@@ -750,21 +750,21 @@ describe('страница /queue (полная очередь, прежний �
   })
 
   it('Host не похож на имя и порт — в CSP не попадает, остаётся \'self\'', async () => {
-    const res = await app.request('/queue', { headers: { Cookie: cookie, Host: "evil.test; script-src *" } })
+    const res = await app.request('/queue/classic', { headers: { Cookie: cookie, Host: "evil.test; script-src *" } })
     expect(res.status).toBe(200)
     expect(scriptSrc(res)).toMatch(/^script-src 'self' 'sha256-[A-Za-z0-9+/]+=*'$/)
   })
 
   it('токен бота открывает страницу и её скрипты заголовком Authorization', async () => {
-    const res = await app.request('/queue', { headers: { Authorization: `Bearer ${owner}` } })
+    const res = await app.request('/queue/classic', { headers: { Authorization: `Bearer ${owner}` } })
     expect(res.status).toBe(200)
     for (const src of srcsOf(await res.text())) {
       expect((await app.request(src, { headers: { Authorization: `Bearer ${owner}` } })).status).toBe(200)
     }
   })
 
-  it('/queue/classic — постоянный редирект на /queue', async () => {
-    const res = await app.request('/queue/classic', { headers: { Cookie: cookie, Host: HOST } })
+  it('/queue/pult — постоянный редирект на /queue', async () => {
+    const res = await app.request('/queue/pult', { headers: { Cookie: cookie, Host: HOST } })
     expect(res.status).toBe(301)
     expect(res.headers.get('location')).toBe('/queue')
   })
@@ -1436,18 +1436,18 @@ describe('OPS-18 AC-5: второй исполнитель серверного 
 })
 
 
-describe('страница /queue — полная очередь, /queue/pult — «Пульт»', () => {
+describe('страница /queue — «Пульт», /queue/classic — полная очередь', () => {
   const HOST = 'ops.example.test:8797'
   const sha256 = (text: string, encoding: 'hex' | 'base64') => createHash('sha256').update(text, 'utf8').digest(encoding)
   const scriptSrc = (res: Response) =>
     (res.headers.get('content-security-policy') ?? '').split('; ').find((d) => d.startsWith('script-src ')) ?? ''
   const srcsOf = (html: string) => [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map((m) => m[1] ?? '')
 
-  it('/queue отдаёт полную страницу со всеми действиями и ссылкой на «Пульт»', async () => {
-    const anon = await app.request('/queue')
+  it('/queue/classic отдаёт полную страницу со всеми действиями и ссылкой на «Пульт»', async () => {
+    const anon = await app.request('/queue/classic')
     expect(anon.status).toBe(302)
     expect(anon.headers.get('location')).toBe('/login?next=%2Fqueue')
-    const res = await app.request('/queue', { headers: { Cookie: cookie, Host: HOST } })
+    const res = await app.request('/queue/classic', { headers: { Cookie: cookie, Host: HOST } })
     expect(res.status).toBe(200)
     expect(await res.clone().text()).toMatch(/\.hb-pult \{ display: none; \}/)
     expect(res.headers.get('cache-control')).toBe('no-store')
@@ -1456,21 +1456,21 @@ describe('страница /queue — полная очередь, /queue/pult �
     for (const need of [
       'id="compose-open"', 'id="sec-decision"', 'id="sec-permit"', 'id="layout-btn"', 'id="waiting-btn"',
       'id="oq-history"', 'id="memo-save-dlg"', 'data-save-memo="server"', 'data-save-memo="check"',
-      'id="compose-form"', 'id="reports-open"', 'href="/queue/pult"',
+      'id="compose-form"', 'id="reports-open"', 'href="/queue"',
     ]) expect(html).toContain(need)
     expect(srcsOf(html).some((s) => s.includes('/page.'))).toBe(true)
-    const same = await app.request('/queue/classic', { headers: { Cookie: cookie, Host: HOST } })
-    expect(same.status).toBe(301)
-    expect(same.headers.get('location')).toBe('/queue')
+    const pult = await app.request('/queue/pult', { headers: { Cookie: cookie, Host: HOST } })
+    expect(pult.status).toBe(301)
+    expect(pult.headers.get('location')).toBe('/queue')
   })
 
-  it('«Пульт» на /queue/pult: новый каркас, скрипт файлом с хэшем, CSP по хэшу темы', async () => {
-    const anon = await app.request('/queue/pult')
+  it('«Пульт» на /queue: новый каркас, скрипт файлом с хэшем, CSP по хэшу темы', async () => {
+    const anon = await app.request('/queue')
     expect(anon.status).toBe(302)
-    expect(anon.headers.get('location')).toBe('/login?next=%2Fqueue%2Fpult')
+    expect(anon.headers.get('location')).toBe('/login?next=%2Fqueue')
     expect(safeLoginNext('/queue/pult')).toBe('/queue/pult')
     expect(safeLoginNext('/queue')).toBe('/queue')
-    const res = await app.request('/queue/pult', { headers: { Cookie: cookie, Host: HOST } })
+    const res = await app.request('/queue', { headers: { Cookie: cookie, Host: HOST } })
     expect(res.status).toBe(200)
     expect(res.headers.get('cache-control')).toBe('no-store')
     const html = await res.text()
@@ -1495,13 +1495,13 @@ describe('страница /queue — полная очередь, /queue/pult �
   })
 
   it('«Пульт» без примера-данных прототипа и с переключателем на полную очередь', async () => {
-    const html = await (await app.request('/queue/pult', { headers: { Cookie: cookie, Host: HOST } })).text()
+    const html = await (await app.request('/queue', { headers: { Cookie: cookie, Host: HOST } })).text()
     const js = await (await app.request(srcsOf(html)[0] ?? '', { headers: { Cookie: cookie } })).text()
     expect(js).not.toContain('console-proto-v2')
     expect(js).toContain('liveDashboardHtml')
     expect(js).toContain('liveWorkHtml')
-    expect(html).toContain('href="/queue"')
-    const classic = await app.request('/queue', { headers: { Cookie: cookie, Host: HOST } })
+    expect(html).toContain('href="/queue/classic"')
+    const classic = await app.request('/queue/classic', { headers: { Cookie: cookie, Host: HOST } })
     expect(classic.status).toBe(200)
     expect(await classic.text()).toContain('<main class="wrap">')
   })
