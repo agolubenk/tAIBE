@@ -114,7 +114,7 @@ describe('VPN-профили (OPS-85)', () => {
     claim = (await (await send(report([]))).json()) as { commands: Array<{ id: number; type: string; target: string }> }
     cmd = claim.commands.find((c) => c.type === 'vpn_revoke' && c.target === 'carol')!
     await deliverResult(cmd.id, 'succeeded', JSON.stringify({ ok: true }))
-    expect((await owner.get('/infra/vpn/profiles?agentId=wg')).json.profiles.find((p: { label: string }) => p.label === 'carol').status).toBe('revoked')
+    expect((await owner.get('/infra/vpn/profiles?agentId=wg&history=1')).json.profiles.find((p: { label: string }) => p.label === 'carol').status).toBe('revoked')
   })
 
   it('вход проверяется: имя устройства, вид, агент, дубль', async () => {
@@ -161,6 +161,19 @@ describe('VPN-профили (OPS-85)', () => {
     expect((await owner.post('/infra/vpn/profiles', { agentId: 'wg2', label: 'temp', kind: 'internal' })).status).toBe(202)
     expect((await owner.del('/admin/agents/wg2')).status).toBe(200)
     expect(await getDb().query.vpnProfiles.findFirst({ where: eq(vpnProfiles.agentId, 'wg2') })).toBeUndefined()
+  })
+
+  it('зависшая выдача истекает через 3 минуты и не блокирует новую', async () => {
+    expect((await owner.post('/infra/vpn/profiles', { agentId: 'wg', label: 'stuck', kind: 'internal' })).status).toBe(202)
+    expect((await owner.post('/infra/vpn/profiles', { agentId: 'wg', label: 'next', kind: 'internal' })).status).toBe(409)
+    const old = new Date(Date.now() - 4 * 60_000)
+    await getDb().update(vpnProfiles).set({ updatedAt: old }).where(eq(vpnProfiles.label, 'stuck'))
+    await getDb().update(commands).set({ requestedAt: old }).where(eq(commands.target, 'stuck'))
+    const listed = await owner.get('/infra/vpn/profiles?agentId=wg')
+    const stuck = listed.json.profiles.find((p: { label: string }) => p.label === 'stuck')
+    expect(stuck).toMatchObject({ status: 'failed' })
+    expect(stuck.error).toContain('3 минуты')
+    expect((await owner.post('/infra/vpn/profiles', { agentId: 'wg', label: 'next', kind: 'internal' })).status).toBe(202)
   })
 
   it('владелец в журнале — без ключей', async () => {

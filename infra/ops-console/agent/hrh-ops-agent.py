@@ -52,6 +52,7 @@ import hmac
 import json
 import os
 import platform
+import queue
 import re
 import socket
 import sys
@@ -93,6 +94,7 @@ except Exception as e:  # noqa: BLE001
 
 AGENT_VERSION = "1.6.0"
 REPORT_PATH = "/api/agent/report"
+DEFAULT_VPN_SOCKET = "/run/hrh-ops-vpn-admin/admin.sock"
 
 
 def env_list(name, default=""):
@@ -122,6 +124,7 @@ class Config:
         self.state_dir = os.environ.get("HRH_STATE_DIR") or os.environ.get("STATE_DIRECTORY") or None
         self.oom = OomJournal(self.state_dir)
         self.vpn_file = os.environ.get("OPS_VPN_FILE", "").strip() or "/run/hrh-ops-vpn/vpn.json"
+        self.vpn_socket = os.environ.get("OPS_VPN_ADMIN_SOCKET", "").strip() or DEFAULT_VPN_SOCKET
         self.vpn_peers = os.environ.get("OPS_VPN_PEERS", "")
         self.vpn_ptr = os.environ.get("OPS_VPN_PTR", "1").strip() != "0"
         try:
@@ -151,7 +154,8 @@ class Executor:
         self.cfg = cfg
         self.lock = threading.Lock()
         self.last_restart = {}
-        self.vpn_lock = threading.Lock()
+        self.vpn_queue = queue.Queue()
+        self.vpn_worker_started = False
         self.running = set()
         self.results = []
         self.wake = threading.Event()
@@ -201,17 +205,64 @@ class Executor:
         text = (out + err).strip()[-1500:] or ("ok" if code == 0 else "код %d" % code)
         self._finish(cid, "succeeded" if code == 0 else "failed", "%s (за %.1f с)" % (text, time.time() - started))
 
+    def _vpn_call(self, request):
+        """Прямой обмен с корневым помощником по unix-сокету (без промежуточного python3 --client)."""
+        path = getattr(self.cfg, "vpn_socket", "") or DEFAULT_VPN_SOCKET
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(60)
+        try:
+            s.connect(path)
+            s.sendall(json.dumps(request, ensure_ascii=False).encode("utf-8") + b"\n")
+            raw = b""
+            while not raw.endswith(b"\n") and len(raw) < 65536:
+                chunk = s.recv(4096)
+                if not chunk:
+                    break
+                raw += chunk
+        finally:
+            s.close()
+        if not raw:
+            return {"error": "пустой ответ помощника"}
+        try:
+            reply = json.loads(raw.decode("utf-8"))
+        except (ValueError, UnicodeError):
+            return {"error": "помощник вернул не JSON"}
+        return reply if isinstance(reply, dict) else {"error": "помощник вернул не объект"}
+
     def _vpn(self, cid, ctype, target):
-        """Выдача/отзыв VPN-профиля (OPS-85): корневой помощник через sudo, конфиг — в ответ консоли."""
-        if ctype == "vpn_revoke":
-            args = ["revoke", target]
-        else:
-            args = ["issue", target, "internal" if ctype == "vpn_issue_internal" else "internet"]
-        log("VPN-профиль: %s %s (команда #%s)" % (args[0], target, cid))
-        with self.vpn_lock:
-            code, out, err = run(["python3", "-I", "/opt/hrh-ops/hrh-ops-vpn-admin.py", "--client"] + args, 60)
-        text = (out or "").strip() or (err or "").strip()[-1500:] or ("код %d" % code)
-        self._finish(cid, "succeeded" if code == 0 else "failed", text)
+        """Выдача/отзыв VPN-профиля (OPS-85): корневой помощник по сокету, конфиг — в ответ консоли."""
+        try:
+            if ctype == "vpn_revoke":
+                request = {"action": "revoke", "label": target}
+            else:
+                request = {"action": "issue", "label": target, "kind": "internal" if ctype == "vpn_issue_internal" else "internet"}
+            log("VPN-профиль: %s %s (команда #%s)" % (request["action"], target, cid))
+            reply = self._vpn_call(request)
+            if "error" in reply:
+                self._finish(cid, "failed", str(reply["error"])[-1500:])
+            else:
+                self._finish(cid, "succeeded", json.dumps(reply, ensure_ascii=False))
+        except Exception as e:  # noqa: BLE001 — поток не должен умирать молча без результата команды
+            log("VPN-профиль: сбой %s (команда #%s): %s" % (target, cid, type(e).__name__))
+            self._finish(cid, "failed", "сбой выдачи VPN-профиля: %s" % e)
+
+    def _vpn_worker(self):
+        while True:
+            cid, ctype, target = self.vpn_queue.get()
+            try:
+                self._vpn(cid, ctype, target)
+            except Exception as e:  # noqa: BLE001
+                log("VPN-профиль: сбой обработчика команды #%s: %s" % (cid, type(e).__name__))
+                self._finish(cid, "failed", "сбой обработки VPN-команды: %s" % e)
+            finally:
+                self.vpn_queue.task_done()
+
+    def _queue_vpn(self, cid, ctype, target):
+        """Один последовательный обработчик: корневой wg-issue.sh меняет wg0.conf, параллельные вызовы не нужны."""
+        if not self.vpn_worker_started:
+            self.vpn_worker_started = True
+            threading.Thread(target=self._vpn_worker, name="vpn-worker", daemon=True).start()
+        self.vpn_queue.put((cid, ctype, target))
 
     def execute(self, commands, known_names):
         for cmd in commands[:5]:
@@ -223,7 +274,7 @@ class Executor:
                     log("отказ в VPN-профиле: недопустимое имя устройства")
                     self._finish(cid, "failed", "недопустимое имя устройства")
                     continue
-                threading.Thread(target=self._vpn, args=(cid, ctype, target), daemon=True).start()
+                self._queue_vpn(cid, ctype, target)
                 continue
             if ctype != "restart":
                 continue
