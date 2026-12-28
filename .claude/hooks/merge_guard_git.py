@@ -19,7 +19,7 @@ import subprocess
 import time
 
 import merge_guard_identity as identity
-from merge_guard_anchor import ANCHOR_KEY, ANCHOR_WRITE, git_file_findings, git_internal, ref_write, refspec_dst, remote_ref
+from merge_guard_anchor import ANCHOR_KEY, ANCHOR_WRITE, git_file_findings, git_internal, ref_write, refspec_dst, refspec_parts, remote_ref
 from merge_guard_shell import CURRENT, SUBST, expand_word, is_lost
 
 MAIN_WRITE = "запись в защищённую ветку (main, основная ветка remote) мимо PR"
@@ -335,7 +335,7 @@ def hits_main(refspec, gdir):
     """Цель refspec — защищённая ветка (protected_branches). Пустая цель (`:`) — matching, маска — может задеть
     main: тоже да. Цель из `$(…)` или неизвестной переменной не видна — тоже да. `$(git branch --show-current)` и
     подобные classify_git заранее заменяет на HEAD (push в папке shell) или на SUBST (`-C` в другую папку)."""
-    dst = refspec.lstrip("+").split(":", 1)[-1]
+    dst = refspec_dst(refspec)
     if SUBST in dst or "$" in dst:
         return True
     if dst in ("HEAD", "@"):
@@ -498,5 +498,5 @@ def classify_git(a, cwd, depth=0, env_config=False, guess=False):
 def explicit_ref(refspec):
     """`src:dst` с видимым dst: не пустой, без маски `*`, не `HEAD`/`@` и без подстановки. Такой dst не меняют ни
     `remote.*.push`, ни `push.default` — белый список push с настройкой (SE-145, как у скрипта в #427)."""
-    _, sep, dst = refspec.lstrip("+").partition(":")
+    dst, sep = refspec_parts(refspec)
     return bool(sep and dst) and "*" not in dst and dst not in ("HEAD", "@") and SUBST not in dst and "$" not in dst

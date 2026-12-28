@@ -357,23 +357,74 @@ def _array_text(text, name, options):
     return [t for opt in options or [()] for t in go(text, opt)][:MAX_SCAN]
 
 
-def substitute(t, env):
+PARAM = re.compile(r"\$\{([^\W\d]\w*)(:?[-=+])([^{}]*)\}")  # `${VAR:-default}`, `${VAR:=default}`, `${VAR:+alt}`
+
+
+def _param_values(m, env, depth):
+    """Варианты значения `${NAME<op>word}` (IDEA-45): известные значения NAME, слово по умолчанию или пусто.
+
+    `:-`/`-`/`:=`/`=` — значение NAME (для `:-`/`:=` пустое — как не заданное), иначе `word`; имя неизвестно — ещё
+    само выражение: его значение может прийти из окружения, и цель push остаётся невидимой. `:+`/`+` — `word`, если
+    NAME задан и (для `:+`) не пуст; имя неизвестно — `word` и пусто, и само выражение. Массивы раскрывает
+    _array_text ниже — здесь их не трогаем."""
+    name, op, word = m.group(1), m.group(2), m.group(3)
+    if name in (env.get(ARR) or {}):
+        return None
+    blind = name in env.get(BLIND, ()) or "*" in env.get(BLIND, ())
+    known = None if blind else env.get(name)
+    colon, kind = op.startswith(":"), op[-1]
+    word_alts = substitute(word, env, depth + 1) if word else [""]
+    if known is None:  # имя не видно: значение из окружения или слово по умолчанию
+        alts = word_alts + [m.group(0)] if kind in "-=" else word_alts + ["", m.group(0)]
+    elif kind in "-=":
+        alts = [w for v in known for w in ([w for w in word_alts] if colon and v == "" else [v])]
+    else:
+        alts = [w for v in known for w in ([w for w in word_alts] if (not colon or v != "") else [""])]
+    return list(dict.fromkeys(alts))[:MAX_SCAN]
+
+
+def _expand_params(text, env, depth=0):
+    """Тексты слова после раскрытия вложенных `${…<op>…}` (самые внутренние — PARAM без `{}` в слове)."""
+    if depth > 6 or "${" not in text:
+        return [text]
+    m = PARAM.search(text)
+    if not m:
+        return [text]
+    head, tail = text[:m.start()], text[m.end():]
+    alts = _param_values(m, env, depth)
+    if alts is None:
+        return [text[:m.end()] + t for t in _expand_params(tail, env, depth)]
+    out = []
+    for a in alts:
+        for rest in _expand_params(tail, env, depth):
+            out.append(head + a + rest)
+            if len(out) >= MAX_SCAN:
+                return out
+    return out
+
+
+def substitute(t, env, _depth=0):
     """Тексты слова t после подстановки известных переменных — по варианту на каждое сочетание значений; ссылки на
-    массивы (`${A[@]}`, `${A[*]}`, `${A[0]}`, `$A`) — по элементам (SE-202)."""
-    texts = [t]
+    массивы (`${A[@]}`, `${A[*]}`, `${A[0]}`, `$A`) — по элементам (SE-202); `${VAR:-default}` и родственные формы —
+    значением VAR или словом по умолчанию (IDEA-45)."""
+    texts = _expand_params(t, env, _depth)
     arrs = env.get(ARR) or {}
-    names = list(dict.fromkeys(VAR.findall(t)))
-    for name in names:  # сначала простые значения: `${A[$i]}` с известным i раскрывается до массива (SE-202)
-        if name in env and name not in arrs:
-            pat = exact(re.escape(name))
-            texts = [pat.sub(lambda _, v=v: v, o) for o in texts for v in env[name]][:MAX_SCAN * 4]
-    for name in names:
-        if name in arrs:
-            texts = [x for o in texts for x in _array_text(o, name, arrs[name])][:MAX_SCAN]  # потолок (SE-202)
-        if name in env:
-            pat = exact(re.escape(name))
-            texts = [pat.sub(lambda _, v=v: v, o) for o in texts for v in env[name]]
-    return [_protect(o) for o in texts]
+    out = []
+    for text in texts:
+        names = list(dict.fromkeys(VAR.findall(text)))
+        variants = [text]
+        for name in names:  # сначала простые значения: `${A[$i]}` с известным i раскрывается до массива (SE-202)
+            if name in env and name not in arrs:
+                pat = exact(re.escape(name))
+                variants = [pat.sub(lambda _, v=v: v, o) for o in variants for v in env[name]][:MAX_SCAN * 4]
+        for name in names:
+            if name in arrs:
+                variants = [x for o in variants for x in _array_text(o, name, arrs[name])][:MAX_SCAN]  # потолок (SE-202)
+            if name in env:
+                pat = exact(re.escape(name))
+                variants = [pat.sub(lambda _, v=v: v, o) for o in variants for v in env[name]]
+        out.extend(variants)
+    return [_protect(o) for o in out]
 
 
 ANY_SEP = r"[\W_]+"  # IFS неизвестен: делим по любому знаку не буквы и не цифры
