@@ -306,7 +306,8 @@ export function registerTools(
   registerTool(
     "create_task",
     {
-      description: "Create a task in a project.",
+      description:
+        "Create a task in a project. The status is a project column slug; list_project_columns returns them, and an invalid status error lists the slugs valid for the project.",
       inputSchema: z.object({
         projectId: nonEmptyString,
         title: nonEmptyString,
@@ -465,7 +466,7 @@ export function registerTools(
     "create_task_comment",
     {
       description:
-        "Add a comment to a task. A linked session sends the groupKey of the card's shared lease: its comment joins the group's dialog on the card (R-026); the lease holder joins it without one.",
+        "Add a comment to a task. A linked session sends the groupKey of the card's shared lease: its comment joins the group's dialog on the card (R-026); the lease holder joins it without one. Pass idempotencyKey on the first attempt and reuse it when retrying an unknown outcome: the repeat returns the first comment and adds no duplicate.",
       inputSchema: z.object({
         taskId: nonEmptyString,
         content: nonEmptyString,
@@ -476,18 +477,33 @@ export function registerTools(
           .max(120)
           .optional()
           .describe("The groupKey of a lease shared by linked sessions."),
+        idempotencyKey: z
+          .string()
+          .trim()
+          .min(1)
+          .max(200)
+          .optional()
+          .describe(
+            "A key for this write. Repeating the call with the same key returns the first comment instead of adding a duplicate; send a new key for each new comment.",
+          ),
       }),
     },
-    async (args) =>
-      run(() =>
-        withHeaders(
-          client,
-          args.groupKey ? { [GROUP_HEADER]: args.groupKey } : {},
-        ).json(`/api/comment/${encodeURIComponent(args.taskId)}`, {
-          method: "POST",
-          body: JSON.stringify({ content: args.content }),
-        }),
-      ),
+    async (args) => {
+      const headers: Record<string, string> = {};
+      if (args.groupKey) headers[GROUP_HEADER] = args.groupKey;
+      if (args.idempotencyKey) {
+        headers["Idempotency-Key"] = args.idempotencyKey;
+      }
+      return run(() =>
+        withHeaders(client, headers).json(
+          `/api/comment/${encodeURIComponent(args.taskId)}`,
+          {
+            method: "POST",
+            body: JSON.stringify({ content: args.content }),
+          },
+        ),
+      );
+    },
   );
 
   registerTool(
