@@ -75,17 +75,19 @@ export async function expireStaleVpnProfiles(agentId?: string, now = Date.now())
     .update(vpnProfiles)
     .set({ status: 'failed', error: message, updatedAt: new Date(now) })
     .where(and(scope, inArray(vpnProfiles.status, ['pending', 'revoking']), lt(vpnProfiles.updatedAt, cutoff)))
-  await db
-    .update(commands)
-    .set({ status: 'expired', output: message, finishedAt: new Date(now) })
-    .where(
-      and(
-        inArray(commands.agentId, [...new Set(rows.map((r) => r.agentId))]),
-        inArray(commands.target, [...new Set(rows.map((r) => r.label))]),
-        like(commands.type, 'vpn_%'),
-        inArray(commands.status, ['pending', 'claimed']),
-      ),
-    )
+  for (const row of rows) {
+    await db
+      .update(commands)
+      .set({ status: 'expired', output: message, finishedAt: new Date(now) })
+      .where(
+        and(
+          eq(commands.agentId, row.agentId),
+          eq(commands.target, row.label),
+          like(commands.type, 'vpn_%'),
+          inArray(commands.status, ['pending', 'claimed']),
+        ),
+      )
+  }
 }
 
 export async function listVpnProfiles(agentId?: string, opts: { includeRevoked?: boolean; limit?: number } = {}) {
