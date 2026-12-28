@@ -117,3 +117,56 @@ describe('«Пульт»: «Изменить ответ» и «Показать 
     expect(clientJs).toContain("it.state === 'done'")
   })
 })
+
+describe('«Пульт»: приоритеты — поле checks.priority (API), не localStorage', () => {
+  it('владелец ставит важность, агент не может, кривое значение отклоняется', async () => {
+    const id = 'c-parity-prio'
+    expect((await bearer(owner).put(`/db/items/${id}`, { data: { kind: 'check', title: 'Важный пункт' } })).status).toBe(200)
+    const set = await bearer(owner).patch(`/db/checks/${id}`, { data: { priority: 'high', at: '2026-12-28T17:00:00.000Z' } })
+    expect(set.status).toBe(200)
+    expect(set.json.data.priority).toBe('high')
+    expect((await bearer(agent).patch(`/db/checks/${id}`, { data: { priority: 'low' } })).status).toBe(403)
+    expect((await bearer(owner).patch(`/db/checks/${id}`, { data: { priority: 'kinda' } })).status).toBe(422)
+    const stored = await bearer(owner).get(`/db/checks/${id}`)
+    expect(stored.json.data.priority).toBe('high')
+  })
+
+  it('клиент «Пульта»: важность читается из checks и сохраняется через saveChecks', () => {
+    expect(clientJs).toContain('var pc = LIVE.checks[it.id] || {};')
+    expect(clientJs).toContain('if (pc.priority && PRIO_LABEL[pc.priority]) return pc.priority;')
+    expect(clientJs).toContain('saveChecks(pit, { priority: sel.value')
+    expect(clientJs).not.toContain('state.prio[it.id]')
+  })
+})
+
+describe('«Пульт»: входящие — реальные ответы владельца', () => {
+  it('«Принято» закрывает входящее, «Отклонено» пишет заметку, «Отложить» ставит срок возврата', async () => {
+    const id = 'i-parity-inbox'
+    const item = {
+      kind: 'inbox', title: 'Идея', body: 'текст',
+      inbox: {
+        text: 'текст', type: 'bug', urgency: 'queue', severity: 'medium',
+        originKind: 'self', forwarded: false, receivedAt: '2026-12-28T17:00:00.000Z',
+      },
+    }
+    expect((await bearer(owner).put(`/db/items/${id}`, { data: item })).status).toBe(200)
+    const later = await bearer(owner).patch(`/db/items/${id}`, { data: { scheduledAt: '2027-01-05T09:00:00.000Z' } })
+    expect(later.status).toBe(200)
+    expect(later.json.data.scheduledAt).toBe('2027-01-05T09:00:00.000Z')
+    const reject = await bearer(owner).patch(`/db/checks/${id}`, { data: { done: true, note: 'Отклонено', at: '2026-12-28T17:10:00.000Z' } })
+    expect(reject.status).toBe(200)
+    expect(reject.json.data.done).toBe(true)
+    expect(reject.json.data.note).toBe('Отклонено')
+    const accept = await bearer(owner).patch(`/db/checks/${id}`, { data: { done: true, at: '2026-12-28T17:11:00.000Z' } })
+    expect(accept.status).toBe(200)
+    expect(accept.json.data.done).toBe(true)
+    expect((await bearer(owner).get('/db/items?open=1')).json.docs.map((d: { id: string }) => d.id)).not.toContain(id)
+  })
+
+  it('клиент «Пульта»: входящие не пишут выдуманный inboxStatus, а отвечают через saveChecks/snooze', () => {
+    expect(clientJs).toContain('data-ib="accept"')
+    expect(clientJs).toContain("note: 'Отклонено'")
+    expect(clientJs).toContain('snoozeItem(id, new Date(Date.now() + 86400000)')
+    expect(clientJs).not.toContain('inboxStatus: act')
+  })
+})
