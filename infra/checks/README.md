@@ -52,7 +52,9 @@ make check-repo
   the list of the tools in the run, an edit a reviewer must see; `--prune` drops fixed findings, so a return is new.
   Both refuse (exit code 2, the file stays) if a code line of the report is not readable under `--root`: put `--root` on
   the commit of the report. React-doctor paths start at `boards/` (CI runs there); the tool adds the prefix, so `--root`
-  is the repo root for both sources. A report with places and no readable line stops the run (exit code 2). Exit codes: 0 — done, 1 — a send failed, 2 — setup error, 3 — more new findings than `--max`.
+  is the repo root for both sources. A report with places and no readable line stops the run (exit code 2). Sending a
+  new finding needs a run link (`--run-url`, `--run` with `--repo`, or the review report's `_meta`): without it the
+  server cannot tell one run from another and stops commenting after the first one (exit code 2). Exit codes: 0 — done, 1 — a send failed, 2 — setup error, 3 — more new findings than `--max`.
 
 ## Product toggles
 

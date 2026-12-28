@@ -14,6 +14,9 @@ sys.path.insert(0, HERE)
 import findings_to_cards as ftc  # noqa: E402
 
 
+RUN_URL = ("--run-url", "https://github.com/o/r/actions/runs/5")
+
+
 def doctor(*items):
     return {"source": "react-doctor", "findings": [
         {"source": "react-doctor", "rule": rule, "severity": "warn", "file": path, "line": line, "message": msg}
@@ -203,7 +206,8 @@ class Baseline(Base):
         code, summary = self.run_main("--react-doctor", empty, "--write-baseline")
         self.assertEqual((code, summary["baseline"]), (0, 0))
         self.assertEqual(len(ftc.load_baseline(self.baseline)), 0)  # файл записан, а не только напечатан 0
-        code, summary = self.run_main("--react-doctor", today, "--project", "p1",
+        code, summary = self.run_main("--react-doctor", today, "--project", "p1", "--run-url",
+                                      "https://github.com/o/r/actions/runs/5",
                                       post=lambda _b: (200, {"action": "created"}))
         self.assertEqual((code, summary["new"]), (0, 2))  # следующий прогон не падает кодом 2 «нет базовой линии»
 
@@ -276,14 +280,15 @@ class Report(Base):
         self.baseline.write_text(json.dumps({"version": 1, "fingerprints": {}}), encoding="utf-8")
         rd = self.write("rd.json", doctor(("r1", "a.tsx", 1, "m"), ("r2", "a.tsx", 2, "m"), ("r3", "a.tsx", 1, "m")))
         answers = iter([(200, {"action": "created"}), (200, {"action": "commented"}), (500, None)])
-        code, summary = self.run_main("--react-doctor", rd, "--project", "p1", post=lambda body: next(answers))
+        code, summary = self.run_main("--react-doctor", rd, "--project", "p1", *RUN_URL,
+                                      post=lambda body: next(answers))
         self.assertEqual(code, 1)
         self.assertEqual((summary["created"], summary["commented"], summary["failed"]), (1, 1, 1))
 
     def test_unknown_action_at_http_200_is_not_a_failure(self):
         self.baseline.write_text(json.dumps({"version": 1, "fingerprints": {}}), encoding="utf-8")
         rd = self.write("rd.json", doctor(("r1", "a.tsx", 1, "m")))
-        code, summary = self.run_main("--react-doctor", rd, "--project", "p1",
+        code, summary = self.run_main("--react-doctor", rd, "--project", "p1", *RUN_URL,
                                       post=lambda _body: (200, {"action": "regression"}))
         self.assertEqual(code, 0)
         self.assertEqual((summary["regression"], summary["failed"]), (1, 0))
@@ -292,9 +297,17 @@ class Report(Base):
         self.baseline.write_text(json.dumps({"version": 1, "fingerprints": {}}), encoding="utf-8")
         rd = self.write("rd.json", doctor(("r", "a.tsx", 1, "m"), ("r", "a.tsx", 1, "m")))
         calls = []
-        self.run_main("--react-doctor", rd, "--project", "p1",
+        self.run_main("--react-doctor", rd, "--project", "p1", *RUN_URL,
                       post=lambda body: calls.append(body) or (200, {"action": "created"}))
         self.assertEqual(len(calls), 1)
+
+    def test_sending_without_a_run_url_is_a_setup_error(self):
+        self.baseline.write_text(json.dumps({"version": 1, "fingerprints": {}}), encoding="utf-8")
+        rd = self.write("rd.json", doctor(("r1", "a.tsx", 1, "m")))
+        calls = []
+        code, _summary = self.run_main("--react-doctor", rd, "--project", "p1",
+                                       post=lambda body: calls.append(body) or (200, {"action": "created"}))
+        self.assertEqual((code, calls), (2, []))  # без runUrl сервер после одного комментария молчит unchanged
 
 
 if __name__ == "__main__":

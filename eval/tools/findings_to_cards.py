@@ -24,9 +24,14 @@ sha256 от инструмента, правила, пути и строки к�
 мешает: отпечатка у неё не бывает, в базовой линии её нет. `--root` должен стоять на коммите отчёта: на другом коммите
 строка читается, но может быть уже другой, и инструмент этого не заметит.
 
+Отправка требует ссылки на прогон: сервер различает прогоны по `runUrl`, и находка без него получает
+дедуп-комментарий лишь один раз, а дальше молча приходит `unchanged`. Ссылку даёт `--run-url`, `--run ID` с
+`--repo` или `_meta` отчёта ревью; без неё новых находок не отправить (код 2).
+
 Коды выхода: 0 — успех или нечего слать; 1 — есть обрывы отправки; 2 — ошибка настройки (нет базовой линии,
 нет `--project`, нет адреса досок, не читается вход или `gh`,
-`--prune`/`--write-baseline` при непрочитанном коде, отчёт, у которого не прочиталось ни одно место); 3 — новых больше `--max` (скорее сломан отпечаток).
+`--prune`/`--write-baseline` при непрочитанном коде, отчёт, у которого не прочиталось ни одно место,
+отправка находки без ссылки на прогон); 3 — новых больше `--max` (скорее сломан отпечаток).
 `--prune` и `--write-baseline` меняют файл базовой линии только в реальном прогоне: с `--dry-run` и при отказе
 по `--max` файл не трогается.
 """
@@ -299,7 +304,8 @@ def main(argv=None, post_factory=None):
     p.add_argument("--run", help="id прогона CI с артефактом react-doctor")
     p.add_argument("--repo", help="owner/name для gh и ссылки на прогон")
     p.add_argument("--review", action="append", default=[], help="вывод glm_pr_review.py")
-    p.add_argument("--run-url", help="ссылка на прогон для карточек и комментариев")
+    p.add_argument("--run-url", help="ссылка на прогон для карточек и комментариев (обязательна для отправки, "
+                                     "если ссылку не дают --run с --repo или _meta ревью)")
     p.add_argument("--root", default=str(ROOT), help="checkout кода находок")
     p.add_argument("--baseline", default=str(BASELINE))
     p.add_argument("--write-baseline", action="store_true")
@@ -355,6 +361,10 @@ def main(argv=None, post_factory=None):
         return 0
     if not args.project:
         print("нужен --project", file=sys.stderr)
+        return 2
+    if any(not f["runUrl"] for f in fresh):
+        print("нужен --run-url (или --run с --repo): без ссылки на прогон сервер не отличит повтор находки от нового "
+              "прогона и после одного комментария молча отвечает unchanged", file=sys.stderr)
         return 2
     try:
         shared = json.loads(SHARED.read_text(encoding="utf-8")).get("boards") or {}
