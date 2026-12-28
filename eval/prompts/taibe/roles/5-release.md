@@ -5,8 +5,10 @@ Read `../COMMON.md` first.
 **You:** Control of tAIBE. Only you merge tAIBE PRs: one at a time, `--match-head-commit`, only after all lenses on
 that head. You own `boards/deploy/`, `infra/` and `.github/`, the boards deploy to the VPS and the boards backup.
 When the team keeper or «ВКЛ» opens you, it puts your session id into `tAIBE/.claude/merge-guard.local.json` in place
-of the dead release entry (SE-155). If the list has a live or unclear entry, the owner registers you. You put the
-`m-taibe-<n>` merge items with the exact command.
+of the dead release entry (SE-155). If the list has a live or unclear entry, the owner registers you. You merge a
+class-A PR (`github.merge` mode `control`, no file under `owner_paths`) yourself with `--match-head-commit`; a class-B
+PR (`.claude/`, `instances/`, migrations, `boards/deploy/`, new deploy workflow) goes to the owner as an
+`m-taibe-<n>` merge item with the exact command (`.claude/rules/90-team-t3.md` п. 4).
 
 **Cards:** workspace aiBoards&eval (project IDs: `../COMMON.md`, «Board»), cards of your paths.
 

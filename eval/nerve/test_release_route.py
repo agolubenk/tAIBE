@@ -66,6 +66,16 @@ class RouteTest(unittest.TestCase):
         release_route.route(ctx(merge), 7, p)
         return p["route"], gh
 
+    def test_live_taibe_classes_a_and_b(self):
+        """SE-38: по конфигу tAIBE PR без owner-пути вливает Контроль, с owner-путём — m-пункт."""
+        import products as P
+        cfg = P.config_for("taibe")
+        for files, via in (([f("eval/nerve/x.py")], "control"), ([f(".claude/rules/x.md")], "m")):
+            sources.run = Gh(files)
+            p = {"head": HEAD}
+            release_route.route(types.SimpleNamespace(cfg=cfg), 7, p)
+            self.assertEqual(p["route"]["via"], via, files)
+
     def test_no_merge_block_is_owner_item_without_requests(self):
         for c in (ctx(drop=True), ctx(None), ctx("control"), ctx({"mode": "fast"}),
                   ctx({"mode": "control", "owner_paths": ".claude/"}), ctx({"mode": "control", "owner_paths": [""]})):
