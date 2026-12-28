@@ -24,7 +24,11 @@ import { createApp } from "../../apps/api/src/index";
 import { handleMemberRemoved } from "../../apps/api/src/workspace-members/handle-member-removed";
 import { mockAuthenticatedSession } from "./helpers/auth";
 import { resetTestDatabase } from "./helpers/database";
-import { createWorkspaceMember } from "./helpers/fixtures";
+import {
+  createProjectFixture,
+  createWorkspaceMember,
+} from "./helpers/fixtures";
+import { addTask } from "./helpers/forest";
 import { addWorkspaceMember } from "./helpers/project-access/add-workspace-member";
 
 type Issued = {
@@ -152,6 +156,52 @@ describe("API integration: agents under their own name (R-010)", () => {
 
     const session = await call("GET", "/auth/get-session", issued.key);
     expect(session.status).toBe(200);
+  });
+
+  it("keeps one agent for a session when the harness differs between calls", async () => {
+    const { user, workspace } = await createWorkspaceMember({ role: "owner" });
+    const key = await ownerKey(user.id);
+    const first = (await issue(key, "t3-backend")).body as Issued;
+
+    const otherHarness = await call("POST", "/agent-identity/session", key, {
+      harness: "codex",
+      session: "t3-backend",
+    });
+    expect(otherHarness.status).toBe(200);
+    const second = otherHarness.body as Issued;
+    expect(second.agent.id).toBe(first.agent.id);
+    expect(second.agent.harness).toBe("claude-code");
+
+    const { project } = await createProjectFixture({
+      workspaceId: workspace.id,
+    });
+    const task = await addTask(project.id);
+    const { app } = createApp();
+    const sessionHeaders = (apiKey: string) => ({
+      "content-type": "application/json",
+      "x-api-key": apiKey,
+      "x-t-boards-session": "t3-backend",
+    });
+    const lease = await app.request(`/api/forest/${workspace.id}/leases`, {
+      method: "POST",
+      headers: sessionHeaders(first.key),
+      body: JSON.stringify({ taskId: task.id }),
+    });
+    expect(lease.status).toBe(200);
+    const { fencingToken } = (await lease.json()) as { fencingToken: number };
+
+    const write = await app.request(
+      `/api/forest/${workspace.id}/cards/${task.id}/meta`,
+      {
+        method: "PUT",
+        headers: {
+          ...sessionHeaders(second.key),
+          "x-t-boards-fence": String(fencingToken),
+        },
+        body: JSON.stringify({ branch: "fix/x" }),
+      },
+    );
+    expect(write.status).toBe(200);
   });
 
   it("refuses keys to agents, one-workspace keys and bad labels", async () => {

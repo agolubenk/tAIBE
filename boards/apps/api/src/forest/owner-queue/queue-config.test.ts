@@ -16,6 +16,37 @@ const base = {
   OQ_WORKSPACE_PRODUCTS: "lav=hr-helper,eval=hr-helper",
 };
 
+describe("WORKSPACE_PRODUCTS (TB-207)", () => {
+  it("reads one map: queue and plan products are the workspace's product", () => {
+    const config = readOwnerQueueConfig({
+      ...base,
+      OQ_WORKSPACE_PRODUCTS: "",
+      WORKSPACE_PRODUCTS: "lav=hr-helper, eval=taibe",
+    });
+    expect([...(config?.products ?? [])]).toEqual([
+      ["lav", "hr-helper"],
+      ["eval", "taibe"],
+    ]);
+    expect([...(config?.plan.products ?? [])]).toEqual([
+      ["lav", "hr-helper"],
+      ["eval", "taibe"],
+    ]);
+  });
+
+  it("keeps OQ_PLAN_PRODUCTS as an override of the derived plan product", () => {
+    const config = readOwnerQueueConfig({
+      ...base,
+      OQ_WORKSPACE_PRODUCTS: "",
+      WORKSPACE_PRODUCTS: "lav=hr-helper, eval=taibe",
+      OQ_PLAN_PRODUCTS: "eval=hr-helper",
+    });
+    expect([...(config?.plan.products ?? [])]).toEqual([
+      ["lav", "hr-helper"],
+      ["eval", "hr-helper"],
+    ]);
+  });
+});
+
 describe("OQ_PLAN_PRODUCTS (TB-106)", () => {
   it("plans a mapped workspace under its queue product without the variable", () => {
     const config = readOwnerQueueConfig(base);

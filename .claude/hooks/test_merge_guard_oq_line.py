@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""OPS-88: в oq_agent_status session сессия пишет своё имя, его хвост или свою линию r.<…> — чужую нет.
+"""OPS-88/OPS-132 (SE-140): в oq_agent_status session сессия пишет свою линию r.<…>, а без линии — своё имя или его
+хвост; чужого не пишет.
 
 Сервер очереди узнаёт наследника захвата только по линии (`infra/ops-console/server/queue/store.ts`, LINE), а имя окна
 роли Т3 (`taibe-backend-4rn2`) линией не является.

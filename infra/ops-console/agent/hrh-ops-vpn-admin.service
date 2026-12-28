@@ -1,0 +1,43 @@
+[Unit]
+Description=HR Helper Ops — выдача VPN-профилей по запросу агента (OPS-85)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# root — ради wg-issue.sh: он правит /etc/wireguard/wg0.conf и применяет wg syncconf и iptables.
+User=root
+Group=hrh-ops
+UMask=0027
+Environment=OPS_VPN_ADMIN_SOCKET=/run/hrh-ops-vpn-admin/admin.sock
+ExecStart=/usr/bin/python3 -I /opt/hrh-ops/hrh-ops-vpn-admin.py
+RuntimeDirectory=hrh-ops-vpn-admin
+RuntimeDirectoryMode=0750
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/etc/wireguard
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ReadOnlyPaths=/
+# Чужие секреты процессу не видны: env агента, shadow, ssh, сертификаты, прод и docker.
+InaccessiblePaths=-/etc/hrh-ops-agent.env -/etc/shadow -/etc/gshadow -/etc/ssh -/etc/letsencrypt
+InaccessiblePaths=-/opt/hr-helper -/var/lib/docker -/var/lib/hrh-ops -/run/docker.sock
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectHostname=true
+ProtectClock=true
+RestrictNamespaces=true
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

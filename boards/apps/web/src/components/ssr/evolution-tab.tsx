@@ -24,7 +24,7 @@ export function EvolutionTab({ workspaceId }: { workspaceId: string }) {
   if (timeline.isPending) {
     return (
       <p className="text-muted-foreground px-1 py-8 text-sm">
-        {t("common:loading")}
+        {t("common:empty.loading")}
       </p>
     );
   }

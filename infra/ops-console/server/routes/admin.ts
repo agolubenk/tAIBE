@@ -3,7 +3,7 @@ import { Hono } from 'hono'
 import { and, asc, count, eq, isNull, ne } from 'drizzle-orm'
 import { z } from 'zod'
 import { getDb } from '../db/client'
-import { agentDomains, agents, agentVpn, commands, containers, users } from '../db/schema'
+import { agentDomains, agents, agentVpn, commands, containers, users, vpnProfiles } from '../db/schema'
 import { apiError, type AppEnv } from '../http-types'
 import { requireRole } from '../auth/middleware'
 import { destroyUserSessions } from '../auth/session'
@@ -134,6 +134,7 @@ export const adminRoutes = new Hono<AppEnv>()
     await db.delete(containers).where(eq(containers.agentId, id))
     await db.delete(agentDomains).where(eq(agentDomains.agentId, id))
     await db.delete(agentVpn).where(eq(agentVpn.agentId, id))
+    await db.delete(vpnProfiles).where(eq(vpnProfiles.agentId, id))
     await db
       .update(commands)
       .set({ status: 'expired', output: 'Агент удалён' })

@@ -4,13 +4,15 @@
  */
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { api } from '../../lib/api'
+import { api, errorText } from '../../lib/api'
+import { useAction } from '../../lib/hooks'
 import { useSession } from '../../lib/session'
-import { bytes, bytesPerSec, timeAgo } from '../../lib/format'
-import type { AgentSummary, VpnOwnerData, VpnPeer, VpnSummary, VpnWindow } from '../../lib/types'
+import { bytes, bytesPerSec, fullDateTime, timeAgo } from '../../lib/format'
+import type { AgentSummary, VpnOwnerData, VpnPeer, VpnProfile, VpnProfileKind, VpnSummary, VpnWindow } from '../../lib/types'
 import { StatusBadge } from '../../ui/Badge'
-import { Tabs } from '../../ui/Controls'
+import { Button, Field, Input, Select, Tabs } from '../../ui/Controls'
 import { Empty, LoadError, Panel, Skeleton } from '../../ui/Glass'
+import { useToast } from '../../ui/Toast'
 import ui from '../../ui/styles'
 import s from '../pages.module.css'
 
@@ -176,6 +178,153 @@ function OwnerDestinations({ data, vpn }: { data: VpnOwnerData; vpn: VpnSummary 
   )
 }
 
+const KIND_LABEL: Record<VpnProfileKind, string> = {
+  internal: 'С доступом к ops, admin, queue и d4dev',
+  internet: 'Без доступа к ops, admin, queue и d4dev',
+}
+
+const PROFILE_STATUS: Record<VpnProfile['status'], { status: 'healthy' | 'warning' | 'critical' | 'unknown' | 'pending'; label: string }> = {
+  pending: { status: 'pending', label: 'выдаётся' },
+  active: { status: 'healthy', label: 'активен' },
+  failed: { status: 'critical', label: 'ошибка' },
+  revoking: { status: 'warning', label: 'отзывается' },
+  revoked: { status: 'unknown', label: 'отозван' },
+}
+
+async function downloadProfileConfig(p: VpnProfile): Promise<void> {
+  const r = await api.get<{ label: string; config: string }>(`/infra/vpn/profiles/${p.id}/config`)
+  const url = URL.createObjectURL(new Blob([r.config], { type: 'text/plain' }))
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `${r.label}.conf`
+  document.body.append(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function ProfilesPanel({ agent }: { agent: AgentSummary }) {
+  const [label, setLabel] = useState('')
+  const [kind, setKind] = useState<VpnProfileKind>('internet')
+  const toast = useToast()
+  const q = useQuery({
+    queryKey: ['vpn-profiles', agent.id],
+    queryFn: () => api.get<{ profiles: VpnProfile[] }>(`/infra/vpn/profiles?agentId=${encodeURIComponent(agent.id)}`),
+    refetchInterval: (query) => {
+      const rows = query.state.data?.profiles ?? []
+      return rows.some((p) => p.status === 'pending' || p.status === 'revoking') ? 10_000 : false
+    },
+  })
+  const create = useAction(
+    (body: { agentId: string; label: string; kind: VpnProfileKind }) => api.post('/infra/vpn/profiles', body),
+    { success: 'Профиль заказан — агент выдаст его при следующем отчёте (до ~15 с)', invalidate: [['vpn-profiles', agent.id]] },
+  )
+  const revoke = useAction((id: number) => api.del(`/infra/vpn/profiles/${id}`), {
+    success: 'Отзыв в очереди — агент выполнит его при следующем отчёте',
+    invalidate: [['vpn-profiles', agent.id]],
+  })
+  const [downloading, setDownloading] = useState<number | null>(null)
+  const rows = q.data?.profiles ?? []
+  const submit = () => {
+    if (!label.trim() || create.isPending) return
+    create.mutate({ agentId: agent.id, label: label.trim(), kind }, { onSuccess: () => setLabel('') })
+  }
+  return (
+    <>
+      <div className={s.toolbar}>
+        <h3 className={ui.panelTitle}>VPN-профили</h3>
+      </div>
+      <p className={ui.muted}>
+        Профиль с доступом пускает устройство к ops, admin, queue и d4dev через туннель; профиль без доступа — только в интернет через VPS.
+        Приватный ключ хранится в консоли зашифрованным; скачать конфиг может только владелец, пока профиль активен.
+      </p>
+      <div className={s.toolbar}>
+        <Field label="Имя устройства" hint="Латиница, цифры, точка, подчёркивание и дефис (1–32)">
+          <Input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="iphone-anna" maxLength={32} spellCheck={false} />
+        </Field>
+        <Field label="Вид профиля">
+          <Select value={kind} onChange={(e) => setKind(e.target.value as VpnProfileKind)}>
+            <option value="internal">{KIND_LABEL.internal}</option>
+            <option value="internet">{KIND_LABEL.internet}</option>
+          </Select>
+        </Field>
+        <Button variant="primary" disabled={!label.trim() || create.isPending} busy={create.isPending} onClick={submit}>
+          Выдать профиль
+        </Button>
+      </div>
+      {q.error ? (
+        <LoadError error={q.error} onRetry={() => void q.refetch()} />
+      ) : !q.data ? (
+        <Skeleton height={80} />
+      ) : rows.length === 0 ? (
+        <p className={ui.muted}>Профилей пока нет.</p>
+      ) : (
+        <div className={ui.tableWrap}>
+          <table className={ui.table}>
+            <thead>
+              <tr>
+                <th>Устройство</th>
+                <th>Вид</th>
+                <th>Статус</th>
+                <th>Адрес в туннеле</th>
+                <th>Выдан</th>
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((p) => {
+                const st = PROFILE_STATUS[p.status]
+                return (
+                  <tr key={p.id}>
+                    <td>
+                      <span className={ui.cellMain}>{p.label}</span>
+                      {p.error ? <span className={s.warning}> {p.error}</span> : null}
+                    </td>
+                    <td>{KIND_LABEL[p.kind]}</td>
+                    <td>
+                      <StatusBadge status={st.status} label={st.label} />
+                    </td>
+                    <td className={s.code}>{p.tunnelIp ?? '—'}</td>
+                    <td title={fullDateTime(p.createdAt)}>{timeAgo(p.createdAt)}</td>
+                    <td>
+                      {p.status === 'active' ? (
+                        <span className={ui.row}>
+                          <Button
+                            small
+                            busy={downloading === p.id}
+                            onClick={() => {
+                              setDownloading(p.id)
+                              void downloadProfileConfig(p)
+                                .catch((err) => toast(errorText(err), true))
+                                .finally(() => setDownloading(null))
+                            }}
+                          >
+                            Скачать
+                          </Button>
+                          <Button
+                            small
+                            variant="ghost"
+                            busy={revoke.isPending && revoke.variables === p.id}
+                            onClick={() => {
+                              if (window.confirm(`Отозвать VPN-профиль «${p.label}»? Устройство потеряет доступ.`)) revoke.mutate(p.id)
+                            }}
+                          >
+                            Отозвать
+                          </Button>
+                        </span>
+                      ) : null}
+                    </td>
+                  </tr>
+                )
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </>
+  )
+}
+
 export function VpnPanel({ agent }: { agent: AgentSummary }) {
   const vpn = agent.snapshot?.vpn
   const { can } = useSession()
@@ -186,7 +335,13 @@ export function VpnPanel({ agent }: { agent: AgentSummary }) {
     enabled: owner && Boolean(vpn),
     refetchInterval: 300_000, // агент присылает направления раз в 5 минут
   })
-  if (!vpn) return null
+  if (!vpn) {
+    return owner ? (
+      <Panel title="VPN (WireGuard)">
+        <ProfilesPanel agent={agent} />
+      </Panel>
+    ) : null
+  }
   const drift = agent.snapshot?.receivedAt ? Math.max(0, (Date.now() - agent.snapshot.receivedAt) / 1000) : 0
   const endpoints = owner && q.data?.vpn ? new Map(q.data.vpn.endpoints.map((e) => [e.ip, e.endpoint])) : null
   const online = vpn.peers.filter((p) => p.online).length
@@ -209,6 +364,12 @@ export function VpnPanel({ agent }: { agent: AgentSummary }) {
       ) : (
         <p className={ui.muted}>Направлений ещё нет: агент присылает их со второго снимка сборщика (через ~30 секунд после запуска), дальше — раз в 5 минут.</p>
       )}
+      {owner ? (
+        <>
+          <hr className={ui.divider} />
+          <ProfilesPanel agent={agent} />
+        </>
+      ) : null}
     </Panel>
   )
 }

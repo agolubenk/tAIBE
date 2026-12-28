@@ -1,4 +1,5 @@
-import { eq } from "drizzle-orm";
+import { createHash } from "node:crypto";
+import { and, eq, sql } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import db from "../../database";
 import {
@@ -13,6 +14,74 @@ import createNotification from "../../notification/controllers/create-notificati
 import { parseMentionIds } from "../../utils/parse-mentions";
 import type { DialogMark } from "../../forest/dialog/session-dialog";
 
+const IDEMPOTENCY_KEY_MAX = 200;
+
+type IdempotencyMeta = { key: string; hash: string };
+
+function idempotencyMeta(
+  key: string | undefined,
+  content: string,
+): IdempotencyMeta | undefined {
+  if (!key) return undefined;
+  return {
+    key,
+    hash: createHash("sha256").update(content).digest("hex"),
+  };
+}
+
+function readIdempotency(eventData: unknown): IdempotencyMeta | undefined {
+  if (!eventData || typeof eventData !== "object") return undefined;
+  const meta = (eventData as { idempotency?: unknown }).idempotency;
+  if (!meta || typeof meta !== "object") return undefined;
+  const { key, hash } = meta as { key?: unknown; hash?: unknown };
+  return typeof key === "string" && typeof hash === "string"
+    ? { key, hash }
+    : undefined;
+}
+
+async function insertComment(
+  values: typeof activityTable.$inferInsert,
+  taskId: string,
+  userId: string,
+  idempotency: IdempotencyMeta | undefined,
+) {
+  if (!idempotency) {
+    const [activity] = await db
+      .insert(activityTable)
+      .values(values)
+      .returning();
+    return { activity, replay: false };
+  }
+
+  return db.transaction(async (tx) => {
+    await tx.execute(
+      sql`SELECT pg_advisory_xact_lock(hashtextextended(${`comment-idempotency:${userId}:${idempotency.key}`}, 0))`,
+    );
+    const [existing] = await tx
+      .select()
+      .from(activityTable)
+      .where(
+        and(
+          eq(activityTable.userId, userId),
+          eq(activityTable.type, "comment"),
+          sql`${activityTable.eventData}->'idempotency'->>'key' = ${idempotency.key}`,
+        ),
+      )
+      .limit(1);
+    if (existing) {
+      const stored = readIdempotency(existing.eventData);
+      if (existing.taskId !== taskId || stored?.hash !== idempotency.hash) {
+        throw new HTTPException(409, {
+          message: "Idempotency-Key was already used with a different comment",
+        });
+      }
+      return { activity: existing, replay: true };
+    }
+    const [created] = await tx.insert(activityTable).values(values).returning();
+    return { activity: created, replay: false };
+  });
+}
+
 async function createComment(
   taskId: string,
   userId: string,
@@ -22,32 +91,48 @@ async function createComment(
   author?: AuthorKind,
   // R-026: the comment of a linked session joins its group's dialog.
   dialog?: DialogMark | null,
+  // Idempotency-Key: the same key returns the first comment instead of a copy.
+  idempotencyKey?: string,
 ) {
-  const [activity] = await db
-    .insert(activityTable)
-    .values({
+  const key = idempotencyKey?.trim() || undefined;
+  if (key && key.length > IDEMPOTENCY_KEY_MAX) {
+    throw new HTTPException(400, {
+      message: `Idempotency-Key must be at most ${IDEMPOTENCY_KEY_MAX} characters`,
+    });
+  }
+  const idempotency = idempotencyMeta(key, content);
+  const eventData = {
+    ...authorMark(author),
+    ...(dialog ? { dialog } : {}),
+    ...(idempotency ? { idempotency } : {}),
+  };
+
+  const { activity, replay } = await insertComment(
+    {
       taskId,
       type: "comment",
       userId,
       content,
-      eventData:
-        author || dialog
-          ? { ...authorMark(author), ...(dialog ? { dialog } : {}) }
-          : null,
+      eventData: Object.keys(eventData).length ? eventData : null,
       ...(external
         ? {
             externalUserName: external.userName,
             externalSource: external.source,
           }
         : {}),
-    })
-    .returning();
+    },
+    taskId,
+    userId,
+    idempotency,
+  );
 
   if (!activity) {
     throw new HTTPException(500, {
       message: "Failed to create activity",
     });
   }
+
+  if (replay) return activity;
 
   const [user] = await db
     .select({ name: userTable.name })

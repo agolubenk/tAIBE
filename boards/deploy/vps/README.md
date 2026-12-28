@@ -70,7 +70,7 @@ the tunnel:
 | File | Where it runs | What it does |
 |---|---|---|
 | `wg-setup.sh` | VPS | `wg-setup.sh <public key> <device> split\|full`; `wg-setup.sh --rules` only rewrites and applies the firewall rules (after a change of `.env`). The first run creates wg0 (10.77.0.0/24, UDP 51820) and the rules script. Later runs add a peer and upgrade a wg0 from the first kit. Prints the config block for the device with `MTU = 1380`. A new peer gets a PresharedKey, printed once in that block; a peer that is already there is never given one, since that would cut off the device |
-| `wg-issue.sh` | VPS | `wg-issue.sh <device> split\|full` makes the keypair and the PresharedKey on the VPS and prints a ready profile (stdout) and a QR (stderr). Both carry the device's private key and PresharedKey: save the profile as `(umask 077; ssh root@VPS 'bash /opt/t-boards/wg-issue.sh phone split' > phone.conf)` and delete it after the import, never redirect stderr to a file or a log, and do not run it through an agent, whose transcript would keep the keys. `--revoke <device>` removes the peer |
+| `wg-issue.sh` | VPS | `wg-issue.sh <device> internal\|internet\|split\|full` makes the keypair and the PresharedKey on the VPS and prints a ready profile (stdout) and a QR (stderr). `internal` (alias of `split`) routes only the tunnel subnet — access to ops, admin, queue and d4dev; `internet` is a full-tunnel internet profile that `t-boards-rules.sh` keeps away from the host and its internal services (`/etc/wireguard/t-boards-restricted`, OPS-85). Both carry the device's private key and PresharedKey: save the profile as `(umask 077; ssh root@VPS 'bash /opt/t-boards/wg-issue.sh phone internal' > phone.conf)` and delete it after the import, never redirect stderr to a file or a log, and do not run it through an agent, whose transcript would keep the keys. `--revoke <device>` removes the peer |
 | `wg-psk.sh` | VPS | Sets or removes the PresharedKey of one peer by its tunnel address. The address is required. The key never goes into argv or shell history: `ssh -t root@VPS 'bash /opt/t-boards/wg-psk.sh 10.77.0.2'` asks for it with hidden input, or `wg genpsk \| tee >(pbcopy) \| ssh root@VPS 'bash /opt/t-boards/wg-psk.sh 10.77.0.2'`; clear the clipboard after pasting it on the device. Rollback `bash wg-psk.sh --remove 10.77.0.2`. Not through `base64 -d \| bash`: there stdin is the script itself, and wg-psk.sh would read its tail as the key. A failed run leaves `wg0.conf.bak-psk` and prints the rollback, which clears that peer's live key first (an older `wg syncconf` keeps it); the next run stops and prints it again until it is used |
 | `wg-selftest.sh` | Mac | Runs the three scripts above in a privileged container with real iptables. Covers split, full, a re-run, PresharedKey and MTU, the shared lock in all three, wg-psk.sh on the live interface and its refusals, backup retention (idle re-runs, several edits in one second, a clock set back, the stop at the 99th) and file modes, live packets to the memory proxy (only the app gets through, also after a Docker restart and when wg0 starts before Docker), the `install.sh` check of those rules, the first-kit upgrade and stop |
 | `bundle.sh` | Mac | Packs the amd64 image and these files into `t-boards-<tag>.tar` and writes its sha256 |
@@ -85,7 +85,7 @@ the tunnel:
 | `mac/backup-agent.sh` | Mac | `key` / `install` / `remove` for the pull key and the LaunchAgent, which runs every 2 h |
 | `mac/pull-backup.sh` | Mac, launchd | Pulls `latest.dump`, checks the `PGDMP` header, skips duplicates, keeps 14 days |
 | `mac/restore-check.sh` | Mac | AC-004: restores a dump into a throwaway Postgres and prints the row counts. It creates the roles `oq_owner` and `oq_console` before `pg_restore` (a dump does not carry roles) and prints `oq_guards` — the owner-queue write triggers that came back (3 since migration 0085) |
-| `mac/memory-agent.sh` | Mac | `token` / `install` / `check` / `remove` for the read-only claude-mem proxy `mac/memory-proxy.mjs` (LaunchAgent). `token` makes `~/.t-boards-memory/proxy_token` once (600, directory 700) and never prints it. `check` expects 401 without the header, 200 with it and 405 for POST; without the token file, 200 and 405 |
+| `mac/memory-agent.sh` | Mac | `token` / `install` / `check` / `remove` for the read-only claude-mem proxy `mac/memory-proxy.mjs` (LaunchAgent). The proxy listens on the tunnel address and `127.0.0.1` (the Mac does not route its own tunnel address, TB-259); `check` probes loopback. `token` makes `~/.t-boards-memory/proxy_token` once (600, directory 700) and never prints it. `check` expects 401 without the header, 200 with it and 405 for POST; without the token file, 200 and 405 |
 | `mac/memory-token-push.sh` | Mac | `memory-token-push.sh <vps host>` sends that token to `secrets/claude_mem_proxy_token` on ssh's stdin (never argv, stdout or history), then `up -d app` |
 | `selftest.sh` | Mac | Proves the whole kit locally before a delivery |
 | `../check-dist-esm.mjs` | CI (build job), Mac | After `pnpm build`: every relative import in `packages/*/dist` of an ESM package names a file, and every library entry imports under plain Node. Without it an extensionless import (`./index`) passes vitest and typecheck and crash-loops the image |
@@ -124,8 +124,11 @@ timeout). 1 to 6 keys, each a card id (24 lowercase letters and digits), a card 
 `{id, title ≤ 120, project, createdAt}`, never the text. Up to 4 `project=<root>` parameters (a repo folder name such
 as `tAIBE`: Latin letters, digits, `.`, `_`, `-`, no slash) keep the count and the 5 newest inside those claude-mem
 projects and their worktrees `<root>/<topic>`, filtered in the SQL before the 500 window (R-002, TB-58); `tAIBE-old`
-is not `tAIBE`. Without them every project is read. The app sends the workspace's roots from `CLAUDE_MEM_PROJECTS`
-(compose holds the prod map) and, for a workspace without them, asks nothing and answers `reason: "no-product-map"`.
+is not `tAIBE`. Without them every project is read. The app sends the workspace's roots derived from its product in
+`WORKSPACE_PRODUCTS` through the registry (`instances/<slug>.json`, mounted at `/app/instances`) and, for a workspace
+without them, asks nothing and answers `reason: "no-product-map"`. The old `CLAUDE_MEM_PROJECTS` is still read as an
+override for one more release (TB-207) and logs one line that it is deprecated; its compose default keeps only
+Financial terminal, whose product has no entry in `instances/` yet.
 10 requests a second, then 429. 503 `{error}` with
 `unavailable` (no database yet), `schema_changed` (the file is not a database, or claude-mem changed its tables) or
 `busy` (locked). The database is
@@ -171,8 +174,10 @@ proxy is back in rollout mode, and the app's header no longer matters. Rotation:
 
 The mirror is off until `NOTION_MIRROR_WORKSPACE_ID` and `NOTION_MIRROR_DATABASES` are filled in
 `/opt/t-boards/.env` and the token file exists. `bash /opt/t-boards/mirror-setup.sh` does all three. It mirrors into
-the HR Helper / Lavaeon product, which `install.sh` creates. By default it lists «Задачи» and «Ошибки» plus `all`: every other
-database shared with the integration (… → Connections in Notion) is looked up on each run and mirrored after them.
+the HR Helper / Lavaeon product, which `install.sh` creates. By default it mirrors «Задачи» and «Ошибки» only; `all`,
+every other database shared with the integration (… → Connections in Notion), is opt-in via `mirror-setup.sh <ids>,all`,
+and then those databases are looked up on each run and mirrored after them (discovery was turned off 04.11: a stray
+shared database produced duplicate projects).
 If the connect form refuses a database, it now names it: open that database in Notion → ⋯ → Connections and add the
 integration. A wrong token gets its own message.
 
@@ -189,13 +194,14 @@ applies the owner's answer itself. It is off until all four are set:
    work (TB-111).
 2. Put the token into `/opt/t-boards/secrets/oq_token` (0400, owner 1001), never on the command line:
    `install -m 0400 -o 1001 /dev/stdin /opt/t-boards/secrets/oq_token`, then paste and Ctrl-D.
-3. Add to `/opt/t-boards/.env`: `OQ_URL=https://ops.admin.hrhelper.space`, `OQ_TOKEN_NAME=t-boards`,
-   `OQ_WORKSPACE_PRODUCTS=<workspaceId>=hr-helper,<workspaceId>=hr-helper` (Lavaeon and aiBoards&eval; a workspace not
-   listed gets no items, only the t-boards UI). The plan rows follow the board (TB-106) by the plan product: add
-   `OQ_PLAN_PRODUCTS=lth89qy6f8j1greiy4c5cn23=taibe` (aiBoards&eval plans under `w-taibe-*`, its off-plan row is
-   `w-taibe-unplanned`). A workspace not listed there plans under its `OQ_WORKSPACE_PRODUCTS` product; items keep it.
-   Links to the queue (the panel, the «Ход работ» link in the plan item) go to the short address
-   `queue.hrhelper.space`; set `OQ_PUBLIC_URL` in `.env` to override it (`install.sh` keeps the line).
+3. Add to `/opt/t-boards/.env`: `OQ_URL=https://ops.admin.hrhelper.space`, `OQ_TOKEN_NAME=t-boards`, and one
+   `WORKSPACE_PRODUCTS=<workspaceId>=<product>,…` map (TB-207; defaults on prod are aiBoards&eval → `taibe`,
+   Lavaeon → `hr-helper`; a workspace not listed gets no items, only the t-boards UI). Everything else follows the
+   product: its plan rows `w-<product>-*` (`taibe` plans under `w-taibe-*`, its off-plan row is `w-taibe-unplanned`;
+   TB-106), its push-back repo and branch and its claude-mem roots from the registry. The old `OQ_WORKSPACE_PRODUCTS`,
+   `OQ_PLAN_PRODUCTS`, `SSR_PUSH_TARGETS` and `CLAUDE_MEM_PROJECTS` still override for one more release, each logging
+   one line that it is deprecated. Links to the queue (the panel, the «Ход работ» link in the plan item) go to the
+   short address `queue.hrhelper.space`; set `OQ_PUBLIC_URL` to override it, or `QUEUE_DOMAIN`(empty — `OPS_DOMAIN`).
 4. `cd /opt/t-boards && docker compose -p t-boards up -d app`.
 
 `install.sh` keeps the `OQ_*` lines of `.env` on every update. Off again: remove the three lines and `up -d app`.
@@ -204,19 +210,20 @@ While it is off, the journal has one `queue.skip` row per start and «да» wor
 ## SSR push-back (TB-160, TB-116)
 
 The registry pushes approved versions back into the repo of their product (spec RU-9): at night (scheduler
-`10 3 * * *`), and at once after a rollback. Each workspace has its own repo and branch in `SSR_PUSH_TARGETS`; there is
-no default repo. A workspace that is not listed is not pushed, and its versions stay served. It is off until both the
-token file and `SSR_PUSH_TARGETS` are set:
+`10 3 * * *`), and at once after a rollback. Each workspace's repo and branch follow its product in the product
+registry (`instances/<slug>.json`: `github.repo`, its guard branch or `main`); there is no default repo. A workspace
+that is not mapped is not pushed, and its versions stay served. The old `SSR_PUSH_TARGETS` overrides one more release
+(TB-207). It is off until the token file and a product with a repo are set:
 
-1. On GitHub, make a fine-grained token: repository access — only the repos listed in `SSR_PUSH_TARGETS`; permission
-   Contents — read and write. Nothing else.
+1. On GitHub, make a fine-grained token: repository access — only the product repos in `instances/` (or the old
+   `SSR_PUSH_TARGETS`); permission Contents — read and write. Nothing else.
 2. Put it into `/opt/t-boards/secrets/ssr_push_github_token` (0400, owner 1001), never on the command line or the
    screen. In bash on the VPS run the line below, paste the token (it is not echoed) and press Enter:
    `read -rs T && printf '%s\n' "$T" | install -m 0400 -o 1001 /dev/stdin /opt/t-boards/secrets/ssr_push_github_token; unset T`.
    `printf` is a bash builtin, so the token is not in any process's arguments.
-3. Add to `/opt/t-boards/.env`: `SSR_PUSH_TARGETS=<workspaceId>=<owner>/<repo>@<branch>,…` — for example Lavaeon →
-   `HR_Helper-v2@main`, aiBoards&eval → `tAIBE@<branch>`. A malformed entry or a workspace named twice is left out,
-   with one log line.
+3. Map the workspace in `WORKSPACE_PRODUCTS` (see above); its product's entry in `instances/` names the repo and
+   branch. The old form `SSR_PUSH_TARGETS=<workspaceId>=<owner>/<repo>@<branch>,…` still overrides for one more
+   release; a malformed entry or a workspace named twice is left out, with one log line.
 4. `cd /opt/t-boards && docker compose -p t-boards up -d app`.
 5. Check, without printing the token:
    `docker compose -p t-boards exec -T app node -e 'let t = "", e = ""; try { t = require("fs").readFileSync(process.env.SSR_PUSH_GITHUB_TOKEN_FILE, "utf8").trim(); } catch (x) { e = x.code; } console.log(t ? "token: present" : "token: missing " + e, "| targets:", process.env.SSR_PUSH_TARGETS || "(none)")'`.
@@ -231,10 +238,10 @@ The app reads the token file on every push, so a rotation is a new file, with no
 job logs one line `SSR push-back skipped: no GitHub token: …` and a rollback answers `push.reason: "not_configured"`.
 A file that is not one token line (a second line, a space or a control character inside, over 255 characters) counts
 as no token, with the same line.
-`install.sh` keeps the `SSR_PUSH_TARGETS` line of `.env` on every update and logs one line while the token file is
-missing. The old `SSR_PUSH_GITHUB_TOKEN` variable is ignored (the token is in the file only), and so are
-`SSR_PUSH_GITHUB_REPO` and `SSR_PUSH_GITHUB_BRANCH` (one repo for every workspace), each with a log line. Off again:
-delete the token file.
+`install.sh` keeps the `WORKSPACE_PRODUCTS` and `SSR_PUSH_TARGETS` lines of `.env` on every update, ships
+`instances/` to `/opt/t-boards/instances`, and logs one line while the token file is missing. The old
+`SSR_PUSH_GITHUB_TOKEN` variable is ignored (the token is in the file only), and so are `SSR_PUSH_GITHUB_REPO` and
+`SSR_PUSH_GITHUB_BRANCH` (one repo for every workspace), each with a log line. Off again: delete the token file.
 
 ## Sign-in limits and mail (TB-31)
 

@@ -9,6 +9,7 @@ vi.mock("./link-fetch", async (importOriginal) => ({
 }));
 vi.mock("./upsert-source", () => ({ upsertSource }));
 
+import { linkRefusal } from "./link-fetch";
 import { addLinkSource } from "./link-source";
 import { linkFetchesInFlight, withLinkSlot } from "./link-slots";
 
@@ -51,5 +52,22 @@ describe("addLinkSource and the link slots (TB-132)", () => {
     expect(inFlightDuringFetch).toBe(1);
     expect(linkFetchesInFlight("ws-free")).toBe(0);
     expect(upsertSource).toHaveBeenCalledTimes(1);
+  });
+
+  it("logs a refused link by its code, not its URL (TB-257)", async () => {
+    fetchLink.mockRejectedValue(
+      linkRefusal(415, "LINK_CONTENT_TYPE", "Only pages can be added."),
+    );
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await expect(
+      addLinkSource("ws-refused", "https://example.com/secret.pdf"),
+    ).rejects.toMatchObject({ code: "LINK_CONTENT_TYPE" });
+    expect(warn).toHaveBeenCalledWith("Notebook link refused", {
+      code: "LINK_CONTENT_TYPE",
+      workspaceId: "ws-refused",
+    });
+
+    warn.mockRestore();
   });
 });
