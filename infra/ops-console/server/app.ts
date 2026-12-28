@@ -30,6 +30,7 @@ import { MINI_APP_HTML } from './telegram/miniapp'
 import { queueRoutes } from './routes/queue'
 import { queueRustProxy, queueRustRoutes } from './routes/queue-rust'
 import { queueAsset, queuePage } from './queue/page'
+import { pultPage } from './queue/pult'
 import { mirrorFailCount, mirrorIsDisabled } from './queue/oq-mirror'
 import { oqStoreMode } from './queue/qstore'
 import { captureException, sentryEnabled, withSpan, type SentryTarget } from './lib/sentry'
@@ -112,7 +113,8 @@ export function createApp() {
   app.use('/api/oq/v1/*', queueRustProxy)
   app.route('/api/oq/v1', queueRustRoutes)
   app.route('/api/oq/v1', queueRoutes)
-  app.get('/queue', queuePage)
+  app.get('/queue', pultPage)
+  app.get('/queue/classic', queuePage)
   app.get('/queue/assets/:name', queueAsset)
 
   const api = new Hono<AppEnv>()

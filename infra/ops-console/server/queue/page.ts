@@ -144,7 +144,12 @@ export async function queuePage(c: Context) {
 export async function queueAsset(c: Context) {
   const actor = await resolveActor(c.req.header('authorization'), getCookie(c, SESSION_COOKIE))
   if (!actor || notifyOnly(actor)) return c.text('Unauthorized', 401, { 'Cache-Control': 'no-store' })
-  const body = queuePageBuild().assets.get(c.req.param('name') ?? '')
+  const name = c.req.param('name') ?? ''
+  let body = queuePageBuild().assets.get(name)
+  if (body === undefined) {
+    const { pultPageBuild } = await import('./pult')
+    body = pultPageBuild().assets.get(name)
+  }
   if (body === undefined) return c.text('Not Found', 404, { 'Cache-Control': 'no-store' })
   return c.body(body, 200, {
     'Content-Type': 'text/javascript; charset=utf-8',
