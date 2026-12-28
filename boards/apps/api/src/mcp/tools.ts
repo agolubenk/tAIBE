@@ -80,7 +80,7 @@ class ApiClient {
           : typeof body === "string" && body.length > 0
             ? body.slice(0, 500)
             : `HTTP ${res.status}`;
-      throw new Error(`${path}: ${detail}`);
+      throw new Error(`${res.status} ${path}: ${detail}`);
     }
     return body as T;
   }

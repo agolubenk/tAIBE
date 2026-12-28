@@ -254,6 +254,25 @@ describe("MCP tool catalog", () => {
 
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toContain("Task not found");
+    expect(result.content[0].text).toContain("404");
+  });
+
+  it("sends the comment idempotency key as a header", async () => {
+    await call("create_task_comment", {
+      taskId: "t1",
+      content: "Done",
+      idempotencyKey: "idea51-1",
+    });
+
+    expect(lastRequest()).toMatchObject({
+      url: "http://api.test/api/comment/t1",
+      method: "POST",
+      body: { content: "Done" },
+    });
+    const headers = new Headers(
+      (apiFetch.mock.calls.at(-1)?.[1] as RequestInit | undefined)?.headers,
+    );
+    expect(headers.get("idempotency-key")).toBe("idea51-1");
   });
 
   it("journals each call under the bearer's agent id", async () => {
