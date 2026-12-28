@@ -39,7 +39,9 @@ export type DueState = {
   partial?: boolean;
 };
 
-// The state doc stays small (≤ 3 KB): the first rows by rank, 10 cut keys each.
+// The state doc stays small (≈ 3 KB before each row's backlog id `to` is
+// added by withBacklogs; the console's limit is 48 KB): the first rows by
+// rank, 10 cut keys each.
 const STATE_BYTES = 3000;
 const STATE_ROWS = 12;
 const CUT_MAX = 10;
@@ -173,12 +175,11 @@ export function backlogRow(
 export function withBacklogs(
   late: DueRow[],
   plan: PlanRow[],
-  allLate?: ReadonlySet<string>,
+  allLate: ReadonlySet<string>,
 ): DueRow[] {
-  const ids = allLate ?? new Set(late.map((row) => row.id));
   return late.map((due) => {
     const row = plan.find((one) => one.id === due.id);
-    const to = row ? backlogRow(row, plan, ids)?.id : undefined;
+    const to = row ? backlogRow(row, plan, allLate)?.id : undefined;
     return to ? { ...due, to } : due;
   });
 }
@@ -285,8 +286,6 @@ export function dueItemData(input: {
     moveTo: Object.fromEntries(late.map((row) => [row.id, row.eta])),
     // «Держать срок»: the cut cards the body names; the answer moves these.
     due: late,
-    // Each row's backlog is named or absent: applying never discovers a new one.
-    toNamed: true,
     options,
     added: input.today,
     source: DUE_SOURCE,

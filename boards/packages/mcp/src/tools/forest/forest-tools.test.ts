@@ -58,6 +58,26 @@ describe("forest tools", () => {
     });
   });
 
+  it("asks the lease holder to release the card", async () => {
+    const { client, call } = setup({ expiresAt: "2026-10-27T10:01:00.000Z" });
+
+    const result = await call("forest_request_lease_release", {
+      workspaceId: "ws 1",
+      taskId: "t1",
+      session: "dev-2",
+    });
+
+    expect(result.isError).toBe(false);
+    expect(client.json).toHaveBeenCalledWith(
+      "/api/forest/ws%201/leases/request-release",
+      {
+        method: "POST",
+        headers: { "x-t-boards-session": "dev-2" },
+        body: JSON.stringify({ taskId: "t1" }),
+      },
+    );
+  });
+
   it("registers a session's launch line values for its later journal rows", async () => {
     const { call } = setup();
 

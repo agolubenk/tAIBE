@@ -202,3 +202,25 @@ describe("RegistryTab: a single decision names the bytes of the open diff (TB-88
     expect(approveSsrDraft).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("RegistryTab: loading state", () => {
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+  });
+
+  // The key has to exist in en-US (`i18n:check`), or the tab shows "common:loading".
+  it("shows the loading text while the registry is pending", () => {
+    vi.mocked(listSsrEntities).mockReturnValue(new Promise(() => {}));
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    render(
+      <QueryClientProvider client={client}>
+        <RegistryTab workspaceId="ws-1" />
+      </QueryClientProvider>,
+    );
+
+    expect(screen.getByText("common:empty.loading")).toBeInTheDocument();
+  });
+});

@@ -37,6 +37,16 @@ export const releaseLeaseBody = z.object({
   fencingToken: z.number().int().positive(),
 });
 
+export const requestLeaseReleaseBody = z.object({
+  taskId: z.string(),
+});
+
+export const leaseReleaseSchema = z
+  .object({
+    expiresAt: nullableResponseTimestamp,
+  })
+  .openapi("ForestLeaseRelease");
+
 export const leaseGrantSchema = z
   .object({
     taskId: z.string(),

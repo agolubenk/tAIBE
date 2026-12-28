@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import decideApproval from "@/fetchers/forest/decide-approval";
 import { forestKeys } from "@/hooks/queries/forest/forest-keys";
+import { approvalFailWords } from "@/lib/forest/approval-fail";
 import { toast } from "@/lib/toast";
 
 function useDecideApproval(workspaceId: string) {
@@ -16,7 +17,7 @@ function useDecideApproval(workspaceId: string) {
       if (approval.status === "failed") {
         toast.error(
           t("workspace:forest.approvals.toast.failed", {
-            reason: approval.failReason ?? "",
+            reason: approvalFailWords(approval.failReason ?? null, t),
           }),
         );
       } else {

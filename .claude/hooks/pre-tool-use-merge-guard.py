@@ -26,7 +26,7 @@ HOME_GLM = Path.home() / ".glm-code"  # дом GLM Code (eval/tools/glm_role.sh)
 PROJECT_DIR = Path(__file__).resolve().parents[2]
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from merge_guard_git import classify_git, git_file_findings, git_internal, reviewed_test, start_budget  # noqa: E402
+from merge_guard_git import classify_git, git_file_findings, git_internal, reviewed_session_tool, reviewed_test, start_budget  # noqa: E402
 from merge_guard_dirs import DIR_CMDS, copy_state, dir_step, dir_steps, new_state, resolve_dirs  # noqa: E402
 from merge_guard_files import BLIND_RUN, Disk, EDITORS, command_writes, editor_shells, link_findings, opaque, rewritten, write_targets  # noqa: E402
 from merge_guard_targets import write_target_findings  # noqa: E402
@@ -197,7 +197,8 @@ def runs_code(a, exe, cwd, roots, depth, git_env, whole, stdin_files=(), procs=N
         state, path, text = read_script(s, cwd)  # переписанный той же командой — как ненаписанный, но и текущий разбор
         seen = seen or (state != "missing" and not rewritten([s], whole[3] or ()))
         found += [(UNSEEN[state], s)] if state in UNSEEN else []
-        if text is None or reviewed_test(path, a, cwd, whole[3] or ()):  # тест слоя из чистой папки (SE-127)
+        if text is None or reviewed_test(path, a, cwd, whole[3] or ()) or reviewed_session_tool(
+                path, a, cwd, whole[3] or ()):  # тест слоя SE-127; инструменты линии OPS-143
             if s in stdin_files and FALLBACK.search(whole[0]):
                 found.append((STDIN, whole[0][:120]))
             continue

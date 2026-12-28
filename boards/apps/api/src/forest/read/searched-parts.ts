@@ -1,3 +1,4 @@
+import { HISTORY_CONTENT_CHARS } from "../fell/build-log";
 import { upToLastSpace } from "./uncut-text";
 
 // A log's searchText glues its fields with "\n" and is cut at
@@ -11,23 +12,37 @@ import { upToLastSpace } from "./uncut-text";
 // would tell whether a secret before the cut holds it.
 //
 // Each part is a field, or the start of the field that the cut ends, and is
-// found in searchText. A history entry is kept cut at HISTORY_CONTENT_CHARS,
-// while searchText has the whole comment, so the next field is looked up
-// after it, never at a fixed place. A field that is not found ends the
+// found in searchText. A field sits at the place the previous one ends
+// (TB-208 N1): only a history comment kept at HISTORY_CONTENT_CHARS may go
+// on in searchText past its cut text, so only after such a comment is the
+// next field looked up further on. A field that is not found ends the
 // parts: a match after it does not count.
-export function searchedParts(searchText: string, fields: string[]): string[] {
+export type SearchedField = { text: string; tail?: boolean };
+
+export function searchedParts(
+  searchText: string,
+  fields: SearchedField[],
+): string[] {
   const parts: string[] = [];
   let at = 0;
+  let open = false;
   for (const field of fields) {
-    const found = searchText.indexOf(field, at);
+    const found = open
+      ? searchText.indexOf(field.text, at)
+      : searchText.startsWith(field.text, at)
+        ? at
+        : -1;
     if (found >= 0) {
-      parts.push(field);
-      at = found + field.length + 1;
+      parts.push(field.text);
+      at = field.tail
+        ? found + HISTORY_CONTENT_CHARS + 1
+        : found + field.text.length + 1;
+      open = field.tail === true;
       continue;
     }
     const rest = searchText.slice(at);
     // The field that the cut ends: up to its last whitespace (uncut-text.ts).
-    if (rest && field.startsWith(rest)) parts.push(upToLastSpace(rest));
+    if (rest && field.text.startsWith(rest)) parts.push(upToLastSpace(rest));
     break;
   }
   return parts;

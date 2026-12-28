@@ -1603,6 +1603,62 @@
           "tasks"
         ]
       },
+      "WorkspaceColumns": {
+        "type": "object",
+        "properties": {
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "slug": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "columns": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WorkspaceColumn"
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "slug",
+                "name",
+                "columns"
+              ]
+            }
+          }
+        },
+        "required": [
+          "projects"
+        ]
+      },
+      "WorkspaceColumn": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "isFinal": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "isFinal"
+        ]
+      },
       "Column": {
         "type": "object",
         "properties": {
@@ -4137,6 +4193,21 @@
           "revision"
         ]
       },
+      "ForestLeaseRelease": {
+        "type": "object",
+        "properties": {
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "expiresAt"
+        ]
+      },
       "ForestApproval": {
         "type": "object",
         "properties": {
@@ -4681,6 +4752,20 @@
             "format": "date-time",
             "description": "When the scheduler acts on the card next. Read-only; not in the history."
           },
+          "fingerprint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A finding's fingerprint (TB-170): sha256 of the tool, the rule, the path and the normalised fragment. Set once by the finding route; read-only."
+          },
+          "findingSource": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The tool that found it, e.g. react-doctor or review-chain. Improver agents drop react-doctor findings (N-005)."
+          },
           "updatedBy": {
             "type": [
               "string",
@@ -4725,6 +4810,8 @@
           "permanence",
           "permanenceParams",
           "nextDueAt",
+          "fingerprint",
+          "findingSource",
           "updatedBy",
           "updatedAt",
           "revision",
@@ -4898,6 +4985,35 @@
           "attempt"
         ],
         "additionalProperties": false
+      },
+      "ForestFindingResult": {
+        "type": "object",
+        "properties": {
+          "taskId": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "created",
+              "commented",
+              "unchanged"
+            ],
+            "description": "created: a new bug card; commented: a comment on the open card of this fingerprint; unchanged: that card already has this run."
+          },
+          "regressionOf": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A new card for a fingerprint whose last card is closed: the id of that card, linked as related."
+          }
+        },
+        "required": [
+          "taskId",
+          "action",
+          "regressionOf"
+        ]
       },
       "ForestCardHistory": {
         "type": "object",
@@ -5590,6 +5706,20 @@
                 "format": "date-time",
                 "description": "When the scheduler acts on the card next. Read-only; not in the history."
               },
+              "fingerprint": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "A finding's fingerprint (TB-170): sha256 of the tool, the rule, the path and the normalised fragment. Set once by the finding route; read-only."
+              },
+              "findingSource": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The tool that found it, e.g. react-doctor or review-chain. Improver agents drop react-doctor findings (N-005)."
+              },
               "updatedBy": {
                 "type": [
                   "string",
@@ -5633,6 +5763,8 @@
               "permanence",
               "permanenceParams",
               "nextDueAt",
+              "fingerprint",
+              "findingSource",
               "updatedBy",
               "updatedAt",
               "revision",
@@ -5651,6 +5783,12 @@
               "holderKind": {
                 "type": "string"
               },
+              "step": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "expiresAt": {
                 "type": "string",
                 "format": "date-time"
@@ -5659,6 +5797,7 @@
             "required": [
               "holderName",
               "holderKind",
+              "step",
               "expiresAt"
             ],
             "description": "The live lease, if someone works on it now."
@@ -6981,6 +7120,12 @@
                     "holderKind": {
                       "type": "string"
                     },
+                    "step": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "expiresAt": {
                       "type": "string",
                       "format": "date-time"
@@ -6989,6 +7134,7 @@
                   "required": [
                     "holderName",
                     "holderKind",
+                    "step",
                     "expiresAt"
                   ]
                 },
@@ -7231,6 +7377,12 @@
             "holderKind": {
               "type": "string"
             },
+            "step": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "groupKey": {
               "type": [
                 "string",
@@ -7254,6 +7406,7 @@
             "projectName",
             "holderName",
             "holderKind",
+            "step",
             "groupKey",
             "acquiredAt",
             "expiresAt"
@@ -7432,6 +7585,12 @@
                 "kind": {
                   "type": "string"
                 },
+                "step": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "until": {
                   "type": "string",
                   "format": "date-time"
@@ -7440,6 +7599,7 @@
               "required": [
                 "name",
                 "kind",
+                "step",
                 "until"
               ],
               "description": "Who holds the card's lease now."
@@ -7730,6 +7890,106 @@
           "total",
           "items"
         ]
+      },
+      "ForestBugBalance": {
+        "type": "object",
+        "properties": {
+          "settings": {
+            "type": "object",
+            "properties": {
+              "openBugs": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 1,
+                "maximum": 100000,
+                "description": "Open bugs at which the product is over its limit; null — no limit."
+              },
+              "weeklyGrowth": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 1,
+                "maximum": 10000,
+                "description": "Net bug growth over 7 days (new bugs minus closed bugs) at which the product is over its limit; null — no limit."
+              }
+            },
+            "required": [
+              "openBugs",
+              "weeklyGrowth"
+            ],
+            "additionalProperties": false
+          },
+          "openBugs": {
+            "type": "number",
+            "description": "Open bugs in the projects you may open."
+          },
+          "newBugs": {
+            "type": "number",
+            "description": "Bugs created in the last 7 days."
+          },
+          "closedBugs": {
+            "type": "number",
+            "description": "Bugs closed in the last 7 days."
+          },
+          "weeklyGrowth": {
+            "type": "number",
+            "description": "newBugs minus closedBugs; negative when more bugs were closed than created."
+          },
+          "over": {
+            "type": "object",
+            "properties": {
+              "openBugs": {
+                "type": "boolean"
+              },
+              "weeklyGrowth": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "openBugs",
+              "weeklyGrowth"
+            ]
+          }
+        },
+        "required": [
+          "settings",
+          "openBugs",
+          "newBugs",
+          "closedBugs",
+          "weeklyGrowth",
+          "over"
+        ]
+      },
+      "ForestBugBalanceSettings": {
+        "type": "object",
+        "properties": {
+          "openBugs": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 100000,
+            "description": "Open bugs at which the product is over its limit; null — no limit."
+          },
+          "weeklyGrowth": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 10000,
+            "description": "Net bug growth over 7 days (new bugs minus closed bugs) at which the product is over its limit; null — no limit."
+          }
+        },
+        "required": [
+          "openBugs",
+          "weeklyGrowth"
+        ],
+        "additionalProperties": false
       },
       "ForestWipStatus": {
         "type": "object",
@@ -11397,6 +11657,10 @@
             },
             "description": "Points tried in this order after the main one fails (TB-159). The daily cap is shared by all points."
           },
+          "chainVersion": {
+            "type": "string",
+            "description": "Identifies the chain on screen; send it back to save the chain, and a save against another version is refused with 409."
+          },
           "usage": {
             "type": "array",
             "items": {
@@ -11455,6 +11719,7 @@
           "pointCallsToday",
           "failsSinceStart",
           "chain",
+          "chainVersion",
           "usage"
         ]
       },
@@ -11630,6 +11895,12 @@
             },
             "maxItems": 4,
             "description": "The whole chain after the main point, in the order to try it; null removes it, leaving it out keeps it."
+          },
+          "chainVersion": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "The chain version last read; when the stored chain has moved on since, the save is refused with 409 and nothing is written."
           }
         }
       },
@@ -11976,6 +12247,17 @@
             "required": false,
             "description": "Permanent questions (TB-45): none — cards without a category, any — cards with one, or one category.",
             "name": "permanence",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "The cards of one CI or review finding (TB-170): its sha256 fingerprint, closed cards included."
+            },
+            "required": false,
+            "description": "The cards of one CI or review finding (TB-170): its sha256 fingerprint, closed cards included.",
+            "name": "fingerprint",
             "in": "query"
           }
         ],
@@ -17080,6 +17362,17 @@
             "description": "Permanent questions (TB-45): none — cards without a category, any — cards with one, or one category.",
             "name": "permanence",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}$",
+              "description": "The cards of one CI or review finding (TB-170): its sha256 fingerprint, closed cards included."
+            },
+            "required": false,
+            "description": "The cards of one CI or review finding (TB-170): its sha256 fingerprint, closed cards included.",
+            "name": "fingerprint",
+            "in": "query"
           }
         ],
         "responses": {
@@ -19455,6 +19748,71 @@
         }
       }
     },
+    "/column/workspace/{workspaceId}": {
+      "get": {
+        "operationId": "getWorkspaceColumns",
+        "tags": [
+          "Columns"
+        ],
+        "summary": "Get a workspace's columns",
+        "description": "Every project's board columns in a workspace, grouped by project. The Nerve reads this to tell all roles when a column starts or stops closing cards.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "workspaceId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Columns grouped by project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceColumns"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No access to the workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Workspace not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/ApiKeyRateLimited"
+          }
+        }
+      }
+    },
     "/column/{projectId}": {
       "get": {
         "operationId": "getColumns",
@@ -20183,7 +20541,7 @@
           "Activity"
         ],
         "summary": "Create comment",
-        "description": "Add a comment to a task. Equivalent to POST /comment/{taskId}, kept for the activity-feed client.",
+        "description": "Add a comment to a task. Equivalent to POST /comment/{taskId}, kept for the activity-feed client. Send Idempotency-Key to make a retry safe: the same key returns the first comment instead of a second one.",
         "requestBody": {
           "required": true,
           "content": {
@@ -20250,6 +20608,16 @@
           },
           "404": {
             "description": "Task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Idempotency-Key was already used with a different comment",
             "content": {
               "application/json": {
                 "schema": {
@@ -20514,7 +20882,7 @@
           "Comments"
         ],
         "summary": "Create task comment",
-        "description": "Add a comment to a task. Mentions in the content notify the mentioned users, and the assignee is notified too. Returns the stored activity row, which carries no author object -- read the list route for that.",
+        "description": "Add a comment to a task. Mentions in the content notify the mentioned users, and the assignee is notified too. Returns the stored activity row, which carries no author object -- read the list route for that. Send Idempotency-Key to make a retry safe: the same key returns the first comment instead of a second one.",
         "parameters": [
           {
             "schema": {
@@ -20605,6 +20973,16 @@
           },
           "404": {
             "description": "Task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Idempotency-Key was already used with a different comment",
             "content": {
               "application/json": {
                 "schema": {
@@ -27675,7 +28053,7 @@
           "Forest"
         ],
         "summary": "Take or extend a task lease",
-        "description": "Takes the task's lease for a session, extends it for the holder or a session with the same groupKey, or takes over a lapsed one with a higher fencing token. A live lease of someone else answers 409 with the holder's name.",
+        "description": "Takes the task's lease for a session, extends it for the holder or a session with the same groupKey, or takes over a lapsed one with a higher fencing token. A live lease of someone else answers 409 with the holder's name. The default TTL is 60 seconds; renew on each step.",
         "parameters": [
           {
             "schema": {
@@ -27929,6 +28307,89 @@
           },
           "410": {
             "description": "The task was felled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/ApiKeyRateLimited"
+          }
+        }
+      }
+    },
+    "/forest/{workspaceId}/leases/request-release": {
+      "post": {
+        "operationId": "requestForestLeaseRelease",
+        "tags": [
+          "Forest"
+        ],
+        "summary": "Ask the lease holder to release the card within a minute",
+        "description": "Caps the live lease to at most 60 seconds from now. The lease stays with its holder and its fencing token: a working holder renews it on its next step, and a waiting session takes the card when the holder stops renewing.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "workspaceId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "taskId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "taskId"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The capped lease expiry, or null when nobody holds the card",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForestLeaseRelease"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing task:update permission or project access",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Task not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -30134,6 +30595,156 @@
         }
       }
     },
+    "/forest/{workspaceId}/findings": {
+      "post": {
+        "operationId": "reportForestFinding",
+        "tags": [
+          "Forest"
+        ],
+        "summary": "Report a CI or review finding",
+        "description": "TB-170 (S23-4). One call per finding, under a lock on (workspace, fingerprint). An open card with this fingerprint gets a comment, once per runUrl; with no open card a new bug card is made in projectId, linked as related to the last closed card of the fingerprint (a regression). Different fingerprints never merge, and no card is closed automatically.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "workspaceId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "projectId": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64,
+                    "description": "The project of a new bug card."
+                  },
+                  "fingerprint": {
+                    "type": "string",
+                    "pattern": "^[0-9a-f]{64}$",
+                    "description": "sha256 hex of the tool, the rule, the path and the normalised fragment (TB-170)."
+                  },
+                  "source": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9][a-z0-9._-]{0,39}$",
+                    "description": "The tool, e.g. react-doctor or review-chain. Improver agents drop react-doctor findings (N-005)."
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "description": {
+                    "type": "string",
+                    "maxLength": 20000
+                  },
+                  "severity": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 32
+                  },
+                  "files": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 500
+                    },
+                    "maxItems": 20
+                  },
+                  "runUrl": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500,
+                    "description": "The run that saw the finding. A repeat with the same runUrl changes nothing."
+                  }
+                },
+                "required": [
+                  "projectId",
+                  "fingerprint",
+                  "source",
+                  "title",
+                  "description"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "What the finding did",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForestFindingResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body does not pass the schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No task:create in the workspace or no project access",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Workspace or project not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "too_large: the body is over 32 KB",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/ApiKeyRateLimited"
+          }
+        }
+      }
+    },
     "/forest/{workspaceId}/cards/{taskId}/history": {
       "get": {
         "operationId": "getForestCardHistory",
@@ -31984,6 +32595,144 @@
         }
       }
     },
+    "/forest/{workspaceId}/bug-balance": {
+      "get": {
+        "operationId": "getForestBugBalance",
+        "tags": [
+          "Forest"
+        ],
+        "summary": "Bug balance of the product",
+        "description": "Open bugs and the net bug growth over 7 days against the product's limits (R-073). Counted over the projects you may open, like the Pulse.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "workspaceId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The bug balance",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForestBugBalance"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing task:read permission",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/ApiKeyRateLimited"
+          }
+        }
+      },
+      "put": {
+        "operationId": "setForestBugBalance",
+        "tags": [
+          "Forest"
+        ],
+        "summary": "Set the product's bug limits",
+        "description": "The product's main admin sets the limits: people with the workspace's manage-settings permission only, not API keys or agents. Only this key of the workspace metadata changes.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "workspaceId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForestBugBalanceSettings"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The bug balance with the new limits",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForestBugBalance"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid limits",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing permission or not a user session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Workspace not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/ApiKeyRateLimited"
+          }
+        }
+      }
+    },
     "/forest/{workspaceId}/wip-status": {
       "get": {
         "operationId": "getForestWipStatus",
@@ -32878,7 +33627,7 @@
           "Notebook"
         ],
         "summary": "Add or refresh a web page in the notebook",
-        "description": "Fetches one https page a member asked for: every redirect hop and the connected address must be public, whatever KANEO_ALLOW_PRIVATE_WEBHOOK_DESTINATIONS says. HTML, Markdown and plain text only, up to 2 MB and 10 seconds. Two links load at a time per workspace and eight per API process; beyond that 429 LINK_BUSY. Each refusal carries its own code (LINK_*).",
+        "description": "Fetches one https page a member asked for: every redirect hop and the connected address must be public, whatever KANEO_ALLOW_PRIVATE_WEBHOOK_DESTINATIONS says. HTML, Markdown, plain text and PDF only, up to 2 MB (PDF up to 10 MB) and 10 seconds; a PDF's text is read within 10 seconds and 500 pages. Two links load at a time per workspace and eight per API process; beyond that 429 LINK_BUSY. Each refusal carries its own code (LINK_*).",
         "parameters": [
           {
             "schema": {
@@ -32900,7 +33649,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 2048,
-                    "description": "An https page with HTML, Markdown or plain text, up to 2 MB. The same URL again refreshes it."
+                    "description": "An https page with HTML, Markdown, plain text or PDF, up to 2 MB (PDF up to 10 MB). The same URL again refreshes it."
                   }
                 },
                 "required": [
@@ -32962,7 +33711,7 @@
             }
           },
           "415": {
-            "description": "Not HTML, Markdown or plain text; PDF is refused",
+            "description": "Not HTML, Markdown, plain text or PDF",
             "content": {
               "application/json": {
                 "schema": {
@@ -32972,7 +33721,7 @@
             }
           },
           "422": {
-            "description": "Private address, unreachable, timed out, error status or no text",
+            "description": "Private address, unreachable, timed out, error status, damaged or password-protected PDF, or no text",
             "content": {
               "application/json": {
                 "schema": {
@@ -40640,7 +41389,7 @@
             }
           },
           "409": {
-            "description": "The server cannot store a model key",
+            "description": "The server cannot store a model key, the stored key belongs to another address, or the chain version is stale",
             "content": {
               "application/json": {
                 "schema": {

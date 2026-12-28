@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import db, { schema } from "../database";
@@ -107,4 +108,13 @@ export async function writeStoredNotebookModel(
       target: schema.instanceSettingTable.key,
       set: { value: text, updatedBy: actorId, updatedAt: new Date() },
     });
+}
+
+// Identifies the stored chain to a reader, sealed keys included: a save made
+// against another version is refused instead of replacing a point it never saw.
+export function chainVersion(chain: StoredModelPoint[] | undefined): string {
+  return createHash("sha256")
+    .update(JSON.stringify(chain ?? []))
+    .digest("hex")
+    .slice(0, 16);
 }

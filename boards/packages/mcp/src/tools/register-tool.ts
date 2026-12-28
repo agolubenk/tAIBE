@@ -28,6 +28,19 @@ export type RegisterTool = <S extends z.ZodObject>(
   callback: (args: z.output<S>, client: ToolClient) => Promise<CallToolResult>,
 ) => unknown;
 
+// SE-111: the work cycle calls these on every step. Claude Code tool search keeps MCP schemas
+// deferred, so a first call through ToolSearch rewrites the cache; these few load upfront.
+const ALWAYS_LOAD_TOOLS = new Set([
+  "create_task_comment",
+  "forest_acquire_lease",
+  "forest_get_context",
+  "forest_release_lease",
+  "forest_set_work_state",
+  "get_task",
+  "search",
+  "update_task_status",
+]);
+
 // Tools whose answer goes through the R-031 view (etag, filters, budget).
 const READ_TOOLS = new Set([
   "whoami",
@@ -223,6 +236,9 @@ export function createRegisterTool(
         ...config,
         description: withBoardTextRule(name, config.description),
         inputSchema,
+        ...(ALWAYS_LOAD_TOOLS.has(name)
+          ? { _meta: { "anthropic/alwaysLoad": true } }
+          : {}),
       },
       async (args) => {
         if (!onCall) return (await handle(args)).result;
