@@ -38,7 +38,7 @@ class MemQueue {
   readonly writes: string[] = [];
   private clock = Date.parse("2026-11-13T00:00:00Z");
   private readonly races = new Set<string>();
-  private readonly refused = new Set<string>();
+  private readonly refused = new Map<string, string>();
   private readonly rejected = new Set<string>();
   private readonly throttled = new Set<string>();
   // The console before TB-112 part 1 (#156): no dueRef rule, the first move of
@@ -50,8 +50,8 @@ class MemQueue {
     this.races.add(`${collection}/${id}`);
   }
 
-  refuse(collection: QueueCollection, id: string) {
-    this.refused.add(`${collection}/${id}`);
+  refuse(collection: QueueCollection, id: string, message = "refused") {
+    this.refused.set(`${collection}/${id}`, message);
   }
 
   reject(collection: QueueCollection, id: string) {
@@ -157,7 +157,8 @@ class MemQueue {
     if (this.throttled.delete(key)) {
       throw new QueueThrottled("HTTP 429 Слишком много записей");
     }
-    if (this.refused.has(key)) throw new QueueConflict("refused");
+    if (this.refused.has(key))
+      throw new QueueConflict(this.refused.get(key) as string);
     if (this.rejected.has(key)) {
       // As httpQueueClient words it.
       throw new QueueRejected(
@@ -953,6 +954,28 @@ describe("TB-315: «перенести» for 12 rows with long titles", () => {
       `Перенесено строк: 11. Уже нет в плане строк: ${ids[7]}.`,
     );
   });
+
+  it("groups refusals that differ only by the row's own term date", async () => {
+    const queue = twelve(false);
+    const pair = [
+      { id: ids[0] as string, term: "2026-11-13" },
+      { id: ids[1] as string, term: "2026-11-15" },
+    ];
+    for (const { id, term } of pair) {
+      queue.set("work", id, { ...queue.data("work", id), planEnd: term });
+      queue.refuse(
+        "work",
+        id,
+        `owner queue PATCH /db/work/${id}: HTTP 409 planEnd не переписывается. Сдвиг срока позже «${term}» — только по ответу владельца`,
+      );
+    }
+    await run(queue);
+    const note = String(queue.data("checks", ITEM).agentNote);
+    expect(note.startsWith("Перенесено строк: 10.")).toBe(true);
+    expect(note.split("Очередь не приняла перенос: ")).toHaveLength(2);
+    for (const { id } of pair) expect(note).toContain(id);
+    expect(note).toContain("Сдвиг срока позже «срок строки»");
+  });
 });
 
 // 27.11: «Держать срок» was recommended for five rows of hr-helper, moved no
@@ -991,6 +1014,32 @@ describe("TB-269: «Держать срок» that leaves rows late", () => {
     await daily(queue, DAY2);
     expect(queue.data("work", "w-taibe-all").cards).toHaveLength(5);
     expect(queue.data("work", "w-taibe-a").cards).toHaveLength(1);
+  });
+
+  it("keeps the cards when the backlog row appeared after the question", async () => {
+    const queue = new MemQueue();
+    plan(queue);
+    await daily(queue, DAY1);
+    expect(queue.data("items", ITEM).due).toMatchObject([{ id: "w-taibe-a" }]);
+    expect(
+      (queue.data("items", ITEM).due as Record<string, unknown>[])[0],
+    ).not.toHaveProperty("to");
+    allTasks(queue);
+    queue.answer(ITEM, "keep");
+    await daily(queue, DAY2);
+    expect(queue.data("work", "w-taibe-a").cards).toHaveLength(6);
+    expect(queue.data("work", "w-taibe-all").cards).toHaveLength(0);
+    expect(queue.data("items", ITEM).archived).toBe(true);
+    expect(queue.data("work", "taibe-due")).toMatchObject({
+      item: NEXT,
+      applied: false,
+    });
+    expect(queue.data("items", NEXT).due).toMatchObject([
+      { id: "w-taibe-a", to: "w-taibe-all" },
+    ]);
+    expect(String(queue.data("items", NEXT).body)).toMatch(
+      /^Прошлый ответ применён не полностью\. .*Нет строки бэклога/,
+    );
   });
 
   it("applied in part: the next day asks again and says what is left", async () => {
