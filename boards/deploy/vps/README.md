@@ -171,8 +171,10 @@ proxy is back in rollout mode, and the app's header no longer matters. Rotation:
 
 The mirror is off until `NOTION_MIRROR_WORKSPACE_ID` and `NOTION_MIRROR_DATABASES` are filled in
 `/opt/t-boards/.env` and the token file exists. `bash /opt/t-boards/mirror-setup.sh` does all three. It mirrors into
-the HR Helper / Lavaeon product, which `install.sh` creates. By default it lists «Задачи» and «Ошибки» plus `all`: every other
-database shared with the integration (… → Connections in Notion) is looked up on each run and mirrored after them.
+the HR Helper / Lavaeon product, which `install.sh` creates. By default it mirrors «Задачи» and «Ошибки» only; `all`,
+every other database shared with the integration (… → Connections in Notion), is opt-in via `mirror-setup.sh <ids>,all`,
+and then those databases are looked up on each run and mirrored after them (discovery was turned off 04.11: a stray
+shared database produced duplicate projects).
 If the connect form refuses a database, it now names it: open that database in Notion → ⋯ → Connections and add the
 integration. A wrong token gets its own message.
 
