@@ -1,11 +1,21 @@
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vite-plus/test";
 import db, { schema } from "../../apps/api/src/database";
 import {
   cardMetaTable,
   sessionWorkStateTable,
   taskLeaseTable,
 } from "../../apps/api/src/database/forest-schema";
-import { planStore } from "../../apps/api/src/forest/owner-queue/plan-store";
+import {
+  planStore,
+  setNamedLimitForTests,
+} from "../../apps/api/src/forest/owner-queue/plan-store";
 import { resetTestDatabase } from "./helpers/database";
 import {
   createProjectFixture,
@@ -49,6 +59,7 @@ async function lease(taskId: string, expiresAt: Date) {
 
 describe("API integration: owner-queue plan store (TB-106)", () => {
   beforeEach(resetTestDatabase);
+  afterEach(() => setNamedLimitForTests(null));
 
   it("resolves row cards in mapped workspaces only, any key case", async () => {
     const mine = await board();
@@ -175,6 +186,31 @@ describe("API integration: owner-queue plan store (TB-106)", () => {
       product: "hr-helper",
       final: true,
     });
+  });
+
+  it("filters named cards by exact number and slug pairs, and logs a cut search (TB-174)", async () => {
+    const mine = await board();
+    const app = await createProjectFixture({
+      workspaceId: mine.workspace.id,
+      slug: "APP",
+    });
+    await card(mine.project.id, 1, "to-do");
+    await card(mine.project.id, 2, "to-do");
+    await card(app.project.id, 1, "to-do");
+    await card(app.project.id, 2, "to-do");
+    const products = new Map([[mine.workspace.id, "hr-helper"]]);
+
+    const exact = await planStore.named(products, ["TB-2", "APP-1"]);
+    expect(exact.map((c) => c.key).sort()).toEqual(["APP-1", "TB-2"]);
+
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    setNamedLimitForTests(1);
+    const cut = await planStore.named(products, ["TB-2", "APP-1"]);
+    expect(cut).toHaveLength(1);
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("named cards hit the limit 1"),
+    );
+    warn.mockRestore();
   });
 
   it("counts cards closed in 14 days per plan product (TB-112 pace)", async () => {

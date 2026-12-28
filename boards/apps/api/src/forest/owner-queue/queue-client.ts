@@ -18,8 +18,13 @@ export type QueuePage = {
 };
 
 // TB-156: open — only items open to the owner, by the console's own rule
-// (GET /db/items?open=1); ifNoneMatch — the ETag of a cached page.
-export type QueueListOptions = { open?: boolean; ifNoneMatch?: string };
+// (GET /db/items?open=1); ifNoneMatch — the ETag of a cached page; since —
+// only documents updated at or after this time (ms).
+export type QueueListOptions = {
+  open?: boolean;
+  ifNoneMatch?: string;
+  since?: number;
+};
 
 // An attachment of an inbox item, metadata only (ops-console GET /files).
 export type QueueFile = {
@@ -131,13 +136,14 @@ export async function listAll(
   client: QueueClient,
   collection: QueueCollection,
   deadline = Number.POSITIVE_INFINITY,
+  options: QueueListOptions = {},
 ): Promise<ListResult> {
   const docs: QueueDoc[] = [];
   let truncated = false;
   let offset = 0;
   for (let page = 0; page < LIST_PAGES_MAX; page += 1) {
     if (page > 0 && Date.now() > deadline) break;
-    const next = await client.list(collection, offset);
+    const next = await client.list(collection, offset, options);
     docs.push(...next.docs);
     truncated ||= next.truncated;
     if (next.nextOffset === null || next.nextOffset <= offset) {
@@ -228,6 +234,8 @@ export function httpQueueClient(
         offset: String(offset),
       });
       if (options.open) query.set("open", "1");
+      if (options.since !== undefined)
+        query.set("since", String(options.since));
       const path = `/db/${collection}?${query}`;
       const response = await request(
         "GET",
