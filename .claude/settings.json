@@ -102,7 +102,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/pre-tool-use-glm-sandbox.py\" || true",
+            "command": "/bin/sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/hook-python.sh\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/pre-tool-use-glm-sandbox.py\" || true",
             "timeout": 10
           }
         ]
