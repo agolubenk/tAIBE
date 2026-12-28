@@ -3918,11 +3918,17 @@
 			"lease": {
 				"free": "Сейчас никто не работает",
 				"holder": "Держит",
-				"until": "До"
+				"step": "Делает",
+				"until": "До",
+				"release": "Отпусти на минуту",
+				"releaseRequested": "Аренда истекает не позже чем через минуту",
+				"releaseFree": "Сейчас никто не держит карточку",
+				"releaseError": "Не удалось попросить отпустить аренду"
 			},
 			"worker": {
 				"label": "Кто работает над карточкой",
 				"holding": "{{name}} работает",
+				"holdingStep": "{{name}}: {{step}}",
 				"holdingUntil": "Держит карточку до {{time}}",
 				"session": "{{name}}: {{step}}",
 				"sessionAt": "Обновлено {{time}}",

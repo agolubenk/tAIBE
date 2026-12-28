@@ -3744,11 +3744,17 @@
 			"lease": {
 				"free": "Nobody is working on it now",
 				"holder": "Held by",
-				"until": "Until"
+				"step": "Doing",
+				"until": "Until",
+				"release": "Release for a minute",
+				"releaseRequested": "Lease ends in at most a minute",
+				"releaseFree": "Nobody holds the card now",
+				"releaseError": "Could not ask to release the lease"
 			},
 			"worker": {
 				"label": "Who works on the card",
 				"holding": "{{name}} is on it",
+				"holdingStep": "{{name}}: {{step}}",
 				"holdingUntil": "Holds the card until {{time}}",
 				"session": "{{name}}: {{step}}",
 				"sessionAt": "Last update {{time}}",

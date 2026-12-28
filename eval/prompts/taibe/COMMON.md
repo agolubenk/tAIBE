@@ -52,8 +52,10 @@ TB «t-boards» `mf6jpr5wftbgr3z93lvw807v`, SE «supertick-eval» `tl3j7yc2mc7ly
 - Next card: when your card goes to review or merges, run `python3 -I eval/tools/queue_focus.py --plan --product
   taibe`. Take the first item and its lease (`forest_acquire_lease`). If the lease is taken, take the next item.
   After the lease, run `get_task`. If the status is not `new` or `to-do`, release the lease and take the next item.
-- Leases: release the lease in the same step that moves the card to review. Do not renew leases with a cron, a loop
-  or a timer. A hand-off has no leases. Details: `T-BOARDS.md`, «Цикл работы с карточкой», steps 4–5.
+- Leases: the lease is 60 s by default and renews with `forest_acquire_lease` on each step; release it in the same
+  step that moves the card to review. Do not renew leases with a cron, a loop or a timer; when another session holds
+  the card, ask it to release for a minute (`forest_request_lease_release`). A hand-off has no leases. Details:
+  `T-BOARDS.md`, «Цикл работы с карточкой», steps 4–5.
 - Close: Control (role 5) requests the close after the merge. If your merged PR has no `docs/plans/done/` entry for
   the card, add the entry in a docs PR.
 - Switch your lane only for an owner inbox item with `urgency: now`, an inbox alert (always), a production failure
