@@ -136,7 +136,8 @@ export function createApp() {
   api.route('/maintenance', maintenanceRoutes)
   app.route('/api', api)
 
-  app.notFound((c) => c.json({ error: 'Не найдено' }, 404))
+  // code: неизвестный путь — общий сбой клиента очереди, а не отказ по одному документу (TB-335).
+  app.notFound((c) => c.json({ error: 'Не найдено', code: 'not_found' }, 404))
   app.onError((err, c) => {
     if (err instanceof HTTPException) return c.json({ error: err.message }, err.status)
     if (isBusyError(err)) {
