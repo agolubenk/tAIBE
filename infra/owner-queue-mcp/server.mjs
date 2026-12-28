@@ -180,6 +180,9 @@ async function getBriefDoc(collection, id, doc) {
   return doc?.data?.kind === 'inbox' ? { ...out, untrusted: UNTRUSTED_NOTE } : out;
 }
 
+// SE-111: frequent queue tools load upfront in Claude Code, the rest stay behind tool search.
+const ALWAYS_LOAD_TOOLS = new Set(['oq_get', 'oq_agent_status', 'oq_patch']);
+
 const TOOLS = [
   {
     name: 'oq_list',
@@ -454,7 +457,7 @@ async function handle(msg) {
       ...(FALLBACK_NOTE ? { instructions: FALLBACK_NOTE } : {}) });
   }
   if (method === 'ping') return reply(id, {});
-  if (method === 'tools/list') return reply(id, { tools: TOOLS.map(({ run, ...t }) => t) });
+  if (method === 'tools/list') return reply(id, { tools: TOOLS.map(({ run, ...t }) => (ALWAYS_LOAD_TOOLS.has(t.name) ? { ...t, _meta: { 'anthropic/alwaysLoad': true } } : t)) });
   if (method === 'tools/call') {
     const tool = TOOLS.find((t) => t.name === params?.name);
     if (!tool) return reply(id, null, { code: -32602, message: `Нет инструмента ${params?.name}` });
