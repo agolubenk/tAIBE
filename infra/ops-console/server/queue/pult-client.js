@@ -90,6 +90,11 @@
     else document.documentElement.setAttribute('data-theme', state.theme);
     document.getElementById('theme-name').textContent = state.theme === 'auto' ? 'авто' : state.theme === 'dark' ? 'тёмная' : 'светлая';
   }
+  var SEEN_KEY = 'pult-item-seen';
+  var itemSeen = (function () { try { var o = JSON.parse(localStorage.getItem(SEEN_KEY) || '{}'); return o && typeof o === 'object' ? o : {}; } catch (e) { return {}; } })();
+  function saveSeen(){ try { localStorage.setItem(SEEN_KEY, JSON.stringify(itemSeen)); } catch(e){} }
+  function markSeen(it){ if (!it.updated) return; itemSeen[it.id] = { v: it.version || 0, at: it.updatedAt || 0 }; saveSeen(); delete it.updated; }
+  var ST_LABEL = { taken: 'взял', doing: 'в работе', done: 'сделано', blocked: 'ждёт', planned: 'в плане' };
   function done(it){ return !!(state.done[it.id] && state.done[it.id].done); }
   function matches(it){
     if (it.state === 'done' && !state.showDone) return false;
@@ -281,6 +286,8 @@
       }).join('') + '</div>';
     }
     if (it.command) html += '<div class="codewrap"><pre>' + esc(it.command) + '</pre><button class="copy" type="button">Копировать</button></div>';
+    if (it.command2) html += '<div class="codewrap"><pre>' + esc(it.command2) + '</pre><button class="copy" type="button">Копировать</button></div>';
+    if (it.blocked && it.blocked.length) html += '<div class="pult-blocked">Сначала ответьте: ' + esc(it.blocked.join(', ')) + '</div>';
     if (it.proto) html += '<div class="actions" style="margin-bottom:14px"><button class="btn ghost" data-proto type="button">🔗 Открыть прототип</button></div>';
     if (it.prototypes) html += '<div class="actions" style="margin-bottom:14px">' + it.prototypes.map(function(p){
       return '<button class="btn ghost" data-proto="' + esc(p.text) + '" type="button">🔗 ' + esc(p.text) + '</button>';
@@ -1457,6 +1464,12 @@
     var links = linksOf(d);
     if (links.length) item.prototypes = links;
     if (typeof d.expect === 'string' && d.expect.trim()) item.field = 'Ответ: ' + d.expect.trim().slice(0, 200);
+    if (typeof d.after === 'string' && d.after.trim()) item.after = d.after.slice(0, 8000);
+    if (typeof d.cmd2 === 'string' && d.cmd2.trim()) item.command2 = d.cmd2.slice(0, 8000);
+    if (typeof d.after2 === 'string' && d.after2.trim()) item.after2 = d.after2.slice(0, 8000);
+    if (Array.isArray(d.dependsOn)) item.dependsOn = d.dependsOn.filter(function (x) { return typeof x === 'string' && /^[A-Za-z0-9_.~:@+-]{1,80}$/.test(x); }).slice(0, 8);
+    item.version = doc.version || 0;
+    item.updatedAt = doc.updatedAt || 0;
     return item;
   }
 
@@ -1564,6 +1577,23 @@
         openItems.push(it);
       });
       ITEMS = openItems;
+      ITEMS.forEach(function (it) {
+        var cc = LIVE.checks[it.id] || {};
+        if (it.state === 'again') it.meta.unshift('ждёт вас снова');
+        if (cc.agentStatus) it.meta.push((ST_LABEL[cc.agentStatus] || cc.agentStatus) + (cc.agentNote ? ': ' + String(cc.agentNote).slice(0, 80) : ''));
+        if (it.dependsOn && it.dependsOn.length) {
+          var blocked = it.dependsOn.filter(function (dep) { var d = ITEMS.filter(function (x) { return x.id === dep; })[0]; return !d || d.state === 'open'; });
+          if (blocked.length) {
+            it.blocked = blocked.map(function (dep) { var d = ITEMS.filter(function (x) { return x.id === dep; })[0]; return d ? d.title : dep; });
+            blocked.forEach(function (dep) { it.meta.push('ждёт: ' + dep); });
+          }
+        }
+        if (it.version) {
+          var rec = itemSeen[it.id];
+          if (!rec) { itemSeen[it.id] = { v: it.version, at: it.updatedAt || 0 }; saveSeen(); }
+          else if (rec.v !== it.version || rec.at !== (it.updatedAt || 0)) it.updated = true;
+        }
+      });
       INBOX = openItems.filter(function (it) { return it.kind === 'inbox'; }).map(function (it) {
         var d = (LIVE.items.filter(function (x) { return x.id === it.id; })[0] || {}).data || {};
         var c = LIVE.checks[it.id] || {};
@@ -2255,7 +2285,7 @@
         SNOOZE_PERIODS.map(function (p) { return '<button type="button" class="btn ghost" data-snooze-set="' + p[1] + '">' + p[0] + '</button>'; }).join('') + '</div></details>';
     }
     html += '</div>';
-    var ready = !pickOne || (it.grilling ? it.grilling.every(function (q, gi) { return gAns && typeof gAns[gi] === 'number'; }) : !!selOpt);
+    var ready = !(it.blocked && it.blocked.length) && (!pickOne || (it.grilling ? it.grilling.every(function (q, gi) { return gAns && typeof gAns[gi] === 'number'; }) : !!selOpt));
     html += '<div class="actions"><button class="btn primary" data-confirm type="button" ' + (ready ? '' : 'disabled') + '>' + esc(it.confirm) + '</button>' +
       '<button class="btn ghost" data-later type="button">Позже</button>' +
       '<span class="hints">' + (pickOne ? '<kbd>1</kbd>–<kbd>3</kbd> выбрать · ' : '') + '<kbd>↵</kbd> подтвердить</span></div>';
@@ -2275,10 +2305,14 @@
       '<button type="button" data-hist="' + esc(it.id) + '" title="Прежние версии карточки">история</button></span>';
     var prodOpts = PRODUCTS.map(function (p) { return '<option value="' + esc(p.id) + '"' + (p.id === it.product ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('');
     var prodSel = '<label class="pult-prod"><span>Продукт:</span><select data-product="' + esc(it.id) + '">' + prodOpts + '</select></label>';
-    return '<div class="dwrap" data-id="' + esc(it.id) + '"><div class="dk"><span class="badge ' + esc(it.kind) + '">' + esc(it.kindLabel) + '</span>' + meta + '<span style="margin-left:auto">' + mini + '</span></div>' +
+    var updChip = it.updated ? '<span class="chip ok" title="Карточку обновили с прошлого просмотра">обновлено</span>' : '';
+    if (it.updated) markSeen(it);
+    return '<div class="dwrap" data-id="' + esc(it.id) + '"><div class="dk"><span class="badge ' + esc(it.kind) + '">' + esc(it.kindLabel) + '</span>' + updChip + meta + '<span style="margin-left:auto">' + mini + '</span></div>' +
       prodSel + '<h2>' + esc(it.title) + '</h2>' +
       '<p class="txt">' + esc(it.text) + '</p>' +
-      pultBodyHtml(it, sel[it.id], gsel[it.id]) + '</div>';
+      (it.after ? '<p class="txt">' + esc(it.after) + '</p>' : '') +
+      pultBodyHtml(it, sel[it.id], gsel[it.id]) +
+      (it.after2 ? '<p class="txt">' + esc(it.after2) + '</p>' : '') + '</div>';
   }
   bodyHtml = pultBodyHtml;
   detailHtml = pultDetailHtml;

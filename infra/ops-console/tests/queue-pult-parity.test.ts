@@ -170,3 +170,35 @@ describe('«Пульт»: входящие — реальные ответы в�
     expect(clientJs).not.toContain('inboxStatus: act')
   })
 })
+
+describe('«Пульт»: детали пункта — зависимости, статус агента, cmd2/after, «обновлено»', () => {
+  it('items хранит after/cmd2/after2/dependsOn, checks — статус агента', async () => {
+    const id = 'c-parity-detail'
+    const dep = 'c-parity-detail-dep'
+    expect((await bearer(owner).put(`/db/items/${dep}`, { data: { kind: 'check', title: 'Сначала это' } })).status).toBe(200)
+    const put = await bearer(owner).put(`/db/items/${id}`, {
+      data: { kind: 'server', title: 'С двумя шагами', cmd: 'one', after: 'после первого', cmd2: 'two', after2: 'после второго', dependsOn: [dep] },
+    })
+    expect(put.status).toBe(200)
+    const st = await bearer(agent).patch(`/db/checks/${id}`, { data: { agentStatus: 'blocked', agentNote: 'жду вывода', agentBy: 'r.a' } })
+    expect(st.status).toBe(200)
+    const docs = (await bearer(owner).get('/db/items')).json.docs
+    const stored = docs.filter((d: { id: string }) => d.id === id)[0]
+    expect(stored.data.cmd2).toBe('two')
+    expect(stored.data.after2).toBe('после второго')
+    expect(stored.data.dependsOn).toEqual([dep])
+    expect(typeof stored.version).toBe('number')
+    expect(typeof stored.updatedAt).toBe('number')
+  })
+
+  it('клиент «Пульта»: после/команда 2, блокировка зависимостями, статус агента, «ждёт вас снова», «обновлено»', () => {
+    expect(clientJs).toContain('item.command2')
+    expect(clientJs).toContain('item.after2')
+    expect(clientJs).toContain('dependsOn')
+    expect(clientJs).toContain('Сначала ответьте:')
+    expect(clientJs).toContain('ждёт вас снова')
+    expect(clientJs).toContain('pult-item-seen')
+    expect(clientJs).toContain('обновлено')
+    expect(clientJs).toContain('ST_LABEL')
+  })
+})
