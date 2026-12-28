@@ -54,7 +54,7 @@ INCLUDE_ESCAPE = "\0INCLUDE"  # метка в streams: строка include с `
 # Правило coord 12:06/12:07 (#402): в Makefile дерева — слово include в любой строке, `$(eval`, `$(file`, `$(shell`
 # (и `${…}`), `/dev/` в начале слова-пути; метка MAKE_TEXT в streams — и для Makefile, который разбор не прочёл,
 # и для пересборки встроенным правилом (coord 12:19): рядом `имя.*`, `имя,v`, `s.имя`, RCS/, SCCS/; Makefile нет.
-MAKE_TOKENS = re.compile(r"\$[({](?:eval|file|shell)|(?:^|[^A-Za-z0-9_.~/-])/dev/"
+MAKE_TOKENS = re.compile(r"\$[({](?:eval|file|shell)|(?:^|[^A-Za-z0-9_.~/><-])/dev/"
                          r"|(?<![A-Za-z0-9_-])(?:-?include|sinclude)(?![A-Za-z0-9_-])", re.M)
 MAKE_TEXT, MAKE_BASE = "\0MAKETEXT", "\0MAKEBASE"  # MAKE_BASE: Makefile не с основной ветки origin (coord 12:36)
 NOT_ASCII = re.compile(r"[^\x20-\x7e\t]")  # make делит слова по isblank локали: в kk_KZ.PT154 0xA0 — пробел

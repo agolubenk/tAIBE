@@ -573,6 +573,10 @@ for form in ("make check", "make wt-add TRACK=fix NAME=x", "make wt-deps TRACK=f
     why = run("Bash", {"command": form}, cwd=o / "root") or ""
     check(f"SE-135 корневой Makefile, не правило текста: {form!r}: {why[:90]!r}",
           why if "Makefile со словом include" in why else None, False)
+check("SE-105, MAKE_TOKENS: >/dev/null в рецепте — не признак",
+      mg_launch.MAKE_TOKENS.search("all:\n\t@command -v go >/dev/null 2>&1\n") or None, False)
+check("SE-105, MAKE_TOKENS: include /dev/stdin — признак",
+      mg_launch.MAKE_TOKENS.search("include /dev/stdin\n") or None, True)
 # Решение coord 12:19 (#402): make пересобирает Makefile встроенными правилами. Сверено на make 3.81: Makefile старше
 # Makefile.sh — make делает `cat Makefile.sh >Makefile` и читает новый текст; без Makefile — так же. Отказ: рядом с
 # Makefile дерева `имя.*`, `имя,v`, `s.имя`, папка RCS/ или SCCS/; make не находит Makefile (`-f`, по умолчанию,
