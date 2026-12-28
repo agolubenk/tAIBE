@@ -62,11 +62,20 @@ _cands = {}  # строка PATH → [(инструмент, раскрытый 
 _tool_of = {}  # (dev, ino, размер, mtime) → инструмент или None: та же копия не хэшируется дважды
 
 
+def _shim():
+    """Личность /usr/bin/git на macOS: это шим xcrun (тот же файл у /usr/bin/swiftc, python3, …), не git."""
+    try:
+        st = os.stat("/usr/bin/git")
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino) if sys.platform == "darwin" and stat.S_ISREG(st.st_mode) else None
+
+
 def _candidates():
     """Бинарники git/gh из PATH и обычных папок: (инструмент, раскрытый путь, stat) без повторов."""
     path = os.environ.get("PATH", "")
     if path not in _cands:
-        out, seen = [], set()
+        shim, out, seen = _shim(), [], set()
         for d in dict.fromkeys([d for d in path.split(":") if d] + list(FIXED_PATH)):
             for tool in TOOLS:
                 try:
@@ -74,6 +83,8 @@ def _candidates():
                     st = os.stat(real)
                 except OSError:
                     continue
+                if (st.st_dev, st.st_ino) == shim:
+                    continue  # шим xcrun — не личность git (иначе swiftc с PATH=…:$PATH — «git»)
                 if real not in seen and stat.S_ISREG(st.st_mode):
                     seen.add(real)
                     out.append((tool, real, st))
@@ -171,14 +182,14 @@ def members():
     """[(инструмент, путь, (dev, inode), размер)] — набор идентичности (п. 1); один раз за вызов хука."""
     if "members" not in _cache:
         dev = os.environ.get("DEVELOPER_DIR")
-        shim = _stat("/usr/bin/git") if sys.platform == "darwin" else None
+        shim = _shim()
         found = {t: [shutil.which(t)] for t in TOOLS}
         found["git"] += list(GIT_HOMES) + ([os.path.join(dev, "usr/bin/git")] if dev else [])
         out = []
         for tool, paths in found.items():
             for p in dict.fromkeys(os.path.realpath(p) for p in paths if p):
                 st = _stat(p)
-                if st and not (shim and (st.st_dev, st.st_ino) == (shim.st_dev, shim.st_ino)):
+                if st and (st.st_dev, st.st_ino) != shim:
                     out.append((tool, p, (st.st_dev, st.st_ino), st.st_size))
         _cache["members"] = out
     return _cache["members"]
