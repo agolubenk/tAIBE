@@ -1,0 +1,15 @@
+{
+  "get_issue": "api",
+  "list_issues": "api",
+  "get_merge_request": "api",
+  "list_merge_requests": "api",
+  "get_pipeline": "read_pipeline",
+  "list_pipelines": "read_pipeline",
+  "create_branch": "write_repository",
+  "create_or_update_file": "write_repository",
+  "push_files": "write_repository",
+  "create_note": "comment",
+  "create_merge_request_note": "comment",
+  "create_merge_request": "create_mr",
+  "update_merge_request": "create_mr"
+}

@@ -23,6 +23,9 @@
 | `quota/quota.py` | Квоты: запросы на ключ, параллельные сессии, CI-минуты | P1 (FORGE-4) |
 | `quota/test_quota.py` | Тесты квот (stdlib unittest) | — |
 | `quota/quotas.example.json` | Образец правил квот | — |
+| `mcp/facade.py` | MCP-фасад: гейт/прокси перед штатным GitLab MCP (ключ → scope → квота → аудит) | P1 (FORGE-4) |
+| `mcp/test_facade.py` | Тесты фасада (stdlib unittest, фейковый upstream) | — |
+| `mcp/tool_actions.example.json` | Образец таблицы «инструмент MCP → действие ключа» | — |
 
 ## Стенд (P0) — GitLab CE
 
@@ -212,6 +215,23 @@ echo '{"action":"mcp.call","bot":"forge-bot-executor","session":"SCO-1","prompt_
 python3 forge/audit/audit.py --state /var/lib/forge query --session SCO-1 --limit 50
 python3 forge/audit/audit.py --state /var/lib/forge export --out audit-export.jsonl
 python3 forge/audit/audit.py --state /var/lib/forge prune --days 90
+```
+
+## MCP-фасад (P1, срез S4)
+
+`forge/mcp/facade.py` — гейт перед штатным GitLab MCP-сервером: ключ сессии `frg_` (`forge/identity`), scope из
+тела JSON-RPC (метод/инструмент → действие по `tool_actions.example.json`, проект из `arguments.project`),
+квота (`forge/quota`), аудит `mcp.call` до вызова (`forge/audit`), затем проксирование в upstream с сервисным
+токеном из окружения. Клиентский `Authorization` вверх не уходит; `GET /me` — кто я и что мне можно.
+
+```bash
+FORGE_STATE_DIR=/var/lib/forge FORGE_ROLES=forge/identity/roles.json \
+  FORGE_QUOTA_RULES=forge/quota/quotas.json FORGE_UPSTREAM_URL=http://127.0.0.1:8095/mcp \
+  FORGE_UPSTREAM_TOKEN=... python3 forge/mcp/facade.py --port 8090
+python3 -m unittest discover -s forge/mcp -p 'test_*.py'
+curl -sS -H "Authorization: Bearer $FORGE_TOKEN" http://127.0.0.1:8090/me
+curl -sS -H "Authorization: Bearer $FORGE_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' http://127.0.0.1:8090/mcp
 ```
 
 ## Квоты (P1, срез S5)

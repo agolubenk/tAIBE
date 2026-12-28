@@ -47,7 +47,7 @@
 | S1 | Боты-роли + сессионные ключи (TTL, ротация, отзыв, идемпотентность, аудит выдачи) | `forge/identity/` + тесты | — | 0.5 дня (этот PR) |
 | S2 | Вебхук-шина: нормализация issue/MR/pipeline/comment/push, дедуп по delivery-id, маршрутизация подписчикам по виду/проекту, доставка HTTP с HMAC-подписью, ретраи/backoff, DLQ; `forge/gate` (webhook) публикует в шину; событие → аудит; лимиты тела/таймаут/счётчик health без скана файла | `forge/bus/` (+ правка `forge/gate/gate.py`) | S1, S3 | 0.5–1 день |
 | S3 | Журнал аудита: запись действий агента (бот, модель, сессия, хэш промпта, ветка/коммит, задача, источник), запрос/выгрузка, ротация зеркала по размеру (50 МБ → `.1`), retention `prune --days`; общая sqlite и `audit`-таблица с S1 | `forge/audit/` + CLI | S1 | 0.5 дня |
-| S4 | MCP-фасад: гейт/прокси перед штатным GitLab MCP + инструменты, которых нет в штатном; конвейер ключ → scope → квота → аудит → GitLab REST (адаптер с фейком в тестах) | `forge/mcp/` | S1, S3, S5 | 1–1.5 дня |
+| S4 | MCP-фасад: гейт/прокси перед штатным GitLab MCP (сервисный токен из окружения, клиентский `Authorization` вверх не уходит) + `GET /me`; конвейер ключ (S1) → scope (проект/действие) → квота (S5) → аудит `mcp.call` (S3) → upstream | `forge/mcp/` | S1, S3, S5 | 1–1.5 дня |
 | S5 | Квоты: запросы на ключ (минута/сутки, скользящее окно), параллельные сессии на бота (активные ключи роли в `tokens` S1 + один слот на сессию), CI-минуты проекта/сутки (счётчик `ci_add`/`ci_status`, лимит на проект; наполнение из API GitLab — S7); `QuotaExceeded(scope, retry_after)`, счётчики в sqlite с prune | `forge/quota/` | S1 | 0.5 дня |
 | S6 | Бюджеты моделей: `session_id` + `bot` в запросе к llm-gateway, gateway пишет `sha256(промпт)` и событие `model.call` в аудит, отказ при исчерпании бюджета | правки `infra/llm-gateway/` + конфиг | S1, S3 | 0.5 дня |
 | S7 | GitLab-адаптер: провижининг бот-пользователей, выдача/отзыв fine-grained PAT по команде брокера, вебхуки, credential-эндпоинт; только с «да» владельца на реальный GitLab | `forge/identity/gitlab_adapter.py` | S1, стенд P0 | 0.5–1 день |
@@ -56,7 +56,7 @@
 «ветка→MR» замыкается на S4+S7, поэтому S7 держим сразу после фасада.
 
 Статус: S1 — влит (`forge/identity`); S3 — влит (`forge/audit`); S2 — влит (`forge/bus` + вход `forge/gate`);
-S5 — влит (`forge/quota`); остальные — в работе/плане.
+S5 — влит (`forge/quota`); S4 — влит (`forge/mcp`); S6 — в плане.
 
 ## Вне объёма P1
 
@@ -189,3 +189,31 @@ S5 — влит (`forge/quota`); остальные — в работе/план
   `prune --keep-days N`; превышение — JSON `{ok:false, scope, retry_after}` и exit 3, ошибка правил — exit 2.
 - **Кто зовёт**: фасад S4 в процессе (до вызова инструмента); диспетчер/оператор — `admit_session` перед выдачей
   ключа S1.
+
+## Контракт среза S4 (mcp)
+
+- **Конвейер** на `POST /mcp` (прокси в штатный GitLab MCP-сервер): `Authorization: Bearer $FORGE_TOKEN` → ключ
+  S1 (`validate`) → разбор JSON-RPC тела → scope → квота запросов S5 (`consume_request`; превышение → 429 +
+  `Retry-After`) → аудит (S3, fail-closed) → upstream. Заголовки читаются регистронезависимо; `X-Forge-Project` /
+  `X-Forge-Action`, если заданы, сужают доступ и обязаны совпадать с телом (иначе 403).
+- **Scope из тела**: метод `tools/call` → инструмент `params.name` по таблице «инструмент → действие» (встроенная
+  + `FORGE_TOOL_ACTIONS` / `tool_actions.example.json`; неизвестный инструмент — 403) и проект
+  `params.arguments.project` (алиасы `project_path`/`projectPath`/`path_with_namespace` допустимы, но при
+  нескольких должны совпадать — иначе 403; без проекта — 403). Простые методы MCP (`initialize`,
+  `notifications/initialized`, `ping`, `tools/list`, `resources/list`, `prompts/list`) требуют действие `api`.
+  Прочие методы — 403. Невалидное тело/JSON-RPC — 400.
+- **Аудит**: `mcp.call` (`source=mcp`, `bot` из роли, `session`, `project`, `model/branch/commit/task` из
+  `X-Forge-*`, `outcome=<метод|tools/call:инструмент>`) пишется **до** вызова upstream; сбой записи аудита — 503
+  без вызова upstream. Отказы scope — `mcp.denied` (`outcome=<код>:…`).
+- **Прокси**: тело (≤4 МБ, ровно один `Content-Length` — иначе 400/411, chunked запрещён, общий дедлайн чтения 15 с)
+  уходит на `FORGE_UPSTREAM_URL` POST с `Content-Type`/`Accept` клиента и сервисным токеном `FORGE_UPSTREAM_TOKEN`
+  в заголовке `FORGE_UPSTREAM_AUTH_HEADER` (по умолчанию `PRIVATE-TOKEN`); клиентский `Authorization` вверх не
+  уходит, редиректы не выполняются, ответ upstream ≤4 МБ возвращается как есть (больше — 502 JSON), недоступный
+  upstream — 502 JSON.
+- **`GET /me`** — метаданные ключа (без секрета) и имя бота роли; `GET /health` — `{ok, upstream_configured}`;
+  прочие методы — 405 JSON, пути — 404 JSON, ошибки sqlite — 503 JSON.
+- **Запуск** (loopback): `FORGE_STATE_DIR`, `FORGE_ROLES`, `FORGE_QUOTA_RULES`, `FORGE_TOOL_ACTIONS` (опционально),
+  `FORGE_UPSTREAM_URL`, `FORGE_UPSTREAM_TOKEN` (секрет только в окружении), `FORGE_UPSTREAM_AUTH_HEADER`; порт
+  `FORGE_MCP_PORT` (8090).
+- **Свои инструменты** — только то, чего нет в штатном MCP: `/me`; инструменты GitLab (ветка, MR, комментарий,
+  пайплайн, issue) остаются у штатного MCP, фасад — гейт/прокси перед ним.
