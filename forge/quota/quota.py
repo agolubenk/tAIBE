@@ -29,7 +29,7 @@ INT_KEYS = {"requests_per_minute", "requests_per_day", "parallel_sessions"}
 RULE_KEYS = INT_KEYS | {"ci_minutes_per_day"}
 PROJECT_KEYS = {"ci_minutes_per_day"}
 ROLE_KEYS = INT_KEYS
-PROJECT_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+PROJECT_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 DAY = 86400
 MINUTE = 60
 

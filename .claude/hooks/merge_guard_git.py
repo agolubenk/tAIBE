@@ -286,6 +286,49 @@ def reviewed_test(path, a, cwd, written=()):
     return bool(top) and os.path.relpath(d, top) in LAYER_DIRS and all(_trusted_dir(top, t) for t in TRUST_DIRS)
 
 
+SESSION_TOOLS = ("spawn_session.sh", "lineage.py")
+
+
+def reviewed_session_tool(path, a, cwd, written=()):
+    """Служебный запуск линии из eval/tools (spawn_session.sh, lineage.py) агентом — без разбора текста скрипта
+    (OPS-143): запуск наследника и квитанция приёма (`lineage.py ack`) агенту разрешены, а в самом тексте инструментов
+    есть защищённые для хука действия (передача Контроля, окна tmux, `--remotes`), из-за которых разбор давал отказ.
+    Как reviewed_test: только прямой запуск файла из eval/tools — `bash|sh <путь> …`, `python3 [-I] [-B] [-u] <путь> …`
+    или сам исполняемый файл, — папки слоя чисты (дерево основной ветки origin), и команда не пишет в них; остальные
+    слова передаются инструменту как есть. Иначе — обычный разбор."""
+    d, name = os.path.split(path)
+    if name not in SESSION_TOOLS:
+        return False
+    word = None
+    if name == "spawn_session.sh":
+        if a[0] in ("bash", "sh") and len(a) >= 2:
+            word = a[1]
+        elif a[0] != name:
+            return False
+    else:
+        if re.fullmatch(r"python[\d.]*", a[0]) and len(a) >= 2:
+            word = next((w for w in a[1:] if w not in PY_TEST_OPTS), None)
+            if not word:
+                return False
+        elif a[0] != name:
+            return False
+    if word is not None and path not in {os.path.realpath(os.path.join(cwd, os.path.expanduser(w)))
+                                         for w in expand_word(word, cwd)}:
+        return False
+    try:
+        near = set(os.listdir(d)) | set(d.split("/")) | {".", "..", "__pycache__"}
+    except OSError:
+        return False
+    if any(w.startswith("/") or w in near or w.endswith(CODE_EXT) for w in written):  # "/" — ANY merge_guard_files
+        return False
+    try:
+        top = git_out(d, "rev-parse", "--show-toplevel")
+    except GitTimeout:
+        return False
+    top = os.path.realpath(top) if top else ""
+    return bool(top) and os.path.relpath(d, top) == "eval/tools" and all(_trusted_dir(top, t) for t in TRUST_DIRS)
+
+
 def _trusted_dir(top, rel):
     """Папка rel репозитория top (realpath) есть, без ссылок в пути и чиста (clean_dir). Папки нет — нет доверия: тест
     взял бы её код вне репозитория (`$TAIBE_ROOT`, `$HOME/…` — инстанс HR без eval/tools, линза Claude #419, B1)."""

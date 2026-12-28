@@ -264,10 +264,13 @@ def write(path, data, mode):
 
 def host_copies():
     """(копия в ~/.local/bin, исходник слоя): живой контур GLM не зависит от checkout'а и worktree (SE-233).
-    glm-route.py — маршрут сессии GLM Code (16.12, вариант А: один headroom :8787), его зовёт ~/.local/bin/glm-code."""
+    glm-route.py — маршрут сессии GLM Code (16.12, вариант А: один headroom :8787), его зовёт ~/.local/bin/glm-code;
+    glm-code и glm-headroom — тоже из репозитория (OPS-126), а не только на Mac."""
     here, root, dst = Path(__file__).resolve().parent, Path(__file__).resolve().parents[2], home() / ".local" / "bin"
     return [(dst / "glm-tmux", here / "glm_tmux.sh"), (dst / "glm-proxy.mjs", root / "infra/glm-proxy/server.mjs"),
             (dst / "glm-route.py", root / ".claude/scripts/glm_route.py"),
+            (dst / "glm-code", here / "glm_code.sh"),
+            (dst / "glm-headroom", root / "infra/glm-proxy/glm-headroom.sh"),
             # OPS-128: панель z.ai под launchd — вне Desktop (TCC интерпретатора uv) и со своим helper'ом рядом
             (dst / "glm_quota.py", root / ".claude/scripts/glm_quota.py"),
             (dst / "mcp-secret.sh", root / "infra/scripts/dev-ai/mcp-secret.sh")]

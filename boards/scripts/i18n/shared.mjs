@@ -206,3 +206,122 @@ function pruneNamespace(value, prefix, allowedKeys, referenceData) {
 export function formatKeyList(keys) {
   return [...keys].sort((a, b) => a.localeCompare(b));
 }
+
+export async function collectSourceFiles(rootDir) {
+  const entries = await fs.readdir(rootDir, { withFileTypes: true });
+  const files = await Promise.all(
+    entries.map(async (entry) => {
+      const fullPath = path.join(rootDir, entry.name);
+      if (entry.isDirectory()) {
+        return collectSourceFiles(fullPath);
+      }
+
+      if (!/\.(ts|tsx)$/u.test(entry.name)) {
+        return [];
+      }
+
+      return [fullPath];
+    }),
+  );
+
+  return files.flat();
+}
+
+// A comment is not a call site: i18n/index.ts explains the preload rule with
+// `t("ns:key")`, and neither that key nor its namespace exists.
+function stripComments(source) {
+  let out = "";
+  let index = 0;
+
+  while (index < source.length) {
+    const char = source[index];
+    const next = source[index + 1];
+
+    if (char === '"' || char === "'" || char === "`") {
+      out += char;
+      index += 1;
+      while (index < source.length) {
+        const inner = source[index];
+        out += inner;
+        index += 1;
+        if (inner === "\\") {
+          out += source[index] ?? "";
+          index += 1;
+          continue;
+        }
+        if (inner === char) break;
+      }
+      continue;
+    }
+
+    if (char === "/" && next === "/") {
+      while (index < source.length && source[index] !== "\n") index += 1;
+      continue;
+    }
+
+    if (char === "/" && next === "*") {
+      index += 2;
+      while (
+        index < source.length &&
+        !(source[index] === "*" && source[index + 1] === "/")
+      ) {
+        index += 1;
+      }
+      index += 2;
+      continue;
+    }
+
+    out += char;
+    index += 1;
+  }
+
+  return out;
+}
+
+export async function collectUsedKeys(files, knownNamespaces) {
+  const staticKeys = new Set();
+  const dynamicCalls = [];
+  const dynamicPrefixes = [];
+
+  for (const file of files) {
+    const source = stripComments(await fs.readFile(file, "utf8"));
+
+    for (const match of source.matchAll(
+      /\b(?:[\w$]+\.)?t\(\s*(['"])([^'"\\]+)\1/gu,
+    )) {
+      staticKeys.add(match[2]);
+    }
+
+    for (const match of source.matchAll(
+      /\bi18nKey\s*=\s*(['"])([^'"\\]+)\1/gu,
+    )) {
+      staticKeys.add(match[2]);
+    }
+
+    // Keys are not always handed straight to t(): error-handler.ts returns them
+    // as values that error-display.tsx resolves through t(variable). A real
+    // namespace plus a dotted path keeps Tailwind variants, storage keys and
+    // permission statements out, while still reporting an indirect key the
+    // reference has not defined yet.
+    for (const match of source.matchAll(
+      /(['"])([a-z][\w-]*):([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+)\1/gu,
+    )) {
+      if (knownNamespaces.has(match[2])) {
+        staticKeys.add(`${match[2]}:${match[3]}`);
+      }
+    }
+
+    for (const match of source.matchAll(
+      /\b(?:[\w$]+\.)?t\(\s*(`[^`]*\$\{[^`]*\}`|[^'"`\s][^,\n)]*)/gu,
+    )) {
+      const call = match[0].trim();
+      dynamicCalls.push(`${path.relative(repoRoot, file)}: ${call}`);
+      const prefixMatch = call.match(/`([^`$]*)\$\{/u);
+      if (prefixMatch?.[1]) {
+        dynamicPrefixes.push(prefixMatch[1]);
+      }
+    }
+  }
+
+  return { staticKeys, dynamicCalls, dynamicPrefixes };
+}

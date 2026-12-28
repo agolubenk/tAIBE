@@ -499,6 +499,14 @@ class CommandsTest(Base):
         self.ack(line=mid + "1.ab12")                             # другая линия с тем же началом
         self.assertEqual([c for c, _ in L.child_acks(mid)], [mid + ".ab12"])
 
+    def test_procs_skips_exiting_process_without_argv(self):
+        """SE-190: на macOS ps у выходящего процесса вместо аргументов печатает «(Python)» — это уже не живая сессия."""
+        out = ("  700     1   700 S  ttys001 Wed Nov  4 20:00:00 2026 claude --settings /x/genome/backend.json\n"
+               "  701     1   701 Z  ??       Wed Nov  4 20:00:00 2026 (Python)\n"
+               "  702     1   702 S  ??       Wed Nov  4 20:00:00 2026 (Python) -I lineage.py ack\n")
+        with mock.patch.object(L.subprocess, "run", return_value=mock.Mock(stdout=out)):
+            self.assertEqual(sorted(L.Sys().procs()), [700])
+
     def test_retire_outside_claude_is_noop(self):
         with mock.patch.dict(os.environ, {"TAIBE_LINEAGE": PARENT}), mock.patch("sys.stdout", io.StringIO()) as out:
             self.assertEqual(L.main(["retire", "--child", CHILD, "--foreground"], FakeSys([])), 0)
@@ -845,7 +853,9 @@ class RealProcessTest(Base):
         self.assertEqual([p for p in doomed if self.alive(p)], [], text)
         self.assertTrue(self.alive(succ.pid), text)
         self.assertTrue(any(self.alive(p) for p in self.group_and_kids(succ.pid)), text)
-        self.assertIn("окно не трогаю", text)
+        # тест-раннер под tmux — предок поддельного claude ведёт к серверу tmux, поэтому «панель», иначе «окно»
+        self.assertRegex(text, r"(окно|панель) не трогаю")
+        self.assertFalse((self.dir / "osa.log").exists())  # окно не трогали — osascript не звали
 
     def test_successor_crashed_predecessor_kept(self):
         pred = self.spawn(PARENT, "pred")

@@ -1,0 +1,20 @@
+{
+	"_about": "IDEA-65: synthetic canary PII for the staging egress run. Every value is fake: .example is reserved for documentation, the phone has an all-zero subscriber block, and 4111 1111 1111 1111 is the standard test card (passes Luhn, belongs to no one). Read by infra/checks/pii_canary.py and boards/packages/redact/src/index.test.ts; no AI path may send one of them to an external provider.",
+	"canaries": [
+		{
+			"id": "email",
+			"kind": "email",
+			"value": "canary.pii.idea65@staging-canary.example"
+		},
+		{
+			"id": "phone",
+			"kind": "phone",
+			"value": "+7 (900) 000-00-65"
+		},
+		{
+			"id": "card",
+			"kind": "card",
+			"value": "4111 1111 1111 1111"
+		}
+	]
+}

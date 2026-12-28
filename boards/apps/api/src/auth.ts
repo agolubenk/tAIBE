@@ -212,21 +212,23 @@ async function shouldDeliverSignInEmail(email: string) {
   return true;
 }
 
+const productName = "tAI-Boards";
+
 function getAuthEmailCopy(locale?: string | null) {
   const localeKey = getLocaleKey(locale);
 
   if (localeKey === "ru") {
     return {
-      magicLinkSubject: "Ссылка для входа в Kaneo",
-      otpSubject: (otp: string) => `${otp} — код для входа в Kaneo`,
-      passwordResetSubject: "Сброс пароля Kaneo",
+      magicLinkSubject: `Ссылка для входа в ${productName}`,
+      otpSubject: (otp: string) => `${otp} — код для входа в ${productName}`,
+      passwordResetSubject: `Сброс пароля ${productName}`,
     };
   }
 
   return {
-    magicLinkSubject: "Login for Kaneo",
-    otpSubject: (otp: string) => `${otp} is your Kaneo sign-in code`,
-    passwordResetSubject: "Reset your Kaneo password",
+    magicLinkSubject: `Login for ${productName}`,
+    otpSubject: (otp: string) => `${otp} is your ${productName} sign-in code`,
+    passwordResetSubject: `Reset your ${productName} password`,
   };
 }
 

@@ -75,6 +75,26 @@ _SCRUB_RULES: list[tuple[re.Pattern, str]] = [
 ]
 _IPV4 = re.compile(r"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}"
                    r"(?:25[0-5]|2[0-4]\d|1?\d?\d)(?!\d)(?!\.\d)")
+# IDEA-65: a bank card with a valid Luhn check is PII like an e-mail or phone.
+_CARD = re.compile(r"(?<![\dA-Za-z])(?:\d[ -]?){12,18}\d(?![\dA-Za-z])")
+
+
+def _luhn(digits: str) -> bool:
+    total, double = 0, False
+    for ch in reversed(digits):
+        d = int(ch)
+        if double:
+            d *= 2
+            if d > 9:
+                d -= 9
+        total += d
+        double = not double
+    return total % 10 == 0
+
+
+def _card_sub(match: re.Match) -> str:
+    digits = re.sub(r"\D", "", match.group(0))
+    return "[CARD]" if 13 <= len(digits) <= 19 and _luhn(digits) else match.group(0)
 
 
 def _ip_sub(match: re.Match) -> str:
@@ -113,6 +133,7 @@ def scrub(text: str) -> str:
         text = pattern.sub(replacement, text)
     for pattern, replacement in _SCRUB_RULES:
         text = pattern.sub(replacement, text)
+    text = _CARD.sub(_card_sub, text)
     return _IPV4.sub(_ip_sub, text)
 
 

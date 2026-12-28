@@ -62,7 +62,13 @@ SLUG=$(printf '%s' "$DIR" | sed -E 's/[^A-Za-z0-9]/-/g')
 loop_body() {
   cat <<'LOOP'
 GC=$1; PROMPT=$2; SLUG=$3; CFG=$4; DELAY=$5; MAX=$6; shift 6
-sid=$(uuidgen | tr 'A-Z' 'a-z'); first=1; runs=0
+new_sid() {
+  if command -v uuidgen >/dev/null 2>&1; then uuidgen | tr 'A-Z' 'a-z'
+  elif [ -r /proc/sys/kernel/random/uuid ]; then cat /proc/sys/kernel/random/uuid
+  else python3 -c 'import uuid; print(uuid.uuid4())'
+  fi
+}
+sid=$(new_sid); first=1; runs=0
 while :; do
   runs=$((runs+1))
   if [ "$first" = 1 ]; then
@@ -79,7 +85,7 @@ while :; do
   tf=$CFG/projects/$SLUG/$sid.jsonl
   if [ -f "$tf" ] && tail -n 60 "$tf" 2>/dev/null | grep -q '\[1210\]'; then
     printf '\033[1;31m[glm-tmux] сессия %s отравлена: 400 [1210] в хвосте транскрипта — начинаю новую сессию\033[0m\n' "$sid"
-    sid=$(uuidgen | tr 'A-Z' 'a-z'); first=1
+    sid=$(new_sid); first=1
   else
     first=0
   fi
