@@ -388,6 +388,12 @@ class BudgetTest(unittest.TestCase):
         self.assertEqual(budget.week_start(now, 3, 19, 0), datetime(2026, 10, 22, 19, 0, tzinfo=MSK))
         thu = datetime(2026, 10, 29, 19, 30, tzinfo=MSK)
         self.assertEqual(budget.week_start(thu, 3, 19, 0), datetime(2026, 10, 29, 19, 0, tzinfo=MSK))
+        reset = datetime(2026, 12, 8, 4, 0, tzinfo=MSK)
+        thu = datetime(2026, 12, 3, 19, 22, tzinfo=MSK)
+        self.assertEqual(budget.week_start(thu, 3, 19, 0, reset), datetime(2026, 12, 1, 4, 0, tzinfo=MSK),
+                         "SE-224: неделя по наблюдённому сбросу, а не по календарю Thu 19:00")
+        self.assertEqual(budget.week_start(datetime(2026, 12, 8, 5, 0, tzinfo=MSK), 3, 19, 0, reset),
+                         datetime(2026, 12, 8, 4, 0, tzinfo=MSK))
         c = CFG["circadian"]
         f = lambda h, m: budget.circadian(now.replace(hour=h, minute=m), c["day_from"], c["evening_from"],  # noqa: E731
                                           c["night_from"])
