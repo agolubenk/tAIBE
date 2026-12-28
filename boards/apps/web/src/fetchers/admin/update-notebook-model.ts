@@ -17,6 +17,7 @@ export type NotebookModelPatch = {
   embedModel?: string | null;
   dailyMax?: number | null;
   key?: string | null;
+  chainVersion?: string;
   chain?: ModelPointPatch[] | null;
 };
 

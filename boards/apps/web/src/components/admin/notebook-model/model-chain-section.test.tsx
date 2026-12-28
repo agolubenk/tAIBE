@@ -21,6 +21,7 @@ import {
 } from "@/fetchers/admin/get-notebook-model";
 import { updateNotebookModel } from "@/fetchers/admin/update-notebook-model";
 import useNotebookModel from "@/hooks/queries/admin/use-notebook-model";
+import { HttpError } from "@/lib/http-error";
 import { toast } from "@/lib/toast";
 import { ModelChainSection } from "./model-chain-section";
 
@@ -70,6 +71,7 @@ const settings = (chain: Point[]): NotebookModelSettings => ({
   callsToday: 12,
   pointCallsToday: 9,
   usage: [],
+  chainVersion: "v1",
   chain,
 });
 
@@ -245,11 +247,16 @@ describe("ModelChainSection (TB-308)", () => {
   it("saves nothing over a chain changed in another window and shows it", async () => {
     await open([point("a"), point("b")]);
     stored = settings([point("a"), point("b"), point("c")]);
+    write.mockRejectedValueOnce(
+      new HttpError(409, "x", { code: "CHAIN_VERSION_CONFLICT" }),
+    );
     fireEvent.click(button("moveUp", "model-b"));
     await waitFor(() =>
       expect(rows()).toEqual(["model-main", "model-a", "model-b", "model-c"]),
     );
-    expect(write).not.toHaveBeenCalled();
+    expect(write).toHaveBeenCalledWith(
+      expect.objectContaining({ chainVersion: "v1" }),
+    );
     expect(toast.error).toHaveBeenCalledWith(
       "settings:adminNotebookModel.toast.chainChanged",
     );

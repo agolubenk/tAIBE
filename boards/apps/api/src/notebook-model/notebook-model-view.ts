@@ -1,9 +1,11 @@
 import { cloudCallsByModelToday } from "../notebook/chat/call-budget";
 import { failsSinceStart } from "../notebook/chat/call-model";
+import { readStoredNotebookModel } from "./notebook-model-store";
 import {
   effectiveNotebookModel,
   type ModelPointSettings,
 } from "./effective-notebook-model";
+import { chainVersion } from "./notebook-model-store";
 import { canSealSecrets } from "./secret-box";
 import { usageByWorkspace } from "./usage-by-workspace";
 
@@ -27,8 +29,9 @@ function callsByPoint(
 }
 
 export async function notebookModelView() {
-  const [settings, byModel, usage] = await Promise.all([
+  const [settings, stored, byModel, usage] = await Promise.all([
     effectiveNotebookModel(),
+    readStoredNotebookModel(),
     cloudCallsByModelToday(),
     usageByWorkspace(),
   ]);
@@ -47,6 +50,7 @@ export async function notebookModelView() {
     callsToday: [...byModel.values()].reduce((sum, n) => sum + n, 0),
     pointCallsToday: pointCalls.get(settings.id) ?? 0,
     failsSinceStart: failsSinceStart(settings.id),
+    chainVersion: chainVersion(stored.chain),
     chain: settings.chain.map((point) => ({
       id: point.id,
       baseUrl: point.baseUrl,

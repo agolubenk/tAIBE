@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import db, { schema } from "../database";
@@ -84,6 +85,21 @@ export async function readStoredNotebookModel(
   } catch {
     return {};
   }
+}
+
+// The stored chain as the admin sees it, keys included by their sealed form:
+// any change to a point, its order or its key gives a new version.
+export function chainVersion(chain: StoredModelPoint[] | undefined): string {
+  const payload = JSON.stringify(
+    (chain ?? []).map(({ id, baseUrl, model, models, key }) => [
+      id,
+      baseUrl,
+      model,
+      models ?? [],
+      key ?? null,
+    ]),
+  );
+  return createHash("sha256").update(payload).digest("hex");
 }
 
 // Held to the end of the transaction, so two admins saving at once do not

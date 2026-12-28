@@ -66,6 +66,10 @@ export const notebookModelSchema = z
         "The part of callsToday answered or last failed by the main point.",
     }),
     failsSinceStart: failsSchema,
+    chainVersion: z.string().openapi({
+      description:
+        "The stored chain's version: send it back with a chain change and the API refuses the save when someone else changed the chain first (409).",
+    }),
     chain: z.array(notebookModelPointSchema).openapi({
       description:
         "Points tried in this order after the main one fails (TB-159). The daily cap is shared by all points.",
@@ -144,6 +148,10 @@ export const updateNotebookModelBody = z
     key: keyBody.openapi({
       description:
         "A new model key; null removes the stored one, leaving it out keeps it.",
+    }),
+    chainVersion: z.string().trim().min(1).max(200).optional().openapi({
+      description:
+        "The chain version from GET. When it no longer matches the stored chain, the save is refused with 409 and nothing is written.",
     }),
     chain: z
       .array(modelPointBody)

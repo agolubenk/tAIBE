@@ -11390,6 +11390,10 @@
             "type": "integer",
             "description": "Failed calls of this point since the API started (kept in memory)."
           },
+          "chainVersion": {
+            "type": "string",
+            "description": "The stored chain's version: send it back with a chain change and the API refuses the save when someone else changed the chain first (409)."
+          },
           "chain": {
             "type": "array",
             "items": {
@@ -11454,6 +11458,7 @@
           "callsToday",
           "pointCallsToday",
           "failsSinceStart",
+          "chainVersion",
           "chain",
           "usage"
         ]
@@ -11578,6 +11583,12 @@
             "minLength": 1,
             "maxLength": 500,
             "description": "A new model key; null removes the stored one, leaving it out keeps it."
+          },
+          "chainVersion": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "description": "The chain version from GET. When it no longer matches the stored chain, the save is refused with 409 and nothing is written."
           },
           "chain": {
             "type": [
@@ -40602,7 +40613,7 @@
             }
           },
           "409": {
-            "description": "The server cannot store a model key",
+            "description": "The server cannot store a model key, the key belongs to another address, or the chain changed since it was loaded",
             "content": {
               "application/json": {
                 "schema": {

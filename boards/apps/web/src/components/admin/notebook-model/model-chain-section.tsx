@@ -57,7 +57,7 @@ export function ModelChainSection({
   };
 
   const save = (next: ModelPointPatch[], onSuccess: () => void) =>
-    mutate({ seen: chain, chain: next }, { onSuccess });
+    mutate({ chainVersion: settings.chainVersion, chain: next }, { onSuccess });
 
   const onMove = (index: number, step: -1 | 1) => {
     setMoved("");

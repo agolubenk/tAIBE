@@ -338,6 +338,50 @@ describe("API integration: notebook model settings", () => {
       expect(JSON.parse(String(row?.value)).chain[0].key).toMatch(/^enc:v1:/);
     });
 
+    it("refuses a chain save from a stale version and keeps the first point and key", async () => {
+      const request = await asAdmin();
+      const before = await (await request("/admin/notebook-model")).json();
+      expect(typeof before.chainVersion).toBe("string");
+
+      const first = await request("/admin/notebook-model", {
+        method: "PUT",
+        body: {
+          chainVersion: before.chainVersion,
+          chain: [
+            { baseUrl: "https://gw.example/v1", model: "m1", key: CHAIN_KEY },
+          ],
+        },
+      });
+      expect(first.status).toBe(200);
+      const saved = await first.json();
+      expect(saved.chainVersion).not.toBe(before.chainVersion);
+      const [{ id }] = saved.chain;
+      expect(saved.chain).toMatchObject([
+        { id, model: "m1", hasKey: true, keySource: "settings" },
+      ]);
+
+      const stale = await request("/admin/notebook-model", {
+        method: "PUT",
+        body: {
+          chainVersion: before.chainVersion,
+          chain: [{ baseUrl: "https://other.example/v1", model: "m2" }],
+        },
+      });
+      expect(stale.status).toBe(409);
+      expect(await stale.json()).toMatchObject({
+        code: "CHAIN_VERSION_CONFLICT",
+      });
+
+      const view = await (await request("/admin/notebook-model")).json();
+      expect(view.chainVersion).toBe(saved.chainVersion);
+      expect(view.chain).toMatchObject([
+        { id, model: "m1", hasKey: true, keySource: "settings" },
+      ]);
+      expect(
+        JSON.parse(String((await storedRow())?.value)).chain,
+      ).toMatchObject([{ id, model: "m1" }]);
+    });
+
     it("keeps a point's key by its id on the same address only", async () => {
       const first = await put({
         chain: [

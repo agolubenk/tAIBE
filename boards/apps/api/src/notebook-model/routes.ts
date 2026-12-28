@@ -48,7 +48,9 @@ const updateRoute = createRoute({
     200: jsonResponse("Updated notebook model settings", notebookModelSchema),
     400: errorResponse("Invalid settings"),
     403: forbidden,
-    409: errorResponse("The server cannot store a model key"),
+    409: errorResponse(
+      "The server cannot store a model key, the key belongs to another address, or the chain changed since it was loaded",
+    ),
   },
 });
 

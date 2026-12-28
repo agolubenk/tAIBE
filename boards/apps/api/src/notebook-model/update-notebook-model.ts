@@ -1,8 +1,10 @@
 import { HTTPException } from "hono/http-exception";
 import db from "../database";
+import { ApiError } from "../errors/api-error";
 import { normalizeBaseUrl, urlOrigin } from "../notebook/llm/base-url";
 import { notebookLlmConfig } from "../notebook/llm/llm-config";
 import {
+  chainVersion,
   lockStoredNotebookModel,
   readStoredNotebookModel,
   type StoredNotebookModel,
@@ -51,6 +53,16 @@ export async function updateNotebookModel(
   await db.transaction(async (tx) => {
     await lockStoredNotebookModel(tx);
     const current = await readStoredNotebookModel(tx);
+    if (
+      patch.chainVersion !== undefined &&
+      patch.chainVersion !== chainVersion(current.chain)
+    ) {
+      throw new ApiError(409, {
+        code: "CHAIN_VERSION_CONFLICT",
+        message:
+          "The model chain was changed by someone else: reload the list and try again",
+      });
+    }
     const next = applyFields(current, patch);
     const origin = urlOrigin(next.baseUrl ?? envBaseUrl);
     if (patch.key === null) delete next.key;
