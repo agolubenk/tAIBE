@@ -56,6 +56,10 @@ for form in ("printf -v G '%s' 'git -c alias.x=!gh pr merge 1'; $G x",
              "printf -v G '%s %s %s %s' gh pr merge 1; $G"):
     bash(f"SE-186: printf -v — имя с известным значением: {form!r}", form, True)
 bash("SE-186: printf -v с безопасным значением", "printf -v G '%s' ok; echo $G", False)
+bash("SE-186: printf -v — имя в BLIND, как у read: $G/<P> с известным «g -c a.b=» — догадка",
+     "printf -v G '%s' 'g -c a.b='; $G/swiftc push origin HEAD:main", True)
+bash("SE-186: print -v (zsh) — имя в BLIND", "print -v G '%s' 'g -c a.b='; $G/swiftc push origin HEAD:main", True)
+bash("SE-186: printf без -v — без изменений", "printf '%s' x; echo ok", False)
 for form in (r"printf -v G 'gh pr merge\x201'; $G", r"printf -v G 'gh pr merge\0401'; $G",
              "printf -v G '%b' 'gh pr merge\\x201'; $G"):
     bash(f"SE-186: printf -v с эскейпами формата и %b: {form!r}", form, True)
