@@ -232,3 +232,25 @@ describe('«Пульт»: таяние ответа и «Сохранить в �
     expect(clientJs).toContain('function memoPrompt')
   })
 })
+
+describe('«Пульт»: вложения и live по WebSocket', () => {
+  it('сводка вложений отвечает JSON и без хранилища честно выключена', async () => {
+    const res = await app.request('/api/oq/v1/files/summary', { headers: { Authorization: `Bearer ${owner}` } })
+    expect(res.status).toBe(200)
+    const j = (await res.json()) as Record<string, any>
+    expect(typeof j).toBe('object')
+    if (j.enabled === false) expect(j.items === undefined || typeof j.items === 'object').toBe(true)
+  })
+
+  it('клиент «Пульта»: показ вложений, загрузка в форме, WebSocket-обновления', () => {
+    expect(clientJs).toContain('/api/oq/v1/files/summary')
+    expect(clientJs).toContain('pult-files')
+    expect(clientJs).toContain('/api/oq/v1/files/')
+    expect(clientJs).toContain('function uploadFile')
+    expect(clientJs).toContain("id=\"cmp-files\"")
+    expect(clientJs).toContain('/api/oq/v1/ws')
+    expect(clientJs).toContain('new WebSocket(')
+    expect(clientJs).toContain("m.method !== 'queue.changed'")
+    expect(clientJs).toContain('scheduleLive()')
+  })
+})

@@ -519,7 +519,7 @@
           '<div><div class="cmp-l">Срочность</div><div data-cmp="urg">' + dim([['now','⚡ сейчас'],['queue','🗂 в очередь']], 'queue') + '</div></div>' +
           '<div><div class="cmp-l">Важность</div><div data-cmp="sev">' + dim([['critical','🔴 критично'],['high','🟠 высокая'],['medium','средняя'],['low','низкая']], 'medium') + '</div></div>' +
         '</div>' +
-        '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn primary" id="cmp-send" type="button">Поставить</button><span style="color:var(--muted);font-size:12px">📎 до 10 файлов, 20 МБ · картинки, PDF, docx, xlsx, текст/лог</span></div>' },
+        '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn primary" id="cmp-send" type="button">Поставить</button><label class="btn ghost" style="cursor:pointer">📎 Прикрепить<input type="file" id="cmp-files" multiple hidden></label><span style="color:var(--muted);font-size:12px">📎 до 10 файлов, 20 МБ · картинки, PDF, docx, xlsx, текст/лог</span></div>' },
     memos: { title:'Памятки', lead:'Короткие шпаргалки, которые агенты держат под рукой.',
       body:'<div class="memo"><b>Вливание PR</b>Только владелец жмёт «Влить». Агент готовит PR и ждёт.</div><div class="memo"><b>Ответы в очереди</b>Один пункт — один ответ. Комментарий можно оставить любой.</div><div class="memo"><b>Прототипы</b>HTML кладётся в раздачу консоли, кнопка «Прототип» открывает его в окне.</div>' },
     howto: { title:'Как пользоваться очередью', lead:'Очередь — только то, что требует вас.',
@@ -1310,7 +1310,7 @@
 
   applyTheme(); renderPickers(); renderNotifs(); renderAll();
   /* ── живой слой «Пульта»: данные очереди вместо примеров прототипа ── */
-  var LIVE = { items: [], checks: {}, work: [], products: [], loaded: false, loading: false, again: false, err: false, hashDone: false };
+  var LIVE = { items: [], checks: {}, work: [], products: [], files: {}, loaded: false, loading: false, again: false, err: false, hashDone: false };
   var DAY = 86400000;
 
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -1560,8 +1560,10 @@
       apiFetch('/api/oq/v1/db/items'),
       apiFetch('/api/oq/v1/db/checks'),
       apiFetch('/api/oq/v1/db/work'),
-      apiFetch('/api/oq/v1/products')
+      apiFetch('/api/oq/v1/products'),
+      apiFetch('/api/oq/v1/files/summary').catch(function () { return { items: {} }; })
     ]).then(function (res) {
+      LIVE.files = (res[4] && res[4].items) || {};
       LIVE.items = (res[0] && res[0].docs) || [];
       LIVE.checks = {};
       ((res[1] && res[1].docs) || []).forEach(function (c) { LIVE.checks[c.id] = c.data || {}; });
@@ -1583,6 +1585,8 @@
         var st = openState(String(d.kind || ''), merged);
         var it = mapItem(doc, LIVE.checks[doc.id] || {});
         it.state = st;
+        var fl = LIVE.files[doc.id];
+        if (fl && fl.files && fl.files.length) it.files = fl.files;
         it.ord = openItems.length + 1;
         openItems.push(it);
       });
@@ -2187,6 +2191,25 @@
     saveChecks(it, body, msg);
   }, true);
 
+  function uploadFile(itemId, file) {
+    return fetch('/api/oq/v1/files?item=' + encodeURIComponent(itemId), {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'X-Ops-Csrf': '1', 'X-File-Name': encodeURIComponent(file.name || 'file'), 'Content-Type': 'application/octet-stream' },
+      body: file,
+    }).then(function (r) {
+      if (r.ok) return r.json();
+      return r.json().catch(function () { return {}; }).then(function (j) { throw new Error((j && j.error) || ('HTTP ' + r.status)); });
+    });
+  }
+  function uploadComposeFiles(itemId) {
+    var inp = dlg && dlg.querySelector('#cmp-files');
+    var files = inp && inp.files ? Array.prototype.slice.call(inp.files) : [];
+    if (!files.length) return Promise.resolve();
+    return files.reduce(function (p, f) {
+      return p.then(function () { return uploadFile(itemId, f).catch(function () { toast('Файл не принят: ' + f.name, { kind: 'warn' }); }); });
+    }, Promise.resolve());
+  }
+
   /* «Поставить задачу» — создаём входящее в базе очереди */
   document.addEventListener('click', function (e) {
     var btn = e.target.closest && e.target.closest('#cmp-send');
@@ -2211,10 +2234,12 @@
       chips: [[IB_TYPES[type] || '📝 задача'], urg === 'now' ? ['⚡ Сейчас', 'wait'] : ['🗂 В очередь']]
     };
     apiFetch('/api/oq/v1/db/items/' + encodeURIComponent(id), { method: 'PUT', body: { data: payload } }).then(function () {
-      if (typeof closeDlg === 'function') closeDlg();
-      toast('Задача поставлена во «Входящие»', { kind: 'success', desc: text.slice(0, 60) });
-      state.inboxFilter = 'all';
-      loadLive();
+      return uploadComposeFiles(id).then(function () {
+        if (typeof closeDlg === 'function') closeDlg();
+        toast('Задача поставлена во «Входящие»', { kind: 'success', desc: text.slice(0, 60) });
+        state.inboxFilter = 'all';
+        loadLive();
+      });
     }).catch(function () { toast('Не удалось поставить задачу', { kind: 'error' }); });
   }, true);
 
@@ -2328,6 +2353,9 @@
       prodSel + memoSave + '<h2>' + esc(it.title) + '</h2>' +
       '<p class="txt">' + esc(it.text) + '</p>' +
       (it.after ? '<p class="txt">' + esc(it.after) + '</p>' : '') +
+      (it.files && it.files.length ? '<div class="pult-files">' + it.files.map(function (f) {
+        return '<a href="/api/oq/v1/files/' + encodeURIComponent(f.id) + '" target="_blank" rel="noopener">📎 ' + esc(f.name || f.id) + '</a>';
+      }).join(' ') + '</div>' : '') +
       pultBodyHtml(it, sel[it.id], gsel[it.id]) +
       (it.after2 ? '<p class="txt">' + esc(it.after2) + '</p>' : '') + '</div>';
   }
@@ -2568,7 +2596,36 @@
     }
   }, true);
   loadLive();
-  setInterval(function () { if (!document.hidden) loadLive(); }, 12000);
+  var wsOpen = false, wsSocket = null, wsTries = 0, wsTimer = 0, liveDebounce = 0;
+  function scheduleLive() {
+    clearTimeout(liveDebounce);
+    liveDebounce = setTimeout(function () { if (!document.hidden) loadLive(); }, 400);
+  }
+  function wsConnect() {
+    if (typeof WebSocket !== 'function' || typeof location === 'undefined') return;
+    var sock;
+    try { sock = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/oq/v1/ws'); } catch (e) { return; }
+    wsSocket = sock;
+    sock.onopen = function () { wsOpen = true; wsTries = 0; };
+    sock.onmessage = function (ev) {
+      var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (!m) return;
+      if (m.method === 'queue.ready') { scheduleLive(); return; }
+      if (m.method !== 'queue.changed') return;
+      scheduleLive();
+    };
+    sock.onclose = sock.onerror = function () {
+      if (wsSocket !== sock) return;
+      wsSocket = null; wsOpen = false;
+      var delay = [1000, 2000, 5000, 15000, 30000][Math.min(wsTries, 4)];
+      wsTries++;
+      clearTimeout(wsTimer);
+      wsTimer = setTimeout(wsConnect, delay);
+    };
+  }
+  setInterval(function () { if (!document.hidden && !wsOpen) loadLive(); }, 12000);
+  setInterval(function () { if (!document.hidden && wsOpen) loadLive(); }, 60000);
+  wsConnect();
   window.addEventListener('hashchange', function () { setTimeout(function () { if (/[#&]item=/.test(location.hash)) { applyHash(); renderAll(); } }, 30); });
 
 
