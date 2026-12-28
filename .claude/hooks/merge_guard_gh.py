@@ -515,13 +515,26 @@ GIT_OPTS_MAX = 32
 GIT_PUSH = re.compile(rf"\bgit{GIT_OPT}{{0,{GIT_OPTS_MAX}}}{INTERP_SEP}push\b|\bgit{GIT_OPT}{{{GIT_OPTS_MAX}}}", re.I)
 
 
+REPO_IN_CODE = re.compile(r"[\"'`/](?:repos/[^/\s\"'`]+/[^/\s\"'`]+|repositories/\d+)(?=[\"'`?#\s),;]|$)")
+# Путь к части репозитория (`/git/refs/heads/……`, `/contents/…`, `/issues`): PATCH с ним — запись ресурса, а не смена
+# видимости; в коде URL репозитория часто собирается отдельно, а суффикс — `+ "/git/refs"` или f-строкой (SE-208).
+RESOURCE_PATH = re.compile(r"/\s*(?:git/[a-z]+|contents|issues|pulls|merges|dispatches|actions|branches|rulesets|labels|"
+                           r"releases|tags|compare|commits|hooks|keys|topics|pages|collaborators|vulnerability-alerts)")
+
+
+def repo_hits(blob):
+    """Совпадения пути репозитория в коде, за которыми не идёт путь его ресурса (SE-208)."""
+    return [m for m in REPO_IN_CODE.finditer(blob) if not RESOURCE_PATH.search(blob[m.end():m.end() + 200])]
+
+
 def code_visibility(blob, q):
     """Код меняет сам репозиторий (SE-91): путь `repos/<o>/<r>` или `repositories/<id>` и метод PATCH (единственный, что
     правит репозиторий: urllib `method='PATCH'`, fetch `method:'PATCH'`, requests.patch, http.client с хостом отдельно)
     или подмена метода заголовком — при упоминании api.github.com; `gh api` из кода — PATCH или поле visibility/private.
-    Чтение (`urlopen(…)['private']`) проходит."""
+    Чтение (`urlopen(…)['private']`) проходит. Путь репозитория, продолженный путём ресурса (`+ "/git/refs/…"`), — запись
+    этого ресурса, не видимость (SE-208)."""
     low = blob.lower()
-    if not re.search(r"[\"'`/](?:repos/[^/\s\"'`]+/[^/\s\"'`]+|repositories/\d+)(?=[\"'`?#\s),;]|$)", blob):
+    if not repo_hits(blob):
         return False
     write = re.search(r"\bpatch\b|x-http-method-override", low)
     if "api.github.com" in low and write:

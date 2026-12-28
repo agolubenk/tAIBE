@@ -24,11 +24,13 @@ IMPLIED_NAMES = frozenset("""BASH_ENV ENV MAKEFILES VPATH GPATH MAKEFLAGS GNUMAK
 READ_VALUE = {"read": {"-p", "-d", "-i", "-n", "-N", "-t", "-u"},  # опции со значением, не имя переменной
               "mapfile": {"-d", "-n", "-O", "-s", "-u", "-C", "-c"}, "readarray": {"-d", "-n", "-O", "-s", "-u", "-C", "-c"}}
 BLIND = "\0blind"  # ключ env: имена, заданные невидимо (`read G`), "*" — любые (`source e.sh`): догадка строже
+ARR = "\0array"  # ключ env: {имя: [кортеж элементов, …]} — массивы bash (`A=(…)`, `A[i]=…`, `A+=(…)`), SE-202
 ASSIGN = re.compile(r"([^\W\d]\w*)(\[.*\])?(\+?)=(.*)", re.S)  # `A=…`, `A+=…`, `a[1]=…`; в zsh имя — и не ASCII
 VAR = re.compile(r"\$\{?([^\W\d]\w*)")
 MAX_VARIANTS = 16
 MAX_SCAN = 64  # сколько вариантов реально перебираем, даже когда уже отмечено переполнение (SE-180)
 LOST = "/.merge-guard-lost-dir"  # папка shell, которую разбор не видит (`cd "$X"`, `cd $(…)`), см. merge_guard_dirs
+PWD_PHYS = "MGPWDP"  # $MGPWDP — физический путь папки shell для `$(pwd -P)` (SE-183), ведёт dir_vars
 GLOB = re.compile(r"[*?[]")  # `cd g*`: какую папку выберет shell, разбор не знает
 CODE = re.compile(r"[;&|\s]")  # разделитель или пробел в слове — оно в кавычках: код `bash -c`, `eval` (#480 B1)
 QOPEN, QCLOSE, QSPACE = "\x02", "\x03", "\x05"  # метки кавычек: значение в кавычках — одно слово (SE-137, SE-185)
@@ -74,9 +76,49 @@ def add(env, name, values):
 
 
 def unknown(env, names):
-    """К значениям известных переменных — «неизвестно»; $PWD и $OLDPWD ведёт разбор папок (dir_vars)."""
-    for n in [n for n in names if n in env and n not in ("PWD", "OLDPWD")]:
-        add(env, n, ["${" + n + "}"])  # в скобках: `${G}y` — не имя `Gy` (Claude-линза #480 B2)
+    """К значениям известных переменных — «неизвестно»; $PWD и $OLDPWD ведёт разбор папок (dir_vars). Массив с
+    неизвестным значением (SE-202) — как неизвестная переменная: ссылки на него не подставляются."""
+    if "*" in env.get(BLIND, ()):  # всё неизвестно (`eval`, `source`, вычисленное имя) — и массивы
+        env.pop(ARR, None)
+    for n in [n for n in names if n not in ("PWD", "OLDPWD")]:
+        if env.get(ARR) and n in env[ARR]:
+            del env[ARR][n]
+            env[BLIND] = list(dict.fromkeys(env.get(BLIND, []) + [n]))
+        if n in env and re.fullmatch(r"[^\W\d]\w*", n):
+            add(env, n, ["${" + n + "}"])  # в скобках: `${G}y` — не имя `Gy` (Claude-линза #480 B2)
+
+
+def array_options(env, name):
+    """Варианты элементов массива name: [(a, b, …), …]; [] — массива не знаем (SE-202)."""
+    return (env.get(ARR) or {}).get(name, [])
+
+
+def literal_words(text, env):
+    """Слова литерала массива `a b c` (после подстановки известных переменных) — варианты элементов (SE-202)."""
+    out = [[]]
+    for part in words(text):
+        alts = [[w.replace(QSPACE, " ") for w in words(o)] for o in substitute(part, env)] or [[clean(part)]]
+        out = [e + a for e in out for a in alts][:MAX_VARIANTS]
+    return out or [()]
+
+
+def set_array(env, name, elems, index=None, append=False):
+    """Записать элементы `A=(…)`, `A+=(…)`, `A[i]=…` (SE-202): elems — варианты элементов (список списков слов),
+    index — номер элемента (None — весь массив)."""
+    arr = env.setdefault(ARR, {})
+    old = arr.get(name) or [()]
+
+    def put(o, val):
+        o = list(o) + [""] * max(0, index + 1 - len(o))
+        o[index] = val
+        return tuple(o)
+
+    if index is not None:
+        arr[name] = [put(o, e[0] if e else "") for o in old for e in elems]
+    elif append:
+        arr[name] = [tuple(o) + tuple(e) for o in old for e in elems]
+    else:
+        arr[name] = [tuple(e) for e in elems]
 
 
 def mentioned(names, argv, rest):
@@ -139,10 +181,19 @@ def note_vars(argv, env):
         if not m:
             break
         k += 1
-        if m.group(2) or m.group(3):
-            unknown(env, [m.group(1)])
+        name, idx, plus, val = m.group(1), m.group(2), m.group(3), m.group(4)
+        if idx and idx[1:-1].strip().isdigit():  # `A[1]=pr` (SE-202)
+            set_array(env, name, [[clean(v)] for v in substitute(val, env)], index=int(idx[1:-1]), append=bool(plus))
+        elif idx is not None:  # индекс не виден: элементы прежние (надмножество), имя — невидимо
+            env[BLIND] = list(dict.fromkeys(env.get(BLIND, []) + [name]))
+        elif val.startswith("(") and val.endswith(")"):  # `A=(gh pr merge 1)`, `A+=(pr)` (SE-202)
+            set_array(env, name, literal_words(val[1:-1], env), append=bool(plus))
+        elif plus:
+            unknown(env, [name])
         else:
-            add(env, m.group(1), [clean(v) for v in substitute(m.group(4), env)])
+            if env.get(ARR):
+                env[ARR].pop(name, None)  # скаляр поверх массива — массив больше не известен
+            add(env, name, [clean(v) for v in substitute(val, env)])
     if a[:1] == ["for"] and len(a) > 2 and a[2] == "in":
         return add(env, a[1], [clean(v) for x in a[3:] for v in substitute(x, env)] or [""])
     rest = list(itertools.dropwhile(lambda t: t in ("command", "builtin", "noglob", "exec", "time"), a[k:]))
@@ -167,34 +218,73 @@ def note_vars(argv, env):
                 env[BLIND] = list(dict.fromkeys(env.get(BLIND, []) + [t]))
             elif "$" in t or SUBST in t:  # `read MAKEFLAGS$X` — имя не видно (SE-136)
                 env[BLIND] = ["*"]
-    if rest[:1] in (["printf"], ["print"]):  # `printf -v NAME …`: значение имени не видно (SE-136)
-        k = 1
-        while k < len(rest):
+    if rest[:1] in (["printf"], ["print"]):  # `printf -v NAME …`: имя получает значение формата (SE-186)
+        k, name = 1, None
+        while k < len(rest) and rest[k].startswith("-") and rest[k] != "-":
             x = rest[k]
             if x == "--":
+                k += 1
                 break
-            n = (x[2:] or (rest[k + 1] if k + 1 < len(rest) else "")) if x.startswith("-v") else ""
-            if n:
-                if re.fullmatch(r"[^\W\d]\w*", n):
-                    env[BLIND] = list(dict.fromkeys(env.get(BLIND, []) + [n]))
-                    unknown(env, [n])
-                elif "$" in n or SUBST in n:
-                    env[BLIND] = ["*"]
-                break
+            if x.startswith("-v"):
+                name = x[2:] or (rest[k + 1] if k + 1 < len(rest) else "")
+                k += 1 if len(x) > 2 else 2
+                continue
             k += 1
+        if name:
+            val = printf_value(rest[k:], env) if re.fullmatch(r"[^\W\d]\w*", name) else None
+            if val is not None:
+                add(env, name, [val])
+                if name in IMPLIED_NAMES:  # имя из окружения, которое оболочка читает сама, — невидимо (SE-136)
+                    env[BLIND] = list(dict.fromkeys(env.get(BLIND, []) + [name]))
+            elif re.fullmatch(r"[^\W\d]\w*", name):
+                env[BLIND] = list(dict.fromkeys(env.get(BLIND, []) + [name]))
+                unknown(env, [name])
+            else:
+                env[BLIND] = ["*"]
     unknown(env, mentioned(list(env), argv, rest))
+
+
+def printf_value(args, env):
+    """Значение `printf -v ИМЯ ФОРМАТ ЗНАЧЕНИЯ…` (SE-186): `%s` — значение, `%b` — с escape-последовательностями, `%%` — `%`;
+    формат повторяется, пока есть значения, как у встроенной printf. None — не видно: другой спецификатор, подстановка,
+    несколько вариантов формы или значения."""
+    alts = [[clean(t) for t in substitute(a, env)] for a in args]
+    if not args or any(len(xs) != 1 or "$" in xs[0] or SUBST in xs[0] for xs in alts):
+        return None
+    fmt, rest, out = alts[0][0], [xs[0] for xs in alts[1:]], []
+    while True:
+        i = used = 0
+        while i < len(fmt):
+            if fmt[i] != "%":
+                out.append(fmt[i])
+                i += 1
+            elif fmt.startswith("%%", i):
+                out.append("%")
+                i += 2
+            elif fmt[i:i + 2] in ("%s", "%b"):
+                value = rest.pop(0) if rest else ""
+                out.append(value.replace("\\n", "\n").replace("\\t", "\t") if fmt[i + 1] == "b" else value)
+                used, i = used + 1, i + 2
+            else:
+                return None
+        if not rest or not used:
+            break
+    return "".join(out)
 
 
 def dir_vars(env, cwd, old=None):
     """$PWD, $OLDPWD и $HOME — их значения известны без выполнения (в кавычках shlex: expand_vars делит подставленное
     на слова). Прежняя папка неизвестна — $OLDPWD остаётся словом, и `cd $OLDPWD` уходит в LOST. Папка, которую bash
-    подставит не так, как видит разбор (SE-173, SE-175), — см. _dir_var."""
+    подставит не так, как видит разбор (SE-173, SE-175), — см. _dir_var. $MGPWDP — физический путь для `$(pwd -P)`
+    (SE-183): realpath папки shell, а от папки, которую разбор не видит, — LOST."""
     if "HOME" not in env:
         _dir_var(env, "HOME", os.path.expanduser("~"))
     for name, value in (("PWD", cwd), ("OLDPWD", old)):
         env.pop(name, None)
         if value is not None:
             _dir_var(env, name, value)
+    env.pop(PWD_PHYS, None)
+    _dir_var(env, PWD_PHYS, LOST if is_lost(cwd) else os.path.realpath(cwd))
     return env
 
 
@@ -209,12 +299,41 @@ def _dir_var(env, name, value):
         env[BLIND] = list(dict.fromkeys(env.get(BLIND, []) + [name]))
 
 
+def _array_text(text, name, options):
+    """Ссылки на массив name: `${A[@]}`/`${A[*]}` — все элементы словами, `${A[i]}` — элемент i, `$A`/`${A}` — элемент 0
+    (SE-202). `${A[*]}` в двойных кавычках (`QOPEN…QCLOSE`) склеивается в одно слово, у `@` — отдельные слова."""
+    n = re.escape(name)
+    pat = re.compile(rf"{re.escape(QOPEN)}?\$\{{{n}(?:\[([^\]\n]*)\])?\}}{re.escape(QCLOSE)}?|\${n}(?![\w\[])")
+
+    def go(s):
+        m = pat.search(s)
+        if not m:
+            return [s]
+        idx, quoted = m.group(1), s[m.start()] == QOPEN
+        out = []
+        for opt in options or [()]:
+            if idx in ("@", "*") or (idx is not None and not idx.strip().isdigit()):
+                rep = QSPACE.join(opt) if idx == "*" and quoted else " ".join(clean(w) for w in opt)
+            else:
+                k = int(idx) if idx is not None else 0
+                rep = clean(opt[k]) if k < len(opt) else ""
+            out += [s[:m.start()] + rep + t for t in go(s[m.end():])]
+        return out
+
+    return go(text)
+
+
 def substitute(t, env):
-    """Тексты слова t после подстановки известных переменных — по варианту на каждое сочетание значений."""
+    """Тексты слова t после подстановки известных переменных — по варианту на каждое сочетание значений; ссылки на
+    массивы (`${A[@]}`, `${A[*]}`, `${A[0]}`, `$A`) — по элементам (SE-202)."""
     texts = [t]
-    for name in (n for n in dict.fromkeys(VAR.findall(t)) if n in env):
-        pat = exact(re.escape(name))
-        texts = [pat.sub(lambda _, v=v: v, o) for o in texts for v in env[name]]
+    arrs = env.get(ARR) or {}
+    for name in dict.fromkeys(VAR.findall(t)):
+        if name in arrs:
+            texts = [x for o in texts for x in _array_text(o, name, arrs[name])]
+        if name in env:
+            pat = exact(re.escape(name))
+            texts = [pat.sub(lambda _, v=v: v, o) for o in texts for v in env[name]]
     return [_protect(o) for o in texts]
 
 
@@ -271,11 +390,30 @@ def note_ifs(argv, env):
         add(env, "IFS", ["${IFS}"])
 
 
+HINT = re.compile(r"gh|git|push|merge|run|dispatch|workflow|claude|lineage|sessions|snapshots|session-env|"
+                  r"zsh|bash|profile|gitconfig|config|hooks|rules|settings", re.I)
+SEARCH_MAX = 4096  # потолок перебора при переполнении вариантов (SE-201)
+
+
+def overflow_variants(cols):
+    """Варианты, отброшенные переполнением (SE-201): все сочетания слов, в которых есть слово-признак защищённого
+    действия (FALLBACK хука); колонка без такого слова — первое слово, её остальные слова лишь аргументы. Больше
+    SEARCH_MAX сочетаний — пусто: перебор не затевать."""
+    hint = [[o for o in col if HINT.search(" ".join(o))] or col[:1] for col in cols]
+    total = 1
+    for h in hint:
+        total *= len(h)
+    if total > SEARCH_MAX:
+        return []
+    return [sum(combo, []) for combo in itertools.product(*hint)]
+
+
 def expand_vars(argv, env):
     """Варианты argv после подстановки известных переменных (цикл даёт по варианту на значение) и признак, что
     вариантов больше 16 и часть отброшена. Подставленное делится на слова, как без кавычек: `C="gh pr merge"; $C 1`;
-    если команда задала IFS — ещё вариант с делением по его символам (AUTO-178)."""
-    out, overflow = [[]], False
+    если команда задала IFS — ещё вариант с делением по его символам (AUTO-178). Переполнение не теряет вариант с
+    признаком защищённого действия — его даёт overflow_variants (SE-201)."""
+    out, overflow, cols = [[]], False, []
     sep = ifs_split(env)
     for i, t in enumerate(argv):
         texts = substitute(t, env)
@@ -287,9 +425,12 @@ def expand_vars(argv, env):
                     opts.append(w)
         if i and texts != [t] and CODE.search(t):  # `bash -c 'cd "a b"; $PWD/x'`: в кавычках `$PWD` раскроет вложенный
             opts = [[clean(t)]] + opts  # shell уже после своего cd — и слово как есть, первым: переполнение его не отбросит (SE-175)
+        cols.append(opts)
         out = [x + o for x in out for o in opts]
         if len(out) > MAX_VARIANTS:
             overflow, out = True, out[:MAX_SCAN]
+    if overflow:
+        out += [v for v in overflow_variants(cols) if v not in out][:MAX_SCAN]
     return out, overflow
 
 
