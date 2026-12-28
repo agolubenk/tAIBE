@@ -421,6 +421,42 @@ export const workspaceRoleTable = pgTable(
   ],
 );
 
+// t-boards: one action an agent may take in one workspace beyond the static
+// agent role. Granted per agent and workspace, never stored on a role, so
+// role edits and the boot-time agent role reset cannot widen or lose it.
+export const agentGrantTable = pgTable(
+  "agent_grant",
+  {
+    id: text("id")
+      .$defaultFn(() => createId())
+      .primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaceTable.id, {
+        onDelete: "cascade",
+        onUpdate: "cascade",
+      }),
+    userId: text("user_id")
+      .notNull()
+      .references(() => userTable.id, { onDelete: "cascade" }),
+    permission: text("permission").notNull(),
+    grantedBy: text("granted_by").references(() => userTable.id, {
+      onDelete: "set null",
+    }),
+    createdAt: timestamp("created_at", { mode: "date" })
+      .default(utcNow)
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex("agent_grant_workspace_user_permission_idx").on(
+      table.workspaceId,
+      table.userId,
+      table.permission,
+    ),
+    index("agent_grant_user_idx").on(table.userId),
+  ],
+);
+
 export const projectTable = pgTable(
   "project",
   {
