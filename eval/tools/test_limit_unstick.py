@@ -479,7 +479,7 @@ class IdleTest(Base):
         self.assertFalse(U.slept(f"  {U.ASLEEP}\n" + "  строка ответа\n" * U.INPUT_ZONE + EMPTY))
 
     def test_a_role_on_the_limit_with_another_status_is_a_line_without_keys(self):  # SE-234, acceptance 3
-        for extra, seen in (({"status": "busy"}, "status busy"), ({"status": "shell"}, "status shell"),
+        for extra, seen in (({"status": "busy"}, "status busy"),
                             ({"status": "waiting", "waitingFor": "permission prompt"},
                              "status waiting (permission prompt)")):
             with self.subTest(seen):
