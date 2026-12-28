@@ -44,6 +44,9 @@ export const TASK_FIXED: Readonly<Record<string, string>> = {
 export const META_FIXED: Readonly<Record<string, string>> = {
   notionPageId: "mirror fields come from Notion; the next import sets them",
   notionStatus: "mirror fields come from Notion; the next import sets them",
+  fingerprint:
+    "the finding route sets it once; a rollback would split a finding",
+  findingSource: "the finding route sets it once with the fingerprint",
 };
 
 // The verdict on one edit of a bulk rollback (R-023 S43-1, spec
