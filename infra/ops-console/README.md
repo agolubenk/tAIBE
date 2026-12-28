@@ -144,6 +144,14 @@ curl -fsSL https://<консоль>/agent/install.sh | sudo OPS_ENROLL_CODE=<к�
      Сборщик работает от root только с `CAP_NET_ADMIN`/`CAP_NET_RAW`; конфиги WireGuard, env агента, shadow, ssh,
      сертификаты, `/opt/hr-helper` и docker ему не видны (`InaccessiblePaths`). **Выключить на хосте:**
      `systemctl mask --now hrh-ops-vpn` — повторное подключение агента маску не снимает.
+   - **VPN-профили устройств (OPS-85, только владелец)** — на той же странице сервера: выдать профиль `internal`
+     (доступ к ops, admin, queue и d4dev через туннель) или `internet` (выход в интернет через VPS, без доступа к
+     ним), скачать готовый `*.conf` и отозвать. Консоль ставит агенту команду `vpn_issue_*`/`vpn_revoke`, агент
+     зовёт корневой сервис `hrh-ops-vpn-admin.service` (unix-сокет `/run/hrh-ops-vpn-admin/admin.sock`, группа
+     `hrh-ops`; `agent/hrh-ops-vpn-admin.py`), а тот — `wg-issue.sh` хоста. Приватный ключ приходит в ответе команды
+     один раз, в `commands.output` и журнал не пишется, в `vpn_profiles.config_enc` хранится зашифрованным
+     `OPS_ENCRYPTION_KEY`. Таблица `vpn_profiles` (миграция 0017); `GET /api/infra/vpn/profiles`, `POST`,
+     `GET /:id/config`, `DELETE /:id`.
 
 Агенту нужен только stdlib `python3` (≥ 3.8) и docker CLI. Входящих портов он не открывает.
 

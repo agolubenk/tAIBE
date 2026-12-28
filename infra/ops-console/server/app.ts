@@ -13,6 +13,7 @@ import { authRoutes } from './routes/auth'
 import { agentInstallRoutes, agentRoutes, cronRoutes } from './routes/agent'
 import { overviewRoutes } from './routes/overview'
 import { infraRoutes } from './routes/infra'
+import { vpnProfileRoutes } from './routes/vpn-profiles'
 import { monitorRoutes } from './routes/monitors'
 import { alertRoutes } from './routes/alerts'
 import { incidentRoutes } from './routes/incidents'
@@ -121,6 +122,7 @@ export function createApp() {
   const api = new Hono<AppEnv>()
   api.use('*', requireSession)
   api.route('/overview', overviewRoutes)
+  api.route('/infra', vpnProfileRoutes)
   api.route('/infra', infraRoutes)
   api.route('/monitors', monitorRoutes)
   api.route('/alerts', alertRoutes)
