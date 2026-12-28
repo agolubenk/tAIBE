@@ -47,6 +47,7 @@ SECRET_SAMPLES = {
     "пароль по-русски": ("пароль: Qwerty2026!", "Qwerty2026"),
     "телефон": ("+375 29 123-45-67", "123-45-67"),
     "телефон без +": ("8 029 765-43-21", "765-43-21"),
+    "карта": ("4111 1111 1111 1111", "4111 1111"),
     "публичный IP": ("203.0.113.77", "203.0.113.77"),
 }
 
@@ -136,7 +137,7 @@ def run(tmp: Path, check) -> None:
         evidence = "локально 127.0.0.1:8790, порт 5432, эпоха 1786082280658, 2026-10-09 12:30, PR #79"
         clean = kx.scrub(sample + "\n" + evidence)
         leaked = [k for k, (_, needle) in SECRET_SAMPLES.items() if needle in clean]
-        check("знания: scrub убирает ключи, JWT, почту, пароли, телефоны, публичный IP",
+        check("знания: scrub убирает ключи, JWT, почту, пароли, телефоны, карты, публичный IP",
               not leaked, f"утекло: {leaked}" if leaked else "")
         check("знания: scrub не трогает loopback, порты, эпохи и даты (улики)",
               evidence in clean, clean.rsplit("\n", 1)[-1])

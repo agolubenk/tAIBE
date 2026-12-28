@@ -79,6 +79,8 @@ check: check-repo check-eval check-layer check-infra
 # Детерминированные проверки репозитория без модели: секреты, гигиена, полнота данных, синтаксис (infra/checks).
 check-repo:
 	python3 -I infra/checks/test_checks.py
+	python3 -I infra/checks/test_pii_canary.py
+	python3 -I infra/checks/pii_canary.py
 	python3 -I infra/checks/run.py
 
 check-eval:
