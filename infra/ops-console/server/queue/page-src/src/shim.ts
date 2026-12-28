@@ -2,13 +2,21 @@
 (function () {
   'use strict';
   // Шрифты Google — не блокируя первую отрисовку: раньше <link rel=stylesheet> в <head> держал разбор страницы, пока
-  // googleapis не ответит (на мобильных сетях — десятки секунд пустого экрана). Ставим тот же stylesheet из скрипта.
-  try {
-    var fontCss = document.createElement('link');
-    fontCss.rel = 'stylesheet';
-    fontCss.href = 'https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Unbounded:wght@600&family=JetBrains+Mono:wght@400;500&display=swap';
-    document.head.appendChild(fontCss);
-  } catch (e) { /* без шрифтов страница открывается на системных */ }
+  // googleapis не ответит (на мобильных сетях — десятки секунд пустого экрана). Подключаем после window.load:
+  // вставленный во время разбора stylesheet всё ещё задерживает следующие скрипты (WebKit), а после load — нет.
+  (function () {
+    function loadFonts() {
+      try {
+        var fontCss = document.createElement('link');
+        fontCss.rel = 'stylesheet';
+        fontCss.href = 'https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Unbounded:wght@600&family=JetBrains+Mono:wght@400;500&display=swap';
+        document.head.appendChild(fontCss);
+      } catch (e) { /* без шрифтов страница открывается на системных */ }
+    }
+    if (document.readyState === 'complete') loadFonts();
+    else if (window.addEventListener) window.addEventListener('load', loadFonts, { once: true });
+    else setTimeout(loadFonts, 0);
+  })();
   var BASE = '/api/oq/v1/db/';
   var subs = {};
   // Выбор продукта вверху страницы (page-products.ts): код страницы получает пункты и задачи «Хода работ» только этого

@@ -1810,10 +1810,11 @@ describe('отложить пункт очереди (Q-51)', () => {
 })
 
 describe('загрузка страницы на телефоне: шрифты не держат первую отрисовку, коллекции не качаются дважды', () => {
-  it('Google Fonts подключается из скрипта, а не блокирующим <link rel=stylesheet> в <head>', () => {
+  it('Google Fonts подключается из скрипта после window.load, а не блокирующим <link rel=stylesheet> в <head>', () => {
     expect(html).not.toMatch(/<link[^>]+rel="stylesheet"[^>]+fonts\.googleapis\.com/)
     expect(SHIM_JS).toContain("fontCss.rel = 'stylesheet';")
     expect(SHIM_JS).toContain('https://fonts.googleapis.com/css2?family=Onest')
+    expect(SHIM_JS).toContain("window.addEventListener('load', loadFonts, { once: true });")
   })
 
   it('poll() не запускает второй запрос коллекции поверх идущего (queue.ready/visibilitychange), а откладывает повтор', () => {
