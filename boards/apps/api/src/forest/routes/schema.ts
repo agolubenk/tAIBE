@@ -72,6 +72,18 @@ const approvalFields = {
     description:
       "close_task without a done entry: duplicate, obsolete or import (R-9).",
   }),
+  projectId: z.string().min(1).max(200).optional().openapi({
+    description:
+      "move_project and set_project_key: the project id (also targetId).",
+  }),
+  targetWorkspaceId: z.string().min(1).max(200).optional().openapi({
+    description:
+      "move_project: the workspace the project moves into. Part of what the owner approves.",
+  }),
+  newKey: z.string().trim().min(1).max(64).optional().openapi({
+    description:
+      "set_project_key: the project's new key (ticket-id prefix). Part of what the owner approves.",
+  }),
   queueItemId: z.string().min(1).max(200).optional().openapi({
     description:
       "set_priority: the owner queue item with intent «priorities» written by the owner's console session (TB-314). The server applies the raise without another «да» when the item authorizes it.",
