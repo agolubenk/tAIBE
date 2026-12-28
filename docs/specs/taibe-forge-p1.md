@@ -56,7 +56,8 @@
 «ветка→MR» замыкается на S4+S7, поэтому S7 держим сразу после фасада.
 
 Статус: S1 — влит (`forge/identity`); S3 — влит (`forge/audit`); S2 — влит (`forge/bus` + вход `forge/gate`);
-S5 — влит (`forge/quota`); S4 — влит (`forge/mcp`); S6 — влит (`forge/model`).
+S5 — влит (`forge/quota`); S4 — влит (`forge/mcp`); S6 — влит (`forge/model`); S7 — адаптер готов
+(`forge/identity/gitlab_adapter.py`, тесты против фейкового GitLab); боевой GitLab — после «да» владельца.
 
 ## Вне объёма P1
 
@@ -130,7 +131,7 @@ S5 — влит (`forge/quota`); S4 — влит (`forge/mcp`); S6 — влит 
   `prune(older_than_epoch)` / `audit.py prune --days N` — retention: удаляет старые строки sqlite, **пересобирает
   зеркало из оставшихся строк и удаляет `.1`** (рекомендация — 90 дней, запуск по расписанию оператора).
 - **Кто пишет**: S1 (`token.issued|rotated|revoked`), S4 фасад (`mcp.call` со scope/итогом), S6 llm-gateway
-  (`model.call` с `prompt_hash`), S2 шина (`event.…`).
+  (`model.call` с `prompt_hash`), S2 шина (`event.…`), S7 адаптер (`gitlab.bot_provisioned|pat_issued|pat_revoked|webhooks_synced|ci_synced`).
 
 ## Контракт среза S2 (bus)
 
@@ -243,3 +244,37 @@ S5 — влит (`forge/quota`); S4 — влит (`forge/mcp`); S6 — влит 
   `outcome=chat|completions`); сырой промпт нигде не хранится.
 - **Запуск**: `FORGE_STATE_DIR`, `FORGE_ROLES`, `FORGE_BUDGET_RULES`, `FORGE_GATEWAY_URL`, `FORGE_GATEWAY_TOKEN`
   (секрет только в окружении), `FORGE_MODEL_PORT` (8091).
+
+## Контракт среза S7 (gitlab_adapter)
+
+- **Вход** — `forge/identity/gitlab_adapter.py` (сервис и CLI), общая sqlite контрольного пункта
+  (`FORGE_STATE_DIR/forge.db`), `FORGE_ROLES`, `FORGE_GITLAB_URL`, `FORGE_GITLAB_ADMIN_TOKEN` (секрет только
+  в окружении), опционально `FORGE_GITLAB_PERMISSIONS`, `FORGE_QUOTA_RULES`, `FORGE_GATE_WEBHOOK_URL`,
+  `FORGE_WEBHOOK_SECRET`, `FORGE_IDENTITY_ADMIN_TOKEN`. Без админ-токена GitLab адаптер не стартует и не
+  обращается к боевому GitLab; тесты — против фейкового HTTP-апстрима.
+- **Боты** (`ensure_bot(role)` / `ensure_bots()` / CLI `bots`): поиск пользователя по `username` роли, создание
+  через `POST /users` (`skip_confirmation`, `projects_limit: 0`, случайный пароль не сохраняется и не
+  возвращается); повтор идемпотентен; аудит `gitlab.bot_provisioned` (`outcome=created|exists`).
+- **Fine-grained PAT на сессию** (`issue_pat(token_id)` / CLI `pat-issue`): только для действующего ключа S1
+  (`revoked`/`expired` — 409, повтор — 409); `granular_scopes` = `selected_memberships` с проектами ключа
+  (id через `GET /projects/:path`) и объединением permissions по действиям ключа (таблица по умолчанию +
+  `FORGE_GITLAB_PERMISSIONS`); `expires_at` = срок ключа (не больше 365 дней); создание
+  `POST /users/:id/personal_access_tokens`. В базе — только `gitlab_token_id` (колонка `tokens`, миграция
+  `ALTER TABLE`); сам PAT возвращается один раз в ответе и не пишется в аудит/логи/БД. Гонка двух выдач:
+  победитель привязывает id, проигравший отзывает свой PAT и получает 409. Сбой аудита после выдачи —
+  PAT отзывается, привязка снимается, 503 (fail-closed).
+- **Отзыв** (`revoke_pat(token_id)` / CLI `pat-revoke` / `POST /tokens/{id}/revoke-pat` под админ-токеном):
+  `DELETE /personal_access_tokens/:id`; 404 GitLab = уже отозван (`revoked: false`), идемпотентно; аудит
+  `gitlab.pat_revoked` при фактическом отзыве.
+- **Credential-эндпоинт** (`POST /credentials`, `Authorization: Bearer $FORGE_TOKEN`): `validate` S1 → выдача PAT
+  один раз (200, `token`, `gitlab_token_id`, `expires_at`, `bot`, `role`, `session`, `projects`); повторное
+  обращение — 409 (секрет не хранится; ротация — новый ключ S1 через `rotate` и новая выдача). `GET /health`
+  — `{ok, gitlab}`; прочие пути/методы — 404/405 JSON.
+- **Вебхуки** (`sync_webhooks()` / CLI `webhooks`): для всех проектов ролей — `GET /projects/:id/hooks`,
+  существующий по URL обновляется (`PUT`), иначе создаётся (`POST`); события `push`, `issues`,
+  `merge_requests`, `note`, `pipeline`, `token` = `FORGE_WEBHOOK_SECRET` (если задан), SSL-проверка включена;
+  аудит `gitlab.webhooks_synced` (`outcome=created|updated`).
+- **CI-минуты** (`sync_ci_minutes(project?)` / CLI `ci-sync`): суммирует `duration` завершённых джобов за
+  текущие сутки UTC (`GET /projects/:id/jobs`, пагинация) и записывает итог в `quota_ci` (S5 `ci_set`,
+  идемпотентно, без двойного счёта; превышение лимита фиксируется как факт); аудит `gitlab.ci_synced` при
+  изменении.

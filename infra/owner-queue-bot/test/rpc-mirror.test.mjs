@@ -117,6 +117,13 @@ test('itemFromDoc: пункт «ждёт вас снова» получает м
   assert.equal(it.chips[0], 'ждёт вас снова');
 });
 
+test('itemFromDoc: executor мёржа едет в пункт, мусор и нет поля — пусто (IDEA-40)', () => {
+  assert.equal(itemFromDoc('m-1', { kind: 'merge', title: 'Мёрж', executor: 'agent' }, {}).executor, 'agent');
+  assert.equal(itemFromDoc('m-1', { kind: 'merge', title: 'Мёрж', executor: 'owner' }, {}).executor, 'owner');
+  assert.equal(itemFromDoc('m-1', { kind: 'merge', title: 'Мёрж', executor: 'bogus' }, {}).executor, '');
+  assert.equal(itemFromDoc('m-1', { kind: 'merge', title: 'Мёрж' }, {}).executor, '');
+});
+
 test('answerData: выбор, отметка, повторное открытие и заметка', () => {
   const at = '2026-12-27T09:00:00.000Z';
   assert.deepEqual(answerData('choose', 'yes', at), { choice: 'yes', done: true, at });

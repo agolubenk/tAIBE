@@ -244,6 +244,7 @@ function answerBlock(it) {
   if (it.done) lines.push(`✅ <b>${esc(cut(it.summary.replace(/^✓\s*/, ''), 300) || 'Сделано')}</b>`);
   else lines.push(it.kind === 'decision' ? '⏳ <b>Ждёт вашего выбора</b>' : `⏳ <b>Ждёт отметки «${esc(it.doneLabel || 'Сделано')}»</b>`);
   if (it.agentStatus) lines.push(`${ST_ICON[it.agentStatus] || '🤖'} Агент: <b>${esc(it.agentStatusText)}</b>${it.agentNote ? ' — ' + esc(cut(it.agentNote, 400)) : ''}`);
+  if (it.kind === 'merge' && it.executor) lines.push(`🔀 Вливает: ${it.executor === 'agent' ? 'агент' : 'владелец'}`);
   if (it.holder) lines.push(silentHolder(it) ? `<b>${esc(cut(it.holder, 200))}</b>` : esc(cut(it.holder, 200)));
   if (it.note) lines.push(`📝 ${esc(it.fieldLabel || 'Комментарий')}: <i>${esc(cut(it.note, 600))}</i>`);
   if (it.saveErr) lines.push('⚠️ Не сохранилось у агента — повторите');
@@ -271,7 +272,8 @@ function itemKeyboard(it, next) {
   } else if (it.hasCheckbox) {
     kb.push([it.done ? btn(`↩️ Снять «${it.doneLabel || 'Сделано'}»`, `d:${k}:0:${v}`) : btn(`✅ ${it.doneLabel || 'Сделано'}`, `d:${k}:1:${v}`)]);
   }
-  if (it.kind === 'merge' && !it.done) kb.unshift([btn('🚀 Влить сейчас…', `M:${k}:${v}`)]);
+  // При исполнителе-агенте кнопки «Влить» у владельца нет: PR вливает сессия (IDEA-40).
+  if (it.kind === 'merge' && !it.done && it.executor !== 'agent') kb.unshift([btn('🚀 Влить сейчас…', `M:${k}:${v}`)]);
   if (it.kind !== 'inbox' && it.kind !== 'prompt' && !it.done) {
     kb.push([it.scheduledAt ? btn('↩️ Вернуть в очередь', `z:${k}:0:${v}`) : btn('⏳ Отложить…', `Z:${k}:${v}`)]);
   }

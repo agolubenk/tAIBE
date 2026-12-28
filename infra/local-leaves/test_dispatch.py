@@ -206,6 +206,23 @@ class DispatchTest(unittest.TestCase):
         self.assertEqual(self.recs()["L1"]["attempts"], 2)
         self.assertIn("[correctness major] pkg/x.py:1: X must be 2.", svc.prompts[1])
 
+    def test_a_probe_that_prints_defect_on_the_base_tree_does_not_block(self):
+        """OPS-149: a probe with a wrong fixture prints DEFECT on the code before the diff too; it confirms nothing."""
+        self.tree([{"id": "L1"}])
+        seen = []
+
+        def fake_probe(dest, code, module_dir, name, timeout_s=120):
+            seen.append(os.path.realpath(dest))
+            return True, "DEFECT"
+
+        dispatch.sandbox.probe = fake_probe
+        svc = FakeService([ANSWER], lens=[MAJOR])
+        self.go(svc, "run", REF)
+        rec = self.recs()["L1"]
+        self.assertEqual((rec["state"], rec["attempts"]), ("gate_ok", 1))
+        self.assertEqual(len(seen), 2)
+        self.assertNotEqual(seen[0], seen[1])
+
     def test_egress_pauses_without_sending(self):
         self.write("pkg/a.py", "OWNER = 'ivan.petrov@mail.ru'\n")
         self.commit("pii")

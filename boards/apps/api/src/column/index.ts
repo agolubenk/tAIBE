@@ -9,16 +9,39 @@ import { workspaceAccess } from "../utils/workspace-access-middleware";
 import createColumn from "./controllers/create-column";
 import deleteColumn from "./controllers/delete-column";
 import getColumns from "./controllers/get-columns";
+import getWorkspaceColumns from "./controllers/get-workspace-columns";
 import reorderColumns from "./controllers/reorder-columns";
 import updateColumn from "./controllers/update-column";
-import { columnListSchema, columnSchema } from "./response";
+import {
+  columnListSchema,
+  columnSchema,
+  workspaceColumnsSchema,
+} from "./response";
 import {
   columnParam,
   createColumnBody,
   projectIdParam,
   reorderColumnsBody,
   updateColumnBody,
+  workspaceIdParam,
 } from "./schema";
+
+const getWorkspaceColumnsRoute = createRoute({
+  method: "get",
+  operationId: "getWorkspaceColumns",
+  path: "/workspace/{workspaceId}",
+  tags: ["Columns"],
+  summary: "Get a workspace's columns",
+  description:
+    "Every project's board columns in a workspace, grouped by project. The Nerve reads this to tell all roles when a column starts or stops closing cards.",
+  middleware: [workspaceAccess.fromParam()] as const,
+  request: { params: workspaceIdParam },
+  responses: {
+    200: jsonResponse("Columns grouped by project", workspaceColumnsSchema),
+    403: errorResponse("No access to the workspace"),
+    404: errorResponse("Workspace not found"),
+  },
+});
 
 const getColumnsRoute = createRoute({
   method: "get",
@@ -148,6 +171,9 @@ const deleteColumnRoute = createRoute({
 });
 
 const column = apiRouter()
+  .openapi(getWorkspaceColumnsRoute, async (c) =>
+    c.json(await getWorkspaceColumns(c.req.valid("param").workspaceId), 200),
+  )
   .openapi(getColumnsRoute, async (c) =>
     c.json(await getColumns(c.req.valid("param").projectId), 200),
   )

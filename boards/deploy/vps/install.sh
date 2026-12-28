@@ -129,6 +129,10 @@ write_files() {
   install -d -m 0755 "$ROOT"
   install -d -m 0750 -o 70 -g 70 "$ROOT/backups"
   install -m 0644 "$here/compose.yml" "$ROOT/compose.yml"
+  if [ -d "$here/instances" ]; then
+    install -d -m 0755 "$ROOT/instances"
+    install -m 0444 "$here"/instances/*.json "$ROOT/instances/"
+  fi
   install -m 0644 "$here/backup.sh" "$ROOT/backup.sh"
   install -m 0700 "$here/backup-key.sh" "$ROOT/backup-key.sh"
   install -m 0700 "$here/wg-setup.sh" "$ROOT/wg-setup.sh"
@@ -140,18 +144,19 @@ write_files() {
     "$WG_ADDR:$TLS_PORT" "$DOMAIN" 127.0.0.1:5180 || die "tls.conf не отрендерился"
 
   # Keep the mirror, notebook, claude-mem, owner-queue, mail, sign-in limit,
-  # edge entry and SSR push-back target settings the owner already filled in.
+  # edge entry, workspace products and SSR push-back target settings the
+  # owner already filled in.
   [ -f "$ROOT/.env" ] && cp -a "$ROOT/.env" "$ROOT/.env.prev"
   local kept=""
   if [ -f "$ROOT/.env.prev" ]; then
-    kept="$(grep -E '^((NOTION_MIRROR|NOTEBOOK_LLM|CLAUDE_MEM|OQ|WG_MAC_SSH|SMTP)_|(DISABLE_AUTH_RATE_LIMIT|TB_EDGE_BIND|SSR_PUSH_TARGETS)=)' "$ROOT/.env.prev" || true)"
+    kept="$(grep -E '^((NOTION_MIRROR|NOTEBOOK_LLM|CLAUDE_MEM|OQ|WG_MAC_SSH|SMTP)_|(DISABLE_AUTH_RATE_LIMIT|TB_EDGE_BIND|SSR_PUSH_TARGETS|WORKSPACE_PRODUCTS)=)' "$ROOT/.env.prev" || true)"
   fi
   {
     echo "TB_IMAGE=t-boards:$TB_TAG"
     echo "TB_DOMAIN=$DOMAIN"
     echo "TB_LE_VOLUME=$LE_VOLUME"
     if [ -n "$kept" ]; then printf '%s\n' "$kept"; fi
-    for var in NOTION_MIRROR_WORKSPACE_ID NOTION_MIRROR_DATABASES SSR_PUSH_TARGETS; do
+    for var in NOTION_MIRROR_WORKSPACE_ID NOTION_MIRROR_DATABASES SSR_PUSH_TARGETS WORKSPACE_PRODUCTS; do
       grep -q "^$var=" <<<"$kept" || echo "$var="
     done
     # The Mac's read-only claude-mem proxy listens on its tunnel address.

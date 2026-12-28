@@ -115,7 +115,10 @@ curl -fsSL https://<консоль>/agent/install.sh | sudo OPS_ENROLL_CODE=<к�
      `NGINX_CONTAINER`); в консоль уходят счётчики и шаблоны путей (`/api/v1/candidates/:id`), не
      id и не имена файлов. `BUSINESS_CMDS` — числа из команд на хосте, раз в `BUSINESS_INTERVAL_SEC`
      (300 с; для HR Helper — 3600): `agent/hrh-business.sh companies|users|db_size_mb` (активные
-     компании и пользователи, размер базы; только чтение, таймаут 5 с);
+     компании и пользователи, размер базы; только чтение, таймаут 5 с). Команда может вернуть и JSON-объект
+     скалярных метрик: `pii_mask_summary` считает срабатывания PII-маскера за час по видам ПДн и задачам
+     из `ai_task_audit_logs.metadata_json -> piiMasking` (без значений), `pii_mask_enforce_silent` и
+     `pii_mask_spike` — готовые условия для правил «в enforce нет детекций» и «подозрительный всплеск»;
    - `OPS_NGINX_CONTAINERS` — откуда брать домены (агент ≥ 1.5, модуль `hrh_ops_edge.py`): раз в 10 мин
      `docker exec <nginx> nginx -T` → `server_name`/`listen`, раз в 6 ч — рукопожатие с SNI на адрес входа этого
      nginx на самом хосте (срок, издатель, ошибка проверки). Пусто — сервис compose `nginx` или образ nginx в любом
@@ -144,6 +147,14 @@ curl -fsSL https://<консоль>/agent/install.sh | sudo OPS_ENROLL_CODE=<к�
      Сборщик работает от root только с `CAP_NET_ADMIN`/`CAP_NET_RAW`; конфиги WireGuard, env агента, shadow, ssh,
      сертификаты, `/opt/hr-helper` и docker ему не видны (`InaccessiblePaths`). **Выключить на хосте:**
      `systemctl mask --now hrh-ops-vpn` — повторное подключение агента маску не снимает.
+   - **VPN-профили устройств (OPS-85, только владелец)** — на той же странице сервера: выдать профиль `internal`
+     (доступ к ops, admin, queue и d4dev через туннель) или `internet` (выход в интернет через VPS, без доступа к
+     ним), скачать готовый `*.conf` и отозвать. Консоль ставит агенту команду `vpn_issue_*`/`vpn_revoke`, агент
+     зовёт корневой сервис `hrh-ops-vpn-admin.service` (unix-сокет `/run/hrh-ops-vpn-admin/admin.sock`, группа
+     `hrh-ops`; `agent/hrh-ops-vpn-admin.py`), а тот — `wg-issue.sh` хоста. Приватный ключ приходит в ответе команды
+     один раз, в `commands.output` и журнал не пишется, в `vpn_profiles.config_enc` хранится зашифрованным
+     `OPS_ENCRYPTION_KEY`. Таблица `vpn_profiles` (миграция 0017); `GET /api/infra/vpn/profiles`, `POST`,
+     `GET /:id/config`, `DELETE /:id`.
 
 Агенту нужен только stdlib `python3` (≥ 3.8) и docker CLI. Входящих портов он не открывает.
 

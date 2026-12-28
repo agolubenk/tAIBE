@@ -547,7 +547,9 @@ def access_stats(lines):
 
 def business_metrics(cmds):
     """(значения, имена упавших команд). Упавшая — код выхода не 0, не число в последней строке или таймаут:
-    число, напечатанное перед ошибкой, не засчитывается (иначе сбой чтения выглядел бы как «0 — всё в норме»)."""
+    число, напечатанное перед ошибкой, не засчитывается (иначе сбой чтения выглядел бы как «0 — всё в норме»).
+    Команда может вернуть и JSON-объект скалярных чисел (счётчики по видам и задачам): его ключи попадают в
+    общий набор метрик, как если бы для каждого была своя команда."""
     out, failed = {}, []
     for name, cmd in list(cmds.items())[:20]:
         key = str(name)[:48]
@@ -556,7 +558,16 @@ def business_metrics(cmds):
             p = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=20)
             if p.returncode != 0:
                 raise ValueError("код %d" % p.returncode)
-            out[key] = float(p.stdout.strip().splitlines()[-1])
+            text = p.stdout.strip()
+            if text.startswith("{"):
+                obj = json.loads(text)
+                if not isinstance(obj, dict):
+                    raise ValueError("не объект")
+                for k, v in list(obj.items())[:80]:
+                    if isinstance(v, (int, float)) and not isinstance(v, bool):
+                        out[str(k)[:48]] = float(v)
+                continue
+            out[key] = float(text.splitlines()[-1])
         except (ValueError, IndexError, subprocess.TimeoutExpired):
             failed.append(key)
     return out, failed

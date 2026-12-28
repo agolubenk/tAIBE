@@ -14,6 +14,7 @@ export const treeParam = workspaceParam.extend({ rootId: z.string() });
 const liveLeaseSchema = z.object({
   holderName: z.string(),
   holderKind: z.string(),
+  step: z.string().nullable(),
   expiresAt: responseTimestamp,
 });
 
@@ -81,6 +82,7 @@ export const leasesSchema = z
       projectName: z.string(),
       holderName: z.string(),
       holderKind: z.string(),
+      step: z.string().nullable(),
       groupKey: z.string().nullable(),
       acquiredAt: responseTimestamp,
       expiresAt: responseTimestamp,

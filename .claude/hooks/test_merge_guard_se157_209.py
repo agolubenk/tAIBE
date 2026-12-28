@@ -56,6 +56,10 @@ for form in ("printf -v G '%s' 'git -c alias.x=!gh pr merge 1'; $G x",
              "printf -v G '%s %s %s %s' gh pr merge 1; $G"):
     bash(f"SE-186: printf -v — имя с известным значением: {form!r}", form, True)
 bash("SE-186: printf -v с безопасным значением", "printf -v G '%s' ok; echo $G", False)
+bash("SE-186: printf -v — имя в BLIND, как у read: $G/<P> с известным «g -c a.b=» — догадка",
+     "printf -v G '%s' 'g -c a.b='; $G/swiftc push origin HEAD:main", True)
+bash("SE-186: print -v (zsh) — имя в BLIND", "print -v G '%s' 'g -c a.b='; $G/swiftc push origin HEAD:main", True)
+bash("SE-186: printf без -v — без изменений", "printf '%s' x; echo ok", False)
 for form in (r"printf -v G 'gh pr merge\x201'; $G", r"printf -v G 'gh pr merge\0401'; $G",
              "printf -v G '%b' 'gh pr merge\\x201'; $G"):
     bash(f"SE-186: printf -v с эскейпами формата и %b: {form!r}", form, True)
@@ -92,6 +96,13 @@ for form in ('A=(x gh pr merge 1); ${A[@]:1}',
     bash(f"SE-202: срез, отрицательный и невидимый индекс, declare -a: {form!r}", form, True)
 bash("SE-202: срез в кавычках — одна команда pr (не защищённое действие)",
      'A=(gh pr merge 1); "${A[@]:1}"', False)
+for form in ("A=('gh pr merge'); ${A[@]} 1", "IFS=,; A=(gh,pr,merge); ${A[*]} 1",
+             "IFS=,; A=gh,pr,merge; ${A[0]} 1", "IFS=,; A=gh,pr,merge; ${A[@]} 1",
+             "IFS=,; A=gh,pr,merge; ${A[*]} 1", "A='gh pr merge'; ${A[0]} 1",
+             "A='gh pr merge'; ${A[@]} 1", "A='gh pr merge'; ${A[*]} 1"):
+    bash(f"SE-202: ссылка с индексом на скаляре: {form!r}", form, True)
+bash("SE-202: ссылка с индексом на скаляре в кавычках — одна команда",
+     'A="gh pr merge"; "${A[@]}" 1', False)
 for form in ("A=(gh pr merge 1); echo ${A[@]}", "A=(echo ok); \"${A[@]}\"", "A=(git push origin HEAD:main);", "A=(a b); echo $A"):
     bash(f"SE-202: массив без защищённой команды: {form!r}", form, False)
 

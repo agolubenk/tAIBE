@@ -221,7 +221,11 @@ def _unseed(pdir):
     path = os.path.join(pdir, "state.json")
     if os.path.exists(path):
         st = load_json(path, {})
-        if st.pop("seeded", None):
+        changed = bool(st.pop("seeded", None))
+        queue = st.get("queue")
+        if isinstance(queue, dict) and queue.pop("seeded", None) is not None:
+            changed = True
+        if changed:
             save_json(path, st)
 
 

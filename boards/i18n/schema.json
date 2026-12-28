@@ -15482,11 +15482,35 @@
 								"holder": {
 									"type": "string"
 								},
+								"step": {
+									"type": "string"
+								},
 								"until": {
+									"type": "string"
+								},
+								"release": {
+									"type": "string"
+								},
+								"releaseRequested": {
+									"type": "string"
+								},
+								"releaseFree": {
+									"type": "string"
+								},
+								"releaseError": {
 									"type": "string"
 								}
 							},
-							"required": ["free", "holder", "until"]
+							"required": [
+								"free",
+								"holder",
+								"step",
+								"until",
+								"release",
+								"releaseRequested",
+								"releaseFree",
+								"releaseError"
+							]
 						},
 						"worker": {
 							"type": "object",
@@ -15496,6 +15520,9 @@
 									"type": "string"
 								},
 								"holding": {
+									"type": "string"
+								},
+								"holdingStep": {
 									"type": "string"
 								},
 								"holdingUntil": {
@@ -15514,6 +15541,7 @@
 							"required": [
 								"label",
 								"holding",
+								"holdingStep",
 								"holdingUntil",
 								"session",
 								"sessionAt",
@@ -17167,6 +17195,88 @@
 								},
 								"toJournal": {
 									"type": "string"
+								},
+								"bugBalance": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"title": {
+											"type": "string"
+										},
+										"open_one": {
+											"type": "string"
+										},
+										"open_zero": {
+											"type": "string"
+										},
+										"open_two": {
+											"type": "string"
+										},
+										"open_few": {
+											"type": "string"
+										},
+										"open_many": {
+											"type": "string"
+										},
+										"open_other": {
+											"type": "string"
+										},
+										"week": {
+											"type": "string"
+										},
+										"limit": {
+											"type": "string"
+										},
+										"noLimit": {
+											"type": "string"
+										},
+										"over": {
+											"type": "string"
+										},
+										"overHint": {
+											"type": "string"
+										},
+										"edit": {
+											"type": "string"
+										},
+										"openLabel": {
+											"type": "string"
+										},
+										"growthLabel": {
+											"type": "string"
+										},
+										"hint": {
+											"type": "string"
+										},
+										"invalid": {
+											"type": "string"
+										},
+										"save": {
+											"type": "string"
+										},
+										"saved": {
+											"type": "string"
+										},
+										"saveError": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"title",
+										"week",
+										"limit",
+										"noLimit",
+										"over",
+										"overHint",
+										"edit",
+										"openLabel",
+										"growthLabel",
+										"hint",
+										"invalid",
+										"save",
+										"saved",
+										"saveError"
+									]
 								}
 							},
 							"required": [
@@ -17186,7 +17296,8 @@
 								"toApprovals",
 								"denied",
 								"deniedEmpty",
-								"toJournal"
+								"toJournal",
+								"bugBalance"
 							]
 						},
 						"permanent": {
@@ -17923,6 +18034,102 @@
 										"failed"
 									]
 								},
+								"failCode": {
+									"type": "object",
+									"additionalProperties": false,
+									"properties": {
+										"queue_item_changed": {
+											"type": "string"
+										},
+										"target_gone": {
+											"type": "string"
+										},
+										"target_felled": {
+											"type": "string"
+										},
+										"card_is_closed": {
+											"type": "string"
+										},
+										"card_not_closed": {
+											"type": "string"
+										},
+										"status_gone": {
+											"type": "string"
+										},
+										"status_not_closing": {
+											"type": "string"
+										},
+										"status_closes": {
+											"type": "string"
+										},
+										"params_mismatch": {
+											"type": "string"
+										},
+										"params_missing": {
+											"type": "string"
+										},
+										"label_gone": {
+											"type": "string"
+										},
+										"label_deleting": {
+											"type": "string"
+										},
+										"unknown_action": {
+											"type": "string"
+										},
+										"http_400": {
+											"type": "string"
+										},
+										"http_403": {
+											"type": "string"
+										},
+										"http_404": {
+											"type": "string"
+										},
+										"http_409": {
+											"type": "string"
+										},
+										"http_410": {
+											"type": "string"
+										},
+										"reverted": {
+											"type": "string"
+										},
+										"apply_deferred": {
+											"type": "string"
+										},
+										"unknown": {
+											"type": "string"
+										},
+										"details": {
+											"type": "string"
+										}
+									},
+									"required": [
+										"queue_item_changed",
+										"target_gone",
+										"target_felled",
+										"card_is_closed",
+										"card_not_closed",
+										"status_gone",
+										"status_not_closing",
+										"status_closes",
+										"params_mismatch",
+										"params_missing",
+										"label_gone",
+										"label_deleting",
+										"unknown_action",
+										"http_400",
+										"http_403",
+										"http_404",
+										"http_409",
+										"http_410",
+										"reverted",
+										"apply_deferred",
+										"unknown",
+										"details"
+									]
+								},
 								"failReason": {
 									"type": "string"
 								},
@@ -17941,6 +18148,7 @@
 								"action",
 								"status",
 								"toast",
+								"failCode",
 								"failReason",
 								"doneReason"
 							]
@@ -19049,7 +19257,13 @@
 										"LINK_CONTENT_TYPE": {
 											"type": "string"
 										},
-										"LINK_PDF_UNSUPPORTED": {
+										"LINK_PDF_ENCRYPTED": {
+											"type": "string"
+										},
+										"LINK_PDF_INVALID": {
+											"type": "string"
+										},
+										"LINK_PDF_TIMEOUT": {
 											"type": "string"
 										},
 										"LINK_EMPTY": {
@@ -19090,7 +19304,9 @@
 										"LINK_UPSTREAM_STATUS",
 										"LINK_TOO_LARGE",
 										"LINK_CONTENT_TYPE",
-										"LINK_PDF_UNSUPPORTED",
+										"LINK_PDF_ENCRYPTED",
+										"LINK_PDF_INVALID",
+										"LINK_PDF_TIMEOUT",
 										"LINK_EMPTY",
 										"LINK_BUSY",
 										"PR_INVALID_URL",

@@ -63,9 +63,11 @@ _tool_of = {}  # (dev, ino, размер, mtime) → инструмент или
 
 
 def _candidates():
-    """Бинарники git/gh из PATH и обычных папок: (инструмент, раскрытый путь, stat) без повторов."""
+    """Бинарники git/gh из PATH и обычных папок: (инструмент, раскрытый путь, stat) без повторов. На macOS
+    /usr/bin/git — заглушка xcrun, общий inode со всеми /usr/bin-заглушками (`swiftc`, `python3`…): не git."""
     path = os.environ.get("PATH", "")
     if path not in _cands:
+        shim = _stat("/usr/bin/git") if sys.platform == "darwin" else None
         out, seen = [], set()
         for d in dict.fromkeys([d for d in path.split(":") if d] + list(FIXED_PATH)):
             for tool in TOOLS:
@@ -74,7 +76,8 @@ def _candidates():
                     st = os.stat(real)
                 except OSError:
                     continue
-                if real not in seen and stat.S_ISREG(st.st_mode):
+                if real not in seen and stat.S_ISREG(st.st_mode) and not (
+                        shim and (st.st_dev, st.st_ino) == (shim.st_dev, shim.st_ino)):
                     seen.add(real)
                     out.append((tool, real, st))
         _cands[path] = out

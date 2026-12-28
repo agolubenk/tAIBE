@@ -14,12 +14,6 @@
     "title": "fast-uri vulnerable to scheme injection via an unescaped first-segment colon in suffix references",
     "since": "2026-11-01"
    },
-   "GHSA-3g3m-2fjr-6pw4": {
-    "module": "glob",
-    "severity": "moderate",
-    "title": "Glob: AbortSignal cancellation bypass allows post-timeout filesystem traversal",
-    "since": "2026-11-01"
-   },
    "GHSA-6pq8-jhm2-2vcw": {
     "module": "qs",
     "severity": "moderate",
@@ -79,12 +73,6 @@
     "severity": "moderate",
     "title": "Vitest: Code injection via unauthenticated manual mock registration",
     "since": "2026-11-01"
-   },
-   "GHSA-qxr8-q827-836c": {
-    "module": "glob",
-    "severity": "moderate",
-    "title": "Glob : `ignore` patterns lack the braceExpandMax limit applied to `pattern`",
-    "since": "2026-12-02"
    },
    "GHSA-rpw4-54j3-4h4q": {
     "module": "ip-address",

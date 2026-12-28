@@ -23,7 +23,7 @@ async function configOrSkip() {
       null,
       "queue.skip",
       "owner-queue",
-      "sync off: OQ_URL, OQ_TOKEN_FILE, OQ_TOKEN_NAME or OQ_WORKSPACE_PRODUCTS not set; approvals work in the t-boards UI only",
+      "sync off: OQ_URL, OQ_TOKEN_FILE, OQ_TOKEN_NAME or WORKSPACE_PRODUCTS not set; approvals work in the t-boards UI only",
     );
   }
   return config;
