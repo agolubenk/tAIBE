@@ -10,11 +10,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import merge_guard_git as mgit  # noqa: E402
+from merge_guard_files import blind  # noqa: E402
 from merge_guard_testkit import ROOT, bash, check, finish  # noqa: E402
 
 se156 = ("merge-tree", "patch-id", "commit-tree", "merge-file")
 for sub in se156:
     check(f"SE-156: {sub} в GIT_BUILTINS", None if sub in mgit.GIT_BUILTINS else sub, False)
+for sub in ("merge-file", "merge-index", "unpack-file"):  # пишут файлы рабочей папки — как и до списка встроенных
+    check(f"SE-156: {sub} пишет файлы вслепую (GIT_BLIND)", None if blind(["git", sub, "a", "b", "c"]) else sub, False)
 
 calls = []
 real = mgit.git_out
