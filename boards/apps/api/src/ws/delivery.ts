@@ -2,8 +2,13 @@
 // publishing that reaches the other instances. Registries: ./connections.
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
+import type { WSContext } from "hono/ws";
 import db from "../database";
-import { userTable, workspaceUserTable } from "../database/schema";
+import {
+  sessionTable,
+  userTable,
+  workspaceUserTable,
+} from "../database/schema";
 import { findInaccessibleProjectIds } from "../project-access/find-inaccessible-project-ids";
 import { hasInstanceAdminRole } from "../utils/instance-admin-role";
 import type {
@@ -25,6 +30,9 @@ import {
 import {
   closeSessionConnections,
   readSessionsRevoked,
+  rememberRevokedSessions,
+  revokedSession,
+  SESSION_REPLACED_CODE,
   type SessionRevokeMode,
   sessionsRevokedMessage,
 } from "./session-connections";
@@ -49,6 +57,9 @@ export function deliverToLocalUserConnections(
 ) {
   const sessions = readSessionsRevoked(message);
   if (sessions) {
+    // A socket opened after the broadcast would never hear it; onOpen reads
+    // this window instead (TB-281, TB-274).
+    rememberRevokedSessions(sessions.sessionIds, sessions.mode);
     for (const [projectId, connections] of projectConnections) {
       closeSessionConnections(connections, sessions, false, (conn) => {
         return conn.userId === userId;
@@ -324,4 +335,63 @@ export async function deliverToLocalConnections(
       removeConnection(projectId, conn);
     }
   }
+}
+
+/**
+ * A socket whose session died between the handshake and onOpen never hears the
+ * revocation broadcast (TB-281, TB-274). Registering first and asking after
+ * closes it: the tombstone of a partial revocation, or the session row itself
+ * being gone for a full one. One read per opening, none per message.
+ */
+export async function closeIfSessionRevoked(
+  ws: WSContext,
+  userId: string,
+  sessionId: string | undefined,
+  notify: boolean,
+): Promise<boolean> {
+  if (!sessionId) return false;
+  let mode = revokedSession(sessionId);
+  if (mode === null) {
+    try {
+      const [row] = await db
+        .select({ id: sessionTable.id })
+        .from(sessionTable)
+        .where(eq(sessionTable.id, sessionId))
+        .limit(1);
+      if (row) return false;
+      // No row and no tombstone: the revocation of another instance may not
+      // have arrived yet. A user with another session lost one of several
+      // («replaced»); with none left, all access was revoked. Guessing the
+      // sign-out is the worse error, so an unknown stays a reconnect.
+      const [other] = await db
+        .select({ id: sessionTable.id })
+        .from(sessionTable)
+        .where(eq(sessionTable.userId, userId))
+        .limit(1);
+      mode = other ? "replaced" : "revoked";
+    } catch {
+      // Unreadable is not revoked: close so the client retries the opening.
+      try {
+        ws.close(1011, "Session check failed");
+      } catch {
+        /* Already closed. */
+      }
+      return true;
+    }
+  }
+  if (mode !== "replaced" && notify) {
+    try {
+      ws.send(JSON.stringify({ type: "USER_ACCESS_REVOKED" }));
+    } catch {
+      /* A dead socket still gets the close. */
+    }
+  }
+  try {
+    if (mode === "replaced")
+      ws.close(SESSION_REPLACED_CODE, "Session replaced");
+    else ws.close(1008, "User access revoked");
+  } catch {
+    /* Already closed. */
+  }
+  return true;
 }
