@@ -5421,6 +5421,13 @@
           "status": {
             "type": "string"
           },
+          "statusName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The column's display name. Null for tasks outside a column, such as planned ones, or a deleted column."
+          },
           "isCompleted": {
             "type": "boolean"
           },
@@ -5957,6 +5964,7 @@
           "number",
           "title",
           "status",
+          "statusName",
           "isCompleted",
           "priority",
           "assigneeName",
@@ -7985,6 +7993,13 @@
                 "status": {
                   "type": "string"
                 },
+                "statusName": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The column's display name. Null for tasks outside a column, such as planned ones, or a deleted column."
+                },
                 "isCompleted": {
                   "type": "boolean"
                 },
@@ -8009,6 +8024,7 @@
                 "number",
                 "title",
                 "status",
+                "statusName",
                 "isCompleted",
                 "isBug",
                 "projectId",

@@ -75,6 +75,42 @@ describe("API integration: card context pack (R-031)", () => {
     expect(res.body.history[0]).not.toHaveProperty("changes");
   });
 
+  it("names the card's column next to the status", async () => {
+    const forest = await createForest();
+    const card = await addTask(forest.project.id, "Own column");
+    const planned = await addTask(forest.project.id, "Planned");
+    if (!card || !planned) throw new Error("fixture");
+    const [custom] = await db
+      .insert(schema.columnTable)
+      .values({
+        projectId: forest.project.id,
+        name: "QA Check",
+        slug: "qa-check",
+        position: 9,
+      })
+      .returning();
+    if (!custom) throw new Error("fixture");
+    await db
+      .update(schema.taskTable)
+      .set({ status: "qa-check", columnId: custom.id })
+      .where(eq(schema.taskTable.id, card.id));
+    await db
+      .update(schema.taskTable)
+      .set({ status: "planned" })
+      .where(eq(schema.taskTable.id, planned.id));
+
+    const own = await forest.owner(context(card.id));
+    expect(own.status).toBe(200);
+    expect(own.body).toMatchObject({
+      status: "qa-check",
+      statusName: "QA Check",
+    });
+
+    const outside = await forest.owner(context(planned.id));
+    expect(outside.status).toBe(200);
+    expect(outside.body).toHaveProperty("statusName", null);
+  });
+
   it("shows sessions whose t-boards work state names this card (TB-113)", async () => {
     const forest = await createForest();
     const card = await addTask(forest.project.id, "Working on me");

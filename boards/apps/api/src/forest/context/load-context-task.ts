@@ -7,6 +7,7 @@ import {
   userTable,
 } from "../../database/schema";
 import { taskIsCompleted } from "../../task/task-is-completed";
+import { taskStatusName } from "../../task/task-status-name";
 
 const LABELS_MAX = 50;
 
@@ -19,6 +20,7 @@ export async function loadContextTask(taskId: string) {
         number: taskTable.number,
         title: taskTable.title,
         status: taskTable.status,
+        statusName: taskStatusName,
         isCompleted: taskIsCompleted,
         priority: taskTable.priority,
         assigneeName: userTable.name,

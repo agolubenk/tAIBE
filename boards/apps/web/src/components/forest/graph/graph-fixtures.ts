@@ -8,6 +8,7 @@ export function graphCard(id: string, overrides: Partial<Card> = {}): Card {
     number: null,
     title: `Card ${id}`,
     status: "to-do",
+    statusName: "To Do",
     isCompleted: false,
     isBug: false,
     projectId: "p1",
