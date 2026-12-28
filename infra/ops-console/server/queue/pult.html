@@ -428,6 +428,35 @@ textarea.field:focus{outline:2px solid var(--accent);outline-offset:-1px;border-
 .row.k-prompt .ic{background:var(--surface-2);color:var(--muted)}
 .ct.prompt b{color:var(--muted)}
 .badge.prompt{background:var(--surface-2);color:var(--muted)}
+
+/* ── прокрутка и мобильная раскладка (доработка после ревью владельца) ── */
+.rail-in{overflow-y:auto;overflow-x:hidden;scrollbar-width:thin;-webkit-overflow-scrolling:touch}
+.rail-in::-webkit-scrollbar{width:6px}
+.rail-in::-webkit-scrollbar-thumb{background:var(--line);border-radius:3px}
+.main{overflow:hidden}
+.page{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch}
+.workspace{min-height:0}
+@media (max-width:860px){
+  html,body{height:auto;min-height:100%}
+  body{overflow:auto}
+  .app{display:block;height:auto;min-height:100dvh}
+  .main{height:auto;min-height:100dvh;overflow:visible}
+  .workspace{display:flex;flex-direction:column;overflow:visible;height:auto;flex:none}
+  .col{overflow:visible;min-height:0}
+  .col.list{min-width:0;max-width:none}
+  .col.detail{padding:18px 16px 70px}
+  .page{flex:none;overflow:visible;padding:16px 12px 70px;max-width:none}
+  .hamb{display:grid;place-items:center}
+  .rail.open .rail-in{display:flex}
+  .top{gap:8px;flex-wrap:wrap}
+  .top h1{flex:1 1 auto}
+  .search{order:9;flex:1 1 100%;min-width:0}
+  .gantt-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch}
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .dgrid,.dgrid3{grid-template-columns:minmax(0,1fr)}
+  .ib-grid{grid-template-columns:minmax(0,1fr)}
+  .setting-grid{grid-template-columns:minmax(0,1fr)}
+}
 </style>
 <script>(function(){try{var t=localStorage.getItem('pult-live');var th='auto';if(t){var s=JSON.parse(t);if(s&&s.theme)th=s.theme}document.documentElement.setAttribute('data-theme',th)}catch(e){}})()</script>
 </head>
