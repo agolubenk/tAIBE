@@ -1,3 +1,9 @@
+---
+paths:
+  - instances/**
+  - eval/nerve/**
+  - eval/prompts/taibe/**
+---
 # Классы мёржа (SE-38, «да» владельца 31.10)
 
 Режим — `github.merge` продукта в `instances/<slug>.json`, маршрут — `eval/nerve/release_route.py`.
