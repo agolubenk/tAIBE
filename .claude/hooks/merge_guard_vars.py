@@ -456,8 +456,11 @@ def expand_vars(argv, env):
     sep = ifs_split(env)
     for i, t in enumerate(argv):
         texts = substitute(t, env)
-        opts = [[w.replace(QSPACE, " ") for w in words(o)] for o in texts] if texts != [t] else [
-            [clean(t)]]
+        if texts != [t] and ASSIGN.fullmatch(t):  # значение присваивания shell на слова не делит (SE-143)
+            opts = [[clean(o)] for o in texts]
+        else:
+            opts = [[w.replace(QSPACE, " ") for w in words(o)] for o in texts] if texts != [t] else [
+                [clean(t)]]
         if sep and texts != [t]:
             for w in (w for o in texts for w in ifs_words(o, sep)):
                 if w and w not in opts:
