@@ -258,8 +258,8 @@ class TokenService:
         chosen_projects, chosen_actions = self._scope(spec, projects, actions)
         ttl = self._ttl(ttl_seconds)
         idem = self._check_idempotency_key(idempotency_key)
-        request = json.dumps({"role": role, "session": session, "projects": list(chosen_projects),
-                              "actions": list(chosen_actions), "ttl_seconds": ttl_seconds}, sort_keys=True)
+        request = json.dumps({"role": role, "session": session, "projects": sorted(chosen_projects),
+                              "actions": sorted(chosen_actions), "ttl_seconds": ttl}, sort_keys=True)
         with self._lock:
             with self._write() as conn:
                 if idem is not None:
