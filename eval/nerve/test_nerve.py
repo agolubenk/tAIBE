@@ -487,6 +487,18 @@ class JournalTest(unittest.TestCase):
                               ("Бэкенд (роль 70)", "backend")):
                 self.assertEqual(sources.route_source(src, rules), role, (slug, src))
 
+    def test_route_source_by_line_id(self):
+        """SE-144: source = id линии Контроля (r.<id>) — роль по реестру линий, а не только по имени в тексте."""
+        rules = CFG["queue"]["source_roles"]
+        lines = {"r.6brn": "release", "r.6brn.6x": "release", "r.ddgg": "release"}
+        roles = CFG["team"]["roles"]
+        self.assertEqual(sources.route_source("r.6brn", rules, lines=lines, roles=roles), "release")
+        self.assertEqual(sources.route_source("r.6brn.6x", rules, lines=lines, roles=roles), "release")
+        self.assertEqual(sources.route_source("r.ddgg", rules, lines=lines, roles=roles), "release")
+        self.assertEqual(sources.route_source("r.6brn.zz9", rules, lines=lines, roles=roles), "release")
+        self.assertEqual(sources.route_source("r.unknown", rules, lines=lines, roles=roles), "coord")
+        self.assertEqual(sources.route_source("r.6brn", rules, lines={"r.6brn": "ghost"}, roles=roles), "coord")
+
 
 class FakeCtx:
     def __init__(self, d):

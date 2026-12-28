@@ -130,6 +130,20 @@ class QueuePollTest(unittest.TestCase):
         ev = [e for e in self.events() if e["kind"] == "owner.answer"]
         self.assertEqual(sorted(ev[0]["to"]), ["coord", "release"])
 
+    def test_answer_to_item_with_source_line_id_goes_to_the_line_role(self):
+        """SE-144: source = id линии Контроля (r.6brn) без имени роли в тексте — ответ идёт роли release."""
+        os.makedirs(os.environ["TAIBE_LINEAGE_DIR"], exist_ok=True)
+        with open(os.path.join(os.environ["TAIBE_LINEAGE_DIR"], "r.6brn.json"), "w", encoding="utf-8") as f:
+            json.dump({"line": "r.6brn", "role": "release"}, f)
+        check = {"id": "d-1", "version": 2, "data": {"choice": "yes", "done": True, "at": "2026-10-28T07:00:00Z"}}
+        sources.run = FakeCurl({"items": [_item(1, source="r.6brn")], "checks": [check]})
+        real = sources.map_roles
+        self.addCleanup(setattr, sources, "map_roles", real)
+        sources.map_roles = lambda ctx: {"release": ("x", 0)}
+        sources.poll_queue(self.ctx)
+        ev = [e for e in self.events() if e["kind"] == "owner.answer"]
+        self.assertEqual(ev[0]["to"], ["release"])
+
     def test_answer_to_live_role_or_when_nobody_is_live_stays_with_the_role(self):
         check = {"id": "d-1", "version": 2, "data": {"choice": "yes", "done": True, "at": "2026-10-28T07:00:00Z"}}
         real = sources.map_roles
