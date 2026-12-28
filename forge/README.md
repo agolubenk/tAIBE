@@ -12,6 +12,9 @@
 | `.env.example` | Образец `forge/.env` — переменные без секретов | P0 (FORGE-3) |
 | `gate/gate.py` | Приёмник вебхуков GitLab → журнал JSONL, `/health` | P1 (FORGE-4) |
 | `gate/test_gate.py` | Тесты приёмника (stdlib unittest) | — |
+| `identity/identity.py` | Боты-роли и сессионные ключи: выдача, ротация, отзыв, аудит выдачи | P1 (FORGE-4) |
+| `identity/test_identity.py` | Тесты identity (stdlib unittest) | — |
+| `identity/roles.example.json` | Образец реестра ролей-ботов (без секретов) | — |
 
 ## Стенд (P0) — GitLab CE
 
@@ -151,6 +154,40 @@ docker exec -it forge-restore-gitlab gitlab-rake gitlab:doctor:secrets
 пройденной по этим трём фактам; стек примерки убрать: `docker compose -p forge-restore down -v` (тома примерки
 удаляются, боевые — нет). Примерка на боевом стеке: остановить `puma`/`sidekiq`, положить архив в
 `/var/opt/gitlab/backups/`, тот же `gitlab-backup restore BACKUP=<...>`, `gitlab-ctl restart`.
+
+## Боты-роли и сессионные ключи (P1, срез S1)
+
+План P1 и контракт — [`docs/specs/taibe-forge-p1.md`](../docs/specs/taibe-forge-p1.md). Сервис `identity` ведёт
+реестр ролей-ботов (`roles.json`, образец — `identity/roles.example.json`) и выдаёт сессионный ключ
+`frg_<id>.<secret>`: в базе только SHA-256 хэш, срок по умолчанию 8 ч (максимум 24 ч), права — подмножество прав
+роли, ротация и отзыв. Выдача/ротация/отзыв и аудит пишутся одной транзакцией в sqlite; `audit.jsonl` — зеркало
+таблицы `audit`.
+
+```bash
+# мутации требуют админ-токен (значение — только в окружении, не в git)
+FORGE_STATE_DIR=/var/lib/forge FORGE_IDENTITY_ADMIN_TOKEN=... \
+  python3 forge/identity/identity.py --roles forge/identity/roles.json --port 8089
+python3 -m unittest discover -s forge/identity -p 'test_*.py'
+```
+
+Примеры (значения — заглушки):
+
+```bash
+# выдать ключ сессии роли executor (scope можно только сузить)
+curl -sS -H "Authorization: Bearer $FORGE_IDENTITY_ADMIN_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"role":"executor","session":"SCO-1","projects":["taibe/forge"],"actions":["api"],"ttl_seconds":28800}' \
+  http://127.0.0.1:8089/tokens
+# проверить ключ и scope
+curl -sS --data "{\"token\":\"$FORGE_TOKEN\",\"project\":\"taibe/forge\",\"action\":\"api\"}" \
+  http://127.0.0.1:8089/validate
+# ротация (старый ключ гаснет сразу, срок сессии не продлевается) и отзыв
+curl -sS -X POST -H "Authorization: Bearer $FORGE_IDENTITY_ADMIN_TOKEN" http://127.0.0.1:8089/tokens/<id>/rotate
+curl -sS -X POST -H "Authorization: Bearer $FORGE_IDENTITY_ADMIN_TOKEN" http://127.0.0.1:8089/tokens/<id>/revoke
+```
+
+Ключ `frg_` — ключ наших агентских ворот (фасад S4), не GitLab PAT: fine-grained PAT GitLab выдаёт адаптер (S7)
+по команде брокера и сессия получает его один раз для git push. Без `FORGE_IDENTITY_ADMIN_TOKEN` сервер только
+читает (`/validate`, `/tokens/{id}`, `/health`). Бинд по умолчанию — `127.0.0.1`.
 
 ## Приёмник вебхуков (P1)
 
