@@ -370,14 +370,21 @@ const credentialAssignment = collectGroup(
 // `;`, as in credentialAssignment. A SECRET or PASSWORD name has its own
 // pattern with the passphrase filter (TB-195): a name has one suffix, so a
 // value is never found by both.
+// TB-267: the word comes first and the name before it is checked with a
+// lookbehind (V8 allows a variable length there), as in names.ts: a
+// `[A-Z0-9_]{0,64}` in front of the word tried every position of the text
+// (164 ms one pass on the 51 MB of tAIBE against 24-44 ms for the words).
+// After the word the lookbehind is the same check: 65 name characters
+// before the word (a name has at most 64); placed after the word, it keeps
+// the word as the start of the search.
 const secretAssignment = collectGroup(
-  /(?<![A-Z0-9_])[A-Z0-9_]{0,64}(?:API_KEY|TOKEN)["']?[ \t]*(?::=|=>|=(?!=+(?:[\s"'`]|$))|:)[ \t]*["'`]?(?!\[REDACTED|\$)([^"'`\s,;]+)/g,
+  /(?:API_KEY|TOKEN)(?<![A-Z0-9_]{65}(?:API_KEY|TOKEN))["']?[ \t]*(?::=|=>|=(?!=+(?:[\s"'`]|$))|:)[ \t]*["'`]?(?!\[REDACTED|\$)([^"'`\s,;]+)/g,
   "password_assignment",
   1,
   looksLikeSecret,
 );
 const passphraseAssignment = collectGroup(
-  /(?<![A-Z0-9_])[A-Z0-9_]{0,64}(?:SECRET|PASSWORD)["']?[ \t]*(?::=|=>|=(?!=+(?:[\s"'`]|$))|:)[ \t]*["'`]?(?!\[REDACTED|\$)([^"'`\s,;]+)/g,
+  /(?:SECRET|PASSWORD)(?<![A-Z0-9_]{65}(?:SECRET|PASSWORD))["']?[ \t]*(?::=|=>|=(?!=+(?:[\s"'`]|$))|:)[ \t]*["'`]?(?!\[REDACTED|\$)([^"'`\s,;]+)/g,
   "password_assignment",
   1,
   looksLikePassphrase,
