@@ -538,7 +538,7 @@ class PollBudgetTest(unittest.TestCase):
         with mock.patch.object(budget, "Meter", return_value=meter), \
                 mock.patch.object(sources, "active_roles", return_value=["backend", "coord"]), \
                 mock.patch.object(wake, "start") as start, mock.patch.object(wake, "step") as step, \
-                mock.patch.object(respawn, "on_reset"):
+                mock.patch.object(respawn, "on_reset"), mock.patch.object(respawn, "tick"):
             actions.poll_budget(ctx)
         self.steps = step.call_args_list
         return start

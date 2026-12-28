@@ -80,17 +80,26 @@ def product_of(ctxs, path):
 
 
 def line_ats():
-    """SE-228: {линия: время записи} одним проходом по записям lineage (панели — из них же)."""
+    """SE-228: {линия: время записи} одним проходом по записям lineage (панели — из них же). У линии несколько
+    файлов-записей — берётся самая свежая (at, затем mtime), а не первый попавшийся файл."""
     out = {}
     try:
         import lineage as L
         for path in L.ldir().glob("*.json"):
             rec = L.read_json(path)
-            if isinstance(rec, dict) and rec.get("line"):
-                out.setdefault(str(rec["line"]), str(rec.get("at") or ""))
+            if not isinstance(rec, dict) or not rec.get("line"):
+                continue
+            try:
+                mtime = path.stat().st_mtime
+            except OSError:
+                mtime = 0
+            line = str(rec["line"])
+            cur = (str(rec.get("at") or ""), mtime)
+            if line not in out or cur > out[line]:
+                out[line] = cur
     except Exception:  # noqa: BLE001 — без записи считаем линию самой старой
         return {}
-    return out
+    return {line: cur[0] for line, cur in out.items()}
 
 
 def one_per_role(ctxs, panes):

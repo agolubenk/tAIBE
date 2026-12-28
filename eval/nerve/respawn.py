@@ -1,11 +1,16 @@
 # -*- coding: utf-8 -*-
-"""SE-229: Coord продукта не жив, когда окно сбрасывается, — поднимаем его на сбросе.
+"""SE-229: Coord продукта не жив — поднимаем его на сбросе окна и, если надо, без лимита.
 
-Без координатора команда спит: будить роли лимитом некому. На сбросе окна Нерв проверяет жив ли coord
-каждого активного продукта (team_status: та же проверка, что у spawn_session.sh --launch). Если мёртв —
-в фоне зовёт сторожа команды `team_plan.py up 1`: у него общий замок `team.lock`, границы памяти и хаба,
-пауза владельца, проверка живой роли и ретраи. Второй путь запуска рядом со сторожем не нужен — он и открывает
-coord первым в плане. `state.json` к этому моменту уже без лимита, иначе сторож увидел бы старый лимит.
+Без координатора команда спит: будить роли лимитом некому. Нерв проверяет жив ли coord каждого активного
+продукта (team_status: та же проверка, что у spawn_session.sh --launch). Если мёртв — в фоне зовёт сторожа
+команды `team_plan.py up 1`: у него общий замок `team.lock`, границы памяти и хаба, пауза владельца, проверка
+живой роли и ретраи. `state.json` к этому моменту уже без лимита, иначе сторож увидел бы старый лимит.
+
+Подъём подтверждается делом: сразу после зова пишется `limit.respawn ... зову`, успех `... поднят` — только
+когда coord_live на следующем проходе увидел сессию; не поднялся за CONFIRM_S — ошибка в журнал.
+Проверка идёт на сбросе (немедленно) и раз в CHECK_S без лимита — coord, умерший посреди окна (краш, перезагрузка
+Mac, закрытая панель), тоже поднимается, без нового демона. Пауза владельца проверку не зовёт молча (событие не
+пишется: это нормальный режим, не сбой).
 """
 import os
 import subprocess
@@ -13,6 +18,8 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEAM_PLAN = os.path.abspath(os.path.join(HERE, "..", "tools", "team_plan.py"))
+CHECK_S = 300       # как часто проверять coord без лимита
+CONFIRM_S = 300     # сколько ждать, что поднятая сессия coord появится
 
 
 def coord_live(slug, root):
@@ -30,8 +37,7 @@ def request_up(root):
 
 
 def owner_paused():
-    """Пауза владельца — та же, что у подъёма после лимита; ошибка чтения паузы — не зовём.
-    Сторож сам паузу тоже уважает; проверка здесь — чтобы не писать событие о том, чего не будет."""
+    """Пауза владельца — та же, что у подъёма после лимита; ошибка чтения паузы — считаем, что пауза."""
     try:
         import limit_unstick
         return limit_unstick.owner_paused()
@@ -39,38 +45,84 @@ def owner_paused():
         return True
 
 
-def on_reset(ctx, lim):
-    """Сброс окна: для каждого активного продукта с мёртвым coord зовёт сторожа. True — звали хотя бы раз."""
-    if owner_paused():
+def _dt(s):
+    from datetime import datetime
+    return datetime.fromisoformat(str(s)) if s else None
+
+
+def _iso(dt):
+    return dt.isoformat(timespec="seconds")
+
+
+def on_reset(ctx, st, lim):
+    """Сброс окна: проверка coord в этом же проходе (tick), даже если плановая ещё не подошла."""
+    r = st.setdefault("respawn", {})
+    r["last"] = ""
+    r["reset"] = str(lim.get("reset") or "")
+
+
+def _emit(ctx, key, text, to=("coord", "release"), kind="limit.respawn"):
+    ctx.emit_account(key, kind, "digest", list(to), text[:300], "budget")
+
+
+def tick(ctx, st, now):
+    """Один проход: подтвердить висящий подъём или (по плану) найти мёртвый coord и позвать сторожа."""
+    r = st.setdefault("respawn", {})
+    pend = r.get("pending")
+    if isinstance(pend, dict) and pend.get("root") and pend.get("slug") is not None:
+        slug, root, token = pend["slug"], pend["root"], pend.get("token") or ""
+        try:
+            alive = coord_live(slug, root)
+        except Exception as e:  # noqa: BLE001 — проверка сломалась: повторим на следующем проходе
+            _emit(ctx, f"limit:respawn:{token}:chkerr", f"{slug or 'продукт'}: жив ли coord не проверить "
+                  f"({type(e).__name__}: {e})", ("release",), "nerve.error")
+            alive = False
+        if alive:
+            r.pop("pending", None)
+            r["last"] = _iso(now)
+            _emit(ctx, f"limit:respawn:{token}:ok", f"{slug or 'продукт'}: coord поднят")
+            return True
+        started = _dt(pend.get("at")) or now
+        if (now - started).total_seconds() >= CONFIRM_S:
+            r.pop("pending", None)
+            r["last"] = _iso(now)
+            _emit(ctx, f"limit:respawn:{token}:fail", f"{slug or 'продукт'}: coord не поднялся за {CONFIRM_S} с "
+                  f"(сброс {r.get('reset') or '—'})", ("release",))
         return False
+    if st.get("limit") or owner_paused():
+        return False
+    last = _dt(r.get("last") or "")
+    if last and (now - last).total_seconds() < CHECK_S:
+        return False
+    r["last"] = _iso(now)
     try:
         import wake
         ctxs = wake.all_ctxs(ctx)
     except Exception:  # noqa: BLE001
         ctxs = [ctx]
-    dead = [c for c in ctxs if _dead(c)]
-    if not dead:
-        return False
-    if hasattr(ctx, "save"):  # team_plan читает state.json: лимит должен быть уже снят
-        ctx.save()
-    for c in dead:
+    for c in ctxs:
+        root = str(c.cfg.get("repo_root") or "")
         slug = str(c.cfg.get("slug") or "")
-        request_up(str(c.cfg["repo_root"]))
-        ctx.emit_account(f"limit:respawn:{lim.get('reset')}:{slug}", "limit.respawn", "digest", ["coord", "release"],
-                         f"{slug or 'продукт'}: coord не жив на сбросе — зову сторожа команды "
-                         f"(team_plan up 1, сброс {lim.get('reset')})", "budget")
-    return True
-
-
-def _dead(c):
-    """True — coord продукта мёртв; False — жив; None — проверить не вышло/продукта нет на этой машине."""
-    root = str(c.cfg.get("repo_root") or "")
-    slug = str(c.cfg.get("slug") or "")
-    if not root or not os.path.isdir(root):
-        return None
-    try:
-        return not coord_live(slug, root)
-    except Exception as e:  # noqa: BLE001 — проверка сломалась: coord не трогаем, скажем Контролю
-        c.emit_account(f"limit:respawn:error:{slug}", "nerve.error", "digest", ["release"],
-                       f"{slug or 'продукт'}: жив ли coord не проверить ({type(e).__name__}: {e})"[:200], "budget")
-        return None
+        if not root or not os.path.isdir(root):
+            continue
+        try:
+            if coord_live(slug, root):
+                continue
+        except Exception as e:  # noqa: BLE001
+            _emit(ctx, f"limit:respawn:err:{slug}:{_iso(now)}", f"{slug or 'продукт'}: жив ли coord не проверить "
+                  f"({type(e).__name__}: {e})", ("release",), "nerve.error")
+            continue
+        if hasattr(ctx, "save"):  # team_plan читает state.json: лимит должен быть уже снят
+            ctx.save()
+        try:
+            request_up(root)
+        except Exception as e:  # noqa: BLE001 — сбой запуска в журнал, Нерв не падает
+            _emit(ctx, f"limit:respawn:spawnerr:{slug}:{_iso(now)}", f"{slug or 'продукт'}: coord не жив, "
+                  f"сторож не запущен ({type(e).__name__}: {e})", ("release",), "nerve.error")
+            return False
+        token = f"{int(now.timestamp())}:{slug}"
+        r["pending"] = {"slug": slug, "root": root, "at": _iso(now), "token": token}
+        _emit(ctx, f"limit:respawn:{token}:start", f"{slug or 'продукт'}: coord не жив на сбросе — зову сторожа "
+              f"команды (team_plan up 1, сброс {r.get('reset') or '—'})")
+        return True
+    return False
