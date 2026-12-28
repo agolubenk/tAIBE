@@ -297,7 +297,7 @@ export interface Deploy {
   finishedAt: number | null
   createdAt: number
   incident?: { incidentId: number; afterMin: number } | null
-  /** Пункты очереди владельца, связанные с деплоем; поле есть только у роли owner. */
+  /** Пункты очереди задач, связанные с деплоем; поле есть только у роли owner. */
   queue?: DeployQueueLinks | null
 }
 

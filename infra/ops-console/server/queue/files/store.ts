@@ -1,9 +1,9 @@
 /** Метаданные вложений (`oq_files`). Сам файл — storage.ts; здесь — строки и правила лимитов. */
 import { and, desc, eq, exists, isNull, sql, type SQL } from 'drizzle-orm'
-import { getDb } from '../../db/client'
-import { oqDocs, oqFiles } from '../../db/schema'
+import { oqFiles } from '../../db/schema'
 import { oqWrite, type NewOqFile } from '../oq-write'
 import { canSee, productWhere, type Visibility } from '../products'
+import { fileTieBreaker, qDocs, qFiles, queueDb } from '../qstore'
 
 /**
  * Счётчик изменений вложений в этом процессе (консоль — один процесс): входит в отпечаток сводки рядом с агрегатами
@@ -23,7 +23,8 @@ export type InsertResult =
 
 /** Пункт items/<id>: его продукт и входящее ли это; нет пункта — null. */
 export async function itemInfo(itemId: string): Promise<{ product: string; inbox: boolean } | null> {
-  const row = await getDb().query.oqDocs.findFirst({ where: and(eq(oqDocs.collection, 'items'), eq(oqDocs.id, itemId)) })
+  const docs = qDocs()
+  const row = await queueDb().query.oqDocs.findFirst({ where: and(eq(docs.collection, 'items'), eq(docs.id, itemId)) })
   if (!row) return null
   try {
     return { product: row.product, inbox: (JSON.parse(row.dataJson) as { kind?: unknown }).kind === 'inbox' }
@@ -47,17 +48,22 @@ export async function insertFile(row: NewFileRow, opts: { maxPerItem: number; ca
   // Отказ объясняется по снимку той же транзакции: между вставкой и проверкой место никто не освободит (записи идут по
   // одной), поэтому прежний повтор вставки здесь не нужен.
   const res = await oqWrite(async (w): Promise<InsertResult> => {
+    const files = qFiles()
+    const tx = w.tx as unknown as {
+      query: { oqFiles: { findFirst: (a: unknown) => Promise<FileRow | undefined> } }
+      select: (fields?: unknown) => { from: (t: unknown) => { where: (c: unknown) => Promise<Array<{ n: number }>> } }
+    }
     if (await w.insertFileIfRoom(row, opts)) {
-      const created = await w.tx.query.oqFiles.findFirst({ where: eq(oqFiles.id, row.id) })
+      const created = await tx.query.oqFiles.findFirst({ where: eq(files.id, row.id) })
       return { status: 'created', row: created! }
     }
-    const dup = await w.tx.query.oqFiles.findFirst({
-      where: and(eq(oqFiles.itemId, row.itemId), eq(oqFiles.sha256, row.sha256), isNull(oqFiles.deletedAt)),
+    const dup = await tx.query.oqFiles.findFirst({
+      where: and(eq(files.itemId, row.itemId), eq(files.sha256, row.sha256), isNull(files.deletedAt)),
     })
     if (dup) return { status: 'duplicate', row: dup }
     // Не дубль и не вставлено — значит, мешает лимит пункта или общий потолок (лимит — первым, как и раньше).
-    const snap = await w.tx.get<{ n: number }>(sql`SELECT count(*) AS n FROM oq_files WHERE item_id = ${row.itemId} AND deleted_at IS NULL`)
-    return Number(snap?.n ?? 0) >= opts.maxPerItem ? { status: 'limit' } : { status: 'cap' }
+    const snap = await tx.select({ n: sql<number>`count(*)` }).from(files).where(and(eq(files.itemId, row.itemId), isNull(files.deletedAt)))
+    return Number(snap[0]?.n ?? 0) >= opts.maxPerItem ? { status: 'limit' } : { status: 'cap' }
   })
   if (res.status === 'created') bump()
   return res
@@ -68,14 +74,15 @@ export async function insertFile(row: NewFileRow, opts: { maxPerItem: number; ca
  * LIMIT по всем строкам вытеснил бы из списка живые файлы (линза GLM #313).
  */
 export async function listItemFiles(itemId: string): Promise<{ files: FileRow[]; expired: number }> {
-  const db = getDb()
-  // Порядок загрузки: при равной метке времени (миллисекунды, параллельные загрузки) решает порядок вставки (rowid). Живых в пункте — не больше
+  const db = queueDb()
+  const filesT = qFiles()
+  // Порядок загрузки: при равной метке времени (миллисекунды, параллельные загрузки) решает порядок вставки (rowid в SQLite, id в Postgres). Живых в пункте — не больше
   // лимита (до 20), 50 — с запасом.
-  const files = await db.select().from(oqFiles).where(and(eq(oqFiles.itemId, itemId), isNull(oqFiles.deletedAt))).orderBy(oqFiles.createdAt, sql`rowid`).limit(50)
+  const files = await db.select().from(filesT).where(and(eq(filesT.itemId, itemId), isNull(filesT.deletedAt))).orderBy(filesT.createdAt, fileTieBreaker('asc')).limit(50)
   const [tombs] = await db
     .select({ n: sql<number>`count(*)` })
-    .from(oqFiles)
-    .where(and(eq(oqFiles.itemId, itemId), eq(oqFiles.deletedReason, 'retention')))
+    .from(filesT)
+    .where(and(eq(filesT.itemId, itemId), eq(filesT.deletedReason, 'retention')))
   return { files, expired: Number(tombs?.n ?? 0) }
 }
 
@@ -99,15 +106,17 @@ export interface FilesSummary {
  * и догружает список пункта по `GET /files?item=`.
  */
 export async function listAllFiles(products: Visibility, limit = 300): Promise<FilesSummary> {
-  const db = getDb()
+  const db = queueDb()
+  const docs = qDocs()
+  const filesT = qFiles()
   // Файлы только пунктов видимых продуктов: подзапрос по items, у владельца — без условия.
   // EXISTS по первичному ключу пункта — стоимость от числа файлов, а не пунктов продукта (IN-подзапрос строил список
   // всех пунктов трижды на сводку).
-  const own = products === '*' ? undefined : exists(db.select({ x: sql`1` }).from(oqDocs).where(and(eq(oqDocs.collection, 'items'), eq(oqDocs.id, oqFiles.itemId), productWhere(products))))
-  const rows = await db.select().from(oqFiles).where(and(isNull(oqFiles.deletedAt), own)).orderBy(desc(oqFiles.createdAt), sql`rowid desc`).limit(limit + 1)
+  const own = products === '*' ? undefined : exists(db.select({ x: sql`1` }).from(docs).where(and(eq(docs.collection, 'items'), eq(docs.id, filesT.itemId), productWhere(products, docs.product))))
+  const rows = await db.select().from(filesT).where(and(isNull(filesT.deletedAt), own)).orderBy(desc(filesT.createdAt), fileTieBreaker('desc')).limit(limit + 1)
   const groups = (where: SQL) =>
-    db.select({ itemId: oqFiles.itemId, n: sql<number>`count(*)` }).from(oqFiles).where(and(where, own)).groupBy(oqFiles.itemId).limit(SUMMARY_ITEMS_MAX + 1)
-  const [live, tombs] = await Promise.all([groups(isNull(oqFiles.deletedAt)), groups(eq(oqFiles.deletedReason, 'retention'))])
+    db.select({ itemId: filesT.itemId, n: sql<number>`count(*)` }).from(filesT).where(and(where, own)).groupBy(filesT.itemId).limit(SUMMARY_ITEMS_MAX + 1)
+  const [live, tombs] = await Promise.all([groups(isNull(filesT.deletedAt)), groups(eq(filesT.deletedReason, 'retention'))])
   const toMap = (list: { itemId: string; n: number }[]) => new Map(list.slice(0, SUMMARY_ITEMS_MAX).map((t) => [t.itemId, Number(t.n)]))
   return {
     files: rows.slice(0, limit),
@@ -119,8 +128,9 @@ export async function listAllFiles(products: Visibility, limit = 300): Promise<F
 
 /** Имя, не повторяющее живые файлы пункта: «отчёт.pdf», «отчёт (2).pdf». */
 export async function uniqueNameInItem(itemId: string, name: string): Promise<string> {
+  const filesT = qFiles()
   const taken = new Set(
-    (await getDb().select({ name: oqFiles.name }).from(oqFiles).where(and(eq(oqFiles.itemId, itemId), isNull(oqFiles.deletedAt))).limit(50)).map(
+    (await queueDb().select({ name: filesT.name }).from(filesT).where(and(eq(filesT.itemId, itemId), isNull(filesT.deletedAt))).limit(50)).map(
       (r) => r.name,
     ),
   )
@@ -149,7 +159,8 @@ export async function markExpired(ids: string[], at: Date): Promise<void> {
 }
 
 export async function getFile(id: string): Promise<FileRow | null> {
-  return (await getDb().query.oqFiles.findFirst({ where: eq(oqFiles.id, id) })) ?? null
+  const filesT = qFiles()
+  return (await queueDb().query.oqFiles.findFirst({ where: eq(filesT.id, id) })) ?? null
 }
 
 export async function deleteFileRow(id: string): Promise<boolean> {
@@ -167,22 +178,31 @@ export async function deleteItemFileRows(itemId: string): Promise<string[]> {
 
 /** Отпечаток таблицы вложений одним проходом: меняется при любой вставке, удалении и надгробии. */
 export async function filesFingerprint(): Promise<[number, number, number, number]> {
-  const r = await getDb().get<{ n: number; total: number; c: number; d: number }>(sql`
-    SELECT count(*) AS n, coalesce(sum(size), 0) AS total, coalesce(max(created_at), 0) AS c, coalesce(max(deleted_at), 0) AS d FROM oq_files`)
+  const filesT = qFiles()
+  const [r] = await queueDb()
+    .select({
+      n: sql<number>`count(*)`,
+      total: sql<number>`coalesce(sum(${filesT.size}), 0)`,
+      c: sql<number>`coalesce(max(${filesT.createdAt}), 0)`,
+      d: sql<number>`coalesce(max(${filesT.deletedAt}), 0)`,
+    })
+    .from(filesT)
   return [Number(r?.n ?? 0), Number(r?.total ?? 0), Number(r?.c ?? 0), Number(r?.d ?? 0)]
 }
 
 export async function usedBytes(): Promise<number> {
-  const [summed] = await getDb()
-    .select({ total: sql<number>`coalesce(sum(${oqFiles.size}), 0)` })
-    .from(oqFiles)
-    .where(isNull(oqFiles.deletedAt))
+  const filesT = qFiles()
+  const [summed] = await queueDb()
+    .select({ total: sql<number>`coalesce(sum(${filesT.size}), 0)` })
+    .from(filesT)
+    .where(isNull(filesT.deletedAt))
   return Number(summed?.total ?? 0)
 }
 
 /** Для уборки: все строки (их немного — потолок файлов на пункт, срок 90 дней), страницами по 500. */
 export async function allFileRows(afterId = ''): Promise<FileRow[]> {
-  return getDb().select().from(oqFiles).where(sql`${oqFiles.id} > ${afterId}`).orderBy(oqFiles.id).limit(500)
+  const filesT = qFiles()
+  return queueDb().select().from(filesT).where(sql`${filesT.id} > ${afterId}`).orderBy(filesT.id).limit(500)
 }
 
 export async function deleteRows(ids: string[]): Promise<void> {

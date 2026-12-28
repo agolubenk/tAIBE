@@ -94,7 +94,7 @@ describe("API integration: owner-queue sync (TB-102)", () => {
     expect(itemId).toMatch(new RegExp(`^d-tba-${id}-[a-z0-9]{6}$`));
     const item = queue.doc("items", itemId as string);
     expect(item?.data).toMatchObject({ kind: "decision", source: "t-boards" });
-    expect(String(item?.data.body)).toContain("Текст агента:\nагент: готово");
+    expect(String(item?.data.body)).toContain("Текст агента:\n> агент: готово");
     expect(String(item?.data.body)).toContain("pull/132");
 
     await queue

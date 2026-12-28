@@ -87,7 +87,11 @@ describe("setAgentEnabled and the archive (TB-74)", () => {
     const deleted = m.state.queries
       .filter((q) => q.op === "delete")
       .map((q) => q.table);
-    expect(deleted).toEqual([fakeSchema.apikeyTable, fakeSchema.sessionTable]);
+    expect(deleted).toEqual([
+      fakeSchema.apikeyTable,
+      fakeSchema.agentGrantTable,
+      fakeSchema.sessionTable,
+    ]);
     expect(m.revoke).toHaveBeenCalledWith("agent-1");
   });
 

@@ -88,6 +88,20 @@ beforeEach(async () => {
       ? session
       : null;
   });
+  // The sockets check their session row on open (TB-281, TB-274): seed it
+  // for the mocked sign-in.
+  if (session) {
+    await db.insert(schema.sessionTable).values({
+      id: session.session.id,
+      token: session.session.token,
+      userId: session.session.userId,
+      expiresAt: session.session.expiresAt,
+      createdAt: session.session.createdAt,
+      updatedAt: session.session.updatedAt,
+      ipAddress: session.session.ipAddress,
+      userAgent: session.session.userAgent,
+    });
+  }
   const created = createApp();
   server = serve({ fetch: created.app.fetch, hostname: "127.0.0.1", port: 0 });
   created.injectWebSocket(server);

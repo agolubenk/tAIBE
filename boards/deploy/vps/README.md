@@ -194,6 +194,8 @@ applies the owner's answer itself. It is off until all four are set:
    listed gets no items, only the t-boards UI). The plan rows follow the board (TB-106) by the plan product: add
    `OQ_PLAN_PRODUCTS=lth89qy6f8j1greiy4c5cn23=taibe` (aiBoards&eval plans under `w-taibe-*`, its off-plan row is
    `w-taibe-unplanned`). A workspace not listed there plans under its `OQ_WORKSPACE_PRODUCTS` product; items keep it.
+   Links to the queue (the panel, the «Ход работ» link in the plan item) go to the short address
+   `queue.hrhelper.space`; set `OQ_PUBLIC_URL` to override it, or `QUEUE_DOMAIN`(empty — `OPS_DOMAIN`).
 4. `cd /opt/t-boards && docker compose -p t-boards up -d app`.
 
 `install.sh` keeps the `OQ_*` lines of `.env` on every update. Off again: remove the three lines and `up -d app`.

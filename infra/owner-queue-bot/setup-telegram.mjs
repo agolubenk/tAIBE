@@ -8,7 +8,7 @@ import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { HOME, Store } from './store.mjs';
 
-const NAME = process.env.OQB_BOT_NAME || 'HR Helper · очередь владельца';
+const NAME = process.env.OQB_BOT_NAME || 'HR Helper · очередь задач';
 const CANDIDATES = (process.env.OQB_BOT_USERNAMES || 'hrhelper_owner_queue_bot,hrh_owner_queue_bot').split(',')
   .concat([1, 2, 3].map(() => `hrh_queue_${Math.floor(1000 + Math.random() * 9000)}_bot`));
 const TOKEN_RE = /\b(\d{8,11}:[A-Za-z0-9_-]{35})\b/;

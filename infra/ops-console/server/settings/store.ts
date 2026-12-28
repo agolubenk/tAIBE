@@ -12,8 +12,18 @@ export const githubSettingsSchema = z.object({
   repo: z.string().default('agolubenk/HR_Helper-v2'),
   workflow: z.string().default('deploy-contabo.yml'),
   tokenEnc: z.string().nullable().default(null),
-  /** Отдельный токен с правом записи — мёржи и деплой из очереди владельца (server/queue/github.ts). */
+  /** Отдельный токен с правом записи — мёржи и деплой из очереди задач (server/queue/github.ts). */
   mergeTokenEnc: z.string().nullable().default(null),
+})
+
+/** Sentry для ops-панели: чтение issue из Sentry API и запуск сессий по новым проблемам. */
+export const sentrySettingsSchema = z.object({
+  org: z.string().trim().max(100).default('hrhelper-1s'),
+  projects: z.array(z.string().trim().min(1).max(100)).max(20).default(['taibe-ops-console', 'taibe-owner-queue']),
+  /** Токен Sentry API (event:read и др.), зашифрован; наружу — только маска. */
+  tokenEnc: z.string().nullable().default(null),
+  /** Вебхук Capy-автоматии «Sentry issue → новая сессия»: POST на каждую новую проблему. */
+  sessionWebhookUrl: z.string().max(500).default(''),
 })
 
 export const reportSettingsSchema = z.object({
@@ -68,6 +78,25 @@ export const generalSettingsSchema = z.object({
     .default('Europe/Minsk'),
   /** URL «пульса» (healthchecks.io и т. п.): консоль пингует его раз в минуту; нет пингов — внешний сервис бьёт тревогу. */
   heartbeatUrl: z.string().max(500).default(''),
+  /** DSN Sentry (проект очереди задач): ошибки и замеры ручек очереди. Пусто — Sentry очереди выключен (или SENTRY_DSN из env). */
+  sentryDsn: z
+    .string()
+    .trim()
+    .max(500)
+    .refine((v) => !v || /^https?:\/\/[^@\s]+@[^/\s]+(\/[^\s]*)?\/\d+$/.test(v), 'нужен DSN Sentry вида https://<key>@<host>/<project>')
+    .default(''),
+  /** DSN Sentry (проект ops-панели): ошибки и замеры консоли, сбои тика. Пусто — тот же, что у очереди (или SENTRY_OPS_DSN из env). */
+  sentryOpsDsn: z
+    .string()
+    .trim()
+    .max(500)
+    .refine((v) => !v || /^https?:\/\/[^@\s]+@[^/\s]+(\/[^\s]*)?\/\d+$/.test(v), 'нужен DSN Sentry вида https://<key>@<host>/<project>')
+    .default(''),
+  /**
+   * Потолок сессии SSO-учётки при сбое сверки с платформой, минут: 0 — OFF (не ограничивать).
+   * Продукт не подтверждал доступ дольше потолка — 401, сессию не удаляем (OPSP-8).
+   */
+  ssoOutageMaxMin: z.number().int().min(0).max(1440).default(0),
 })
 
 export type GithubSettings = z.infer<typeof githubSettingsSchema>
@@ -98,6 +127,7 @@ export async function writeSetting(key: string, value: unknown): Promise<void> {
 }
 
 export const getGithubSettings = () => readSetting('github', githubSettingsSchema)
+export const getSentrySettings = () => readSetting('sentry', sentrySettingsSchema)
 export const getReportSettings = () => readSetting('reports', reportSettingsSchema)
 export const getGeneralSettings = () => readSetting('general', generalSettingsSchema)
 

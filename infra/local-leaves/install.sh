@@ -9,7 +9,7 @@
 # (`test_install.py`): a fake launchctl and no wait.
 # The code is pinned: `git archive <sha>` of infra/local-leaves, infra/checks and the secret helper goes to
 # ~/.local/share/taibe/local-leaves/<sha>; a branch switch in a worktree does not change the running code.
-# `caffeinate -i` keeps the Mac from idle sleep while serve runs (non-stop). Log and state:
+# `caffeinate -i` is started by dispatch.py for one attempt only (OPS-105 N2). Log and state:
 # ~/.local/state/taibe/local-leaves/. Spec: docs/specs/local-leaves.md.
 set -euo pipefail
 
@@ -48,7 +48,6 @@ cat > "$PLIST" <<EOF
   <key>Label</key><string>$LABEL</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/usr/bin/caffeinate</string><string>-i</string>
     <string>$PY</string><string>-I</string><string>$DEST/infra/local-leaves/dispatch.py</string><string>serve</string>
   </array>
   <key>EnvironmentVariables</key>

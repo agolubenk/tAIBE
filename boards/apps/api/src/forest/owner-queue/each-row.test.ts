@@ -171,6 +171,7 @@ describe("httpQueueClient status mapping (TB-110)", () => {
     writeFileSync(tokenFile, "test-token");
     return httpQueueClient({
       url: "https://ops.test",
+      publicUrl: "https://queue.hrhelper.space",
       tokenFile,
       tokenName: "token:t-boards",
       products: new Map([["ws1", "hr-helper"]]),
@@ -196,6 +197,26 @@ describe("httpQueueClient status mapping (TB-110)", () => {
     await expect(
       client().put("items", "d-tba-x", {}, 0),
     ).rejects.toBeInstanceOf(QueueRejected);
+  });
+
+  // TB-270: the token does not see the product of the id.
+  it("404 of the queue on a write is a refused document, on a read it is none", async () => {
+    respond(404, { error: "Нет такого документа" });
+    const error = await client()
+      .put("items", "taibe-d-due-20261127", {}, 0)
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(QueueRejected);
+    expect((error as QueueRejected).status).toBe(404);
+    expect(await client().get("items", "taibe-d-due-20261127")).toBeNull();
+  });
+
+  it("404 without the queue's error is a wrong address: a general failure", async () => {
+    respond(404, {});
+    const error = await client()
+      .put("items", "d-tba-x", {}, 0)
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect(error).not.toBeInstanceOf(QueueRejected);
   });
 
   it("401, 429 and 503 stay general failures", async () => {

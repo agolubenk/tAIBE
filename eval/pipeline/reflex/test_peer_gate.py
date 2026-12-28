@@ -201,6 +201,14 @@ class PeerGateTest(unittest.TestCase):
         self.assertEqual(peer_gate.cap_for(0.6), 6)
         self.assertEqual(peer_gate.cap_for(0.85), 3)
 
+    def test_unknown_quota_uses_the_estimate(self):
+        """SE-225: share5 is null while the quota of the tier is unknown; the cap follows share5_est."""
+        at = datetime.fromtimestamp(NOW).astimezone().isoformat(timespec='minutes')
+        for est, want in ((0.95, 3), (0.2, None), (None, None)):
+            with open(self.mode, 'w') as f:
+                json.dump({'share5': None, 'share5_est': est, 'at': at}, f)
+            self.assertEqual(peer_gate.cap_for(peer_gate.share5(self.mode, NOW)), want)
+
     def test_stale_or_broken_mode_means_no_cap(self):
         self.set_mode(0.95, age=3600)
         self.assertIsNone(peer_gate.share5(self.mode, NOW))

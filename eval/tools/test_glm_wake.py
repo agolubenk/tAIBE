@@ -34,6 +34,9 @@ class Parse(unittest.TestCase):
         quoted = screen("⏺ В логе было «API Error: 529» — уже разобрался, PR #641 готов")  # цитата, не вывод claude
         self.assertIsNone(GW.error_block(quoted))
 
+    def test_error_wrapped_over_lines_is_still_the_last_block(self):
+        self.assertIn("reset at", GW.error_block(screen(LIMIT[:60], "     " + LIMIT[60:], "✻ Worked for 3s")))
+
     def test_wrapped_reset_time(self):
         wrapped = "API Error: 429 [1308] Your limit will reset at 2026-12-14 00:4 8:00]"  # перенос узкой панели
         self.assertEqual(GW.reset_at(wrapped), datetime(2026, 12, 13, 16, 48, tzinfo=timezone.utc))
@@ -125,6 +128,24 @@ class Wake(unittest.TestCase):
     def test_claude_session_untouched(self):
         self.sess = {"pid": 78, "status": "idle", "entrypoint": "cli"}
         self.assertEqual(self.run_at(10 ** 10), [])
+
+    def test_session_with_background_shell_is_woken(self):
+        # 19.12: статус «shell» — ждёт ввода, в фоне shell (наблюдатель мёржей Контроля). Раньше роль не будилась.
+        self.sess = {"pid": 77, "status": "shell", "entrypoint": "cli"}
+        self.assertEqual(self.run_at(10 ** 10)[0]["woke"], True)
+        self.assertEqual(self.woken, ["%1"])
+
+    def test_short_answer_after_the_error_no_second_wake(self):
+        # 22.12 (линза на #654): ошибка ещё в нижних строках, но роль уже ожила — ни побудки, ни записи о снимке
+        self.sess = {"pid": 77, "status": "shell", "entrypoint": "cli"}
+        self.assertEqual(self.run_at(10 ** 10)[0]["woke"], True)
+        for i, tail in enumerate((["❯ лимит снят: продолжай с work_state", "⏺ Задач нет, жду Нерв."],
+                                  ["⏺ Задач нет, жду Нерв."], ["❯ привет"])):
+            self.shown = screen(LIMIT, *tail)
+            self.assertEqual(self.run_at(10 ** 10 + 600 * (i + 1)), [])
+        self.shown = screen(LIMIT, "❯ продолжай", "⏺ Беру.", LIMIT)  # новый отказ после ответа — снова ждёт побудки
+        self.assertEqual(self.run_at(10 ** 10 + 3000)[0]["woke"], True)
+        self.assertEqual(self.woken, ["%1", "%1"])
 
     def test_busy_session_untouched(self):
         self.sess = {"pid": 77, "status": "busy"}

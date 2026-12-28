@@ -66,12 +66,19 @@ async function peekDialog(tgUserId: string, now = Date.now()): Promise<Dialog | 
   return d && d.expiresAt > now ? d : null
 }
 
-/** Забрать диалог (удалить и вернуть): шаг обрабатывает ровно один апдейт. */
+/**
+ * Забрать диалог (удалить и вернуть): шаг обрабатывает ровно один апдейт. Истёкший диалог удаляется при
+ * первом же чтении; «время вышло» отвечает только сообщению, пришедшему вскоре после истечения (OPSP-9:
+ * запись жила до суточной уборки и перехватывала любое первое сообщение человека). Позже — просто null,
+ * сообщение идёт обычной обработкой.
+ */
+const EXPIRED_NOTICE_MS = COMMAND_TTL_MS
 async function takeDialog(tgUserId: string, now = Date.now()): Promise<Dialog | 'expired' | null> {
   const [row] = await getDb().delete(settings).where(eq(settings.key, dialogKey(tgUserId))).returning({ value: settings.value })
   const d = parseDialog(row?.value)
   if (!d) return null
-  return d.expiresAt > now ? d : 'expired'
+  if (d.expiresAt > now) return d
+  return now - d.expiresAt <= EXPIRED_NOTICE_MS ? 'expired' : null
 }
 
 /** Брошенные диалоги — из чистки тика (истёкший удаляется и при следующем сообщении человека). */

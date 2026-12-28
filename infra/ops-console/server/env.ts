@@ -22,10 +22,36 @@ export interface OqFilesConfig {
   kinds: string[]
 }
 
+export type OqStoreMode = 'sqlite' | 'dual-sqlite' | 'dual-pg' | 'pg'
+const OQ_STORE_MODES: readonly OqStoreMode[] = ['sqlite', 'dual-sqlite', 'dual-pg', 'pg']
+export type OqRustProxyMode = 'off' | 'rpc' | 'read' | 'all' | 'full'
+const OQ_RUST_PROXY_MODES: readonly OqRustProxyMode[] = ['off', 'rpc', 'read', 'all', 'full']
+
 export interface OpsEnv {
   isProduction: boolean
   databaseUrl: string
   databaseAuthToken: string | undefined
+  /** Хранилище очереди задач (TB-28, docs/specs/owner-queue-move.md §5.3). По умолчанию sqlite. */
+  oqStore: OqStoreMode
+  /** Postgres досок для очереди (`oq_console`); в режиме sqlite не читается. */
+  oqPgUrl: string | undefined
+  /** Принудительный старт первичной при отставании второго хранилища (§5.3) — только шаг ранбука. */
+  oqStoreForce: boolean
+  /** Адрес Rust-ядра очереди (docs/specs/queue-rust.md, фаза 2); пусто — события только внутри процесса консоли. */
+  queueRustUrl: string | undefined
+  /** Общий секрет Node → Rust `POST /notify` (QUEUE_RUST_INTERNAL_TOKEN). */
+  queueRustInternalToken: string | undefined
+  /**
+   * Постепенный перевод /api/oq/v1 на Rust (docs/specs/queue-rust.md): off — только Node; rpc — прокси
+   * /api/oq/v1/rpc и /api/oq/v1/ws; read — плюс чтение /db/* через Rust; all — плюс запись /db/* (токены);
+   * full — весь /api/oq/v1/* и WebSocket с сессией владельца через Rust.
+   */
+  queueRustProxy: OqRustProxyMode
+  /**
+   * Упаковка общей Base64-основы cmd/cmd2 полем b64 (OPS-18 AC-2). По умолчанию выключена: откат на прежний
+   * образ консоли иначе показал бы в командах литерал {{b64}}. Чтение упакованного работает всегда.
+   */
+  oqB64Pack: boolean
   /** 32 байта для AES-256-GCM (из base64/hex/любой строки — нормализуется sha256). */
   encryptionKey: Buffer
   /** Bearer для /api/cron/tick (Vercel Cron шлёт `Authorization: Bearer $CRON_SECRET`). */
@@ -70,6 +96,15 @@ export interface OpsEnv {
   ssoClientSecret: string
   /** Файлы к входящим очереди (owner-queue): каталог и лимиты — переменные OQ_FILES_*, см. server/queue/files. */
   oqFiles: OqFilesConfig
+  /** Sentry очереди задач (taibe-owner-queue): DSN (или пусто — настройка «Sentry: DSN» в общих настройках), окружение, релиз, доля замеров. */
+  sentryDsn: string | undefined
+  /** Sentry ops-панели (taibe-ops-console): DSN (или пусто — настройка «Sentry: DSN панели»). */
+  sentryOpsDsn: string | undefined
+  /** Токен Sentry API с правом чтения issue (или пусто — из настроек «Sentry: API-токен»). */
+  sentryApiToken: string | undefined
+  sentryEnvironment: string
+  sentryRelease: string | undefined
+  sentryTracesSampleRate: number
 }
 
 function readKey(raw: string | undefined, isProduction: boolean): Buffer {
@@ -89,6 +124,13 @@ function readInt(raw: string | undefined, fallback: number, min: number, max: nu
   return Math.min(max, Math.max(min, Math.trunc(n)))
 }
 
+/** Доля замеров Sentry — от 0 до 1; нечисловое значение — значение по умолчанию. */
+function readRate(raw: string | undefined, fallback: number): number {
+  const n = Number(raw)
+  if (!Number.isFinite(n)) return fallback
+  return Math.min(1, Math.max(0, n))
+}
+
 const MB = 1024 * 1024
 
 /** Каталог файлов: OQ_FILES_DIR, иначе рядом с файловой базой (тот же том), иначе выключено. */
@@ -99,16 +141,42 @@ function oqFilesDir(explicit: string | undefined, databaseUrl: string): string |
   return resolve(dirname(databaseUrl.slice('file:'.length)), 'oq-files')
 }
 
+/** Режим хранилища очереди: пусто — sqlite; неизвестное значение — ошибка конфигурации, а не молчаливый откат. */
+function readOqStore(raw: string | undefined): OqStoreMode {
+  const v = (raw ?? '').trim()
+  if (!v) return 'sqlite'
+  if ((OQ_STORE_MODES as readonly string[]).includes(v)) return v as OqStoreMode
+  throw new Error(`OQ_STORE=${v}: допустимо ${OQ_STORE_MODES.join(', ')}`)
+}
+
+/** Режим прокси на Rust: пусто — off; неизвестное значение — ошибка конфигурации, а не молчаливый откат. */
+function readRustProxy(raw: string | undefined): OqRustProxyMode {
+  const v = (raw ?? '').trim().toLowerCase()
+  if (!v) return 'off'
+  if ((OQ_RUST_PROXY_MODES as readonly string[]).includes(v)) return v as OqRustProxyMode
+  throw new Error(`OQ_RUST_PROXY=${v}: допустимо ${OQ_RUST_PROXY_MODES.join(', ')}`)
+}
+
 let cached: OpsEnv | null = null
 
 export function getEnv(): OpsEnv {
   if (cached) return cached
   const e = process.env
   const isProduction = e.NODE_ENV === 'production' || Boolean(e.VERCEL)
+  const oqStore = readOqStore(e.OQ_STORE)
+  // Vercel-функция не проходит стартовые проверки хранилища (server/local.ts): режимы с Postgres досок там запрещены.
+  if (e.VERCEL && oqStore !== 'sqlite') throw new Error(`OQ_STORE=${oqStore} на Vercel не поддерживается: переезд — на VPS досок (docs/specs/owner-queue-move.md)`)
   cached = {
     isProduction,
     databaseUrl: e.OPS_DATABASE_URL || e.TURSO_DATABASE_URL || 'file:./data/ops.db',
     databaseAuthToken: e.OPS_DATABASE_AUTH_TOKEN || e.TURSO_AUTH_TOKEN || undefined,
+    oqStore,
+    oqPgUrl: e.OQ_PG_URL?.trim() || undefined,
+    oqStoreForce: e.OQ_STORE_FORCE === '1' || e.OQ_STORE_FORCE === 'true',
+    queueRustUrl: (e.QUEUE_RUST_URL ?? '').trim().replace(/\/+$/, '') || undefined,
+    queueRustInternalToken: e.QUEUE_RUST_INTERNAL_TOKEN?.trim() || undefined,
+    queueRustProxy: readRustProxy(e.OQ_RUST_PROXY),
+    oqB64Pack: e.OQ_B64_PACK === '1' || e.OQ_B64_PACK === 'true',
     encryptionKey: readKey(e.OPS_ENCRYPTION_KEY, isProduction),
     cronSecret: e.OPS_CRON_SECRET || e.CRON_SECRET || undefined,
     bootstrapEmail: e.OPS_ADMIN_EMAIL?.trim().toLowerCase() || undefined,
@@ -143,6 +211,12 @@ export function getEnv(): OpsEnv {
       freeReserveBytes: readInt(e.OQ_FILES_FREE_RESERVE_MB, 1024, 0, 1_000_000) * MB,
       kinds: (e.OQ_FILES_KINDS ?? 'image,pdf,doc,sheet,text').split(',').map((k) => k.trim()).filter(Boolean),
     },
+    sentryDsn: e.SENTRY_DSN?.trim() || undefined,
+    sentryOpsDsn: e.SENTRY_OPS_DSN?.trim() || undefined,
+    sentryApiToken: e.SENTRY_API_TOKEN?.trim() || undefined,
+    sentryEnvironment: e.SENTRY_ENVIRONMENT?.trim() || e.NODE_ENV || 'development',
+    sentryRelease: e.SENTRY_RELEASE?.trim() || (e.TAIBE_SHA?.trim() ? `ops-console@${e.TAIBE_SHA.trim().slice(0, 12)}` : undefined),
+    sentryTracesSampleRate: readRate(e.SENTRY_TRACES_SAMPLE_RATE, 0.2),
   }
   return cached
 }

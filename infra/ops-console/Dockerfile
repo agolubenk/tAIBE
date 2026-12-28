@@ -12,7 +12,8 @@ RUN npm run build \
  && npx esbuild server/queue/cli.ts --bundle --platform=node --target=node22 --format=esm --packages=external \
       --outfile=server-dist/oq-cli.mjs --log-level=warning \
  && cp -r server/db/migrations server-dist/migrations \
- && cp server/queue/page.html server-dist/page.html
+ && cp server/queue/page.html server-dist/page.html \
+ && cp server/queue/pult.html server/queue/pult-client.js server-dist/
 
 FROM node:22-slim
 # Шрифт с кириллицей — снимки графиков для Telegram рисуются на сервере (resvg, server/reports/charts.ts).
@@ -45,3 +46,9 @@ CMD ["node", "server-dist/local.mjs"]
 # сбрасывать кэш слоёв выше.
 ARG HR_SRC_FP=
 LABEL org.hrhelper.src-fp=$HR_SRC_FP
+
+# Провенанс образа (OPSP-35): коммит tAIBE, из которого собран образ. Виден в `docker image inspect`
+# (метка org.tAIBE.sha) и в GET /api/health (TAIBE_SHA); HR-деплой пинит дайджест к этому коммиту.
+ARG TAIBE_SHA=
+ENV TAIBE_SHA=$TAIBE_SHA
+LABEL org.tAIBE.sha=$TAIBE_SHA

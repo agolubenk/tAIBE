@@ -35,16 +35,16 @@ describe("ru outside the email change", () => {
       }),
     );
     expect(html).toContain('lang="ru"');
-    expect(html).toContain("Войти в Kaneo");
-    expect(html).not.toContain("Sign in to Kaneo");
+    expect(html).toContain("Войти в tAI-Boards");
+    expect(html).not.toContain("Sign in to tAI-Boards");
   });
 
   it("subjects", () => {
     expect(reauthCodeSubject("123456", "ru")).toBe(
-      "123456 — код подтверждения Kaneo",
+      "123456 — код подтверждения tAI-Boards",
     );
     expect(passkeyAddedSubject("MacBook", "ru-RU")).toBe(
-      "К аккаунту Kaneo добавлен ключ входа: MacBook",
+      "К аккаунту tAI-Boards добавлен ключ входа: MacBook",
     );
   });
 });

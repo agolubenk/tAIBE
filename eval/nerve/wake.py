@@ -17,9 +17,10 @@
 разные, его роли проходят по новому ключу.
 
 SE-219 (coord tAIBE стоял 02.12 16:31–00:37 после «esc; input not empty»): роль с заданием, которую подъём не разбудил
-(клавиши были или не прошли, Enter нет), — сразу событие `limit.stuck` coord и Контролю (кроме самой роли) и пункт
-владельцу: клавиши в окно роли может нажать только он. Ключ `limit:unstick:<подъём>:stuck:<линия>` — одна тревога на
-линию и подъём; пункт — один на линию и подъём (`actions.owner_item` не перезаписывает существующий). Роль, получившая
+(клавиши были или не прошли, Enter нет), — событие `limit.stuck` coord и Контролю (кроме самой роли) и пункт
+владельцу. Не сразу, а если роль не ответила за `role_watch.RECHECK_S` (SE-240: 22.12 пять тревог были ложными —
+роли продолжили сами): клавиши в окно роли может нажать только он. Ключ `limit:unstick:<подъём>:stuck:<линия>` —
+одна тревога на линию и подъём; пункт — один на линию и подъём (`actions.owner_item` не перезаписывает существующий). Роль, получившая
 Enter, ставится в дозор тишины (`role_watch.py`): транскрипт не вырос за 15 мин — та же тревога с тем же ключом.
 """
 import glob
@@ -78,6 +79,42 @@ def product_of(ctxs, path):
     return best
 
 
+def line_ats():
+    """SE-228: {линия: время записи} одним проходом по записям lineage (панели — из них же). У линии несколько
+    файлов-записей — берётся самая свежая (at, затем mtime), а не первый попавшийся файл."""
+    out = {}
+    try:
+        import lineage as L
+        for path in L.ldir().glob("*.json"):
+            rec = L.read_json(path)
+            if not isinstance(rec, dict) or not rec.get("line"):
+                continue
+            try:
+                mtime = path.stat().st_mtime
+            except OSError:
+                mtime = 0
+            line = str(rec["line"])
+            cur = (str(rec.get("at") or ""), mtime)
+            if line not in out or cur > out[line]:
+                out[line] = cur
+    except Exception:  # noqa: BLE001 — без записи считаем линию самой старой
+        return {}
+    return {line: cur[0] for line, cur in out.items()}
+
+
+def one_per_role(ctxs, panes):
+    """SE-228: одна панель на роль продукта — свежая запись линии. Пять панелей одной роли после сброса
+    (повторы spawn) не получают Enter пять раз: окно 5 ч тратится один раз."""
+    ats = line_ats()
+    best = {}
+    for p in panes:
+        key = (_slug(product_of(ctxs, p[4])), p[1])
+        at = ats.get(p[0], "")
+        if key not in best or at > best[key][0]:
+            best[key] = (at, p)
+    return [p for _, p in best.values()]
+
+
 def stuck_after(ctx, hit, reset):
     """D2 (условие 4 Контроля). stuck(сессия): '' — последняя полная запись assistant в хвосте транскрипта — отказ по
     лимиту этого подъёма (время отказа ≥ hit − 5 мин, его сброс — тем же разбором, что у бюджета, — равен reset);
@@ -118,6 +155,17 @@ def open_roles(c, since, off=0):
     return out, off
 
 
+def resume_roles(c, hit=None):
+    """OPS-119: на limit.resume будим только роли с открытым назначением (TASK_KINDS с hit − lookback) и coord;
+    остальные спят до assign. Живых ролей без задания подъём не трогает — окно не тратится на холодный старт."""
+    since = (_dt(hit) if hit else c.now) - timedelta(seconds=c.cfg["budget"].get("wake_task_lookback_s", LOOKBACK_S))
+    opened, _ = open_roles(c, since)
+    import sources  # sources не импортирует wake
+    live = set(sources.active_roles(c))
+    roles = live if ALL in opened else live & opened
+    return sorted(roles | {"coord"})
+
+
 def start(ctx, st, tag, hit, reset, label):
     """Подъём: очередь панелей ролей в st["wake"]. Первый шаг — в этом же проходе (`step` после окна 5 ч)."""
     if not ctx.deliver or not ctx.cfg["budget"].get("unstick"):  # выключатель — budget.unstick в instances/_shared.json
@@ -130,6 +178,7 @@ def start(ctx, st, tag, hit, reset, label):
         import team_status
         done = {r[2] for r in rows}
         panes = [p for p in limit_unstick.role_panes() if fresh(ctxs, pre, p[0]) and p[0] not in done]
+        panes = one_per_role(ctxs, panes)
     except Exception as e:  # noqa: BLE001 — tmux недоступен: роли ждут владельца, как до SE-174
         ctx.emit(f"{pre}error", "nerve.error", DIGEST, ["release"], f"подъём не начат: {type(e).__name__}: "
                  f"{e}"[:200], "budget")
@@ -171,9 +220,13 @@ def step(ctx, st, now_l, warn):
                 if d.get("woke"):
                     role_watch.watch(c, "lift", d["role"], now_l, p + STUCK + d["line"], d["action"], pre=p,
                                      label=w["label"], reset=w["reset"], line=d["line"], pane=d["pane"])
-            for d in rows if opened else []:  # SE-219: роль с заданием осталась стоять — тревога сразу
+            for d in rows if opened else []:  # SE-219: роль с заданием осталась стоять; SE-240: перепроверка до тревоги
                 if d["kind"] and not d.get("woke"):
-                    alert(c, ctx, p, w, d)
+                    if d["role"] in c.cfg["team"]["roles"]:
+                        role_watch.watch(c, "stuck", d["role"], now_l, p + STUCK + d["line"], d["action"], pre=p,
+                                         label=w["label"], reset=w["reset"], line=d["line"], pane=d["pane"])
+                    else:  # транскрипт роли не найти — проверить нельзя
+                        alert(c, ctx, p, w, d)
             if not opened:  # D7: Esc без Enter — линия ждёт задания роли
                 w["later"] += [[d["line"], role, slug] for d in rows if d["action"].endswith(NO_TASK)]
             if any(woke):
@@ -230,7 +283,7 @@ def item_id(c, default, w, line, tz=None):
 
 def alert(c, ctx, pre, w, d):
     """SE-219: роль с заданием после подъёма стоит — событие `limit.stuck` (NERVOUS) в журнал её продукта c, coord и
-    Контролю, кроме самой роли, и пункт владельцу через очередь продукта по умолчанию ctx (как недельный лимит).
+    Контролю, кроме самой роли, и пункт владельцу ключом очереди её продукта (SE-240: чужой ключ — 404).
     Ключ события — один на линию и подъём: повтор прохода второго пункта не пишет. Сбой очереди — nerve.error
     Контролю, подъём идёт дальше."""
     role, line = d["role"] or "роль", d["line"]
@@ -244,7 +297,7 @@ def alert(c, ctx, pre, w, d):
     iid = item_id(c, c is ctx, w, line, getattr(ctx, "tz", None))
     try:
         import actions  # actions импортирует wake: импорт здесь, не в начале
-        actions.owner_item(ctx, iid, f"Нерв: {role} ({line}) стоит после лимита — нужен ввод в окне роли",
+        actions.owner_item(c, iid, f"Нерв: {role} ({line}) стоит после лимита — нужен ввод в окне роли",
                            f"{w['label']}: панель {d['pane']}, исход «{d['action']}».\n\nУ роли есть задание, но "
                            f"подъём её не разбудил, и других клавиш Нерв не нажмёт.\n\nЧто сделать: `tmux -L agents "
                            f"attach`, окно роли {role} (линия {line}). Если в строке ввода текст — оставить или "

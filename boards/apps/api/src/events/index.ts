@@ -64,6 +64,7 @@ export async function subscribeToEvent<T>(
             console.error(`Error processing event ${eventType}:`, error);
           }
         })(),
+        eventType,
       );
     });
   } catch (error) {

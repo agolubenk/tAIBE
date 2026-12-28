@@ -4,10 +4,12 @@
 с неизвестной X, `cd $(…)`, `cd -` без известной прежней папки), — LOST: относительные пути от неё остаются
 неизвестными, абсолютный `cd` возвращает к известной папке. Решений не принимает: что делать с LOST, решает хук.
 """
+import glob
 import os
 import re
 
-from merge_guard_shell import ASSIGN, CURRENT, LOST, SHELL_WORDS, SUBST, exact_name, is_lost, strip_prefix
+from merge_guard_vars import GLOB
+from merge_guard_shell import ASSIGN, CURRENT, LOST, SHELL_WORDS, SUBST, is_lost, strip_prefix
 
 DIR_CMDS = {"cd", "pushd", "popd", "dirs"}
 NUM = re.compile(r"[+-]\d+")
@@ -21,8 +23,8 @@ def dir_words(prefix, v, exe):
     `Builtin cd`) запускают /usr/bin/cd в подпроцессе; None — неизвестна: `command cd` и `time -p cd` bash выполнит
     встроенной, zsh — нет, а `noglob`/`nocorrect`/`-`/`repeat` в bash — «command not found». prefix — слова, снятые
     strip_prefix (None — не срез argv: `env -S 'cd x'`). SE-90."""
-    if v[0] not in DIR_CMDS or exact_name(exe) != v[0] or prefix is None:
-        return []
+    if v[0] not in DIR_CMDS or exe != v[0] or prefix is None:
+        return []  # `/usr/bin/cd`, `=cd` — внешняя программа, папку shell не меняет (SE-157)
     for k, t in enumerate(prefix):
         if t in SPLIT_SHELL or t.startswith("-") and prefix[k - 1:k] == ["time"]:
             return None
@@ -47,24 +49,47 @@ def copy_state(st):
     return {"ds": list(st["ds"]), "old": st["old"], "lost": st["lost"]}
 
 
-def _target(x):
-    return LOST if any(m in x for m in ("$", "`", SUBST, CURRENT)) else os.path.expanduser(x)
+def _target(x, base=None):
+    if any(m in x for m in ("$", "`", SUBST, CURRENT)):
+        return LOST
+    if GLOB.search(x):
+        if base is None or is_lost(base):
+            return LOST
+        it = glob.iglob(os.path.join(glob.escape(base), os.path.expanduser(x)))
+        first = next(it, None)
+        if first is None or next(it, None) is not None or not os.path.isdir(first):
+            return os.path.expanduser(x)
+        return os.path.relpath(first, base)
+    return os.path.expanduser(x)
 
 
 def _go(st, ds):
-    """Перейти: новая папка — ds[0] от прежней (у `pushd -n` в стеке лежит слово как есть)."""
+    """Перейти: новая папка — ds[0] от прежней (у `pushd -n` в стеке лежит слово как есть). Путь логический: `..`
+    снимается словесно, ссылку не раскрывает (у bash это `cd -P`, SE-183); папка LOST (`cd "$X"`) остаётся LOST —
+    normpath от `LOST/..` дал бы `/` (SE-181)."""
     prev = st["ds"][0]
-    ds[0] = os.path.join(prev, ds[0])
+    joined = os.path.join(prev, ds[0])
+    ds[0] = joined if is_lost(joined) else os.path.normpath(joined)
     st["ds"], st["old"] = ds, prev
 
 
 def _cd(st, args):
+    mode = "L"  # `cd -P` и `-L`: решает последняя опция (SE-183)
+    for x in args:
+        if re.fullmatch(r"-[LPe@]+", x):
+            for ch in x[1:]:
+                if ch in "LP":
+                    mode = ch
     args = [x for x in args if not re.fullmatch(r"-[LPe@]+", x)]
     args = args[1:] if args[:1] == ["--"] else args
     target = args[0] if args else "~"
     if target == "-":
         target = st["old"] or LOST
-    _go(st, [_target(target)] + st["ds"][1:])
+    prev = st["ds"][0]
+    new = _target(target, prev)
+    if mode == "P" and not is_lost(prev) and not is_lost(new):  # физический путь: ссылки раскрываются до `..`
+        new = os.path.realpath(new if os.path.isabs(new) else os.path.join(os.path.realpath(prev), new))
+    _go(st, [new] + st["ds"][1:])
 
 
 def _index(n, size):
@@ -79,7 +104,7 @@ def _pushd(st, args):
     args = [x for x in args if x != "-n"]
     ds = st["ds"]
     if args and not NUM.fullmatch(args[0]):
-        target = (st["old"] or LOST) if args[0] == "-" else _target(args[0])
+        target = (st["old"] or LOST) if args[0] == "-" else _target(args[0], st["ds"][0])
         if no_cd:
             st["ds"] = ds[:1] + [target] + ds[1:]
         else:

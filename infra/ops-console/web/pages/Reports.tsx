@@ -1,15 +1,18 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import type { OpsReport } from '../../shared/report-contract'
+import type { PageInfo } from '../../shared/paging'
 import { api } from '../lib/api'
 import { useSession } from '../lib/session'
 import { useAction } from '../lib/hooks'
+import { useFitPage, usePaging } from '../lib/paging'
 import { dateTime, fullDateTime } from '../lib/format'
 import type { UiStatus } from '../lib/types'
 import { StatusBadge } from '../ui/Badge'
 import { Button, Check, Field, FormError, Input, Select, Tabs } from '../ui/Controls'
 import { Empty, LoadError, PageHero, Panel, Skeleton } from '../ui/Glass'
+import { Pager } from '../ui/Pager'
 import ui from '../ui/styles'
 import s from './pages.module.css'
 import { ReportView } from './ReportView'
@@ -123,7 +126,13 @@ export function ReportsPage() {
   const { can } = useSession()
   const [period, setPeriod] = useState<'daily' | 'weekly'>('daily')
   const settings = useQuery({ queryKey: ['settings'], queryFn: () => api.get<SettingsResponse>('/settings') })
-  const history = useQuery({ queryKey: ['reports'], queryFn: () => api.get<{ reports: ReportRow[] }>('/reports') })
+  const paging = usePaging('reports')
+  const history = useQuery({
+    queryKey: ['reports', paging.page, paging.pageSize],
+    queryFn: () => api.get<{ reports: ReportRow[] } & PageInfo>(`/reports?page=${paging.page}&pageSize=${paging.pageSize}`),
+    placeholderData: keepPreviousData,
+  })
+  useFitPage(paging, history.data?.total)
   const preview = useAction((p: 'daily' | 'weekly') => api.post<{ report: OpsReport }>('/reports/preview', { period: p }))
   const send = useAction(
     (p: 'daily' | 'weekly') => api.post<{ status: ReportRow['deliveryStatus']; error: string | null }>('/reports/send', { period: p }),
@@ -183,35 +192,38 @@ export function ReportsPage() {
               Нажмите «Собрать», чтобы посмотреть, что получит совет.
             </Empty>
           ) : (
-            <div className={ui.tableWrap}>
-              <table className={ui.table}>
-                <thead>
-                  <tr>
-                    <th>Период</th>
-                    <th>Доставка</th>
-                    <th>Кто</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {history.data.reports.map((r) => {
-                    const [st, label] = DELIVERY[r.deliveryStatus]
-                    return (
-                      <tr key={r.id}>
-                        <td>
-                          <Link className={ui.rowLink} to={`/reports/${r.id}`}>
-                            {r.period === 'daily' ? 'Сутки' : 'Неделя'} до {dateTime(r.periodEnd)}
-                          </Link>
-                        </td>
-                        <td>
-                          <StatusBadge status={st} label={r.deliveryError ? `${label}: ${r.deliveryError}` : label} />
-                        </td>
-                        <td>{r.createdBy}</td>
-                      </tr>
-                    )
-                  })}
-                </tbody>
-              </table>
-            </div>
+            <>
+              <div className={ui.tableWrap}>
+                <table className={ui.table} aria-busy={history.isPlaceholderData || undefined}>
+                  <thead>
+                    <tr>
+                      <th>Период</th>
+                      <th>Доставка</th>
+                      <th>Кто</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {history.data.reports.map((r) => {
+                      const [st, label] = DELIVERY[r.deliveryStatus]
+                      return (
+                        <tr key={r.id}>
+                          <td>
+                            <Link className={ui.rowLink} to={`/reports/${r.id}`}>
+                              {r.period === 'daily' ? 'Сутки' : 'Неделя'} до {dateTime(r.periodEnd)}
+                            </Link>
+                          </td>
+                          <td>
+                            <StatusBadge status={st} label={r.deliveryError ? `${label}: ${r.deliveryError}` : label} />
+                          </td>
+                          <td>{r.createdBy}</td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <Pager paging={paging} total={history.data.total} label="отчёты" />
+            </>
           )}
         </Panel>
         {settings.data ? <ScheduleForm settings={settings.data.reports} /> : <Skeleton height={240} />}

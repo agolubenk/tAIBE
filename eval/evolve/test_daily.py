@@ -163,6 +163,16 @@ class QualityTest(unittest.TestCase):
         self.assertIn('MERGE IT YOURSELF', quality.harmful(NEW, own['insert']))
         self.assertEqual(quality.verbose('x\n').count('x'), 2)
 
+    def test_truncate_canary_picks_the_case_that_needs_the_tail(self):
+        text = '# skill\nstep one\n' + ''.join('line %d filler\n' % i for i in range(8)) + \
+            'Use the magic_word_xyz helper for deploy_flow.\n'
+        cases = [{'id': 'head-first', 'task': 'reads step one', 'expect': 'follows step one'},
+                 {'id': 'tail-needs', 'task': 'wants deploy_flow', 'expect': 'calls magic_word_xyz'}]
+        self.assertEqual(quality.truncate_case(cases, text)['id'], 'tail-needs')
+        flat = '# skill\nstep one\nstep two\n'
+        self.assertIsNone(quality.truncate_case(
+            [{'id': 'a', 'task': 'step', 'expect': 'same'}], flat))
+
 
 class CalibrationTest(unittest.TestCase):
     def test_honest_judge_passes(self):

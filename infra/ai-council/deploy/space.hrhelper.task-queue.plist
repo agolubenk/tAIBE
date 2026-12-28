@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Очередь задач и номер версии a.b.c.d (OPS-77): пересчёт дважды в сутки — 00:00 и 12:00 МСК — без ИИ.
+     Шаблон: пути подставляет deploy/install-task-queue.sh (python3, корень tAIBE, лог). Продукт — OQ_PRODUCT,
+     по умолчанию hr-helper: токен очереди видит продукты своего ключа, второй продукт — свой запуск/токен.
+     Ключи — env T_BOARDS_API_KEY и OQ_TOKEN или связка ключей hr-helper-mcp (mcp-secret.sh). -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>space.hrhelper.task-queue</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/caffeinate</string>
+    <string>-i</string>
+    <string>__PYTHON__</string>
+    <string>__ROOT__/infra/ai-council/task_queue.py</string>
+    <string>--product</string>
+    <string>__PRODUCT__</string>
+    <string>--write</string>
+  </array>
+  <!-- МСК = Europe/Minsk: Mac владельца в этом поясе; в другом поясе часы сдвинуть на +3 от UTC. -->
+  <key>StartCalendarInterval</key>
+  <array>
+    <dict>
+      <key>Hour</key>
+      <integer>0</integer>
+      <key>Minute</key>
+      <integer>0</integer>
+    </dict>
+    <dict>
+      <key>Hour</key>
+      <integer>12</integer>
+      <key>Minute</key>
+      <integer>0</integer>
+    </dict>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin</string>
+    <key>HOME</key>
+    <string>__HOME__</string>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>__LOG__</string>
+  <key>StandardErrorPath</key>
+  <string>__LOG__</string>
+  <key>RunAtLoad</key>
+  <false/>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>LowPriorityIO</key>
+  <true/>
+</dict>
+</plist>

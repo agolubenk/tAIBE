@@ -13,7 +13,11 @@ import {
   loadContextComments,
   loadContextHistory,
 } from "./load-context-threads";
-import { loadContextApprovals, loadContextLease } from "./load-context-work";
+import {
+  loadContextApprovals,
+  loadContextLease,
+  loadContextWorkState,
+} from "./load-context-work";
 import { loadKnownIssues } from "./load-known-issues";
 
 // One read to pick up a card (R-031): the task, its fields, who holds it,
@@ -35,6 +39,7 @@ export async function buildCardContext(
     relations,
     comments,
     history,
+    workState,
     knownIssues,
   ] = await Promise.all([
     loadContextTask(taskId),
@@ -49,6 +54,7 @@ export async function buildCardContext(
     getTaskRelations(taskId, workspaceId, userId),
     loadContextComments(taskId, CONTEXT_LIMITS.comments + 1),
     loadContextHistory(taskId, CONTEXT_LIMITS.history + 1),
+    loadContextWorkState(taskId, CONTEXT_LIMITS.workState + 1),
     // An extra section (rule 9): its failure leaves it empty and marked cut,
     // the rest of the pack still answers.
     loadKnownIssues(taskId, workspaceId, userId).catch((error: unknown) => {
@@ -63,6 +69,7 @@ export async function buildCardContext(
     relations: capSection(toContextRelations(taskId, relations), "relations"),
     comments: capSection(comments, "comments"),
     history: capSection(history, "history"),
+    workState: capSection(workState, "workState"),
     knownIssues: knownIssues
       ? fitKnownIssues(knownIssues)
       : { items: [], cut: true },
@@ -81,6 +88,7 @@ export async function buildCardContext(
     comments: sections.comments.items,
     history: sections.history.items,
     knownIssues: sections.knownIssues.items,
+    workState: sections.workState.items,
     truncated,
   };
 }

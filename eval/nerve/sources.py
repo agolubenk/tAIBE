@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Источники Нерва (П7): GitHub, очередь владельца, хвосты транскриптов, память, хаб.
+"""Источники Нерва (П7): GitHub, очередь задач, хвосты транскриптов, память, хаб.
 
 Каждый опрос пишет события в журнал с ключом идемпотентности; повторный проход ничего не дублирует.
 Тексты заметок владельца, входящих и комментариев PR в журнал не попадают — только id, вид и метки.
@@ -25,24 +25,39 @@ def run(cmd, stdin=None, timeout=30):
     return p.returncode, p.stdout, p.stderr
 
 
-# ---------- Очередь владельца ----------
+# ---------- Очередь задач ----------
 
 # ETag и последний список — в памяти процесса: демон `nerve.py run` живёт весь процесс, Ctx — один проход. Тег на
-# диске без документов после рестарта дал бы 304 без данных; рестарт стоит один полный запрос. url → (etag, docs, meta).
+# диске без документов после рестарта дал бы 304 без данных; рестарт стоит один полный запрос. «продукт url» →
+# (etag, docs, meta): у токенов разных продуктов разные списки (SE-240).
 _OQ_CACHE = {}
 # RFC 9110 etagc: без пробелов и управляющих символов — тег уходит обратно строкой заголовка в stdin curl.
 _OQ_TAG_RE = re.compile(r'^(W/)?"[\x21\x23-\x7e]*"$')
+# OPS-80: полный список (~1,6 МБ gzip) на медленном канале не дочитывается за 20 с — у полного свой таймаут (как OPS-79
+# в MCP), дельта и мелкие запросы остаются на 20 с. Обрыв тела — сбой с текстом, а не UnicodeDecodeError.
+_OQ_FULL_TIMEOUT_S = int(os.environ.get("NERVE_OQ_FULL_TIMEOUT_S", "") or 120)
+_OQ_SMALL_TIMEOUT_S = 20
+
+
+def _oq_run(cmd, stdin, timeout):
+    try:
+        return run(cmd, stdin=stdin, timeout=timeout + 5)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"очередь: таймаут {timeout} с")
+    except UnicodeDecodeError as e:
+        raise RuntimeError(f"очередь: обрыв тела ответа ({e})")
 
 
 def _oq_get(ctx, collection):
     """Список коллекции условным сжатым запросом: 304 — прежние docs из памяти, без тела. Возвращает (docs, meta);
     meta — {"total", "limit"}, когда консоль обрезала список потолком (поле truncated ответа), иначе {}."""
     url = f"{ctx.cfg['queue']['url'].rstrip('/')}/api/oq/v1/db/{collection}"
-    cached = _OQ_CACHE.get(url)
+    slot = f"{ctx.cfg.get('slug', '')} {url}"
+    cached = _OQ_CACHE.get(slot)
     headers = f"Authorization: Bearer {ctx.oq_token()}\n" + (f"If-None-Match: {cached[0]}\n" if cached else "")
-    code, out, err = run(["curl", "-sS", "-f", "--compressed", "-m", "20", "-H", "@-",
-                          "-w", "\n%{http_code} %{size_download} %{size_header} %{size_request} %header{etag}", url],
-                         stdin=headers)
+    code, out, err = _oq_run(["curl", "-sS", "-f", "--compressed", "-m", str(_OQ_FULL_TIMEOUT_S), "-H", "@-",
+                              "-w", "\n%{http_code} %{size_download} %{size_header} %{size_request} %header{etag}", url],
+                             headers, _OQ_FULL_TIMEOUT_S)
     if code != 0:
         raise RuntimeError(f"очередь {collection}: {err.strip()[:120]}")
     body, _, tail = out.rpartition("\n")
@@ -57,26 +72,28 @@ def _oq_get(ctx, collection):
     etag = etag.strip()
     # curl < 7.84 не знает %header{} и печатает его как есть — такой «тег» не шлём, просто опрашиваем без 304.
     if _OQ_TAG_RE.match(etag):
-        _OQ_CACHE[url] = (etag, j["docs"], meta)
+        _OQ_CACHE[slot] = (etag, j["docs"], meta)
     else:
-        _OQ_CACHE.pop(url, None)
+        _OQ_CACHE.pop(slot, None)
     return j["docs"], meta
 
 
 # Дельта очереди (OPS-50, HR #623 — GET /api/oq/v1/changes): полный список один раз, дальше — только изменённые
 # документы и удалённые id после курсора. Состояние — в памяти процесса, как _OQ_CACHE: после рестарта — один полный
 # список. Включается `queue.delta: true`; без него и при сбое /changes — прежний список /db/:col (_oq_get).
-_OQ_DELTA = {}
+_OQ_DELTA = {}                  # продукт → его курсор и документы (SE-240)
 _OQ_DELTA_COLS = ("checks", "items")
 _OQ_FULL_EVERY = 12 * 3600      # полный список раз в 12 ч — страховка от правки базы консоли мимо журнала событий
 _OQ_DELTA_BACKOFF = 1800        # /changes не ответил (не 410) — 30 мин прежний список, потом новая попытка
 
 
-def _oq_curl(ctx, url):
-    """(HTTP-код, тело) одного запроса к очереди; байты — в счётчик. Без -f: 410 — ответ консоли, а не сбой curl."""
-    code, out, err = run(["curl", "-sS", "--compressed", "-m", "20", "-H", "@-",
-                          "-w", "\n%{http_code} %{size_download} %{size_header} %{size_request}", url],
-                         stdin=f"Authorization: Bearer {ctx.oq_token()}\n")
+def _oq_curl(ctx, url, full=False):
+    """(HTTP-код, тело) одного запроса к очереди; байты — в счётчик. Без -f: 410 — ответ консоли, а не сбой curl.
+    full=True — полный список: таймаут _OQ_FULL_TIMEOUT_S (OPS-80), иначе 20 с."""
+    timeout = _OQ_FULL_TIMEOUT_S if full else _OQ_SMALL_TIMEOUT_S
+    code, out, err = _oq_run(["curl", "-sS", "--compressed", "-m", str(timeout), "-H", "@-",
+                              "-w", "\n%{http_code} %{size_download} %{size_header} %{size_request}", url],
+                             f"Authorization: Bearer {ctx.oq_token()}\n", timeout)
     if code != 0:
         raise RuntimeError(f"очередь /changes: {err.strip()[:120]}")
     body, _, tail = out.rpartition("\n")
@@ -87,7 +104,7 @@ def _oq_curl(ctx, url):
 
 def _oq_delta(ctx, now):
     """{коллекция: (docs, meta)} по /changes: дельта от курсора; нет курсора, 410 или пора — полный список."""
-    st = _OQ_DELTA
+    st = _OQ_DELTA.setdefault(ctx.cfg.get("slug", ""), {})
     base = f"{ctx.cfg['queue']['url'].rstrip('/')}/api/oq/v1/changes?col={','.join(_OQ_DELTA_COLS)}"
     if st.get("base") != base or now - st.get("full_at", 0) >= _OQ_FULL_EVERY:
         st.clear()
@@ -105,7 +122,7 @@ def _oq_delta(ctx, now):
             return _oq_view(st)
         if status != "410":
             raise RuntimeError(f"очередь /changes: HTTP {status}")
-    status, body = _oq_curl(ctx, base)
+    status, body = _oq_curl(ctx, base, full=True)
     if status != "200":
         raise RuntimeError(f"очередь /changes (полный список): HTTP {status}")
     j = json.loads(body)
@@ -130,12 +147,13 @@ def _oq_lists(ctx):
     """{коллекция: (docs, meta)} для items и checks. Дельта — если включена и не на паузе; сбой дельты (старая консоль
     без /changes, сеть, разбор) — пауза _OQ_DELTA_BACKOFF и прежний список в этом же проходе."""
     now = ctx.now.timestamp()
-    if ctx.cfg["queue"].get("delta") and now >= _OQ_DELTA.get("off_until", 0):
+    st = _OQ_DELTA.setdefault(ctx.cfg.get("slug", ""), {})
+    if ctx.cfg["queue"].get("delta") and now >= st.get("off_until", 0):
         try:
             return _oq_delta(ctx, now)
         except (RuntimeError, ValueError, KeyError, TypeError, AttributeError) as e:
-            _OQ_DELTA.clear()
-            _OQ_DELTA["off_until"] = now + _OQ_DELTA_BACKOFF
+            st.clear()
+            st["off_until"] = now + _OQ_DELTA_BACKOFF
             ctx.emit(f"oq:delta:{ctx.now.astimezone(ctx.tz):%Y-%m-%d}", "queue.delta", DIGEST, ["release"],
                      f"дельта очереди /changes не работает ({str(e)[:160]}) — Нерв на прежнем полном списке, "
                      f"повтор через {_OQ_DELTA_BACKOFF // 60} мин", "queue")
@@ -190,9 +208,28 @@ def route_source(source, rules, default="coord"):
     return default
 
 
+BACKUP_PREFIX = "c-backup-"        # SE-35: пункты копий баз — их сбой и ответ уходят роли release
+BACKUP_ROLE = "release"
+
+
+def backup_item(item_id):
+    """SE-35: пункт копии баз (любой c-backup-*) — по префиксу id."""
+    return str(item_id).startswith(BACKUP_PREFIX)
+
+
+def backup_failed(item_id):
+    """SE-35: пункт сбоя копии — c-backup-…-failed-…; забор и проверка копии (pull/restore) не сбой."""
+    return backup_item(item_id) and "-failed" in str(item_id)
+
+
 def poll_queue(ctx):
-    q = ctx.cfg["queue"]
-    lists = _oq_lists(ctx)
+    _route_queue(ctx, _oq_lists(ctx))
+
+
+def _route_queue(ctx, lists, old=None):
+    """Ответы и входящие — событиями. old(время) — первый опрос очереди продукта (queue_products.py): старые ответы и
+    все входящие пишутся без адресата. Возвращает число таких документов."""
+    muted = 0
     item_docs, item_meta = lists["items"]
     checks, check_meta = lists["checks"]
     _oq_watch(ctx, "items", item_meta)
@@ -217,11 +254,16 @@ def poll_queue(ctx):
         if _delivered(ctx, key):
             continue
         target = ctx.for_item(c["id"], product.get(c["id"]))
-        role = route_source(str(it.get("source", "")), target.cfg["queue"]["source_roles"])
+        role = (BACKUP_ROLE if backup_item(c["id"])
+                else route_source(str(it.get("source", "")), target.cfg["queue"]["source_roles"]))
         # Роль-автор без сессии (сверх доли владельца — d-team-surplus-1711 — или закрыта), а другие роли продукта живы:
         # ответ и координатору, иначе его никто не прочтёт. Живых нет вовсе (ночь, CI) — как раньше, только роли.
         live = active_roles(target) if role != "coord" else []
         orphan = role != "coord" and (bool(live) and role not in live or role in surplus_roles(target))
+        if old and old(a["at"]):
+            _emit_to(ctx, target, key, "owner.answer", DIGEST, [], f"ответ владельца {c['id']}: до первого опроса", "queue")
+            muted += 1
+            continue
         _emit_to(ctx, target, key, "owner.answer", NERVOUS, [role, "coord"] if orphan else [role],
                  f"ответ владельца {c['id']}: {label}{' · есть заметка' if a.get('note') else ''}"
                  + (f" · роль {role} без сессии — возьми, coord" if orphan else ""), "queue")
@@ -238,12 +280,30 @@ def poll_queue(ctx):
         # R-7: продукт входящего задал владелец (v2-lite) — его coord и его стоп; не задан — coord продукта по
         # умолчанию, стоп во все журналы (продукт неизвестен).
         own = ctx.for_item(iid, product.get(iid)) if product.get(iid) else None
+        if old:
+            for kind in ("inbox", "stop") if stop else ("inbox",):
+                _emit_to(ctx, own or ctx, f"oq:{kind}:{iid}", f"owner.{kind}", DIGEST, [],
+                         f"входящее {iid}: до первого опроса", "queue")
+            muted += 1
+            continue
         if stop:
             for target in [own] if own else [ctx, *(ctx.peers or {}).values()]:
                 _emit_to(ctx, target, f"oq:stop:{iid}", "owner.stop", NERVOUS, [ALL],
                          f"входящее {iid}: стоп/откат от владельца — прочитать oq_get", "queue")
         _emit_to(ctx, own or ctx, f"oq:inbox:{iid}", "owner.inbox", NERVOUS if urgent else DIGEST, ["coord"],
                  f"входящее {iid} ({meta})", "queue")
+    # SE-35: сбой ночной или недельной копии баз — пункт c-backup-…-failed-… — один сигнал release; ключ по id,
+    # повторный опрос того же пункта второй раз не шлёт. Уже отвеченный владельцем пункт (checks done/choice)
+    # сигнала не даёт: первый проход после деплоя не будит роль по историческим сбоям.
+    answered = {c["id"] for c in checks
+                if (c.get("data") or {}).get("done") is True or (c.get("data") or {}).get("choice") is not None}
+    for iid, it in items.items():
+        if it.get("kind") != "check" or it.get("archived") or not backup_failed(iid) or iid in answered:
+            continue
+        own = ctx.for_item(iid, product.get(iid)) if product.get(iid) else ctx
+        _emit_to(ctx, own, f"oq:backup:{iid}", "backup.failed", NERVOUS, [BACKUP_ROLE],
+                 f"сбой копии {iid}: прочитать oq_get, проверить журнал копий продукта", "queue")
+    return muted
 
 
 def _delivered(ctx, key):

@@ -19,6 +19,8 @@ export class PlanWriter {
   skipped = 0;
   left = 0;
   refused = 0;
+  // What the queue said to the last 409, 400 or 422.
+  reason = "";
   private attempts = 0;
   // The queue answered 429 in this run (TB-119).
   throttled = false;
@@ -53,11 +55,13 @@ export class PlanWriter {
       }
       if (!(error instanceof QueueConflict)) throw error;
       this.skipped += 1;
+      this.reason = error.message;
       return "skipped";
     }
   }
 
-  // The queue refused a doc (400/422: schema, size). The same refusal comes
+  // The queue refused a doc (400/422: schema, size; 404: a product the token
+  // does not see). The same refusal comes
   // every run, so the run goes on without that doc (TB-125). Unlike a race or
   // the budget, a refusal does not make the run incomplete: an incomplete
   // hourly or daily part would run again every 5 minutes for nothing.
@@ -70,6 +74,7 @@ export class PlanWriter {
     } catch (error) {
       if (!(error instanceof QueueRejected)) throw error;
       this.refused += 1;
+      this.reason = error.message;
       console.warn(`owner-queue plan: ${what} refused: ${error.message}`);
       return "refused";
     }

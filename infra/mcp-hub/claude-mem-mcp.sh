@@ -5,7 +5,14 @@
 # `installed_plugins.json` (версия, которую поставил Claude Code), и только потом самая свежая по mtime в кэше:
 # по mtime старая копия может оказаться новее и взяться вместо установленной (OPS-21).
 C="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
-S="$C/plugins/marketplaces/thedotmack/plugin/scripts/mcp-server.cjs"
+S=""
+# Явный корень плагина (любой харнесс, установка вне ~/.claude) — первый выбор.
+if [ -n "${CLAUDE_MEM_PLUGIN_ROOT:-}" ]; then
+  for cand in "$CLAUDE_MEM_PLUGIN_ROOT/plugin/scripts/mcp-server.cjs" "$CLAUDE_MEM_PLUGIN_ROOT/scripts/mcp-server.cjs"; do
+    if [ -f "$cand" ]; then S="$cand"; break; fi
+  done
+fi
+[ -n "$S" ] || S="$C/plugins/marketplaces/thedotmack/plugin/scripts/mcp-server.cjs"
 if [ ! -f "$S" ] && [ -f "$C/plugins/installed_plugins.json" ]; then
   P="$(node -e 'try {
     const j = require(process.argv[1]);
@@ -17,6 +24,10 @@ if [ ! -f "$S" ] && [ -f "$C/plugins/installed_plugins.json" ]; then
 fi
 if [ ! -f "$S" ]; then
   S="$(ls -td "$C"/plugins/cache/thedotmack/claude-mem/*/scripts/mcp-server.cjs 2>/dev/null | head -1)"
+fi
+# Копия, поставленная Codex (claude-mem-local) или другим харнессом без ~/.claude-плагина.
+if [ -z "$S" ] || [ ! -f "$S" ]; then
+  S="$(ls -td "$HOME"/.codex/plugins/cache/claude-mem-local/claude-mem/*/scripts/mcp-server.cjs "$HOME"/.codex/plugins/cache/thedotmack/claude-mem/*/scripts/mcp-server.cjs "$HOME"/.local/share/claude-mem/*/scripts/mcp-server.cjs 2>/dev/null | head -1)"
 fi
 if [ -z "$S" ] || [ ! -f "$S" ]; then
   echo "claude-mem: mcp-server.cjs не найден — плагин claude-mem не установлен" >&2

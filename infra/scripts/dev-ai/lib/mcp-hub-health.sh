@@ -16,15 +16,18 @@ serena_kinds_on() { # [running]
   fi
 }
 
-# Отвечают ли эти serena (initialize по MCP) и хаб (/health/mcp). Код 1 — если хоть один не ответил.
+# Отвечают ли эти serena (initialize по MCP) и хаб (/health/mcp), и есть ли у каждого готового сервера хаба
+# хоть один tool в tools/list (AUTO-97: Notion без входа — «готов», но 0 tools). Код 1 — если хоть одно не так.
 probe_http() { # <serena|serena-taibe>…
   local kind specs=()
   for kind in "$@"; do specs+=("$kind=$(port_of "$kind")"); done
-  python3 - "$HUB_PORT" "${specs[@]}" <<'PY'
+  python3 - "$HUB_PORT" "$ROOT/infra/mcp-hub" "${specs[@]}" <<'PY'
 import json, sys, urllib.request
 hub_port = sys.argv[1]
+sys.path.insert(0, sys.argv[2])
+import hub_tools
 ok = True
-for name, serena_port in (spec.split("=", 1) for spec in sys.argv[2:]):
+for name, serena_port in (spec.split("=", 1) for spec in sys.argv[3:]):
     try:
         req = urllib.request.Request(
             f"http://127.0.0.1:{serena_port}/mcp", method="POST",
@@ -50,7 +53,18 @@ try:
         print("      → авторизовать: npm run mcp-hub:auth")
 except Exception as e:
     ok = False
+    by_state = {}
     print(f"  ✗ хаб :{hub_port}: {e}")
+if by_state.get("ready"):
+    try:
+        names = hub_tools.fetch_tool_names(f"http://127.0.0.1:{hub_port}/mcp", timeout=30)
+    except Exception as e:
+        ok = False
+        print(f"  ✗ хаб tools/list: {e}")
+    else:
+        for server in hub_tools.zero_tool_servers(by_state["ready"], names):
+            ok = False
+            print(f"  ✗ {server}: подключён, но инструментов 0 — npm run mcp-hub:auth")
 sys.exit(0 if ok else 1)
 PY
 }
@@ -59,7 +73,35 @@ PY
 # не обновляет, а выкладка t-boards меняет только сервер (TB-105: 12.11 агенты не могли запросить close_task — в сборке
 # 04.11 не было doneRef). Предупреждение, не ошибка: хаб работает, устарели только схемы инструментов t-boards.
 boards_mcp_warnings() {
-  local pkg="$SERVE_ROOT/boards/packages/mcp" entry newer pid etime days secs started built
+  local pkg="$SERVE_ROOT/boards/packages/mcp" entry newer pid etime days secs started built store
+  # TB-262: node_modules основного checkout не должны смотреть в .pnpm удалённого worktree:
+  # после уборки worktree остаются битые ссылки, и t-boards в хабе падает «outcome unknown».
+  # .modules.yaml pnpm пишет как JSON (его писатель кончается JSON.stringify), другие инструменты — блочным
+  # YAML: принимаем оба вида, без пакета yaml.
+  store="$(python3 -I - "$SERVE_ROOT/boards/node_modules/.modules.yaml" 2>/dev/null <<'PY' || true
+import json, re, sys
+try:
+    text = open(sys.argv[1]).read()
+except OSError:
+    sys.exit(0)
+try:
+    data = json.loads(text)
+except ValueError:
+    data = None
+if isinstance(data, dict):
+    print(str(data.get("virtualStoreDir") or "").strip())
+else:
+    m = re.search(r'^\s*"?virtualStoreDir"?\s*:\s*"?(?P<v>[^"\n#]*?)"?,?\s*$', text, re.M)
+    print(m.group("v").strip() if m else "")
+PY
+)"
+  case "$store" in
+    *worktrees/*)
+      if [ ! -d "$SERVE_ROOT/boards/node_modules/$store" ]; then
+        echo "  ⚠ t-boards: node_modules основного checkout смотрят в $store, а его нет (worktree удалён) — починка: (cd $SERVE_ROOT/boards && CI=true pnpm install --frozen-lockfile --config.virtual-store-dir=node_modules/.pnpm)"
+      fi
+      ;;
+  esac
   entry="$pkg/dist/index.js"
   [ -f "$entry" ] || return 0
   newer="$(find "$pkg/src" "$SERVE_ROOT/boards/packages/agent-format/src" -type f -newer "$entry" 2>/dev/null | head -1 || true)"

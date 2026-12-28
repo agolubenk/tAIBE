@@ -1,5 +1,5 @@
 /**
- * Страница очереди владельца /queue — страница артефакта claude.ai (page.html), перенесённая как есть,
+ * Страница очереди задач /queue — страница артефакта claude.ai (page.html), перенесённая как есть,
  * с базой консоли вместо базы артефакта (page-scripts.ts) и вложениями входящих (page-files.ts). Доступ — сессия
  * владельца или токен очереди (бот очереди открывает страницу с Bearer-заголовком на каждый запрос к консоли).
  *
@@ -26,7 +26,13 @@ import { REPORTS_JS } from './page-reports'
 import { TEAM_JS } from './page-team'
 import { SESSIONS_JS } from './page-sessions'
 import { MEMOS_JS } from './page-memos'
+import { PLAN_NOW_JS } from './page-plan-now'
+import { PAGE_CSS_BASE } from './page-css-base'
+import { PAGE_CSS_WORK } from './page-css-work'
+import { PAGE_SCRIPT } from './page-script'
 import { OPEN_RULE_JS } from './open-rule'
+import { listDocs } from './list'
+import type { Visibility } from './products'
 
 export const QUEUE_ASSETS = '/queue/assets/'
 
@@ -47,36 +53,38 @@ function scriptTag(assets: Map<string, string>, base: string, body: string): str
 
 export function queuePageBuild(): Built {
   if (built) return built
-  const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'page.html'), 'utf8')
-  // В page.html два скрипта: тема в <head> (до первой отрисовки, DOM не трогает) и код страницы — первый <script>
-  // после </main>. Третий скрипт без правки этой функции ушёл бы инлайном и был бы заблокирован CSP — поэтому отказ.
-  const mainEnd = html.indexOf('</main>')
-  const themeOpen = html.indexOf('<script>')
-  const themeClose = html.indexOf('</script>', themeOpen)
-  const first = html.indexOf('<script>', mainEnd)
-  const firstClose = html.indexOf('</script>', first)
-  const end = html.lastIndexOf('</body>')
-  if (mainEnd < 0 || themeOpen < 0 || themeOpen > mainEnd || first < 0 || firstClose < 0 || end < firstClose) {
-    throw new Error('page.html: нет скрипта темы до </main>, кода страницы после него или </body>')
+  const raw = readFileSync(join(dirname(fileURLToPath(import.meta.url)), 'page.html'), 'utf8')
+  // В page.html один скрипт — тема в <head> (до первой отрисовки, DOM не трогает); стили и код страницы — в модулях
+  // (page-css-*.ts, page-script.ts). Второй инлайн-скрипт был бы заблокирован CSP — поэтому отказ.
+  const mainEnd = raw.indexOf('</main>')
+  const styleAt = raw.indexOf('<!--PAGE_STYLE-->')
+  const themeOpen = raw.indexOf('<script>')
+  if (mainEnd < 0 || styleAt < 0 || styleAt > mainEnd || themeOpen < 0 || themeOpen > mainEnd) {
+    throw new Error('page.html: нет стилей до </main> или скрипта темы в <head>')
   }
-  if ((html.match(/<script/g) ?? []).length !== 2) throw new Error('page.html: ожидалось ровно два <script> (тема и код страницы)')
+  if ((raw.match(/<script/g) ?? []).length !== 1) throw new Error('page.html: ожидался ровно один <script> (тема)')
+  const html = raw.slice(0, styleAt) + '<style>\n' + PAGE_CSS_BASE + PAGE_CSS_WORK + '</style>' +
+    raw.slice(styleAt + '<!--PAGE_STYLE-->'.length)
+  const themeClose = html.indexOf('</script>', themeOpen)
+  const end = html.lastIndexOf('</body>')
+  if (themeClose < 0 || end < mainEnd) throw new Error('page.html: нет скрипта темы или </body>')
   const assets = new Map<string, string>()
   // Подмена базы, правило «открыт ли пункт» (oqItemState — то же, что у GET /db/items?open=1), вложения, данные и
   // группировка «Хода работ» — до кода страницы (она берёт window.__oqFiles, __oqReports и __oqLanes), кнопки мёржа — после.
   const page =
-    html.slice(0, first) +
+    html.slice(0, end) +
     scriptTag(assets, 'shim', SHIM_JS) + '\n' +
     scriptTag(assets, 'open-rule', OPEN_RULE_JS) + '\n' +
     scriptTag(assets, 'files', FILES_JS) + '\n' +
     scriptTag(assets, 'reports', REPORTS_JS) + '\n' +
     scriptTag(assets, 'lanes', LANES_JS) + '\n' +
-    scriptTag(assets, 'page', html.slice(first + '<script>'.length, firstClose)) +
-    html.slice(firstClose + '</script>'.length, end) +
+    scriptTag(assets, 'page', PAGE_SCRIPT) + '\n' +
     scriptTag(assets, 'enhance', ENHANCE_JS) + '\n' +
     scriptTag(assets, 'products', PRODUCTS_JS) + '\n' +
     scriptTag(assets, 'team', TEAM_JS) + '\n' +
     scriptTag(assets, 'sessions', SESSIONS_JS) + '\n' +
     scriptTag(assets, 'memos', MEMOS_JS) + '\n' +
+    scriptTag(assets, 'plan-now', PLAN_NOW_JS) + '\n' +
     html.slice(end)
   built = { html: page, assets, themeHash: sha256(html.slice(themeOpen + '<script>'.length, themeClose), 'base64') }
   return built
@@ -91,7 +99,7 @@ function cspHost(c: Context): string {
   return /^([a-z0-9-]+(\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])(:\d{1,5})?$/.test(host) ? host : "'self'"
 }
 
-export function queueCsp(host: string, themeHash: string): string {
+export function queueCsp(host: string, themeHash: string, frameOrigins: string[] = []): string {
   const scripts = host === "'self'" ? "'self'" : `${host}${QUEUE_ASSETS}`
   return [
     "default-src 'none'",
@@ -100,17 +108,34 @@ export function queueCsp(host: string, themeHash: string): string {
     "font-src https://fonts.gstatic.com",
     "img-src 'self' data:",
     "connect-src 'self'",
+    `frame-src ${frameOrigins.length ? frameOrigins.join(' ') : "'none'"}`,
     "base-uri 'none'",
     "form-action 'none'",
     "frame-ancestors 'none'",
   ].join('; ')
 }
 
+/** Источники прототипов из видимых пунктов: iframe разрешён только им, а не всему https. */
+async function prototypeOrigins(products: Visibility): Promise<string[]> {
+  const origins = new Set<string>()
+  for (const d of (await listDocs('items', products)).docs) {
+    if (!Array.isArray(d.data.prototypes)) continue
+    for (const p of d.data.prototypes) {
+      const href = p && typeof p === 'object' ? (p as { href?: unknown }).href : undefined
+      if (typeof href !== 'string' || !/^https:\/\//.test(href)) continue
+      try { origins.add(new URL(href).origin) } catch { /* некорректный адрес — не источник */ }
+    }
+  }
+  return [...origins].slice(0, 50)
+}
+
 export async function queuePage(c: Context) {
   const actor = await resolveActor(c.req.header('authorization'), getCookie(c, SESSION_COOKIE))
-  if (!actor || notifyOnly(actor)) return c.redirect('/login?next=%2Fqueue', 302)
+  if (!actor) return c.redirect('/login?next=%2Fqueue', 302)
+  if (notifyOnly(actor)) return c.text('Forbidden', 403, { 'Cache-Control': 'no-store' })
   const { html, themeHash } = queuePageBuild()
-  c.header('Content-Security-Policy', queueCsp(cspHost(c), themeHash))
+  const origins = await prototypeOrigins(actor.products).catch(() => [])
+  c.header('Content-Security-Policy', queueCsp(cspHost(c), themeHash, origins))
   c.header('Cache-Control', 'no-store')
   c.header('Referrer-Policy', 'no-referrer')
   c.header('X-Frame-Options', 'DENY')
@@ -120,7 +145,12 @@ export async function queuePage(c: Context) {
 export async function queueAsset(c: Context) {
   const actor = await resolveActor(c.req.header('authorization'), getCookie(c, SESSION_COOKIE))
   if (!actor || notifyOnly(actor)) return c.text('Unauthorized', 401, { 'Cache-Control': 'no-store' })
-  const body = queuePageBuild().assets.get(c.req.param('name') ?? '')
+  const name = c.req.param('name') ?? ''
+  let body = queuePageBuild().assets.get(name)
+  if (body === undefined) {
+    const { pultPageBuild } = await import('./pult')
+    body = pultPageBuild().assets.get(name)
+  }
   if (body === undefined) return c.text('Not Found', 404, { 'Cache-Control': 'no-store' })
   return c.body(body, 200, {
     'Content-Type': 'text/javascript; charset=utf-8',

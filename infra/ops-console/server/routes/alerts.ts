@@ -1,6 +1,6 @@
 /** Алерты (подтверждение, тишина, ручное закрытие) и правила. */
 import { Hono } from 'hono'
-import { and, asc, count, desc, eq, gte, inArray } from 'drizzle-orm'
+import { and, asc, count, desc, eq, gt, gte, inArray, isNotNull, isNull, or, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
 import { getDb } from '../db/client'
 import { ALERT_RULE_KINDS, alertNotes, alertRules, alerts, deliveries } from '../db/schema'
@@ -11,8 +11,10 @@ import { logActivity } from '../activity'
 import { resolveAlert } from '../alerts/store'
 import { ackAlert, addAlertNote, refreshCardsAfterAction, silenceAlert } from '../alerts/actions'
 import { serializeAlert } from './serialize'
+import { pageFields, pagingQuery } from '../lib/paging'
+import { clampPage } from '../../shared/paging'
 
-const listQuery = z.object({
+const listQuery = pagingQuery.extend({
   status: z.enum(['firing', 'resolved', 'all']).default('firing'),
   days: z.coerce.number().int().min(1).max(90).default(7),
   /** Только алерты хоста (страница хоста, вкладка «Алерты»). */
@@ -20,7 +22,15 @@ const listQuery = z.object({
     .string()
     .regex(/^[a-z0-9-]{1,64}$/)
     .optional(),
+  /** Фильтры страницы алертов (OPS-32): раньше считались в браузере по первым 100 строкам. */
+  severity: z.enum(['critical', 'warning']).optional(),
+  /** 'me' — мои, 'none' — не назначено, иначе email ответственного. */
+  owner: z.string().trim().min(1).max(190).optional(),
+  /** Алерт из ссылки (`/alerts?focus=`): ответ — страница, на которой он есть. */
+  focus: z.coerce.number().int().positive().optional(),
 })
+
+const LEGACY_LIMIT = 100
 
 const ruleSchema = z.object({
   name: z.string().trim().min(1).max(190),
@@ -54,18 +64,50 @@ function assertMetricList(kind: string, metric: string | null | undefined): void
   }
 }
 
+/** Окно списка — состояние, дни, хост; без фильтров страницы (важность, ответственный). По нему же — ответственные. */
+function alertsWindow(q: { status: 'firing' | 'resolved' | 'all'; days: number; agent?: string }): SQL | undefined {
+  const since = new Date(Date.now() - q.days * 86_400_000)
+  const byStatus =
+    q.status === 'firing'
+      ? eq(alerts.status, 'firing')
+      : q.status === 'resolved'
+        ? and(eq(alerts.status, 'resolved'), gte(alerts.startedAt, since))
+        : gte(alerts.startedAt, since)
+  return q.agent ? and(byStatus, eq(alerts.route, `/infrastructure/${q.agent}`)) : byStatus
+}
+
 export const alertRoutes = new Hono<AppEnv>()
   .get('/', async (c) => {
-    const { status, days, agent } = parseQuery(c, listQuery)
-    const since = new Date(Date.now() - days * 86_400_000)
-    const byStatus =
-      status === 'firing'
-        ? eq(alerts.status, 'firing')
-        : status === 'resolved'
-          ? and(eq(alerts.status, 'resolved'), gte(alerts.startedAt, since))
-          : gte(alerts.startedAt, since)
-    const where = agent ? and(byStatus, eq(alerts.route, `/infrastructure/${agent}`)) : byStatus
-    const rows = await getDb().query.alerts.findMany({ where, orderBy: desc(alerts.startedAt), limit: 100 })
+    const { status, days, agent, severity, owner, focus, ...paging } = parseQuery(c, listQuery)
+    const base = alertsWindow({ status, days, agent })
+    const byOwner =
+      owner === undefined
+        ? undefined
+        : owner === 'none'
+          ? isNull(alerts.acknowledgedBy)
+          : eq(alerts.acknowledgedBy, owner === 'me' ? c.get('user').email : owner)
+    const where = and(base, severity ? eq(alerts.severity, severity) : undefined, byOwner)
+    const db = getDb()
+    const size = paging.pageSize
+    let page = paging.page
+    if (size && focus) {
+      const f = await db.query.alerts.findFirst({ where: and(where, eq(alerts.id, focus)), columns: { id: true, startedAt: true } })
+      if (f) {
+        // Порядок списка — startedAt ↓, id ↓: перед алертом стоят те, что начались позже, и равные с большим id.
+        const newer: SQL | undefined = or(gt(alerts.startedAt, f.startedAt), and(eq(alerts.startedAt, f.startedAt), gt(alerts.id, f.id)))
+        const [before] = await db.select({ n: count() }).from(alerts).where(and(where, newer))
+        page = Math.floor((before?.n ?? 0) / size) + 1
+      }
+    }
+    // Страница — в пределах списка: ?page=100000 не уводит OFFSET за конец (линза ресурсов #952).
+    const total = size ? ((await db.select({ n: count() }).from(alerts).where(where))[0]?.n ?? 0) : null
+    if (size && total !== null) page = clampPage(page, total, size)
+    const rows = await db.query.alerts.findMany({
+      where,
+      orderBy: [desc(alerts.startedAt), desc(alerts.id)],
+      limit: size ?? LEGACY_LIMIT,
+      offset: size ? (page - 1) * size : 0,
+    })
     const notes = rows.length
       ? await getDb()
           .select({ id: alertNotes.alertId, n: count() })
@@ -74,7 +116,23 @@ export const alertRoutes = new Hono<AppEnv>()
           .groupBy(alertNotes.alertId)
       : []
     const noteCount = new Map(notes.map((r) => [r.id, r.n]))
-    return c.json({ alerts: rows.map((a) => ({ ...serializeAlert(a), notes: noteCount.get(a.id) ?? 0 })) })
+    return c.json({
+      alerts: rows.map((a) => ({ ...serializeAlert(a), notes: noteCount.get(a.id) ?? 0 })),
+      ...pageFields({ ...paging, page }, total ?? rows.length),
+    })
+  })
+  /**
+   * Ответственные для фильтра — по всему окну, а не по открытой странице. Отдельный запрос: страница алертов берёт его
+   * раз в 5 минут и после «Взять в работу», а не с каждым опросом списка (линза ресурсов #952).
+   */
+  .get('/owners', async (c) => {
+    const { status, days, agent } = parseQuery(c, listQuery)
+    const rows = await getDb()
+      .selectDistinct({ email: alerts.acknowledgedBy })
+      .from(alerts)
+      .where(and(alertsWindow({ status, days, agent }), isNotNull(alerts.acknowledgedBy)))
+      .limit(50)
+    return c.json({ owners: rows.flatMap((r) => (r.email ? [r.email] : [])).sort() })
   })
   .get('/deliveries', async (c) => {
     const rows = await getDb().query.deliveries.findMany({ orderBy: desc(deliveries.createdAt), limit: 100 })

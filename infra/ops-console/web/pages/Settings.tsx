@@ -246,6 +246,61 @@ function IntegrationsForm({ data }: { data: SettingsResponse }) {
   )
 }
 
+function SentryForm({ data }: { data: SettingsResponse }) {
+  const { can } = useSession()
+  const owner = can('owner')
+  const [d, setD] = useState({
+    org: data.sentry.org,
+    projects: data.sentry.projects.join(', '),
+    token: '',
+    sessionWebhookUrl: data.sentry.sessionWebhookUrl,
+  })
+  const save = useAction(() => api.put('/settings/sentry', d), {
+    success: 'Sentry сохранён — проблемы появятся в разделе «Sentry» в течение минуты',
+    invalidate: [['settings'], ['sentry']],
+  })
+  return (
+    <Panel
+      title="Sentry"
+      hint="Чтение незакрытых issue из Sentry API (страница «Sentry») и запуск сессии Capy на каждую новую проблему через вебхук. Токен — Personal/Internal с правом чтения issue; хранится зашифрованным, наружу — только маска."
+    >
+      <div className={`${ui.formGrid} ${ui.formGrid2}`}>
+        <Field label="Организация">
+          <Input value={d.org} disabled={!owner} onChange={(e) => setD({ ...d, org: e.target.value })} />
+        </Field>
+        <Field label="Проекты (slug через запятую)">
+          <Input value={d.projects} disabled={!owner} onChange={(e) => setD({ ...d, projects: e.target.value })} />
+        </Field>
+        {owner ? (
+          <Field
+            label="Sentry API-токен"
+            wide
+            hint={data.sentry.tokenMask ? `Сейчас: ${data.sentry.tokenMask}. Пусто — оставить.` : 'Не задан — раздел «Sentry» показывает только заглушку'}
+          >
+            <Input type="password" autoComplete="new-password" value={d.token} onChange={(e) => setD({ ...d, token: e.target.value })} />
+          </Field>
+        ) : null}
+        <Field label="Вебхук сессий Capy" wide hint="URL автоматии «Sentry issue → новая сессия»: POST на каждую новую проблему">
+          <Input
+            value={d.sessionWebhookUrl}
+            disabled={!owner}
+            onChange={(e) => setD({ ...d, sessionWebhookUrl: e.target.value })}
+            placeholder="https://api.capy.ai/webhooks/automations/…"
+          />
+        </Field>
+      </div>
+      <FormError error={save.error} />
+      {owner ? (
+        <div style={{ marginTop: 14 }}>
+          <Button variant="primary" busy={save.isPending} onClick={() => save.mutate(undefined)}>
+            Сохранить
+          </Button>
+        </div>
+      ) : null}
+    </Panel>
+  )
+}
+
 function ProfileForm() {
   return (
     <>
@@ -351,6 +406,7 @@ export function SettingsPage() {
         <>
           {owner ? <TelegramBotPanel /> : null}
           {q.data ? <IntegrationsForm data={q.data} /> : <Skeleton height={160} />}
+          {q.data ? <SentryForm data={q.data} /> : null}
         </>
       ) : null}
     </>

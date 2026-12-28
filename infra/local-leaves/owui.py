@@ -121,18 +121,22 @@ def unload(model: str) -> None:
 
 
 def active_chats() -> list:
-    """Ids of the chat generations that run on the service now (`/api/tasks`). Our raw Ollama calls are not there.
+    """Ids of the chat generations that run on the service now. Our raw Ollama calls are not there.
 
-    OPS-124: the route can disappear from the service build (200 with the SPA page). Then we log this once per
-    process and answer no chats: preemption is off until the route returns (the owner accepted this, 12.12);
-    the call is retried every time, so a fixed service switches the priority back on by itself."""
-    try:
-        return list(_ok("GET", "/api/tasks").get("tasks") or [])
-    except ServiceError as e:
-        if not _TASKS_WARNED:
-            _TASKS_WARNED.append(1)
-            print(f"owui: chat priority is off until /api/tasks returns: {e}", file=sys.stderr)
-        return []
+    Open WebUI 0.14 removed GET /api/tasks (OPS-124): the same list is served by GET /api/v1/runs as
+    {"runs": [...]}. The old route is tried as a fallback for builds that still answer it. If neither gives JSON,
+    we log this once per process and answer no chats: preemption is off until a route returns; the call is retried
+    every time, so a fixed service switches the priority back on by itself."""
+    err = None
+    for path, key in (("/api/v1/runs", "runs"), ("/api/tasks", "tasks")):
+        try:
+            return list(_ok("GET", path).get(key) or [])
+        except ServiceError as e:
+            err = e
+    if not _TASKS_WARNED:
+        _TASKS_WARNED.append(1)
+        print(f"owui: chat priority is off until /api/v1/runs returns: {err}", file=sys.stderr)
+    return []
 
 
 def wait_idle(max_s: int, poll_s: int = 15, sleep=None) -> bool:

@@ -132,6 +132,13 @@ describe("namedIn", () => {
     expect(named.byProduct.size).toBe(0);
   });
 
+  it("names a row with the product prefix before w-", () => {
+    const named = namedIn([
+      { text: "сначала taibe-w-1, потом w-n-high", at: 2, product: null },
+    ]);
+    expect([...named.rows.keys()]).toEqual(["taibe-w-1", "w-n-high"]);
+  });
+
   it("keeps the keys of a product's texts apart", () => {
     const named = namedIn([
       { text: "OPS-67 первым", at: 4, product: "taibe" },

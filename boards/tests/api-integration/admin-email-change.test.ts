@@ -142,6 +142,31 @@ describe("TB-31 R-9: an administrator sets another user's email", () => {
     mail.notice.mockClear();
   });
 
+  it("refuses an address reserved by another user's live request (TB-293)", async () => {
+    const { app } = createApp();
+    const admin = await instanceAdmin(app);
+    const ivan = await person(app);
+    const target = await createWorkspaceMember({ role: "member" });
+    const wanted = `${randomUUID()}@example.org`;
+    expect(
+      (
+        await post(app, EMAIL_CHANGE_ROUTES.start, ivan.cookies, {
+          newEmail: wanted,
+        })
+      ).status,
+    ).toBe(202);
+
+    const response = await updateUser(app, admin.cookies, target.user.id, {
+      email: wanted,
+    });
+
+    expect(response.status).toBe(400);
+    const body = (await response.json()) as { code?: string };
+    expect(body.code).toBe(EMAIL_CHANGE_ERRORS.reserved);
+    expect((await loadUser(target.user.id))?.email).toBe(target.user.email);
+    expect(await rowsLike("tb-email-change:")).toHaveLength(1);
+  });
+
   it("signs the user out, kills reset links and the user's own change, emails both addresses", async () => {
     const { app } = createApp();
     const admin = await instanceAdmin(app);

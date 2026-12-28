@@ -2,6 +2,7 @@ export type ApiErrorIssue = { path: string; message: string };
 
 export type ApiErrorDetails = {
   code?: string;
+  reason?: string;
   issues?: ApiErrorIssue[];
   missingPermissions?: string[];
   target?: string;
@@ -51,6 +52,7 @@ export function parseApiErrorBody(
   return {
     message,
     ...(typeof body.code === "string" ? { code: body.code } : {}),
+    ...(typeof body.reason === "string" ? { reason: body.reason } : {}),
     ...(isIssueList(body.issues) ? { issues: body.issues } : {}),
     ...(isStringList(body.missingPermissions)
       ? { missingPermissions: body.missingPermissions }

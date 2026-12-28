@@ -67,6 +67,15 @@ def _split(check, gr) -> None:
     calls, skipped, whole = gr.plan_calls({"a": {"focus": "f", "split": True}, "b": "g"}, diff, 3000)
     check("ревью PR: делится только линза с split", sum(c.lens == "a" for c in calls) == len(parts)
           and [c.part for c in calls if c.lens == "b"] == [None] and "package-lock" not in whole)
+    oc_calls = gr.plan_calls({"a": {"focus": "f", "split": True}, "b": "g"}, diff, 3000, "opencode")[0]
+    check("OPS-60: opencode до порога — линза видит весь дифф одним вызовом",
+          len(oc_calls) == 2 and all(c.part is None for c in oc_calls), str([c.part for c in oc_calls]))
+    huge = "diff --git a/x.py b/x.py\n+" + "x" * gr.OPENCODE_WHOLE_MAX + "\n"
+    oc_big = gr.plan_calls({"a": {"focus": "f", "split": True}}, huge, 3000, "opencode")[0]
+    check("OPS-60: opencode выше порога — прежние части, GLM делится как раньше",
+          len(oc_big) > 1 and all(c.part is not None for c in oc_big)
+          and len(gr.plan_calls({"a": {"focus": "f", "split": True}}, diff, 3000, "glm")[0]) == len(parts),
+          f"{len(oc_big)}")
     prompt = gr.build_prompt(calls[0], "описание", whole, skipped, [p for p, _ in sections])
     check("ревью PR: в части — её файлы и список остальных",
           "Часть core 1/" in prompt and "apps/frontend/src/App.tsx" in prompt and "Не показаны" in prompt)
@@ -209,9 +218,22 @@ def _review(check, gr) -> None:
                                                 "network", "network", "other"], str(kinds))
 
 
+def _verdicts(check, gr) -> None:
+    check("OPS-49: словарь вердикта один — SYSTEM и шаблон ответа берут его из ALLOWED_VERDICTS",
+          gr.VERDICT_CHOICES == "|".join(gr.ALLOWED_VERDICTS) and gr.VERDICT_CHOICES in gr.SYSTEM
+          and gr.VERDICT_CHOICES in gr.LENS_ANSWER_TEMPLATE, gr.VERDICT_CHOICES)
+    err = gr.no_verdict({"verdict": "needs_work"})
+    check("OPS-49: ошибка вне словаря перечисляет допустимые значения",
+          "допустимо: accept, fail" in err and "не accept/fail" in err, err)
+    check("OPS-49: синонимы сужены до встречавшихся форм, а не любого слова",
+          gr.norm_verdict("Changes") == "fail" and gr.norm_verdict("approved") == "accept"
+          and gr.norm_verdict("needs_work") == "needs_work", gr.norm_verdict("unknown"))
+
+
 def run(tmp: Path, check) -> None:
     import glm_pr_review as gr
     _split(check, gr)
+    _verdicts(check, gr)
     _generated_only(check, gr, tmp)
     _retries(check)
     _review(check, gr)

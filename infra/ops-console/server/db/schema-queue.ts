@@ -1,4 +1,4 @@
-/** Схема: очередь владельца (часть server/db/schema.ts). Спека — docs/specs/owner-queue.md. */
+/** Схема: очередь задач (часть server/db/schema.ts). Спека — docs/specs/owner-queue.md. */
 import { sql } from 'drizzle-orm'
 import { index, integer, primaryKey, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import { now, ts } from './columns'

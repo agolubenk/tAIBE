@@ -410,10 +410,7 @@ class BudgetTest(unittest.TestCase):
         m = budget.decide_mode(now, 0.2, now - timedelta(minutes=1), CFG)
         self.assertEqual((m["pause"], m["batch"]), (False, False))
 
-    def test_window_start_and_median(self):
-        now = datetime(2026, 10, 28, 15, 0, tzinfo=MSK)
-        self.assertEqual(budget.window_start(now, now - timedelta(hours=1), 5), now - timedelta(hours=1))
-        self.assertEqual(budget.window_start(now, now - timedelta(hours=9), 5), now - timedelta(hours=5))
+    def test_median(self):
         self.assertEqual(budget.median([3, 1, 2]), 2)
         self.assertEqual(budget.median([1, 2, 3, 4]), 2.5)
 
@@ -584,6 +581,8 @@ class FakeGh:
             if "headRefOid" in cmd[cmd.index("--json") + 1].split(","):
                 d["headRefOid"] = self.heads.get(n) or next((p["head"]["sha"] for p in self.open_prs
                                                              if p["number"] == n), None)
+            if "mergeCommit" in cmd[cmd.index("--json") + 1].split(","):
+                d["mergeCommit"] = {"oid": self.heads.get(n) or "c" * 40}
             return 0, json.dumps(d), ""
         raise AssertionError(f"неожиданный вызов: {cmd}")
 
@@ -878,8 +877,10 @@ class GithubPollTest(unittest.TestCase):
         lists = [c for c in fake.calls if c[:3] == ["gh", "pr", "list"]]
         self.assertEqual(lists, [["gh", "pr", "list", "--repo", FakeGh.REPO, "--state", "open", "--limit", "1000",
                                   "--json", gh_source.GH_FIELDS]])
-        # Поля списка: прежние + ветка, база и форк для уборки worktree после мёржа (OPS-52).
-        self.assertEqual(gh_source.GH_FIELDS, "number,headRefOid,updatedAt,createdAt,title,headRefName,baseRefName,isCrossRepository")
+        # Поля списка: прежние + ветка, база и форк для уборки worktree после мёржа (OPS-52); метки и голова —
+        # источник review из этого же списка, без своего gh pr list (TB-172).
+        self.assertEqual(gh_source.GH_FIELDS, "number,headRefOid,updatedAt,createdAt,title,headRefName,"
+                         "baseRefName,isCrossRepository,labels,headRepository,headRepositoryOwner")
         self.assertFalse([c for c in fake.calls if c[:2] == ["gh", "api"]], "PR не менялись: ни списка REST, "
                          "ни комментариев")
         self.assertNotIn("etag", self.ctx.state["github"])
@@ -1623,7 +1624,9 @@ class ProductsTest(unittest.TestCase):
         """R-5: одно событие — в оба журнала с тем же ключом; у tAIBE budget.warn и limit.hit — только coord,
         limit.resume — живые роли tAIBE; роли HR — как раньше."""
         ctx = self.peered()
-        with mock.patch.object(sources, "active_roles", return_value=["boards", "coord"]):
+        import wake  # OPS-119: у другого продукта на limit.resume — только роли с открытым назначением
+        with mock.patch.object(sources, "active_roles", return_value=["boards", "coord"]), \
+                mock.patch.object(wake, "open_roles", return_value=({"boards"}, 0)):
             ctx.emit_account("budget:warn:x", "budget.warn", NERVOUS, ["coord", "backend"], "окно 80 %", "budget")
             ctx.emit_account("limit:hit:y", "limit.hit", NERVOUS, ["coord"], "лимит", "budget")
             ctx.emit_account("limit:resume:y", "limit.resume", NERVOUS, ["coord", "frontend"], "лимит снят", "budget")
@@ -1634,6 +1637,17 @@ class ProductsTest(unittest.TestCase):
         self.assertEqual(tb["budget.warn"], (["coord"], "budget:warn:x"))
         self.assertEqual(tb["limit.hit"][0], ["coord"])
         self.assertEqual(tb["limit.resume"][0], ["boards", "coord"])
+
+    def test_resume_roles_only_with_open_task(self):
+        """OPS-119: limit.resume будит роли с открытым назначением и coord; остальные спят до assign."""
+        import wake
+        ctx = self.peered()
+        with mock.patch.object(sources, "active_roles", return_value=["boards", "backend", "coord"]), \
+                mock.patch.object(wake, "open_roles", return_value=(set(), 0)):
+            self.assertEqual(wake.resume_roles(ctx, "2026-12-08T12:00:00+00:00"), ["coord"])
+        with mock.patch.object(sources, "active_roles", return_value=["boards", "backend", "coord"]), \
+                mock.patch.object(wake, "open_roles", return_value=({"backend", "frontend"}, 0)):
+            self.assertEqual(wake.resume_roles(ctx, "2026-12-08T12:00:00+00:00"), ["backend", "coord"])
 
     def test_account_event_to_unseeded_product_wakes_nobody(self):
         ctx = self.peered(seeded=False)
@@ -1685,6 +1699,40 @@ class ProductsTest(unittest.TestCase):
             sources.poll_queue(ctx)
         self.assertEqual([(r["kind"], r["to"]) for r in self.records("taibe")], [("owner.answer", ["coord"])])
         self.assertEqual([r for r in self.records() if r["kind"] == "owner.answer"], [])
+
+    def test_backup_failure_item_signals_release_once(self):
+        """SE-35: новый пункт c-backup-…-failed-… — один сигнал NERVOUS роли release; второй опрос — ноль."""
+        ctx = self.peered()
+        items = [{"id": "c-backup-daily-failed-2026-11-01",
+                  "data": {"kind": "check", "source": "сервер (backup-cron)"}},
+                 {"id": "c-backup-pull-2026-11-02", "data": {"kind": "check", "source": "сервер (backup-cron)"}}]
+        with mock.patch.object(sources, "_oq_get", side_effect=lambda c, col: (items if col == "items" else [], {})):
+            sources.poll_queue(ctx)
+            sources.poll_queue(ctx)
+        recs = [r for r in self.records() if r["kind"] == "backup.failed"]
+        self.assertEqual(len(recs), 1)
+        self.assertEqual(recs[0]["to"], ["release"])
+        self.assertIn("c-backup-daily-failed-2026-11-01", recs[0]["text"])
+        self.assertFalse([r for r in recs if "c-backup-pull" in r["text"]], "забор копии — не сбой")
+
+    def test_answered_backup_failure_is_not_signalled_again(self):
+        """SE-35: уже отвеченный владельцем сбой копии (checks done/choice) — сигнала нет (исторические пункты)."""
+        ctx = self.peered()
+        items = [{"id": "c-backup-failed-2026-11-08", "data": {"kind": "check", "source": "сервер (backup-cron)"}}]
+        checks = [{"id": "c-backup-failed-2026-11-08", "data": {"done": True, "at": "2026-11-08T13:42:28Z"}}]
+        with mock.patch.object(sources, "_oq_get", side_effect=lambda c, col: (items if col == "items" else checks, {})):
+            sources.poll_queue(ctx)
+        self.assertEqual([r for r in self.records() if r["kind"] == "backup.failed"], [])
+
+    def test_backup_item_answer_goes_to_release(self):
+        """SE-35: ответ владельца на пункт c-backup-* — роли release по префиксу id, а не coord по умолчанию."""
+        ctx = self.peered()
+        items = [{"id": "c-backup-pull-2026-11-02", "data": {"kind": "check", "source": "сервер (backup-cron)"}}]
+        checks = [{"id": "c-backup-pull-2026-11-02", "data": {"done": True, "at": "2026-11-08T10:00:00Z"}}]
+        with mock.patch.object(sources, "_oq_get", side_effect=lambda c, col: (items if col == "items" else checks, {})):
+            sources.poll_queue(ctx)
+        ans = [r for r in self.records() if r["kind"] == "owner.answer"]
+        self.assertEqual([(r["to"]) for r in ans], [["release"]])
 
     def test_failing_peer_does_not_break_default_events(self):
         """Линза 1: сбой журнала продукта — в его errors; событие и состояние продукта по умолчанию — как без продуктов."""
@@ -1872,7 +1920,7 @@ class RoleNumberingTest(unittest.TestCase):
 
     def test_spawn_session_role_num_matches_team_roles(self):
         import re
-        path = os.path.join(HERE, "..", "tools", "spawn_session.sh")
+        path = os.path.join(HERE, "..", "tools", "spawn_lib.sh")
         with open(path, encoding="utf-8") as f:
             body = re.search(r"^role_num\(\) \{\n(.*?)^\}", f.read(), re.S | re.M)
         self.assertIsNotNone(body, f"role_num() not found in {path}")

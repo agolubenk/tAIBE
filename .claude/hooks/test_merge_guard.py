@@ -21,7 +21,7 @@ from merge_guard_testkit import (C4, CONTROL, D9, HOME, ROOT, SESSIONS, TMP, bas
 
 # --- кто вливает ---
 bash("мёрж чужой сессией", "gh pr merge 412 --squash", True)
-bash("мёрж Контролем", "gh pr merge 412 --squash --match-head-commit abc", False, who=D9)
+bash("мёрж Контролем", "gh pr merge 412 --squash --body \"fix: x\" --match-head-commit abc", False, who=D9)
 bash("--help тоже мёрж (живая проба)", "gh pr merge 999999 --help", True)
 bash("сессии нет в реестре", "gh pr merge 1", True, who={"sessionId": "nope"})
 bash("два живых d9 — по имени не пускать", "gh pr merge 1", True, who=D9, sessions=SESSIONS + [dict(D9, sessionId="ffff")])
@@ -29,6 +29,75 @@ bash("sessionId в списке — пускать и при двойнике", 
      sessions=SESSIONS + [dict(D9, sessionId="ffff")], control=(["d9d9d9d9"], None))
 bash("короткий префикс id не считается", "gh pr merge 1", True, who=D9, control=(["d9d9"], None))
 bash("испорченный список — никому", "gh pr merge 1", True, who=D9, control=([], "испорчен"))
+
+# --- OPSP-17: squash без --body — отказ и Контролю (#688: тело из сообщений коммитов уносит [skip ci]) ---
+bash("squash без --body — и Контролю", "gh pr merge 412 --squash", True, who=D9)
+bash("случай #688: --subject без --body", "gh pr merge 412 --squash --subject \"fix: x\" --match-head-commit abc", True, who=D9)
+bash("связка -ds без тела", "gh pr merge 412 -ds", True, who=D9)
+bash("squash с пустым --body", "gh pr merge 412 --squash --body \"\"", False, who=D9)
+bash("squash с --body=fix", "gh pr merge 412 --squash --body=fix", False, who=D9)
+bash("squash с -F файлом", "gh pr merge 412 --squash -F /tmp/m", False, who=D9)
+bash("связка -ds с телом -b", "gh pr merge 412 -ds -b fix", False, who=D9)
+bash("связка -sb — тело в связке", "gh pr merge 412 -sb fix", False, who=D9)
+bash("обычный мёрж без --body — вне правила", "gh pr merge 412 --merge", False, who=D9)
+bash("rebase без --body — вне правила", "gh pr merge 412 --rebase", False, who=D9)
+bash("squash без --body чужой сессией", "gh pr merge 412 --squash", True)
+# pflag-семантика (прогон цепочки 26.12, «продукт и простота»): `--squash=<bool>`, присоединённые значения, связки
+bash("--squash=true без тела — и Контролю", "gh pr merge 412 --squash=true --match-head-commit abc", True, who=D9)
+bash("--squash=false — не squash, вне правила", "gh pr merge 412 --squash=false", False, who=D9)
+bash("-s -b=fix — тело присоединённым значением", "gh pr merge 412 -s -b=fix", False, who=D9)
+bash("-s -F=/tmp/m — тело-файл через =", "gh pr merge 412 -s -F=/tmp/m", False, who=D9)
+bash("-s -F/tmp/m — тело-файл присоединённо", "gh pr merge 412 -s -F/tmp/m", False, who=D9)
+bash("-ts — t поглощает s как subject, squash нет", "gh pr merge 412 -ts", False, who=D9)
+bash("-stb — squash + subject b, тела нет (#688 насквозь)", "gh pr merge 412 -stb", True, who=D9)
+bash("-s=false — не squash", "gh pr merge 412 -s=false", False, who=D9)
+# v5, линзы «корректность и отказы» + «безопасность и контракт» (26.12): argv-смежность значений (pflag), -R, $-сокрытие, interp
+bash("--squash -t -b — -b значение subject, тела нет (#688)", "gh pr merge 412 --squash -t -b", True, who=D9)
+bash("-t -s — -s значение subject, squash нет", "gh pr merge 412 -t -s", False, who=D9)
+bash("--subject -b — -b значение subject", "gh pr merge 412 --subject -b", False, who=D9)
+bash("-s --match-head-commit -b — -b значение флага", "gh pr merge 412 -s --match-head-commit -b", True, who=D9)
+bash("-Rrepo -s — буквы репо не флаги (#688)", "gh pr merge 412 -Ragolubenk/tAIBE -s", True, who=D9)
+bash("-R repo -s — значение через пробел", "gh pr merge 412 -R agolubenk/tAIBE -s", True, who=D9)
+bash("--body из $VAR не виден — отказ и Контролю", "gh pr merge 412 --squash --body \"$b\"", True, who=D9)
+bash("--squash=TRUE без тела — и Контролю", "gh pr merge 412 --squash=TRUE", True, who=D9)
+bash("-s -- — после -- флагов нет, тела нет (#688)", "gh pr merge 412 -s -- -b", True, who=D9)
+bash("interp: python subprocess squash без тела — и Контролю",
+     "python3 -c \"import subprocess; subprocess.run(['gh','pr','merge','412','--squash'])\"", True, who=D9)
+bash("interp: python subprocess squash с телом",
+     "python3 -c \"import subprocess; subprocess.run(['gh','pr','merge','412','--squash','-b','fix'])\"", False, who=D9)
+# v6, линзы 26.12, прогон 2: последний флаг выигрывает, пустое значение, флаги до слова merge, interp без капа
+bash("--squash --squash=false — последний выигрывает, не squash", "gh pr merge 412 --squash --squash=false", False, who=D9)
+bash("-s=false -s — последний s без значения: squash (#688)", "gh pr merge 412 -s=false -s", True, who=D9)
+bash("-b -s — -s значение body, squash нет", "gh pr merge 412 -b -s", False, who=D9)
+bash("флаги до merge: --body перед словом merge — cobra парсит",
+     "gh pr --body \"release notes\" merge 412 --squash", False, who=D9)
+bash("флаги до merge: --squash=1 перед словом merge (#688)", "gh pr --squash=1 merge 412", True, who=D9)
+bash("interp: длинный субъект не выталкивает --squash за кап (#688)",
+     "python3 -c \"import subprocess; subprocess.run(['gh','pr','merge','--subject','x1','--subject','x2','--subject','x3',"
+     "'--subject','x4','--subject','x5','--subject','x6','--subject','x7','--subject','x8','--squash'])\"", True, who=D9)
+bash("interp: -t '' — пустое значение subject, -s остаётся squash (#688)",
+     "python3 -c \"import subprocess; subprocess.run(['gh','pr','merge','412','-t','','-s'])\"", True, who=D9)
+# v7, линзы 26.12, прогон 3: граница вызова в interp (обрез по «])»), gap-кап 64
+bash("interp: поздний --body вне вызова не гасит отказ (#688)",
+     "python3 -c \"import subprocess; subprocess.run(['gh','pr','merge','412','--squash']); print('--body')\"", True, who=D9)
+bash("interp: комментарий с --body после вызова не гасит отказ (#688)",
+     "python3 -c \"import subprocess; subprocess.run(['gh','pr','merge','412','--squash'])  # --body not needed\"", True, who=D9)
+bash("interp: поздний --squash вне вызова не обвиняет --merge",
+     "python3 -c \"import subprocess; subprocess.run(['gh','pr','merge','412','--merge']); print('--squash')\"", False, who=D9)
+bash("interp: 17 флаговых gap-элементов до merge не срывают классификацию (#688)",
+     "python3 -c \"import subprocess; subprocess.run(['gh','pr','--squash=1','--admin','--admin','--admin','--admin',"
+     "'--admin','--admin','--admin','--admin','--admin','--admin','--admin','--admin','--admin','--admin','--admin',"
+     "'--admin','merge','412'])\"", True, who=D9)
+
+# v8, линза «безопасность», прогон 4: линейный проход вместо regex — ReDoS и снятие gap-капа
+bash("interp: 40 gap-флагов без merge не вешают хук (ReDoS, прогон 4)",
+     "python3 -c \"import subprocess; subprocess.run(['gh','pr'," + "'--admin'," * 40 + "'view','412'])\"", False, who=D9)
+bash("interp: 65 gap-элементов до merge судятся (кап снят)",
+     "python3 -c \"import subprocess; subprocess.run(['gh','pr'," + "'--admin'," * 64 + "'merge','412','--squash'])\"", True, who=D9)
+bash("interp: merge-кандидат в значении — терминатор, не значение флага",
+     "python3 -c \"import subprocess; subprocess.run(['gh','pr','--admin','merge','412','--squash'])\"", True, who=D9)
+bash("interp: разделённое значение флага в gap (-R owner/repo)",
+     "python3 -c \"import subprocess; subprocess.run(['gh','pr','-R','owner/repo','merge','412','--squash'])\"", True, who=D9)
 
 # --- упоминание не путать с вызовом ---
 bash("grep по тексту", 'grep -rn "gh pr merge" docs/', False)
@@ -61,6 +130,39 @@ bash("graphql mergePullRequest", "gh api graphql -f query='mutation{mergePullReq
 bash("graphql чтение", "gh api graphql -f query='{viewer{login}}'", False)
 bash("curl merge", "curl -X PUT -H 'Authorization: token x' https://api.github.com/repos/o/r/pulls/1/merge", True)
 bash("api комментарий PR", "gh api repos/o/r/issues/412/comments -f body=ok", False)
+# OPSP-18: squash без явного тела на путях gh api, GraphQL и HTTP — тот же отказ, что у CLI (#688)
+Path(TMP / "merge-squash.json").write_text('{"merge_method":"squash"}')
+Path(TMP / "merge-body.json").write_text('{"merge_method":"squash","commit_body":"fix"}')
+bash("api squash без commit_body — отказ и Контролю", "gh api -X PUT repos/o/r/pulls/412/merge -f merge_method=squash", True, who=D9)
+bash("api squash с commit_body — пропуск", "gh api -X PUT repos/o/r/pulls/412/merge -f merge_method=squash -f commit_body=fix", False, who=D9)
+bash("api squash пустым commit_body — пропуск", "gh api -X PUT repos/o/r/pulls/412/merge -f merge_method=squash -f commit_body=", False, who=D9)
+bash("api --input squash без commit_body — отказ и Контролю",
+     f"gh api -X PUT repos/o/r/pulls/412/merge --input {TMP}/merge-squash.json", True, who=D9)
+bash("api --input squash с commit_body — пропуск",
+     f"gh api -X PUT repos/o/r/pulls/412/merge --input {TMP}/merge-body.json", False, who=D9)
+bash("api squash из $VAR — отказ и Контролю", 'gh api -X PUT repos/o/r/pulls/412/merge -f merge_method="$m"', True, who=D9)
+bash("api merge_method=merge без тела — вне правила", "gh api -X PUT repos/o/r/pulls/412/merge -f merge_method=merge", False, who=D9)
+bash("graphql squash без commitBody — отказ и Контролю",
+     "gh api graphql -f query='mutation{mergePullRequest(input:{pullRequestId:\"x\",mergeMethod:SQUASH}){clientMutationId}}'", True, who=D9)
+bash("graphql squash с commitBody — пропуск",
+     "gh api graphql -f query='mutation{mergePullRequest(input:{pullRequestId:\"x\",mergeMethod:SQUASH,commitBody:\"fix\"}){clientMutationId}}'", False, who=D9)
+bash("graphql squash из переменной — отказ и Контролю",
+     "gh api graphql -f query='mutation($input:MergePullRequestInput!){mergePullRequest(input:$input){clientMutationId}}' "
+     "-f variables='{\"input\":{\"mergeMethod\":\"SQUASH\"}}'", True, who=D9)
+bash("graphql merge MERGE без commitBody — вне правила",
+     "gh api graphql -f query='mutation{mergePullRequest(input:{pullRequestId:\"x\",mergeMethod:MERGE}){clientMutationId}}'", False, who=D9)
+bash("curl merge squash без commit_body — отказ и Контролю",
+     "curl -X PUT -H 'Authorization: token x' -d '{\"merge_method\":\"squash\"}' https://api.github.com/repos/o/r/pulls/1/merge", True, who=D9)
+bash("curl merge squash с commit_body — пропуск",
+     "curl -X PUT -H 'Authorization: token x' -d '{\"merge_method\":\"squash\",\"commit_body\":\"fix\"}' https://api.github.com/repos/o/r/pulls/1/merge", False, who=D9)
+bash("curl merge тело из файла — отказ и Контролю",
+     "curl -X PUT -H 'Authorization: token x' --data-binary @/tmp/payload.json https://api.github.com/repos/o/r/pulls/1/merge", True, who=D9)
+bash("curl graphql squash без commitBody — отказ",
+     "curl -X POST https://api.github.com/graphql -d '{\"query\":\"mutation{mergePullRequest(input:{pullRequestId:\\\"x\\\",mergeMethod:SQUASH}){clientMutationId}}\"}'", True, who=D9)
+bash("interp: python requests PUT squash без commit_body — отказ",
+     "python3 -c \"import requests; requests.put('https://api.github.com/repos/o/r/pulls/1/merge', json={'merge_method':'squash'})\"", True, who=D9)
+bash("interp: python requests PUT squash с commit_body — пропуск",
+     "python3 -c \"import requests; requests.put('https://api.github.com/repos/o/r/pulls/1/merge', json={'merge_method':'squash','commit_body':'fix'})\"", False, who=D9)
 
 # --- деплой руками ---
 bash("workflow run", "gh workflow run deploy-contabo.yml -f ref=abc", True)
@@ -375,6 +477,9 @@ bash("cp из хуков", "cp .claude/hooks/x.py /tmp/x.py", False)
 bash("tee", "echo x | tee .claude/settings.local.json", True)
 bash("rm реестра", f"rm {HOME}/sessions/1.json", True)
 bash("python пишет настройки", "python3 -c \"open('.claude/settings.json','w').write('{}')\"", True)
+# OPS-147: упоминание защищённого пути в другом операторе — не запись: sys.path.insert рядом с записью в /tmp — проход.
+bash("python упоминает путь хуков строкой", "python3 -c \"import sys; sys.path.insert(0, '.claude/hooks'); open('/tmp/x','w').write('hi')\"", False)
+bash("python пишет путь хуков через переменную", "python3 -c \"import sys; sys.path.insert(0, '.claude/hooks'); p='.claude/hooks/x.py'; open(p,'w').write('x')\"", True)
 bash("heredoc с апострофом", "cat > .claude/settings.json <<'EOF'\nit's\nEOF", True)
 bash("чтение правил", "cat .claude/rules/01-base.md && grep -n x .claude/settings.json", False)
 bash("git checkout файла правил", "git checkout -- .claude/rules/01-base.md", True)
@@ -443,6 +548,10 @@ import test_merge_guard_visibility  # noqa: E402,F401  — смена видим
 import test_merge_guard_lines  # noqa: E402,F401  — склейка строк `\`⏎ (SE-83)
 import test_merge_guard_tmux  # noqa: E402,F401  — окна сессий в tmux: агенту только чтение (OPS-82)
 import test_merge_guard_alias  # noqa: E402,F401  — инструмент под другим именем: регистр, ссылка, копия (SE-90)
+import test_merge_guard_identity  # noqa: E402,F401  — то же по содержимому: ссылка, копия, PATH (SE-90 п. 1–4)
+import test_merge_guard_se85_zsh  # noqa: E402,F401  — интерактивный zsh, опции zsh (SE-85)
+import test_merge_guard_se137_195  # noqa: E402,F401  — обходы и недоразбор SE-137…SE-195
+import test_merge_guard_se157_209  # noqa: E402,F401  — партия 2: casefold, IFS, $PWD, cd -P, printf -v, массивы, refs
 
 # --- бюджет git ---
 mg_git = sys.modules["merge_guard_git"]

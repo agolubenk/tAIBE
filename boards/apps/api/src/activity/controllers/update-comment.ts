@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import db from "../../database";
 import { activityTable, taskTable } from "../../database/schema";
 import { publishEvent } from "../../events";
+import { trackHandler } from "../../events/in-flight";
 import { type AuthorKind, markEdit } from "../../forest/author-kind";
 import { deleteOrphanedAssets } from "../../storage/cleanup-assets";
 
@@ -68,9 +69,11 @@ async function updateComment(
     });
   }
 
-  deleteOrphanedAssets(existing.content, content, {
-    taskId: existing.taskId,
-  }).catch(() => {});
+  void trackHandler(
+    deleteOrphanedAssets(existing.content, content, {
+      taskId: existing.taskId,
+    }).catch(() => {}),
+  );
 
   return updated;
 }

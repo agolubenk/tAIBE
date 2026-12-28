@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// MCP-сервер очереди владельца (stdio, без зависимостей): инструменты oq_* поверх API ops-консоли
+// MCP-сервер очереди задач (stdio, без зависимостей): инструменты oq_* поверх API ops-консоли
 // (/api/oq/v1). Им пользуются агенты любых аккаунтов Claude и любые ИИ-клиенты через общий хаб :3050.
 // Токен — OQ_TOKEN из окружения или Keychain (infra/scripts/dev-ai/mcp-secret.sh OQ_TOKEN), адрес — OQ_URL.
 // В stdout — только JSON-RPC; диагностика — в stderr.
@@ -61,7 +61,8 @@ function secret(name) {
   ];
   for (const [cmd, args] of tries) {
     try {
-      const out = execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+      // Таймаут: запертая связка ключей вешала старт MCP навсегда (OPS-69, п. 6).
+      const out = execFileSync(cmd, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 5000 }).trim();
       if (out) return out;
     } catch { /* следующий способ */ }
   }
@@ -199,7 +200,7 @@ const TOOLS = [
         as_of: { type: 'string', description: 'asOf прошлого ответа — продолжить обход по тому же снимку' },
         ids: { type: 'array', items: { type: 'string' }, description: 'только эти id' },
         prefix: { type: 'string', description: 'id начинается с: «d-», «s-tb-», «w-bb-»' },
-        kind: { type: 'string', description: 'items и work: поле kind (decision, inbox, …; у work — track, stats)' },
+        kind: { type: 'string', description: 'items и work: поле kind (decision, merge, server, check, inbox, prompt, permit; у work — track, stats)' },
         session: { type: 'string', description: 'чья сессия: items — source, work — session, checks — agentBy' },
         since: { type: 'string', description: 'YYYY-MM-DD или ISO: последняя отметка не раньше (checks — at, ownerAt, agentAt, blockedAt; items — added; work — start, end); документ без отметок не проходит' },
         unread: { type: 'boolean', description: 'checks: владелец ответил (done или choice), а агент после ответа ничего не записал' },
@@ -308,8 +309,9 @@ const TOOLS = [
   },
   {
     name: 'oq_agent_status',
-    description: 'Свой статус по пункту владельца (checks/<id>: agentStatus, agentNote, agentBy). Ответ владельца не трогает. Для входящих (kind inbox) — '
-      + 'только с session: без неё «взял» — 422, а пункт, который ведёт другая сессия, — 409. Обычные пункты — как раньше, session не обязательна. '
+    description: 'Свой статус по пункту владельца (checks/<id>: agentStatus, agentNote, agentBy). Ответ владельца не трогает. Для входящих (kind inbox) и '
+      + 'серверных (kind server) — только с session: без неё «взял» — 422, а пункт, который ведёт другая сессия, — 409. У серверных blocked снимает захват, '
+      + 'done — тоже. Обычные пункты — как раньше, session не обязательна. '
       + 'Владелец ответил, но нужен снова (вопрос в ответ, вывод с ошибкой, «повторите проверку») — status blocked и просьба в note: пункт вернётся '
       + 'к нему в открытые с меткой «ждёт вас снова». doing после ответа — «работаю», пункт не переоткрывается; done и planned — тоже. '
       + 'Передача линии: session — своя линия из первого сообщения (r.…); наследник берёт входящее предка, назвав его '
@@ -321,7 +323,7 @@ const TOOLS = [
         id: { type: 'string' },
         status: { type: 'string', enum: ['taken', 'doing', 'blocked', 'done', 'planned'] },
         note: { type: 'string' },
-        session: { type: 'string', description: 'своя линия из первого сообщения (например r.62u1.ab12): по ней входящее, которое вы ведёте, не перехватит другая сессия (409); для входящих обязательно, для обычных пунктов — нет' },
+        session: { type: 'string', description: 'своя линия из первого сообщения (например r.62u1.ab12): по ней входящее или серверный пункт, который вы ведёте, не перехватит другая сессия (409); для входящих и серверных обязательно, для остальных пунктов — нет' },
         takeover: { type: 'string', description: 'входящее: линия держателя, у которого вы, наследник его линии, берёте пункт' },
         release: { type: 'boolean', description: 'входящее: отпустить свой захват или захват предка своей линии, уходя без наследника; status можно не передавать' },
       },
@@ -438,6 +440,7 @@ const TOOLS = [
   },
 ];
 
+import { RELAY_SESSION } from './relay.mjs';
 export { relayPass } from './relay.mjs';
 
 function reply(id, result, error) {
@@ -475,13 +478,23 @@ const isMain = (() => {
  * будит сессию чужими входящими, хуже упавшего.
  */
 export function relayArgs(argv, envProduct = ENV_PRODUCT) {
-  const session = argv[3];
+  const rest = argv.slice(3);
+  const session = rest[0];
   if (!session || session.startsWith('--')) return { error: 'нет имени сессии' };
-  const i = argv.indexOf('--product');
-  if (i < 0) return envProduct.error ? { error: envProduct.error } : { session, product: envProduct.product };
-  const p = argv[i + 1];
-  if (!p || !PRODUCT_SLUG.test(p)) return { error: `--product «${String(p ?? '').slice(0, 40)}» — не slug продукта` };
-  return { session, product: p };
+  // Имя проверяется здесь, а не в relayLoop: иначе Monitor видел бы exit 2 без причины (OPS-69, п. 3).
+  if (!RELAY_SESSION.test(session)) return { error: `имя сессии «${session.slice(0, 40)}» не подходит (латиница, цифры, «.», «_», «-»)` };
+  // После имени сессии допускается только `--product <slug>`: прочий аргумент раньше молча игнорировался (п. 1).
+  let product = null;
+  for (let i = 1; i < rest.length; i++) {
+    if (rest[i] !== '--product') return { error: `лишний аргумент «${rest[i].slice(0, 40)}» — после имени сессии можно только --product <slug>` };
+    if (product !== null) return { error: '--product указан дважды' };
+    const p = rest[i + 1];
+    if (!p || !PRODUCT_SLUG.test(p)) return { error: `--product «${String(p ?? '').slice(0, 40)}» — не slug продукта` };
+    product = p;
+    i++;
+  }
+  if (product) return { session, product };
+  return envProduct.error ? { error: envProduct.error } : { session, product: envProduct.product };
 }
 
 if (isMain && RELAY_MODE) {

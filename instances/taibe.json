@@ -221,9 +221,7 @@
     "match": "-taibe(-|\\d|$)"
   },
   "genome": {
-    "disabledMcpjsonServers": [
-      "ai-council"
-    ]
+    "disabledMcpjsonServers": []
   },
   "council": {
     "stack": "aiBoards&eval (tAIBE: доски — Hono + Drizzle + PostgreSQL, React + Vite; eval и слой — Python stdlib)",

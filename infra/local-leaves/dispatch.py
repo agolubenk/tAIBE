@@ -29,6 +29,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -52,10 +53,40 @@ DEFAULTS = {"max_answer_tokens": 12000, "timeout_min": 15}
 AUTHOR_SYSTEM = ("You are a code worker. You get one task packet. Do only the task in the packet. Use only the files and "
                  "facts in the packet. Give the answer in the RETURN format of the packet. Do not call tools.")
 INFRA = (owui.Busy, owui.ServiceError, sandbox.SandboxError)
+CAFFEINATE = ["caffeinate", "-i", "-w"]
 
 
 class Busy(owui.Busy):
     """The GPU of the service is used by another client: try the leaf later, no attempt is spent."""
+
+
+class GateFailed(RuntimeError):
+    """The leaf passed the gate on its attempt base but fails it on the head it would be committed to."""
+
+
+class Awake:
+    """`caffeinate -i` while one attempt runs (OPS-105 N2): the Mac may sleep between leaves."""
+
+    def __init__(self):
+        self.proc = None
+
+    def __enter__(self):
+        exe = shutil.which(CAFFEINATE[0]) if CAFFEINATE else None
+        if exe:
+            try:
+                self.proc = subprocess.Popen([exe, *CAFFEINATE[1:], str(os.getpid())],
+                                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            except OSError:
+                self.proc = None
+        return self
+
+    def __exit__(self, *exc):
+        if self.proc:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
 
 
 def resolve(run: Run, leaf: dict, base: str) -> dict:
@@ -229,7 +260,8 @@ def process(run: Run, lid: str) -> str:
     run.st["inflight"][lid] = {"attempt": n, "at": time.time(), "rec": rec}
     run.set(lid, state.step(state.step(rec, "send"), "start"))
     try:
-        new, entry = attempt(run, lid, leaf, text, tokens, base, d, n, entry)
+        with Awake():
+            new, entry = attempt(run, lid, leaf, text, tokens, base, d, n, entry)
     except INFRA:                           # the service, docker or git: no attempt spent, the stages stay
         run.st["inflight"].pop(lid, None)
         run.set(lid, rec)
@@ -289,15 +321,18 @@ def attempt(run: Run, lid: str, leaf: dict, text: str, tokens: int, base: str, d
 def judge(run: Run, lid: str, rec: dict, content: str, base: str, d: str, text: str, entry: dict, key: str):
     """Files -> allowed list -> precheck (tests, presence, compile) -> docker gate -> lenses. Return (record, entry)."""
     leaf = run.by_id[lid]
+    tests = leaf.get("tests", [])
     try:
         files = envelope.extract_files(content)
-        extra = envelope.outside(list(files), leaf["files"] + leaf.get("tests", []))   # a test file: precheck
+        # OPS-112 N4: a test file echoed unchanged (as at base) is not a change of the tests — dropped, not rejected
+        files = envelope.drop_unchanged_tests(files, tests, {p: git("show", f"{base}:{p}") for p in tests})
+        extra = envelope.outside(list(files), leaf["files"] + tests)   # a test file: precheck
     except envelope.BadAnswer as e:
         run.st["retry"][lid] = {"reason": str(e), "diff": "", "log": ""}
         return state.step(rec, "bad_diff"), {**entry, "step": "bad_diff", "why": str(e)}
     if extra:
         return state.step(rec, "extra_file"), {**entry, "step": "extra_file", "extra": extra}
-    why = envelope.precheck(files, leaf["files"], leaf.get("tests", []))
+    why = envelope.precheck(files, leaf["files"], tests)
     if why:                                 # spec v0.6 item 3: seconds, not a docker gate
         run.st["retry"][lid] = {"reason": why, "diff": "", "log": ""}
         return state.step(rec, "bad_diff"), {**entry, "step": "precheck", "why": why}
@@ -347,7 +382,23 @@ def cmd_mark(a) -> int:
                 print(f"{run.branch} is checked out in a worktree: a commit there would lose the files of the leaf. "
                       f"Commit {run.st['gate_ok'][a.leaf]['dir']}/export yourself, then claude-done.", file=sys.stderr)
                 return 2
-            print(f"committed {run.commit(a.leaf, a.edited)[:9]} on {run.branch}")
+            info = run.st["gate_ok"][a.leaf]
+
+            def combined(new_tree):
+                with tempfile.TemporaryDirectory() as tmp:
+                    sandbox.export(treestate.REPO, new_tree, tmp)
+                    rc, log = sandbox.gate(tmp, run.by_id[a.leaf]["gate"])
+                with open(os.path.join(info["dir"], "regate.log"), "w", encoding="utf-8") as fh:
+                    fh.write(log)
+                if rc != 0:
+                    raise GateFailed(f"gate on the new head failed (rc {rc}): {log.strip()[-300:]}")
+
+            check = combined if a.edited or info.get("base") != run.head() else None
+            try:
+                print(f"committed {run.commit(a.leaf, a.edited, check)[:9]} on {run.branch}")
+            except (GateFailed, sandbox.SandboxError) as e:
+                print(f"{a.leaf}: {e}; gate_ok stays, head {run.head()[:9]} unchanged", file=sys.stderr)
+                return 2
             rec = state.step(rec, "accept", edited=a.edited)
         elif a.cmd == "reject":
             rec = state.step(rec, "reject")
@@ -422,6 +473,18 @@ def cmd_run(a) -> int:
     return 0
 
 
+def any_ready(refs: list) -> bool:
+    """True if some tree has a leaf to send (or an inflight record to recover): only then serve needs docker."""
+    for ref in refs:
+        try:
+            run = Run(ref)
+            if run.st["inflight"] or state.next_ready(run.leaves, run.st["recs"]):
+                return True
+        except Exception as e:  # a broken tree is reported again by one_round
+            print(f"{ref}: {type(e).__name__}: {e}"[:400], file=sys.stderr)
+    return False
+
+
 def cmd_serve(a) -> int:
     lock = sender_lock()
     if lock is None:
@@ -430,12 +493,15 @@ def cmd_serve(a) -> int:
     status = os.path.join(treestate.STATE_ROOT, "serve.status.json")
     while True:
         sent = 0
-        if not sandbox.docker_ok():
+        refs = treestate.registry()
+        if not any_ready(refs):
+            note = "idle: no ready leaf"
+        elif not sandbox.docker_ok():
             note = "docker does not answer"
         else:
             try:
                 sandbox.ensure_image()
-                sent = one_round(treestate.registry())
+                sent = one_round(refs)
                 note = f"sent {sent}"
             except INFRA as e:
                 note = f"{type(e).__name__}: {e}"[:300]
@@ -475,8 +541,19 @@ def main(argv=None) -> int:
         path = os.path.join(treestate.STATE_ROOT, "serve.status.json")
         print(open(path, encoding="utf-8").read() if os.path.exists(path) else "serve: no status yet")
     elif a.cmd == "add":
-        Run(a.tree)                                          # the tree must load and pass validate()
+        run = Run(a.tree)                                    # the tree must load and pass validate()
         refs = treestate.registry()
+        for ref in refs:
+            if ref == a.tree:
+                continue
+            try:
+                other = Run(ref)
+            except Exception:  # a broken registry entry does not block this add
+                continue
+            if other.tree["key"] == run.tree["key"]:
+                print(f"{a.tree}: key {run.tree['key']} is already registered by {ref}; one tree key, one state — "
+                      f"use another key", file=sys.stderr)
+                return 2
         if a.tree not in refs:
             refs.append(a.tree)
             ensure_dir(treestate.STATE_ROOT)

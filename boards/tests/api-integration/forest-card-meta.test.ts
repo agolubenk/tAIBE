@@ -148,6 +148,46 @@ describe("API integration: card fields (R-024, R-081)", () => {
     ]);
   });
 
+  // TB-146: an agent's write without expectedMetaRevision is counted, then
+  // refused once its counter stayed 0 for three days; the owner is not.
+  it("counts an agent's write without the revision, then refuses it after three clean days", async () => {
+    const forest = await createForest();
+    const task = await addTask(forest.project.id, "Task");
+    const token = await lease(forest, task.id, "dev-9");
+
+    const first = await forest.agentApi(
+      "PUT",
+      `/forest/${forest.workspace.id}${meta(task.id)}`,
+      { branch: "b1" },
+      { "x-t-boards-fence": token },
+      "dev-9",
+    );
+    expect(first.status).toBe(200);
+    const counted = await journal("card.meta.missing_revision", task.id);
+    expect(counted).toHaveLength(1);
+
+    // Three days later, the same caller without the field is refused.
+    const [row] = counted;
+    if (!row) throw new Error("no row");
+    await db
+      .update(agentJournalTable)
+      .set({ createdAt: new Date(Date.now() - 4 * 86_400_000) })
+      .where(eq(agentJournalTable.id, row.id));
+    const refused = await forest.agentApi(
+      "PUT",
+      `/forest/${forest.workspace.id}${meta(task.id)}`,
+      { branch: "b2" },
+      { "x-t-boards-fence": token },
+      "dev-9",
+    );
+    expect(refused.status).toBe(400);
+    expect(refused.body.message).toContain("expectedMetaRevision");
+
+    // The owner's write without the field still goes through.
+    const owner = await ownerPut(forest, task.id, { branch: "owner" });
+    expect(owner.status).toBe(200);
+  });
+
   it("lets an agent set Notion fields on a card it created", async () => {
     const forest = await createForest();
     const own = await agentCard(forest);

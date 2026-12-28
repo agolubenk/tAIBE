@@ -7,6 +7,7 @@ import {
   dueStateId,
   needsDecision,
   readState,
+  withBacklogs,
 } from "./plan-due";
 import { etaPatch, forecast, forecastRows, pace, rankRows } from "./plan-eta";
 import { type BoardCard, type PlanRow, rowProduct } from "./plan-types";
@@ -37,6 +38,8 @@ const focusOf = (docs: QueueDoc[], product: string): string[] => {
 function decide(input: {
   product: string;
   docs: QueueDoc[];
+  // The plan rows of this product.
+  rows: PlanRow[];
   forecastRows: ReturnType<typeof forecast>;
   closed: number;
   perDay: number;
@@ -46,7 +49,16 @@ function decide(input: {
 }): Decision | null {
   // An answer not applied yet goes first: a new decision would replace it.
   if (input.open) return null;
-  const late = dueRows(input.forecastRows, input.perDay);
+  const allLate = new Set(
+    input.forecastRows
+      .filter((row) => row.lag > 0 && row.open.length > 0)
+      .map((row) => row.id),
+  );
+  const late = withBacklogs(
+    dueRows(input.forecastRows, input.perDay),
+    input.rows,
+    allLate,
+  );
   const stateDoc = input.docs.find(
     (doc) => doc.id === dueStateId(input.product),
   );
@@ -55,7 +67,12 @@ function decide(input: {
   const id = dueItemId(input.product, input.today);
   // Asked today already (a restart runs the day again).
   if (prev?.item === id) return null;
-  const titles = new Map(input.forecastRows.map((row) => [row.id, row.title]));
+  const titles = new Map(
+    input.rows.map((row) => [
+      row.id,
+      typeof row.data.title === "string" ? row.data.title : row.id,
+    ]),
+  );
   return {
     product: input.product,
     item: {
@@ -67,6 +84,7 @@ function decide(input: {
         late,
         titles,
         today: input.today,
+        before: prev?.partial ? prev.note : undefined,
       }),
     },
     archive: prev && !prev.applied ? prev.item : null,
@@ -125,6 +143,9 @@ export function dailyPlan(input: {
     const decision = decide({
       product,
       docs: input.docs,
+      rows: input.rows.filter(
+        (row) => rowProduct(row.id, input.products) === product,
+      ),
       forecastRows: rows,
       closed,
       perDay,

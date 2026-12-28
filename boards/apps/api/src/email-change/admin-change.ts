@@ -10,6 +10,7 @@ import { sendChanged } from "./notify";
 import {
   deleteRequest,
   deleteResetTokens,
+  emailTaken,
   lockEmails,
   lockUser,
   requestEmail,
@@ -48,7 +49,7 @@ async function setEmailByAdmin(
   tx: Tx,
   userId: string,
   email: string,
-): Promise<Changed | null> {
+): Promise<Changed | "reserved" | null> {
   await lockUser(tx, userId);
   const requested = await requestEmail(tx, userId);
   await lockEmails(tx, requested ? [requested, email] : [email]);
@@ -65,6 +66,7 @@ async function setEmailByAdmin(
     )
     .limit(1);
   if (owner) throw taken();
+  if (await emailTaken(tx, userId, email)) return "reserved";
   try {
     await tx
       .update(schema.userTable)
@@ -103,6 +105,8 @@ export async function adminEmailChangeHook(
   const changed = await db.transaction((tx) =>
     setEmailByAdmin(tx, userId, email),
   );
+  if (changed === "reserved")
+    throw changeError("BAD_REQUEST", EMAIL_CHANGE_ERRORS.reserved);
   if (changed) {
     await revokeUserConnections(userId);
     // The administrator's device is not the account's: no request details.

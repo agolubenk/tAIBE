@@ -275,6 +275,12 @@ export const agentJournalTable = pgTable(
     targetId: text("target_id").notNull(),
     outcome: text("outcome").notNull(),
     detail: text("detail"),
+    // TB-295: what woke the session and what it ran as. Hashes and ids only:
+    // no prompt text ever lands here.
+    genomeHash: text("genome_hash"),
+    promptHash: text("prompt_hash"),
+    wake: text("wake"),
+    parentId: text("parent_id"),
     createdAt: timestamp("created_at", { mode: "date" })
       .default(utcNow)
       .notNull(),
@@ -286,6 +292,9 @@ export const agentJournalTable = pgTable(
     ),
     // Who wrote a task's text: the agent guard asks by target (N-004).
     index("agent_journal_target_idx").on(table.targetType, table.targetId),
+    index("agent_journal_parent_idx")
+      .on(table.parentId)
+      .where(sql`${table.parentId} is not null`),
   ],
 );
 

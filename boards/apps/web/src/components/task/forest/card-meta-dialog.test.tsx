@@ -126,8 +126,8 @@ describe("CardMetaDialog: permanent question (TB-45)", () => {
     expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ["tasks"] });
   });
 
-  // The bodies as the live API sends a ForestError: the forest code is the
-  // message prefix, body.code is generic (lens backend B1 on #599).
+  // The bodies as the live API sends a ForestError: the forest code is in
+  // body.reason, body.code is generic (TB-304).
   it.each([
     [
       403,
@@ -135,6 +135,7 @@ describe("CardMetaDialog: permanent question (TB-45)", () => {
         message:
           "approval_required: removing a category is the owner's decision",
         code: "FORBIDDEN",
+        reason: "approval_required",
       },
       "tasks:card.permanence.errors.ownerDecision|removing a category is the owner's decision",
     ],
@@ -143,6 +144,7 @@ describe("CardMetaDialog: permanent question (TB-45)", () => {
       {
         message: "permanence_invalid: guard.ref: Too big",
         code: "BAD_REQUEST",
+        reason: "permanence_invalid",
       },
       "tasks:card.permanence.errors.invalid|guard.ref: Too big",
     ],

@@ -5,12 +5,14 @@
  * не помнит прошлый вызов.
  */
 import { and, lt, sql } from 'drizzle-orm'
+import { z } from 'zod'
 import { getDb } from '../db/client'
 import { activity, alerts, checkResults, checkRollups, deliveries, reports } from '../db/schema'
 import { expireStaleCommands } from '../containers/commands'
 import { runDueChecks } from '../monitors/checks'
 import { checkTlsCertificates } from '../monitors/tls'
 import { syncGithubDeploysOnce } from '../deploys/sync-once'
+import { autoAssignRelease } from '../release/auto'
 import { pruneDeployProgress } from '../deploys/progress'
 import { evaluateDeploySlow } from '../deploys/alerts'
 import { evaluateAgentSilence } from '../agents/silence'
@@ -20,13 +22,50 @@ import { pruneAuthTables } from '../auth/session'
 import { ensureBuiltinRules } from '../alerts/builtin'
 import { pruneBusyEpisodes } from '../alerts/container-busy'
 import { generateAndSend, redeliverReports, scheduledReportSince, sendDailyDigest } from '../reports/deliver'
-import { getGeneralSettings, getReportSettings, readMarker, readReportPeriod, writeMarker, writeReportPeriod } from '../settings/store'
+import {
+  getGeneralSettings,
+  getReportSettings,
+  getSentrySettings,
+  readMarker,
+  readReportPeriod,
+  readSetting,
+  writeMarker,
+  writeReportPeriod,
+  writeSetting,
+} from '../settings/store'
 import { releaseLease, tryAcquireLease } from './lease'
 import { notifyStableFlaps } from '../alerts/store'
 import { httpRequest } from '../lib/http'
 import { getEgressAllowlist } from '../settings/store'
 import { pruneTelegramTables, sweepSsoSubscriptions, telegramTick } from '../telegram/bot'
 import { sweepFiles, sweepTmp } from '../queue/files/sweep'
+import { hasMirror } from '../queue/qstore'
+import { kickMirror, reconcileQueue } from '../queue/oq-mirror'
+import { captureException } from '../lib/sentry'
+import { dispatchSentrySession, fetchSentryIssues } from '../lib/sentry-api'
+import { sentryApiToken } from '../sentry'
+
+const sentrySeenSchema = z.object({ ids: z.array(z.string()).default([]) })
+
+/**
+ * Новая проблема из Sentry → одна новая сессия Capy (вебхук автоматии) за тик — «по очереди».
+ * Уже виденные issue запоминаются; если новых больше — следующие разберутся на следующих тиках.
+ */
+async function syncSentryIssues(): Promise<string> {
+  const token = await sentryApiToken()
+  if (!token) return 'skipped: нет токена Sentry API'
+  const settings = await getSentrySettings()
+  const issues = await fetchSentryIssues(token, settings.org, settings.projects)
+  const seen = new Set((await readSetting('sentry-seen', sentrySeenSchema)).ids)
+  const fresh = issues.filter((i) => !seen.has(i.id))
+  const issue = fresh[0]
+  if (!issue) return 'ok'
+  if (!settings.sessionWebhookUrl) return `новых issue: ${fresh.length}, вебхук сессий не задан`
+  const sent = await dispatchSentrySession(settings.sessionWebhookUrl, issue)
+  if (!sent) return `вебхук сессий ответил ошибкой (${issue.shortId})`
+  await writeSetting('sentry-seen', { ids: [issue.id, ...seen].slice(0, 500) })
+  return `сессия: ${issue.shortId}${fresh.length > 1 ? `, ещё ${fresh.length - 1}` : ''}`
+}
 
 /**
  * «Пульс» наружу (healthchecks.io и т. п.): консоль сама не может сообщить о своей смерти или
@@ -130,7 +169,8 @@ async function cleanup(): Promise<void> {
  */
 export async function runTick(opts: { light?: boolean } = {}): Promise<TickSummary> {
   if (!(await tryAcquireLease('tick', TICK_LEASE_MS))) return { ran: false, checks: 0, tasks: {} }
-  const now = Date.now()
+  const started = Date.now()
+  const now = started
   const tasks: TickSummary['tasks'] = {}
   let checks = 0
   try {
@@ -156,11 +196,21 @@ export async function runTick(opts: { light?: boolean } = {}): Promise<TickSumma
     )
     tasks.heartbeat = await every('heartbeat', 55_000, now, pingHeartbeat)
     if (!opts.light) {
-      tasks.github = await every('github', 120_000, now, syncGithubDeploysOnce)
+      tasks.github = await every('github', 120_000, now, async () => {
+        const r = await syncGithubDeploysOnce()
+        // Автоназначение — только по свежему успешному опросу: устаревшая таблица может не знать о ручном откате.
+        if (r === 'ok') await autoAssignRelease(now)
+      })
       tasks.tls = await every('tls', 6 * 3_600_000, now, checkTlsCertificates)
       tasks.cleanup = await every('cleanup', DAY, now, cleanup)
       tasks.oqFiles = await every('oq-files', DAY, now, () => sweepFiles(now))
       tasks.oqFilesTmp = await every('oq-files-tmp', 3_600_000, now, () => sweepTmp(now))
+      if (hasMirror()) {
+        // Зеркало очереди (TB-28, §5.3–5.4): догон по журналу событий, сверка окна раз в 15 мин, полная — раз в сутки.
+        tasks.oqMirror = await every('oq-mirror', 5_000, now, () => kickMirror())
+        tasks.oqReconcile = await every('oq-reconcile', 15 * 60_000, now, () => reconcileQueue('window'))
+        tasks.oqReconcileFull = await every('oq-reconcile-full', DAY, now, () => reconcileQueue('full'))
+      }
       tasks.telegram = await every('telegram', 5 * 60_000, now, telegramTick)
       tasks.telegramSso = await every('telegram-sso', 15 * 60_000, now, sweepSsoSubscriptions)
       const hourOk = new Date(now).getUTCHours() >= (await getReportSettings()).hourUtc
@@ -169,8 +219,12 @@ export async function runTick(opts: { light?: boolean } = {}): Promise<TickSumma
         (err: unknown) => `error: ${err instanceof Error ? err.message : String(err)}`,
       )
       tasks.redeliver = await every('report-redeliver', 5 * 60_000, now, () => redeliverReports(now))
+      tasks.sentry = await every('sentry', 2 * 60_000, now, syncSentryIssues)
     }
     await writeMarker('tick', now)
+  } catch (err) {
+    captureException(err, { tags: { where: 'scheduler.tick' }, target: 'ops' })
+    throw err
   } finally {
     await releaseLease('tick')
   }

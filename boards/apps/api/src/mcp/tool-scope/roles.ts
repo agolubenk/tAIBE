@@ -13,7 +13,9 @@ const READ = [
   "list_task_comments",
   "forest_get_card_meta",
   "forest_get_card_memory",
+  "forest_get_memory_summary",
   "forest_list_work_state",
+  "forest_wip_status",
   "notebook_search",
 ] as const;
 

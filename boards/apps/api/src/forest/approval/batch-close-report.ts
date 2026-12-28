@@ -11,6 +11,10 @@ const SKIP_TEXT: Record<string, string> = {
   target_gone: "удалена",
   target_felled: "срублена",
   card_is_closed: "в «Брёвнах»",
+  // TB-252: the approved column changed since the request.
+  status_gone: "целевой колонки больше нет",
+  status_not_closing: "целевая колонка больше не закрывает",
+  status_closes: "целевая колонка теперь закрывает",
 };
 
 export function skipText(reason: string): string {
