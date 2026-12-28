@@ -134,17 +134,20 @@ function accepts(
   return (operator === ":=" || operator === "=>") && accept(`=${value}`, next);
 }
 
-// SE-205 (Control N1 on #539): the patterns glue a closing `)` to the value,
-// and DROPS_VALUE drops it before the value is judged
-// (f(CLIENT_SECRET=<words>), CLIENT_SECRET=<key>)). One final `)` is cut,
-// and the rest is the value that is judged; the hit ends before the `)`. In
-// an annotation the `)` is then the character after the value, a type
-// context (f(apiKey: ApiKeyRow), TB-193). The `)` is cut in every context:
+// SE-205 (Control N1 on #539), SE-207: the patterns glue closing `)` to the
+// value, and DROPS_VALUE drops them before the value is judged
+// (f(CLIENT_SECRET=<words>), f(g(CLIENT_SECRET=<words>)), CLIENT_SECRET=<key>)).
+// The whole trailing run of `)` is cut, and the rest is the value that is
+// judged; the hit ends before the run. In an annotation the first `)` is
+// then the character after the value, a type context
+// (f(g(apiKey: ApiKeyRow)), TB-193). The `)` run is cut in every context:
 // with an annotation value judged whole, its inner value
 // (k: x_api_key==<v>), judged with the cut, was masked only on a second
 // pass (TB-201 test).
 function judged(value: string): string {
-  return value.length > 1 && value.endsWith(")") ? value.slice(0, -1) : value;
+  let end = value.length;
+  while (end > 0 && value.charAt(end - 1) === ")") end -= 1;
+  return value.slice(0, end);
 }
 
 // The length of the accepted value, or -1. A value that the base accepted
