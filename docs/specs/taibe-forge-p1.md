@@ -45,7 +45,7 @@
 | # | Срез | Артефакт | Зависит от | Оценка |
 |---|---|---|---|---|
 | S1 | Боты-роли + сессионные ключи (TTL, ротация, отзыв, идемпотентность, аудит выдачи) | `forge/identity/` + тесты | — | 0.5 дня (этот PR) |
-| S2 | Вебхук-шина: маршрутизация issue/MR/pipeline/comment подписчикам, дедуп по delivery-id, ретраи, DLQ; `forge/gate` (webhook) входит в шину; события шины → аудит; лимиты тела/таймауты/счётчик health без скана файла | `forge/bus/` (+ правка `forge/gate/gate.py`) | S1 | 0.5–1 день |
+| S2 | Вебхук-шина: нормализация issue/MR/pipeline/comment/push, дедуп по delivery-id, маршрутизация подписчикам по виду/проекту, доставка HTTP с HMAC-подписью, ретраи/backoff, DLQ; `forge/gate` (webhook) публикует в шину; событие → аудит; лимиты тела/таймаут/счётчик health без скана файла | `forge/bus/` (+ правка `forge/gate/gate.py`) | S1, S3 | 0.5–1 день |
 | S3 | Журнал аудита: запись действий агента (бот, модель, сессия, хэш промпта, ветка/коммит, задача, источник), запрос/выгрузка, ротация зеркала по размеру (50 МБ → `.1`), retention `prune --days`; общая sqlite и `audit`-таблица с S1 | `forge/audit/` + CLI | S1 | 0.5 дня |
 | S4 | MCP-фасад: гейт/прокси перед штатным GitLab MCP + инструменты, которых нет в штатном; конвейер ключ → scope → квота → аудит → GitLab REST (адаптер с фейком в тестах) | `forge/mcp/` | S1, S3, S5 | 1–1.5 дня |
 | S5 | Квоты: запросы на ключ, параллельные сессии на бота (по неистёкшим записям + явный revoke при выходе), CI-минуты проекта/день по API GitLab (или до раннера не считаем); счётчики в sqlite с окном/prune, 429/403 с `Retry-After` | `forge/quota/` | S1 | 0.5 дня |
@@ -55,7 +55,8 @@
 Порядок: **S1 → S3 → S2 → S5 → S4 → S6 → S7**. S1 даёт ключи и аудит выдачи; без фасада/адаптера сквозной цикл
 «ветка→MR» замыкается на S4+S7, поэтому S7 держим сразу после фасада.
 
-Статус: S1 — влит (`forge/identity`); S3 — влит (`forge/audit`); остальные — в работе/плане.
+Статус: S1 — влит (`forge/identity`); S3 — влит (`forge/audit`); S2 — влит (`forge/bus` + вход `forge/gate`);
+остальные — в работе/плане.
 
 ## Вне объёма P1
 
@@ -130,3 +131,32 @@
   зеркало из оставшихся строк и удаляет `.1`** (рекомендация — 90 дней, запуск по расписанию оператора).
 - **Кто пишет**: S1 (`token.issued|rotated|revoked`), S4 фасад (`mcp.call` со scope/итогом), S6 llm-gateway
   (`model.call` с `prompt_hash`), S2 шина (`event.…`).
+
+## Контракт среза S2 (bus)
+
+- **Вход**: `forge/gate` `POST /webhook` (Secret Token = `FORGE_WEBHOOK_SECRET`; без секрета сервер не стартует и
+  отвечает 503 — fail-closed) сверяет токен, валидирует вид/проект (иначе 400), отдаёт событие в журнал JSONL и,
+  если заданы `FORGE_BUS_SUBSCRIBERS` (и `FORGE_STATE_DIR`), публикует в шину; дедуп по заголовку
+  `X-Gitlab-Event-UUID` (иначе — sha256 канонического payload). Тело ≤1 МБ (413), без `Content-Length` — 411,
+  таймаут 10 с, ошибки sqlite — 503 JSON; `/health` считает события без скана файла и показывает `bus.stats()`.
+- **Событие**: `kind` ∈ `issue`, `merge_request`, `pipeline`, `comment` (GitLab `note`), `push`; `action` (для
+  pipeline — `status`), `project` (`path_with_namespace`), `iid`, `user`; неизвестный вид/нет проекта — 400.
+- **Состояние** — общая sqlite `FORGE_STATE_DIR/forge.db`: `bus_events` (уникальный `delivery_id`) и
+  `bus_deliveries` (событие × подписчик, `status` pending|delivered|dead, `attempts`, `next_attempt_at`,
+  `last_error`); индексы `(status, next_attempt_at)`.
+- **Подписчики** — `subscribers.json` (`subscribers.example.json`): `name` (уникальный `[A-Za-z0-9_.-]{1,64}`),
+  `url` (http/https), `kinds`, `project` (`group/project` или `*`), опционально `secret_env` — имя переменной с
+  HMAC-секретом (не задана — загрузка отклоняется). Секреты — только в окружении.
+- **Доставка** (`Bus.run_due`, CLI `run [--once] [--interval]`): пачка due-доставок захватывается в одной
+  `BEGIN IMMEDIATE`-транзакции (`status='inflight'`, `claimed_at`, `attempts+1`) — два воркера/процесса не шлют
+  одно событие дважды; зависшие `inflight` старше `stale_lease` (300 с) возвращаются в очередь. POST JSON
+  `{delivery_id, event, payload}` с заголовками `X-Forge-Event`, `X-Forge-Kind`, `X-Forge-Subscriber`,
+  `X-Forge-Attempt`, `X-Forge-Timestamp` и `X-Forge-Signature: sha256=<hmac(secret, "<ts>." + body)>`; доставка
+  пачки — пулом потоков (`workers`, 4), любой сбой подписчика (включая битый HTTP-ответ) = попытка не удалась;
+  2xx — `delivered`; иначе повтор через `min(retry_base·2^(attempts-1), 3600)`; после `max_attempts` (по умолчанию
+  5) — `dead` (DLQ, `retry-dead` возвращает в очередь). Редиректы не выполняются, из ответа читается ≤256 Б.
+  `stats()` считает `pending` вместе с `inflight`.
+- **Retention**: `Bus.prune(cutoff)` / `bus.py prune --days N` удаляет события с доставками старше cutoff.
+- **Аудит**: `Bus.publish` пишет `event.received` (`source=bus`, `task=<project>#<iid>` ≤255, `actor=user`,
+  `outcome=<kind>:<action>`) через `forge/audit` (best-effort, сбой аудита не отменяет событие).
+- **CLI**: `bus.py publish '<json>' | -`, `events`, `stats`, `retry-dead`, `run`.

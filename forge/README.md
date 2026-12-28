@@ -17,6 +17,9 @@
 | `identity/roles.example.json` | Образец реестра ролей-ботов (без секретов) | — |
 | `audit/audit.py` | Журнал аудита агентских действий: запись, запрос, экспорт, retention, зеркало JSONL | P1 (FORGE-4) |
 | `audit/test_audit.py` | Тесты журнала аудита (stdlib unittest) | — |
+| `bus/bus.py` | Вебхук-шина: нормализация, дедуп, доставка подписчикам, ретраи, DLQ | P1 (FORGE-4) |
+| `bus/test_bus.py` | Тесты шины и входа вебхуков (stdlib unittest) | — |
+| `bus/subscribers.example.json` | Образец подписчиков (секрет — через имя env-переменной) | — |
 
 ## Стенд (P0) — GitLab CE
 
@@ -208,15 +211,24 @@ python3 forge/audit/audit.py --state /var/lib/forge export --out audit-export.js
 python3 forge/audit/audit.py --state /var/lib/forge prune --days 90
 ```
 
-## Приёмник вебхуков (P1)
+## Приёмник вебхуков и вебхук-шина (P1, срез S2)
 
 ```bash
-FORGE_WEBHOOK_SECRET=... FORGE_JOURNAL=/var/lib/forge/events.jsonl python3 gate/gate.py --port 8088
+FORGE_WEBHOOK_SECRET=... FORGE_JOURNAL=/var/lib/forge/events.jsonl \
+  FORGE_STATE_DIR=/var/lib/forge FORGE_BUS_SUBSCRIBERS=forge/bus/subscribers.json \
+  python3 forge/gate/gate.py --port 8088
+python3 forge/bus/bus.py --state /var/lib/forge --subscribers forge/bus/subscribers.json \
+  run --interval 5        # доставка подписчикам: ретраи, DLQ
 python3 -m unittest discover -s forge/gate -p 'test_*.py'
+python3 -m unittest discover -s forge/bus -p 'test_*.py'
 ```
 
-Вебхук GitLab → `POST http://<gate>:8088/webhook` (Secret Token = `FORGE_WEBHOOK_SECRET`); запись журнала:
-`at`, `kind`, `action`, `project`, `iid`, `user`.
+Вебхук GitLab → `POST http://<gate>:8088/webhook` (Secret Token = `FORGE_WEBHOOK_SECRET`; без секрета gate не
+стартует); запись журнала: `at`, `kind`, `action`, `project`, `iid`, `user`. При заданных `FORGE_STATE_DIR` и
+`FORGE_BUS_SUBSCRIBERS` событие публикуется в шину: дедуп по `X-Gitlab-Event-UUID`, доставка подписчикам (вид и
+проект из `subscribers.json`), подпись `X-Forge-Signature: sha256=<hmac(secret, "<X-Forge-Timestamp>." + body)>`,
+ретраи с backoff, после 5 попыток — DLQ (`bus.py retry-dead`), чистка старых событий — `bus.py prune --days 90`.
+Секрет подписчика задаётся именем переменной (`secret_env`), само значение — только в окружении.
 
 ## Ограничения и известные риски
 
