@@ -258,8 +258,7 @@ def note_vars(argv, env):
             val = printf_value(rest[k:], env) if re.fullmatch(r"[^\W\d]\w*", name) else None
             if val is not None:
                 add(env, name, [val])
-                if name in IMPLIED_NAMES:  # имя из окружения, которое оболочка читает сама, — невидимо (SE-136)
-                    env[BLIND] = list(dict.fromkeys(env.get(BLIND, []) + [name]))
+                env[BLIND] = list(dict.fromkeys(env.get(BLIND, []) + [name]))  # имя невидимо, как у `read` (SE-186)
             elif re.fullmatch(r"[^\W\d]\w*", name):
                 env[BLIND] = list(dict.fromkeys(env.get(BLIND, []) + [name]))
                 unknown(env, [name])
