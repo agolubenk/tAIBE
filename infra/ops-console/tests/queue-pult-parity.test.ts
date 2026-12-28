@@ -254,3 +254,43 @@ describe('«Пульт»: вложения и live по WebSocket', () => {
     expect(clientJs).toContain('scheduleLive()')
   })
 })
+
+describe('«Пульт»: grilling (свой вариант, конфликты) и роли', () => {
+  it('grilling: свой ответ и конфликтная схема принимаются, answers сохраняются', async () => {
+    const id = 'd-parity-grill'
+    const data = {
+      kind: 'decision', title: 'Выбор',
+      grilling: {
+        questions: [
+          { id: 'q1', title: 'Первый?', options: [{ id: 'a', label: 'Да' }, { id: 'b', label: 'Нет' }] },
+          { id: 'q2', title: 'Второй?', options: [{ id: 'a', label: 'Да' }, { id: 'b', label: 'Нет' }] },
+        ],
+        conflicts: [{ a: { q: 'q1', option: 'a' }, b: { q: 'q2', option: 'b' }, message: 'Нельзя одновременно' }],
+      },
+    }
+    expect((await bearer(owner).put(`/db/items/${id}`, { data })).status).toBe(200)
+    const ans = { q1: { option: 'a' }, q2: { option: '__custom', text: 'свой вариант' } }
+    const save = await bearer(owner).patch(`/db/checks/${id}`, { data: { answers: ans, choice: 'grilled', done: true, at: new Date().toISOString() } })
+    expect(save.status).toBe(200)
+    expect(save.json.data.answers).toEqual(ans)
+  })
+
+  it('роли: выбор доли сохраняется ответом на d-team-split', async () => {
+    const id = 'd-team-split'
+    const put = await bearer(owner).put(`/db/items/${id}`, { data: { kind: 'decision', title: 'Роли', options: [{ id: '6-6', label: '6-6' }, { id: '8-4', label: '8-4' }] } })
+    expect(put.status).toBe(200)
+    const pick = await bearer(owner).patch(`/db/checks/${id}`, { data: { done: true, choice: '8-4', note: '', at: new Date().toISOString() } })
+    expect(pick.status).toBe(200)
+    expect(pick.json.data.choice).toBe('8-4')
+  })
+
+  it('клиент «Пульта»: свой вариант, подсказки, конфликты, роли из d-team-split', () => {
+    expect(clientJs).toContain('function grillingConflictsOf')
+    expect(clientJs).toContain('Свой вариант')
+    expect(clientJs).toContain('data-gcustom')
+    expect(clientJs).toContain("option: '__custom'")
+    expect(clientJs).toContain('Возможные противоречия')
+    expect(clientJs).toContain("x.id === 'd-team-split'")
+    expect(clientJs).toContain('Пауза — новые роли не открывать')
+  })
+})
