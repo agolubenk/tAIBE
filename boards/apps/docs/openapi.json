@@ -1603,6 +1603,62 @@
           "tasks"
         ]
       },
+      "WorkspaceColumns": {
+        "type": "object",
+        "properties": {
+          "projects": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "slug": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "columns": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/WorkspaceColumn"
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "slug",
+                "name",
+                "columns"
+              ]
+            }
+          }
+        },
+        "required": [
+          "projects"
+        ]
+      },
+      "WorkspaceColumn": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "isFinal": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "slug",
+          "name",
+          "isFinal"
+        ]
+      },
       "Column": {
         "type": "object",
         "properties": {
@@ -19624,6 +19680,71 @@
           },
           "409": {
             "description": "A caller with a token sent [REDACTED:kind] markers that do not match the stored values; keep the markers in place",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/ApiKeyRateLimited"
+          }
+        }
+      }
+    },
+    "/column/workspace/{workspaceId}": {
+      "get": {
+        "operationId": "getWorkspaceColumns",
+        "tags": [
+          "Columns"
+        ],
+        "summary": "Get a workspace's columns",
+        "description": "Every project's board columns in a workspace, grouped by project. The Nerve reads this to tell all roles when a column starts or stops closing cards.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "workspaceId",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Columns grouped by project",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceColumns"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "No access to the workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Workspace not found",
             "content": {
               "application/json": {
                 "schema": {
