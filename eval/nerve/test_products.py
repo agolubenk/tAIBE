@@ -219,14 +219,13 @@ class ErrorsTest(unittest.TestCase):
         self.fails("merge")
 
     def test_live_taibe_merge_classes(self):
-        """SE-38: у tAIBE классы мёржа включены (control + owner_paths); у HR блока нет — все PR идут m-пунктом."""
+        """SE-38 (решение владельца 25.12, вариант B): у tAIBE без «Влить» — только PR, меняющие одни .md (control +
+        md_only); у HR блока нет — все PR идут m-пунктом."""
         import release_route
         shared, products = P.load()
         m = release_route.merge_mode(P.config_for("taibe", shared, products))
-        self.assertEqual((m["mode"], m["note"]), ("control", ""))
-        for path in (".claude/", "instances/", "boards/apps/api/drizzle/",
-                     "infra/ops-console/server/db/", "boards/deploy/"):
-            self.assertIn(path, m["owner_paths"])
+        self.assertEqual((m["mode"], m["md_only"], m["note"]), ("control", True, ""))
+        self.assertEqual(m["owner_paths"], [])
         self.assertEqual(release_route.merge_mode(P.config_for("hr-helper", shared, products))["mode"], "owner_item")
         self.assertNotIn("merge", products["hr-helper"].get("github") or {})
 

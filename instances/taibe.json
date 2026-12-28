@@ -175,13 +175,7 @@
     ],
     "merge": {
       "mode": "control",
-      "owner_paths": [
-        ".claude/",
-        "instances/",
-        "boards/apps/api/drizzle/",
-        "infra/ops-console/server/db/",
-        "boards/deploy/"
-      ]
+      "md_only": true
     },
     "guard": {
       "workspace": "lth89qy6f8j1greiy4c5cn23",
