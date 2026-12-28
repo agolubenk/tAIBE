@@ -82,13 +82,16 @@ class ProcessTest(unittest.TestCase):
         with mock.patch.object(self.mod, "process", return_value={"ok": True}), mock.patch.object(self.mod, "SOCKET", sock):
             t = threading.Thread(target=self.mod.serve, args=(sock,), daemon=True)
             t.start()
-            for _ in range(50):
-                if os.path.exists(sock):
+            buf = io.StringIO()
+            rc = 1
+            # Сокет появляется в файловой системе раньше listen() — ждём первый успешный ответ.
+            for _ in range(100):
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    rc = self.mod.client(["revoke", "anna"], sock)
+                if rc == 0:
                     break
                 threading.Event().wait(0.02)
-            buf = io.StringIO()
-            with redirect_stdout(buf):
-                rc = self.mod.client(["revoke", "anna"], sock)
             self.assertEqual(rc, 0)
             self.assertEqual(json.loads(buf.getvalue()), {"ok": True})
 

@@ -35,6 +35,13 @@ die() {
   log "СТОП: $*"
   exit 1
 }
+# Список internet-профилей (OPS-85): метка и адрес пира, которого не пускают внутрь.
+set_restricted() {
+  local l="$1" ip="${2:-}"
+  [ ! -f "$RESTRICTED" ] || { awk -v l="$l" '$1 != l' "$RESTRICTED" >"$RESTRICTED.tmp" && mv "$RESTRICTED.tmp" "$RESTRICTED"; }
+  [ -z "$ip" ] || printf '%s %s\n' "$l" "$ip" >>"$RESTRICTED"
+  [ ! -f "$RESTRICTED" ] || chmod 0600 "$RESTRICTED"
+}
 
 [ "$(id -u)" = 0 ] || die "нужен root"
 
@@ -274,6 +281,8 @@ psk=""
 if grep -q "^PublicKey = $peer_pub\$" "$CONF"; then
   peer_ip="$(awk -v k="$peer_pub" '$1 == "PublicKey" && $3 == k {found = 1} found && $1 == "AllowedIPs" {split($3, a, "/"); print a[1]; exit}' "$CONF")"
   log "устройство уже есть: $peer_ip"
+  # Повторный запуск с тем же ключом тоже приводит запрет в соответствие с режимом.
+  if [ "$mode" = internet ]; then set_restricted "$label" "$peer_ip"; else set_restricted "$label"; fi
   # A key added here would cut off a device that does not have it yet; wg-psk.sh changes it.
   if awk -v k="$peer_pub" '/^\[/ {found = 0} $1 == "PublicKey" {found = ($3 == k)} found && $1 == "PresharedKey" {exit 1}' "$CONF"; then
     log "PresharedKey у устройства нет. Добавить: ssh -t root@<VPS> 'bash /opt/t-boards/wg-psk.sh $peer_ip' (ввод ключа скрыт)"
@@ -289,11 +298,7 @@ else
   psk="$(wg genpsk)"
   printf '\n[Peer]\n# %s (%s)\nPublicKey = %s\nPresharedKey = %s\nAllowedIPs = %s/32\n' \
     "$label" "$mode" "$peer_pub" "$psk" "$peer_ip" >>"$CONF"
-  if [ "$mode" = internet ]; then
-    [ ! -f "$RESTRICTED" ] || { awk -v l="$label" '$1 != l' "$RESTRICTED" >"$RESTRICTED.tmp" && mv "$RESTRICTED.tmp" "$RESTRICTED"; }
-    printf '%s %s\n' "$label" "$peer_ip" >>"$RESTRICTED"
-    chmod 0600 "$RESTRICTED"
-  fi
+  if [ "$mode" = internet ]; then set_restricted "$label" "$peer_ip"; else set_restricted "$label"; fi
   log "добавлено устройство $label ($mode): $peer_ip"
 fi
 
