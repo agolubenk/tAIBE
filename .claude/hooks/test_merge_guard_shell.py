@@ -1212,6 +1212,24 @@ for group, where in DENY:
         bash(f"SE-145, push и цель в тексте скрипта — отказ: {name}", f"{interp} {fp / name}", True, cwd=where)
 for name, _ in SE145_PASS:
     bash(f"SE-145, цели в тексте нет — проход: {name}", f"python3 -I {fp / name}", False, cwd=on_branch)
+# --- SE-147: push рабочей ветки и имя защищённой ветки в assert, тесте или списке констант — проход. Формы P1–P6
+# из приёмки SE-145 (пункт 4 перенесён сюда; на base каждая, кроме P5, — отказ по имени ветки где угодно в тексте) ---
+SE147_PASS = (
+    ("se147_p1.py", 'SAMPLE = "git push origin feature/x"\nassertEqual(protected(), ["board-agents"])\n'),
+    ("se147_p2.py", 'cmd = "git push origin feat"\nassertIn("board-agents", PROTECTED)\n'),
+    ("se147_p3.py", 'import subprocess\nsubprocess.run(["git", "push", "origin", "feat/x"])\n'
+                    'assertNotIn("feat/x", ["board-agents"])\n'),
+    ("se147_p4.py", '"""remote.origin.push: куда уходит push."""\nimport subprocess\n'
+                    'subprocess.run(["git", "push", "origin", "feat/x"])\nPROTECTED = ["board-agents"]\n'),
+    ("se147_p5.py", 'cfg("push.default")\nassertIn("board-agents", PROTECTED)\n'),
+    ("se147_p6.py", 'import subprocess\nsubprocess.run(["git", "push", "origin", "HEAD:refs/heads/feat/x"])\n'
+                    'assert "board-agents" not in ["feat/x"]\n'),
+)
+for name, text in SE147_PASS:
+    (fp / name).write_text(text)
+for name, _ in SE147_PASS:
+    bash(f"SE-147, имя защищённой ветки в assert/списке — не цель push: {name}", f"python3 -I {fp / name}", False,
+         cwd=on_branch)
 for name, _ in H2_PASS:
     bash(f"SE-146, безобидный alias — проход: {name}", f"python3 -I {fp / name}", False, cwd=on_branch)
 # Линза backend на 5a0b1b7b8: разбор глобальных опций укладывается в таймаут хука; цепочка длиннее GIT_OPTS_MAX — push
