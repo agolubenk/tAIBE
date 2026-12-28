@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createInterface } from 'node:readline';
 import { FILE_ID, ITEM_ID, alreadySaved, ensureDir, extOf, fileRoots, filesState, safeDir, saveStream } from './files.mjs';
-import { briefDoc, filterDocs, fitList, getBrief, historyOut, pageList, replyText, snapshots, workBrief, writeAck } from './list.mjs';
+import { briefDoc, filterDocs, fitList, getBrief, historyOut, pageList, replyText, snapshots, statusAck, workBrief, writeAck } from './list.mjs';
 import { protocolText } from './protocol.mjs';
 import { createDeltaMirror } from './delta.mjs';
 import { request, timeoutsFromEnv } from './http.mjs';
@@ -319,7 +319,7 @@ const TOOLS = [
       + 'к нему в открытые с меткой «ждёт вас снова». doing после ответа — «работаю», пункт не переоткрывается; done и planned — тоже. '
       + 'Передача линии: session — своя линия из первого сообщения (r.…), а у сессии без линии — своё имя из реестра; наследник берёт входящее предка, назвав его '
       + '(takeover: <линия предка>) — только если его линия продолжает линию держателя. Уходя без наследника — release: true (только у входящих) '
-      + 'и note «передано <сессия>»: снимается только держатель, пункт берёт названная сессия.',
+      + 'и note «передано <сессия>»: снимается только держатель, пункт берёт названная сессия. Ответ — {id, version, updatedAt, agentStatus, agentBy}; документ checks целиком — oq_get checks <id>.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -345,7 +345,7 @@ const TOOLS = [
       });
       // Консоль до OPS-35 поле release молча отбрасывает: захват остался бы, а сессия думала бы, что отпустила.
       if (release === true && res?.data?.agentBy) throw new Error('Консоль не сняла захват (release ей неизвестен) — пункт по-прежнему ваш; передайте его заметкой');
-      return res;
+      return statusAck(res);
     },
   },
   {

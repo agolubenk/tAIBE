@@ -11,6 +11,7 @@ import { withBoardTextRule } from "../view/board-text.js";
 import { shapeResult } from "../view/shape-result.js";
 import { splitView, viewOptionsShape } from "../view/view-options.js";
 import { defaultCounter } from "../view/wire-format.js";
+import { ACK_KINDS, echoSchema, writeAck } from "./write-ack.js";
 import {
   agentWriteShape,
   isAgentWriteTool,
@@ -165,6 +166,7 @@ export function createRegisterTool(
   return (name, config, callback) => {
     const read = isReadTool(name);
     const agentWrite = isAgentWriteTool(name);
+    const ackKind = ACK_KINDS[name];
     // Forest tools and agent writes already take a session; it names the
     // agent too.
     const ownSession = agentWrite || "session" in config.inputSchema.shape;
@@ -173,23 +175,55 @@ export function createRegisterTool(
       : config.inputSchema.extend(
           ownSession ? { harness: identityShape.harness } : identityShape,
         );
-    const inputSchema = read
-      ? base.extend(viewOptionsShape)
-      : agentWrite
-        ? base.extend(agentWriteShape)
-        : base;
+    const inputSchema = ackKind
+      ? (read
+          ? base.extend(viewOptionsShape)
+          : agentWrite
+            ? base.extend(agentWriteShape)
+            : base
+        ).extend({
+          echo: echoSchema,
+        })
+      : read
+        ? base.extend(viewOptionsShape)
+        : agentWrite
+          ? base.extend(agentWriteShape)
+          : base;
+    const trimAck = (
+      result: CallToolResult,
+      data: Record<string, unknown>,
+    ): CallToolResult => {
+      if (
+        !ackKind ||
+        data.echo === "full" ||
+        result.isError ||
+        !answers.has(result)
+      )
+        return result;
+      const acked = writeAck(ackKind, answers.get(result));
+      return {
+        content: [{ type: "text", text: JSON.stringify(acked) ?? "null" }],
+        isError: false,
+      };
+    };
     const dispatch = async (
       data: Record<string, unknown>,
     ): Promise<CallToolResult> => {
       if (agentWrite) {
         const { headers, rest } = splitAgentWrite(data);
-        return callback(
+        const result = await callback(
           rest as z.output<typeof config.inputSchema>,
           withHeaders(client, headers),
         );
+        return trimAck(result, data);
       }
-      if (!read)
-        return callback(data as z.output<typeof config.inputSchema>, client);
+      if (!read) {
+        const result = await callback(
+          data as z.output<typeof config.inputSchema>,
+          client,
+        );
+        return trimAck(result, data);
+      }
       const { view, rest } = splitView(data);
       const result = await callback(
         rest as z.output<typeof config.inputSchema>,

@@ -10,16 +10,24 @@ import s from './pages.module.css'
  * Перезапуск контейнера. Stateful (хранит данные) — только после ввода точного имени
  * (решение владельца 2026-10-06). Причина обязательна: уходит в ленту, инцидент и отчёт совету.
  */
-export function RestartDialog({ agentId, container, onClose }: { agentId: string; container: Container | null; onClose: () => void }) {
+export function RestartDialog({
+  agentId,
+  container,
+  onClose,
+}: {
+  agentId: string
+  container: Pick<Container, 'name' | 'stateful'> | null
+  onClose: () => void
+}) {
   const [reason, setReason] = useState('')
   const [confirm, setConfirm] = useState('')
   const restart = useAction(
-    (c: Container) =>
+    (c: Pick<Container, 'name' | 'stateful'>) =>
       api.post<{ commandId: number }>(`/infra/agents/${encodeURIComponent(agentId)}/containers/${encodeURIComponent(c.name)}/restart`, {
         reason,
         confirmName: c.stateful ? confirm : undefined,
       }),
-    { success: 'Команда отправлена — агент выполнит её при следующем отчёте (до ~15 с)', invalidate: [['host', agentId], ['overview']] },
+    { success: 'Команда отправлена — агент выполнит её при следующем отчёте (до ~15 с)', invalidate: [['host', agentId], ['overview'], ['emergency']] },
   )
   const close = () => {
     setReason('')

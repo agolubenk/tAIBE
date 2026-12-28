@@ -5537,6 +5537,13 @@
           "status": {
             "type": "string"
           },
+          "statusName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The column's display name. Null for tasks outside a column, such as planned ones, or a deleted column."
+          },
           "isCompleted": {
             "type": "boolean"
           },
@@ -6096,6 +6103,7 @@
           "number",
           "title",
           "status",
+          "statusName",
           "isCompleted",
           "priority",
           "assigneeName",
@@ -8245,6 +8253,13 @@
                 "status": {
                   "type": "string"
                 },
+                "statusName": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "The column's display name. Null for tasks outside a column, such as planned ones, or a deleted column."
+                },
                 "isCompleted": {
                   "type": "boolean"
                 },
@@ -8269,6 +8284,7 @@
                 "number",
                 "title",
                 "status",
+                "statusName",
                 "isCompleted",
                 "isBug",
                 "projectId",
@@ -28935,7 +28951,7 @@
           "Forest"
         ],
         "summary": "Ask the owner for a «да»",
-        "description": "Records a pending approval for felling a tree or a sector, for an agent to close, reopen or reprioritise a card (R-022), to close a list of cards at once (close_task with taskIds, targetId the workspace id, up to 250 cards, each to its project's final column — TB-108), or for a one-time grant: create_label, attach_label, set_assignee (TB-102 R-10). The server fixes what it covers and applies it itself on the owner's «да» — in t-boards or in the owner queue; the agent does not repeat the write. close_task needs doneRef or doneReason (R-9). Felling needs task:delete.",
+        "description": "Records a pending approval for felling a tree or a sector, for an agent to close, reopen or reprioritise a card (R-022), to close a list of cards at once (close_task with taskIds, targetId the workspace id, up to 250 cards, each to its project's final column — TB-108), or for a one-time grant: create_label, attach_label, set_assignee, move_project, set_project_key (TB-102 R-10, TB-327). The server fixes what it covers and applies it itself on the owner's «да» — in t-boards or in the owner queue; the agent does not repeat the write. close_task needs doneRef or doneReason (R-9). Felling needs task:delete.",
         "parameters": [
           {
             "schema": {
@@ -29009,6 +29025,24 @@
                         ],
                         "description": "close_task without a done entry: duplicate, obsolete or import (R-9)."
                       },
+                      "projectId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "description": "move_project and set_project_key: the project id (also targetId)."
+                      },
+                      "targetWorkspaceId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "description": "move_project: the workspace the project moves into. Part of what the owner approves."
+                      },
+                      "newKey": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64,
+                        "description": "set_project_key: the project's new key (ticket-id prefix). Part of what the owner approves."
+                      },
                       "queueItemId": {
                         "type": "string",
                         "minLength": 1,
@@ -29081,6 +29115,8 @@
                           "reopen_task",
                           "set_priority",
                           "set_assignee",
+                          "move_project",
+                          "set_project_key",
                           "set_permanence"
                         ]
                       },
@@ -29130,6 +29166,24 @@
                           "import"
                         ],
                         "description": "close_task without a done entry: duplicate, obsolete or import (R-9)."
+                      },
+                      "projectId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "description": "move_project and set_project_key: the project id (also targetId)."
+                      },
+                      "targetWorkspaceId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "description": "move_project: the workspace the project moves into. Part of what the owner approves."
+                      },
+                      "newKey": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64,
+                        "description": "set_project_key: the project's new key (ticket-id prefix). Part of what the owner approves."
                       },
                       "queueItemId": {
                         "type": "string",

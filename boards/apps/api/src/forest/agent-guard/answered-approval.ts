@@ -3,7 +3,7 @@ import db from "../../database";
 import { ownerApprovalTable } from "../../database/forest-schema";
 import {
   approvalParamsHash,
-  type TaskApprovalAction,
+  type ApprovalAction,
 } from "../approval/approval-params";
 import { ForestError } from "../forest-error";
 
@@ -17,9 +17,9 @@ export type AnsweredApproval =
 export async function answeredApproval(input: {
   approvalId: string;
   workspaceId: string;
-  action: TaskApprovalAction;
-  taskId: string;
-  value: string;
+  action: ApprovalAction;
+  targetId: string;
+  items: readonly string[];
 }): Promise<AnsweredApproval> {
   const row = await db.query.ownerApprovalTable.findFirst({
     where: and(
@@ -36,10 +36,10 @@ export async function answeredApproval(input: {
       ),
     };
   }
-  const hash = approvalParamsHash(input.action, input.taskId, [input.value]);
+  const hash = approvalParamsHash(input.action, input.targetId, input.items);
   if (
     row.action !== input.action ||
-    row.targetId !== input.taskId ||
+    row.targetId !== input.targetId ||
     row.paramsHash !== hash
   ) {
     return {

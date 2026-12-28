@@ -202,6 +202,7 @@ class PollSystemTest(unittest.TestCase):
     def poll(self, publish, feed=None, passes=1):
         with mock.patch.object(m.sources.shutil, "which", return_value=None), \
                 mock.patch.object(m.sources, "_http_code", return_value="200"), \
+                mock.patch.object(m.sources.hub_probe, "poll"), \
                 mock.patch.object(sessions_feed, "publish", side_effect=feed), \
                 mock.patch.object(m, "publish", side_effect=publish) as pub:
             for _ in range(passes):

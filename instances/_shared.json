@@ -45,6 +45,7 @@
       "apps_off": ["com.docker.docker", "com.electron.ollama"]
     },
     "hub_health": "http://127.0.0.1:3050/health",
+    "hub_mcp": "http://127.0.0.1:3050/mcp",
     "serena_mcp": ["http://127.0.0.1:9121/mcp"],
     "launch_agents": ["space.hrhelper.mcp-hub"]
   },

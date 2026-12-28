@@ -12,8 +12,8 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from merge_guard_alias import (ANY_TOOL, HIDDEN, MARK, PATH_KEY, WROTE, alias_kind, copy_marks, identify,  # noqa: E402
-                               members, note_path)
+from merge_guard_alias import (ANY_TOOL, HIDDEN, MARK, PATH_KEY, WROTE, _binary_tool, alias_kind, copy_marks,  # noqa: E402
+                               identify, members, note_path)
 from merge_guard_testkit import bash, check, finish, repo_on, same  # noqa: E402
 
 real = {t: p for t, p, *_ in reversed(members())}  # первый путь каждого инструмента
@@ -88,6 +88,9 @@ for exe, written, dirs, want in (("./nope", set(), (), (None, False)), ("./nope"
                                  ("n5", {"log.txt"}, ("bin",), (None, True)), ("swiftc", set(), ("bin",), ("git", False)),
                                  ("notes.txt", {"x"}, (".", "bin"), (None, False))):
     check(f"SE-90 alias_kind({exe!r}, {sorted(written)}, {dirs})", same(alias_kind(exe, str(d), written, dirs), want), False)
+
+if sys.platform == "darwin" and os.path.exists("/usr/bin/swiftc") and os.path.samefile("/usr/bin/git", "/usr/bin/swiftc"):
+    check("SE-90: шим xcrun (/usr/bin/swiftc) — не git", same(_binary_tool("/usr/bin/swiftc"), None), False)
 
 if __name__ == "__main__":
     finish(" — инструмент под другим именем по содержимому")

@@ -133,7 +133,7 @@ def head_blob(path, data):
 # Тесты слоя (SE-127, решение владельца A, taibe-d-se127-hooktests-1511): в их тексте — образцы защищённых команд,
 # грубый признак их не отличает от запуска. Хук пускает тест без разбора текста, только если прошли ревью его папка и
 # всё, что тесты слоя запускают и импортируют: `.claude/scripts` (dams_common), `eval/tools` (ctx_budget.py,
-# spawn_session.sh из context-threshold) — линза Claude к #419. Тесты `eval/tools` (SE-138) — тоже тесты слоя.
+# spawn_session.sh из context-threshold) — линза Claude к #419. Тесты `eval/tools` (SE-138, TB-189) — тоже тесты слоя.
 LAYER_DIRS = (".claude/hooks", ".claude/scripts", "eval/tools")
 TRUST_DIRS = LAYER_DIRS
 PY_TEST_OPTS = {"-I", "-B", "-u"}  # `-W`, `-X`, `-m`, аргументы тоже исполняют код (категория `-W` — импорт модуля)

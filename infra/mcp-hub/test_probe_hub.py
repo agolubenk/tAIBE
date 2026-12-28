@@ -43,6 +43,17 @@ class Sse(unittest.TestCase):
                 p.Hub("http://127.0.0.1:1/mcp", 1).rpc("tools/list", {})
         self.assertIn("tools/list", str(cm.exception))
 
+    def test_close_sends_delete_with_session_id(self):  # IDEA-50
+        seen = []
+        with mock.patch("urllib.request.urlopen",
+                        side_effect=lambda req, timeout=0: (seen.append((req.method, req.get_header("Mcp-session-id"))),
+                                                            FakeResponse(""))[1]):
+            hub = p.Hub("http://127.0.0.1:1/mcp", 1)
+            hub.sid = "sess-1"
+            hub.close()
+        self.assertEqual(seen, [("DELETE", "sess-1")])
+        self.assertIsNone(hub.sid)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Проверка merge-guard: карточки SE-157, SE-179, SE-181, SE-183, SE-186, SE-188, SE-201, SE-202, SE-208 (партия 2):
+Проверка merge-guard: карточки SE-157, SE-179, SE-181, SE-183, SE-186, SE-188, SE-201, SE-202, SE-203, SE-208 (партия 2):
 имя команды через casefold и /usr/bin/cd; IFS-буква; $PWD после cd в неведомую папку; cd -P / pwd -P; printf -v;
 чтение транскриптов heredoc-python в for; переполнение 16 вариантов подстановки; массивы bash; PATCH …/git/refs в коде.
 Запуск: python3 -I .claude/hooks/test_merge_guard_se157_209.py
@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from merge_guard_testkit import ROOT, bash, finish, run  # noqa: E402
+from merge_guard_testkit import ROOT, bash, finish, repo_on, run  # noqa: E402
 
 # --- SE-157: имя команды через casefold (ſ -> s), /usr/bin/cd и =cd — не встроенная cd ---
 for form in ("\u017fh -c 'gh pr merge 1'", "\u017fudo gh pr merge 1", "ba\u017fh -c 'gh pr merge 1'"):
@@ -132,4 +132,15 @@ bash("SE-208: PATCH самого репозитория — видимость",
      "python3 -c \"import requests; requests.patch('https://api.github.com/repos/o/r', json={'visibility':'public'})\"",
      True)
 
-finish(" — SE-157, 179, 181, 183, 186, 188, 201, 202, 208")
+# --- SE-203: IFS-префикс `IFS=… read` не переносится дальше; кавычки bash не делит по IFS ---
+se203_branch = repo_on("fix/a")
+for form in ("IFS=$'\\t' read -r a b < f; B=feat/probe; git push origin \"$B\"",
+             "IFS=$'\\t' read -r a b < f; B=feat/probe; git push origin $B",
+             "IFS=$SEP read -r a b < f; B=feat/probe; git push origin \"$B\"",
+             "IFS=$SEP read -r a b < f; B=feat/probe; git push origin $B",
+             "IFS=$SEP; B=feat/probe; git push origin \"$B\""):
+    bash(f"SE-203: IFS-префикс read и ссылка в кавычках: {form!r}", form, False, cwd=se203_branch)
+bash("SE-203: IFS=$SEP без кавычек — догадка делит, цель неизвестна",
+     "IFS=$SEP; B=feat/probe; git push origin $B", True, cwd=se203_branch)
+
+finish(" — SE-157, 179, 181, 183, 186, 188, 201, 202, 203, 208")

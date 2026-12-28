@@ -1,0 +1,22 @@
+{
+  "defaults": {
+    "required_approvals": 1,
+    "require_human": true,
+    "require_checks": true,
+    "required_checks": [],
+    "allowed_approvers": [],
+    "allow_agent_merge": false
+  },
+  "agents": [
+    "forge-bot-executor",
+    "forge-bot-reviewer",
+    "forge-bot-triage",
+    "forge-bot-ci-watcher"
+  ],
+  "projects": {
+    "taibe/forge": {
+      "required_approvals": 2,
+      "required_checks": ["unit"]
+    }
+  }
+}

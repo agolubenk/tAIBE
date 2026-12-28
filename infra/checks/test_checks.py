@@ -16,6 +16,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import commitlint  # noqa: E402
 import run  # noqa: E402
 import secrets_scan  # noqa: E402
 
@@ -591,6 +592,33 @@ class ChecksTest(unittest.TestCase):
         self.assertIn(('syntax', 'error', 'bad.py', 'python'), got)
         self.assertIn(('syntax', 'error', 'bad.sh', 'bash -n'), got)
         self.assertFalse(any(p == 'ok.py' for _, _, p, _ in got))
+
+    def test_commitlint(self):
+        # IDEA-59: the rules of @commitlint/config-conventional without node_modules.
+        for message in ('fix(web): кнопка «ИИ-ревью» в строке PR',
+                        'feat!: x\n\nbody line\n',
+                        'fix(checks): ' + 'x' * 82,
+                        'Merge pull request #1 from agolubenko/fix/x',
+                        'Merge remote-tracking branch \'origin/board-agents\' into fix/x',
+                        'Revert "fix: x"',
+                        'fixup! feat: x'):
+            with self.subTest(message):
+                self.assertEqual(commitlint.check(message), [])
+        self.assertTrue(any('type must be one of' in e for e in commitlint.check('evolve: x')))
+        long_header = 'fix(web): ' + 'x' * 100
+        self.assertEqual(commitlint.check(long_header),
+                         ['header must not be longer than 100 characters, current length is %d' % len(long_header)])
+        self.assertIn('subject may not be empty', commitlint.check('fix: '))
+        self.assertIn('subject may not end with full stop', commitlint.check('fix: add thing.'))
+        self.assertIn('type must be lower-case', commitlint.check('FIX: add thing'))
+        self.assertTrue(any('type must be one of' in e for e in commitlint.check('fixes: add thing')))
+        self.assertTrue(any('header must be "type(scope): subject"' in e for e in commitlint.check('fix add thing')))
+        self.assertTrue(any('body line 3' in e for e in commitlint.check('fix: x\n\n' + 'y' * 101)))
+        msg = os.path.join(self.root, 'COMMIT_EDITMSG')
+        write(self.root, 'COMMIT_EDITMSG', 'fix: x\n\nbody\n')
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(commitlint.main([msg]), 0)
+            self.assertEqual(commitlint.main(['--message', 'fix: ' + 'x' * 200]), 1)
 
     def test_allowlist_and_exit_code(self):
         write(self.root, 'a.zip', b'PK', 'wb')

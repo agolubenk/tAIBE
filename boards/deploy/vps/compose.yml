@@ -93,6 +93,8 @@ services:
       OQ_TOKEN_NAME: ${OQ_TOKEN_NAME:-}
       OQ_WORKSPACE_PRODUCTS: ${OQ_WORKSPACE_PRODUCTS:-}
       OQ_PLAN_PRODUCTS: ${OQ_PLAN_PRODUCTS:-}
+      # Where links to the queue point (Q-3); empty means queue.hrhelper.space.
+      OQ_PUBLIC_URL: ${OQ_PUBLIC_URL:-}
       OQ_TOKEN_FILE: /run/tb-secrets/oq_token
       # SSR push-back (TB-160, TB-116): the GitHub token comes from its file
       # only and is read on every push; without the file push-back is off and
