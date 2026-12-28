@@ -688,7 +688,7 @@ describe('области проверяются в каждом слое отд�
   })
 })
 
-describe('страница /queue', () => {
+describe('страница /queue/classic (прежний канон)', () => {
   const HOST = 'ops.example.test:8797'
   const sha256 = (text: string, encoding: 'hex' | 'base64') => createHash('sha256').update(text, 'utf8').digest(encoding)
   const scriptSrc = (res: Response) =>
@@ -696,10 +696,10 @@ describe('страница /queue', () => {
   const srcsOf = (html: string) => [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map((m) => m[1] ?? '')
 
   it('без входа — на страницу входа; с сессией — скрипты файлами по порядку, CSP без nonce и unsafe-inline', async () => {
-    const anon = await app.request('/queue')
+    const anon = await app.request('/queue/classic')
     expect(anon.status).toBe(302)
     expect(anon.headers.get('location')).toContain('/login')
-    const res = await app.request('/queue', { headers: { Cookie: cookie, Host: HOST } })
+    const res = await app.request('/queue/classic', { headers: { Cookie: cookie, Host: HOST } })
     expect(res.status).toBe(200)
     expect(res.headers.get('cache-control')).toBe('no-store')
     const csp = res.headers.get('content-security-policy') ?? ''
@@ -733,7 +733,7 @@ describe('страница /queue', () => {
   })
 
   it('файл скрипта — с той же авторизацией, кэшируется надолго, имя несёт хэш содержимого', async () => {
-    const html = await (await app.request('/queue', { headers: { Cookie: cookie } })).text()
+    const html = await (await app.request('/queue/classic', { headers: { Cookie: cookie } })).text()
     const src = srcsOf(html).find((s) => s.includes('/page.')) ?? ''
     const res = await app.request(src, { headers: { Cookie: cookie } })
     expect(res.status).toBe(200)
@@ -749,13 +749,13 @@ describe('страница /queue', () => {
   })
 
   it('Host не похож на имя и порт — в CSP не попадает, остаётся \'self\'', async () => {
-    const res = await app.request('/queue', { headers: { Cookie: cookie, Host: "evil.test; script-src *" } })
+    const res = await app.request('/queue/classic', { headers: { Cookie: cookie, Host: "evil.test; script-src *" } })
     expect(res.status).toBe(200)
     expect(scriptSrc(res)).toMatch(/^script-src 'self' 'sha256-[A-Za-z0-9+/]+=*'$/)
   })
 
   it('токен бота открывает страницу и её скрипты заголовком Authorization', async () => {
-    const res = await app.request('/queue', { headers: { Authorization: `Bearer ${owner}` } })
+    const res = await app.request('/queue/classic', { headers: { Authorization: `Bearer ${owner}` } })
     expect(res.status).toBe(200)
     for (const src of srcsOf(await res.text())) {
       expect((await app.request(src, { headers: { Authorization: `Bearer ${owner}` } })).status).toBe(200)
@@ -1426,5 +1426,50 @@ describe('OPS-18 AC-5: второй исполнитель серверного 
     expect((await st({ agentStatus: 'doing', agentBy: 'r.b' })).status).toBe(200)
     expect((await st({ agentStatus: 'done', agentBy: 'r.b' })).status).toBe(200)
     expect((await st({ agentStatus: 'doing', agentBy: 'r.c' })).status).toBe(200)
+  })
+})
+
+
+describe('страница /queue «Пульт»', () => {
+  const HOST = 'ops.example.test:8797'
+  const sha256 = (text: string, encoding: 'hex' | 'base64') => createHash('sha256').update(text, 'utf8').digest(encoding)
+  const scriptSrc = (res: Response) =>
+    (res.headers.get('content-security-policy') ?? '').split('; ').find((d) => d.startsWith('script-src ')) ?? ''
+  const srcsOf = (html: string) => [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map((m) => m[1] ?? '')
+
+  it('с сессией — новый каркас, скрипт файлом с хэшем, CSP по хэшу темы', async () => {
+    expect((await app.request('/queue')).status).toBe(302)
+    const res = await app.request('/queue', { headers: { Cookie: cookie, Host: HOST } })
+    expect(res.status).toBe(200)
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    const html = await res.text()
+    expect(html).toContain('class="rail"')
+    expect(html).toContain('id="counters"')
+    expect(html).toContain('id="workspace"')
+    const inline = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1] ?? '')
+    expect(inline).toHaveLength(1)
+    const theme = inline[0] ?? ''
+    const csp = res.headers.get('content-security-policy') ?? ''
+    expect(csp).not.toContain('nonce-')
+    expect(scriptSrc(res)).toContain(`'sha256-${sha256(theme, 'base64')}'`)
+    expect(scriptSrc(res)).toMatch(/^script-src ops\.example\.test:8797\/queue\/assets\/ 'sha256-[A-Za-z0-9+/]+=*'$/)
+    const srcs = srcsOf(html)
+    expect(srcs).toHaveLength(1)
+    expect(srcs[0]).toMatch(/^\/queue\/assets\/pult\.[0-9a-f]{16}\.js$/)
+    const js = await (await app.request(srcs[0] ?? '', { headers: { Cookie: cookie } })).text()
+    expect(js).toContain('/api/oq/v1/db/items?open=1')
+    expect(js).toContain("method: 'PATCH'")
+    expect(srcs[0]).toContain(`.${sha256(js, 'hex').slice(0, 16)}.js`)
+    expect(await (await app.request(srcs[0] ?? '')).status).toBe(401)
+  })
+
+  it('без примера-данных прототипа и с переключателем на прежний канон', async () => {
+    const html = await (await app.request('/queue', { headers: { Cookie: cookie, Host: HOST } })).text()
+    const js = await (await app.request(srcsOf(html)[0] ?? '', { headers: { Cookie: cookie } })).text()
+    expect(js).not.toContain('console-proto-v2')
+    expect(js).not.toContain('hr_helper-v2#8426')
+    const classic = await app.request('/queue/classic', { headers: { Cookie: cookie, Host: HOST } })
+    expect(classic.status).toBe(200)
+    expect(await classic.text()).toContain('<main class="wrap">')
   })
 })
