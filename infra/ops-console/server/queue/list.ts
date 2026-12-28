@@ -3,7 +3,7 @@
  * продукта B ни в списке, ни в ?open=1, а тег не меняется от записей в чужом продукте.
  */
 import { createHash } from 'node:crypto'
-import { and, desc, eq, inArray, lte, sql } from 'drizzle-orm'
+import { and, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm'
 import { dataBytes, qDocs, queueDb } from './qstore'
 import { oqItemState } from './open-rule'
 import { productWhere, visibilityKey, type Visibility } from './products'
@@ -37,7 +37,7 @@ const visible = (collection: Collection, products: Visibility) => {
   return and(eq(docs.collection, collection), productWhere(products, docs.product))
 }
 
-export async function listDocs(collection: Collection, products: Visibility): Promise<DocList> {
+export async function listDocs(collection: Collection, products: Visibility, since?: number): Promise<DocList> {
   const { max, bytes } = listLimits
   // Накопленный объём от самых свежих и размер коллекции — окном по узкому подзапросу (id и числа, без тел), одним
   // запросом: тела читаются только у документов в пределах потолка, total согласован с выборкой. Порядок — updated_at,
@@ -52,7 +52,7 @@ export async function listDocs(collection: Collection, products: Visibility): Pr
       total: sql<number>`count(*) over ()`.mapWith(Number).as('total'),
     })
     .from(docsTable)
-    .where(visible(collection, products))
+    .where(and(visible(collection, products), since === undefined ? undefined : gte(docsTable.updatedAt, new Date(since))))
     .as('w')
   const rows = await db
     .select({ doc: docsTable, total: w.total })
@@ -63,21 +63,21 @@ export async function listDocs(collection: Collection, products: Visibility): Pr
     .limit(max)
   const docs = rows.map((r) => parseDoc(r.doc))
   // Пусто, а коллекция нет — самый свежий документ больше потолка объёма: total — отдельным count.
-  const total = rows.length ? Number(rows[0]!.total) : await collectionCount(collection, products)
+  const total = rows.length ? Number(rows[0]!.total) : await collectionCount(collection, products, since)
   return total > docs.length ? { docs, capped: { total, limit: docs.length } } : { docs }
 }
 
 /** Сколько документов коллекции видно актору — total обрезанного списка. */
-export async function collectionCount(collection: Collection, products: Visibility): Promise<number> {
-  return Number((await collectionStats(collection, products)).n)
+export async function collectionCount(collection: Collection, products: Visibility, since?: number): Promise<number> {
+  return Number((await collectionStats(collection, products, since)).n)
 }
 
-async function collectionStats(collection: Collection, products: Visibility) {
+async function collectionStats(collection: Collection, products: Visibility, since?: number) {
   const docsTable = qDocs()
   const [row] = await queueDb()
     .select({ n: sql<number>`count(*)`, last: sql<number>`coalesce(max(${docsTable.updatedAt}), 0)`, v: sql<number>`coalesce(sum(${docsTable.version}), 0)` })
     .from(docsTable)
-    .where(visible(collection, products))
+    .where(and(visible(collection, products), since === undefined ? undefined : gte(docsTable.updatedAt, new Date(since))))
   return { n: Number(row?.n ?? 0), last: Number(row?.last ?? 0), v: Number(row?.v ?? 0) }
 }
 
