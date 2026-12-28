@@ -32,6 +32,7 @@ DEFAULT_TTL = 8 * 3600
 MAX_TTL = 24 * 3600
 MAX_SESSION = 200
 MAX_BODY = 64 * 1024
+MIRROR_MAX = 50 * 1024 * 1024
 ALLOWED_ROLE_KEYS = {"username", "projects", "actions"}
 
 SCHEMA = """
@@ -60,6 +61,8 @@ CREATE TABLE IF NOT EXISTS audit (
     action TEXT NOT NULL,
     record TEXT NOT NULL
 );
+CREATE INDEX IF NOT EXISTS audit_action_seq ON audit(action, seq);
+CREATE INDEX IF NOT EXISTS audit_at ON audit(at);
 """
 
 
@@ -152,6 +155,7 @@ class TokenService:
         self.db_path = os.path.join(state_dir, "forge.db")
         self.audit_path = os.path.join(state_dir, "audit.jsonl")
         self._lock = threading.RLock()
+        self.mirror_max_bytes = MIRROR_MAX
         with contextlib.closing(self._open()) as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA)
@@ -391,10 +395,6 @@ class TokenService:
                     break
             f.truncate(keep)
 
-    def _meta_get(self, conn: sqlite3.Connection, key: str) -> int:
-        row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
-        return int(row["value"]) if row else 0
-
     def _last_seq_in_file(self) -> int:
         try:
             size = os.path.getsize(self.audit_path)
@@ -413,35 +413,59 @@ class TokenService:
         for line in reversed(data.decode("utf-8", "replace").split("\n")):
             if line.strip():
                 try:
-                    return int(json.loads(line).get("seq", 0))
-                except (ValueError, AttributeError):
+                    return int(json.loads(line).get("seq") or 0)
+                except (ValueError, TypeError, AttributeError):
                     return 0
         return 0
 
+    @staticmethod
+    def _meta_get(conn: sqlite3.Connection, key: str) -> int:
+        row = conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        try:
+            return int(row["value"]) if row else 0
+        except (TypeError, ValueError):
+            return 0
+
+    @staticmethod
+    def _meta_set(conn: sqlite3.Connection, key: str, value: int) -> None:
+        conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, str(value)))
+
     def _sync_audit(self) -> None:
         with self._lock:
-            self._repair_audit_tail()
-            file_seq = self._last_seq_in_file()
             with self._write() as conn:
+                self._repair_audit_tail()
+                base = self._meta_get(conn, "mirror_base_seq")
                 meta_seq = self._meta_get(conn, "last_exported_seq")
-                if meta_seq == 0 and file_seq > 0:
+                try:
+                    too_big = os.path.getsize(self.audit_path) > self.mirror_max_bytes
+                except OSError:
+                    too_big = False
+                if too_big:
+                    base = max(base, self._last_seq_in_file())
+                    os.replace(self.audit_path, self.audit_path + ".1")
+                    try:
+                        os.chmod(self.audit_path + ".1", 0o600)
+                    except OSError:
+                        pass
+                    self._meta_set(conn, "mirror_base_seq", base)
+                    self._meta_set(conn, "last_exported_seq", base)
+                    meta_seq = base
+                file_seq = self._last_seq_in_file()
+                if base == 0 and meta_seq == 0 and file_seq > 0:
                     with open(self.audit_path, "w", encoding="utf-8"):
                         pass
                     file_seq = 0
-                last = min(meta_seq, file_seq)
+                last = max(base, file_seq) if file_seq > 0 else base
                 rows = conn.execute("SELECT seq, at, action, record FROM audit WHERE seq > ? ORDER BY seq",
                                     (last,)).fetchall()
-                if not rows:
-                    conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('last_exported_seq', ?)",
-                                 (str(last),))
-                    return
-                with open(self.audit_path, "a", encoding="utf-8") as f:
-                    for row in rows:
-                        entry = {"seq": row["seq"], "at": iso(row["at"]), "action": row["action"],
-                                 **json.loads(row["record"])}
-                        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-                conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES ('last_exported_seq', ?)",
-                             (str(rows[-1]["seq"]),))
+                if rows:
+                    with open(self.audit_path, "a", encoding="utf-8") as f:
+                        for row in rows:
+                            f.write(json.dumps({"seq": row["seq"], "at": iso(row["at"]),
+                                                "action": row["action"],
+                                                **json.loads(row["record"])}, ensure_ascii=False) + "\n")
+                    last = rows[-1]["seq"]
+                self._meta_set(conn, "last_exported_seq", last)
             try:
                 os.chmod(self.audit_path, 0o600)
             except OSError:
@@ -450,8 +474,8 @@ class TokenService:
     def _sync_audit_quietly(self) -> None:
         try:
             self._sync_audit()
-        except (OSError, sqlite3.Error) as e:
-            print(f"forge identity: audit mirror sync failed: {e}", file=sys.stderr)
+        except Exception as e:  # noqa: BLE001 — зеркало best-effort после коммита
+            print(f"forge identity: audit mirror sync failed: {e!r}", file=sys.stderr)
 
 
 def make_handler(service: TokenService, admin_token: str = ""):

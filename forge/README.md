@@ -15,6 +15,8 @@
 | `identity/identity.py` | Боты-роли и сессионные ключи: выдача, ротация, отзыв, аудит выдачи | P1 (FORGE-4) |
 | `identity/test_identity.py` | Тесты identity (stdlib unittest) | — |
 | `identity/roles.example.json` | Образец реестра ролей-ботов (без секретов) | — |
+| `audit/audit.py` | Журнал аудита агентских действий: запись, запрос, экспорт, retention, зеркало JSONL | P1 (FORGE-4) |
+| `audit/test_audit.py` | Тесты журнала аудита (stdlib unittest) | — |
 
 ## Стенд (P0) — GitLab CE
 
@@ -188,6 +190,23 @@ curl -sS -X POST -H "Authorization: Bearer $FORGE_IDENTITY_ADMIN_TOKEN" http://1
 Ключ `frg_` — ключ наших агентских ворот (фасад S4), не GitLab PAT: fine-grained PAT GitLab выдаёт адаптер (S7)
 по команде брокера и сессия получает его один раз для git push. Без `FORGE_IDENTITY_ADMIN_TOKEN` сервер только
 читает (`/validate`, `/tokens/{id}`, `/health`). Бинд по умолчанию — `127.0.0.1`.
+
+## Журнал аудита (P1, срез S3)
+
+`forge/audit` пишет действия агента в ту же sqlite контрольного пункта (`FORGE_STATE_DIR/forge.db`, таблица
+`audit`), что и события токенов из `forge/identity`: бот, модель, сессия, **хэш** промпта (сырой промпт не
+хранится), ветка/коммит, задача, источник. `audit.jsonl` — зеркало с курсором (чинит неполный хвост и пропавший
+файл, ротация по 50 МБ в `audit.jsonl.1`; `prune --days` пересобирает зеркало из оставшихся строк). Сырой промпт
+в CLI не передают аргументом (виден в `ps`) — только `prompt_hash` или `append -` из stdin.
+
+```bash
+python3 -m unittest discover -s forge/audit -p 'test_*.py'
+echo '{"action":"mcp.call","bot":"forge-bot-executor","session":"SCO-1","prompt_hash":"<sha256>"}' | \
+  python3 forge/audit/audit.py --state /var/lib/forge append -
+python3 forge/audit/audit.py --state /var/lib/forge query --session SCO-1 --limit 50
+python3 forge/audit/audit.py --state /var/lib/forge export --out audit-export.jsonl
+python3 forge/audit/audit.py --state /var/lib/forge prune --days 90
+```
 
 ## Приёмник вебхуков (P1)
 
