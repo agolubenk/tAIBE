@@ -33,6 +33,7 @@ const NOTEBOOK = [
 const LEASE = [
   "forest_acquire_lease",
   "forest_release_lease",
+  "forest_request_lease_release",
   "forest_set_work_state",
   "forest_clear_work_state",
 ] as const;

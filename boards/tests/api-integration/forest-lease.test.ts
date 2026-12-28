@@ -72,6 +72,85 @@ describe("API integration: forest leases", () => {
     expect(third.body.fencingToken).toBe(3);
   });
 
+  it("gives a new lease the minute TTL and names the holder's step", async () => {
+    const forest = await createForest();
+    const task = await addTask(forest.project.id);
+
+    const before = Date.now();
+    const lease = await forest.agent("/leases", { taskId: task.id }, "writer");
+    expect(lease.status).toBe(200);
+    const ttl = new Date(lease.body.expiresAt).getTime() - before;
+    expect(ttl).toBeGreaterThan(55_000);
+    expect(ttl).toBeLessThan(65_000);
+
+    const state = await forest.agentApi(
+      "PUT",
+      `/forest/${forest.workspace.id}/work-state`,
+      { taskId: task.id, step: "чинит перенос" },
+      {},
+      "writer",
+    );
+    expect(state.status).toBe(200);
+
+    const leases = await forest.owner("/leases");
+    expect(leases.body[0]).toMatchObject({
+      taskId: task.id,
+      holderName: "writer",
+      step: "чинит перенос",
+    });
+    const context = await forest.owner(`/cards/${task.id}/context`);
+    expect(context.body.lease).toMatchObject({
+      holderName: "writer",
+      step: "чинит перенос",
+    });
+  });
+
+  it("caps a long lease to a minute on a release request without taking it away", async () => {
+    const forest = await createForest();
+    const task = await addTask(forest.project.id);
+
+    const lease = await forest.agent(
+      "/leases",
+      { taskId: task.id, ttlSeconds: 1800 },
+      "writer",
+    );
+    expect(lease.status).toBe(200);
+
+    const before = Date.now();
+    const asked = await forest.agent(
+      "/leases/request-release",
+      { taskId: task.id },
+      "rival",
+    );
+    expect(asked.status).toBe(200);
+    const left = new Date(asked.body.expiresAt).getTime() - before;
+    expect(left).toBeGreaterThan(55_000);
+    expect(left).toBeLessThan(65_000);
+
+    const stillHeld = await forest.agent(
+      "/leases",
+      { taskId: task.id },
+      "rival",
+    );
+    expect(stillHeld.status).toBe(409);
+
+    const renewed = await forest.agent(
+      "/leases",
+      { taskId: task.id },
+      "writer",
+    );
+    expect(renewed.status).toBe(200);
+    expect(renewed.body.fencingToken).toBe(lease.body.fencingToken);
+
+    await expireLease(task.id);
+    const free = await forest.agent(
+      "/leases/request-release",
+      { taskId: task.id },
+      "rival",
+    );
+    expect(free.body).toEqual({ expiresAt: null });
+  });
+
   it("hides tasks of other workspaces", async () => {
     const forest = await createForest();
     const other = await createForest();

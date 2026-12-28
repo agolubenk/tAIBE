@@ -4193,6 +4193,21 @@
           "revision"
         ]
       },
+      "ForestLeaseRelease": {
+        "type": "object",
+        "properties": {
+          "expiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "expiresAt"
+        ]
+      },
       "ForestApproval": {
         "type": "object",
         "properties": {
@@ -5768,6 +5783,12 @@
               "holderKind": {
                 "type": "string"
               },
+              "step": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "expiresAt": {
                 "type": "string",
                 "format": "date-time"
@@ -5776,6 +5797,7 @@
             "required": [
               "holderName",
               "holderKind",
+              "step",
               "expiresAt"
             ],
             "description": "The live lease, if someone works on it now."
@@ -7098,6 +7120,12 @@
                     "holderKind": {
                       "type": "string"
                     },
+                    "step": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
                     "expiresAt": {
                       "type": "string",
                       "format": "date-time"
@@ -7106,6 +7134,7 @@
                   "required": [
                     "holderName",
                     "holderKind",
+                    "step",
                     "expiresAt"
                   ]
                 },
@@ -7348,6 +7377,12 @@
             "holderKind": {
               "type": "string"
             },
+            "step": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
             "groupKey": {
               "type": [
                 "string",
@@ -7371,6 +7406,7 @@
             "projectName",
             "holderName",
             "holderKind",
+            "step",
             "groupKey",
             "acquiredAt",
             "expiresAt"
@@ -7549,6 +7585,12 @@
                 "kind": {
                   "type": "string"
                 },
+                "step": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "until": {
                   "type": "string",
                   "format": "date-time"
@@ -7557,6 +7599,7 @@
               "required": [
                 "name",
                 "kind",
+                "step",
                 "until"
               ],
               "description": "Who holds the card's lease now."
@@ -27999,7 +28042,7 @@
           "Forest"
         ],
         "summary": "Take or extend a task lease",
-        "description": "Takes the task's lease for a session, extends it for the holder or a session with the same groupKey, or takes over a lapsed one with a higher fencing token. A live lease of someone else answers 409 with the holder's name.",
+        "description": "Takes the task's lease for a session, extends it for the holder or a session with the same groupKey, or takes over a lapsed one with a higher fencing token. A live lease of someone else answers 409 with the holder's name. The default TTL is 60 seconds; renew on each step.",
         "parameters": [
           {
             "schema": {
@@ -28253,6 +28296,89 @@
           },
           "410": {
             "description": "The task was felled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/ApiKeyRateLimited"
+          }
+        }
+      }
+    },
+    "/forest/{workspaceId}/leases/request-release": {
+      "post": {
+        "operationId": "requestForestLeaseRelease",
+        "tags": [
+          "Forest"
+        ],
+        "summary": "Ask the lease holder to release the card within a minute",
+        "description": "Caps the live lease to at most 60 seconds from now. The lease stays with its holder and its fencing token: a working holder renews it on its next step, and a waiting session takes the card when the holder stops renewing.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "workspaceId",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "taskId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "taskId"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The capped lease expiry, or null when nobody holds the card",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForestLeaseRelease"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing task:update permission or project access",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Task not found",
             "content": {
               "application/json": {
                 "schema": {

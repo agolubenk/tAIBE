@@ -34,6 +34,7 @@ export const cardContextSchema = z
       .object({
         holderName: z.string(),
         holderKind: z.string(),
+        step: z.string().nullable(),
         expiresAt: responseTimestamp,
       })
       .nullable()

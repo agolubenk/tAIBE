@@ -15482,11 +15482,35 @@
 								"holder": {
 									"type": "string"
 								},
+								"step": {
+									"type": "string"
+								},
 								"until": {
+									"type": "string"
+								},
+								"release": {
+									"type": "string"
+								},
+								"releaseRequested": {
+									"type": "string"
+								},
+								"releaseFree": {
+									"type": "string"
+								},
+								"releaseError": {
 									"type": "string"
 								}
 							},
-							"required": ["free", "holder", "until"]
+							"required": [
+								"free",
+								"holder",
+								"step",
+								"until",
+								"release",
+								"releaseRequested",
+								"releaseFree",
+								"releaseError"
+							]
 						},
 						"worker": {
 							"type": "object",
@@ -15496,6 +15520,9 @@
 									"type": "string"
 								},
 								"holding": {
+									"type": "string"
+								},
+								"holdingStep": {
 									"type": "string"
 								},
 								"holdingUntil": {
@@ -15514,6 +15541,7 @@
 							"required": [
 								"label",
 								"holding",
+								"holdingStep",
 								"holdingUntil",
 								"session",
 								"sessionAt",
