@@ -23,6 +23,10 @@ rule cannot express; it does not repeat what a rule already caught.
 | Types, lint, unit, build, i18n, OpenAPI | `boards-ci` (existing) | per package | PRs touching `boards/` |
 | Layer | `layer-ci`, `eval-ci`, `infra-ci` (existing) | hook, script and service tests; L1 budget per role; genome freshness; closed-items index | by path |
 
+`commitlint.py` (IDEA-59) is not part of `run.py`: it checks one commit message against
+`@commitlint/config-conventional` (header ≤ 100, `type(scope): subject`, body lines ≤ 100) and runs from
+`.githooks/commit-msg` — `make hooks` installs the hook for the clone and its worktrees.
+
 Run locally:
 
 ```bash
