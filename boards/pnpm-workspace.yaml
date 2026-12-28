@@ -46,6 +46,7 @@ overrides:
   proxy-addr: ">=2.0.8"
   body-parser: ">=2.4.0"
   cross-spawn: ">=7.1.0 <8"
+  "domutils@<4.1.0": 4.1.0
   vite@*: "catalog:"
   vitest@*: "catalog:"
 onlyBuiltDependencies:

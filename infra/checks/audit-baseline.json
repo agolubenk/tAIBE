@@ -8,12 +8,6 @@
     "title": "KaTeX: Existing prototype pollution can bypass trust restrictions",
     "since": "2026-11-01"
    },
-   "GHSA-2vr4-cq9g-pvrc": {
-    "module": "ip-address",
-    "severity": "moderate",
-    "title": "ip-address: no classifier recognizes the NAT64 local-use range 64:ff9b:1::/48, allowing SSRF and trust-boundary bypass",
-    "since": "2026-11-01"
-   },
    "GHSA-333x-w4r6-6crp": {
     "module": "fast-uri",
     "severity": "low",
@@ -25,18 +19,6 @@
     "severity": "moderate",
     "title": "Glob: AbortSignal cancellation bypass allows post-timeout filesystem traversal",
     "since": "2026-11-01"
-   },
-   "GHSA-42h4-gpjh-8xhf": {
-    "module": "domutils",
-    "severity": "high",
-    "title": "domutils: Many nodes from deeply nested or wide documents cause excessive CPU use in removeSubsets()",
-    "since": "2026-12-23"
-   },
-   "GHSA-67qx-9g9r-35qr": {
-    "module": "domutils",
-    "severity": "high",
-    "title": "domutils: Nested feed items multiply media objects in getFeed()",
-    "since": "2026-12-23"
    },
    "GHSA-6pq8-jhm2-2vcw": {
     "module": "qs",
