@@ -68,6 +68,10 @@ function actionLine(approval: ItemApproval): string {
       return `создать метку «${p.name ?? "?"}» (${p.color ?? "?"}) на карточках: ${(p.taskIds ?? "").split(",").filter(Boolean).length}`;
     case "attach_label":
       return `поставить метку «${p.labelName ?? "?"}» на карточки: ${(p.taskIds ?? "").split(",").filter(Boolean).length}`;
+    case "move_project":
+      return `перенести проект «${p.projectName ?? p.projectId ?? "?"}» в пространство «${p.targetWorkspaceName ?? p.targetWorkspaceId ?? "?"}»`;
+    case "set_project_key":
+      return `сменить ключ проекта «${p.projectName ?? p.projectId ?? "?"}»: «${p.projectKey ?? "?"}» → «${p.newKey ?? "?"}»`;
     case "fell_tree":
       return "срубить дерево (карточки уйдут в журнал и семена)";
     case "fell_sector":
@@ -145,6 +149,15 @@ export function approvalItemData({
     paragraphs.push(
       `Все карточки заявки:\n${keysByProject(batch)}`,
       "Не закрывается карточка, которая после заявки изменилась, перенесена в другой проект, удалена, срублена, взята в аренду, занята другой записью или уже закрыта. После «Да» здесь появится отчёт: сколько закрыто и что пропущено.",
+    );
+  }
+  const checks = (approval.params?.checks ?? "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (checks.length > 0) {
+    paragraphs.push(
+      `Предпроверки:\n${checks.map((line) => `- ${oneLine(line)}`).join("\n")}`,
     );
   }
   if (approval.doneRef) {

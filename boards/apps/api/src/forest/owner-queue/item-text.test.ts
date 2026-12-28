@@ -321,3 +321,54 @@ describe("approvalItemData with agent text that carries breaks (TB-320)", () => 
     expect(body).toContain('- extra: "a b c"');
   });
 });
+
+// TB-327: a project move or key change shows the prechecks the owner reads.
+describe("approvalItemData for project approvals", () => {
+  it("names the move and lists the prechecks", () => {
+    const data = approvalItemData({
+      approval: approval({
+        action: "move_project",
+        params: {
+          projectId: "p1",
+          targetWorkspaceId: "w2",
+          targetWorkspaceName: "taibe",
+          projectName: "Ops panel",
+          projectKey: "OPS",
+          checks: "Ключ «OPS» свободен.\nСвязи: нет.",
+        },
+        reason: "перенос",
+      }),
+      workspaceName: "HR Helper",
+      card: { key: "OPS", title: "Ops panel", current: null },
+      now: new Date("2026-11-13T07:54:27Z"),
+    });
+    expect(data.title).toContain(
+      "перенести проект «Ops panel» в пространство «taibe»",
+    );
+    expect(String(data.body)).toContain(
+      "Предпроверки:\n- Ключ «OPS» свободен.\n- Связи: нет.",
+    );
+  });
+
+  it("names the key change", () => {
+    const data = approvalItemData({
+      approval: approval({
+        action: "set_project_key",
+        params: {
+          projectId: "p1",
+          projectName: "Ops panel",
+          projectKey: "OPS",
+          newKey: "OPS2",
+          checks: "Ключ «OPS2» свободен.",
+        },
+        reason: "ключ",
+      }),
+      workspaceName: "HR Helper",
+      card: { key: "OPS", title: "Ops panel", current: "OPS" },
+      now: new Date("2026-11-13T07:54:27Z"),
+    });
+    expect(data.title).toContain(
+      "сменить ключ проекта «Ops panel»: «OPS» → «OPS2»",
+    );
+  });
+});

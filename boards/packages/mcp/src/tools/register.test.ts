@@ -282,6 +282,40 @@ describe("registerTools", () => {
     expect(result?.isError).toBe(false);
   });
 
+  it("sends the approval id as a header when update_project or move_project carries one", async () => {
+    const { server, tools } = createServerMock();
+    const client = {
+      json: vi
+        .fn()
+        .mockResolvedValueOnce({ name: "Roadmap", slug: "ROADMAP" })
+        .mockResolvedValueOnce({ id: "project-1" })
+        .mockResolvedValueOnce({ id: "project-1" }),
+    };
+
+    registerTools(server as never, { client: client as never });
+
+    await tools.get("update_project")?.handler({
+      id: "project-1",
+      slug: "NEW",
+      approvalId: "ap-1",
+    });
+    await tools.get("move_project")?.handler({
+      id: "project-1",
+      workspaceId: "w2",
+      approvalId: "ap-1",
+    });
+
+    expect(client.json.mock.calls[1]?.[1]).toMatchObject({
+      method: "PUT",
+      headers: { "x-t-boards-approval": "ap-1" },
+    });
+    expect(client.json).toHaveBeenCalledWith("/api/project/project-1/move", {
+      method: "PUT",
+      headers: { "x-t-boards-approval": "ap-1" },
+      body: JSON.stringify({ workspaceId: "w2" }),
+    });
+  });
+
   it("returns an MCP error result when the client request fails", async () => {
     const { server, tools } = createServerMock();
     const client = {

@@ -1,19 +1,28 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import db from "../../database";
-import { labelTable, userTable } from "../../database/schema";
+import {
+  labelTable,
+  projectTable,
+  userTable,
+  workspaceTable,
+} from "../../database/schema";
 import { assertAssignableUser } from "../../utils/assert-assignable-user";
 import { refuseMarkerForTokenCaller } from "../../utils/token-caller-text";
 import { assertTaskInWorkspace } from "../task-scope";
 import { GRANT_TASKS_MAX, type GrantApprovalAction } from "./approval-params";
 import { grantItems } from "./grant-items";
+import { projectKeyChecks, projectMoveChecks } from "./project-prechecks";
 
 export type GrantRequest = {
   targetId: string;
   value?: string;
   label?: { name: string; color: string };
   taskIds?: string[];
+  projectId?: string;
+  targetWorkspaceId?: string;
+  newKey?: string;
 };
 
 async function assertTasks(
@@ -45,10 +54,93 @@ export async function grantApprovalTarget(
   action: GrantApprovalAction,
   body: GrantRequest,
 ): Promise<{
-  targetType: "workspace" | "label" | "task";
+  targetType: "workspace" | "label" | "task" | "project";
   items: string[];
   params: Record<string, string>;
 }> {
+  if (action === "move_project" || action === "set_project_key") {
+    const projectId = body.projectId ?? body.targetId;
+    if (body.projectId && body.projectId !== body.targetId) {
+      throw new HTTPException(400, {
+        message: `${action}: projectId and targetId must name the same project`,
+      });
+    }
+    const [project] = await db
+      .select({
+        id: projectTable.id,
+        name: projectTable.name,
+        slug: projectTable.slug,
+        workspaceId: projectTable.workspaceId,
+      })
+      .from(projectTable)
+      .where(
+        and(
+          eq(projectTable.id, projectId),
+          eq(projectTable.workspaceId, workspaceId),
+        ),
+      )
+      .limit(1);
+    if (!project) {
+      throw new HTTPException(404, {
+        message: `${action}: project not found in this workspace`,
+      });
+    }
+    if (action === "move_project") {
+      if (!body.targetWorkspaceId) {
+        throw new HTTPException(400, {
+          message: "move_project needs targetWorkspaceId",
+        });
+      }
+      if (body.targetWorkspaceId === workspaceId) {
+        throw new HTTPException(400, {
+          message: "move_project: target workspace is the current one",
+        });
+      }
+      const [target] = await db
+        .select({ id: workspaceTable.id, name: workspaceTable.name })
+        .from(workspaceTable)
+        .where(eq(workspaceTable.id, body.targetWorkspaceId))
+        .limit(1);
+      if (!target) {
+        throw new HTTPException(404, {
+          message: "move_project: destination workspace not found",
+        });
+      }
+      const checks = await projectMoveChecks(project, target.id);
+      const params = {
+        projectId: project.id,
+        targetWorkspaceId: target.id,
+        targetWorkspaceName: target.name,
+        projectName: project.name,
+        projectKey: project.slug,
+        checks: checks.join("\n").slice(0, 1200),
+      };
+      return {
+        targetType: "project",
+        items: grantItems(action, params),
+        params,
+      };
+    }
+    const newKey = body.newKey?.trim();
+    if (!newKey) {
+      throw new HTTPException(400, {
+        message: "set_project_key needs newKey",
+      });
+    }
+    const checks = await projectKeyChecks(project, newKey);
+    const params = {
+      projectId: project.id,
+      newKey,
+      projectName: project.name,
+      projectKey: project.slug,
+      checks: checks.join("\n").slice(0, 1200),
+    };
+    return {
+      targetType: "project",
+      items: grantItems(action, params),
+      params,
+    };
+  }
   if (action === "create_label") {
     if (body.targetId !== workspaceId) {
       throw new HTTPException(400, {

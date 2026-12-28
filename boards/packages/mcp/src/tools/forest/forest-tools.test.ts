@@ -278,6 +278,47 @@ describe("agent task writes", () => {
       }),
     });
   });
+
+  it("ask for a «да» to move a project or change its key (TB-327)", async () => {
+    const { client, call } = setup();
+    const schema = setup().tools.get("forest_request_approval")?.schema;
+
+    await call("forest_request_approval", {
+      workspaceId: "w",
+      action: "move_project",
+      targetId: "p1",
+      targetWorkspaceId: "w2",
+      reason: "move Ops panel",
+    });
+    expect(client.json).toHaveBeenCalledWith("/api/forest/w/approvals", {
+      method: "POST",
+      headers: {},
+      body: JSON.stringify({
+        action: "move_project",
+        targetId: "p1",
+        targetWorkspaceId: "w2",
+        reason: "move Ops panel",
+      }),
+    });
+
+    await call("forest_request_approval", {
+      workspaceId: "w",
+      action: "set_project_key",
+      targetId: "p1",
+      newKey: "OPS2",
+      reason: "key",
+    });
+
+    expect(
+      schema?.safeParse({
+        workspaceId: "w",
+        action: "set_project_key",
+        targetId: "p1",
+        newKey: "OPS2",
+        reason: "key",
+      }).success,
+    ).toBe(true);
+  });
 });
 
 describe("view options", () => {

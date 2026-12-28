@@ -20,7 +20,9 @@ import { isBatchClose } from "./batch-close-params";
 import {
   attachLabelGrant,
   createLabelGrant,
+  moveProjectGrant,
   setAssigneeGrant,
+  setProjectKeyGrant,
 } from "./grant-actions";
 import { grantItems } from "./grant-items";
 import { lockApprovalTask } from "./locked-target";
@@ -222,6 +224,21 @@ export async function runApprovalAction(
         approval.targetId,
         params,
         actor.userId,
+      );
+    case "move_project":
+      return moveProjectGrant(
+        tx,
+        approval.workspaceId,
+        approval.targetId,
+        params,
+        actor.userId,
+      );
+    case "set_project_key":
+      return setProjectKeyGrant(
+        tx,
+        approval.workspaceId,
+        approval.targetId,
+        params,
       );
     default:
       throw new ApprovalFailure("unknown_action");
