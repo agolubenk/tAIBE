@@ -144,7 +144,8 @@ def interp_anchor(blob):
     flat = _flat(blob)
     if re.search(r"\b(update-ref|symbolic-ref|fast-import|fetch|pull|push)\b", blob) and "refs/remotes" in flat:
         return True
-    if re.search(r"\bremote\b", blob) and re.search(r"\b(add|rename|remove|rm|set-url|set-head|set-branches)\b", blob):
+    if re.search(r"\bgit\b[^\n]{0,160}\bremote\b[^\n]{0,80}\b(add|rename|remove|rm|set-url|set-head|set-branches)\b",
+                 blob):
         return True
     if re.search(r"\bconfig\b", blob) and not re.search(r"--(get|get-all|get-regexp|list)\b", flat):
         return bool(re.search(r"remote\.[^'\",;\s]+\.(fetch|url)|url\.[^'\",;\s]+\.insteadof", blob, re.I))
