@@ -14,8 +14,9 @@ export type DeployRow = typeof deploys.$inferSelect
 
 /** Строк хватает с запасом: опрос GitHub приносит 15 последних запусков за раз. */
 const ROWS = 50
-const FAILED = new Set(['failure', 'timed_out', 'cancelled'])
-const IGNORED = new Set([NOT_STARTED, 'skipped'])
+const FAILED = new Set(['failure', 'timed_out'])
+// cancelled — запуск отменили; выкладка не завершалась, прод не менялся (раньше отмена блокировала автоназначение версии).
+const IGNORED = new Set([NOT_STARTED, 'skipped', 'cancelled'])
 
 const runKeyNum = (r: DeployRow) => {
   const n = Number(r.runKey)

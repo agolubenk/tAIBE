@@ -120,6 +120,15 @@ describe('класс коммита', () => {
     expect(classifyCommit('Merge pull request #401 from agolubenk/dependabot/npm_and_yarn/vite-6')).toBe('other')
   })
 
+  it('merge PR из ветки без префикса типа (capy/…): класс и модуль — по заголовку PR в теле merge-коммита', () => {
+    const capyFeat = 'Merge pull request #1309 from agolubenk/capy/cmdk-wave2\n\nfeat(cmdk): волна 2 улучшений палитры ⌘K'
+    expect(classifyCommit(capyFeat)).toBe('feature')
+    expect(commitModules(capyFeat)).toEqual(['cmdk'])
+    const capyFix = 'Merge pull request #1302 from agolubenk/capy/auto52-image-mime\n\nfix(ai): тип картинки по сигнатуре'
+    expect(classifyCommit(capyFix)).toBe('fix')
+    expect(commitModules(capyFix)).toEqual([])
+  })
+
   it('форма с двоеточием «from owner:branch»', () => {
     expect(classifyCommit('Merge pull request #300 from agolubenk:refactor/relaunch-sync')).toBe('other')
     expect(classifyCommit('Merge pull request #301 from agolubenk:fix/relaunch')).toBe('fix')
@@ -171,10 +180,15 @@ describe('привязка к SHA деплоя', () => {
     }
   })
 
-  it('новее — упавший, таймаут или отменённый запуск', () => {
-    for (const conclusion of ['failure', 'timed_out', 'cancelled']) {
+  it('новее — упавший или таймаут запуск', () => {
+    for (const conclusion of ['failure', 'timed_out']) {
       expect(computeBinding([row('5'), row('6', { conclusion })])).toMatchObject({ mode: 'confirm', reason: 'failed_run', run: { runKey: '6' } })
     }
+  })
+
+  it('отменённый запуск прод не менял — не в счёт (не блокирует привязку и автоназначение)', () => {
+    const b = computeBinding([row('5'), row('6', { conclusion: 'cancelled' })])
+    expect(b).toMatchObject({ mode: 'auto', sha: row('5').headSha })
   })
 
   it('новее — идущий или в очереди', () => {
