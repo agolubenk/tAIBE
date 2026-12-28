@@ -41,8 +41,8 @@ from merge_guard_shell import (LOST, PROC, SCRIPT_EXT, SHELLS, SUBST, cat_files,
                                cut_substitutions, device, dir_vars, echo_code, expand_positionals, expand_vars, expand_word, here_code,
                                is_lost, launch_args, launcher, normalize, note_vars, proc_files, read_script, reads_stdin_code,
                                split_commands, CHANGED, strip_prefix, subst_code, SUBST_AT, syntax_only, comment_readings,
-                               uncommented, heredoc_text, join_lines, write_windows)
-from merge_guard_alias import alias_argv  # noqa: E402  инструмент под другим именем: ссылка, копия (SE-223)
+                               uncommented, heredoc_text, join_lines, write_windows, comments_off, reader_key)
+from merge_guard_alias import PATH_KEY, TOOLS as TOOL_NAMES, alias_argv, alias_kind, guess_kind, note_path, tool_kind  # noqa: E402
 from merge_guard_comments import comment_char_may_change, comment_char_seen, zsh_interactive  # noqa: E402  SE-77
 from merge_guard_partial import PARTIAL, settle, settled, tokens_before_error  # noqa: E402  разбор до ошибки (SE-76)
 from merge_guard_zsh import zsh_group  # noqa: E402  `(…)` на месте слова у записи (SE-194)
@@ -169,7 +169,7 @@ def runs_code(a, exe, cwd, roots, depth, git_env, whole, stdin_files=(), procs=N
     else:
         code, stdin, first, module, end = launch_args(a) if fam else (False, False, a[1] if len(a) > 1 else None, None, 1)
         opts = a[1:end]
-        if fam == "sh" and syntax_only(opts):  # `bash -n x.sh` — только синтаксис; BASH_ENV — implied_commands
+        if fam == "sh" and syntax_only(opts, command_name(a[0]) == "zsh"):  # `bash -n x.sh` — только синтаксис
             return []
         if code and fam == "sh":
             return eval_code(expand_positionals(first or "", a[end + 1:]), cwd, roots, depth, git_env, whole, procs)
@@ -203,7 +203,7 @@ def runs_code(a, exe, cwd, roots, depth, git_env, whole, stdin_files=(), procs=N
             continue
         is_interp_script = interp if interp is not None else bool(re.match(r"#!.*(python|node|perl|ruby|osascript)", text))
         # `zsh -i < x.zsh`: интерактивный zsh со stdin не считает `#` комментарием — разбор и без снятия (SE-77)
-        keep = comment_char_seen(whole[3], text, whole[4][1]) or (s in stdin_files and zsh_interactive(a))
+        keep = comment_char_seen(whole[3], text, whole[4][1]) or (s in stdin_files and comments_off(a))
         got, partial, _ = settled(lambda: script_found(text, is_interp_script, cwd, roots, depth, git_env, Disk(path, text), keep), s)
         found += got  # разобран до ошибки — находки части и грубый признак по тексту скрипта: в `bash x.sh` его нет
         if partial and FALLBACK.search(text if is_interp_script or keep else uncommented(text)):
@@ -273,7 +273,7 @@ def classify_heredoc(readers, body, expands, cwd, roots, depth, git_env, disk=Fa
     found, text = [], heredoc_text(body, expands)  # читателю — тело после раскрытия `\` (SE-83)
     for r in readers:
         if r[0] in SHELLS and not any(re.fullmatch(r"-[a-z]*c[a-z]*", x) for x in r[1:]):
-            found += classify_bash(text, cwd, roots, depth + 1, git_env, disk, written, outer, keep=zsh_interactive(r))
+            found += classify_bash(text, cwd, roots, depth + 1, git_env, disk, written, outer, keep=comments_off(r))
         elif is_interp(r[0]):
             found += interp_found(text, cwd, roots)
     if expands:  # метка без кавычек: $(…) и `…` в теле shell выполнит, кто бы ни читал; `\\$(…)` — тоже: тело как есть
@@ -283,10 +283,12 @@ def classify_heredoc(readers, body, expands, cwd, roots, depth, git_env, disk=Fa
 
 FIND_EXEC = {"-exec", "-execdir", "-ok", "-okdir"}
 
+
 def classify_argv(a, cwd, roots, depth, git_env, whole=("", "", False, None, ("", "")), exe="", stdin_files=(), procs=None,
-                  hid=()):
+                  hid=(), dirs=()):
     """Одна команда после снятия обёрток. whole — исходная команда без тел heredoc и с ними (см. runs_code), exe — первое
-    слово с путём, stdin_files — файлы, которые придут ей на stdin, hid — имена, заданные невидимо (BLIND)."""
+    слово с путём, stdin_files — файлы, которые придут ей на stdin, hid — имена, заданные невидимо (BLIND), dirs — папки
+    PATH, заданные текстом (note_path)."""
     a, exe = alias_argv(a, exe, cwd, whole)  # имя инструмента по ссылке/копии (SE-223)
     if a[0] == "eval":  # `eval -- 'gh pr merge 1'`: ведущий `--` bash и zsh пропускают
         code = a[2:] if a[1:2] == ["--"] else a[1:]
@@ -296,6 +298,8 @@ def classify_argv(a, cwd, roots, depth, git_env, whole=("", "", False, None, (""
         code = rest[1:] if rest[:1] == ["--"] else rest
         return eval_code(code[0], cwd, roots, depth, git_env, whole, procs) if code else []
     found = []
+    written = whole[3] or ()
+    real, guessed = alias_kind(exe or a[0], cwd, written, dirs)  # ссылка, копия, имя после смены PATH (SE-90 п. 1–4)
     if a[0] == "find":  # `find … -exec gh pr merge 1 \;`: `;` уже разделитель, хвост до `+` или конца
         for k in (k for k, x in enumerate(a) if x in FIND_EXEC):
             tail = list(itertools.takewhile(lambda y: y != "+", a[k + 1:]))
@@ -303,19 +307,20 @@ def classify_argv(a, cwd, roots, depth, git_env, whole=("", "", False, None, (""
                 found += classify_argv(normalize(tail), cwd, roots, depth + 1, git_env, whole, strip_prefix(tail)[0])
     if gated := strip_prefix(gate_tail(a)):  # `heavy-gate.sh gh pr merge 1`, `bash …/heavy-gate.sh git push …`
         found += classify_argv(normalize(gated), cwd, roots, depth + 1, git_env, whole, gated[0], stdin_files, procs, hid)
-    if launcher(a[0]) or a[0] in SOURCE or "/" in exe:
-        found += runs_code(a, exe, cwd, roots, depth, git_env, whole, stdin_files, procs)
+    if launcher(a[0]) or a[0] in SOURCE or ("/" in exe and real is None and a[0] not in TOOL_NAMES):
+        found += runs_code(a, exe, cwd, roots, depth, git_env, whole, stdin_files, procs)  # git по пути — не скрипт
     if is_interp(a[0]):
         found += interp_found(" ".join(a[1:]), cwd, roots)
     found += launched(a, cwd, roots, depth, git_env, whole)
     if a[0] in EDITORS:
         for script in editor_shells(a):
             found += classify_bash(script, cwd, roots, depth + 1, git_env, whole, part=True)
-    written = whole[3] or ()
     http = lambda x: classify_http(x, cwd)  # noqa: E731
     kind = {"gh": lambda x: classify_gh(x, cwd, written), "curl": http, "wget": http, "http": http,
             "xh": http}.get(a[0], classify_tmux)(a)  # остальные — tmux и хвост его цепочки `\;` (OPS-82)
     if a[0] == "git": kind = classify_git(a, cwd, env_config=git_env)
+    kind = kind or (tool_kind(real, a, cwd, written, git_env) if real and real != a[0] else None) or (
+        guess_kind(a, cwd, written, git_env) if guessed else None)
     if "$" in exe or SUBST in exe:  # имя не видно: `$GH pr merge 1`, `$(echo gh) pr merge 1`, `${G/x/gh}` — как gh, git, curl
         hidden = not whole[2] and (SUBST in exe or "*" in hid or any(n in hid for n in VAR.findall(exe)))  # не с диска
         if depth < 3 and SUBST_AT.search(exe):  # `$(cat c.txt)`, `x=$(cat c.txt); $x`: слова команды — текст файла
@@ -324,11 +329,11 @@ def classify_argv(a, cwd, roots, depth, git_env, whole=("", "", False, None, (""
             found += more + (classify_argv(normalize(b), cwd, roots, depth + 1, git_env, whole, b[0], stdin_files, procs,
                                            hid) if b else [])
         g = "blind" if hidden else True  # имя задано невидимо: голый push на main — тоже отказ (classify_git)
-        kind = kind or (None if visible_name(exe, hidden) else (classify_gh(["gh"] + a[1:], cwd, written, guess=True)
-                        or classify_git(["git"] + a[1:], cwd, env_config=git_env, guess=g) or classify_http(a, cwd)))
+        kind = kind or (None if visible_name(exe, hidden) else guess_kind(a, cwd, written, git_env, g))
         tail = strip_prefix(a[1:])  # `$X` раскроется и в пусто, и в префикс (`$SUDO`, `${DRY:+echo}`): `$X gh pr merge 1`
         if tail:
-            found += classify_argv(normalize(tail), cwd, roots, depth, git_env, whole, tail[0], stdin_files, procs, hid)
+            found += classify_argv(normalize(tail), cwd, roots, depth, git_env, whole, tail[0], stdin_files, procs, hid,
+                                   dirs)
     if kind:
         found.append((kind, " ".join(a)[:120]))
     if a[0] == "claude" and hooks_off(a): found.append(("file", "claude без хуков проекта (disableAllHooks, --setting-sources без project)"))
@@ -349,7 +354,7 @@ def classify_bash(cmd, cwd, roots, depth=0, git_env=False, disk=False, written=N
         hit = FALLBACK.search(uncommented(cmd))
         return [("вложенная команда с признаком защищённого действия", cmd[:120])] if hit else []
     if fresh:  # все записи команды — до разбора `$(…)` и heredoc (они разбираются раньше); вложенным — уже от родителя
-        written.update(command_writes(cmd, keep=keep) | ({CHANGED} if keep else set()))  # keep — и для `eval` в скрипте
+        written.update(command_writes(cmd, keep=keep, cwd=cwd) | ({CHANGED} if keep else set()))  # keep — и для `eval`
     cmd, bodies = (cmd, []) if alt else cut_heredocs(cmd)  # до снятия комментариев; alt — уже снят (comment_readings)
     cmd, other = (join_lines(cmd), None) if raw else comment_readings(cmd, None if part else FALLBACK.search, alt)  # SE-77, SE-82, SE-83
     whole = (cmd, "\n".join([cmd] + [join_lines(heredoc_text(b, e)) for _, b, e in bodies]), disk, written)
@@ -375,6 +380,7 @@ def classify_bash(cmd, cwd, roots, depth=0, git_env=False, disk=False, written=N
         saved += [(copy_state(st), dict(env)) for _ in range(level - len(saved))]
         found += write_target_findings(targets, cwd, roots, protected_path, whole[4][1], whole[0], env)
         prior = list(env.get(BLIND, ())); note_vars(argv, env)
+        note_path(argv, env)  # `PATH=bin:$PATH swiftc …` — голое имя ищется в bin (SE-90 п. 4)
         expanded, overflow = expand_vars(argv, env)
         plain_sources, hs_code = here_code(sources, env); code_texts = (hs_code or (echo_code(prev[0]) if piped else []))[:4]  # SE-150
         braced, head = brace_argv(argv), strip_prefix(argv)  # скобки shell раскрывает до запуска: `{gh,pr,merge,1}`
@@ -388,21 +394,26 @@ def classify_bash(cmd, cwd, roots, depth=0, git_env=False, disk=False, written=N
             found += classify_argv(normalize(v), cwd, roots, depth, git_env, whole[:2] + (True,) + whole[3:], strip_prefix(v)[0])
         variants = [([command_name(r[0])] + r[1:], r[0]) for r in (strip_prefix(v) for v in expanded) if r]
         srcs = plain_sources or (cat_files(*prev, cwd) if piped and not code_texts else [])
-        stdin_files = [x for f in srcs for x in procs.get(f, [f])] or ([HEREDOC] if argv in fed else [])
+        # читатель heredoc: слово до раскрытия переменных и снятия обёрток (иначе `$f` цикла не совпадёт с читателем)
+        plain = strip_prefix([clean(x) for x in argv])
+        reads_here = argv in fed or bool(plain) and reader_key([command_name(plain[0])] + plain[1:]) in map(reader_key, fed)
+        stdin_files = [x for f in srcs for x in procs.get(f, [f])] or ([HEREDOC] if reads_here else [])
         prev = ([v for v, _ in variants], stdin_files)
         steps = dir_steps(expanded, variants)  # `CD x`, `nohup cd x` — папка та же; `command cd` — неизвестна (SE-90)
         if any(v is None or v and v[0] in DIR_CMDS for v in steps):
             new = dir_step(steps, st, piped)  # bash и zsh расходятся (`command cd`, `… | cd`) — LOST и в скрипте с диска
-            if disk and is_lost(new) and not piped and None not in steps: st.update(new_state(cwd))  # `cd "$ROOT"`
+            reset = disk and is_lost(new) and not piped and None not in steps  # `cd "$ROOT"` — папка прежняя
+            if reset: st.update(new_state(cwd))
             else: cwd = new
-            dir_vars(env, cwd, st["old"])
+            dir_vars(env, LOST if reset else cwd, st["old"])  # $PWD после cd в неведомую папку — не прежняя (SE-181)
         found += hidden_implied(variants, prior, inner) if not alt else []
         for a, exe in ((v, e) for v, e in variants if v[0] not in DIR_CMDS):
             mode = reads_stdin_code(a) if code_texts else None
             for text in code_texts if mode else ():
                 found += (classify_bash(text, cwd, roots, depth + 1, git_env, disk, written, whole[4], False)
                           if mode == "shell" else interp_found(text, cwd, roots))
-            found += classify_argv(a, cwd, roots, depth, git_env, whole, exe, [HEREDOC] if mode else stdin_files, procs, env.get(BLIND, ()))
+            found += classify_argv(a, cwd, roots, depth, git_env, whole, exe, [HEREDOC] if mode else stdin_files, procs,
+                                   env.get(BLIND, ()), env.get(PATH_KEY, ()))
     return found
 
 def decide(data, get_sessions=live_sessions, get_control=load_control, roots=None):
