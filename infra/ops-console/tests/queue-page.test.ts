@@ -1808,3 +1808,18 @@ describe('отложить пункт очереди (Q-51)', () => {
     expect(html).toContain("if (next) waitingTimer = setTimeout(function () { render(); }")
   })
 })
+
+describe('загрузка страницы на телефоне: шрифты не держат первую отрисовку, коллекции не качаются дважды', () => {
+  it('Google Fonts подключается из скрипта, а не блокирующим <link rel=stylesheet> в <head>', () => {
+    expect(html).not.toMatch(/<link[^>]+rel="stylesheet"[^>]+fonts\.googleapis\.com/)
+    expect(SHIM_JS).toContain("fontCss.rel = 'stylesheet';")
+    expect(SHIM_JS).toContain('https://fonts.googleapis.com/css2?family=Onest')
+  })
+
+  it('poll() не запускает второй запрос коллекции поверх идущего (queue.ready/visibilitychange), а откладывает повтор', () => {
+    expect(SHIM_JS).toContain('if (s.inflight) { s.again = true; return; }')
+    expect(SHIM_JS).toContain('s.inflight = true;')
+    expect(SHIM_JS).toContain('s.inflight = false;')
+    expect(SHIM_JS).toContain('if (s.again) { s.again = false; poll(col); return; }')
+  })
+})
