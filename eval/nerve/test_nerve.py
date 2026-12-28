@@ -1676,7 +1676,9 @@ class ProductsTest(unittest.TestCase):
                  {"id": "i-1", "data": {"kind": "inbox", "inbox": {"text": "СТОП, откатить", "urgency": "now"}}}]
         checks = [{"id": "m-taibe-79", "data": {"done": True, "at": "2026-11-07T10:00:00Z"}},
                   {"id": "m-465", "data": {"done": True, "at": "2026-11-07T10:01:00Z"}}]
-        with mock.patch.object(sources, "_oq_get", side_effect=lambda c, col: (items if col == "items" else checks, {})):
+        with mock.patch.object(sources, "_oq_get", side_effect=lambda c, col: (items if col == "items" else checks, {})), \
+                mock.patch.object(sources, "active_roles", return_value=[]), \
+                mock.patch.object(sources, "surplus_roles", return_value=set()):
             sources.poll_queue(ctx)
         tb = [(r["kind"], r["to"]) for r in self.records("taibe")]
         hr = [(r["kind"], r["to"]) for r in self.records()]
@@ -1729,7 +1731,9 @@ class ProductsTest(unittest.TestCase):
         ctx = self.peered()
         items = [{"id": "c-backup-pull-2026-11-02", "data": {"kind": "check", "source": "сервер (backup-cron)"}}]
         checks = [{"id": "c-backup-pull-2026-11-02", "data": {"done": True, "at": "2026-11-08T10:00:00Z"}}]
-        with mock.patch.object(sources, "_oq_get", side_effect=lambda c, col: (items if col == "items" else checks, {})):
+        with mock.patch.object(sources, "_oq_get", side_effect=lambda c, col: (items if col == "items" else checks, {})), \
+                mock.patch.object(sources, "active_roles", return_value=[]), \
+                mock.patch.object(sources, "surplus_roles", return_value=set()):
             sources.poll_queue(ctx)
         ans = [r for r in self.records() if r["kind"] == "owner.answer"]
         self.assertEqual([(r["to"]) for r in ans], [["release"]])
@@ -1790,7 +1794,9 @@ class ProductsTest(unittest.TestCase):
             self.assertIs(ctx.for_item(item_id, "hr-helper"), ctx, item_id)
         items = [{"id": "m-taibe310-1411", "product": "hr-helper", "data": {"kind": "merge", "source": "taibe-310"}}]
         checks = [{"id": "m-taibe310-1411", "data": {"done": True, "at": "2026-11-14T18:00:00Z"}}]
-        with mock.patch.object(sources, "_oq_get", side_effect=lambda c, col: (items if col == "items" else checks, {})):
+        with mock.patch.object(sources, "_oq_get", side_effect=lambda c, col: (items if col == "items" else checks, {})), \
+                mock.patch.object(sources, "active_roles", return_value=[]), \
+                mock.patch.object(sources, "surplus_roles", return_value=set()):
             sources.poll_queue(ctx)
         self.assertEqual([(r["kind"], r["to"]) for r in self.records("taibe")], [("owner.answer", ["release"])])
         self.assertEqual([r for r in self.records() if r["kind"] == "owner.answer"], [])
