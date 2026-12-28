@@ -98,3 +98,48 @@ it("updates an open task dialog as related pages hydrate and closes when the tas
   expect(m.modal.task).toBeNull();
   expect(m.modal.open).toBe(false);
 });
+
+const publicProject = () =>
+  ({
+    id: "p",
+    name: "Public",
+    slug: "PUB",
+    icon: null,
+    description: null,
+    columns: [{ id: "todo", tasks: [] }],
+    plannedTasks: [],
+    archivedTasks: [],
+  }) as unknown as ProjectWithTasks;
+
+const renderRoute = (): void => {
+  const Component = Route.options.component as ComponentType;
+  render(<Component />);
+};
+
+it("falls back to the board when the stored view mode is unknown", () => {
+  localStorage.setItem("kaneo-public-view-mode", "garbage");
+  m.project = publicProject();
+  renderRoute();
+  expect(screen.getByText("Open task")).toBeInTheDocument();
+});
+
+it("keeps the board usable when storage is unavailable", () => {
+  const getItem = vi
+    .spyOn(Storage.prototype, "getItem")
+    .mockImplementation(() => {
+      throw new Error("storage denied");
+    });
+  const setItem = vi
+    .spyOn(Storage.prototype, "setItem")
+    .mockImplementation(() => {
+      throw new Error("storage denied");
+    });
+  try {
+    m.project = publicProject();
+    expect(() => renderRoute()).not.toThrow();
+    expect(screen.getByText("Open task")).toBeInTheDocument();
+  } finally {
+    getItem.mockRestore();
+    setItem.mockRestore();
+  }
+});
