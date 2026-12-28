@@ -194,6 +194,7 @@ dialog.cards-dlg::backdrop { background: rgba(15, 19, 25, .45); }
   .hb-btn { padding: 0 9px; gap: 4px; }
   .hb-compose, .hb-reports, .hb-theme, .hb-layout { flex: none; width: 40px; padding: 0; justify-content: center; }
   .hb-nav .hb-layout, .hb-memos, .hb-waiting { display: none; }
+  .hb-pult { display: none; }
   /* Стрелка меню на телефоне — 10 px из строки, где каждый пиксель у выбора продукта; меню видно по счётчику. */
   #jump-queue > summary::after { display: none; }
   .jump-phone { display: list-item; list-style: none; }
