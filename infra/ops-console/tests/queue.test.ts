@@ -1253,6 +1253,22 @@ describe('мёрж из очереди', () => {
     expect((await bearer(agent).get('/merge/m-162')).status).toBe(403)
   })
 
+  it('исполнитель мёржа: executor agent — POST /merge отказывает, нет поля — владелец (IDEA-40)', async () => {
+    expect(mergePlan({ kind: 'merge', pr: 5 }).executor).toBe('owner')
+    expect(mergePlan({ kind: 'merge', pr: 5, executor: 'agent' }).executor).toBe('agent')
+    setGithubTransportForTests(github)
+    const bogus = await bearer(agent).put('/db/items/m-179', { data: { kind: 'merge', title: '#162', pr: 162, sha: SHA, base: 'main', executor: 'bogus' } })
+    expect(bogus.status).toBe(422)
+    const put = await bearer(agent).put('/db/items/m-179', { data: { kind: 'merge', title: '#162', pr: 162, sha: SHA, base: 'main', executor: 'agent' } })
+    expect(put.status).toBe(200)
+    const info = await bearer(owner).get('/merge/m-179')
+    expect(info.json).toMatchObject({ executor: 'agent', approval: 'ok' })
+    const res = await bearer(owner).post('/merge/m-179', { sha: SHA, version: info.json.version })
+    expect(res.status).toBe(409)
+    expect(res.json.error).toContain('executor')
+    expect(lastPut).toBeNull()
+  })
+
   it('экран подтверждения: PR, SHA, без деплоя по [skip ci]', async () => {
     setGithubTransportForTests(github)
     const info = await bearer(owner).get('/merge/m-162')

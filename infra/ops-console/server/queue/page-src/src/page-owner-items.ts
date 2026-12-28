@@ -96,6 +96,11 @@
     var chips: any[] = Array.isArray(d.chips) ? d.chips.filter(function (c: any) { return Array.isArray(c) && typeof c[0] === 'string'; })
       .map(function (c: any) { return [c[0].slice(0, 40), ['deploy', 'ssh', 'wait'].indexOf(c[1]) >= 0 ? c[1] : '']; }) : [];
     if (typeof d.source === 'string' && d.source) chips.push(['от: ' + lineTail(d.source, 40), '', d.source.slice(0, 1000)]);
+    // Мёрж: кто вливает (executor пункта) — при агенте кнопки «Влить» у владельца нет (IDEA-40).
+    if (d.kind === 'merge' && (d.executor === 'agent' || d.executor === 'owner')) {
+      it.executor = d.executor;
+      chips.push([d.executor === 'agent' ? 'вливает: агент' : 'вливает: владелец', '']);
+    }
     it.chips = chips.slice(0, 6);
     var links = Array.isArray(d.links) ? d.links.slice(0, 8).map(safeLink).filter(Boolean) : [];
     it.body = textToHtml(d.body) + (links.length ? '<p>' + links.join(' · ') + '</p>' : '');

@@ -93,10 +93,13 @@ base: board-agents
 mergeMethod: merge        # или squash
 subject: "TB-324: …"      # одна строка, ≤ 300
 deploy: none              # deploy | skip | none
+executor: owner           # agent | owner — кто вливает; при agent кнопки «Влить» нет
 cmd: cd ~/Desktop/Development/tAIBE && gh pr merge 786 -R agolubenk/tAIBE --merge --match-head-commit <sha> --subject "TB-324: …"
 ```
 
 - `sha`+`base` — вердикт проверки (ревью). Без них кнопка и команда не сработают.
+- `executor: agent` — вливает сессия: бот и страница не показывают кнопку «Влить», а `POST /merge` отказывает.
+  Нет поля — владелец.
 - `cmd` обязателен: без него в очереди нет команды для копирования.
 - Кнопка «Влить сейчас» работает только для hr-helper (код консоли: продукт `taibe` → 409); для остальных продуктов
   в тексте пункта прямо указать: «вливать командой из пункта».
