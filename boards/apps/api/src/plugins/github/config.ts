@@ -38,6 +38,9 @@ export const githubConfigSchema = v.object({
 
 export type GitHubConfig = v.InferOutput<typeof githubConfigSchema>;
 
+/** The stored binding is wrong, so a retry cannot help: reconnect it. */
+export class GitHubBindingError extends Error {}
+
 export async function validateGitHubConfig(
   config: unknown,
 ): Promise<{ valid: boolean; errors?: string[] }> {
