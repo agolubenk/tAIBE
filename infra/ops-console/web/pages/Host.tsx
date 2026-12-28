@@ -100,9 +100,34 @@ function RestartsPanel({ commands }: { commands: Command[] }) {
   )
 }
 
+const PII_SUMMARY: Record<string, string> = {
+  pii_mask_detections_1h: 'Всего детекций',
+  pii_mask_enforce_calls_1h: 'Вызовов в enforce',
+  pii_mask_enforce_silent: 'Нет детекций в enforce',
+  pii_mask_spike: 'Подозрительный всплеск',
+}
+
+function piiLabel(key: string): string {
+  const known = PII_SUMMARY[key]
+  if (known) return known
+  const kind = /^pii_kind_(.+)_1h$/.exec(key)
+  if (kind) return `Тип: ${kind[1]}`
+  const task = /^pii_task_(.+)_1h$/.exec(key)
+  if (task) return `Задача: ${task[1]}`
+  return key
+}
+
+function piiOrder(key: string): number {
+  const known = Object.keys(PII_SUMMARY).indexOf(key)
+  if (known !== -1) return known
+  return key.startsWith('pii_kind_') ? 100 : 200
+}
+
 function TrafficPanel({ agent }: { agent: AgentSummary }) {
   const nginx = agent.snapshot?.nginx
   const business = Object.entries(agent.snapshot?.business ?? {})
+  const pii = business.filter(([k]) => k.startsWith('pii_')).sort(([a], [b]) => piiOrder(a) - piiOrder(b))
+  const rest = business.filter(([k]) => !k.startsWith('pii_'))
   return (
     <Panel title="Трафик и бизнес-метрики" hint="Запросы через nginx за последнюю минуту (все домены сервера) и числа из команд агента">
       {nginx ? (
@@ -127,21 +152,35 @@ function TrafficPanel({ agent }: { agent: AgentSummary }) {
         </p>
       )}
       <hr className={ui.divider} />
-      {business.length ? (
+      {rest.length ? (
         <dl className={ui.kv}>
-          {business.map(([k, v]) => (
+          {rest.map(([k, v]) => (
             <span key={k} style={{ display: 'contents' }}>
               <dt>{k}</dt>
               <dd>{compact(v)}</dd>
             </span>
           ))}
         </dl>
-      ) : (
+      ) : !pii.length ? (
         <p className={ui.muted}>
           Бизнес-метрик нет: их задаёт администратор сервера в <code>BUSINESS_CMDS</code> (<code>/etc/hrh-ops-agent.env</code>) — команды, печатающие одно
           число: размер базы, число компаний, очередь задач. Агент запускает их раз в 5 минут.
         </p>
-      )}
+      ) : null}
+      {pii.length ? (
+        <>
+          <hr className={ui.divider} />
+          <p className={ui.muted}>PII-маскер за последний час (виды и задачи из журнала ai_task_audit_logs)</p>
+          <dl className={ui.kv}>
+            {pii.map(([k, v]) => (
+              <span key={k} style={{ display: 'contents' }}>
+                <dt>{piiLabel(k)}</dt>
+                <dd>{compact(v)}</dd>
+              </span>
+            ))}
+          </dl>
+        </>
+      ) : null}
     </Panel>
   )
 }
