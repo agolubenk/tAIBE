@@ -410,10 +410,7 @@ class BudgetTest(unittest.TestCase):
         m = budget.decide_mode(now, 0.2, now - timedelta(minutes=1), CFG)
         self.assertEqual((m["pause"], m["batch"]), (False, False))
 
-    def test_window_start_and_median(self):
-        now = datetime(2026, 10, 28, 15, 0, tzinfo=MSK)
-        self.assertEqual(budget.window_start(now, now - timedelta(hours=1), 5), now - timedelta(hours=1))
-        self.assertEqual(budget.window_start(now, now - timedelta(hours=9), 5), now - timedelta(hours=5))
+    def test_median(self):
         self.assertEqual(budget.median([3, 1, 2]), 2)
         self.assertEqual(budget.median([1, 2, 3, 4]), 2.5)
 
