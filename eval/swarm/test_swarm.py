@@ -95,6 +95,39 @@ class SwarmTest(unittest.TestCase):
         self.assertEqual(swarm.check_refs("ECONNREFUSED 127.0.0.1:5433", blocks), (0, 0), "IP:порт — не ссылка")
 
 
+class LevelTest(unittest.TestCase):
+    def test_confidential_defaults_to_local(self):
+        self.assertEqual(swarm.effective_model("free", "public", False), "free")
+        self.assertEqual(swarm.effective_model("free", "confidential", False), "local")
+        self.assertEqual(swarm.effective_model("local/code", "confidential", False), "local/code")
+        self.assertEqual(swarm.effective_model("free", "confidential", True), "free")
+        with self.assertRaises(ValueError):
+            swarm.effective_model("glm", "confidential", False)
+        self.assertEqual(swarm.effective_model("glm", "confidential", True), "glm")
+
+    def test_level_headers(self):
+        self.assertEqual(swarm.level_headers("public", False), {})
+        self.assertEqual(swarm.level_headers("confidential", False), {"X-Task-Level": "confidential"})
+        self.assertEqual(swarm.level_headers("confidential", True),
+                         {"X-Task-Level": "confidential", "X-Allow-Cloud": "1"})
+
+    def test_confidential_keeps_direct_providers_off(self):
+        called = {}
+
+        def fake(model, m, t, headers=None):
+            called["args"] = (model, headers)
+            return "local", "local", 0.1
+
+        orig_call = swarm.call
+        swarm.call = fake
+        try:
+            self.assertEqual(swarm.call_free([{"role": "user", "content": "x"}], 5,
+                                             headers={"X-Task-Level": "confidential"})[0], "local")
+        finally:
+            swarm.call = orig_call
+        self.assertEqual(called["args"], ("free", {"X-Task-Level": "confidential"}))
+
+
 class _Handler(BaseHTTPRequestHandler):
     seen = []
 
