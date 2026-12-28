@@ -102,13 +102,17 @@ check-infra:
 	node --test infra/glm-proxy/test/*.test.mjs
 	node --test infra/owner-queue-mcp/test/*.test.mjs
 	cd infra/owner-queue-bot && node --test test/*.test.mjs
-	cd infra/ai-council && python3 selftest.py
+	cd infra/ai-council && for t in selftest*.py test_*.py; do python3 "$$t" || exit 1; done
 	python3 -I -m unittest discover -s infra/mcp-hub -p 'test_*.py'
+	@for t in infra/local-leaves/test_*.py; do python3 -I "$$t" || exit 1; done
+	python3 -I infra/sandbox-pool/test_sandbox_tool.py
+	python3 -I infra/agent-loop/test_loop.py
 	python3 -I infra/headroom/developer/test_headroom_launchd.py
 	python3 -I infra/headroom/zai_window/test_zai_window.py
 	python3 -I infra/agent-host/test_install.py
+	@cd infra/ops-console/agent && for t in test_*.py; do python3 "$$t" || exit 1; done
 	python3 -I infra/agent-bridge/ab-back/test_server.py
-	@cd infra/agent-bridge/ab-pty && go test ./...
+	@if command -v go >/dev/null 2>&1; then cd infra/agent-bridge/ab-pty && go test ./...; else echo "check-infra: go не установлен — тесты ab-pty пропущены (CI их гоняет)"; fi
 	python3 infra/scripts/misc/done-index.py --check
 	python3 .claude/scripts/docs_linkcheck.py
 	@for f in infra/scripts/dev-ai/*.sh infra/scripts/dev-ai/lib/*.sh infra/scripts/dev/*.sh infra/agent-host/*.sh; do bash -n "$$f" || exit 1; done
