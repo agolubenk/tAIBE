@@ -273,22 +273,6 @@ export async function moveProjectInTx(
       .update(guardRunTable)
       .set({ workspaceId: targetWorkspaceId })
       .where(inArray(guardRunTable.taskId, projectTaskIds));
-    // session_work_state is keyed by (workspace_id, actor_id): a row that
-    // would collide with one the actor already has in the target goes first,
-    // the rest follow their cards.
-    await tx
-      .delete(sessionWorkStateTable)
-      .where(
-        and(
-          inArray(sessionWorkStateTable.taskId, projectTaskIds),
-          sql`EXISTS (SELECT 1 FROM session_work_state target WHERE target.workspace_id = ${targetWorkspaceId} AND target.actor_id = ${sessionWorkStateTable.actorId})`,
-        ),
-      );
-    await tx
-      .update(sessionWorkStateTable)
-      .set({ workspaceId: targetWorkspaceId })
-      .where(inArray(sessionWorkStateTable.taskId, projectTaskIds));
-
     // TB-326: what a session is doing now, the owner's approvals and the
     // journal are read per workspace too; the rows about the moved cards
     // go with them, or the new board never sees them and the old one keeps
