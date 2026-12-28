@@ -407,6 +407,13 @@ describe("@kaneo/redact", () => {
       ["an inner name after `(` in a value", `A_TOKEN=x(B_TOKEN=${key})`, key],
       ["a key after a bare colon", `f(api_key: ${key})`, key],
       ["an inner value of an annotation", `k: x_api_key==${key})`, key],
+      [
+        "capitalized words before `))`",
+        `f(g(CLIENT_SECRET=${phrase}))`,
+        phrase,
+      ],
+      ["a key of a TOKEN name before `))`", `f(g(GITHUB_TOKEN=${key}))`, key],
+      ["a lowercase key name before `))`", `f(g(api_key=${key}))`, key],
     ])("masks %s and keeps the `)`", (_name, input, secret) => {
       const result = redact(input);
       expect(result.hits).toHaveLength(1);
@@ -418,6 +425,11 @@ describe("@kaneo/redact", () => {
     it.each([
       ["an annotation", "function f(apiKey: ApiKeyUsageRow)"],
       ["an annotation of a SECRET name", "f(CLIENT_SECRET: SecretValue)"],
+      ["an annotation in nested calls", "f(g(apiKey: ApiKeyUsageRow))"],
+      [
+        "an annotation of a SECRET name in nested calls",
+        "f(g(CLIENT_SECRET: SecretValue))",
+      ],
       ["a call", "f(GITHUB_TOKEN=getToken())"],
       ["a camelCase variable", "f(GITHUB_TOKEN=githubToken)"],
       ["a dotted name", "f(CLIENT_SECRET=process.env.X)"],
@@ -426,6 +438,19 @@ describe("@kaneo/redact", () => {
       ["a short value", "f(api_key=abc)"],
     ])("leaves %s untouched", (_name, input) => {
       expect(redact(input).hits).toHaveLength(0);
+    });
+
+    // SE-207 (Control N1 on #546): the whole trailing run of `)` is cut.
+    it.each([
+      ["two", "f(g(CLIENT_SECRET=CorrectHorseBatteryStaple))"],
+      ["three", "f(g(h(CLIENT_SECRET=CorrectHorseBatteryStaple)))"],
+    ])("keeps the %s closing `)` of nested calls", (count, input) => {
+      const result = redact(input);
+      expect(result.hits).toHaveLength(1);
+      expect(result.text).toContain(
+        `[REDACTED:password_assignment]${")".repeat(count === "two" ? 2 : 3)}`,
+      );
+      expect(redact(result.text).hits).toHaveLength(0);
     });
   });
 
@@ -1077,6 +1102,7 @@ describe("@kaneo/redact", () => {
     "-----END KEY-----",
     "\n\n-----END KEY-----",
     "-----BEGIN KEY-----END KEY-----",
+    "CLIENT_SECRET=)))",
   ])("redacts 256 000 characters of %j in linear time", (unit) => {
     expectLinear(repeated(unit));
   });
