@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
 
@@ -823,27 +824,49 @@ class RealProcessTest(Base):
         res |= L.descendants({r[0]: L.Proc(r[0], r[1], r[2], "", "", "") for r in rows}, pid)
         return res - {pid}
 
+    def journal(self):
+        log = L.ldir() / f"{CHILD}.retire.log"
+        return log.read_text(encoding="utf-8") if log.exists() else ""
+
+    @contextmanager
+    def dump_on_failure(self):
+        """Печатать doomed и журнал сторожа при падении: без них нестабильный тест не разобрать."""
+        try:
+            yield
+        except AssertionError:
+            print(f"\ndoomed: {sorted(getattr(self, '_doomed', ()))}\n"
+                  f"журнал {L.ldir() / f'{CHILD}.retire.log'}:\n{self.journal()}", file=sys.stderr)
+            raise
+
     def test_successor_accepted_predecessor_gone(self):
-        pred = self.spawn(PARENT, "pred")
-        until = time.time() + 15  # под нагрузкой передний план retire (ps -A ≈0,4 с) ещё в группе — ждём, пока уйдёт
-        while len(doomed := self.group_and_kids(pred.pid) | {pred.pid}) != 4 and time.time() < until:
-            time.sleep(0.2)
-        self.assertEqual(len(doomed), 4, doomed)  # claude, sleep в группе, сирота в группе, потомок в своей группе
-        succ = self.spawn(CHILD, "succ")
-        text = self.wait_log("TERM")
-        time.sleep(0.5)
-        self.assertEqual([p for p in doomed if self.alive(p)], [], text)
-        self.assertTrue(self.alive(succ.pid), text)
-        self.assertTrue(any(self.alive(p) for p in self.group_and_kids(succ.pid)), text)
-        self.assertIn("окно не трогаю", text)
+        self._doomed = set()
+        with self.dump_on_failure():
+            pred = self.spawn(PARENT, "pred")
+            until = time.time() + 15  # под нагрузкой передний план retire (ps -A ≈0,4 с) ещё в группе — ждём, пока уйдёт
+            while len(doomed := self.group_and_kids(pred.pid) | {pred.pid}) != 4 and time.time() < until:
+                self._doomed = doomed
+                time.sleep(0.2)
+            self._doomed = doomed
+            self.assertEqual(len(doomed), 4, doomed)  # claude, sleep в группе, сирота в группе, потомок в своей группе
+            succ = self.spawn(CHILD, "succ")
+            self.wait_log("TERM")
+            time.sleep(0.5)
+            # Журнал после TERM может дописаться позже (гонка 1 из 26); хост под tmux — «панель», не «окно».
+            text = self.wait_log("не трогаю")
+            self.assertEqual([p for p in doomed if self.alive(p)], [], text)
+            self.assertTrue(self.alive(succ.pid), text)
+            self.assertTrue(any(self.alive(p) for p in self.group_and_kids(succ.pid)), text)
+            self.assertRegex(text, r"(окно|панель) не трогаю")
+            self.assertFalse((self.dir / "osa.log").exists(), "osascript не должен трогать окна")
 
     def test_successor_crashed_predecessor_kept(self):
-        pred = self.spawn(PARENT, "pred")
-        time.sleep(0.5)
-        self.spawn(CHILD, "crash")
-        text = self.wait_log("предшественника не трогаю")
-        self.assertIn("не жив", text)
-        self.assertTrue(self.alive(pred.pid), text)
+        with self.dump_on_failure():
+            pred = self.spawn(PARENT, "pred")
+            time.sleep(0.5)
+            self.spawn(CHILD, "crash")
+            text = self.wait_log("предшественника не трогаю")
+            self.assertIn("не жив", text)
+            self.assertTrue(self.alive(pred.pid), text)
 
 
 if __name__ == "__main__":
