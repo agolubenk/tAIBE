@@ -1,6 +1,10 @@
 # agent-bridges/ab — разбор встраивания
 
-> **Статус (2026-11-16):** 🟡 разобран; PR 1 (пропуск) — #447, PR 2 (tmux) — сервис поднят, PR на ревью. Источник — [agent-bridges/ab](https://github.com/agent-bridges/ab)
+> **Статус (2026-12-28):** ✅ фазы 1–3 (OPS-82 / OPS-96). Фаза 1 — PR 1 (пропуск, #447) и PR 2 (tmux); фаза 2 — форки
+> `ab-pty`/`ab-back`/`ab-front` в [`infra/agent-bridge/`](../../../infra/agent-bridge/README.md) (порт darwin, tmux-view-сессии,
+> история 64/256 КиБ, permessage-deflate, только WireGuard, без `admin/admin`); фаза 3 — установщик сервера
+> [`infra/agent-host/`](../../../infra/agent-host/README.md) (`agents.slice`, tmux в slice, `ab-pty` на `wg0`).
+> Источник — [agent-bridges/ab](https://github.com/agent-bridges/ab)
 > (+ `ab-pty`, `ab-back`, `ab-front`), MIT. Индекс и правила — [`../README.md`](../README.md).
 > Постановка владельца 16.11: «огромное количество окон, теряюсь; организовать работу на этом устройстве и на сервере;
 > чтобы ноутбук или сервер не сдохли; всё наше (Нерв, headroom, процессы tAIBE) работает как сейчас через терминалы,

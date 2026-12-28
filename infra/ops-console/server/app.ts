@@ -13,6 +13,7 @@ import { authRoutes } from './routes/auth'
 import { agentInstallRoutes, agentRoutes, cronRoutes } from './routes/agent'
 import { overviewRoutes } from './routes/overview'
 import { infraRoutes } from './routes/infra'
+import { vpnProfileRoutes } from './routes/vpn-profiles'
 import { monitorRoutes } from './routes/monitors'
 import { alertRoutes } from './routes/alerts'
 import { incidentRoutes } from './routes/incidents'
@@ -115,11 +116,13 @@ export function createApp() {
   app.route('/api/oq/v1', queueRoutes)
   app.get('/queue', pultPage)
   app.get('/queue/classic', queuePage)
+  app.get('/queue/pult', (c) => c.redirect('/queue', 301))
   app.get('/queue/assets/:name', queueAsset)
 
   const api = new Hono<AppEnv>()
   api.use('*', requireSession)
   api.route('/overview', overviewRoutes)
+  api.route('/infra', vpnProfileRoutes)
   api.route('/infra', infraRoutes)
   api.route('/monitors', monitorRoutes)
   api.route('/alerts', alertRoutes)
@@ -135,7 +138,8 @@ export function createApp() {
   api.route('/maintenance', maintenanceRoutes)
   app.route('/api', api)
 
-  app.notFound((c) => c.json({ error: 'Не найдено' }, 404))
+  // code: неизвестный путь — общий сбой клиента очереди, а не отказ по одному документу (TB-335).
+  app.notFound((c) => c.json({ error: 'Не найдено', code: 'not_found' }, 404))
   app.onError((err, c) => {
     if (err instanceof HTTPException) return c.json({ error: err.message }, err.status)
     if (isBusyError(err)) {

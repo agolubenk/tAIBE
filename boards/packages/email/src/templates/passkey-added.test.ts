@@ -66,7 +66,7 @@ describe("PasskeyAddedEmail (TB-31 R-6)", () => {
 
   it("puts the key name into the subject", () => {
     expect(passkeyAddedSubject("YubiKey", "en")).toBe(
-      "A passkey was added to your Kaneo account: YubiKey",
+      "A passkey was added to your tAI-Boards account: YubiKey",
     );
   });
 });

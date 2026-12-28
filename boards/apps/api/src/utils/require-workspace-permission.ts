@@ -1,5 +1,7 @@
 import { agent } from "@kaneo/permissions";
 import { and, eq, inArray } from "drizzle-orm";
+import { grantCovers, grantableOnly } from "../agent-grants/allowlist";
+import { grantedAgentPermissions } from "../agent-grants/granted-permissions";
 import type { Context, Next } from "hono";
 import { HTTPException } from "hono/http-exception";
 import db, { schema } from "../database";
@@ -79,6 +81,23 @@ function assertAgentMay(c: Context, permissions: PermissionMap) {
   }
 }
 
+// t-boards: an allowlisted action granted to this agent in this workspace,
+// while the agent's owner holds it there too (R-010). Checked after the API
+// key scope and workspace checks, so a grant never widens what they allow.
+async function agentGrantCovers(
+  c: Context,
+  workspaceId: string | undefined,
+  permissions: PermissionMap,
+) {
+  if (!workspaceId || !isAgentCaller(c) || !grantableOnly(permissions)) {
+    return false;
+  }
+  const userId = c.get("userId");
+  if (!userId) return false;
+  const granted = await grantedAgentPermissions(userId, workspaceId);
+  return grantCovers(granted, permissions);
+}
+
 export async function roleHasWorkspacePermission(
   workspaceId: string,
   role: string,
@@ -111,11 +130,16 @@ export async function hasWorkspacePermission(
   if (scope && !satisfies(scope, permissions)) {
     return false;
   }
-  if (!agentMay(c, permissions)) return false;
+  let granted = false;
+  if (!agentMay(c, permissions)) {
+    granted = await agentGrantCovers(c, workspaceId, permissions);
+    if (!granted) return false;
+  }
 
   if (await isInstanceAdmin(c)) {
     return true;
   }
+  if (granted) return true;
 
   const { roles, stored } = await memberRoles(c, workspaceId);
   return rolesAllow(roles, stored, permissions);
@@ -137,11 +161,16 @@ export async function workspacePermissionChecker(
   const { roles, stored } = isAdmin
     ? { roles: [], stored: [] }
     : await memberRoles(c, workspaceId);
+  const agentId = isAgentCaller(c) ? c.get("userId") : undefined;
+  const granted = agentId
+    ? await grantedAgentPermissions(agentId, workspaceId)
+    : new Set<string>();
 
   return (permissions) => {
     if (scope && !satisfies(scope, permissions)) return false;
-    if (!agentMay(c, permissions)) return false;
-    return isAdmin || rolesAllow(roles, stored, permissions);
+    const viaGrant = grantCovers(granted, permissions);
+    if (!viaGrant && !agentMay(c, permissions)) return false;
+    return isAdmin || viaGrant || rolesAllow(roles, stored, permissions);
   };
 }
 
@@ -193,8 +222,12 @@ export function requireWorkspacePermission(permissions: PermissionMap) {
     }
 
     assertApiKeyScope(c, permissions);
-    assertAgentMay(c, permissions);
     assertKeyReachesWorkspace(c, workspaceId);
+    let granted = false;
+    if (!agentMay(c, permissions)) {
+      granted = await agentGrantCovers(c, workspaceId, permissions);
+      if (!granted) assertAgentMay(c, permissions);
+    }
 
     if (await isInstanceAdmin(c)) {
       return next();
@@ -203,6 +236,7 @@ export function requireWorkspacePermission(permissions: PermissionMap) {
     if (!c.get("userId")) {
       throw new HTTPException(401, { message: "Unauthorized" });
     }
+    if (granted) return next();
 
     const { roles, stored } = await memberRoles(c, workspaceId);
     if (!rolesAllow(roles, stored, permissions)) {

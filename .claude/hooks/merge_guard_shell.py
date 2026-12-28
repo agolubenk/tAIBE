@@ -13,12 +13,13 @@ import shlex
 
 from merge_guard_comments import CHANGED, comment_char_may_change, comment_char_seen, comment_readings, strip_comments  # noqa: F401 хуку
 from merge_guard_files import open_regular
-from merge_guard_vars import (ASSIGN, LOST, SHELL_WORDS, SUBST, dir_vars, expand_vars, is_lost, note_vars,  # noqa: F401
-                              substitute, words)  # dir_vars, expand_vars, note_vars, substitute, LOST, is_lost — и хуку
+from merge_guard_vars import (ASSIGN, LOST, PWD_PHYS, QCLOSE, QOPEN, QSPACE, SHELL_WORDS, SUBST, clean, dir_vars,  # noqa: F401
+                              expand_vars, is_lost, note_vars, substitute, words)  # … — и хуку
 from merge_guard_expand import NAMES_MAX, brace_words  # раскрытия до запуска
 from merge_guard_heredoc import cut_heredocs, heredoc_text, join_lines  # noqa: F401 — и для хука (SE-83)
 
 PROC = SUBST + "P"  # на месте <(…) и =(…): PROC + номер в списке подстановок — файл с выводом этой команды
+HERE = "\0herestring "  # в sources: текст here-string (bash <<< '…'), не файл
 SUBST_AT = re.compile(rf"{SUBST}C(\d+)x")  # на месте $(…) и `…`: SUBST, C, номер в списке подстановок, x (subst_code)
 CURRENT = "MGHEAD"  # на месте $(git branch --show-current): текущая ветка папки, где выполняется shell
 SEPARATORS = set(";&|()<>\n")
@@ -29,7 +30,12 @@ SHELLS = {"bash", "sh", "zsh", "dash"}
 # `$(…)`, которая печатает текущую ветку: на её место — CURRENT, остальные подстановки в цели push — «не видно куда».
 CURRENT_BRANCH = re.compile(r"\s*git\s+(branch\s+--show-current|rev-parse\s+--abbrev-ref\s+HEAD"
                             r"|symbolic-ref\s+(-q\s+)?--short(\s+-q)?\s+HEAD)\s*")
-PWD_CMD = re.compile(r"\s*pwd(\s+-[LP])?\s*")  # `$(pwd)`, `` `pwd` `` — папка shell: на их место — ${PWD}
+PWD_CMD = re.compile(r"\s*pwd(\s+(?:-[LPe]+|--physical|--logical))?\s*")  # `$(pwd)` — папка shell: на их место — ${PWD}
+
+
+def pwd_ref(opt):
+    """На место `$(pwd [-L|-P])`: `${PWD}` (логический), ``${MGPWDP}`` — физический путь (SE-183), его даёт dir_vars."""
+    return "${" + PWD_PHYS + "}" if opt and ("P" in opt or "phys" in opt) else "${PWD}"
 
 
 def _subst_end(cmd, i):
@@ -77,8 +83,8 @@ def cut_substitutions(cmd, quotes=True):
             body = cmd[i + 2:end]
             if cmd[i] == "$" and CURRENT_BRANCH.fullmatch(body):
                 out.append(CURRENT)
-            elif cmd[i] == "$" and PWD_CMD.fullmatch(body):
-                out.append("${PWD}")
+            elif cmd[i] == "$" and (pw := PWD_CMD.fullmatch(body)):
+                out.append(pwd_ref(pw.group(1)))
             else:
                 out.append(f"{PROC}{len(inner)}" if cmd[i] in "<=" else f"{SUBST}C{len(inner)}x")
                 inner.append(body)
@@ -87,8 +93,8 @@ def cut_substitutions(cmd, quotes=True):
         elif c == "`":
             end = cmd.find("`", i + 1)
             end = len(cmd) if end < 0 else end
-            if PWD_CMD.fullmatch(cmd[i + 1:end]):
-                out.append("${PWD}")
+            if pw := PWD_CMD.fullmatch(cmd[i + 1:end]):
+                out.append(pwd_ref(pw.group(1)))
             else:
                 out.append(f"{SUBST}C{len(inner)}x")
                 inner.append(cmd[i + 1:end])
@@ -104,8 +110,186 @@ FD = re.compile(r"(?<![^\s;&|(])\d+(?=[<>])")  # `0<f`, `2>&1`: номер де�
 NL_REDIRECT = re.compile(r"(?<=\n)(?=[<>])")
 
 
+VAR_TOKEN = re.compile(r"\$\{[^}]*\}|\$[A-Za-z_]\w*")
+ANSI_SIMPLE = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n", "r": "\r", "t": "\t",
+               "v": "\v", "\\": "\\", "'": "'", '"': '"', "?": "?"}
+
+
+def _ansi_decode(text):
+    """Тело `$'…'` bash: escape-последовательности ANSI-C (SE-182)."""
+    out, i = [], 0
+    while i < len(text):
+        c = text[i]
+        if c != "\\":
+            out.append(c)
+            i += 1
+            continue
+        i += 1
+        if i >= len(text):
+            out.append("\\")
+            break
+        e, i = text[i], i + 1
+        if e in ANSI_SIMPLE:
+            out.append(ANSI_SIMPLE[e])
+        elif e in "x":
+            m = re.match(r"[0-9a-fA-F]{1,2}", text[i:])
+            if m:
+                out.append(chr(int(m.group(0), 16)))
+                i += len(m.group(0))
+            else:
+                out.append("\\x")
+        elif e in "01234567":
+            m = re.match(r"[0-7]{0,2}", text[i:])
+            out.append(chr(int(e + m.group(0), 8)))
+            i += len(m.group(0))
+        elif e in "uU":
+            n = 4 if e == "u" else 8
+            m = re.match(rf"[0-9a-fA-F]{{1,{n}}}", text[i:])
+            if m and int(m.group(0), 16) <= 0x10FFFF:
+                out.append(chr(int(m.group(0), 16)))
+                i += len(m.group(0))
+            else:
+                out.append("\\" + e)
+        elif e == "c" and i < len(text):
+            out.append(chr(ord(text[i]) & 0x1F))
+            i += 1
+        else:
+            out.append("\\" + e)
+    return "".join(out)
+
+
+def _prepare(cmd):
+    """Кавычки до shlex: ANSI-C `$'…'` (SE-182), метки кавычек (значение в кавычках не делится, SE-137) и граница
+    имени переменной после кавычки или `\\` (SE-185)."""
+    if not re.search(r"[$'\"\\]", cmd):
+        return cmd
+    out, i, quote = [], 0, None
+    while i < len(cmd):
+        c = cmd[i]
+        if quote == "'":
+            out.append(c)
+            if c == "'":
+                quote = None
+            i += 1
+            continue
+        if c == "\\":
+            out.append(cmd[i:i + 2])
+            i += 2
+            continue
+        if quote == '"':
+            if c == " ":
+                out.append(QSPACE)
+                i += 1
+                continue
+            if c == '"':
+                quote = None
+                out.append(c)
+                i += 1
+                continue
+            if c == "$":
+                m = VAR_TOKEN.match(cmd, i)
+                if m:
+                    ref = m.group(0)
+                    if not ref.startswith("${") and cmd[m.end():m.end() + 1] in ("'", '"', "\\"):
+                        ref = "${" + ref[1:] + "}"
+                    out.append(QOPEN + ref + QCLOSE)
+                    i = m.end()
+                    continue
+            out.append(c)
+            i += 1
+            continue
+        if c in ("'", '"'):
+            quote = c
+            out.append(c)
+            i += 1
+            continue
+        if c == "$" and cmd.startswith("$'", i):
+            j = i + 2
+            while j < len(cmd):
+                if cmd[j] == "\\":
+                    j += 2
+                    continue
+                if cmd[j] == "'":
+                    break
+                j += 1
+            if j < len(cmd):
+                out.append(shlex.quote(_ansi_decode(cmd[i + 2:j])))
+                i = j + 1
+                continue
+        if c == "$":
+            m = VAR_TOKEN.match(cmd, i)
+            if m:
+                ref = m.group(0)
+                if not ref.startswith("${") and cmd[m.end():m.end() + 1] in ("'", '"', "\\"):
+                    ref = "${" + ref[1:] + "}"
+                out.append(ref)
+                i = m.end()
+                continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+OPS = re.compile(r"\(\)|<<<|<<-|<<|>>|<>|<&|>&|>\||&&|\|\||;;&|;;|;&|\|&|&>>|&>|[;&|()<>\n]")
+
+
+def split_ops(token):
+    """Разделитель, склеенный с редиректом (`;<`, `|<`, `&&<`, `;>`): каждый оператор — отдельным словом (SE-149)."""
+    if not token or not set(token) <= SEPARATORS:
+        return [token]
+    out, i = [], 0
+    while i < len(token):
+        m = OPS.match(token, i)
+        out.append(m.group(0) if m else token[i])
+        i += m.end() - i if m else 1
+    return out
+
+
+ARRAY_HEAD = re.compile(r"[A-Za-z_]\w*(?:\[[^\]\n]*\])?\+?=[ \t]*\(")
+
+
+def _array_words(cmd):
+    """`A=(a b c)`, `A+=(x)`, `A[i]=(…)` — одно слово: скобки литерала массива не делят команду (SE-202)."""
+    if "=(" not in cmd:
+        return cmd
+    out, i = [], 0
+    while i < len(cmd):
+        c = cmd[i]
+        if c in "'\"`":
+            j = cmd.find(c, i + 1)
+            j = len(cmd) if j < 0 else j + 1
+            out.append(cmd[i:j])
+            i = j
+            continue
+        if c == "\\":
+            out.append(cmd[i:i + 2])
+            i += 2
+            continue
+        if (i == 0 or cmd[i - 1] in " \t\n;&|(") and (c.isalpha() or c == "_"):
+            m = ARRAY_HEAD.match(cmd, i)
+            if m:
+                depth, j = 1, m.end()
+                while j < len(cmd) and depth:
+                    if cmd[j] == "\\":
+                        j += 2
+                        continue
+                    if cmd[j] in "'\"`":
+                        k = cmd.find(cmd[j], j + 1)
+                        j = len(cmd) if k < 0 else k + 1
+                        continue
+                    depth += (cmd[j] == "(") - (cmd[j] == ")")
+                    j += 1
+                if not depth:
+                    out.append(shlex.quote(cmd[i:j]))
+                    i = j
+                    continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
 def _lexer(cmd):
-    cmd = re.sub(r"\$\{\(([^()]*)\)", r"${#\1#", FD.sub("", cmd))
+    cmd = _prepare(_array_words(re.sub(r"\$\{\(([^()]*)\)", r"${#\1#", FD.sub("", cmd))))
     lex = shlex.shlex(cmd, posix=True, punctuation_chars=";&|()<>\n")
     lex.whitespace = " \t\r"
     lex.whitespace_split = True
@@ -115,7 +299,7 @@ def _lexer(cmd):
 
 def tokenize(cmd):
     """Слова и разделители; флаги zsh `${(L)G}` — `${#L#G}`: скобки внутри не делят слово, имя не подставляется."""
-    return list(_lexer(cmd))
+    return [p for t in _lexer(cmd) for p in split_ops(t)]
 
 
 def case_filter(tokens):
@@ -169,7 +353,7 @@ def split_commands(tokens):
     и у `<&` (чужой дескриптор) — что придёт на stdin, не видно. `<>` открывает файл и на stdin, и на запись.
     Уровень — глубина подоболочек `( … )` у команды, дно — самая мелкая глубина после предыдущей команды: всё, что
     глубже дна, закрылось, и папка shell там — как до открытия."""
-    argv, targets, sources, piped, skip = [], [], [], False, None
+    argv, targets, sources, piped, skip, hs = [], [], [], False, None, False
     depth = floor = 0
     mark = None
     for t in (p for x in case_filter(tokens) for p in (NL_REDIRECT.split(x) if set(x) <= SEPARATORS else (x,))):
@@ -177,11 +361,11 @@ def split_commands(tokens):
             depth = max(0, depth + t.count("(") - t.count(")"))
             floor = min(floor, depth)
             if t == "<>":
-                skip = "both"
+                skip, hs = "both", False
             elif ">" in t:
-                skip = "target"
+                skip, hs = "target", False
             elif "<" in t:
-                skip = "source" if t == "<" else "string"
+                skip, hs = ("source" if t == "<" else "string"), t == "<<<"
                 if t in ("<<<", "<&"):
                     sources.append(None)
                     if mark is None:  # `⏎<<<` без слова — команда и без слова: уровень нужен (линза backend 6910273773)
@@ -190,7 +374,7 @@ def split_commands(tokens):
                 if argv or targets or sources:
                     yield argv, targets, sources, piped, mark if t.strip("\n") not in ("|", "|&", "&") else (
                         mark[0], mark[1] + 1)
-                argv, targets, sources, skip, mark = [], [], [], None, None
+                argv, targets, sources, skip, mark, hs = [], [], [], None, None, False
                 piped = t.replace("\n", "") in ("|", "|&")
             continue
         if mark is None:
@@ -199,16 +383,21 @@ def split_commands(tokens):
             targets.append(t)
         if skip in ("source", "both"):
             sources.append(t)
+        elif skip == "string" and hs:
+            if sources and sources[-1] is None:
+                sources[-1] = HERE + t
+            else:
+                sources.append(HERE + t)
         elif skip is None:
             argv.append(t)
-        skip = None
+        skip, hs = None, False
     if argv or targets or sources:
         yield argv, targets, sources, piped, mark
 
 
 def normalize(argv):
     """Команда без префиксов (см. strip_prefix), первое слово — без пути: `/opt/homebrew/bin/gh` → `gh`."""
-    rest = strip_prefix(argv)
+    rest = [clean(x) for x in strip_prefix(argv)]
     return [command_name(rest[0])] + rest[1:] if rest else []
 
 
@@ -218,7 +407,7 @@ def command_name(word):
     на APFS `GIT` и `Gh` — те же git и gh (SE-145). Имя с `$` и подстановкой — как есть: в нём имя переменной.
     Встроенные команды shell регистр различают — для них exact_name (SE-90)."""
     base = exact_name(word)
-    return base.lower() if re.fullmatch(r"[\w.+-]+", base) and SUBST not in base else base
+    return base.casefold() if re.fullmatch(r"[\w.+-]+", base) and SUBST not in base else base
 
 
 @lru_cache(maxsize=8192)
@@ -336,7 +525,12 @@ def launch_args(a):
                 if fam != "sh":  # остаток связки или следующий аргумент — сам код, а не файл
                     i += k == len(x)
                     return code, stdin, None, None, i
-            elif ch in valued and fam == "sh":
+            elif ch in valued and fam == "sh":  # bash: `-o`/`-O` берут следующий аргумент, остаток связки — флаги
+                if command_name(a[0]) == "zsh":  # zsh: `-O` — флаг, у `-o` остаток связки — имя опции (`-onocorrect`, SE-85)
+                    if ch == "O":
+                        continue
+                    if x[k:]:
+                        break
                 i += 1
             elif ch in valued:
                 value = x[k:] or (a[i] if i < len(a) else "")
@@ -442,21 +636,41 @@ def subst_code(code, bodies, cwd, stale):
     return SUBST_AT.sub(put, code), unseen
 
 
-def syntax_only(opts):
+def syntax_only(opts, zsh=False):
     """Оболочка только проверит синтаксис файла (`bash -n x.sh`, `-o noexec`): `-n`/`+n` и `-o`/`+o noexec` bash
     применяет по порядку, решает последнее (`-n +n`, `+no noexec` — запуск, сверено с bash 3.2); интерактивный bash
-    (`-i`, `--rcfile`, `--init-file`) `-n` не слушает. opts — слова до файла скрипта."""
-    on, names = False, []  # names — знак у каждого `o` связки, `None` у `O`: их значения идут следующими словами
+    (`-i`, `--rcfile`, `--init-file`) `-n` не слушает. opts — слова до файла скрипта. zsh (SE-85, сверено с zsh 5.9):
+    остаток связки после `o` — имя опции (`-onocorrect` — не `-n`, `-fonoexec` — noexec), `-O` — флаг без значения,
+    регистр, `_` и `-` в имени не важны, `exec` — обратная к noexec опция (`-n -o exec`, `-n --exec` — запуск)."""
+
+    def after(sign, name, on):  # noexec после опции `name` со знаком `-`/`+`; `None` — у bash `-O`, значение — shopt
+        if zsh:
+            return {"noexec": sign == "-", "exec": sign == "+"}.get(re.sub(r"[-_]", "", name.lower()), on)
+        return sign == "-" if sign and name == "noexec" else on
+
+    on, names = False, []  # names — знак у каждого `o` связки (у bash и `None` у `O`): значения — следующими словами
     for x in opts:
         if names:
-            sign = names.pop(0)
-            on = sign == "-" if sign and x == "noexec" else on
+            on = after(names.pop(0), x, on)
+        elif zsh and x[:2] == "--" and x[2:]:  # `--no-exec`, `--EXEC` — опция по имени
+            on = after("-", x[2:], on)
         elif x in ("--rcfile", "--init-file") or re.fullmatch(r"[-+][a-zA-Z]*i[a-zA-Z]*", x):
             return False
-        elif re.fullmatch(r"[-+][a-zA-Z]+", x):
-            on = x[0] == "-" if "n" in x else on
-            names += [x[0] if c == "o" else None for c in x[1:] if c in "oO"]
+        elif re.fullmatch(r"[-+][a-zA-Z_]+", x):  # `_` — в имени опции zsh (`-oNO_EXEC`)
+            cut = re.search(r"o.", x[1:]) if zsh else None
+            flags, value = (x[:cut.start() + 2], x[cut.start() + 2:]) if cut else (x, None)
+            on = x[0] == "-" if "n" in flags else on
+            names += [x[0] if c == "o" else None for c in flags[1:] if c == "o" or c == "O" and not zsh]
+            if value is not None:
+                on = after(names.pop(), value, on)
     return on
+
+
+def comments_off(a):
+    """zsh с интерактивным режимом (SE-85): у него `interactive_comments` выключен, и `#` в строках со stdin — буква
+    (`zsh -i < y.sh`, `cat y.sh | zsh -fi`). См. zsh_interactive (merge_guard_comments)."""
+    from merge_guard_comments import zsh_interactive  # comments импортирует этот модуль
+    return bool(a) and command_name(a[0]) == "zsh" and zsh_interactive(["zsh"] + [clean(x) for x in a[1:]])
 
 def write_windows(chunk, write_re):
     """Куски кода вокруг каждой записи (OPS-147): от `;`/перевода строки до следующего. Защищённый путь в другом
@@ -468,3 +682,124 @@ def write_windows(chunk, write_re):
         start = part.end()
     spans.append((start, len(chunk)))
     return [chunk[a:b] for m in write_re.finditer(chunk) for a, b in [next(((a, b) for a, b in spans if a <= m.start() <= b), (0, len(chunk)))]]
+
+
+def here_code(sources, env):
+    """(источники-файлы, тексты here-string): `bash <<< '…'` — код виден и разбирается (SE-150)."""
+    plain, codes = [], []
+    for f in sources or []:
+        if isinstance(f, str) and f.startswith(HERE):
+            codes += [" ".join(v) for v in expand_vars([f[len(HERE):]], env)[0]]
+        else:
+            plain.append(f)
+    return plain, codes
+
+
+def echo_code(argvs):
+    """Что напечатает предыдущая стадия конвейера, если это echo/printf: её код — текст для читателя (SE-150)."""
+    out = []
+    for a in argvs or []:
+        if not a:
+            return []
+        cmd, args = command_name(a[0]), list(a[1:])
+        if cmd == "echo":
+            esc = any(re.fullmatch(r"-[neE]+", x) and "e" in x.lower() for x in args)
+            args = [x for x in args if not re.fullmatch(r"-[neE]+", x)]
+            out.append(_ansi_decode(" ".join(args)) if esc else " ".join(args))
+        elif cmd == "printf":
+            while args and args[0] in ("--", "-v"):
+                args = args[1:] if args[0] == "--" else args[2:]
+            fmt = args[0] if args else ""
+            vals = list(args[1:])
+            parts, text, i = [], fmt, 0
+            while i < len(text):
+                if text.startswith("%%", i):
+                    parts.append("%")
+                    i += 2
+                elif text.startswith("%s", i):
+                    parts.append(vals.pop(0) if vals else "")
+                    i += 2
+                elif text.startswith("%b", i):
+                    parts.append(_ansi_decode(vals.pop(0) if vals else ""))
+                    i += 2
+                else:
+                    parts.append(text[i])
+                    i += 1
+            out.append(_ansi_decode("".join(parts)))
+        else:
+            return []
+    return out
+
+def reads_stdin_code(a):
+    """Какой разбор нужен команде, читающей код со stdin: "shell", "interp" или None."""
+    fam = launcher(a[0]) if a else None
+    if fam is None:
+        return None
+    code, stdin, first, module, end = launch_args(a)
+    if code:
+        return None
+    if fam == "sh":
+        return "shell" if stdin or first is None else None
+    return "interp" if first is None and module is None else None
+
+
+def _dq_escape(value):
+    return re.sub(r"([\\\"$`])", r"\\\1", value)
+
+
+def expand_positionals(code, params):
+    """`sh -c КОД ИМЯ АРГ…`: $0/$1…, `$@`/`$*` — из аргументов после кода (SE-184)."""
+    rest = params[1:]
+    joined_raw = " ".join(rest)
+    joined_quoted = " ".join(shlex.quote(x) for x in rest)
+    out, i, quote = [], 0, None
+    while i < len(code):
+        c = code[i]
+        if quote == "'":
+            if c == "'":
+                quote = None
+            out.append(c)
+            i += 1
+            continue
+        if c == "\\":
+            out.append(code[i:i + 2])
+            i += 2
+            continue
+        if c == '"':
+            if quote == '"':
+                quote = None
+            else:
+                quote = '"'
+            out.append(c)
+            i += 1
+            continue
+        if c == "$":
+            m = re.match(r"\$(?:(\{)?([@*])(\})?|\{([1-9]\d*)\}|([1-9]))", code[i:])
+            if m:
+                if m.group(2):
+                    if quote == '"' and code[i + m.end():i + m.end() + 1] == '"':
+                        if out and out[-1] == '"':
+                            out.pop()
+                            prev = out[-1] if out else ""
+                            out.append(joined_raw if prev in ("", " ", "\t", ";", "|", "&", "(", "\n") else
+                                       shlex.quote(" ".join(rest)))
+                            quote = None
+                            i += m.end() + 1
+                            continue
+                        out.append(joined_quoted)
+                    else:
+                        out.append(joined_quoted if quote == '"' else joined_raw)
+                else:
+                    k = int(m.group(4) or m.group(5))
+                    val = params[k] if k < len(params) else ""
+                    out.append(_dq_escape(val) if quote == '"' else val)
+                i += m.end()
+                continue
+        out.append(c)
+        i += 1
+    return "".join(out)
+
+
+def reader_key(tokens):
+    """Ключ читателя heredoc: `${f}` (после снятия кавычек, _prepare) и `$f` (слово до раскрытия) — то же имя (SE-188)."""
+    return [re.sub(r"\$\{([^\W\d]\w*)\}", r"$\1", x) for x in tokens]

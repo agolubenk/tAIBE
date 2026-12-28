@@ -135,6 +135,9 @@ const itemSchema = z
     repo: z.string().regex(/^[\w.-]{1,100}\/[\w.-]{1,100}$/, 'repo — репозиторий PR, owner/name').optional(),
     mergeMethod: z.enum(['merge', 'squash']).optional(),
     subject: z.string().min(1).max(300).regex(/^[^\r\n]+$/, 'subject — заголовок коммита одной строкой').optional(),
+    // Мёрж: кто вливает — агент (сессия) или владелец. При executor: 'agent' кнопку «Влить» не показывают, а
+    // POST /merge отказывает: двойного действия на проде не будет. Нет поля — владелец (как раньше).
+    executor: z.enum(['agent', 'owner']).optional(),
     inbox: inboxSchema.optional(),
     // Решение о сроках d-…-due… (TB-112): дата переноса каждой строки из rows. Её видит владелец; позже неё агент
     // срок строки не сдвинет (plan-end.ts).
@@ -195,6 +198,8 @@ const checkSchema = z
       .max(10)
       .optional(),
     dates: answerDates.nullable().optional(),
+    /** Важность пункта у владельца: сортирует очередь и «Приоритеты» на странице. */
+    priority: z.enum(['urgent', 'high', 'medium', 'low']).optional(),
     at: z.string().max(40).optional(),
     agentStatus: z.enum(AGENT_STATUSES).optional(),
     agentNote: z.string().max(2000).optional(),
@@ -340,13 +345,13 @@ function authorize(actor: Actor, collection: Collection, before: Record<string, 
       const heir = held && lineHeir
       if (held && by !== prevBy && !(heir && (ctx.takeover === prevBy || ctx.release))) {
         throw apiError(409, !by
-          ? `Пункт ведёт ${prevBy}. Если это вы — передайте session (имя своей сессии)`
+          ? `Пункт ведёт ${prevBy}. Если это вы — передайте session (свою линию, а без линии — имя сессии)`
           : heir
             ? `Пункт ведёт ${prevBy} — ваша линия его наследник: передайте takeover: «${prevBy}» (старый MCP поле не знает — переподключите /mcp)`
             : `Пункт уже ведёт ${prevBy} — возьмите другой или договоритесь с этой сессией. Если это вы под прежним именем — передайте session: «${prevBy}» как есть`)
       }
       if (!by && CLAIMED.includes(String(incoming.agentStatus))) {
-        throw apiError(422, 'Входящее берут с session — имя своей сессии (oq_agent_status). Старый MCP без session: переподключите /mcp')
+        throw apiError(422, 'Входящее берут с session — своя линия r.<…>, а без линии — имя сессии (oq_agent_status). Старый MCP без session: переподключите /mcp')
       }
     }
     return
@@ -398,7 +403,7 @@ export async function writeDocIn(
   }
   // Имя сессии — не пустое; проверяется присланное, а не сохранённое: старый документ с пустым именем не блокирует ответ.
   if (collection === 'checks' && 'agentBy' in data && !(typeof data.agentBy === 'string' && /\S/.test(data.agentBy))) {
-    throw apiError(422, 'agentBy — имя сессии (линия), не пустое')
+    throw apiError(422, 'agentBy — линия сессии r.<…> (или её имя), не пустое')
   }
   const row = await w.doc(collection, id)
   // Чужой продукт — 404 до любых других проверок: ни версия, ни права по полям не раскрывают, что документ есть.

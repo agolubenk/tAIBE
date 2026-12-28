@@ -1,3 +1,4 @@
+import { ApiError } from "../../errors/api-error";
 import {
   FETCHED_SOURCE_CHUNKS_MAX,
   SOURCE_TEXT_MAX,
@@ -42,31 +43,48 @@ export async function addLinkSource(
   input: string,
   addedBy?: SourceAuthor,
 ) {
-  const url = linkRef(input);
-  const fetched = await withLinkSlot(workspaceId, () => fetchLink(url));
-  const page = linkSourceText(url, fetched);
-  if (!page.body) {
-    throw linkRefusal(
-      422,
-      "LINK_EMPTY",
-      "The page has no text to add; it may need JavaScript to show it.",
-    );
+  try {
+    const url = linkRef(input);
+    const fetched = await withLinkSlot(workspaceId, () => fetchLink(url));
+    const page = await linkSourceText(url, fetched);
+    if (!page.body) {
+      throw linkRefusal(
+        422,
+        "LINK_EMPTY",
+        "The page has no text to add; it may need JavaScript to show it or be an image-only PDF.",
+      );
+    }
+    if (page.text.length > SOURCE_TEXT_MAX) {
+      throw linkRefusal(
+        413,
+        "LINK_TOO_LARGE",
+        `The page text is longer than ${SOURCE_TEXT_MAX} characters.`,
+      );
+    }
+    const stored = await upsertSource({
+      workspaceId,
+      kind: "link",
+      ref: url.href,
+      title: page.title,
+      text: page.text,
+      maxChunks: FETCHED_SOURCE_CHUNKS_MAX,
+      addedBy,
+    });
+    return {
+      ...stored,
+      kind: "link" as const,
+      ref: url.href,
+      title: page.title,
+    };
+  } catch (error) {
+    // TB-257: the share of refused links is measured by refusal code from the
+    // API log; the URL is not logged.
+    if (error instanceof ApiError && error.code.startsWith("LINK_")) {
+      console.warn("Notebook link refused", {
+        code: error.code,
+        workspaceId,
+      });
+    }
+    throw error;
   }
-  if (page.text.length > SOURCE_TEXT_MAX) {
-    throw linkRefusal(
-      413,
-      "LINK_TOO_LARGE",
-      `The page text is longer than ${SOURCE_TEXT_MAX} characters.`,
-    );
-  }
-  const stored = await upsertSource({
-    workspaceId,
-    kind: "link",
-    ref: url.href,
-    title: page.title,
-    text: page.text,
-    maxChunks: FETCHED_SOURCE_CHUNKS_MAX,
-    addedBy,
-  });
-  return { ...stored, kind: "link" as const, ref: url.href, title: page.title };
 }

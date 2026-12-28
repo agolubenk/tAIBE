@@ -12,9 +12,9 @@ describe("MagicLinkEmail", () => {
         locale: "ru-RU",
       }),
     );
-    expect(html).toContain("Вход в Kaneo");
-    expect(html).toContain("Письмо безопасности Kaneo");
-    expect(html).not.toContain("Sign in to Kaneo");
+    expect(html).toContain("Вход в tAI-Boards");
+    expect(html).toContain("Письмо безопасности tAI-Boards");
+    expect(html).not.toContain("Sign in to tAI-Boards");
   });
 
   it("falls back to English for a locale it does not speak", async () => {
@@ -24,7 +24,7 @@ describe("MagicLinkEmail", () => {
         locale: "ja-JP",
       }),
     );
-    expect(html).toContain("Sign in to Kaneo");
-    expect(html).toContain("Kaneo security email");
+    expect(html).toContain("Sign in to tAI-Boards");
+    expect(html).toContain("tAI-Boards security email");
   });
 });

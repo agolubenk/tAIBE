@@ -377,4 +377,191 @@ describe("API integration: task comments", () => {
 
     expect(response.status).toBeGreaterThanOrEqual(400);
   });
+
+  it("answers 403 when another user edits someone else's comment", async () => {
+    const member = await createWorkspaceMember();
+    const other = await createWorkspaceMember();
+    await db.insert(schema.workspaceUserTable).values({
+      workspaceId: member.workspace.id,
+      userId: other.user.id,
+      role: "member",
+      joinedAt: new Date(),
+    });
+    const { project, columns } = await createProjectFixture({
+      workspaceId: member.workspace.id,
+    });
+    const [task] = await db
+      .insert(schema.taskTable)
+      .values({
+        projectId: project.id,
+        title: "Foreign comment edit",
+        status: "to-do",
+        columnId: columns.todo.id,
+        priority: "medium",
+        number: 1,
+        position: 1,
+      })
+      .returning();
+    const [comment] = await db
+      .insert(schema.activityTable)
+      .values({
+        taskId: task.id,
+        type: "comment",
+        userId: member.user.id,
+        content: "Mine",
+      })
+      .returning();
+
+    mockAuthenticatedSession(other.user);
+    const { app } = createApp();
+    const response = await app.request(`/api/comment/${comment!.id}`, {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ content: "Hijacked" }),
+    });
+
+    expect(response.status).toBe(403);
+    expect((await response.json()).message).toBe(
+      "Not the author of this comment",
+    );
+    const [stored] = await db
+      .select()
+      .from(schema.activityTable)
+      .where(eq(schema.activityTable.id, comment!.id));
+    expect(stored?.content).toBe("Mine");
+  });
+
+  it("answers 403 when another user deletes someone else's comment", async () => {
+    const member = await createWorkspaceMember();
+    const other = await createWorkspaceMember();
+    await db.insert(schema.workspaceUserTable).values({
+      workspaceId: member.workspace.id,
+      userId: other.user.id,
+      role: "member",
+      joinedAt: new Date(),
+    });
+    const { project, columns } = await createProjectFixture({
+      workspaceId: member.workspace.id,
+    });
+    const [task] = await db
+      .insert(schema.taskTable)
+      .values({
+        projectId: project.id,
+        title: "Foreign comment delete",
+        status: "to-do",
+        columnId: columns.todo.id,
+        priority: "medium",
+        number: 1,
+        position: 1,
+      })
+      .returning();
+    const [comment] = await db
+      .insert(schema.activityTable)
+      .values({
+        taskId: task.id,
+        type: "comment",
+        userId: member.user.id,
+        content: "Mine",
+      })
+      .returning();
+
+    mockAuthenticatedSession(other.user);
+    const { app } = createApp();
+    const response = await app.request(`/api/comment/${comment!.id}`, {
+      method: "DELETE",
+    });
+
+    expect(response.status).toBe(403);
+    const [stored] = await db
+      .select()
+      .from(schema.activityTable)
+      .where(eq(schema.activityTable.id, comment!.id));
+    expect(stored).toBeDefined();
+  });
+
+  it("returns the same comment for a repeated Idempotency-Key", async () => {
+    const member = await createWorkspaceMember();
+    const { project, columns } = await createProjectFixture({
+      workspaceId: member.workspace.id,
+    });
+    const [task] = await db
+      .insert(schema.taskTable)
+      .values({
+        projectId: project.id,
+        title: "Idempotent comment",
+        status: "to-do",
+        columnId: columns.todo.id,
+        priority: "medium",
+        number: 1,
+        position: 1,
+      })
+      .returning();
+
+    mockAuthenticatedSession(member.user);
+    const { app } = createApp();
+    const send = () =>
+      app.request(`/api/comment/${task!.id}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Idempotency-Key": "idea51-comment-1",
+        },
+        body: JSON.stringify({ content: "One comment" }),
+      });
+
+    const [first, second] = await Promise.all([send(), send()]);
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    expect((await second.json()).id).toBe((await first.json()).id);
+
+    const comments = await db
+      .select()
+      .from(schema.activityTable)
+      .where(
+        and(
+          eq(schema.activityTable.taskId, task!.id),
+          eq(schema.activityTable.type, "comment"),
+        ),
+      );
+    expect(comments).toHaveLength(1);
+  });
+
+  it("rejects a reused Idempotency-Key with different content", async () => {
+    const member = await createWorkspaceMember();
+    const { project, columns } = await createProjectFixture({
+      workspaceId: member.workspace.id,
+    });
+    const [task] = await db
+      .insert(schema.taskTable)
+      .values({
+        projectId: project.id,
+        title: "Idempotency conflict",
+        status: "to-do",
+        columnId: columns.todo.id,
+        priority: "medium",
+        number: 1,
+        position: 1,
+      })
+      .returning();
+
+    mockAuthenticatedSession(member.user);
+    const { app } = createApp();
+    const send = (content: string) =>
+      app.request(`/api/comment/${task!.id}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "Idempotency-Key": "idea51-comment-2",
+        },
+        body: JSON.stringify({ content }),
+      });
+
+    expect((await send("First")).status).toBe(200);
+    const conflict = await send("Second");
+
+    expect(conflict.status).toBe(409);
+    expect((await conflict.json()).message).toBe(
+      "Idempotency-Key was already used with a different comment",
+    );
+  });
 });

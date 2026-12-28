@@ -51,6 +51,16 @@ with tempfile.TemporaryDirectory() as hd:
         if not ok:
             failed += 1
             print("FAIL: harness glm-code, inherited CLAUDE_BIN", repr(inherited), "->", got)
+# SE-34: handoff длиннее нормы 150 строк — предупреждение в stderr, не стоп: пишется на исходе контекста.
+with tempfile.TemporaryDirectory() as tmp:
+    long_handoff = Path(tmp) / "long.md"
+    long_handoff.write_text("x\n" * 151, encoding="utf-8")
+    p = subprocess.run(["bash", str(SCRIPT), "--handoff", str(long_handoff), "--dry-run", "--cwd", tmp],
+                       capture_output=True, text=True, env=clean_env(TMPDIR=tmp), timeout=30)
+    if not (p.returncode == 0 and "151 строк" in p.stderr and "150" in p.stderr):
+        failed += 1
+        print("FAIL: long handoff warning", p.returncode, p.stderr[:300])
+
 proc = dry_run({"CLAUDE_CODE_CHILD_SESSION": "1", "CLAUDECODE": "1", "TAIBE_LINEAGE": "r.ab12"})
 lines = proc.stdout.splitlines()
 unset_at = next((i for i, ln in enumerate(lines) if ln.startswith("unset ") and "CLAUDE_CODE_CHILD_SESSION" in ln), None)
@@ -89,6 +99,24 @@ with tempfile.TemporaryDirectory() as tmp:
         failed += 1
         print("FAIL: launch names the predecessor line")
         print(launch.stdout, launch.stderr, sep="\n")
+# SE-132 (N1): без TAIBE_LINEAGE линия потомка — от своей сессии через `lineage.py line` (ps -E), а не корень «r».
+with tempfile.TemporaryDirectory() as tmp:
+    tools = Path(tmp) / "layer" / "tools"
+    tools.mkdir(parents=True)
+    (tools / "spawn_session.sh").write_bytes(SCRIPT.read_bytes())
+    (tools / "spawn_lib.sh").write_bytes((SCRIPT.parent / "spawn_lib.sh").read_bytes())
+    (tools / "launch_line.py").write_bytes((SCRIPT.parent / "launch_line.py").read_bytes())
+    (tools / "lineage.py").write_text(
+        'import sys\nprint("r.sess.t1" if sys.argv[1:2] == ["line"] else "")\n', encoding="utf-8")
+    handoff = Path(tmp) / "handoff.md"
+    handoff.write_text("x\n", encoding="utf-8")
+    run = subprocess.run(["bash", str(tools / "spawn_session.sh"), "--handoff", str(handoff), "--dry-run",
+                          "--cwd", tmp], capture_output=True, text=True, env=clean_env(TMPDIR=tmp), timeout=30)
+line = re.search(r"export TAIBE_LINEAGE='(r\.sess\.t1\.[a-z0-9]{4})'", run.stdout)
+if not (run.returncode == 0 and line and f"Линия: {line.group(1)} (поколение 3)" in run.stdout):
+    failed += 1
+    print("FAIL: without TAIBE_LINEAGE the child lineage comes from the own session (lineage.py line)")
+    print(run.stdout, run.stderr)
 
 # OPS-24: --launch в пустом каталоге сессий открывает роли по порядку и печатает итог; --status — «нет» у каждой роли.
 with tempfile.TemporaryDirectory() as tmp:

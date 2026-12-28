@@ -2,7 +2,11 @@ import * as Sentry from "@sentry/node";
 import { config } from "dotenv-mono";
 import { App, Octokit } from "octokit";
 import { boundedGithubFetch } from "../../../utils/bounded-github-fetch";
-import { type GitHubConfig, hasVerifiedGitHubBinding } from "../config";
+import {
+  GitHubBindingError,
+  type GitHubConfig,
+  hasVerifiedGitHubBinding,
+} from "../config";
 
 config();
 
@@ -117,7 +121,7 @@ export async function getVerifiedInstallationOctokit(
   boundedImport = false,
 ) {
   if (!hasVerifiedGitHubBinding(config) || !config.installationId) {
-    throw new Error("GitHub integration requires verification");
+    throw new GitHubBindingError("GitHub integration requires verification");
   }
   const octokit = await getInstallationOctokit(
     config.installationId,
@@ -129,7 +133,7 @@ export async function getVerifiedInstallationOctokit(
     request: { signal: AbortSignal.timeout(10_000), retries: 0 },
   });
   if (repository.id !== config.repositoryId) {
-    throw new Error(
+    throw new GitHubBindingError(
       "GitHub repository identity changed; reconnect the integration",
     );
   }

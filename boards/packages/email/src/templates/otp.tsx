@@ -25,29 +25,29 @@ const minutes = OTP_EXPIRY_SECONDS / 60;
 const messages = {
   en: {
     preview: `Enter it on the sign-in page to continue. It expires in ${minutes} minutes.`,
-    title: "Sign in to Kaneo",
+    title: "Sign in to tAI-Boards",
     subtitle:
       "Enter this code on the sign-in page to finish signing in. It works once.",
     codeLabel: "Verification code",
-    code: "is your Kaneo verification code.",
+    code: "is your tAI-Boards verification code.",
     expiry: `This code expires in ${minutes} minutes.`,
     ignoreTitle: "Didn't try to sign in?",
     ignore:
-      "You can ignore this email. Nobody can get into your account without this code. Kaneo will never ask you to share it.",
-    footer: "Kaneo security email",
+      "You can ignore this email. Nobody can get into your account without this code. tAI-Boards will never ask you to share it.",
+    footer: "tAI-Boards security email",
   },
   ru: {
     preview: `Введите его на странице входа. Код действует ${minutes} мин.`,
-    title: "Вход в Kaneo",
+    title: "Вход в tAI-Boards",
     subtitle:
       "Введите этот код на странице входа, чтобы завершить вход. Код одноразовый.",
     codeLabel: "Код для входа",
-    code: "— код для входа в Kaneo.",
+    code: "— код для входа в tAI-Boards.",
     expiry: `Код действует ${minutes} мин.`,
     ignoreTitle: "Не пытались войти?",
     ignore:
-      "Просто проигнорируйте это письмо. Без этого кода никто не войдёт в аккаунт. Kaneo никогда не просит его сообщить.",
-    footer: "Письмо безопасности Kaneo",
+      "Просто проигнорируйте это письмо. Без этого кода никто не войдёт в аккаунт. tAI-Boards никогда не просит его сообщить.",
+    footer: "Письмо безопасности tAI-Boards",
   },
 } as const;
 

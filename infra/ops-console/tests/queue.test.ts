@@ -2,11 +2,14 @@
 // страница /queue (скрипты — файлами с хэшем, CSP без nonce) и подмена базы, мёрж по закреплённому SHA с [skip ci]
 // и запретом во время деплоя.
 import { createHash } from 'node:crypto'
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { eq } from 'drizzle-orm'
 import { getDb } from '../server/db/client'
 import { oqDocs } from '../server/db/schema'
 import { createContext, runInContext } from 'node:vm'
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { api, freshApp, login } from './helpers'
 import { OPEN_RULE_JS, oqItemState } from '../server/queue/open-rule'
 import { SHIM_JS } from '../server/queue/page-scripts'
@@ -18,6 +21,7 @@ import { TRACK_COLOR, deleteDoc, importDoc, unpackB64, writeDoc } from '../serve
 import { getGithubSettings, writeSetting } from '../server/settings/store'
 import { encryptSecret } from '../server/lib/crypto'
 import { setEnvForTests } from '../server/env'
+import { safeLoginNext } from '../shared/login-next'
 
 type App = Awaited<ReturnType<typeof freshApp>>
 let app: App
@@ -309,15 +313,24 @@ describe('grilling-карточки: прототипы в iframe и поле в
     expect((await a.patch('/db/work/w-t', { data: { planEnd: '2026-10-23' } })).status).toBe(200)
     // Решение изменили после ответа — ответ не годится, пока владелец не ответит на новый текст.
     expect((await a.put('/db/items/d-t-due-3', { data: { ...due, body: 'Задача — на 27.10', moveTo: { 'w-t': '2026-10-27' } } })).status).toBe(200)
-    expect((await answer('d-t-due-3', 'move', '2026-10-18T10:07:00.000Z')).status).toBe(200)
-    // ownerAt и updatedAt хранятся в миллисекундах: правка пункта в ту же мс не отличима от ответа (TB-261).
-    await new Promise((r) => setTimeout(r, 5))
-    expect((await a.patch('/db/items/d-t-due-3', { data: { body: 'Задача — на 30.11', moveTo: { 'w-t': '2026-11-30' } } })).status).toBe(200)
-    const stale = await a.patch('/db/work/w-t', { data: { planEnd: '2026-11-30', dueRef: 'd-t-due-3' } })
-    expect(stale.status).toBe(409)
-    expect(stale.json.error).toContain('изменено после ответа владельца')
-    expect((await answer('d-t-due-3', 'move', '2026-10-18T10:08:00.000Z')).status).toBe(200)
-    expect((await a.patch('/db/work/w-t', { data: { planEnd: '2026-11-30', dueRef: 'd-t-due-3' } })).status).toBe(200)
+    // ownerAt и updatedAt — в миллисекундах: правка пункта в ту же мс не отличима от ответа (TB-261).
+    // Поэтому часы тут задаём сами, а не надеемся, что настоящие успеют шагнуть (Date — единственное, что подменяем).
+    const t0 = Date.now()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(t0)
+      expect((await answer('d-t-due-3', 'move', '2026-10-18T10:07:00.000Z')).status).toBe(200)
+      vi.setSystemTime(t0 + 1)
+      expect((await a.patch('/db/items/d-t-due-3', { data: { body: 'Задача — на 30.11', moveTo: { 'w-t': '2026-11-30' } } })).status).toBe(200)
+      const stale = await a.patch('/db/work/w-t', { data: { planEnd: '2026-11-30', dueRef: 'd-t-due-3' } })
+      expect(stale.status).toBe(409)
+      expect(stale.json.error).toContain('изменено после ответа владельца')
+      vi.setSystemTime(t0 + 2)
+      expect((await answer('d-t-due-3', 'move', '2026-10-18T10:08:00.000Z')).status).toBe(200)
+      expect((await a.patch('/db/work/w-t', { data: { planEnd: '2026-11-30', dueRef: 'd-t-due-3' } })).status).toBe(200)
+    } finally {
+      vi.useRealTimers()
+    }
     // Ответ по другой строке не сдвигает эту; решение без даты строки — тоже.
     expect((await a.put('/db/items/d-t-due-2', { data: { ...due, body: 'Другая — на 30.12', rows: ['w-other'], moveTo: { 'w-other': '2026-12-30' } } })).status).toBe(200)
     expect((await answer('d-t-due-2', 'move', '2026-10-18T10:10:00.000Z')).status).toBe(200)
@@ -688,7 +701,7 @@ describe('области проверяются в каждом слое отд�
   })
 })
 
-describe('страница /queue/classic (прежний канон)', () => {
+describe('страница /queue/classic (полная очередь, прежний канон)', () => {
   const HOST = 'ops.example.test:8797'
   const sha256 = (text: string, encoding: 'hex' | 'base64') => createHash('sha256').update(text, 'utf8').digest(encoding)
   const scriptSrc = (res: Response) =>
@@ -761,8 +774,13 @@ describe('страница /queue/classic (прежний канон)', () => {
       expect((await app.request(src, { headers: { Authorization: `Bearer ${owner}` } })).status).toBe(200)
     }
   })
-})
 
+  it('/queue/pult — постоянный редирект на /queue', async () => {
+    const res = await app.request('/queue/pult', { headers: { Cookie: cookie, Host: HOST } })
+    expect(res.status).toBe(301)
+    expect(res.headers.get('location')).toBe('/queue')
+  })
+})
 describe('ответ владельца со страницы не стирает поля агента (линза GLM #214, major)', () => {
   type SaveOwnerAnswer = (db: unknown, id: string, e: Record<string, unknown>, base?: string) => Promise<unknown>
   // Код страницы как в браузере: подмена базы (SHIM_JS) и блок oq-pure из PAGE_SCRIPT; fetch уходит в приложение
@@ -1244,6 +1262,22 @@ describe('мёрж из очереди', () => {
     expect((await bearer(agent).get('/merge/m-162')).status).toBe(403)
   })
 
+  it('исполнитель мёржа: executor agent — POST /merge отказывает, нет поля — владелец (IDEA-40)', async () => {
+    expect(mergePlan({ kind: 'merge', pr: 5 }).executor).toBe('owner')
+    expect(mergePlan({ kind: 'merge', pr: 5, executor: 'agent' }).executor).toBe('agent')
+    setGithubTransportForTests(github)
+    const bogus = await bearer(agent).put('/db/items/m-179', { data: { kind: 'merge', title: '#162', pr: 162, sha: SHA, base: 'main', executor: 'bogus' } })
+    expect(bogus.status).toBe(422)
+    const put = await bearer(agent).put('/db/items/m-179', { data: { kind: 'merge', title: '#162', pr: 162, sha: SHA, base: 'main', executor: 'agent' } })
+    expect(put.status).toBe(200)
+    const info = await bearer(owner).get('/merge/m-179')
+    expect(info.json).toMatchObject({ executor: 'agent', approval: 'ok' })
+    const res = await bearer(owner).post('/merge/m-179', { sha: SHA, version: info.json.version })
+    expect(res.status).toBe(409)
+    expect(res.json.error).toContain('executor')
+    expect(lastPut).toBeNull()
+  })
+
   it('экран подтверждения: PR, SHA, без деплоя по [skip ci]', async () => {
     setGithubTransportForTests(github)
     const info = await bearer(owner).get('/merge/m-162')
@@ -1430,15 +1464,40 @@ describe('OPS-18 AC-5: второй исполнитель серверного 
 })
 
 
-describe('страница /queue «Пульт»', () => {
+describe('страница /queue — «Пульт», /queue/classic — полная очередь', () => {
   const HOST = 'ops.example.test:8797'
   const sha256 = (text: string, encoding: 'hex' | 'base64') => createHash('sha256').update(text, 'utf8').digest(encoding)
   const scriptSrc = (res: Response) =>
     (res.headers.get('content-security-policy') ?? '').split('; ').find((d) => d.startsWith('script-src ')) ?? ''
   const srcsOf = (html: string) => [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map((m) => m[1] ?? '')
 
-  it('с сессией — новый каркас, скрипт файлом с хэшем, CSP по хэшу темы', async () => {
-    expect((await app.request('/queue')).status).toBe(302)
+  it('/queue/classic отдаёт полную страницу со всеми действиями и ссылкой на «Пульт»', async () => {
+    const anon = await app.request('/queue/classic')
+    expect(anon.status).toBe(302)
+    expect(anon.headers.get('location')).toBe('/login?next=%2Fqueue')
+    const res = await app.request('/queue/classic', { headers: { Cookie: cookie, Host: HOST } })
+    expect(res.status).toBe(200)
+    expect(await res.clone().text()).toMatch(/\.hb-pult \{ display: none; \}/)
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    const html = await res.text()
+    expect(html).toContain('<main class="wrap">')
+    for (const need of [
+      'id="compose-open"', 'id="sec-decision"', 'id="sec-permit"', 'id="layout-btn"', 'id="waiting-btn"',
+      'id="oq-history"', 'id="memo-save-dlg"', 'data-save-memo="server"', 'data-save-memo="check"',
+      'id="compose-form"', 'id="reports-open"', 'href="/queue"',
+    ]) expect(html).toContain(need)
+    expect(srcsOf(html).some((s) => s.includes('/page.'))).toBe(true)
+    const pult = await app.request('/queue/pult', { headers: { Cookie: cookie, Host: HOST } })
+    expect(pult.status).toBe(301)
+    expect(pult.headers.get('location')).toBe('/queue')
+  })
+
+  it('«Пульт» на /queue: новый каркас, скрипт файлом с хэшем, CSP по хэшу темы', async () => {
+    const anon = await app.request('/queue')
+    expect(anon.status).toBe(302)
+    expect(anon.headers.get('location')).toBe('/login?next=%2Fqueue')
+    expect(safeLoginNext('/queue/pult')).toBe('/queue/pult')
+    expect(safeLoginNext('/queue')).toBe('/queue')
     const res = await app.request('/queue', { headers: { Cookie: cookie, Host: HOST } })
     expect(res.status).toBe(200)
     expect(res.headers.get('cache-control')).toBe('no-store')
@@ -1463,12 +1522,27 @@ describe('страница /queue «Пульт»', () => {
     expect(await (await app.request(srcs[0] ?? '')).status).toBe(401)
   })
 
-  it('без примера-данных прототипа и с переключателем на прежний канон', async () => {
+  it('образ копирует в server-dist все файлы, которые бандл читает с диска', () => {
+    const root = fileURLToPath(new URL('..', import.meta.url))
+    const queueDir = join(root, 'server/queue')
+    const dockerfile = readFileSync(join(root, 'Dockerfile'), 'utf8')
+    const assets = new Set<string>()
+    for (const f of readdirSync(queueDir)) {
+      if (!f.endsWith('.ts')) continue
+      const src = readFileSync(join(queueDir, f), 'utf8')
+      for (const m of src.matchAll(/readFileSync\(join\([^,]+,\s*'([^']+)'/g)) assets.add(m[1] ?? '')
+    }
+    expect([...assets].sort()).toEqual(['page.html', 'pult-client.js', 'pult.html'])
+    for (const a of assets) expect(dockerfile).toContain(`server/queue/${a}`)
+  })
+
+  it('«Пульт» без примера-данных прототипа и с переключателем на полную очередь', async () => {
     const html = await (await app.request('/queue', { headers: { Cookie: cookie, Host: HOST } })).text()
     const js = await (await app.request(srcsOf(html)[0] ?? '', { headers: { Cookie: cookie } })).text()
     expect(js).not.toContain('console-proto-v2')
     expect(js).toContain('liveDashboardHtml')
     expect(js).toContain('liveWorkHtml')
+    expect(html).toContain('href="/queue/classic"')
     const classic = await app.request('/queue/classic', { headers: { Cookie: cookie, Host: HOST } })
     expect(classic.status).toBe(200)
     expect(await classic.text()).toContain('<main class="wrap">')

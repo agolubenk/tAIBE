@@ -5,7 +5,7 @@ from functools import lru_cache
 from merge_guard_expand import BRACE, NAMES_MAX, SEQ, brace_words
 from merge_guard_home import HOME_WRITE
 from merge_guard_files import BRACE_CCL, EMULATE, GLOB, SHELL_OPTS, Unread, _budget, _paths
-from merge_guard_vars import substitute
+from merge_guard_vars import clean, substitute
 from merge_guard_shellopts import active as shell_opts_active
 
 
@@ -83,7 +83,7 @@ def _sign(target):
 def write_target_findings(targets, cwd, roots, protected, shell_text="", raw_text="", env=None):
     """Return protected write targets, including paths selected by shell globs; env — известные значения shell
     (`.git` из `d=.git; echo x > $d/config`, SE-141)."""
-    targets = [x for t in targets if t and not t.startswith("-") for x in (substitute(t, env) if env else [t])]
+    targets = [clean(x) for t in targets if t and not t.startswith("-") for x in (substitute(t, env) if env else [t])]
     if not targets:
         return []
 

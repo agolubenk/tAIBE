@@ -15,6 +15,7 @@ const READ = [
   "forest_get_card_memory",
   "forest_get_memory_summary",
   "forest_list_work_state",
+  "forest_wip_status",
   "notebook_search",
 ] as const;
 
@@ -32,6 +33,7 @@ const NOTEBOOK = [
 const LEASE = [
   "forest_acquire_lease",
   "forest_release_lease",
+  "forest_request_lease_release",
   "forest_set_work_state",
   "forest_clear_work_state",
 ] as const;
@@ -49,6 +51,7 @@ export const ROLE_TOOLS = {
     "list_project_columns",
     "forest_set_card_meta",
     "forest_request_approval",
+    "forest_report_finding",
     "get_form_responses",
   ],
   reviewer: [
@@ -60,6 +63,7 @@ export const ROLE_TOOLS = {
     "get_task_relations",
     "list_task_activity",
     "forest_request_approval",
+    "forest_report_finding",
     "get_form_responses",
   ],
   planner: [

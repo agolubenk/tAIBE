@@ -48,7 +48,7 @@ export const SOURCE_URL_BODY_BYTES = 8 * 1024;
 export const addLinkBody = z.object({
   url: z.string().trim().min(1).max(SOURCE_URL_MAX).openapi({
     description:
-      "An https page with HTML, Markdown or plain text, up to 2 MB. The same URL again refreshes it.",
+      "An https page with HTML, Markdown, plain text or PDF, up to 2 MB (PDF up to 10 MB). The same URL again refreshes it.",
   }),
 });
 

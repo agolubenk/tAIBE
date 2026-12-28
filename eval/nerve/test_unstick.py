@@ -24,6 +24,7 @@ sys.path.insert(0, HERE)
 import actions  # noqa: E402
 import budget  # noqa: E402
 import limit_unstick  # noqa: E402 — eval/tools on sys.path through budget
+import respawn  # noqa: E402
 import sources  # noqa: E402
 import wake  # noqa: E402
 from journal import read_from  # noqa: E402
@@ -432,7 +433,7 @@ class QueueTest(QueueBase):
         with mock.patch.object(limit_unstick, "role_panes", side_effect=OSError("tmux: no server")):
             wake.start(ctx, st, RESET, HIT, RESET, LABEL)
             wake.start(ctx, st, RESET, HIT, RESET, LABEL)
-        self.assertEqual(st, {})
+        self.assertEqual(list(st), ["down"])  # SE-210: живые роли проверит team_down
         self.assertEqual([(r["kind"], r["to"]) for r in recs(self.d, None)], [("nerve.error", ["release"])])
         with self.fake(fail=OSError("ps: denied")):
             wake.start(ctx, st, f"early:{HIT}", HIT, RESET, "ранний подъём")
@@ -532,9 +533,12 @@ class PollBudgetTest(unittest.TestCase):
         meter = mock.Mock()
         meter.update.return_value = []
         meter.total.return_value = spent
+        meter.keep = timedelta(days=8)
+        meter.first.return_value = at - timedelta(hours=1)
         with mock.patch.object(budget, "Meter", return_value=meter), \
                 mock.patch.object(sources, "active_roles", return_value=["backend", "coord"]), \
-                mock.patch.object(wake, "start") as start, mock.patch.object(wake, "step") as step:
+                mock.patch.object(wake, "start") as start, mock.patch.object(wake, "step") as step, \
+                mock.patch.object(respawn, "on_reset"), mock.patch.object(respawn, "tick"):
             actions.poll_budget(ctx)
         self.steps = step.call_args_list
         return start

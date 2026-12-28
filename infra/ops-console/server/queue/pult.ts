@@ -43,7 +43,8 @@ export function pultPageBuild(): Built {
 
 export async function pultPage(c: Context) {
   const actor = await resolveActor(c.req.header('authorization'), getCookie(c, SESSION_COOKIE))
-  if (!actor || notifyOnly(actor)) return c.redirect('/login?next=%2Fqueue', 302)
+  if (!actor) return c.redirect('/login?next=%2Fqueue', 302)
+  if (notifyOnly(actor)) return c.text('Forbidden', 403, { 'Cache-Control': 'no-store' })
   const { html, themeHash } = pultPageBuild()
   const host = (c.req.header('host') ?? '').trim().toLowerCase()
   const cspHost = /^([a-z0-9-]+(\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])(:\d{1,5})?$/.test(host) ? host : "'self'"

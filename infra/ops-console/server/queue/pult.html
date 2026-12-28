@@ -476,6 +476,51 @@ textarea.field:focus{outline:2px solid var(--accent);outline-offset:-1px;border-
 .pult-snooze-opts .btn{padding:5px 10px;font-size:12px}
 .pult-wait{font-size:12px;color:var(--deploy)}
 
+/* ── grilling: подсказки, свой вариант, конфликты ── */
+.grill-hint{font-size:12px;color:var(--muted);margin:-2px 0 8px}
+.grill-custom-l{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:12.5px;color:var(--muted)}
+.grill-custom-l span{flex:none}
+.grill-custom-l input{flex:1;margin:0}
+.grill-conflicts{margin:10px 0;padding:8px 11px;border:1px solid var(--deploy);border-radius:9px;background:var(--surface-2);color:var(--deploy);font-size:12.5px}
+.grill-conflicts ul{margin:4px 0 0;padding-left:18px}
+
+/* ── вложения ── */
+.pult-files{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 12px;font-size:12.5px}
+.pult-files a{display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);text-decoration:none}
+.pult-files a:hover{border-color:var(--accent);color:var(--accent)}
+
+/* ── таяние ответа и «Сохранить в памятки» ── */
+.melt-left{font-size:12px;color:var(--muted);margin:6px 0}
+@keyframes oq-melt{0%{opacity:1}55%{opacity:.6}100%{opacity:0}}
+.dwrap.is-melting{animation:oq-melt 10s cubic-bezier(.45,0,.85,.55) forwards}
+.memo-pick-list{max-height:200px;overflow:auto;margin:0 0 10px}
+.pult-memo-save{margin:0 0 14px}
+
+/* ── блокировка зависимостями и метка «обновлено» ── */
+.pult-blocked{margin:10px 0;padding:8px 11px;border:1px solid var(--deploy);border-radius:9px;background:var(--surface-2);color:var(--deploy);font-size:12.5px}
+
+/* ── уточнения с историей, сроки, выполненные ── */
+.clarify-status{font-size:12px;color:var(--muted)}
+.clarify-status.on{color:var(--deploy)}
+.clarify-thread{margin-top:6px}
+.clarify-log{margin:6px 0;font-size:12.5px}
+.clarify-log summary{cursor:pointer;color:var(--muted)}
+.clarify-log-body{margin-top:6px;display:grid;gap:6px}
+.clarify-qa{border-left:2px solid var(--line);padding:4px 0 4px 10px;margin:4px 0}
+.clarify-who{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.clarify-text{white-space:pre-wrap;font-size:13px}
+.clarify-wait{font-size:12.5px;color:var(--muted);padding:4px 0}
+.clarify-current{border-left:2px solid var(--deploy);padding:4px 0 4px 10px;margin:6px 0;background:var(--surface-2);border-radius:0 8px 8px 0}
+fieldset.dates{border:1px solid var(--line);border-radius:10px;padding:8px 12px 10px;margin:10px 0;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+fieldset.dates legend{font-size:12px;color:var(--muted);padding:0 4px}
+.date-field{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted)}
+.date-input{border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);padding:4px 8px;font:inherit}
+.date-presets{display:inline-flex;gap:6px;flex-wrap:wrap}
+.date-preset{border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);padding:3px 9px;font:inherit;font-size:12px;cursor:pointer}
+.date-preset:hover{border-color:var(--accent);color:var(--accent)}
+.date-err{flex-basis:100%;font-size:12px;color:var(--warn)}
+.pult-summary{padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2);font-size:13.5px;margin:10px 0}
+
 /* ── доработки UX: «Поставить задачу», ссылка на прежнюю версию, входящие ── */
 .pult-compose{white-space:nowrap;padding:7px 12px;font-size:13px;flex:none}
 .rail-btn{text-decoration:none;color:inherit}
@@ -532,7 +577,7 @@ a.rail-btn:hover{text-decoration:none}
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5h.1a1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
           <span class="lbl">Настройки</span>
         </button>
-        <a class="rail-btn" href="/queue/classic" title="Прежняя страница очереди — все разделы">
+        <a class="rail-btn" href="/queue/classic" title="Прежняя полная страница очереди — все разделы и действия">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
           <span class="lbl">Прежняя версия</span>
         </a>

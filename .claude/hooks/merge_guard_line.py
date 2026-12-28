@@ -98,3 +98,15 @@ def transcript_line(session_id):
         except OSError:
             continue
     return None
+
+
+_CLAUDE_DIRS = {}
+
+
+def claude_dirs(roots, home_claude, home_glm):
+    """Папки .claude корней/домов (casefold realpath) — кэш на решение (SE-193)."""
+    key = tuple(roots)
+    if key not in _CLAUDE_DIRS:
+        _CLAUDE_DIRS[key] = {os.path.join(os.path.realpath(r), ".claude").casefold() for r in roots} | {
+            os.path.realpath(home_claude).casefold(), os.path.realpath(home_glm).casefold()}
+    return _CLAUDE_DIRS[key]

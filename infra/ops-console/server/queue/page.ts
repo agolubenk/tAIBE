@@ -131,7 +131,8 @@ async function prototypeOrigins(products: Visibility): Promise<string[]> {
 
 export async function queuePage(c: Context) {
   const actor = await resolveActor(c.req.header('authorization'), getCookie(c, SESSION_COOKIE))
-  if (!actor || notifyOnly(actor)) return c.redirect('/login?next=%2Fqueue', 302)
+  if (!actor) return c.redirect('/login?next=%2Fqueue', 302)
+  if (notifyOnly(actor)) return c.text('Forbidden', 403, { 'Cache-Control': 'no-store' })
   const { html, themeHash } = queuePageBuild()
   const origins = await prototypeOrigins(actor.products).catch(() => [])
   c.header('Content-Security-Policy', queueCsp(cspHost(c), themeHash, origins))

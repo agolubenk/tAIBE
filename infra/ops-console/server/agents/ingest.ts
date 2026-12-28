@@ -14,6 +14,7 @@ import { isStateful } from '../alerts/container-state'
 import { expireStaleCommands } from '../containers/commands'
 import { syncDomains } from './domains'
 import { errCode, syncVpn, vpnSummary } from './vpn'
+import { applyVpnCommandResult, isVpnCommand } from '../vpn/profiles'
 import { extractHostSamples } from './samples'
 import type { AgentRow } from './signature'
 
@@ -23,17 +24,31 @@ const CONTAINER_REFRESH_MS = 5 * 60_000
 async function applyCommandResults(agent: AgentRow, report: AgentReport): Promise<void> {
   const db = getDb()
   for (const r of report.commandResults) {
-    const [cmd] = await db
+    const cmd = await db.query.commands.findFirst({
+      where: and(eq(commands.id, r.id), eq(commands.agentId, agent.id), inArray(commands.status, ['pending', 'claimed'])),
+    })
+    if (!cmd) continue
+    if (isVpnCommand(cmd.type)) {
+      // Конфиг профиля несёт приватный ключ: в commands.output остаётся только сводка, сам конфиг — в vpn_profiles.
+      const summary = await applyVpnCommandResult(cmd, r.status, r.output)
+      await db
+        .update(commands)
+        .set({ status: r.status, output: summary.slice(0, 4000), finishedAt: new Date() })
+        .where(eq(commands.id, cmd.id))
+      await logActivity('action', summary, cmd.requestedBy, `/infrastructure/${agent.id}`)
+      continue
+    }
+    const [done] = await db
       .update(commands)
       .set({ status: r.status, output: r.output.slice(0, 4000), finishedAt: new Date() })
       .where(and(eq(commands.id, r.id), eq(commands.agentId, agent.id), inArray(commands.status, ['pending', 'claimed'])))
       .returning()
-    if (cmd) {
+    if (done) {
       const ok = r.status === 'succeeded'
       await logActivity(
         'action',
-        `${ok ? '✅' : '❌'} Перезапуск ${cmd.target} на ${agent.name}: ${ok ? 'выполнен' : `ошибка — ${r.output.slice(0, 200)}`}`,
-        cmd.requestedBy,
+        `${ok ? '✅' : '❌'} Перезапуск ${done.target} на ${agent.name}: ${ok ? 'выполнен' : `ошибка — ${r.output.slice(0, 200)}`}`,
+        done.requestedBy,
         `/infrastructure/${agent.id}`,
       )
     }

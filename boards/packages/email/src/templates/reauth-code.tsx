@@ -25,37 +25,37 @@ export type ReauthCodeEmailProps = RequestContext & {
 const messages = {
   en: {
     preview: (m: number) =>
-      `Enter it in Kaneo to confirm it's you. It expires in ${m} minutes.`,
+      `Enter it in tAI-Boards to confirm it's you. It expires in ${m} minutes.`,
     title: "Confirm it's you",
     subtitle:
-      "Enter this code in Kaneo to continue with a protected action. It works once.",
+      "Enter this code in tAI-Boards to continue with a protected action. It works once.",
     codeLabel: "Confirmation code",
-    code: "is your Kaneo confirmation code.",
+    code: "is your tAI-Boards confirmation code.",
     expiry: (m: number) => `This code expires in ${m} minutes.`,
     ignoreTitle: "Didn't ask for this?",
     ignore:
       "Someone who is signed in to your account asked for it. If it wasn't you, sign out of your other sessions and change your password.",
-    footer: "Kaneo security email",
+    footer: "tAI-Boards security email",
   },
   ru: {
     preview: (m: number) =>
-      `Введите его в Kaneo, чтобы подтвердить, что это вы. Код действует ${m} мин.`,
+      `Введите его в tAI-Boards, чтобы подтвердить, что это вы. Код действует ${m} мин.`,
     title: "Подтвердите, что это вы",
     subtitle:
-      "Введите этот код в Kaneo, чтобы продолжить защищённое действие. Код одноразовый.",
+      "Введите этот код в tAI-Boards, чтобы продолжить защищённое действие. Код одноразовый.",
     codeLabel: "Код подтверждения",
-    code: "— код подтверждения Kaneo.",
+    code: "— код подтверждения tAI-Boards.",
     expiry: (m: number) => `Код действует ${m} мин.`,
     ignoreTitle: "Не запрашивали код?",
     ignore:
       "Его запросил тот, кто вошёл в аккаунт. Если это были не вы, завершите остальные сессии и смените пароль.",
-    footer: "Письмо безопасности Kaneo",
+    footer: "Письмо безопасности tAI-Boards",
   },
 } as const;
 
 const subjects = {
-  en: (code: string) => `${code} is your Kaneo confirmation code`,
-  ru: (code: string) => `${code} — код подтверждения Kaneo`,
+  en: (code: string) => `${code} is your tAI-Boards confirmation code`,
+  ru: (code: string) => `${code} — код подтверждения tAI-Boards`,
 } as const;
 
 export function reauthCodeSubject(code: string, locale?: string | null) {

@@ -6,6 +6,8 @@
 
 Run: python3 -I eval/tools/test_team_plan.py
 """
+import contextlib
+import io
 import json
 import os
 import sys
@@ -54,7 +56,7 @@ class Base(unittest.TestCase):
         self.env = mock.patch.dict(os.environ, {"TAIBE_TMUX_CONF_DIR": self.tmp.name})
         self.env.start()
         self.spawned, self.notes, self.log, self.published = [], [], [], []
-        self.free, self.live, self.choice, self.note = 60, set(), None, ""
+        self.free, self.live, self.panes, self.choice, self.note = 60, set(), {}, None, ""
         self.limit, self.hub, self.failing, self.queue_down = None, True, set(), False
         self.publish_fails, self.spawn_override, self.item_hidden = False, False, False
 
@@ -90,6 +92,7 @@ class Base(unittest.TestCase):
                 mock.patch.object(TP.Q, "oq_request", oq), \
                 mock.patch.object(TP, "spawn", TP.spawn if self.spawn_override else spawn), \
                 mock.patch.object(TP, "live_set", lambda roots, log=None: (set(self.live), set())), \
+                mock.patch.object(TP.TS, "role_panes", lambda root: self.panes.get(root, {})), \
                 mock.patch.object(TP, "nerve_limit", lambda slugs: self.limit), \
                 mock.patch.object(TP, "hub_up", lambda: self.hub), \
                 mock.patch.object(TP.TS, "Sys", lambda: sysm), \
@@ -125,6 +128,45 @@ class UpTest(Base):
         self.assertEqual(TP.load_state().get("cap"), 12)  # сохранённый потолок — памяти, не GLM: смена на Claude — сразу 12
         self.assertEqual(len(woke), 1)  # проход побудки GLM — после открытия ролей
 
+    def test_glm_code_focus_gives_all_four_seats_to_one_product(self):
+        # владелец 19.12: 4 места GLM — только HR, по рангу ролей (вперемешку исполнителей не было бы)
+        (Path(self.tmp.name) / "harness").write_text("glm-code\n")
+        (Path(self.tmp.name) / "glm-focus").write_text("hr-helper\n")
+        self.live = {("taibe", "coord")}  # живая роль вне фокуса доделывает сессию, но место занимает
+        with mock.patch.object(TP, "glm_wake", lambda log: None):
+            self.run_up()
+        self.assertEqual(self.spawned, [("hr-helper", "coord"), ("hr-helper", "release"), ("hr-helper", "backend")])
+
+    def test_focus_off_for_claude_and_unknown_slug(self):
+        (Path(self.tmp.name) / "glm-focus").write_text("hr-helper\n")
+        self.run_up()  # claude: потолка нет — фокус не действует
+        self.assertEqual(len(self.spawned), 12)
+        self.spawned, self.live = [], set()
+        (Path(self.tmp.name) / "harness").write_text("glm-code\n")
+        (Path(self.tmp.name) / "glm-focus").write_text("nope\n")  # слаг не из команды — как без фокуса
+        with mock.patch.object(TP, "glm_wake", lambda log: None):
+            self.run_up()
+        self.assertEqual(self.spawned, [("hr-helper", "coord"), ("taibe", "coord"), ("hr-helper", "release"),
+                                        ("taibe", "release")])
+
+    def test_broken_focus_file_is_no_focus(self):
+        (Path(self.tmp.name) / "harness").write_text("glm-code\n")
+        (Path(self.tmp.name) / "glm-focus").write_bytes(b"\xff\xfehr-helper")  # не UTF-8: сторож не падает
+        with mock.patch.object(TP, "glm_wake", lambda log: None):
+            self.run_up()
+        self.assertEqual(self.spawned, [("hr-helper", "coord"), ("taibe", "coord"), ("hr-helper", "release"),
+                                        ("taibe", "release")])
+
+    def test_focus_command(self):
+        f, out = Path(self.tmp.name) / "glm-focus", io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            self.assertEqual(TP.main(["team_plan.py", "focus", "nope"]), 2)
+            self.assertFalse(f.exists())
+            self.assertEqual(TP.main(["team_plan.py", "focus", "hr-helper, taibe"]), 0)
+            self.assertEqual(f.read_text(), "hr-helper\ntaibe\n")
+            self.assertEqual(TP.main(["team_plan.py", "focus", "off"]), 0)
+        self.assertFalse(f.exists())
+
     def test_glm_wake_skipped_for_claude_and_on_pause(self):
         with mock.patch("glm_wake.wake") as gw:
             TP.glm_wake(self.log.append)  # исполнитель claude
@@ -157,6 +199,12 @@ class UpTest(Base):
         self.run_up()
         self.assertNotIn(("hr-helper", "coord"), self.spawned)
         self.assertEqual(len(self.live), 12)
+
+    def test_pane_without_claude_does_not_open_a_second_pane(self):  # SE-228
+        self.panes = {"/h": {"frontend": ("r.f1", "%7")}}
+        self.run_up()
+        self.assertNotIn(("hr-helper", "frontend"), self.spawned)
+        self.assertEqual(len(self.spawned), 11)
 
     def test_low_memory_floor_notice_once_then_back(self):
         self.free = 15
@@ -371,6 +419,13 @@ class KeepTest(Base):
         (Path(self.tmp.name) / "harness").write_text("glm-code\n")
         self.assertTrue(self.keep("taibe", "release")[0])     # 4-я в порядке плана
         self.assertFalse(self.keep("taibe", "backend")[0])    # 6-я: сверх потолка GLM — наследника нет
+
+    def test_glm_code_focus_successors(self):
+        (Path(self.tmp.name) / "harness").write_text("glm-code\n")
+        (Path(self.tmp.name) / "glm-focus").write_text("hr-helper")
+        self.assertTrue(self.keep("hr-helper", "frontend")[0])  # 4-я роль HR — в фокусе
+        self.assertFalse(self.keep("hr-helper", "plan")[0])     # 5-я — сверх потолка
+        self.assertFalse(self.keep("taibe", "coord")[0])        # вне фокуса — наследника нет
 
     def test_pause_does_not_stop_a_successor(self):
         self.choice = "pause"

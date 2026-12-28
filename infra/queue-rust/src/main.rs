@@ -8,7 +8,7 @@ use axum::{
 };
 use serde_json::{json, Value};
 use std::{collections::HashMap, env, io::{Read, Write}, net::TcpStream, sync::Arc};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, Semaphore};
 
 mod auth;
 mod files;
@@ -169,11 +169,27 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
     }
 }
 
+/// Полный список коллекции собирается в памяти целиком (строки → JSON-значения → тело ответа):
+/// замер 28.12 — коллекция 12 МБ, один `queue.list` даёт пик ~35 МБ, четыре параллельных — 134 МБ и
+/// OOM контейнера с потолком 128m. Тяжёлые списки идут через этот семафор, не больше двух разом.
+const HEAVY_LISTS: usize = 2;
+
+fn heavy_gate() -> &'static Semaphore {
+    static GATE: Semaphore = Semaphore::const_new(HEAVY_LISTS);
+    &GATE
+}
+
+async fn enter_heavy() -> tokio::sync::SemaphorePermit<'static> {
+    heavy_gate().acquire().await.expect("heavy gate is never closed")
+}
+
 async fn rpc(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
+    let heavy = body.get("method").and_then(Value::as_str) == Some("queue.list");
+    let _permit = if heavy { Some(enter_heavy().await) } else { None };
     blocking(move || -> Response {
     let id = body.get("id").cloned().unwrap_or(Value::Null);
     let method = body.get("method").and_then(|v| v.as_str()).unwrap_or("");
@@ -355,6 +371,7 @@ async fn api_db_list(
     Path(col): Path<String>,
     Query(qs): Query<HashMap<String, String>>,
 ) -> Response {
+    let _permit = enter_heavy().await;
     blocking(move || -> Response {
     let actor = match auth_actor(&headers, &state.store, false) {
         Ok(a) if a.can_read() => a,
@@ -536,6 +553,7 @@ async fn api_changes(
     headers: HeaderMap,
     Query(qs): Query<HashMap<String, String>>,
 ) -> Response {
+    let _permit = enter_heavy().await;
     blocking(move || -> Response {
     let actor = match auth_actor(&headers, &state.store, false) {
         Ok(a) if a.can_read() => a,

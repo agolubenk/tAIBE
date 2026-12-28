@@ -42,13 +42,7 @@ jobs:
         working-directory: infra/ai-council
         run: |
           python3 -m pip install --quiet -r requirements.txt
-          python3 selftest.py
-          python3 selftest_shared_ledger.py
-          python3 selftest_host_root.py
-          python3 selftest_product.py
-          python3 selftest_owui_client.py
-          python3 selftest_lens_cycle.py
-          python3 -I test_review_post.py
+          for t in selftest*.py test_*.py; do python3 "$t" || exit 1; done
       - name: mcp-hub (python)
         run: python3 -I -m unittest discover -s infra/mcp-hub -p 'test_*.py'
       - name: local-leaves dispatcher
@@ -69,6 +63,46 @@ jobs:
           python3 .claude/scripts/docs_linkcheck.py
       - name: dev-ai scripts parse
         run: for f in infra/scripts/dev-ai/*.sh infra/scripts/dev-ai/lib/*.sh infra/scripts/dev/*.sh; do bash -n "$f"; done
+
+  agent-bridge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: infra/agent-bridge/ab-pty/go.sum
+      - name: ab-pty tests (Linux + darwin cross-build)
+        working-directory: infra/agent-bridge/ab-pty
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq tmux
+          go test ./...
+          GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o /tmp/ab-pty-darwin-arm64 .
+          GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go build -o /tmp/ab-pty-darwin-amd64 .
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: ab-front build and bundle limit
+        working-directory: infra/agent-bridge/ab-front
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+          python3 -I check_bundle.py
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+      - name: ab-back tests
+        working-directory: infra/agent-bridge/ab-back
+        run: |
+          curl -LsSf https://astral.sh/uv/install.sh | sh
+          export PATH="$HOME/.local/bin:$PATH"
+          uv sync --frozen
+          .venv/bin/python -I test_server.py
+      - name: agent-host install script
+        env:
+          AGENT_HOST_DOCKER_TEST: "1"
+        run: python3 -I infra/agent-host/test_install.py
 
   ops-console:
     runs-on: ubuntu-latest

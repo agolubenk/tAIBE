@@ -10,11 +10,11 @@ TRACK ?=
 NAME ?=
 
 .PHONY: help wt-help wt-list wt-add wt-deps wt-check wt-rm wt-feature wt-fix wt-refactor wt-spike wt-review \
-	check check-eval check-layer check-boards check-infra check-repo genome-check done-index evolve focus
+	check check-eval check-layer check-boards check-infra check-forge check-repo genome-check done-index evolve focus
 
 help: wt-help
 	@echo ""
-	@echo "Проверки: make check (репозиторий + eval + слой + infra) · make check-boards (pnpm-гейты досок)"
+	@echo "Проверки: make check (репозиторий + eval + слой + infra + forge) · make check-boards (pnpm-гейты досок)"
 	@echo "Геномы:   make genome-check · закрытое: make done-index"
 	@echo "Эволюция: make evolve (версии слоя, L1 по ролям, дубли) · make focus PLAN='eval/board/plan-*.json'"
 	@echo "ИИ-контур: npm run mcp-hub:status | llm-gateway:status | ai-council:status (корневой package.json)"
@@ -74,12 +74,20 @@ wt-spike:
 wt-review:
 	$(MAKE) wt-add TRACK=review NAME=$(NAME)
 
-check: check-repo check-eval check-layer check-infra
+check: check-repo check-eval check-layer check-infra check-forge
 
 # Детерминированные проверки репозитория без модели: секреты, гигиена, полнота данных, синтаксис (infra/checks).
 check-repo:
 	python3 -I infra/checks/test_checks.py
+	python3 -I infra/checks/test_pii_canary.py
+	python3 -I infra/checks/pii_canary.py
 	python3 -I infra/checks/run.py
+
+check-forge:
+	@for suite in identity audit quota gate bus mcp model; do \
+		echo "== forge/$$suite"; \
+		python3 -I -m unittest discover -s "forge/$$suite" -p 'test_*.py' || exit 1; \
+	done
 
 check-eval:
 	python3 -I -m unittest discover -s eval/nerve -p 'test_*.py'
@@ -102,13 +110,20 @@ check-infra:
 	node --test infra/glm-proxy/test/*.test.mjs
 	node --test infra/owner-queue-mcp/test/*.test.mjs
 	cd infra/owner-queue-bot && node --test test/*.test.mjs
-	cd infra/ai-council && python3 selftest.py
+	cd infra/ai-council && for t in selftest*.py test_*.py; do python3 "$$t" || exit 1; done
 	python3 -I -m unittest discover -s infra/mcp-hub -p 'test_*.py'
+	@for t in infra/local-leaves/test_*.py; do python3 -I "$$t" || exit 1; done
+	python3 -I infra/sandbox-pool/test_sandbox_tool.py
+	python3 -I infra/agent-loop/test_loop.py
 	python3 -I infra/headroom/developer/test_headroom_launchd.py
 	python3 -I infra/headroom/zai_window/test_zai_window.py
+	python3 -I infra/agent-host/test_install.py
+	@cd infra/ops-console/agent && for t in test_*.py; do python3 "$$t" || exit 1; done
+	python3 -I infra/agent-bridge/ab-back/test_server.py
+	@if command -v go >/dev/null 2>&1; then cd infra/agent-bridge/ab-pty && go test ./...; else echo "check-infra: go не установлен — тесты ab-pty пропущены (CI их гоняет)"; fi
 	python3 infra/scripts/misc/done-index.py --check
 	python3 .claude/scripts/docs_linkcheck.py
-	@for f in infra/scripts/dev-ai/*.sh infra/scripts/dev-ai/lib/*.sh infra/scripts/dev/*.sh; do bash -n "$$f" || exit 1; done
+	@for f in infra/scripts/dev-ai/*.sh infra/scripts/dev-ai/lib/*.sh infra/scripts/dev/*.sh infra/agent-host/*.sh; do bash -n "$$f" || exit 1; done
 
 check-boards:
 	bash .claude/scripts/heavy-gate.sh bash -c 'cd boards && pnpm lint && pnpm typecheck && pnpm test'

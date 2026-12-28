@@ -79,6 +79,42 @@ def product_of(ctxs, path):
     return best
 
 
+def line_ats():
+    """SE-228: {линия: время записи} одним проходом по записям lineage (панели — из них же). У линии несколько
+    файлов-записей — берётся самая свежая (at, затем mtime), а не первый попавшийся файл."""
+    out = {}
+    try:
+        import lineage as L
+        for path in L.ldir().glob("*.json"):
+            rec = L.read_json(path)
+            if not isinstance(rec, dict) or not rec.get("line"):
+                continue
+            try:
+                mtime = path.stat().st_mtime
+            except OSError:
+                mtime = 0
+            line = str(rec["line"])
+            cur = (str(rec.get("at") or ""), mtime)
+            if line not in out or cur > out[line]:
+                out[line] = cur
+    except Exception:  # noqa: BLE001 — без записи считаем линию самой старой
+        return {}
+    return {line: cur[0] for line, cur in out.items()}
+
+
+def one_per_role(ctxs, panes):
+    """SE-228: одна панель на роль продукта — свежая запись линии. Пять панелей одной роли после сброса
+    (повторы spawn) не получают Enter пять раз: окно 5 ч тратится один раз."""
+    ats = line_ats()
+    best = {}
+    for p in panes:
+        key = (_slug(product_of(ctxs, p[4])), p[1])
+        at = ats.get(p[0], "")
+        if key not in best or at > best[key][0]:
+            best[key] = (at, p)
+    return [p for _, p in best.values()]
+
+
 def stuck_after(ctx, hit, reset):
     """D2 (условие 4 Контроля). stuck(сессия): '' — последняя полная запись assistant в хвосте транскрипта — отказ по
     лимиту этого подъёма (время отказа ≥ hit − 5 мин, его сброс — тем же разбором, что у бюджета, — равен reset);
@@ -134,6 +170,8 @@ def start(ctx, st, tag, hit, reset, label):
     """Подъём: очередь панелей ролей в st["wake"]. Первый шаг — в этом же проходе (`step` после окна 5 ч)."""
     if not ctx.deliver or not ctx.cfg["budget"].get("unstick"):  # выключатель — budget.unstick в instances/_shared.json
         return
+    import team_down  # SE-210: поднимать может быть некого (team_down импортирует wake)
+    team_down.watch(ctx, st, tag, label)
     pre, ctxs, old = f"limit:unstick:{tag}:", all_ctxs(ctx), st.get("wake")
     same = bool(old and old["tag"] == tag)  # тот же подъём ещё раз (сброс и A в одном проходе)
     rows = old["rows"] if same else []
@@ -142,6 +180,7 @@ def start(ctx, st, tag, hit, reset, label):
         import team_status
         done = {r[2] for r in rows}
         panes = [p for p in limit_unstick.role_panes() if fresh(ctxs, pre, p[0]) and p[0] not in done]
+        panes = one_per_role(ctxs, panes)
     except Exception as e:  # noqa: BLE001 — tmux недоступен: роли ждут владельца, как до SE-174
         ctx.emit(f"{pre}error", "nerve.error", DIGEST, ["release"], f"подъём не начат: {type(e).__name__}: "
                  f"{e}"[:200], "budget")
@@ -282,6 +321,8 @@ def summary(ctxs, pre, w):
 def due(ctx, st, now_l):
     """A: сброс после раннего подъёма — ещё один подъём с ключом сброса. Если стоит новый лимит с более поздним
     сбросом, роли ждут его: старый пункт снимается без подъёма."""
+    import team_down
+    team_down.poll(ctx, st)
     items, keep, cur = st.get("unstick_due") or [], [], st.get("limit")
     for d in items:
         if now_l < _dt(d["reset"]):

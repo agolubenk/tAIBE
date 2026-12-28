@@ -259,7 +259,7 @@ def build_doc(product: str, ws_slug: str, cards: list, rows: list, prev: dict, r
     for c in open_cards:
         kinds[c["k"]] = kinds.get(c["k"], 0) + 1
     return {
-        "kind": "taskqueue", "product": product, "ws": ws_slug,
+        "kind": "taskqueue", "ws": ws_slug,
         "at": now.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "atMsk": msk.strftime("%d.%m %H:%M"),
         "version": version, "open": len(open_cards), "kinds": kinds, "items": items,

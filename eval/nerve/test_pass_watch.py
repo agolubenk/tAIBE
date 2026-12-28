@@ -15,7 +15,9 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+sys.path.append(os.path.join(HERE, os.pardir, "tools"))
 
+from clean_env import clean_env  # noqa: E402
 import nerve  # noqa: E402
 import pass_watch  # noqa: E402
 import state_io  # noqa: E402
@@ -168,7 +170,7 @@ class RestartTest(unittest.TestCase):
 
 class TapTest(unittest.TestCase):
     def run_tap(self, d, role="coord"):
-        env = dict(os.environ, NERVE_STATE_DIR=d)
+        env = clean_env(NERVE_STATE_DIR=d)  # без продукта и линии живой сессии (SE-129, SE-132)
         r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "nerve.py"), "tap", role, "--once"],
                            capture_output=True, text=True, env=env, timeout=30)
         self.assertEqual(r.returncode, 0, f"тап упал: {r.stderr[-600:]}")   # пустой stdout упавшего тапа — не «тишина»

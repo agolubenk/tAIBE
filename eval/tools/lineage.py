@@ -163,13 +163,15 @@ class Sys:
         res = {}
         for ln in out.splitlines():
             t = ln.split(None, 10)
-            if len(t) < 10 or t[3].startswith("Z"):
-                continue  # зомби — уже не процесс: его ждёт только родитель
+            command = t[10] if len(t) > 10 else ""
+            if len(t) < 10 or t[3].startswith("Z") or command.startswith("("):
+                # зомби — уже не процесс; «(Python)» — ps не читает аргументы выходящего процесса (SE-190)
+                continue
             try:
                 pid, ppid, pgid = int(t[0]), int(t[1]), int(t[2])
             except ValueError:
                 continue
-            res[pid] = Proc(pid, ppid, pgid, t[4], " ".join(t[5:10]), t[10] if len(t) > 10 else "")
+            res[pid] = Proc(pid, ppid, pgid, t[4], " ".join(t[5:10]), command)
         return res
 
     def alive(self, p):

@@ -513,15 +513,62 @@ GIT_OPT = (rf"(?:{INTERP_SEP}(?:{GIT_VALUE_OPT})(?:[\"']?[,\s\[\]]+|=)(?:{GIT_VA
 # с каждого `git` заново (10 000 повторов — 7,9 с). Цепочка длиннее — push (лишний отказ дешевле пропуска).
 GIT_OPTS_MAX = 32
 GIT_PUSH = re.compile(rf"\bgit{GIT_OPT}{{0,{GIT_OPTS_MAX}}}{INTERP_SEP}push\b|\bgit{GIT_OPT}{{{GIT_OPTS_MAX}}}", re.I)
+# `git config alias.<имя> …` из кода (SE-146): значение с push или `!` — псевдоним-заготовка обхода, как у
+# classify_git. Ключ и значение ищутся в окне после `config`: дальше по скрипту — уже другая команда.
+GIT_CONFIG = re.compile(rf"\bgit{GIT_OPT}{{0,{GIT_OPTS_MAX}}}{INTERP_SEP}config\b", re.I)
+GIT_ALIAS_KEY = re.compile(r"\balias\.[^\s\"',;)\]\[=]+", re.I)
+GIT_ALIAS_VALUE = re.compile(r"[^\"'\n)\]\[;]+")
+
+
+def interp_alias_config(blob):
+    """Псевдоним git с push или `!` заводится из кода (`git config alias.*`, в том числе `--add`, `--replace-all`,
+    `set`): как `config_bypass` для shell, это заготовка обхода — отказ."""
+    if "alias." not in blob.lower():
+        return None
+    for m in GIT_CONFIG.finditer(blob):
+        tail = blob[m.end():m.end() + 300]
+        k = GIT_ALIAS_KEY.search(tail)
+        if not k:
+            continue
+        rest = re.sub(rf"^{INTERP_SEP}+", "", tail[k.end():])
+        if rest.startswith("!"):
+            return MAIN_WRITE
+        v = GIT_ALIAS_VALUE.match(rest)
+        if v and re.search(r"\bpush\b", v.group(0), re.I):
+            return MAIN_WRITE
+    return None
+
+
+REPO_IN_CODE = re.compile(r"[\"'`/](?:repos/[^/\s\"'`]+/[^/\s\"'`]+|repositories/\d+)(?=[\"'`?#\s),;]|$)")
+# Путь к части репозитория (`/git/refs/heads/……`, `/contents/…`, `/issues`): PATCH с ним — запись ресурса, а не смена
+# видимости. В коде URL репозитория собирается отдельно, а суффикс идёт следом — `+ "/git/refs"` или f-строкой в том же
+# выражении (SE-208). Между путём и суффиксом не должно быть конца аргумента или вызова (`,` и `)`): иначе `/issues` —
+# уже другой запрос к репозиторию, и путь остаётся путём репозитория.
+RESOURCE_PATH = re.compile(r"/\s*(?:git/[a-z]+|contents|issues|pulls|merges|dispatches|actions|branches|rulesets|labels|"
+                           r"releases|tags|compare|commits|hooks|keys|topics|pages|collaborators|vulnerability-alerts)\b")
+GAP_BREAK = re.compile(r"[,)]")
+
+
+def repo_hits(blob):
+    """Совпадения пути репозитория в коде, за которыми в том же выражении не идёт путь его ресурса (SE-208)."""
+    hits = []
+    for m in REPO_IN_CODE.finditer(blob):
+        tail = blob[m.end():m.end() + 120]
+        j = RESOURCE_PATH.search(tail)
+        if j and not GAP_BREAK.search(tail[:j.start()]):
+            continue
+        hits.append(m)
+    return hits
 
 
 def code_visibility(blob, q):
     """Код меняет сам репозиторий (SE-91): путь `repos/<o>/<r>` или `repositories/<id>` и метод PATCH (единственный, что
     правит репозиторий: urllib `method='PATCH'`, fetch `method:'PATCH'`, requests.patch, http.client с хостом отдельно)
     или подмена метода заголовком — при упоминании api.github.com; `gh api` из кода — PATCH или поле visibility/private.
-    Чтение (`urlopen(…)['private']`) проходит."""
+    Чтение (`urlopen(…)['private']`) проходит. Путь репозитория, продолженный путём ресурса (`+ "/git/refs/…"`), — запись
+    этого ресурса, не видимость (SE-208)."""
     low = blob.lower()
-    if not re.search(r"[\"'`/](?:repos/[^/\s\"'`]+/[^/\s\"'`]+|repositories/\d+)(?=[\"'`?#\s),;]|$)", blob):
+    if not repo_hits(blob):
         return False
     write = re.search(r"\bpatch\b|x-http-method-override", low)
     if "api.github.com" in low and write:
@@ -577,6 +624,8 @@ def classify_interp(a, cwd="."):
         return DEPLOY
     if GIT_PUSH.search(blob) and (re.search(r"(?<![\w-])--(all|mirror)\b", blob) or
                                   mentions_protected(blob, cwd)):
+        return MAIN_WRITE
+    if interp_alias_config(blob):
         return MAIN_WRITE
     if interp_anchor(blob):
         return ANCHOR_WRITE

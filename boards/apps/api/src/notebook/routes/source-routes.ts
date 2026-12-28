@@ -166,7 +166,7 @@ const addLinkRoute = createRoute({
   tags: ["Notebook"],
   summary: "Add or refresh a web page in the notebook",
   description:
-    "Fetches one https page a member asked for: every redirect hop and the connected address must be public, whatever KANEO_ALLOW_PRIVATE_WEBHOOK_DESTINATIONS says. HTML, Markdown and plain text only, up to 2 MB and 10 seconds. Two links load at a time per workspace and eight per API process; beyond that 429 LINK_BUSY. Each refusal carries its own code (LINK_*).",
+    "Fetches one https page a member asked for: every redirect hop and the connected address must be public, whatever KANEO_ALLOW_PRIVATE_WEBHOOK_DESTINATIONS says. HTML, Markdown, plain text and PDF only, up to 2 MB (PDF up to 10 MB) and 10 seconds; a PDF's text is read within 10 seconds and 500 pages. Two links load at a time per workspace and eight per API process; beyond that 429 LINK_BUSY. Each refusal carries its own code (LINK_*).",
   middleware: [
     workspaceAccess.fromParam(),
     requireWorkspacePermission({ workspace: ["manage_settings"] }),
@@ -184,9 +184,9 @@ const addLinkRoute = createRoute({
     400: errorResponse("Not an https URL"),
     403: errorResponse("Missing workspace:manage_settings permission"),
     413: errorResponse("The page, its text or its chunk count is too large"),
-    415: errorResponse("Not HTML, Markdown or plain text; PDF is refused"),
+    415: errorResponse("Not HTML, Markdown, plain text or PDF"),
     422: errorResponse(
-      "Private address, unreachable, timed out, error status or no text",
+      "Private address, unreachable, timed out, error status, damaged or password-protected PDF, or no text",
     ),
     429: errorResponse(
       "Two links of this workspace or eight on the server are already loading",

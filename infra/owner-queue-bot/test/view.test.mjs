@@ -171,6 +171,15 @@ test('у открытого пункта мёржа — «Влить сейча�
   assert.ok(callbacks(sectionView(s, 'merge').keyboard).includes('RD'));
 });
 
+test('исполнитель мёржа: при агенте кнопки «Влить» нет, при владельце — есть (IDEA-40)', () => {
+  const agent = itemMessages(item({ kind: 'merge', hasCheckbox: true, doneLabel: 'Влил', options: [], executor: 'agent' }));
+  assert.ok(!callbacks(agent.at(-1).keyboard).some((c) => c.startsWith('M:')));
+  assert.match(agent.at(-1).text, /Вливает: агент/);
+  const owner = itemMessages(item({ kind: 'merge', hasCheckbox: true, doneLabel: 'Влил', options: [], executor: 'owner' }));
+  assert.ok(callbacks(owner.at(-1).keyboard).some((c) => c.startsWith('M:')));
+  assert.match(owner.at(-1).text, /Вливает: владелец/);
+});
+
 test('сигнал «страница без базы»: причина по ответу консоли (просьба владельца 14.11)', () => {
   assert.match(connReason({ okAt: 1, errAt: 2, status: 401, err: 'HTTP 401', fails: 3 }), /не приняла токен бота \(ответ 401\)/);
   assert.match(connReason({ okAt: 1, errAt: 2, status: 403, err: 'HTTP 403', fails: 3 }), /токен отозван или истёк/);
@@ -235,6 +244,33 @@ test('snapshotPage(ids) разбирает только эти пункты, б�
     assert.deepEqual(snapshotPage().items.map((it) => it.id), ['d-1', 'd-2', 'd-3']);
     assert.deepEqual(snapshotPage(['d-2', 'd-9']).items.map((it) => it.id), ['d-2'], 'пропавший пункт — пусто, не ошибка');
     assert.deepEqual(asked, ['d-2', 'd-9']);
+  } finally {
+    globalThis.window = saved.window;
+    globalThis.document = saved.document;
+    globalThis.CSS = saved.CSS;
+  }
+});
+
+test('snapshotPage: executor пункта — из data-executor (IDEA-40)', async () => {
+  const { snapshotPage } = await import('../frame-scripts.mjs');
+  const saved = { window: globalThis.window, document: globalThis.document, CSS: globalThis.CSS };
+  const node = (text) => ({ textContent: text, classList: { contains: () => false }, querySelector: () => null, querySelectorAll: () => [] });
+  const el = (id, executor) => ({
+    dataset: { id, src: 'db', executor }, classList: { contains: () => false }, closest: () => ({ dataset: { section: 'merge' } }),
+    querySelector: (sel) => (sel === '.item-title' ? node('Мёрж ' + id) : null), querySelectorAll: () => [],
+  });
+  const all = [el('m-1', 'agent'), el('m-2', 'owner')];
+  globalThis.document = {
+    querySelector: (sel) => { const m = /data-id="([^"]+)"/.exec(sel); return m ? all.find((e) => e.dataset.id === m[1]) || null : null; },
+    querySelectorAll: (sel) => (sel === '.item[data-id]' ? all : []),
+    getElementById: () => null,
+  };
+  globalThis.window = {};
+  globalThis.CSS = { escape: (s) => s };
+  try {
+    const snap = snapshotPage();
+    assert.equal(snap.items.find((it) => it.id === 'm-1').executor, 'agent');
+    assert.equal(snap.items.find((it) => it.id === 'm-2').executor, 'owner');
   } finally {
     globalThis.window = saved.window;
     globalThis.document = saved.document;

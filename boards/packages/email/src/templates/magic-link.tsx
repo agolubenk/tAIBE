@@ -23,27 +23,27 @@ export type MagicLinkEmailProps = RequestContext & {
 const messages = {
   en: {
     preview: "Use it to finish signing in. It expires in 5 minutes.",
-    title: "Sign in to Kaneo",
+    title: "Sign in to tAI-Boards",
     subtitle:
       "Use the button below to finish signing in. The link works once and expires in 5 minutes.",
-    cta: "Sign in to Kaneo",
+    cta: "Sign in to tAI-Boards",
     fallback: "Button not working? Paste this link into your browser:",
     ignoreTitle: "Didn't try to sign in?",
     ignore:
-      "You can ignore this email. Nobody can get into your account without opening this link. Kaneo will never ask you to forward it.",
-    footer: "Kaneo security email",
+      "You can ignore this email. Nobody can get into your account without opening this link. tAI-Boards will never ask you to forward it.",
+    footer: "tAI-Boards security email",
   },
   ru: {
     preview: "Ссылка для входа. Действует 5 минут.",
-    title: "Вход в Kaneo",
+    title: "Вход в tAI-Boards",
     subtitle:
       "Нажмите кнопку ниже, чтобы завершить вход. Ссылка одноразовая и действует 5 минут.",
-    cta: "Войти в Kaneo",
+    cta: "Войти в tAI-Boards",
     fallback: "Кнопка не работает? Вставьте эту ссылку в браузер:",
     ignoreTitle: "Не пытались войти?",
     ignore:
-      "Просто проигнорируйте это письмо. Без этой ссылки никто не войдёт в аккаунт. Kaneo никогда не просит её переслать.",
-    footer: "Письмо безопасности Kaneo",
+      "Просто проигнорируйте это письмо. Без этой ссылки никто не войдёт в аккаунт. tAI-Boards никогда не просит её переслать.",
+    footer: "Письмо безопасности tAI-Boards",
   },
 } as const;
 

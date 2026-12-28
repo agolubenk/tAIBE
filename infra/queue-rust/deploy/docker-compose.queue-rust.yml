@@ -30,7 +30,10 @@ services:
     tmpfs:
       - /tmp
     restart: unless-stopped
+    # Память: 28.12 контейнер убит OOM-киллером на потолке 128m (RSS 127/128, пик 128/128, swap 1 МБ).
+    # 384m — как у redis-queue, у ops-console 512m; memswap_limit 512m = 384m памяти + 128m swap-подушки.
     deploy:
       resources:
         limits:
-          memory: 128m
+          memory: 384m
+    memswap_limit: 512m

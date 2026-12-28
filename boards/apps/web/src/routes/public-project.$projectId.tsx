@@ -25,18 +25,23 @@ type ViewMode = "kanban" | "list";
 
 const VIEW_MODE_STORAGE_KEY = "kaneo-public-view-mode";
 
+function readViewMode(): ViewMode {
+  if (typeof window === "undefined") return "kanban";
+  try {
+    return localStorage.getItem(VIEW_MODE_STORAGE_KEY) === "list"
+      ? "list"
+      : "kanban";
+  } catch {
+    return "kanban";
+  }
+}
+
 function RouteComponent() {
   const { t } = useTranslation();
   const { projectId } = Route.useParams();
   const { data: project, isLoading, error } = useGetPublicProject(projectId);
 
-  const [viewMode, setViewMode] = useState<ViewMode>(() => {
-    if (typeof window !== "undefined") {
-      const saved = localStorage.getItem(VIEW_MODE_STORAGE_KEY);
-      return (saved as ViewMode) || "kanban";
-    }
-    return "kanban";
-  });
+  const [viewMode, setViewMode] = useState<ViewMode>(readViewMode);
 
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const selectedTask = useMemo(() => {
@@ -54,7 +59,11 @@ function RouteComponent() {
   const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
 
   useEffect(() => {
-    localStorage.setItem(VIEW_MODE_STORAGE_KEY, viewMode);
+    try {
+      localStorage.setItem(VIEW_MODE_STORAGE_KEY, viewMode);
+    } catch {
+      // Storage may be unavailable or full; the toggle still works in memory.
+    }
   }, [viewMode]);
 
   const handleTaskClick = (task: Task) => {

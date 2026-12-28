@@ -14,7 +14,7 @@ export function registerForestWriteTools(
     "forest_acquire_lease",
     {
       description:
-        "Take or renew the write lease on a task before editing it. Linked sessions share one lease by sending the same groupKey. A conflict names the holder; a lapsed lease is taken over with a higher fencingToken.",
+        "Take or renew the write lease on a task before editing it. The default TTL is 60 seconds; renew on each step. Linked sessions share one lease by sending the same groupKey. A conflict names the holder and the step its work state names; a lapsed lease is taken over with a higher fencingToken.",
       inputSchema: z.object({
         workspaceId: id,
         taskId: id,
@@ -42,6 +42,26 @@ export function registerForestWriteTools(
     ({ workspaceId, session, ...body }) =>
       run(() =>
         forestCall(client, workspaceId, "/leases/release", { body, session }),
+      ),
+  );
+
+  registerTool(
+    "forest_request_lease_release",
+    {
+      description:
+        "Ask the lease holder to release the card within a minute: caps the live lease to at most 60 seconds from now. The lease and its fencingToken stay with the holder — a working holder renews on its next step, and a waiting session takes the card when the holder stops renewing.",
+      inputSchema: z.object({
+        workspaceId: id,
+        taskId: id,
+        session: sessionField,
+      }),
+    },
+    ({ workspaceId, taskId, session }) =>
+      run(() =>
+        forestCall(client, workspaceId, "/leases/request-release", {
+          body: { taskId },
+          session,
+        }),
       ),
   );
 
@@ -110,6 +130,24 @@ export function registerForestWriteTools(
           .optional()
           .describe(
             "set_permanence (targetId = the task): the category and its params as forest_set_card_meta takes them; null and null remove the category. Use it for the owner's three changes: entering, leaving or changing accepted, removing a category, the schedule of periodic.",
+          ),
+        queueItemId: z
+          .string()
+          .trim()
+          .min(1)
+          .max(200)
+          .optional()
+          .describe(
+            "set_priority (TB-314): the owner queue item with intent «priorities» written by the owner's console session. The server applies the raise at once when that item authorizes it.",
+          ),
+        relatedTo: z
+          .string()
+          .trim()
+          .min(1)
+          .max(200)
+          .optional()
+          .describe(
+            "set_priority with queueItemId: the card the owner named. A related card may only be raised up to that card's priority.",
           ),
         reason,
         session: sessionField.optional(),

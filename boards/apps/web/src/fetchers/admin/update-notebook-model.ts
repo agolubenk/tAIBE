@@ -18,6 +18,7 @@ export type NotebookModelPatch = {
   dailyMax?: number | null;
   key?: string | null;
   chain?: ModelPointPatch[] | null;
+  chainVersion?: string;
 };
 
 export async function updateNotebookModel(patch: NotebookModelPatch) {

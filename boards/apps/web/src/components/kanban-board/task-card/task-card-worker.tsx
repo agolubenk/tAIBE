@@ -28,7 +28,12 @@ export function TaskCardWorker({
     line.source === "executor" ? Wrench : line.kind === "agent" ? Bot : User;
   const text =
     line.source === "holder"
-      ? t("tasks:card.worker.holding", { name: line.name })
+      ? line.step
+        ? t("tasks:card.worker.holdingStep", {
+            name: line.name,
+            step: line.step,
+          })
+        : t("tasks:card.worker.holding", { name: line.name })
       : line.source === "session"
         ? t("tasks:card.worker.session", { name: line.name, step: line.step })
         : t("tasks:card.worker.executor", { name: line.name });

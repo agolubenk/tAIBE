@@ -548,6 +548,11 @@ import test_merge_guard_visibility  # noqa: E402,F401  — смена видим
 import test_merge_guard_lines  # noqa: E402,F401  — склейка строк `\`⏎ (SE-83)
 import test_merge_guard_tmux  # noqa: E402,F401  — окна сессий в tmux: агенту только чтение (OPS-82)
 import test_merge_guard_alias  # noqa: E402,F401  — инструмент под другим именем: регистр, ссылка, копия (SE-90)
+import test_merge_guard_identity  # noqa: E402,F401  — то же по содержимому: ссылка, копия, PATH (SE-90 п. 1–4)
+import test_merge_guard_se85_zsh  # noqa: E402,F401  — интерактивный zsh, опции zsh (SE-85)
+import test_merge_guard_se137_195  # noqa: E402,F401  — обходы и недоразбор SE-137…SE-195
+import test_merge_guard_se157_209  # noqa: E402,F401  — партия 2: casefold, IFS, $PWD, cd -P, printf -v, массивы, refs
+import test_merge_guard_vars  # noqa: E402,F401  — IDEA-45: ${VAR:-default} в цели push и путях
 
 # --- бюджет git ---
 mg_git = sys.modules["merge_guard_git"]
