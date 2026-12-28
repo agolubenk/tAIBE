@@ -1786,14 +1786,21 @@ class ProductsTest(unittest.TestCase):
     def test_reactivation_is_a_new_seed(self):
         """Линза 1: выключенный продукт теряет отметку seed — включение заново не отдаёт накопленное будилками."""
         self.peered()
+        wj(os.path.join(self.tdir(), "state.json"),
+           {"seeded": "2026-11-07T10:00:00+00:00", "queue": {"seeded": "2026-11-07T10:01:00+00:00", "bytes": {}}})
         self.taibe["active"] = False
         ctx = nerve.Ctx(CFG, self.d)
         nerve.attach_peers(ctx, True)
         self.assertEqual(ctx.peers, {})
+        st = nerve.load_json(os.path.join(self.tdir(), "state.json"), {})
+        self.assertNotIn("seeded", st)
+        self.assertNotIn("seeded", st.get("queue", {}), "SE-242: отметка первого опроса очереди тоже снимается")
+        self.assertIn("bytes", st.get("queue", {}))
         self.taibe["active"] = True
         ctx = nerve.Ctx(CFG, self.d)
         nerve.attach_peers(ctx, True)
         self.assertFalse(ctx.peers["taibe"].deliver, "после простоя — снова seed")
+        self.assertNotIn("seeded", ctx.peers["taibe"].state.get("queue", {}))
 
     def test_item_product_field_wins_over_id(self):
         """Мост: поле `product` документа с продуктом из peers важнее метки в id; входящее с продуктом — coord этого
