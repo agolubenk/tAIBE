@@ -156,9 +156,11 @@ def poll_budget(ctx):
                            f"{lim['hit'][11:16]}, сброс {_dt(lim['reset']):%d.%m %H:%M})")
                 st.setdefault("unstick_due", []).append({"reset": lim["reset"], "hit": lim["hit"]})
             if ctx.deliver and b.get("respawn", True):
-                respawn.on_reset(ctx, lim)
+                respawn.on_reset(ctx, st, lim)
             lim = None
     wake.due(ctx, st, now_l)
+    if ctx.deliver and b.get("respawn", True):
+        respawn.tick(ctx, st, now_l)
 
     ws, q, gate_q = window_quota(st, cfg, meter, now_l)
     used = meter.total(ws, now_l)

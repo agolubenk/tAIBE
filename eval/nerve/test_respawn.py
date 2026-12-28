@@ -1,15 +1,15 @@
-"""SE-229: на сбросе окна coord каждого активного продукта, которого нет среди живых, поднимается сам
-(eval/nerve/respawn.py): Нерв зовёт сторожа команды `team_plan.py up 1`, у которого замок, память, хаб, пауза
-и ретраи. Мёртвый coord — вся команда спит; пауза владельца и сбой проверки подъём не трогают.
-SE-228: из нескольких панелей одной роли будим одну — свежую запись линии.
+"""SE-229: coord продукта не жив — Нерв зовёт сторожа команды `team_plan.py up 1` (его замок, память, хаб,
+пауза, ретраи); успех `limit.respawn` пишется только после подтверждения, ошибка — в журнал. Проверка идёт
+на сбросе и без лимита раз в CHECK_S. SE-228: из панелей одной роли остаётся свежая запись линии.
 
 Run: python3 -I -m unittest discover -s eval/nerve -p 'test_respawn.py'
 """
+import json
 import os
 import sys
 import tempfile
 import unittest
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -24,13 +24,14 @@ from test_nerve import CFG, MSK  # noqa: E402
 RESET = "2026-10-28T14:40+03:00"
 HIT = "2026-10-28T10:52+03:00"
 LIM = {"kind": "session", "hit": HIT, "reset": RESET, "resume": RESET}
+NOW = datetime(2026, 10, 28, 14, 41, tzinfo=MSK)
 
 
 class Ctx:
     def __init__(self, d, root, slug="hr-helper"):
         self.cfg = dict(CFG, repo_root=root, slug=slug)
         self.tz = MSK
-        self.now = datetime(2026, 10, 28, 14, 41, tzinfo=MSK).astimezone(timezone.utc)
+        self.now = NOW.astimezone(timezone.utc)
         self.projects_root = d
         self.journal = Journal(os.path.join(d, "j.jsonl"))
         self.deliver = True
@@ -59,58 +60,107 @@ class RespawnTest(unittest.TestCase):
         self.root = tempfile.TemporaryDirectory()
         self.addCleanup(self.root.cleanup)
         self.ctx = Ctx(self.root.name, self.root.name)
+        self.st = {}
 
-    def run_reset(self, live=None, side_effect=None, paused=False):
+    def tick(self, live, now=NOW, paused=False, up=None):
         with mock.patch.object(respawn, "owner_paused", return_value=paused), \
-                mock.patch.object(respawn, "coord_live", return_value=live, side_effect=side_effect), \
-                mock.patch.object(respawn.subprocess, "Popen") as popen:
-            got = respawn.on_reset(self.ctx, LIM)
-        return got, popen
+                mock.patch.object(respawn, "coord_live", side_effect=live if isinstance(live, list) else None,
+                                  return_value=None if isinstance(live, list) else live), \
+                mock.patch.object(respawn, "request_up", side_effect=up) as req:
+            got = respawn.tick(self.ctx, self.st, now)
+        return got, req
 
-    def test_dead_coord_calls_the_team_keeper_in_background(self):
-        got, popen = self.run_reset(live=False)
+    def test_dead_coord_starts_keeper_and_success_waits_for_live(self):
+        got, req = self.tick(live=[False, True])
         self.assertTrue(got)
-        cmd = popen.call_args.args[0]
-        self.assertEqual(cmd[1:], ["-I", respawn.TEAM_PLAN, "up", "1"])
-        self.assertEqual(popen.call_args.kwargs["cwd"], self.root.name)
-        self.assertEqual(popen.call_args.kwargs["env"]["SPAWN_GATE"], "off")
+        req.assert_called_once_with(self.root.name)
         self.assertEqual(self.ctx.saved, 1, "state.json без лимита сохранён до зова сторожа")
         self.assertEqual(len(events(self.ctx)), 1)
-        self.assertIn("coord не жив", events(self.ctx)[0]["text"])
+        self.assertIn("зову сторожа", events(self.ctx)[0]["text"])
+        self.assertIsNotNone(self.st["respawn"].get("pending"))
+        got2, _ = self.tick(live=[True], now=NOW + timedelta(seconds=30))
+        self.assertTrue(got2)
+        texts = [r["text"] for r in events(self.ctx)]
+        self.assertEqual(len(texts), 2)
+        self.assertIn("coord поднят", texts[-1])
+        self.assertNotIn("pending", self.st["respawn"])
+        self.assertEqual(self.st["respawn"].get("last"), respawn._iso(NOW + timedelta(seconds=30)))
+
+    def test_unstarted_coord_gets_a_failure_event(self):
+        self.tick(live=False)
+        got, _ = self.tick(live=False, now=NOW + timedelta(seconds=respawn.CONFIRM_S + 1))
+        self.assertFalse(got)
+        self.assertEqual(len(events(self.ctx)), 2)
+        self.assertIn("не поднялся", events(self.ctx)[-1]["text"])
+        self.assertNotIn("pending", self.st["respawn"])
 
     def test_live_coord_is_left_alone(self):
-        got, popen = self.run_reset(live=True)
+        got, req = self.tick(live=True)
         self.assertFalse(got)
-        popen.assert_not_called()
+        req.assert_not_called()
         self.assertEqual(events(self.ctx), [])
 
-    def test_owner_pause_holds_the_respawn(self):
-        got, popen = self.run_reset(live=False, paused=True)
+    def test_owner_pause_holds_the_check_silently(self):
+        got, req = self.tick(live=False, paused=True)
         self.assertFalse(got)
-        popen.assert_not_called()
+        req.assert_not_called()
+        self.assertEqual(events(self.ctx), [])
+
+    def test_active_limit_holds_the_check(self):
+        self.st = {"limit": dict(LIM)}
+        got, req = self.tick(live=False)
+        self.assertFalse(got)
+        req.assert_not_called()
+
+    def test_periodic_check_runs_every_check_s_without_limit(self):
+        self.tick(live=False, now=NOW)
+        self.assertEqual(len(events(self.ctx)), 1)
+        self.st["respawn"].pop("pending", None)
+        self.tick(live=False, now=NOW + timedelta(seconds=10))
+        self.assertEqual(len(events(self.ctx)), 1, "до CHECK_S повторной проверки нет")
+        self.tick(live=False, now=NOW + timedelta(seconds=respawn.CHECK_S + 1))
+        self.assertEqual(len(events(self.ctx)), 2, "по плану coord проверяется снова")
+
+    def test_a_spawn_exception_is_journaled_not_raised(self):
+        got, req = self.tick(live=False, up=OSError("team_plan.py не запустился"))
+        self.assertFalse(got)
+        self.assertEqual(len(events(self.ctx, "nerve.error")), 1)
+        self.assertNotIn("pending", self.st["respawn"])
 
     def test_missing_product_root_is_skipped(self):
         self.ctx.cfg["repo_root"] = os.path.join(self.root.name, "нет-такой-папки")
-        got, popen = self.run_reset(live=False)
+        got, req = self.tick(live=False)
         self.assertFalse(got)
-        popen.assert_not_called()
+        req.assert_not_called()
 
-    def test_a_broken_check_does_not_spawn_and_tells_release(self):
-        got, popen = self.run_reset(side_effect=OSError("ps недоступен"))
+    def test_a_broken_liveness_check_does_not_spawn_and_tells_release(self):
+        with mock.patch.object(respawn, "owner_paused", return_value=False), \
+                mock.patch.object(respawn, "coord_live", side_effect=OSError("ps недоступен")), \
+                mock.patch.object(respawn, "request_up") as req:
+            got = respawn.tick(self.ctx, self.st, NOW)
         self.assertFalse(got)
-        popen.assert_not_called()
+        req.assert_not_called()
         self.assertEqual(len(events(self.ctx, "nerve.error")), 1)
 
-    def test_poll_budget_respawns_once_on_the_reset(self):
+    def test_reset_forces_the_check_in_the_same_pass(self):
+        self.st = {"respawn": {"last": respawn._iso(NOW)}}
+        respawn.on_reset(self.ctx, self.st, LIM)
+        self.assertEqual(self.st["respawn"]["last"], "")
+        got, req = self.tick(live=False, now=NOW + timedelta(seconds=1))
+        self.assertTrue(got)
+        req.assert_called_once()
+
+    def test_poll_budget_calls_reset_and_tick(self):
         with mock.patch.object(sources, "active_roles", return_value=["coord"]), \
                 mock.patch.object(wake, "start"), mock.patch.object(wake, "step"), \
-                mock.patch.object(respawn, "on_reset") as on_reset:
+                mock.patch.object(respawn, "on_reset") as on_reset, mock.patch.object(respawn, "tick") as tick:
             ctx = Ctx(self.root.name, self.root.name)
             ctx.state = {"budget": {"meter": {}, "waves": [], "limit": dict(LIM), "checked": "", "warned": "",
                                     "calibrated": "x"}}
             actions.poll_budget(ctx)
         on_reset.assert_called_once()
-        self.assertEqual(on_reset.call_args.args[1]["reset"], RESET)
+        self.assertEqual(on_reset.call_args.args[2]["reset"], RESET)
+        tick.assert_called_once()
         self.assertIsNone(ctx.state["budget"]["limit"])
 
 
@@ -140,6 +190,15 @@ class OnePanePerRoleTest(unittest.TestCase):
         with mock.patch.object(wake, "line_ats", return_value={"r.a": "1", "r.b": "1"}):
             got = wake.one_per_role([a, b], panes)
         self.assertEqual(sorted(p[0] for p in got), ["r.a", "r.b"])
+
+    def test_line_ats_takes_the_newest_record_for_a_repeated_line(self):
+        with tempfile.TemporaryDirectory() as d:
+            for name, at in (("z.json", "2026-10-28T10:00:00"), ("a.json", "2026-10-28T12:00:00")):
+                with open(os.path.join(d, name), "w", encoding="utf-8") as fh:
+                    json.dump({"line": "r.same", "at": at}, fh)
+            with mock.patch.dict(os.environ, {"TAIBE_LINEAGE_DIR": d}):
+                out = wake.line_ats()
+        self.assertEqual(out.get("r.same"), "2026-10-28T12:00:00")
 
 
 if __name__ == "__main__":
