@@ -56,6 +56,7 @@ Telegram ⇄ bot.mjs ⇄ mirror.mjs ⇄ headless Chromium ⇄ ops-консоль
 |---|---|
 | `bot.mjs` | вход: long polling, команды и кнопки, мёрж и деплой, фоновые уведомления |
 | `mirror.mjs` | Chromium под Playwright: страница `/queue`, снимок, действия с подтверждением, скриншоты, перезапуск зависшего браузера |
+| `mirror-shots.mjs` | скриншоты «Хода работ»: только видимые карточки, потолок времени и пропуск сбойной карточки |
 | `rpc-mirror.mjs` | Зеркало без браузера (`OQB_CHANNEL=rpc`): снимок из `db/items?open=1`, `db/checks`, `db/work`, ответы через JSON-RPC `queue.patch`, подписка на `/ws` (`queue.changed`) |
 | `save-confirm.mjs` | подтверждение ответа по ответу консоли на запись `checks/<id>` |
 | `frame-scripts.mjs` | функции, выполняемые внутри страницы |
