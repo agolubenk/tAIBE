@@ -47,6 +47,7 @@ class EgressTest(unittest.TestCase):
     def test_address(self):
         self.assertEqual(egress.scan("г. Москва, ул. Ленина, д. 5, кв. 12\n"), ["line 1: address"])
         self.assertEqual(egress.scan("проспект Мира, дом 12\n"), ["line 1: address"])
+        self.assertEqual(egress.scan("г. Москва, Улица Ленина, д. 5\n"), ["line 1: address"])
         self.assertEqual(egress.scan("Микрорайон Северный\n"), [])
         self.assertEqual(egress.scan("улица в коде не адрес\n"), [])
 
