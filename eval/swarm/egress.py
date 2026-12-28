@@ -28,6 +28,21 @@ ASSIGN = re.compile(r"""(\b[\w.-]*(?:password|passwd|pwd|secret|token|api[_-]?ke
                     r"""client[_-]?secret|access[_-]?key)[\w.-]*["']?\s*[:=]\s*)(["']?)([^\s"',;)}]+)(["']?)""", re.I)
 EMAIL = re.compile(r"\b[\w.+-]+@[\w-]+(?:\.[\w-]+)*\.[a-z]{2,}\b", re.I)
 PHONE = re.compile(r"(?<![\w+])\+\d[\d\s().-]{8,}\d\b")
+# IDEA-65: a bank card with a valid Luhn check is personal data too.
+CARD = re.compile(r"(?<![\dA-Za-z])(?:\d[ -]?){12,18}\d(?![\dA-Za-z])")
+
+
+def _luhn(digits):
+    total, double = 0, False
+    for ch in reversed(digits):
+        d = int(ch)
+        if double:
+            d *= 2
+            if d > 9:
+                d -= 9
+        total += d
+        double = not double
+    return total % 10 == 0
 
 
 def denied(path):
@@ -76,4 +91,17 @@ def mask(text):
     text = ASSIGN.sub(assign, text)
     text = sub(EMAIL, "<email>", text, "email")
     text = sub(PHONE, "<телефон>", text, "phone")
+
+    out, cursor, cards = [], 0, 0
+    for m in CARD.finditer(text):
+        digits = re.sub(r"\D", "", m.group(0))
+        if not (13 <= len(digits) <= 19 and _luhn(digits)):
+            continue
+        out.append(text[cursor:m.start()])
+        out.append("<карта>")
+        cursor, cards = m.end(), cards + 1
+    if cards:
+        out.append(text[cursor:])
+        text = "".join(out)
+        n["card"] = n.get("card", 0) + cards
     return text, n

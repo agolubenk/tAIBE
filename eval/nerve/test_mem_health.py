@@ -158,6 +158,21 @@ class MemHealthTest(unittest.TestCase):
         self.at(90)
         self.assertEqual(len(self.events()), 1)
 
+    def test_quota_guard_reports_week_share_without_owner_item(self):
+        """SE-224: quota_guard — пауза недельной квоты claude-mem; доля недели в тексте, без пункта владельцу."""
+        self.health(consecutiveFailures=3, failingSinceAt=ms(T0), lastErrorKind="quota_guard",
+                    lastErrorMessage="Memory capture paused: weekly Claude usage is 94.0%, at or above the 90% pause "
+                                     "threshold. Bearer sk-ant-SECRET-TOKEN")
+        self.at(61)
+        ev = self.events()
+        self.assertEqual(len(ev), 1)
+        text = ev[0]["text"]
+        self.assertIn("94.0 %", text)
+        self.assertIn("недельная квота Claude", text)
+        self.assertNotIn("пункт владельцу", text)
+        self.assertNotIn("вход claude-mem", text)
+        self.assertNotIn("SECRET", text)
+
     def test_reads_only_four_keys(self):
         """Текст ошибки, URL и id запроса из файла в журнал не идут; странный lastErrorKind — «?»."""
         self.failing(kind="auth invalid: Bearer sk-ant-SECRET")

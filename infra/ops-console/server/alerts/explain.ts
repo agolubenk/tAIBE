@@ -141,7 +141,7 @@ export const isMeasuredBizMetric = (metric: string) => Object.hasOwn(BIZ_HINTS, 
 /** Подсистема P0 — объект алерта: инциденты собираются по объекту, и сбой Huntflow не должен втягивать STT и диск. */
 export function bizSubsystem(metric: string): string | null {
   const key = metric.startsWith('biz_') ? metric.slice(4).split('_')[0] : ''
-  return key === 'stt' ? 'STT' : key === 'tg' ? 'Telegram' : key === 'hf' ? 'Huntflow' : key === 'redis' ? 'Очереди' : null
+  return key === 'stt' ? 'STT' : key === 'tg' ? 'Telegram' : key === 'hf' ? 'Huntflow' : key === 'redis' ? 'Очереди' : key === 'pii' ? 'PII-маскер' : null
 }
 
 /** P0 продукта (docs/ops/p0-slo-alerts.md): что значит бизнес-метрика за порогом и куда смотреть. */
@@ -170,6 +170,10 @@ const BIZ_HINTS: Record<string, string> = {
     'Обновление токена Huntflow падает: сеть, лимиты или ответ Huntflow. Логи: docker logs --tail 200 backend-backend-1 | grep -i huntflow.',
   biz_redis_queue_mem_pct:
     'Redis очередей (redis-queue) не вытесняет ключи: заполнится — постановка любой задачи (расшифровка, уведомления, публикации) начнёт падать с ошибкой. Что растёт: docker exec backend-redis-queue-1 redis-cli --bigkeys; обычно это незавершённые или упавшие задачи одной очереди. Поднять maxmemory — command в infra/docker/docker-compose.yml (redis-queue) и потолок в docker-compose.contabo.yml.',
+  biz_pii_mask_enforce_silent:
+    'PII-маскер включён в enforce, вызовы к провайдеру за час были, а детекций ПДн — ноль: шаблоны перестали ловить или задача идёт мимо режима. Сверьте AI_PII_MASKING_MODE/TASKS на backend и логи детекторов: docker logs --tail 200 backend-backend-1 | grep -i pii. Счётчики — metadata_json -> piiMasking в ai_task_audit_logs.',
+  biz_pii_mask_spike:
+    'За час резко выросло число срабатываний PII-маскера: аномальная пачка ПДн в контексте или изменился шаблон. В журнале ai_task_audit_logs.metadata_json -> piiMasking видны задача и вид ПДн (без значений): select task_id, metadata_json -> \'piiMasking\' from ai_task_audit_logs where created_at > now() - interval \'1 hour\'.',
   biz_failed:
     'Команды BUSINESS_CMDS на сервере падают, и правила по этим метрикам ничего не видят. Запустите /opt/hrh-ops/hrh-business.sh <ключ> на сервере: чаще всего переименован контейнер или недоступна база.',
 }
@@ -200,6 +204,8 @@ export function metricLabel(metric: string): string {
     biz_hf_refresh_errors_6h: 'Huntflow: сбоев обновления за 6 ч',
     biz_failed: 'Не посчитано бизнес-метрик',
     biz_redis_queue_mem_pct: 'Redis очередей заполнен',
+    biz_pii_mask_enforce_silent: 'PII-маскер: нет детекций в enforce',
+    biz_pii_mask_spike: 'PII-маскер: всплеск детекций',
   }
   return m[metric] ?? metric
 }

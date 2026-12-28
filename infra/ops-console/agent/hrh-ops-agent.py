@@ -151,6 +151,7 @@ class Executor:
         self.cfg = cfg
         self.lock = threading.Lock()
         self.last_restart = {}
+        self.vpn_lock = threading.Lock()
         self.running = set()
         self.results = []
         self.wake = threading.Event()
@@ -200,10 +201,31 @@ class Executor:
         text = (out + err).strip()[-1500:] or ("ok" if code == 0 else "код %d" % code)
         self._finish(cid, "succeeded" if code == 0 else "failed", "%s (за %.1f с)" % (text, time.time() - started))
 
+    def _vpn(self, cid, ctype, target):
+        """Выдача/отзыв VPN-профиля (OPS-85): корневой помощник через sudo, конфиг — в ответ консоли."""
+        if ctype == "vpn_revoke":
+            args = ["revoke", target]
+        else:
+            args = ["issue", target, "internal" if ctype == "vpn_issue_internal" else "internet"]
+        log("VPN-профиль: %s %s (команда #%s)" % (args[0], target, cid))
+        with self.vpn_lock:
+            code, out, err = run(["python3", "-I", "/opt/hrh-ops/hrh-ops-vpn-admin.py", "--client"] + args, 60)
+        text = (out or "").strip() or (err or "").strip()[-1500:] or ("код %d" % code)
+        self._finish(cid, "succeeded" if code == 0 else "failed", text)
+
     def execute(self, commands, known_names):
         for cmd in commands[:5]:
             cid, ctype, target = cmd.get("id"), cmd.get("type"), str(cmd.get("target", ""))
-            if ctype != "restart" or not isinstance(cid, int):
+            if not isinstance(cid, int):
+                continue
+            if ctype in ("vpn_issue_internal", "vpn_issue_internet", "vpn_revoke"):
+                if not re.match(r"^[A-Za-z0-9._-]{1,32}$", target):
+                    log("отказ в VPN-профиле: недопустимое имя устройства")
+                    self._finish(cid, "failed", "недопустимое имя устройства")
+                    continue
+                threading.Thread(target=self._vpn, args=(cid, ctype, target), daemon=True).start()
+                continue
+            if ctype != "restart":
                 continue
             with self.lock:
                 since = time.time() - self.last_restart.get(target, 0)

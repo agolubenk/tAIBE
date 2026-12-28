@@ -259,7 +259,20 @@ export function focusPlan(input: Input): FocusPlan | { missing: string } {
     item: null,
     archive: null,
   };
-  if (same(prev, rows)) return plan;
+  if (same(prev, rows)) {
+    // The order holds, but the page calls a focus older than 2 days stale
+    // (TB-270). A daily pass refreshes the date so a quiet plan stays fresh
+    // (TB-335); within one day nothing is written.
+    const at = input.now.toISOString();
+    if (doc && doc.at.slice(0, 10) === at.slice(0, 10)) return plan;
+    const base: FocusDoc = doc ?? { kind: "focus", rows, at: "" };
+    plan.focus = {
+      id: focusDocId(input.product),
+      version: input.focusDoc?.version ?? 0,
+      data: fitted({ ...base, rows, at }),
+    };
+    return plan;
+  }
   const focus = {
     id: focusDocId(input.product),
     version: input.focusDoc?.version ?? 0,

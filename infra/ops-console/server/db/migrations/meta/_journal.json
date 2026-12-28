@@ -120,6 +120,13 @@
       "when": 1794142827857,
       "tag": "0016_oq_products_merge",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1798479538753,
+      "tag": "0017_vpn_profiles",
+      "breakpoints": true
     }
   ]
 }
