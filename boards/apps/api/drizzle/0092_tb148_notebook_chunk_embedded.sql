@@ -1,0 +1,1 @@
+CREATE INDEX "notebook_chunk_embedded_idx" ON "notebook_chunk" USING btree ("workspace_id","embed_model") WHERE "notebook_chunk"."embedding" IS NOT NULL;

@@ -104,6 +104,11 @@ export const notebookChunkTable = pgTable(
     index("notebook_chunk_pending_idx")
       .on(table.workspaceId)
       .where(sql`${table.embedding} IS NULL`),
+    // TB-148: the index state query and the embedded count of a workspace
+    // read only its own embedded rows, not every chunk on the server.
+    index("notebook_chunk_embedded_idx")
+      .on(table.workspaceId, table.embedModel)
+      .where(sql`${table.embedding} IS NOT NULL`),
     index("notebook_chunk_search_idx").using("gin", table.search),
   ],
 );
