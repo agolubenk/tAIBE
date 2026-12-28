@@ -9,6 +9,7 @@ export type ProjectConnection = {
   initiatorId: string;
   workspaceId: string;
   sessionId?: string;
+  apiKeyId?: string;
 };
 
 export type UserConnection = {
@@ -57,6 +58,7 @@ export function addConnection(
   initiatorId: string,
   workspaceId: string,
   sessionId?: string,
+  apiKeyId?: string,
 ) {
   if (!projectConnections.has(projectId)) {
     projectConnections.set(projectId, new Set());
@@ -67,6 +69,7 @@ export function addConnection(
     initiatorId,
     workspaceId,
     sessionId,
+    ...(apiKeyId ? { apiKeyId } : {}),
   };
   projectConnections.get(projectId)?.add(conn);
   return conn;

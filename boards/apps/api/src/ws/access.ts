@@ -9,6 +9,7 @@ import {
 } from "../database/schema";
 import { filterUsersWithProjectAccess } from "../project-access/filter-users-with-project-access";
 import { instanceAdminRoleSql } from "../utils/instance-admin-role";
+import { getProjectReadAccess } from "./project-read-access";
 
 const workspaceLookups = new Map<string, Promise<string | null>>();
 export function currentProjectWorkspace(projectId: string) {
@@ -32,15 +33,27 @@ const authorizationLookups = new Map<
     workspaceId: string | null;
     members: Set<string>;
     restricted: Set<string>;
+    readers: Set<string>;
+    apiKeys: Map<string, string>;
   } | null>
 >();
 export function currentBroadcastAccess(
   projectId: string,
-  recipients: Array<{ userId: string }>,
+  recipients: Array<{ userId: string; apiKeyId?: string }>,
   authorizationBatch: string,
 ) {
   const userIds = [...new Set(recipients.map((conn) => conn.userId))].sort();
-  const key = JSON.stringify([projectId, authorizationBatch, userIds]);
+  const apiKeyIds = [
+    ...new Set(
+      recipients.flatMap((conn) => (conn.apiKeyId ? [conn.apiKeyId] : [])),
+    ),
+  ].sort();
+  const key = JSON.stringify([
+    projectId,
+    authorizationBatch,
+    userIds,
+    apiKeyIds,
+  ]);
   let pending = authorizationLookups.get(key);
   if (!pending) {
     pending = (async () => {
@@ -53,11 +66,16 @@ export function currentBroadcastAccess(
       }
       let members = new Set<string>();
       let restricted = new Set<string>();
+      let readers = new Set<string>();
+      let apiKeys = new Map<string, string>();
       if (workspaceId) {
         try {
           const [rows, permitted] = await Promise.all([
             db
-              .select({ userId: workspaceUserTable.userId })
+              .select({
+                userId: workspaceUserTable.userId,
+                role: workspaceUserTable.role,
+              })
               .from(workspaceUserTable)
               .where(
                 and(
@@ -71,6 +89,11 @@ export function currentBroadcastAccess(
           restricted = new Set(
             userIds.filter((userId) => !permitted.has(userId)),
           );
+          ({ readers, apiKeys } = await getProjectReadAccess(
+            workspaceId,
+            recipients,
+            rows,
+          ));
           const nonmembers = userIds.filter((userId) => !members.has(userId));
           if (nonmembers.length > 0) {
             const admins = await db
@@ -89,7 +112,7 @@ export function currentBroadcastAccess(
           return null;
         }
       }
-      return { workspaceId, members, restricted };
+      return { workspaceId, members, restricted, readers, apiKeys };
     })().finally(() => authorizationLookups.delete(key));
     authorizationLookups.set(key, pending);
   }

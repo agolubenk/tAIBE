@@ -16,6 +16,10 @@ import deleteNotification from "../../apps/api/src/notification/controllers/dele
 import getNotifications from "../../apps/api/src/notification/controllers/get-notifications";
 import setNotificationRead from "../../apps/api/src/notification/controllers/set-notification-read";
 
+vi.mock("../../apps/api/src/import/destination-fetch", () => ({
+  destinationFetch: (input: string, init?: RequestInit) => fetch(input, init),
+}));
+
 const { deliverNotification } = await vi.importActual<
   typeof import("../../apps/api/src/notification-preferences/delivery")
 >("../../apps/api/src/notification-preferences/delivery");
