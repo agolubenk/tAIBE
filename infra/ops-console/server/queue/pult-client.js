@@ -2114,6 +2114,177 @@
   }, true);
 
   /* ── старт ───────────────────────────────────────────────────────── */
+
+  var sel = {}, gsel = {};
+  /* ── детали пункта: id/ссылка/история, продукт, «Что не сработало», уточнение, отложить ── */
+  var FIELD_META = {
+    check: { label: 'Что не сработало', ph: 'Пусто, если всё в порядке' },
+    server: { label: 'Ответ: вывод команды или результат', ph: 'Вставьте вывод команды' },
+    merge: { label: 'Комментарий: номер деплоя, ошибки', ph: 'Комментарий: номер деплоя, ошибки' },
+    decision: { label: 'Комментарий: необязательно', ph: 'Комментарий: необязательно' },
+    permit: { label: 'Комментарий: необязательно', ph: 'Комментарий: необязательно' },
+    inbox: { label: 'Комментарий', ph: 'Комментарий: необязательно' },
+    prompt: { label: 'Комментарий', ph: 'Комментарий: необязательно' }
+  };
+  var SNOOZE_PERIODS = [['15 мин', 900000], ['1 ч', 3600000], ['3 ч', 10800000], ['12 ч', 43200000], ['1 д', 86400000], ['3 д', 259200000], ['1 нед', 604800000]];
+
+  function pultBodyHtml(it, selOpt, gAns) {
+    var html = '';
+    if (it.grilling) {
+      html += it.grilling.map(function (g, gi) {
+        var at = gAns && gAns[gi];
+        return '<div class="grill" data-g="' + gi + '" style="margin-bottom:14px"><div style="font-size:12.5px;color:var(--muted);margin-bottom:6px">' + esc(g.q) + '</div><div class="opts">' +
+          g.opts.map(function (o, oi) {
+            return '<button type="button" class="opt" data-g="' + gi + '" data-o="' + oi + '" aria-pressed="' + (at === oi) + '"><span class="k">' + (oi + 1) + '</span><span><b>' + esc(o) + '</b></span></button>';
+          }).join('') + '</div></div>';
+      }).join('');
+    } else if (it.options) {
+      html += '<div class="opts">' + it.options.map(function (o, i) {
+        return '<button type="button" class="opt" data-opt="' + esc(o.id) + '" aria-pressed="' + (selOpt === o.id) + '"><span class="k">' + (i + 1) + '</span><span><b>' + esc(o.label) + '</b>' + (o.hint ? '<small>' + esc(o.hint) + '</small>' : '') + '</span></button>';
+      }).join('') + '</div>';
+    }
+    if (it.command) html += '<div class="codewrap"><pre>' + esc(it.command) + '</pre><button class="copy" type="button">Копировать</button></div>';
+    if (it.prototypes) html += '<div class="actions" style="margin-bottom:14px">' + it.prototypes.map(function (p) {
+      return '<button class="btn ghost" data-proto="' + esc(p.text) + '" type="button">🔗 ' + esc(p.text) + '</button>';
+    }).join('') + '</div>';
+    var fm = FIELD_META[it.kind] || { label: 'Комментарий', ph: 'Комментарий: необязательно' };
+    if (it.field) fm = { label: it.field, ph: it.field };
+    html += '<label class="pult-lbl" for="note-' + esc(it.id) + '">' + esc(fm.label) + '</label>';
+    if (it.kind === 'server') html += '<textarea class="field" id="note-' + esc(it.id) + '" data-note rows="3" placeholder="' + esc(fm.ph) + '"></textarea>';
+    else html += '<input class="field" id="note-' + esc(it.id) + '" data-note placeholder="' + esc(fm.ph) + '">';
+    var pickOne = !!(it.options || it.grilling);
+    if (!pickOne) {
+      var c = LIVE.checks[it.id] || {};
+      html += '<div class="pult-done"><label class="pult-cb"><input type="checkbox" data-done' + (c.done === true ? ' checked' : '') + '> ' + esc(it.confirm) + '</label>' +
+        '<button type="button" class="btn ghost pult-clarify" data-clarify' + (c.clarify === true ? ' aria-pressed="true"' : '') + '>' + (c.clarify === true ? 'Уточнение отправлено' : 'Уточнить') + '</button></div>';
+    }
+    html += '<div class="pult-snooze">';
+    if (it.scheduled) {
+      html += '<span class="pult-wait">⏳ отложено до ' + esc(fmtWhen((LIVE.items.filter(function (x) { return x.id === it.id; })[0] || {}).data && (LIVE.items.filter(function (x) { return x.id === it.id; })[0] || {}).data.scheduledAt)) + '</span>' +
+        '<button class="btn ghost" type="button" data-unsnooze>↩ Вернуть в очередь</button>';
+    } else {
+      html += '<details class="pult-snooze-d"><summary title="Временно скрыть пункт из открытых">⏳ Отложить</summary><div class="pult-snooze-opts">' +
+        SNOOZE_PERIODS.map(function (p) { return '<button type="button" class="btn ghost" data-snooze-set="' + p[1] + '">' + p[0] + '</button>'; }).join('') + '</div></details>';
+    }
+    html += '</div>';
+    var ready = !pickOne || (it.grilling ? it.grilling.every(function (q, gi) { return gAns && typeof gAns[gi] === 'number'; }) : !!selOpt);
+    html += '<div class="actions"><button class="btn primary" data-confirm type="button" ' + (ready ? '' : 'disabled') + '>' + esc(it.confirm) + '</button>' +
+      '<button class="btn ghost" data-later type="button">Позже</button>' +
+      '<span class="hints">' + (pickOne ? '<kbd>1</kbd>–<kbd>3</kbd> выбрать · ' : '') + '<kbd>↵</kbd> подтвердить</span></div>';
+    return html;
+  }
+
+  function pultDetailHtml(vis) {
+    var it = vis.filter(function (x) { return x.id === currentId; })[0];
+    if (!it) return '<div class="empty">Пунктов нет — всё разобрано.</div>';
+    var meta = (it.meta || []).map(function (m) {
+      var cls = /✓/.test(m) ? ' ok' : /ждёт/.test(m) ? ' wait' : '';
+      return '<span class="chip' + cls + '">' + esc(m) + '</span>';
+    }).join('');
+    var mini = '<span class="pult-mini" role="group" aria-label="id, ссылка и история карточки"><code title="id пункта">' + esc(it.id) + '</code>' +
+      '<button type="button" data-copy-id="' + esc(it.id) + '" title="Скопировать id пункта">id</button>' +
+      '<button type="button" data-copy-link="' + esc(it.id) + '" title="Скопировать ссылку на карточку">ссылка</button>' +
+      '<button type="button" data-hist="' + esc(it.id) + '" title="Прежние версии карточки">история</button></span>';
+    var prodOpts = PRODUCTS.map(function (p) { return '<option value="' + esc(p.id) + '"' + (p.id === it.product ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('');
+    var prodSel = '<label class="pult-prod"><span>Продукт:</span><select data-product="' + esc(it.id) + '">' + prodOpts + '</select></label>';
+    return '<div class="dwrap" data-id="' + esc(it.id) + '"><div class="dk"><span class="badge ' + esc(it.kind) + '">' + esc(it.kindLabel) + '</span>' + meta + '<span style="margin-left:auto">' + mini + '</span></div>' +
+      prodSel + '<h2>' + esc(it.title) + '</h2>' +
+      '<p class="txt">' + esc(it.text) + '</p>' +
+      pultBodyHtml(it, sel[it.id], gsel[it.id]) + '</div>';
+  }
+  bodyHtml = pultBodyHtml;
+  detailHtml = pultDetailHtml;
+
+  function pultCopy(text, msg) {
+    (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(function () {
+      toast(msg || 'Скопировано', { kind: 'success', duration: 2000 });
+    }, function () { toast('Скопируйте вручную: ' + text, { kind: 'warn' }); });
+  }
+  function showHistory(id) {
+    var dlg = document.getElementById('dlg');
+    if (!dlg) return;
+    dlg.innerHTML = '<div class="panel" style="width:min(760px,100%)"><div class="ph"><h3>История пункта</h3><button class="close" type="button" data-close>✕</button></div>' +
+      '<p class="lead">' + esc(id) + '</p><div id="hist-body" style="font-size:13px;line-height:1.5">Загружаю…</div></div>';
+    dlg.classList.add('open');
+    var cl = dlg.querySelector('[data-close]'); if (cl) cl.addEventListener('click', function () { dlg.classList.remove('open'); dlg.innerHTML = ''; });
+    apiFetch('/api/oq/v1/history/items/' + encodeURIComponent(id) + '?limit=25').then(function (r) {
+      var events = (r && r.events) || [];
+      var body = dlg.querySelector('#hist-body');
+      if (!events.length) { body.innerHTML = '<div class="empty">История пуста.</div>'; return; }
+      var ACTION = { set: 'создано', update: 'изменено', import: 'импорт', merge: 'мёрж', product: 'смена продукта', delete: 'удалено' };
+      body.innerHTML = events.map(function (ev) {
+        var after = ev.after || ev.snapshot || {};
+        var keys = Object.keys(after).filter(function (k) { return ['title', 'body', 'options', 'links', 'chips', 'archived', 'product', 'scheduledAt', 'cmd'].indexOf(k) >= 0; });
+        var when = ev.at || ev.ts || ev.time || '';
+        try { if (when) when = new Date(when).toLocaleString('ru-RU'); } catch (e) {}
+        return '<div style="padding:10px 0;border-bottom:1px solid var(--line)"><div style="color:var(--muted);font-size:11.5px">' + esc(when) + ' · ' + esc(ACTION[ev.action] || ev.action || '') + (ev.actor ? ' · ' + esc(ev.actor) : '') + '</div>' +
+          '<div style="margin-top:4px">' + esc(keys.map(function (k) { return k + ': ' + String(after[k]).slice(0, 120); }).join('; ')) + '</div></div>';
+      }).join('');
+    }).catch(function (e) { var body = dlg.querySelector('#hist-body'); if (body) body.innerHTML = '<div class="empty">История недоступна: ' + esc(e.message) + '</div>'; });
+  }
+
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    var b;
+    if ((b = t.closest('[data-copy-id]'))) { e.preventDefault(); pultCopy(b.dataset.copyId, 'id скопирован'); return; }
+    if ((b = t.closest('[data-copy-link]'))) { e.preventDefault(); pultCopy(location.origin + '/queue#item=' + b.dataset.copyLink, 'Ссылка на карточку скопирована'); return; }
+    if ((b = t.closest('[data-hist]'))) { e.preventDefault(); showHistory(b.dataset.hist); return; }
+    if ((b = t.closest('[data-clarify]'))) {
+      e.preventDefault();
+      var host = b.closest('[data-id]'); if (!host) return;
+      var it = ITEMS.filter(function (x) { return x.id === host.dataset.id; })[0]; if (!it) return;
+      var inp = host.querySelector('[data-note]');
+      var text = inp ? inp.value.trim() : '';
+      if (!text) { if (inp) inp.focus(); toast('Напишите уточнение в поле', { kind: 'warn' }); return; }
+      apiFetch('/api/oq/v1/db/checks/' + encodeURIComponent(it.id), { method: 'PATCH', body: { data: { clarify: true, done: false, choice: null, note: text, at: new Date().toISOString() } } }).then(function () {
+        toast('Уточнение отправлено агенту', { kind: 'success', desc: 'Пункт остаётся открытым.' });
+        loadLive();
+      }).catch(function () { toast('Не отправилось — попробуйте ещё раз', { kind: 'error' }); });
+      return;
+    }
+    if ((b = t.closest('[data-snooze-set]'))) {
+      e.preventDefault();
+      var host2 = b.closest('[data-id]'); if (!host2) return;
+      var ms = parseInt(b.dataset.snoozeSet, 10) || 0;
+      snoozeItem(host2.dataset.id, new Date(Date.now() + ms).toISOString());
+      return;
+    }
+    if ((b = t.closest('[data-unsnooze]'))) {
+      e.preventDefault();
+      var host3 = b.closest('[data-id]'); if (!host3) return;
+      snoozeItem(host3.dataset.id, null);
+      return;
+    }
+  }, true);
+
+  function snoozeItem(id, iso) {
+    var body = { data: { scheduledAt: iso } };
+    apiFetch('/api/oq/v1/db/items/' + encodeURIComponent(id), { method: 'PATCH', body: body }).then(function () {
+      toast(iso ? 'Пункт отложен' : 'Пункт возвращён в очередь', { kind: 'success' });
+      loadLive();
+    }).catch(function () { toast('Не удалось отложить пункт', { kind: 'error' }); });
+  }
+
+  document.addEventListener('change', function (e) {
+    var t = e.target;
+    if (!t || !t.matches) return;
+    if (t.matches('[data-product]')) {
+      var id = t.dataset.product, to = t.value;
+      apiFetch('/api/oq/v1/items/' + encodeURIComponent(id) + '/product', { method: 'POST', body: { to: to } }).then(function () {
+        toast('Продукт пункта изменён', { kind: 'success', desc: prodName(to) });
+        loadLive();
+      }).catch(function (err) { toast('Не удалось сменить продукт: ' + (err && err.message ? err.message : ''), { kind: 'error' }); });
+      return;
+    }
+    if (t.matches('[data-done]')) {
+      var host = t.closest('[data-id]'); if (!host) return;
+      if (!t.checked) return;
+      var conf = host.querySelector('[data-confirm]');
+      if (conf && !conf.disabled) conf.click();
+    }
+  }, true);
+
   loadLive();
   setInterval(function () { if (!document.hidden) loadLive(); }, 12000);
   window.addEventListener('hashchange', function () { setTimeout(function () { if (/[#&]item=/.test(location.hash)) { applyHash(); renderAll(); } }, 30); });
