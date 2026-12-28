@@ -195,6 +195,8 @@ const checkSchema = z
       .max(10)
       .optional(),
     dates: answerDates.nullable().optional(),
+    /** Важность пункта у владельца: сортирует очередь и «Приоритеты» на странице. */
+    priority: z.enum(['urgent', 'high', 'medium', 'low']).optional(),
     at: z.string().max(40).optional(),
     agentStatus: z.enum(AGENT_STATUSES).optional(),
     agentNote: z.string().max(2000).optional(),

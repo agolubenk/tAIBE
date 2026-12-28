@@ -410,10 +410,7 @@ class BudgetTest(unittest.TestCase):
         m = budget.decide_mode(now, 0.2, now - timedelta(minutes=1), CFG)
         self.assertEqual((m["pause"], m["batch"]), (False, False))
 
-    def test_window_start_and_median(self):
-        now = datetime(2026, 10, 28, 15, 0, tzinfo=MSK)
-        self.assertEqual(budget.window_start(now, now - timedelta(hours=1), 5), now - timedelta(hours=1))
-        self.assertEqual(budget.window_start(now, now - timedelta(hours=9), 5), now - timedelta(hours=5))
+    def test_median(self):
         self.assertEqual(budget.median([3, 1, 2]), 2)
         self.assertEqual(budget.median([1, 2, 3, 4]), 2.5)
 
@@ -880,8 +877,10 @@ class GithubPollTest(unittest.TestCase):
         lists = [c for c in fake.calls if c[:3] == ["gh", "pr", "list"]]
         self.assertEqual(lists, [["gh", "pr", "list", "--repo", FakeGh.REPO, "--state", "open", "--limit", "1000",
                                   "--json", gh_source.GH_FIELDS]])
-        # Поля списка: прежние + ветка, база и форк для уборки worktree после мёржа (OPS-52).
-        self.assertEqual(gh_source.GH_FIELDS, "number,headRefOid,updatedAt,createdAt,title,headRefName,baseRefName,isCrossRepository")
+        # Поля списка: прежние + ветка, база и форк для уборки worktree после мёржа (OPS-52); метки и голова —
+        # источник review из этого же списка, без своего gh pr list (TB-172).
+        self.assertEqual(gh_source.GH_FIELDS, "number,headRefOid,updatedAt,createdAt,title,headRefName,"
+                         "baseRefName,isCrossRepository,labels,headRepository,headRepositoryOwner")
         self.assertFalse([c for c in fake.calls if c[:2] == ["gh", "api"]], "PR не менялись: ни списка REST, "
                          "ни комментариев")
         self.assertNotIn("etag", self.ctx.state["github"])

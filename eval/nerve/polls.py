@@ -12,16 +12,19 @@ import guard_wire
 import mem_health
 import queue_products
 import release
+import review_wire
 import role_watch
 import sources
 
 POLLS = [("github", gh_source.poll_github), ("release", release.poll_release), ("queue", sources.poll_queue),
          ("system", sources.poll_system), ("budget", actions.poll_budget), ("role_watch", role_watch.poll),
          ("asleep", asleep.poll),
-         ("mem", mem_health.poll_mem_health), ("guard", guard_wire.poll_guard)]
+         ("mem", mem_health.poll_mem_health), ("guard", guard_wire.poll_guard),
+         ("review", review_wire.poll_review)]          # TB-172: ИИ-ревью по кнопке
 
 # ---------- Продукты (OPS-25) ----------
 # Свой репо и своя очередь продукта: чужим ключом её не видно (SE-240). Бюджет аккаунта общий — его считает проход по
 # умолчанию и раздаёт продуктам (Ф2b).
 PRODUCT_POLLS = [("github", gh_source.poll_github), ("release", release.poll_release),   # S60-2
-                 ("queue", queue_products.poll_product_queue), ("guard", guard_wire.poll_guard)]
+                 ("queue", queue_products.poll_product_queue), ("guard", guard_wire.poll_guard),
+                 ("review", review_wire.poll_review)]

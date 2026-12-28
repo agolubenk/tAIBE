@@ -106,14 +106,15 @@ def append(path, row):
 
 
 def share5(path=MODE, now=None):
-    """share5 from the nerve's mode.json; None when the file is missing, broken or older than MODE_FRESH."""
+    """share5 from the nerve's mode.json; None when the file is missing, broken or older than MODE_FRESH.
+    share5 is null while the quota of the current tier is unknown (SE-225): then the estimate share5_est."""
     try:
         with open(path, encoding='utf-8') as f:
             mode = json.load(f)
         at = datetime.fromisoformat(mode['at']).timestamp()
         if (now or time.time()) - at > MODE_FRESH:
             return None
-        return float(mode['share5'])
+        return float(mode['share5'] if mode['share5'] is not None else mode['share5_est'])
     except (OSError, ValueError, KeyError, TypeError):
         return None
 

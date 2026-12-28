@@ -117,3 +117,88 @@ describe('«Пульт»: «Изменить ответ» и «Показать 
     expect(clientJs).toContain("it.state === 'done'")
   })
 })
+
+describe('«Пульт»: приоритеты — поле checks.priority (API), не localStorage', () => {
+  it('владелец ставит важность, агент не может, кривое значение отклоняется', async () => {
+    const id = 'c-parity-prio'
+    expect((await bearer(owner).put(`/db/items/${id}`, { data: { kind: 'check', title: 'Важный пункт' } })).status).toBe(200)
+    const set = await bearer(owner).patch(`/db/checks/${id}`, { data: { priority: 'high', at: '2026-12-28T17:00:00.000Z' } })
+    expect(set.status).toBe(200)
+    expect(set.json.data.priority).toBe('high')
+    expect((await bearer(agent).patch(`/db/checks/${id}`, { data: { priority: 'low' } })).status).toBe(403)
+    expect((await bearer(owner).patch(`/db/checks/${id}`, { data: { priority: 'kinda' } })).status).toBe(422)
+    const stored = await bearer(owner).get(`/db/checks/${id}`)
+    expect(stored.json.data.priority).toBe('high')
+  })
+
+  it('клиент «Пульта»: важность читается из checks и сохраняется через saveChecks', () => {
+    expect(clientJs).toContain('var pc = LIVE.checks[it.id] || {};')
+    expect(clientJs).toContain('if (pc.priority && PRIO_LABEL[pc.priority]) return pc.priority;')
+    expect(clientJs).toContain('saveChecks(pit, { priority: sel.value')
+    expect(clientJs).not.toContain('state.prio[it.id]')
+  })
+})
+
+describe('«Пульт»: входящие — реальные ответы владельца', () => {
+  it('«Принято» закрывает входящее, «Отклонено» пишет заметку, «Отложить» ставит срок возврата', async () => {
+    const id = 'i-parity-inbox'
+    const item = {
+      kind: 'inbox', title: 'Идея', body: 'текст',
+      inbox: {
+        text: 'текст', type: 'bug', urgency: 'queue', severity: 'medium',
+        originKind: 'self', forwarded: false, receivedAt: '2026-12-28T17:00:00.000Z',
+      },
+    }
+    expect((await bearer(owner).put(`/db/items/${id}`, { data: item })).status).toBe(200)
+    const later = await bearer(owner).patch(`/db/items/${id}`, { data: { scheduledAt: '2027-01-05T09:00:00.000Z' } })
+    expect(later.status).toBe(200)
+    expect(later.json.data.scheduledAt).toBe('2027-01-05T09:00:00.000Z')
+    const reject = await bearer(owner).patch(`/db/checks/${id}`, { data: { done: true, note: 'Отклонено', at: '2026-12-28T17:10:00.000Z' } })
+    expect(reject.status).toBe(200)
+    expect(reject.json.data.done).toBe(true)
+    expect(reject.json.data.note).toBe('Отклонено')
+    const accept = await bearer(owner).patch(`/db/checks/${id}`, { data: { done: true, at: '2026-12-28T17:11:00.000Z' } })
+    expect(accept.status).toBe(200)
+    expect(accept.json.data.done).toBe(true)
+    expect((await bearer(owner).get('/db/items?open=1')).json.docs.map((d: { id: string }) => d.id)).not.toContain(id)
+  })
+
+  it('клиент «Пульта»: входящие не пишут выдуманный inboxStatus, а отвечают через saveChecks/snooze', () => {
+    expect(clientJs).toContain('data-ib="accept"')
+    expect(clientJs).toContain("note: 'Отклонено'")
+    expect(clientJs).toContain('snoozeItem(id, new Date(Date.now() + 86400000)')
+    expect(clientJs).not.toContain('inboxStatus: act')
+  })
+})
+
+describe('«Пульт»: детали пункта — зависимости, статус агента, cmd2/after, «обновлено»', () => {
+  it('items хранит after/cmd2/after2/dependsOn, checks — статус агента', async () => {
+    const id = 'c-parity-detail'
+    const dep = 'c-parity-detail-dep'
+    expect((await bearer(owner).put(`/db/items/${dep}`, { data: { kind: 'check', title: 'Сначала это' } })).status).toBe(200)
+    const put = await bearer(owner).put(`/db/items/${id}`, {
+      data: { kind: 'server', title: 'С двумя шагами', cmd: 'one', after: 'после первого', cmd2: 'two', after2: 'после второго', dependsOn: [dep] },
+    })
+    expect(put.status).toBe(200)
+    const st = await bearer(agent).patch(`/db/checks/${id}`, { data: { agentStatus: 'blocked', agentNote: 'жду вывода', agentBy: 'r.a' } })
+    expect(st.status).toBe(200)
+    const docs = (await bearer(owner).get('/db/items')).json.docs
+    const stored = docs.filter((d: { id: string }) => d.id === id)[0]
+    expect(stored.data.cmd2).toBe('two')
+    expect(stored.data.after2).toBe('после второго')
+    expect(stored.data.dependsOn).toEqual([dep])
+    expect(typeof stored.version).toBe('number')
+    expect(typeof stored.updatedAt).toBe('number')
+  })
+
+  it('клиент «Пульта»: после/команда 2, блокировка зависимостями, статус агента, «ждёт вас снова», «обновлено»', () => {
+    expect(clientJs).toContain('item.command2')
+    expect(clientJs).toContain('item.after2')
+    expect(clientJs).toContain('dependsOn')
+    expect(clientJs).toContain('Сначала ответьте:')
+    expect(clientJs).toContain('ждёт вас снова')
+    expect(clientJs).toContain('pult-item-seen')
+    expect(clientJs).toContain('обновлено')
+    expect(clientJs).toContain('ST_LABEL')
+  })
+})

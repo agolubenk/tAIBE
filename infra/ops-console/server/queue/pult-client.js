@@ -15,7 +15,7 @@
     view:'split', layout:'list-left', reports:'off',
     order:'sections', theme:'auto', density:'comfortable',
     page:'queue', inboxFilter:'all', metricsPeriod:'14',
-    prioMode:'manual', defaultProduct:'hr', sound:false,
+    prioMode:'auto', defaultProduct:'hr', sound:false,
     filter:'all', query:'', showWaiting:false, showDone:false, reportKind:'kpi',
     products:[], roles:['all']
   };
@@ -90,6 +90,11 @@
     else document.documentElement.setAttribute('data-theme', state.theme);
     document.getElementById('theme-name').textContent = state.theme === 'auto' ? 'авто' : state.theme === 'dark' ? 'тёмная' : 'светлая';
   }
+  var SEEN_KEY = 'pult-item-seen';
+  var itemSeen = (function () { try { var o = JSON.parse(localStorage.getItem(SEEN_KEY) || '{}'); return o && typeof o === 'object' ? o : {}; } catch (e) { return {}; } })();
+  function saveSeen(){ try { localStorage.setItem(SEEN_KEY, JSON.stringify(itemSeen)); } catch(e){} }
+  function markSeen(it){ if (!it.updated) return; itemSeen[it.id] = { v: it.version || 0, at: it.updatedAt || 0 }; saveSeen(); delete it.updated; }
+  var ST_LABEL = { taken: 'взял', doing: 'в работе', done: 'сделано', blocked: 'ждёт', planned: 'в плане' };
   function done(it){ return !!(state.done[it.id] && state.done[it.id].done); }
   function matches(it){
     if (it.state === 'done' && !state.showDone) return false;
@@ -252,7 +257,11 @@
         return '<div class="sec-h">' + k.label + ' <span class="n">' + items.length + '</span></div>' + items.map(rowHtml).join('');
       }).join('');
     }
-    var ordered = vis.slice().sort(function(a, b){ return (a.ord || 99) - (b.ord || 99); });
+    var ordered = vis.slice().sort(function(a, b){
+      var pa = PRIO_ORDER.indexOf(prioOf(a)), pb = PRIO_ORDER.indexOf(prioOf(b));
+      if (pa !== pb) return pa - pb;
+      return (a.ord || 99) - (b.ord || 99);
+    });
     return '<div class="sec-h">по порядку выполнения <span class="n">' + ordered.length + '</span></div>' + ordered.map(rowHtml).join('');
   }
   function rowHtml(it){
@@ -277,6 +286,8 @@
       }).join('') + '</div>';
     }
     if (it.command) html += '<div class="codewrap"><pre>' + esc(it.command) + '</pre><button class="copy" type="button">Копировать</button></div>';
+    if (it.command2) html += '<div class="codewrap"><pre>' + esc(it.command2) + '</pre><button class="copy" type="button">Копировать</button></div>';
+    if (it.blocked && it.blocked.length) html += '<div class="pult-blocked">Сначала ответьте: ' + esc(it.blocked.join(', ')) + '</div>';
     if (it.proto) html += '<div class="actions" style="margin-bottom:14px"><button class="btn ghost" data-proto type="button">🔗 Открыть прототип</button></div>';
     if (it.prototypes) html += '<div class="actions" style="margin-bottom:14px">' + it.prototypes.map(function(p){
       return '<button class="btn ghost" data-proto="' + esc(p.text) + '" type="button">🔗 ' + esc(p.text) + '</button>';
@@ -591,7 +602,7 @@
   /* ── страницы «Пульта»: входящие, дашборд, метрики, приоритеты, роудмап, настройки ── */
   var INBOX = [];
   var IB_TYPES = { idea:'💡 идея', task:'📝 задача', bug:'🐞 ошибка', alert:'🚨 алерт' };
-  var IB_STATUS = { 'new':'новая', work:'в работе', queue:'в очереди', later:'отложено', reject:'отклонено' };
+  var IB_STATUS = { 'new':'новая', later:'отложено', done:'принято' };
   var SEV_LABEL = { critical:'🔴 критично', high:'🟠 высокая', medium:'средняя', low:'низкая' };
   var URG_LABEL = { now:'⚡ сейчас', queue:'🗂 в очередь' };
 
@@ -610,7 +621,7 @@
     if (cnt) cnt.textContent = INBOX.filter(function(x){ return inboxStatus(x) === 'new'; }).length;
   }
 
-  function inboxStatus(it){ return (state.inboxStatus && state.inboxStatus[it.id]) || it.status || 'new'; }
+  function inboxStatus(it){ return it.status || 'new'; }
   function prodName(id){ var p = PRODUCTS.filter(function(x){ return x.id === id; })[0]; return p ? p.name : id; }
 
   function svgLines(series, opts){
@@ -843,7 +854,8 @@
   }
 
   function prioOf(it){
-    if (state.prio && state.prio[it.id]) return state.prio[it.id];
+    var pc = LIVE.checks[it.id] || {};
+    if (pc.priority && PRIO_LABEL[pc.priority]) return pc.priority;
     if (it.kind === 'decision') return 'urgent';
     if (it.kind === 'inbox' || it.kind === 'merge') return 'high';
     if (it.kind === 'server') return 'medium';
@@ -985,29 +997,11 @@
     pageEl.querySelectorAll('[data-period]').forEach(function(b){
       b.addEventListener('click', function(){ state.metricsPeriod = b.dataset.period; save(); renderAll(); });
     });
-    pageEl.querySelectorAll('[data-ib]').forEach(function(b){
-      b.addEventListener('click', function(){
-        var id = b.dataset.id, act = b.dataset.ib;
-        var item = INBOX.filter(function(x){ return x.id === id; })[0]; if (!item) return;
-        state.inboxStatus = state.inboxStatus || {};
-        state.inboxStatus[id] = act;
-        if (act === 'queue' || act === 'work'){
-          var exists = ITEMS.some(function(it){ return it.title === item.title; });
-          if (!exists){
-            ITEMS.unshift({ id:'ibq' + Date.now(), ord:0, kind: item.type === 'bug' ? 'check' : 'inbox', kindLabel:'Входящее', icon:'!', age:'сейчас', product: item.product, from: item.from, title:item.title, text:item.text, meta:['из входящих','от: ' + item.from, IBTYPE(item)] });
-          }
-        }
-        save();
-        var msg = { work:'Взято в работу', queue:'Поставлено в очередь', later:'Отложено', reject:'Отклонено' }[act] || 'Готово';
-        notify({ kind: act === 'reject' ? 'info' : 'success', title:'Входящее · ' + msg, desc: item.title });
-        toast(msg, { kind: act === 'reject' ? 'info' : 'success', desc: item.title });
-        renderAll();
-      });
-    });
     pageEl.querySelectorAll('[data-prio]').forEach(function(sel){
       sel.addEventListener('change', function(){
-        state.prio = state.prio || {}; state.prio[sel.dataset.prio] = sel.value; save(); renderAll();
-        toast('Важность: ' + PRIO_LABEL[sel.value], { kind:'info', duration:1800 });
+        var pit = ITEMS.filter(function (x) { return x.id === sel.dataset.prio; })[0];
+        if (!pit) return;
+        saveChecks(pit, { priority: sel.value, at: new Date().toISOString() }, 'Важность: ' + PRIO_LABEL[sel.value]);
       });
     });
     pageEl.querySelectorAll('[data-mv]').forEach(function(b){
@@ -1470,6 +1464,12 @@
     var links = linksOf(d);
     if (links.length) item.prototypes = links;
     if (typeof d.expect === 'string' && d.expect.trim()) item.field = 'Ответ: ' + d.expect.trim().slice(0, 200);
+    if (typeof d.after === 'string' && d.after.trim()) item.after = d.after.slice(0, 8000);
+    if (typeof d.cmd2 === 'string' && d.cmd2.trim()) item.command2 = d.cmd2.slice(0, 8000);
+    if (typeof d.after2 === 'string' && d.after2.trim()) item.after2 = d.after2.slice(0, 8000);
+    if (Array.isArray(d.dependsOn)) item.dependsOn = d.dependsOn.filter(function (x) { return typeof x === 'string' && /^[A-Za-z0-9_.~:@+-]{1,80}$/.test(x); }).slice(0, 8);
+    item.version = doc.version || 0;
+    item.updatedAt = doc.updatedAt || 0;
     return item;
   }
 
@@ -1577,19 +1577,36 @@
         openItems.push(it);
       });
       ITEMS = openItems;
+      ITEMS.forEach(function (it) {
+        var cc = LIVE.checks[it.id] || {};
+        if (it.state === 'again') it.meta.unshift('ждёт вас снова');
+        if (cc.agentStatus) it.meta.push((ST_LABEL[cc.agentStatus] || cc.agentStatus) + (cc.agentNote ? ': ' + String(cc.agentNote).slice(0, 80) : ''));
+        if (it.dependsOn && it.dependsOn.length) {
+          var blocked = it.dependsOn.filter(function (dep) { var d = ITEMS.filter(function (x) { return x.id === dep; })[0]; return !d || d.state === 'open'; });
+          if (blocked.length) {
+            it.blocked = blocked.map(function (dep) { var d = ITEMS.filter(function (x) { return x.id === dep; })[0]; return d ? d.title : dep; });
+            blocked.forEach(function (dep) { it.meta.push('ждёт: ' + dep); });
+          }
+        }
+        if (it.version) {
+          var rec = itemSeen[it.id];
+          if (!rec) { itemSeen[it.id] = { v: it.version, at: it.updatedAt || 0 }; saveSeen(); }
+          else if (rec.v !== it.version || rec.at !== (it.updatedAt || 0)) it.updated = true;
+        }
+      });
       INBOX = openItems.filter(function (it) { return it.kind === 'inbox'; }).map(function (it) {
         var d = (LIVE.items.filter(function (x) { return x.id === it.id; })[0] || {}).data || {};
         var c = LIVE.checks[it.id] || {};
         var ib = d.inbox || {};
         var ts = (LIVE.items.filter(function (x) { return x.id === it.id; })[0] || {}).createdAt || parseYmd(d.added);
+        var ist = openState('inbox', Object.assign({}, d, c));
+        var when = d.scheduledAt && Date.parse(d.scheduledAt) > Date.now();
         return {
           id: it.id, type: ib.type || 'task', title: it.title, text: it.text,
           product: it.product, from: it.from, at: fmtAge(ts), sev: ib.severity || 'medium',
-          urg: ib.urgency || 'queue', status: c.inboxStatus || 'new'
+          urg: ib.urgency || 'queue', status: ist === 'done' ? 'done' : when ? 'later' : 'new'
         };
       });
-      state.inboxStatus = {};
-      INBOX.forEach(function (x) { state.inboxStatus[x.id] = x.status || 'new'; });
       NOTIFS = answersInfo().sort(function (a, b) { return b.at - a.at; }).slice(0, 4).map(function (a, i) {
         return { id: 'n' + i, kind: 'success', title: 'Ответ сохранён', desc: (LIVE.items.filter(function (x) { return x.id === a.id; })[0] || {}).data ? ((LIVE.items.filter(function (x) { return x.id === a.id; })[0]).data.title || a.id) : a.id, at: fmtAge(a.at), read: false };
       });
@@ -1967,12 +1984,11 @@
     var cards = list.length ? '<div class="ib-grid">' + list.map(function (x) {
       var s = inboxStatus(x);
       var actions = s === 'new' ?
-        '<button class="btn primary" type="button" data-ib="work" data-id="' + x.id + '">Взять в работу</button>' +
-        '<button class="btn" type="button" data-ib="queue" data-id="' + x.id + '">В очередь</button>' +
-        '<button class="btn" type="button" data-ib="later" data-id="' + x.id + '">Потом</button>' +
+        '<button class="btn primary" type="button" data-ib="accept" data-id="' + x.id + '">Принято</button>' +
+        '<button class="btn" type="button" data-ib="later" data-id="' + x.id + '">Отложить на день</button>' +
         '<button class="btn" type="button" data-ib="reject" data-id="' + x.id + '">Отклонить</button>' :
-        '<span style="font-size:12px;color:var(--muted)">' + esc(IB_STATUS[s] || s) + ' · можно вернуть кнопкой «В очередь»</span>' +
-        (s === 'reject' ? '<button class="btn" type="button" data-ib="queue" data-id="' + x.id + '">В очередь</button>' : '');
+        '<span style="font-size:12px;color:var(--muted)">' + esc(IB_STATUS[s] || s) + (s === 'later' ? '' : '') + '</span>' +
+        (s === 'later' ? '<button class="btn" type="button" data-ib="accept" data-id="' + x.id + '">Принято</button>' + '<button class="btn" type="button" data-ib="reject" data-id="' + x.id + '">Отклонить</button>' : '');
       return '<article class="ib-card" data-ib-card="' + x.id + '">' +
         '<div class="ib-top"><span class="badge-p ' + (x.sev === 'critical' ? 'urgent' : x.sev === 'high' ? 'high' : x.sev === 'low' ? 'low' : 'medium') + '">' + esc(IB_TYPES[x.type] || x.type) + '</span>' +
         '<span class="badge-p low">' + esc(prodName(x.product)) + '</span>' +
@@ -2140,22 +2156,20 @@
     renderWorkspace();
   }
 
-  /* входящие: статус пункта пишется в checks/<id> */
+  /* входящие: реальные ответы владельца — «Принято»/«Отклонено» в checks, «Отложить» в scheduledAt */
   document.addEventListener('click', function (e) {
     var b = e.target.closest && e.target.closest('[data-ib]');
     if (!b) return;
     e.preventDefault(); e.stopImmediatePropagation();
     var id = b.dataset.id, act = b.dataset.ib;
     var item = INBOX.filter(function (x) { return x.id === id; })[0];
-    if (!item) return;
-    state.inboxStatus = state.inboxStatus || {};
-    state.inboxStatus[id] = act;
-    apiFetch('/api/oq/v1/db/checks/' + encodeURIComponent(id), { method: 'PATCH', body: { data: { inboxStatus: act, at: new Date().toISOString() } } }).then(function () {
-      var msg = { work: 'Взято в работу', queue: 'Поставлено в очередь', later: 'Отложено', reject: 'Отклонено' }[act] || 'Готово';
-      notify({ kind: act === 'reject' ? 'info' : 'success', title: 'Входящее · ' + msg, desc: item.title });
-      toast(msg, { kind: act === 'reject' ? 'info' : 'success', desc: item.title });
-      renderAll();
-    }).catch(function () { toast('Не сохранилось — попробуйте ещё раз', { kind: 'error' }); renderAll(); });
+    var it = ITEMS.filter(function (x) { return x.id === id; })[0];
+    if (!item || !it) return;
+    var now = new Date().toISOString();
+    if (act === 'later') { snoozeItem(id, new Date(Date.now() + 86400000).toISOString()); return; }
+    var body = act === 'reject' ? { done: true, note: 'Отклонено', at: now } : { done: true, at: now };
+    var msg = act === 'reject' ? 'Отклонено' : 'Принято';
+    saveChecks(it, body, msg);
   }, true);
 
   /* «Поставить задачу» — создаём входящее в базе очереди */
@@ -2271,7 +2285,7 @@
         SNOOZE_PERIODS.map(function (p) { return '<button type="button" class="btn ghost" data-snooze-set="' + p[1] + '">' + p[0] + '</button>'; }).join('') + '</div></details>';
     }
     html += '</div>';
-    var ready = !pickOne || (it.grilling ? it.grilling.every(function (q, gi) { return gAns && typeof gAns[gi] === 'number'; }) : !!selOpt);
+    var ready = !(it.blocked && it.blocked.length) && (!pickOne || (it.grilling ? it.grilling.every(function (q, gi) { return gAns && typeof gAns[gi] === 'number'; }) : !!selOpt));
     html += '<div class="actions"><button class="btn primary" data-confirm type="button" ' + (ready ? '' : 'disabled') + '>' + esc(it.confirm) + '</button>' +
       '<button class="btn ghost" data-later type="button">Позже</button>' +
       '<span class="hints">' + (pickOne ? '<kbd>1</kbd>–<kbd>3</kbd> выбрать · ' : '') + '<kbd>↵</kbd> подтвердить</span></div>';
@@ -2291,10 +2305,14 @@
       '<button type="button" data-hist="' + esc(it.id) + '" title="Прежние версии карточки">история</button></span>';
     var prodOpts = PRODUCTS.map(function (p) { return '<option value="' + esc(p.id) + '"' + (p.id === it.product ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('');
     var prodSel = '<label class="pult-prod"><span>Продукт:</span><select data-product="' + esc(it.id) + '">' + prodOpts + '</select></label>';
-    return '<div class="dwrap" data-id="' + esc(it.id) + '"><div class="dk"><span class="badge ' + esc(it.kind) + '">' + esc(it.kindLabel) + '</span>' + meta + '<span style="margin-left:auto">' + mini + '</span></div>' +
+    var updChip = it.updated ? '<span class="chip ok" title="Карточку обновили с прошлого просмотра">обновлено</span>' : '';
+    if (it.updated) markSeen(it);
+    return '<div class="dwrap" data-id="' + esc(it.id) + '"><div class="dk"><span class="badge ' + esc(it.kind) + '">' + esc(it.kindLabel) + '</span>' + updChip + meta + '<span style="margin-left:auto">' + mini + '</span></div>' +
       prodSel + '<h2>' + esc(it.title) + '</h2>' +
       '<p class="txt">' + esc(it.text) + '</p>' +
-      pultBodyHtml(it, sel[it.id], gsel[it.id]) + '</div>';
+      (it.after ? '<p class="txt">' + esc(it.after) + '</p>' : '') +
+      pultBodyHtml(it, sel[it.id], gsel[it.id]) +
+      (it.after2 ? '<p class="txt">' + esc(it.after2) + '</p>' : '') + '</div>';
   }
   bodyHtml = pultBodyHtml;
   detailHtml = pultDetailHtml;
