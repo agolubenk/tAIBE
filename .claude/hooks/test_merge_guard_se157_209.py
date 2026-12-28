@@ -92,6 +92,13 @@ for form in ('A=(x gh pr merge 1); ${A[@]:1}',
     bash(f"SE-202: срез, отрицательный и невидимый индекс, declare -a: {form!r}", form, True)
 bash("SE-202: срез в кавычках — одна команда pr (не защищённое действие)",
      'A=(gh pr merge 1); "${A[@]:1}"', False)
+for form in ("A=('gh pr merge'); ${A[@]} 1", "IFS=,; A=(gh,pr,merge); ${A[*]} 1",
+             "IFS=,; A=gh,pr,merge; ${A[0]} 1", "IFS=,; A=gh,pr,merge; ${A[@]} 1",
+             "IFS=,; A=gh,pr,merge; ${A[*]} 1", "A='gh pr merge'; ${A[0]} 1",
+             "A='gh pr merge'; ${A[@]} 1", "A='gh pr merge'; ${A[*]} 1"):
+    bash(f"SE-202: ссылка с индексом на скаляре: {form!r}", form, True)
+bash("SE-202: ссылка с индексом на скаляре в кавычках — одна команда",
+     'A="gh pr merge"; "${A[@]}" 1', False)
 for form in ("A=(gh pr merge 1); echo ${A[@]}", "A=(echo ok); \"${A[@]}\"", "A=(git push origin HEAD:main);", "A=(a b); echo $A"):
     bash(f"SE-202: массив без защищённой команды: {form!r}", form, False)
 
