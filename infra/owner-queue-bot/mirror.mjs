@@ -7,6 +7,7 @@ import { CALM_CSS, isConsoleUrl, originOf } from './mirror-idle.mjs';
 import { releaseStaleProfileLock } from './profile-lock.mjs';
 import { watchSave } from './save-confirm.mjs';
 import { NotReadyError } from './mirror-errors.mjs';
+import { isShotCard, shotCard } from './mirror-shots.mjs';
 
 export { NotReadyError };
 
@@ -239,14 +240,19 @@ export class ArtifactMirror {
         await sleep(600); // ResizeObserver страницы перерисует графики под новую ширину
         const out = [];
         const kpis = f.locator('#kpis');
-        if (await kpis.count()) out.push({ caption: 'Ход работ: показатели', buf: await kpis.screenshot({ animations: 'disabled' }) });
+        if (await kpis.count()) {
+          const shot = await shotCard(kpis.first(), 'Ход работ: показатели', this.log);
+          if (shot) out.push(shot);
+        }
         const cards = f.locator('#agents .card');
         const n = await cards.count();
         for (let i = 0; i < n; i++) {
           const card = cards.nth(i);
           const title = ((await card.locator('h3').first().textContent().catch(() => '')) || '').trim();
-          if (/^Отчёт/.test(title)) continue; // таблица — текстом в «Ход работ»
-          out.push({ caption: title, buf: await card.screenshot({ animations: 'disabled' }) });
+          const visible = await card.isVisible().catch(() => false);
+          if (!isShotCard({ title, visible })) continue;
+          const shot = await shotCard(card, title, this.log);
+          if (shot) out.push(shot);
         }
         return out;
       } finally {
