@@ -202,3 +202,33 @@ describe('«Пульт»: детали пункта — зависимости, 
     expect(clientJs).toContain('ST_LABEL')
   })
 })
+
+describe('«Пульт»: таяние ответа и «Сохранить в памятки»', () => {
+  it('запрос «в памятки» создаёт входящее с инбоксом (PUT items) и оно читается в списке', async () => {
+    const id = 'i-parity-memo'
+    const text = 'Вынеси в памятки команды и действия из раздела «На сервере» очереди задач:\n- s-1 — Перезапуск'
+    const put = await bearer(owner).put(`/db/items/${id}`, {
+      data: {
+        kind: 'inbox', added: '2026-12-28', source: 'queue-page',
+        title: 'В памятки: s-1', body: 'Написано владельцем на странице очереди.\n\n' + text,
+        inbox: { text, type: 'task', urgency: 'queue', receivedAt: '2026-12-28T18:00:00.000Z', forwarded: false, origin: 'сам (страница очереди)', originKind: 'self' },
+        chips: [['📝 задача'], ['🗂 В очередь']],
+      },
+    })
+    expect(put.status).toBe(200)
+    const docs = (await bearer(owner).get('/db/items')).json.docs
+    const doc = docs.filter((d: { id: string }) => d.id === id)[0]
+    expect(doc.data.kind).toBe('inbox')
+    expect(doc.data.inbox.text).toContain('Вынеси в памятки')
+  })
+
+  it('клиент «Пульта»: таяние ответа (10 с) и кнопка «Сохранить в памятки»', () => {
+    expect(clientJs).toContain('var MELT = {}')
+    expect(clientJs).toContain('исчезнет через')
+    expect(clientJs).toContain('startMelt()')
+    expect(clientJs).toContain('data-save-memo')
+    expect(clientJs).toContain('function openMemoSave')
+    expect(clientJs).toContain('Отправить агенту')
+    expect(clientJs).toContain('function memoPrompt')
+  })
+})

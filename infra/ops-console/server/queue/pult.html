@@ -476,6 +476,13 @@ textarea.field:focus{outline:2px solid var(--accent);outline-offset:-1px;border-
 .pult-snooze-opts .btn{padding:5px 10px;font-size:12px}
 .pult-wait{font-size:12px;color:var(--deploy)}
 
+/* ── таяние ответа и «Сохранить в памятки» ── */
+.melt-left{font-size:12px;color:var(--muted);margin:6px 0}
+@keyframes oq-melt{0%{opacity:1}55%{opacity:.6}100%{opacity:0}}
+.dwrap.is-melting{animation:oq-melt 10s cubic-bezier(.45,0,.85,.55) forwards}
+.memo-pick-list{max-height:200px;overflow:auto;margin:0 0 10px}
+.pult-memo-save{margin:0 0 14px}
+
 /* ── блокировка зависимостями и метка «обновлено» ── */
 .pult-blocked{margin:10px 0;padding:8px 11px;border:1px solid var(--deploy);border-radius:9px;background:var(--surface-2);color:var(--deploy);font-size:12.5px}
 

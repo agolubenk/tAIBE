@@ -95,9 +95,19 @@
   function saveSeen(){ try { localStorage.setItem(SEEN_KEY, JSON.stringify(itemSeen)); } catch(e){} }
   function markSeen(it){ if (!it.updated) return; itemSeen[it.id] = { v: it.version || 0, at: it.updatedAt || 0 }; saveSeen(); delete it.updated; }
   var ST_LABEL = { taken: 'взял', doing: 'в работе', done: 'сделано', blocked: 'ждёт', planned: 'в плане' };
+  var MELT = {}, meltTimer = null;
+  function meltLeftOf(id){ var t0 = MELT[id]; if (!t0) return ''; var sec = Math.ceil((10000 - (Date.now() - t0)) / 1000); return sec > 0 ? 'исчезнет через ' + sec + ' с' : ''; }
+  function tickMelt(){
+    var ids = Object.keys(MELT); if (!ids.length) { if (meltTimer) { clearInterval(meltTimer); meltTimer = null; } return; }
+    var expired = false;
+    ids.forEach(function (id) { if (Date.now() - MELT[id] >= 10000) { delete MELT[id]; expired = true; } });
+    if (expired) { loadLive(); return; }
+    document.querySelectorAll('.melt-left').forEach(function (el) { el.textContent = meltLeftOf(el.dataset.meltLeft); });
+  }
+  function startMelt(){ if (!meltTimer) meltTimer = setInterval(tickMelt, 500); }
   function done(it){ return !!(state.done[it.id] && state.done[it.id].done); }
   function matches(it){
-    if (it.state === 'done' && !state.showDone) return false;
+    if (it.state === 'done' && !state.showDone && !MELT[it.id]) return false;
     if (it.state !== 'done' && done(it)) return false;
     if (state.products.indexOf(it.product) === -1) return false;
     if (!state.showWaiting && it.scheduled && it.state !== 'done') return false;
@@ -2139,8 +2149,13 @@
     apiFetch('/api/oq/v1/db/checks/' + encodeURIComponent(it.id), { method: 'PATCH', body: payload }).then(function () {
       chosen = null;
       delete state.done[it.id];
+      LIVE.checks[it.id] = Object.assign({}, LIVE.checks[it.id] || {}, data);
+      it.state = 'done';
+      MELT[it.id] = Date.now();
+      startMelt();
       toast(it.kindLabel + ' · отмечено', { kind: 'success', desc: it.title });
       nextQueueItem(it);
+      renderAll();
       loadLive();
     }).catch(function (err) {
       btn.disabled = false;
@@ -2225,7 +2240,8 @@
       var sel = it.options && it.options.filter(function (o) { return o.id === c.choice; })[0];
       var lab = sel ? sel.label : (it.grilling && c.choice === 'grilled' ? 'Ответы подтверждены' : it.confirm);
       var dsum = datesSummary(it.dateSpec, c.dates);
-      return '<div class="pult-summary">✓ ' + esc(lab) + (dsum ? ' · ' + esc(dsum) : '') + (c.note ? ' — ' + esc(String(c.note).slice(0, 140)) : '') + '</div>' +
+      var melt = MELT[it.id] ? '<div class="melt-left" data-melt-left="' + esc(it.id) + '">' + esc(meltLeftOf(it.id)) + '</div>' : '';
+      return '<div class="pult-summary">✓ ' + esc(lab) + (dsum ? ' · ' + esc(dsum) : '') + (c.note ? ' — ' + esc(String(c.note).slice(0, 140)) : '') + '</div>' + melt +
         '<div class="actions"><button class="btn ghost" type="button" data-reopen>Изменить ответ</button></div>';
     }
     if (it.grilling) {
@@ -2305,10 +2321,11 @@
       '<button type="button" data-hist="' + esc(it.id) + '" title="Прежние версии карточки">история</button></span>';
     var prodOpts = PRODUCTS.map(function (p) { return '<option value="' + esc(p.id) + '"' + (p.id === it.product ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('');
     var prodSel = '<label class="pult-prod"><span>Продукт:</span><select data-product="' + esc(it.id) + '">' + prodOpts + '</select></label>';
+    var memoSave = (it.kind === 'server' || it.kind === 'check') ? ' <button type="button" class="btn ghost pult-memo-save" data-save-memo="' + esc(it.kind) + '">Сохранить в памятки</button>' : '';
     var updChip = it.updated ? '<span class="chip ok" title="Карточку обновили с прошлого просмотра">обновлено</span>' : '';
     if (it.updated) markSeen(it);
-    return '<div class="dwrap" data-id="' + esc(it.id) + '"><div class="dk"><span class="badge ' + esc(it.kind) + '">' + esc(it.kindLabel) + '</span>' + updChip + meta + '<span style="margin-left:auto">' + mini + '</span></div>' +
-      prodSel + '<h2>' + esc(it.title) + '</h2>' +
+    return '<div class="dwrap' + (MELT[it.id] ? ' is-melting' : '') + '" data-id="' + esc(it.id) + '"><div class="dk"><span class="badge ' + esc(it.kind) + '">' + esc(it.kindLabel) + '</span>' + updChip + meta + '<span style="margin-left:auto">' + mini + '</span></div>' +
+      prodSel + memoSave + '<h2>' + esc(it.title) + '</h2>' +
       '<p class="txt">' + esc(it.text) + '</p>' +
       (it.after ? '<p class="txt">' + esc(it.after) + '</p>' : '') +
       pultBodyHtml(it, sel[it.id], gsel[it.id]) +
@@ -2352,6 +2369,7 @@
     if ((b = t.closest('[data-copy-id]'))) { e.preventDefault(); pultCopy(b.dataset.copyId, 'id скопирован'); return; }
     if ((b = t.closest('[data-copy-link]'))) { e.preventDefault(); pultCopy(location.origin + '/queue#item=' + b.dataset.copyLink, 'Ссылка на карточку скопирована'); return; }
     if ((b = t.closest('[data-hist]'))) { e.preventDefault(); showHistory(b.dataset.hist); return; }
+    if ((b = t.closest('[data-save-memo]'))) { e.preventDefault(); openMemoSave(b.dataset.saveMemo); return; }
     if ((b = t.closest('[data-clarify]'))) {
       e.preventDefault();
       var host = b.closest('[data-id]'); if (!host) return;
@@ -2424,6 +2442,59 @@
     }, function (err) {
       if (err && err.status === 409) { toast('Ответ уже изменён в другом окне', { kind: 'warn' }); loadLive(); }
       else toast('Не сохранилось — попробуйте ещё раз', { kind: 'error' });
+    });
+  }
+
+  var KIND_NAME = { decision: 'Решения', permit: 'Разрешения', merge: 'Мёржи', server: 'На сервере', check: 'Проверить руками' };
+  function memoPrompt(kind, picked) {
+    var lines = ['Вынеси в памятки команды и действия из раздела «' + (KIND_NAME[kind] || kind) + '» очереди задач:'];
+    picked.forEach(function (it) { lines.push('- ' + it.id + ' — ' + it.title); });
+    lines.push('');
+    lines.push('Перед сохранением доработай текст промптом: переформулируй шаги и команды коротко и понятно, сохранив точные команды и порядок действий.');
+    lines.push('Проверь результат со стороны сессии-создателя пункта и Контроля (второй проход) и исправь замечания.');
+    lines.push('Запиши памятку в «Памятки» (/queue, work/memo-<id>): title, body, cmds[{label, cmd}] — команды с кнопкой «Скопировать». Мёржить и выкатывать ничего не нужно.');
+    return lines.join('\n');
+  }
+  function openMemoSave(kind) {
+    var list = ITEMS.filter(function (it) { return it.kind === kind && it.state !== 'done'; });
+    var label = KIND_NAME[kind] || kind;
+    dlg.innerHTML = '<div class="panel"><div class="ph"><h3>Сохранить в памятки</h3><button class="close" type="button" data-close>✕</button></div>' +
+      '<p class="lead">Раздел «' + esc(label) + '». Отметьте пункты, команды и действия которых сохранить в памятки, и отправьте агенту — сессия доработает текст, Контроль проверит его.</p>' +
+      '<div class="memo-pick-list" id="memo-save-list">' + (list.length ? list.map(function (it) {
+        return '<label class="pult-cb" style="display:flex;margin:4px 0"><input type="checkbox" value="' + esc(it.id) + '" checked> <span>' + esc(it.title) + ' <small style="color:var(--muted)">' + esc(it.id) + '</small></span></label>';
+      }).join('') : '<p class="empty">В разделе нет открытых пунктов.</p>') + '</div>' +
+      '<textarea class="field" id="memo-save-prompt" rows="8"></textarea>' +
+      '<div class="actions"><button class="btn primary" id="memo-save-send" type="button">Отправить агенту</button><span id="memo-save-status" style="font-size:12px;color:var(--muted)"></span></div></div>';
+    dlg.classList.add('open');
+    dlg.querySelector('[data-close]').addEventListener('click', closeDlg);
+    var ta = dlg.querySelector('#memo-save-prompt'), listEl = dlg.querySelector('#memo-save-list');
+    var pickedItems = function () {
+      var out = [];
+      listEl.querySelectorAll('input[type="checkbox"]:checked').forEach(function (cb) {
+        var it = ITEMS.filter(function (x) { return x.id === cb.value; })[0]; if (it) out.push(it);
+      });
+      return out;
+    };
+    var refresh = function () { ta.value = memoPrompt(kind, pickedItems()).slice(0, 8000); };
+    refresh();
+    listEl.addEventListener('change', refresh);
+    dlg.querySelector('#memo-save-send').addEventListener('click', function () {
+      var text = ta.value.trim() || 'Без описания';
+      var ids = pickedItems().map(function (x) { return x.id; });
+      var now = new Date();
+      var stamp = now.getFullYear() + pad2(now.getMonth() + 1) + pad2(now.getDate()) + '-' + pad2(now.getHours()) + pad2(now.getMinutes()) + pad2(now.getSeconds());
+      var id = 'i-' + stamp + '-' + Math.random().toString(16).slice(2, 6);
+      var payload = {
+        kind: 'inbox', added: ymd(now.getTime()), source: 'queue-page',
+        title: ('В памятки: ' + ids.join(', ')).slice(0, 120), body: 'Написано владельцем на странице очереди.\n\n' + text,
+        inbox: { text: text, type: 'task', urgency: 'queue', receivedAt: now.toISOString(), forwarded: false, origin: 'сам (страница очереди)', originKind: 'self' },
+        chips: [['📝 задача'], ['🗂 В очередь']]
+      };
+      apiFetch('/api/oq/v1/db/items/' + encodeURIComponent(id), { method: 'PUT', body: { data: payload } }).then(function () {
+        closeDlg();
+        toast('Запрос агенту отправлен', { kind: 'success', desc: 'Памятка появится после доработки агентом' });
+        loadLive();
+      }).catch(function () { toast('Не удалось отправить', { kind: 'error' }); });
     });
   }
 
