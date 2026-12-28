@@ -216,6 +216,16 @@ class ServiceTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.svc.ci_add(*bad)
 
+    def test_ci_set_is_authoritative_total(self):
+        res = self.svc.ci_set("taibe/forge", 15)
+        self.assertEqual((res["used"], res["remaining"]), (15.0, 0.0))
+        self.assertEqual(self.svc.ci_status("taibe/forge")["used"], 15.0)
+        self.assertEqual(self.svc.ci_set("taibe/forge", 2.5)["used"], 2.5)
+        for bad in [("bad", 1), ("taibe/forge", -1), ("taibe/forge", "x"), ("taibe/forge", True),
+                    ("taibe/forge", float("nan")), ("taibe/forge", float("inf"))]:
+            with self.assertRaises(ValueError):
+                self.svc.ci_set(*bad)
+
     def test_prune(self):
         self.svc.consume_request("tok-1", "executor")
         self.svc.ci_add("taibe/forge", 1)
