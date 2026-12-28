@@ -93,6 +93,21 @@ def array_options(env, name):
     return (env.get(ARR) or {}).get(name, [])
 
 
+def set_array_any(env, name, vals):
+    """`A[$i]=…` — индекс не виден (SE-202): значение могло лечь в любой элемент массива; имя — невидимо."""
+    arr = env.setdefault(ARR, {})
+    old = arr.get(name) or [()]
+    out = []
+    for o in old:
+        for i in range(max(len(o), 1)):
+            for v in (e[0] if e else "" for e in vals):
+                oo = list(o) + [""] * max(0, i + 1 - len(o))
+                oo[i] = v
+                out.append(tuple(oo))
+    arr[name] = list(dict.fromkeys(out))[:MAX_SCAN]
+    env[BLIND] = list(dict.fromkeys(env.get(BLIND, []) + [name]))
+
+
 def literal_words(text, env):
     """Слова литерала массива `a b c` (после подстановки известных переменных) — варианты элементов (SE-202)."""
     out = [[]]
@@ -109,8 +124,12 @@ def set_array(env, name, elems, index=None, append=False):
     old = arr.get(name) or [()]
 
     def put(o, val):
-        o = list(o) + [""] * max(0, index + 1 - len(o))
-        o[index] = val
+        o = list(o)
+        k = index if index >= 0 else len(o) + index  # отрицательный индекс — с конца
+        if k < 0:
+            return tuple(o)
+        o += [""] * max(0, k + 1 - len(o))
+        o[k] = val
         return tuple(o)
 
     if index is not None:
@@ -119,6 +138,7 @@ def set_array(env, name, elems, index=None, append=False):
         arr[name] = [tuple(o) + tuple(e) for o in old for e in elems]
     else:
         arr[name] = [tuple(e) for e in elems]
+    arr[name] = list(dict.fromkeys(arr[name]))[:MAX_SCAN]  # потолок вариантов, как у add (SE-202)
 
 
 def mentioned(names, argv, rest):
@@ -154,10 +174,14 @@ def declared(a, env):
         env[BLIND] = ["*"]  # `export $(cat .env)`
         return unknown(env, list(env))
     plain = not re.search(r"[^-+xrg]", opts)
+    arrays = not re.search(r"[^-+xrga]", opts)  # `-a`: массив (SE-202)
     for t in names:
         m = ASSIGN.fullmatch(t)
-        if m and plain and not (m.group(2) or m.group(3)):
-            add(env, m.group(1), [clean(v) for v in substitute(m.group(4), env)])
+        val = m.group(4) if m else ""
+        if m and arrays and not (m.group(2) or m.group(3)) and val.startswith("(") and val.endswith(")"):
+            set_array(env, m.group(1), literal_words(val[1:-1], env))
+        elif m and plain and not (m.group(2) or m.group(3)):
+            add(env, m.group(1), [clean(v) for v in substitute(val, env)])
         elif m or not plain:
             unknown(env, [m.group(1) if m else t])
         elif t in IMPLIED_NAMES and not env.get(t):  # `export MAKEFLAGS` без значения (SE-136)
@@ -182,10 +206,10 @@ def note_vars(argv, env):
             break
         k += 1
         name, idx, plus, val = m.group(1), m.group(2), m.group(3), m.group(4)
-        if idx and idx[1:-1].strip().isdigit():  # `A[1]=pr` (SE-202)
-            set_array(env, name, [[clean(v)] for v in substitute(val, env)], index=int(idx[1:-1]), append=bool(plus))
-        elif idx is not None:  # индекс не виден: элементы прежние (надмножество), имя — невидимо
-            env[BLIND] = list(dict.fromkeys(env.get(BLIND, []) + [name]))
+        if idx and re.fullmatch(r"-?\d+", idx[1:-1].strip()) and not plus:  # `A[1]=pr`, `A[-1]=x` (SE-202)
+            set_array(env, name, [[clean(v)] for v in substitute(val, env)], index=int(idx[1:-1]))
+        elif idx is not None:  # индекс не виден (`A[$i]=…`): значение могло лечь в любой элемент (SE-202)
+            set_array_any(env, name, [[clean(v)] for v in substitute(val, env)])
         elif val.startswith("(") and val.endswith(")"):  # `A=(gh pr merge 1)`, `A+=(pr)` (SE-202)
             set_array(env, name, literal_words(val[1:-1], env), append=bool(plus))
         elif plus:
@@ -251,7 +275,9 @@ def printf_value(args, env):
     alts = [[clean(t) for t in substitute(a, env)] for a in args]
     if not args or any(len(xs) != 1 or "$" in xs[0] or SUBST in xs[0] for xs in alts):
         return None
-    fmt, rest, out = alts[0][0], [xs[0] for xs in alts[1:]], []
+    from merge_guard_shell import _ansi_decode  # shell импортирует этот модуль
+
+    fmt, rest, out = _ansi_decode(alts[0][0]), [xs[0] for xs in alts[1:]], []
     while True:
         i = used = 0
         while i < len(fmt):
@@ -263,7 +289,7 @@ def printf_value(args, env):
                 i += 2
             elif fmt[i:i + 2] in ("%s", "%b"):
                 value = rest.pop(0) if rest else ""
-                out.append(value.replace("\\n", "\n").replace("\\t", "\t") if fmt[i + 1] == "b" else value)
+                out.append(_ansi_decode(value) if fmt[i + 1] == "b" else value)
                 used, i = used + 1, i + 2
             else:
                 return None
@@ -300,27 +326,35 @@ def _dir_var(env, name, value):
 
 
 def _array_text(text, name, options):
-    """Ссылки на массив name: `${A[@]}`/`${A[*]}` — все элементы словами, `${A[i]}` — элемент i, `$A`/`${A}` — элемент 0
-    (SE-202). `${A[*]}` в двойных кавычках (`QOPEN…QCLOSE`) склеивается в одно слово, у `@` — отдельные слова."""
+    """Тексты слова text после подстановки массива name — по варианту на массив (не на вхождение в слове): `${A[@]}` и
+    `${A[*]}` — все элементы словами, `${A[@]:N}` — срез от N, `${A[i]}` — элемент i (отрицательный — с конца),
+    `${A[$j]}` с невидимым индексом — любой элемент, `$A` и `${A}` — элемент 0 (SE-202). `${A[*]}` в двойных кавычках
+    (`QOPEN…QCLOSE`) склеивается в одно слово, у `@` — слова."""
     n = re.escape(name)
-    pat = re.compile(rf"{re.escape(QOPEN)}?\$\{{{n}(?:\[([^\]\n]*)\])?\}}{re.escape(QCLOSE)}?|\${n}(?![\w\[])")
+    pat = re.compile(rf"{re.escape(QOPEN)}?\$\{{{n}(?:\[([^\]\n]*)\])?(?::(-?\d+))?(?::\d+)?\}}{re.escape(QCLOSE)}?"
+                     rf"|\${n}(?![\w\[])")
 
-    def go(s):
+    def reps(m, opt):
+        idx, start = m.group(1), m.group(2)
+        if idx is not None and not re.fullmatch(r"-?\d+", idx.strip()) and idx not in ("@", "*"):
+            return [clean(e) for e in opt] or [""]  # индекс не виден: любой элемент
+        if idx not in ("@", "*"):
+            k = int(idx) if idx is not None else 0
+            k = k if k >= 0 else len(opt) + k
+            return [clean(opt[k]) if 0 <= k < len(opt) else ""]
+        elems = list(opt)[int(start):] if start else list(opt)
+        if idx == "*" and m.group(0).startswith(QOPEN):
+            return [QSPACE.join(clean(w) for w in elems)]
+        return [" ".join(clean(w) for w in elems)]
+
+    def go(s, opt):
         m = pat.search(s)
         if not m:
             return [s]
-        idx, quoted = m.group(1), s[m.start()] == QOPEN
-        out = []
-        for opt in options or [()]:
-            if idx in ("@", "*") or (idx is not None and not idx.strip().isdigit()):
-                rep = QSPACE.join(opt) if idx == "*" and quoted else " ".join(clean(w) for w in opt)
-            else:
-                k = int(idx) if idx is not None else 0
-                rep = clean(opt[k]) if k < len(opt) else ""
-            out += [s[:m.start()] + rep + t for t in go(s[m.end():])]
-        return out
+        tail = s[m.end():]
+        return [s[:m.start()] + r + t for r in reps(m, opt) for t in go(tail, opt)][:MAX_SCAN]
 
-    return go(text)
+    return [t for opt in options or [()] for t in go(text, opt)][:MAX_SCAN]
 
 
 def substitute(t, env):
@@ -328,9 +362,14 @@ def substitute(t, env):
     массивы (`${A[@]}`, `${A[*]}`, `${A[0]}`, `$A`) — по элементам (SE-202)."""
     texts = [t]
     arrs = env.get(ARR) or {}
-    for name in dict.fromkeys(VAR.findall(t)):
+    names = list(dict.fromkeys(VAR.findall(t)))
+    for name in names:  # сначала простые значения: `${A[$i]}` с известным i раскрывается до массива (SE-202)
+        if name in env and name not in arrs:
+            pat = exact(re.escape(name))
+            texts = [pat.sub(lambda _, v=v: v, o) for o in texts for v in env[name]][:MAX_SCAN * 4]
+    for name in names:
         if name in arrs:
-            texts = [x for o in texts for x in _array_text(o, name, arrs[name])]
+            texts = [x for o in texts for x in _array_text(o, name, arrs[name])][:MAX_SCAN]  # потолок (SE-202)
         if name in env:
             pat = exact(re.escape(name))
             texts = [pat.sub(lambda _, v=v: v, o) for o in texts for v in env[name]]

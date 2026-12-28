@@ -517,14 +517,24 @@ GIT_PUSH = re.compile(rf"\bgit{GIT_OPT}{{0,{GIT_OPTS_MAX}}}{INTERP_SEP}push\b|\b
 
 REPO_IN_CODE = re.compile(r"[\"'`/](?:repos/[^/\s\"'`]+/[^/\s\"'`]+|repositories/\d+)(?=[\"'`?#\s),;]|$)")
 # Путь к части репозитория (`/git/refs/heads/……`, `/contents/…`, `/issues`): PATCH с ним — запись ресурса, а не смена
-# видимости; в коде URL репозитория часто собирается отдельно, а суффикс — `+ "/git/refs"` или f-строкой (SE-208).
+# видимости. В коде URL репозитория собирается отдельно, а суффикс идёт следом — `+ "/git/refs"` или f-строкой в том же
+# выражении (SE-208). Между путём и суффиксом не должно быть конца аргумента или вызова (`,` и `)`): иначе `/issues` —
+# уже другой запрос к репозиторию, и путь остаётся путём репозитория.
 RESOURCE_PATH = re.compile(r"/\s*(?:git/[a-z]+|contents|issues|pulls|merges|dispatches|actions|branches|rulesets|labels|"
-                           r"releases|tags|compare|commits|hooks|keys|topics|pages|collaborators|vulnerability-alerts)")
+                           r"releases|tags|compare|commits|hooks|keys|topics|pages|collaborators|vulnerability-alerts)\b")
+GAP_BREAK = re.compile(r"[,)]")
 
 
 def repo_hits(blob):
-    """Совпадения пути репозитория в коде, за которыми не идёт путь его ресурса (SE-208)."""
-    return [m for m in REPO_IN_CODE.finditer(blob) if not RESOURCE_PATH.search(blob[m.end():m.end() + 200])]
+    """Совпадения пути репозитория в коде, за которыми в том же выражении не идёт путь его ресурса (SE-208)."""
+    hits = []
+    for m in REPO_IN_CODE.finditer(blob):
+        tail = blob[m.end():m.end() + 120]
+        j = RESOURCE_PATH.search(tail)
+        if j and not GAP_BREAK.search(tail[:j.start()]):
+            continue
+        hits.append(m)
+    return hits
 
 
 def code_visibility(blob, q):

@@ -65,22 +65,31 @@ def _target(x, base=None):
 
 def _go(st, ds):
     """Перейти: новая папка — ds[0] от прежней (у `pushd -n` в стеке лежит слово как есть). Путь логический: `..`
-    снимается словесно, ссылку не раскрывает (у bash это `cd -P`, SE-183)."""
+    снимается словесно, ссылку не раскрывает (у bash это `cd -P`, SE-183); папка LOST (`cd "$X"`) остаётся LOST —
+    normpath от `LOST/..` дал бы `/` (SE-181)."""
     prev = st["ds"][0]
-    ds[0] = os.path.normpath(os.path.join(prev, ds[0]))
+    joined = os.path.join(prev, ds[0])
+    ds[0] = joined if is_lost(joined) else os.path.normpath(joined)
     st["ds"], st["old"] = ds, prev
 
 
 def _cd(st, args):
-    opts = "".join(x[1:] for x in args if re.fullmatch(r"-[LPe@]+", x))
+    mode = "L"  # `cd -P` и `-L`: решает последняя опция (SE-183)
+    for x in args:
+        if re.fullmatch(r"-[LPe@]+", x):
+            for ch in x[1:]:
+                if ch in "LP":
+                    mode = ch
     args = [x for x in args if not re.fullmatch(r"-[LPe@]+", x)]
     args = args[1:] if args[:1] == ["--"] else args
     target = args[0] if args else "~"
     if target == "-":
         target = st["old"] or LOST
-    _go(st, [_target(target, st["ds"][0])] + st["ds"][1:])
-    if "P" in opts and not is_lost(st["ds"][0]):  # `cd -P`: папка shell — физическая (SE-183)
-        st["ds"][0] = os.path.realpath(st["ds"][0])
+    prev = st["ds"][0]
+    new = _target(target, prev)
+    if mode == "P" and not is_lost(prev) and not is_lost(new):  # физический путь: ссылки раскрываются до `..`
+        new = os.path.realpath(new if os.path.isabs(new) else os.path.join(os.path.realpath(prev), new))
+    _go(st, [new] + st["ds"][1:])
 
 
 def _index(n, size):

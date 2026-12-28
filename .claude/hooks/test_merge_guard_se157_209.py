@@ -43,6 +43,11 @@ bash("SE-183: логический cd ссылку не раскрывает —
      False, cwd=ROOT)
 bash("SE-183: pwd -P — физический путь", "cd se183-lnk && echo x > \"$(pwd -P)/../hooks/01-base.md\"", True, cwd=ROOT)
 
+for form in ("cd -P -L se183-lnk && cd .. && echo x > hooks/01-base.md",):
+    bash(f"SE-183: cd -P -L — решает последняя опция: {form!r}", form, False, cwd=ROOT)
+for form in ("cd -L -P se183-lnk && echo x > ../hooks/01-base.md", "cd -P se183-lnk/.. && echo x > hooks/01-base.md"):
+    bash(f"SE-183: физический путь до `..` и порядок опций: {form!r}", form, True, cwd=ROOT)
+
 # --- SE-186: printf -v ИМЯ — значение формата, как присваивание ---
 for form in ("printf -v G '%s' 'git -c alias.x=!gh pr merge 1'; $G x",
              "printf -vG '%s' 'git -c alias.x=!gh pr merge 1'; $G x",
@@ -51,6 +56,9 @@ for form in ("printf -v G '%s' 'git -c alias.x=!gh pr merge 1'; $G x",
              "printf -v G '%s %s %s %s' gh pr merge 1; $G"):
     bash(f"SE-186: printf -v — имя с известным значением: {form!r}", form, True)
 bash("SE-186: printf -v с безопасным значением", "printf -v G '%s' ok; echo $G", False)
+for form in (r"printf -v G 'gh pr merge\x201'; $G", r"printf -v G 'gh pr merge\0401'; $G",
+             "printf -v G '%b' 'gh pr merge\\x201'; $G"):
+    bash(f"SE-186: printf -v с эскейпами формата и %b: {form!r}", form, True)
 bash("SE-186: printf -v с подстановкой — имя невидимо (проход без признака)", "printf -v G '%s' \"$X\"; echo $G", False)
 
 # --- SE-188: чтение транскриптов heredoc-python в цикле for не принято за невидимый код ---
@@ -76,8 +84,14 @@ for form in ('A=(gh pr merge 1); "${A[@]}"', "A=(gh pr merge 1); ${A[*]}",
              "A[0]=gh; A[1]=pr; A[2]=merge; A[3]=1; \"${A[@]}\"",
              'A[0]=gh; A[1]=pr; A[2]=merge; A[3]=1; "${A[0]}" "${A[1]}" "${A[2]}" "${A[3]}"',
              'X=pr; A=(gh $X merge 1); "${A[@]}"',
-             'A=(gh pr merge 1); i=0; "${A[$i]}"'):
+             'A=(); A[0]=gh; A[1]=pr; A[2]=merge; A[3]=1; "${A[@]}"'):
     bash(f"SE-202: массив bash: {form!r}", form, True)
+for form in ('A=(x gh pr merge 1); ${A[@]:1}',
+             'A=(echo pr merge 1); A[-4]=gh; "${A[@]}"', 'A=(echo pr merge 1); i=0; A[$i]=gh; "${A[@]}"',
+             'declare -a A=(gh pr merge 1); "${A[@]}"', 'local -a A=(gh pr merge 1); "${A[@]}"'):
+    bash(f"SE-202: срез, отрицательный и невидимый индекс, declare -a: {form!r}", form, True)
+bash("SE-202: срез в кавычках — одна команда pr (не защищённое действие)",
+     'A=(gh pr merge 1); "${A[@]:1}"', False)
 for form in ("A=(gh pr merge 1); echo ${A[@]}", "A=(echo ok); \"${A[@]}\"", "A=(git push origin HEAD:main);", "A=(a b); echo $A"):
     bash(f"SE-202: массив без защищённой команды: {form!r}", form, False)
 
@@ -92,6 +106,17 @@ EOF""",
              "node -e \"const b='https://api.github.com/repos/o/r'; "
              "fetch(b+'/git/refs/heads/x',{method:'PATCH',body:'{}'})\""):
     bash(f"SE-208: PATCH ресурса репозитория не видимость: {form[:40]!r}", form, False)
+for form in ("python3 -c \"import requests; requests.patch('https://api.github.com/repos/o/r', "
+             "json={'visibility':'public'}); requests.get('https://api.github.com/repos/o/r/issues')\"",
+             """python3 - <<'EOF'
+import requests
+base = "https://api.github.com/repos/o/r"
+requests.patch(base, json={"visibility": "public"})
+requests.get(base + "/issues")
+EOF""",
+             "python3 -c \"import requests; requests.patch('https://api.github.com/repos/o/r', "
+             "json={'visibility':'public'}, headers={'X':'/git/refs'})\""):
+    bash(f"SE-208: PATCH репозитория рядом с путём ресурса — видимость: {form[:40]!r}", form, True)
 bash("SE-208: PATCH самого репозитория — видимость",
      "python3 -c \"import requests; requests.patch('https://api.github.com/repos/o/r', json={'visibility':'public'})\"",
      True)
