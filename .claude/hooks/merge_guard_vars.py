@@ -30,6 +30,18 @@ MAX_VARIANTS = 16
 LOST = "/.merge-guard-lost-dir"  # папка shell, которую разбор не видит (`cd "$X"`, `cd $(…)`), см. merge_guard_dirs
 GLOB = re.compile(r"[*?[]")  # `cd g*`: какую папку выберет shell, разбор не знает
 CODE = re.compile(r"[;&|\s]")  # разделитель или пробел в слове — оно в кавычках: код `bash -c`, `eval` (#480 B1)
+QOPEN, QCLOSE, QSPACE = "\x02", "\x03", "\x05"  # метки кавычек: значение в кавычках — одно слово (SE-137, SE-185)
+
+
+def clean(text):
+    """Убрать метки кавычек: пробел, бывший в кавычках, — снова пробел (SE-137)."""
+    return text.replace(QOPEN, "").replace(QCLOSE, "").replace(QSPACE, " ")
+
+
+def _protect(text):
+    """Пробелы значения внутри кавычек — не делят слово; пробелы вне кавычек остаются разделителями."""
+    out = re.sub(rf"{QOPEN}([^{QCLOSE}]*){QCLOSE}", lambda m: re.sub(r"\s", QSPACE, m.group(1)), text, flags=re.S)
+    return out.replace(QOPEN, "").replace(QCLOSE, "")
 
 
 def is_lost(path):
@@ -54,8 +66,10 @@ def words(text):
 
 
 def add(env, name, values):
-    """Значения копятся (см. описание модуля); первые MAX_VARIANTS + 1 — сверх них expand_vars отмечает переполнение."""
-    env[name] = list(dict.fromkeys(env.get(name, []) + values))[:MAX_VARIANTS + 1]
+    """Значения копятся (см. описание модуля); первые MAX_VARIANTS + 1 — сверх них expand_vars отмечает переполнение.
+    Последнее значение сохраняется: срез не должен терять решающий вариант (SE-180)."""
+    vals = list(dict.fromkeys(env.get(name, []) + values))
+    env[name] = vals[:MAX_VARIANTS] + [vals[-1]] if len(vals) > MAX_VARIANTS + 1 else vals[:MAX_VARIANTS + 1]
 
 
 def unknown(env, names):
@@ -100,7 +114,7 @@ def declared(a, env):
     for t in names:
         m = ASSIGN.fullmatch(t)
         if m and plain and not (m.group(2) or m.group(3)):
-            add(env, m.group(1), substitute(m.group(4), env))
+            add(env, m.group(1), [clean(v) for v in substitute(m.group(4), env)])
         elif m or not plain:
             unknown(env, [m.group(1) if m else t])
         elif t in IMPLIED_NAMES and not env.get(t):  # `export MAKEFLAGS` без значения (SE-136)
@@ -127,9 +141,9 @@ def note_vars(argv, env):
         if m.group(2) or m.group(3):
             unknown(env, [m.group(1)])
         else:
-            add(env, m.group(1), substitute(m.group(4), env))
+            add(env, m.group(1), [clean(v) for v in substitute(m.group(4), env)])
     if a[:1] == ["for"] and len(a) > 2 and a[2] == "in":
-        return add(env, a[1], [v for x in a[3:] for v in substitute(x, env)] or [""])
+        return add(env, a[1], [clean(v) for x in a[3:] for v in substitute(x, env)] or [""])
     rest = list(itertools.dropwhile(lambda t: t in ("command", "builtin", "noglob", "exec", "time"), a[k:]))
     if rest[:1] and rest[0] in DECLARE:  # `command export MAKEFLAGS` — обёртка снята (SE-136)
         unknown(env, mentioned(list(env), argv, []))
@@ -200,7 +214,7 @@ def substitute(t, env):
     for name in (n for n in dict.fromkeys(VAR.findall(t)) if n in env):
         pat = exact(re.escape(name))
         texts = [pat.sub(lambda _, v=v: v, o) for o in texts for v in env[name]]
-    return texts
+    return [_protect(o) for o in texts]
 
 
 ANY_SEP = r"[\W_]+"  # IFS неизвестен: делим по любому знаку не буквы и не цифры
@@ -264,16 +278,19 @@ def expand_vars(argv, env):
     sep = ifs_split(env)
     for i, t in enumerate(argv):
         texts = substitute(t, env)
-        opts = [words(o) for o in texts] if texts != [t] else [[t]]
+        opts = [[w.replace(QSPACE, " ") for w in words(o)] for o in texts] if texts != [t] else [
+            [clean(t)]]
         if sep and texts != [t]:
             for w in (w for o in texts for w in ifs_words(o, sep)):
                 if w and w not in opts:
                     opts.append(w)
         if i and texts != [t] and CODE.search(t):  # `bash -c 'cd "a b"; $PWD/x'`: в кавычках `$PWD` раскроет вложенный
-            opts = [[t]] + opts  # shell уже после своего cd — и слово как есть, первым: переполнение его не отбросит (SE-175)
+            opts = [[clean(t)]] + opts  # shell уже после своего cd — и слово как есть, первым: переполнение его не отбросит (SE-175)
         out = [x + o for x in out for o in opts]
-        if len(out) > MAX_VARIANTS:
-            out, overflow = out[:MAX_VARIANTS], True
+        if len(out) > MAX_VARIANTS:  # SE-180: срез не теряет варианты — остаются последний и «неизвестно»
+            overflow = True
+            keep = out[:MAX_VARIANTS - 1] + [out[-1]]
+            out = keep + ([[clean(x) for x in argv]] if len(keep) < MAX_VARIANTS else [])
     return out, overflow
 
 

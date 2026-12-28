@@ -35,13 +35,13 @@ from merge_guard_launch import (awk_programs, hidden_implied, implied_commands, 
                                 read_names)
 from merge_guard_mcp import WRITE_OP, classify_mcp, mcp_op, mcp_paths, oq_identity, oq_merge_write  # noqa: E402
 from merge_guard_expand import NAMES_MAX, brace_argv, qualifier_code  # noqa: E402
-from merge_guard_vars import BLIND, VAR, visible_name, words  # noqa: E402
+from merge_guard_vars import BLIND, VAR, clean, visible_name, words  # noqa: E402
 from merge_guard_identity import MAIN_ROOT, control_verdict, live_sessions, load_control  # noqa: E402,F401 MAIN_ROOT — тесту
 from merge_guard_shell import (LOST, PROC, SCRIPT_EXT, SHELLS, SUBST, cat_files, command_name, cut_heredocs,  # noqa: E402
-                               cut_substitutions, device, dir_vars, expand_vars, expand_word, is_lost, launch_args,
-                               launcher, normalize, note_vars, proc_files, read_script, split_commands, CHANGED, strip_prefix,
-                               subst_code, SUBST_AT, syntax_only, comment_readings, uncommented, heredoc_text, join_lines,
-                               write_windows)
+                               cut_substitutions, device, dir_vars, echo_code, expand_positionals, expand_vars, expand_word, here_code,
+                               is_lost, launch_args, launcher, normalize, note_vars, proc_files, read_script, reads_stdin_code,
+                               split_commands, CHANGED, strip_prefix, subst_code, SUBST_AT, syntax_only, comment_readings,
+                               uncommented, heredoc_text, join_lines, write_windows)
 from merge_guard_alias import alias_argv  # noqa: E402  инструмент под другим именем: ссылка, копия (SE-223)
 from merge_guard_comments import comment_char_may_change, comment_char_seen, zsh_interactive  # noqa: E402  SE-77
 from merge_guard_partial import PARTIAL, settle, settled, tokens_before_error  # noqa: E402  разбор до ошибки (SE-76)
@@ -71,7 +71,7 @@ def main_roots(project_dir=PROJECT_DIR):
     return sorted({s.split("/worktrees/", 1)[0], s})
 
 
-def protected_path(path_str, cwd, roots):
+def protected_path(path_str, cwd, roots, include_dir=False):
     if not path_str or path_str.startswith("-"):
         return None
     p = os.path.join(cwd, os.path.expanduser(path_str))
@@ -80,6 +80,8 @@ def protected_path(path_str, cwd, roots):
     p = os.path.realpath(p)
     f = p.casefold()  # APFS: `.CLAUDE/settings.json` — тот же файл (SE-94, HR IS-245); на Linux худшее — ложный отказ
     if home_protected(f, HOME_CLAUDE) or home_protected(f, HOME_GLM) or git_internal(p):  # …; git dir — якорь (SE-141)
+        return p
+    if include_dir and f in ({os.path.join(os.path.realpath(r), ".claude").casefold() for r in roots} | {os.path.realpath(HOME_CLAUDE).casefold(), os.path.realpath(HOME_GLM).casefold()}):
         return p
     for root in roots:
         claude = os.path.join(os.path.realpath(root), ".claude").casefold()
@@ -130,8 +132,8 @@ def interp_found(text, cwd, roots, by_line=False):
         if hit := next((n for n in names if any(re.search(rf"(?<![\w.]){re.escape(n)}\b", w) for w in windows)), None):
             found.append(("file", f".claude/… (путь в переменной {hit} — правьте через Edit)"))
         for w in windows:
-            for m in re.finditer(r"[\w./~-]*(\.claude/[\w./-]+|eval/tools/lineage[\w./-]*)", w, re.I):
-                if (p := protected_path(m.group(0), cwd, roots)) and ("file", p) not in found:
+            for m in re.finditer(r"[\w./~-]*(\.claude(?![A-Za-z0-9_-])(?:/[\w./-]*)?|eval/tools/lineage[\w./-]*)", w, re.I):
+                if (p := protected_path(m.group(0), cwd, roots, True)) and ("file", p) not in found:
                     found.append(("file", p))
             for pat, label in ((JOINED_CLAUDE, ".claude/…"), (JOINED_LINEAGE, "eval/tools/lineage…")):
                 if pat.search(w):
@@ -180,7 +182,7 @@ def runs_code(a, exe, cwd, roots, depth, git_env, whole, stdin_files=(), procs=N
         if fam == "sh" and syntax_only(opts):  # `bash -n x.sh` — только синтаксис; BASH_ENV — implied_commands
             return []
         if code and fam == "sh":
-            return eval_code(first or "", cwd, roots, depth, git_env, whole, procs)
+            return eval_code(expand_positionals(first or "", a[end + 1:]), cwd, roots, depth, git_env, whole, procs)
         mod = module.replace(".", "/") if module else None
         named_stdin = first == "-" or bool(first and device(first, cwd))  # `bash /dev/stdin`, `source /dev/fd/0`
         if named_stdin or (stdin and fam == "sh"):  # `bash -s x`: x — аргумент, код из stdin
@@ -382,44 +384,42 @@ def classify_bash(cmd, cwd, roots, depth=0, git_env=False, disk=False, written=N
         found += classify_bash(code, cwd, roots, depth + 1, git_env, disk, written, whole[4], part=True)
     tokens, complete = tokens_before_error(cmd)
     found += ([] if complete else [(PARTIAL, cmd[:120])]) + zsh_group(tokens)  # кавычки не сошлись: разбор до ошибки без комментариев
-    found += [(DEFERRED, t[:120]) for t in tokens if ("$(" in t or "`" in t) and FALLBACK.search(t)]
+    found += [(DEFERRED, t[:120]) for t in tokens if ("$(" in t or "`" in t) and FALLBACK.search(clean(t))]
     env, prev, st, saved = dir_vars({}, cwd), ([], []), new_state(cwd), []
     fed = [r for readers, _, _ in bodies for r in readers]
     for argv, targets, sources, piped, (floor, level) in split_commands(tokens):
         if len(saved) > floor:  # `( cd x; … ); …` — подоболочка закрылась: папка и переменные — как до неё
-            (st, env), cwd = saved[floor], saved[floor][0]["ds"][0]
-            del saved[floor:]
+            (st, env), cwd = saved[floor], saved[floor][0]["ds"][0]; del saved[floor:]
         saved += [(copy_state(st), dict(env)) for _ in range(level - len(saved))]
         found += write_target_findings(targets, cwd, roots, protected_path, whole[4][1], whole[0], env)
         prior = list(env.get(BLIND, ())); note_vars(argv, env)
         expanded, overflow = expand_vars(argv, env)
+        plain_sources, hs_code = here_code(sources, env); code_texts = hs_code or (echo_code(prev[0]) if piped else [])  # SE-150
         braced, head = brace_argv(argv), strip_prefix(argv)  # скобки shell раскрывает до запуска: `{gh,pr,merge,1}`
         if braced is None and (FALLBACK.search(" ".join(argv)) or head and re.search(r"^(gh|git)$|[{$]", command_name(head[0]))):
-            found.append((f"больше {NAMES_MAX} слов в раскрытии скобок у git, gh или с признаком защищённого действия",
-                          " ".join(argv)[:120]))
+            found.append((f"больше {NAMES_MAX} слов в раскрытии скобок у git, gh или с признаком защищённого действия", " ".join(argv)[:120]))
         elif braced and braced != argv:  # решает и исходная форма, и раскрытая: в кавычках shell скобки не раскроет
-            more, over = expand_vars(braced, env)
-            expanded, overflow = expanded + more, overflow or over
-        if overflow and FALLBACK.search(" ".join(argv)):
-            found.append(("больше 16 вариантов подстановки с признаком защищённого действия", " ".join(argv)[:120]))
+            more, over = expand_vars(braced, env); expanded, overflow = expanded + more, overflow or over
+        if overflow and FALLBACK.search(" ".join(argv)): found.append(("больше 16 вариантов подстановки с признаком защищённого действия", " ".join(argv)[:120]))
         for v in implied_commands(expanded):  # `BASH_ENV=m.sh bash -c true`, `NODE_OPTIONS='-r ./m.js' npm test`
-            found += classify_argv(normalize(v), cwd, roots, depth, git_env, whole[:2] + (True,) + whole[3:],
-                                  strip_prefix(v)[0])
+            found += classify_argv(normalize(v), cwd, roots, depth, git_env, whole[:2] + (True,) + whole[3:], strip_prefix(v)[0])
         variants = [([command_name(r[0])] + r[1:], r[0]) for r in (strip_prefix(v) for v in expanded) if r]
-        stdin_files = [x for f in sources or (cat_files(*prev, cwd) if piped else []) for x in procs.get(f, [f])]
-        stdin_files = stdin_files or ([HEREDOC] if argv in fed else [])
+        srcs = plain_sources or (cat_files(*prev, cwd) if piped and not code_texts else [])
+        stdin_files = [x for f in srcs for x in procs.get(f, [f])] or ([HEREDOC] if argv in fed else [])
         prev = ([v for v, _ in variants], stdin_files)
         steps = dir_steps(expanded, variants)  # `CD x`, `nohup cd x` — папка та же; `command cd` — неизвестна (SE-90)
         if any(v is None or v and v[0] in DIR_CMDS for v in steps):
             new = dir_step(steps, st, piped)  # bash и zsh расходятся (`command cd`, `… | cd`) — LOST и в скрипте с диска
-            if disk and is_lost(new) and not piped and None not in steps:  # `cd "$ROOT"` в функциях и циклах — прежняя
-                st.update(new_state(cwd))
-            else:
-                cwd = new
+            if disk and is_lost(new) and not piped and None not in steps: st.update(new_state(cwd))  # `cd "$ROOT"`
+            else: cwd = new
             dir_vars(env, cwd, st["old"])
         found += hidden_implied(variants, prior, inner) if not alt else []
         for a, exe in ((v, e) for v, e in variants if v[0] not in DIR_CMDS):
-            found += classify_argv(a, cwd, roots, depth, git_env, whole, exe, stdin_files, procs, env.get(BLIND, ()))
+            mode = reads_stdin_code(a) if code_texts else None
+            for text in code_texts if mode else ():
+                found += (classify_bash(text, cwd, roots, depth + 1, git_env, disk, written, whole[4], False)
+                          if mode == "shell" else interp_found(text, cwd, roots))
+            found += classify_argv(a, cwd, roots, depth, git_env, whole, exe, [HEREDOC] if mode else stdin_files, procs, env.get(BLIND, ()))
     return found
 
 

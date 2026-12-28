@@ -40,7 +40,7 @@ def oq_merge_write(tool, inp):
         return None
     data = inp.get("data") if isinstance(inp.get("data"), dict) else {}
     keys = {k for k, v in data.items() if v is not None}
-    merge_item = str(inp.get("id", "")).startswith("m-") or data.get("kind") == "merge"
+    merge_item = bool(re.search(r"(^|-)m-", str(inp.get("id", "")))) or data.get("kind") == "merge"
     if keys & APPROVAL_FIELDS or (merge_item and keys & MERGE_ITEM_FIELDS):
         return "вердикт или параметры мёржа в очереди задач (sha, base, deploy, pr, cmd)"
     return None

@@ -548,6 +548,7 @@ import test_merge_guard_visibility  # noqa: E402,F401  — смена видим
 import test_merge_guard_lines  # noqa: E402,F401  — склейка строк `\`⏎ (SE-83)
 import test_merge_guard_tmux  # noqa: E402,F401  — окна сессий в tmux: агенту только чтение (OPS-82)
 import test_merge_guard_alias  # noqa: E402,F401  — инструмент под другим именем: регистр, ссылка, копия (SE-90)
+import test_merge_guard_se137_195  # noqa: E402,F401  — обходы и недоразбор SE-137…SE-195
 
 # --- бюджет git ---
 mg_git = sys.modules["merge_guard_git"]
