@@ -51,6 +51,16 @@ with tempfile.TemporaryDirectory() as hd:
         if not ok:
             failed += 1
             print("FAIL: harness glm-code, inherited CLAUDE_BIN", repr(inherited), "->", got)
+# SE-34: handoff длиннее нормы 150 строк — предупреждение в stderr, не стоп: пишется на исходе контекста.
+with tempfile.TemporaryDirectory() as tmp:
+    long_handoff = Path(tmp) / "long.md"
+    long_handoff.write_text("x\n" * 151, encoding="utf-8")
+    p = subprocess.run(["bash", str(SCRIPT), "--handoff", str(long_handoff), "--dry-run", "--cwd", tmp],
+                       capture_output=True, text=True, env=clean_env(TMPDIR=tmp), timeout=30)
+    if not (p.returncode == 0 and "151 строк" in p.stderr and "150" in p.stderr):
+        failed += 1
+        print("FAIL: long handoff warning", p.returncode, p.stderr[:300])
+
 proc = dry_run({"CLAUDE_CODE_CHILD_SESSION": "1", "CLAUDECODE": "1", "TAIBE_LINEAGE": "r.ab12"})
 lines = proc.stdout.splitlines()
 unset_at = next((i for i, ln in enumerate(lines) if ln.startswith("unset ") and "CLAUDE_CODE_CHILD_SESSION" in ln), None)

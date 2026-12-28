@@ -2,6 +2,9 @@
   "claudeMdExcludes": [
     "**/worktrees/**/.claude/rules/00-agent-comms.md"
   ],
+  "env": {
+    "CLAUDE_MEM_CONTEXT_OBSERVATIONS": "15"
+  },
   "hooks": {
     "PreToolUse": [
       {
