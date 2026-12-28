@@ -284,6 +284,7 @@
     "tail_bytes": 262144,
     "unstick": true,
     "unstick_pause_s": 180,
+    "respawn": true,
     "wake_task_lookback_s": 14400,
     "week_reset": {
       "weekday": 3,

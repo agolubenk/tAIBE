@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 import account
 import budget
+import respawn
 import sources
 import wake
 from journal import DIGEST, NERVOUS
@@ -131,6 +132,8 @@ def poll_budget(ctx):
                 wake.start(ctx, st, f"early:{lim['hit']}", lim["hit"], lim["reset"], f"ранний подъём (лимит "
                            f"{lim['hit'][11:16]}, сброс {_dt(lim['reset']):%d.%m %H:%M})")
                 st.setdefault("unstick_due", []).append({"reset": lim["reset"], "hit": lim["hit"]})
+            if ctx.deliver and b.get("respawn", True):
+                respawn.on_reset(ctx, lim)
             lim = None
     wake.due(ctx, st, now_l)
 
