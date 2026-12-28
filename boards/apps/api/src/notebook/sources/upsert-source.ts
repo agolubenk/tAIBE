@@ -8,6 +8,7 @@ import {
 } from "../../database/notebook-schema";
 import { ApiError } from "../../errors/api-error";
 import { chunkMarkdown } from "../chunk/chunk-markdown";
+import { maskedSearchTexts } from "../chunk/masked-search";
 import { notifyEmbedWork } from "../embed/embed-queue";
 import type { SourceAuthor } from "./source-author";
 
@@ -83,6 +84,7 @@ export async function upsertSource(
       message: `The text cuts into ${chunks.length} chunks; the notebook takes at most ${input.maxChunks} from one source.`,
     });
   }
+  const masked = maskedSearchTexts(chunks);
   const sourceId = await db.transaction(async (tx) => {
     const [source] = await tx
       .insert(notebookSourceTable)
@@ -122,6 +124,7 @@ export async function upsertSource(
           ordinal: start + index,
           heading: chunk.heading,
           text: chunk.text,
+          searchMasked: sql`to_tsvector('russian', ${masked[start + index] ?? `${chunk.heading} ${chunk.text}`})`,
         })),
       );
     }

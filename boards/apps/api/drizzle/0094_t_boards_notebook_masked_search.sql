@@ -1,0 +1,1 @@
+ALTER TABLE "notebook_chunk" ADD COLUMN "search_masked" "tsvector";
