@@ -59,4 +59,4 @@ x ≥ 3 независимых участника; базовые линзы, x 
 
 - Локальные референсы, видео и разовые скриншоты — в `prototipes/` (в `.gitignore`), не в `docs/` и не в `artifacts/`.
 
-**Связи:** ↓ `specs/` · `plans/` · `architecture/` · `qa/` · `design/` (у каждой — `CLAUDE.md`) · ↔ корневой `CLAUDE.md` (карта ролей) · `.claude/README.md` (DAMS, RAG)
+**Связи:** ↓ `specs/` · `plans/` · `ops/` · `ai/` · `guides/` · `integrations/` (роль папки — её `CLAUDE.md`, где есть) · ↔ корневой `CLAUDE.md` (карта ролей) · `.claude/README.md` (DAMS, RAG)
