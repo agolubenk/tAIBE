@@ -16,7 +16,8 @@
 с геномом роли (`/genome/<ключ>.json` в аргументах; вторая сессия backend-2 — геном backend и свой ключ
 в первом сообщении, lineage_reap.role_of), папкой внутри продукта и без наследника (ни квитанции, ни живой
 сессии той же роли с линией «<линия>.…»). Самая длинная линия не подходит: новая корневая линия после перезапуска
-команды короче старых.
+команды короче старых. Панель роли без сессии Claude (запись линии совпала с живой панелью tmux, SE-228) — тоже
+занятое место: вторую панель того же ключа не открываем (`role_panes`).
 """
 import argparse
 import os
@@ -105,6 +106,22 @@ def live_roles(rows):
         if r["role"] not in best or r["age_h"] < best[r["role"]]["age_h"]:
             best[r["role"]] = r
     return best
+
+
+def role_panes(root):
+    """SE-228: {роль: (линия, панель)} — открытые панели ролей продукта, даже без сессии Claude (панель без claude).
+    Такую роль не считаем отсутствующей и вторую панель того же ключа не открываем: после сброса лимита петли
+    сторожа плодили панели одной роли, пока их сессии не появлялись. Сбой tmux — пусто: проверка не роняет вызов."""
+    try:
+        import limit_unstick
+        panes = limit_unstick.role_panes()
+    except Exception:  # noqa: BLE001 — tmux недоступен или сломан: панелей не видим
+        return {}
+    out = {}
+    for line, role, pane, tty, path in panes:
+        if role in NUM and R.under(path, [os.path.realpath(root)]):
+            out.setdefault(role, (line, pane))
+    return out
 
 
 def describe(r):
@@ -224,10 +241,15 @@ def nerve_fix(sx, st, log):
 
 # ── команды ──────────────────────────────────────────────────────────────────────────────────────────────────────
 def cmd_live(sx, a):
-    r = live_roles(role_rows(sx, product_root(a.cwd), a.product)).get(a.role)
-    if r is None:
+    root = product_root(a.cwd)
+    r = live_roles(role_rows(sx, root, a.product)).get(a.role)
+    if r is not None:
+        print(describe(r))
+        return 0
+    pane = role_panes(root).get(a.role)  # SE-228: панель без claude — не повод открыть вторую панель ключа
+    if pane is None:
         return RC_MISSING
-    print(describe(r))
+    print(f"панель {pane[1]} {pane[0]} без сессии Claude")
     return 0
 
 
