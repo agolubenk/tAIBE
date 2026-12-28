@@ -2,6 +2,7 @@ import { and, eq, inArray, isNotNull, max, notInArray, sql } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import createActivities from "../../activity/controllers/create-activities";
 import db from "../../database";
+import { cardMetaTable, guardRunTable } from "../../database/forest-schema";
 import {
   assetTable,
   externalLinkTable,
@@ -236,18 +237,26 @@ async function moveProject(
 
     // Subquery rather than a materialized id list: this one scales with the
     // project's total task count.
+    const projectTaskIds = tx
+      .select({ id: taskTable.id })
+      .from(taskTable)
+      .where(eq(taskTable.projectId, id));
     await tx
       .update(labelTable)
       .set({ workspaceId: targetWorkspaceId })
-      .where(
-        inArray(
-          labelTable.taskId,
-          tx
-            .select({ id: taskTable.id })
-            .from(taskTable)
-            .where(eq(taskTable.projectId, id)),
-        ),
-      );
+      .where(inArray(labelTable.taskId, projectTaskIds));
+
+    // TB-326: the card's own service data (kind, severity, permanence,
+    // guard runs) denormalizes the workspace too; the board reads it per
+    // workspace, so it follows the cards.
+    await tx
+      .update(cardMetaTable)
+      .set({ workspaceId: targetWorkspaceId })
+      .where(inArray(cardMetaTable.taskId, projectTaskIds));
+    await tx
+      .update(guardRunTable)
+      .set({ workspaceId: targetWorkspaceId })
+      .where(inArray(guardRunTable.taskId, projectTaskIds));
 
     // Keep history atomic with the move while bounding each insert's size.
     await createActivities(

@@ -222,7 +222,12 @@ describe("TB-107 in the plan pass", () => {
     queue.writes.length = 0;
     await run(queue, new Date("2026-11-14T07:10:00Z"), false);
     await run(queue, DAY2, true);
-    expect(queue.writes).toEqual([]);
+    // TB-335: a day with the same order only refreshes the focus date.
+    expect(queue.writes).toEqual(["work/focus-hr-helper"]);
+    expect(queue.data("work", "focus-hr-helper")).toMatchObject({
+      rows: [],
+      at: DAY2.toISOString(),
+    });
 
     inbox(queue, "i-2", "срочно APP-2", "2026-11-14T12:00:00Z");
     await run(queue, new Date("2026-11-15T07:00:00Z"), true);
@@ -345,7 +350,15 @@ describe("TB-107 in the plan pass", () => {
     expect(queue.data("items", "d-hr-focus-1311").archived).toBeUndefined();
     queue.writes.length = 0;
     await run(queue, new Date("2026-11-14T06:10:00Z"), true);
-    expect(queue.writes.filter((id) => id.includes("focus"))).toEqual([]);
+    // TB-335: the hand-made day closes and the daily pass refreshes only the date.
+    expect(queue.writes.filter((id) => id.includes("focus"))).toEqual([
+      "work/focus-hr-helper",
+    ]);
+    expect(queue.data("work", "focus-hr-helper")).toMatchObject({
+      rows: [],
+      at: new Date("2026-11-14T06:10:00Z").toISOString(),
+      day: { item: "d-hr-focus-1311", applied: true },
+    });
   });
 
   it("an agent's focus doc neither stops the owner's inputs nor chooses what «Вернуть» restores", async () => {

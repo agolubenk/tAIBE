@@ -3,6 +3,10 @@ import { eq, sql } from "drizzle-orm";
 import type { WSContext } from "hono/ws";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import db, { schema } from "../../apps/api/src/database";
+import {
+  cardMetaTable,
+  guardRunTable,
+} from "../../apps/api/src/database/forest-schema";
 import { createApp } from "../../apps/api/src/index";
 import createTaskRelation from "../../apps/api/src/task-relation/controllers/create-task-relation";
 import { addConnection, removeConnection } from "../../apps/api/src/ws";
@@ -725,5 +729,53 @@ describe("project move concurrency and realtime access", () => {
     await move;
     expect(await relation).toMatchObject({ status: 404 });
     expect(await db.select().from(schema.taskRelationTable)).toHaveLength(0);
+  });
+
+  it("moves the cards' own service fields: card meta and guard runs follow the project (TB-326)", async () => {
+    const owner = await createWorkspaceMember({ role: "owner" });
+    const target = await createTargetWorkspace();
+    await addMember(target.id, owner.user.id, "owner");
+    const { project } = await createProjectFixture({
+      workspaceId: owner.workspace.id,
+    });
+    const [task] = await db
+      .insert(schema.taskTable)
+      .values({ projectId: project.id, title: "Card", number: 1 })
+      .returning();
+    await db.insert(cardMetaTable).values({
+      taskId: task.id,
+      workspaceId: owner.workspace.id,
+      kind: "bug",
+      severity: "high",
+      updatedBy: owner.user.id,
+    });
+    await db.insert(guardRunTable).values({
+      workspaceId: owner.workspace.id,
+      taskId: task.id,
+      status: "green",
+      source: "ci",
+      runUrl: "https://github.com/o/r/actions/runs/1",
+      ranAt: new Date(),
+      runCreatedAt: new Date(),
+    });
+
+    mockAuthenticatedSession(owner.user);
+    const { app } = createApp();
+    const response = await app.request(
+      `/api/project/${project.id}/move`,
+      moveRequest(target.id),
+    );
+    expect(response.status).toBe(200);
+
+    const [meta] = await db
+      .select()
+      .from(cardMetaTable)
+      .where(eq(cardMetaTable.taskId, task.id));
+    expect(meta?.workspaceId).toBe(target.id);
+    const [run] = await db
+      .select()
+      .from(guardRunTable)
+      .where(eq(guardRunTable.taskId, task.id));
+    expect(run?.workspaceId).toBe(target.id);
   });
 });
