@@ -95,23 +95,23 @@ class ProcessTest(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertEqual(json.loads(buf.getvalue()), {"ok": True})
 
-    def test_agent_calls_client(self):
+    def test_agent_calls_socket(self):
         agent = load("hrh_ops_agent_mod", "hrh-ops-agent.py")
         ex = agent.Executor(mock.Mock(restart_deny=[], restart_allow=["*"], restart_projects=["x"], restart_cooldown=0))
         ex._finish = mock.Mock()
-        with mock.patch.object(agent, "run", return_value=(0, '{"tunnelIp":"10.77.0.3"}', "")) as run:
+        with mock.patch.object(agent.Executor, "_vpn_call", return_value={"tunnelIp": "10.77.0.3"}) as call:
             ex._vpn(7, "vpn_issue_internal", "anna")
-            self.assertEqual(
-                run.call_args[0][0],
-                ["python3", "-I", "/opt/hrh-ops/hrh-ops-vpn-admin.py", "--client", "issue", "anna", "internal"],
-            )
-            ex._finish.assert_called_with(7, "succeeded", '{"tunnelIp":"10.77.0.3"}')
-        with mock.patch.object(agent, "run", return_value=(0, '{"ok":true}', "")) as run:
+            self.assertEqual(call.call_args[0][0], {"action": "issue", "label": "anna", "kind": "internal"})
+            ex._finish.assert_called_with(7, "succeeded", '{"tunnelIp": "10.77.0.3"}')
+        with mock.patch.object(agent.Executor, "_vpn_call", return_value={"ok": True}) as call:
             ex._vpn(8, "vpn_revoke", "anna")
-            self.assertEqual(run.call_args[0][0][-2:], ["revoke", "anna"])
-        with mock.patch.object(agent, "run", return_value=(1, "", "нет прав")):
+            self.assertEqual(call.call_args[0][0], {"action": "revoke", "label": "anna"})
+        with mock.patch.object(agent.Executor, "_vpn_call", return_value={"error": "нет прав"}):
             ex._vpn(9, "vpn_issue_internet", "bob")
             ex._finish.assert_called_with(9, "failed", "нет прав")
+        with mock.patch.object(agent.Executor, "_vpn_call", side_effect=OSError("сокета нет")):
+            ex._vpn(10, "vpn_issue_internal", "anna")
+            ex._finish.assert_called_with(10, "failed", "сбой выдачи VPN-профиля: сокета нет")
 
     def test_agent_refuses_bad_label(self):
         agent = load("hrh_ops_agent_bad", "hrh-ops-agent.py")

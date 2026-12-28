@@ -1,5 +1,6 @@
 [Unit]
 Description=HR Helper Ops — выдача VPN-профилей по запросу агента (OPS-85)
+Requires=hrh-ops-vpn-admin.socket
 After=network-online.target
 Wants=network-online.target
 
@@ -11,9 +12,8 @@ Group=hrh-ops
 UMask=0027
 Environment=OPS_VPN_ADMIN_SOCKET=/run/hrh-ops-vpn-admin/admin.sock
 ExecStart=/usr/bin/python3 -I /opt/hrh-ops/hrh-ops-vpn-admin.py
-RuntimeDirectory=hrh-ops-vpn-admin
-RuntimeDirectoryMode=0750
-Restart=always
+# Не демон: слушает сокет systemd, обрабатывает одно соединение и выходит.
+Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true
 ProtectSystem=strict
@@ -38,6 +38,3 @@ RestrictSUIDSGID=true
 RestrictRealtime=true
 LockPersonality=true
 SystemCallArchitectures=native
-
-[Install]
-WantedBy=multi-user.target

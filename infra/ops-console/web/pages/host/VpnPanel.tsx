@@ -183,6 +183,8 @@ const KIND_LABEL: Record<VpnProfileKind, string> = {
   internet: 'Без доступа к ops, admin, queue и d4dev',
 }
 
+const VPN_POLL_WINDOW_MS = 3 * 60_000
+
 const PROFILE_STATUS: Record<VpnProfile['status'], { status: 'healthy' | 'warning' | 'critical' | 'unknown' | 'pending'; label: string }> = {
   pending: { status: 'pending', label: 'выдаётся' },
   active: { status: 'healthy', label: 'активен' },
@@ -212,7 +214,9 @@ function ProfilesPanel({ agent }: { agent: AgentSummary }) {
     queryFn: () => api.get<{ profiles: VpnProfile[] }>(`/infra/vpn/profiles?agentId=${encodeURIComponent(agent.id)}`),
     refetchInterval: (query) => {
       const rows = query.state.data?.profiles ?? []
-      return rows.some((p) => p.status === 'pending' || p.status === 'revoking') ? 10_000 : false
+      return rows.some((p) => (p.status === 'pending' || p.status === 'revoking') && Date.now() - p.updatedAt < VPN_POLL_WINDOW_MS)
+        ? 10_000
+        : false
     },
   })
   const create = useAction(

@@ -99,27 +99,47 @@ def _bind(socket_path):
     return srv
 
 
+def _handle(conn):
+    with conn:
+        conn.settimeout(5)
+        try:
+            raw = b""
+            while len(raw) < MAX_BODY and not raw.endswith(b"\n"):
+                chunk = conn.recv(1024)
+                if not chunk:
+                    break
+                raw += chunk
+            request = json.loads(raw.decode("utf-8"))
+            reply = process(request)
+        except (OSError, ValueError, UnicodeError) as e:
+            reply = {"error": "плохой запрос: %s" % e}
+        try:
+            conn.sendall(json.dumps(reply, ensure_ascii=False).encode("utf-8") + b"\n")
+        except OSError:
+            pass
+
+
+def _systemd_socket():
+    """Сокет от socket-активации systemd (LISTEN_FDS=1): демон не живёт постоянно, стартует на соединение."""
+    if os.environ.get("LISTEN_PID") != str(os.getpid()) or os.environ.get("LISTEN_FDS") != "1":
+        return None
+    return socket.socket(fileno=3)
+
+
 def serve(socket_path=SOCKET):
+    inherited = _systemd_socket()
+    if inherited is not None:
+        with inherited:
+            conn, _ = inherited.accept()
+            _handle(conn)
+        return
     srv = _bind(socket_path)
-    while True:
-        conn, _ = srv.accept()
-        with conn:
-            conn.settimeout(5)
-            try:
-                raw = b""
-                while len(raw) < MAX_BODY and not raw.endswith(b"\n"):
-                    chunk = conn.recv(1024)
-                    if not chunk:
-                        break
-                    raw += chunk
-                request = json.loads(raw.decode("utf-8"))
-                reply = process(request)
-            except (OSError, ValueError, UnicodeError) as e:
-                reply = {"error": "плохой запрос: %s" % e}
-            try:
-                conn.sendall(json.dumps(reply, ensure_ascii=False).encode("utf-8") + b"\n")
-            except OSError:
-                pass
+    try:
+        while True:
+            conn, _ = srv.accept()
+            _handle(conn)
+    finally:
+        srv.close()
 
 
 def client(args, socket_path=SOCKET):
