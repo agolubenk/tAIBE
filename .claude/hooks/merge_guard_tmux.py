@@ -10,7 +10,6 @@ merge-guard: окна сессий в tmux (OPS-82). Роли Claude живут 
 import re
 
 TMUX = "ввод, экран или управление окнами сессий в tmux (OPS-82)"
-ABPTY = "ввод или управление сессией ab-pty (OPS-82)"
 READ_ONLY = {"list-sessions", "ls", "list-windows", "lsw", "list-panes", "lsp", "list-clients", "lsc", "has-session",
              "has", "display-message", "display", "show-options", "show", "show-window-options", "showw"}
 GLOBAL_VALUED = {"L"}  # -L имя сервера; -S, -f (конфиг с хуками), -T — отказ
@@ -61,25 +60,9 @@ def _read_only(c):
     return True
 
 
-def classify_abpty(a):
-    """ab-pty CLI (OPS-82 фаза 2): чтение списков и хвоста — можно, ввод/закрытие/создание — только владельцу."""
-    if not a or a[0] != "ab-pty":
-        return None
-    rest = a[1:]
-    if not rest:
-        return ABPTY
-    if rest[0] in ("list", "version", "help", "--help", "-h"):
-        return None
-    if rest[0] == "client" and len(rest) >= 3 and rest[1] == "sessions" and rest[2] in ("list", "get", "meta", "tail"):
-        return None
-    return ABPTY
-
-
 def classify_tmux(a):
     """TMUX, если команда tmux не только читает списки или это хвост её цепочки; иначе None. a — argv без префиксов,
     имя без пути и регистра (normalize). Хук зовёт её для всякой команды, кроме gh, curl и их соседей."""
-    if a and a[0] == "ab-pty":
-        return classify_abpty(a)
     if a and a[0] in CHAIN_TAIL:
         return TMUX
     if not a or a[0] != "tmux":

@@ -48,7 +48,7 @@ from merge_guard_partial import PARTIAL, settle, settled, tokens_before_error  #
 from merge_guard_zsh import zsh_group  # noqa: E402  `(…)` на месте слова у записи (SE-194)
 from merge_guard_make import make_hint, make_option, trusted_make  # noqa: E402
 from merge_guard_gate import gate_tail  # noqa: E402  отдельной строкой: импорт выше правят PR стража SE-75…SE-83
-from merge_guard_tmux import ABPTY, TMUX, classify_tmux  # noqa: E402  окна сессий — только владелец (OPS-82)
+from merge_guard_tmux import TMUX, classify_tmux  # noqa: E402  окна сессий в tmux — только владелец (OPS-82)
 from merge_guard_crash import crash_verdict  # noqa: E402  сбой decide — роли отказ (SE-152); сбой разбора — в settled
 from merge_guard_home import HOME_WRITE, MORE_WRITES, home_protected  # noqa: E402  файлы ~, которые shell выполняет до команды (SE-98)
 from merge_guard_line import GUARDED_CLAUDE_DIRS, GUARDED_CLAUDE_FILES, JOINED_LINEAGE, claude_dirs, lineage_path  # noqa: E402
@@ -448,7 +448,7 @@ def decide(data, get_sessions=live_sessions, get_control=load_control, roots=Non
     if files := [d for k, d in found if k == "file"]:  # файл не длиннее 500 строк (01-base) — проверки через :=
         return (f"merge-guard: {files[0]} — законы, настройки хуков, реестр сессий или файлы git (якорь refs/remotes). "
                 "Правка только с «да» владельца: через PR из worktree или руками владельца.")
-    if owner := [(k, d) for k, d in found if k in (VISIBILITY, TMUX, ABPTY)]:  # IS-124, OPS-82: не мёрж — Контролю тоже нет
+    if owner := [(k, d) for k, d in found if k in (VISIBILITY, TMUX)]:  # IS-124, OPS-82: не мёрж — Контролю тоже нет
         return f"merge-guard: {owner[0][0]} — только руками владельца, и Контролю тоже нет. Команда: {owner[0][1]}"
     if msg := merge_blind_message(found): return msg  # OPSP-17: и Контролю
     if not (ops := [(k, d) for k, d in found if k not in ("file", DIRECT)]):
