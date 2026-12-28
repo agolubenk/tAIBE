@@ -104,9 +104,14 @@ class LiveServerTest(unittest.TestCase):
         self.secret = os.path.join(self.tmp, "jwt")
         with open(self.secret, "w", encoding="utf-8") as fh:
             fh.write("s" * 48)
+        self.static = os.path.join(self.tmp, "front")
+        os.makedirs(self.static)
+        with open(os.path.join(self.static, "index.html"), "w", encoding="utf-8") as fh:
+            fh.write('<!doctype html><html><body><div id="root"></div></body></html>')
         self.port = free_port()
         env = dict(os.environ)
         env.update({
+            "AB_BACK_STATIC_DIR": self.static,
             "AB_BACK_DB_PATH": os.path.join(self.tmp, "ab.db"),
             "AB_BACK_PORT": str(self.port),
             "AB_BACK_PTY_URL": "http://127.0.0.1:8421",

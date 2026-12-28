@@ -87,6 +87,18 @@ describe('gzip списка и 304 по тегу сжатого ответа', (
   })
 })
 
+describe('?since — окно чтения коллекции (TB-174)', () => {
+  it('отдаёт документы, обновлённые не раньше since; кривой since — 400', async () => {
+    const all = (await (await get('/db/items')).json()) as { docs: { id: string }[] }
+    expect(all.docs.length).toBe(5)
+    const recent = (await (await get(`/db/items?since=${Date.now() - 60_000}`)).json()) as { docs: { id: string }[] }
+    expect(recent.docs).toHaveLength(5)
+    const old = (await (await get(`/db/items?since=${Date.now() + 60_000}`)).json()) as { docs: { id: string }[] }
+    expect(old.docs).toEqual([])
+    expect((await get('/db/items?since=abc')).status).toBe(400)
+  })
+})
+
 describe('потолок списка', () => {
   it('обрезка видна: truncated, total, limit — самые свежие документы; старый клиент читает docs', async () => {
     const before = (await get('/db/items')).headers.get('etag')!

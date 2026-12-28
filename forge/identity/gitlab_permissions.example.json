@@ -1,0 +1,8 @@
+{
+  "api": ["read_project", "read_issue", "read_merge_request", "read_pipeline", "read_repository"],
+  "write_repository": ["write_repository"],
+  "create_mr": ["create_merge_request", "update_merge_request"],
+  "comment": ["create_note"],
+  "read_pipeline": ["read_pipeline", "read_job"],
+  "manage_issue": ["create_issue", "update_issue"]
+}

@@ -7,6 +7,8 @@ import {
   isNotNull,
   isNull,
   lte,
+  type SQL,
+  sql,
 } from "drizzle-orm";
 import { auth } from "../auth";
 import db, { schema } from "../database";
@@ -45,12 +47,13 @@ function disabled(): never {
   );
 }
 
-async function findAgent(email: string) {
+async function findAgent(where: SQL | undefined) {
   const [row] = await db
     .select({
       id: schema.userTable.id,
       role: schema.userTable.role,
       name: schema.userTable.name,
+      harness: schema.agentProfileTable.harness,
       session: schema.agentProfileTable.session,
       disabledAt: schema.agentProfileTable.disabledAt,
       archivedAt: schema.agentProfileTable.archivedAt,
@@ -60,9 +63,27 @@ async function findAgent(email: string) {
       schema.agentProfileTable,
       eq(schema.agentProfileTable.userId, schema.userTable.id),
     )
-    .where(eq(schema.userTable.email, email))
+    .where(where)
     .limit(1);
   return row;
+}
+
+function findAgentByEmail(ownerId: string, harness: string, session: string) {
+  return findAgent(
+    eq(schema.userTable.email, agentEmail(ownerId, harness, session)),
+  );
+}
+
+// One session label is one agent of its owner, whatever harness a transport
+// reports: hub nodes that name themselves differently, or a call that omits
+// the harness, must not split the session's leases and comments.
+function findAgentBySession(ownerId: string, session: string) {
+  return findAgent(
+    and(
+      eq(schema.agentProfileTable.ownerId, ownerId),
+      sql`lower(${schema.agentProfileTable.session}) = ${session.toLowerCase()}`,
+    ),
+  );
 }
 
 async function assertMayAddAgent(ownerId: string) {
@@ -89,12 +110,13 @@ async function assertMayAddAgent(ownerId: string) {
   }
 }
 
-// The stored agent of this owner, harness and session, or a new one. A
-// disabled agent is refused before any write; an archived one needs a free
-// place under the cap to come back, which issueAgentKey then takes.
+// The stored agent of this owner and session, or a new one. A disabled agent
+// is refused before any write; an archived one needs a free place under the
+// cap to come back, which issueAgentKey then takes.
 async function ensureAgentUser({ ownerId, harness, session }: Identity) {
   const email = agentEmail(ownerId, harness, session);
-  let agent = await findAgent(email);
+  let agent = await findAgentBySession(ownerId, session);
+  if (!agent) agent = await findAgentByEmail(ownerId, harness, session);
   if (!agent) {
     await assertMayAddAgent(ownerId);
     await db
@@ -106,7 +128,7 @@ async function ensureAgentUser({ ownerId, harness, session }: Identity) {
         role: "agent",
       })
       .onConflictDoNothing({ target: schema.userTable.email });
-    agent = await findAgent(email);
+    agent = await findAgentByEmail(ownerId, harness, session);
   }
   // The domain is reserved for agents, so this is a broken row, not someone
   // else's account; refuse rather than hand out a person's key.
@@ -121,10 +143,12 @@ async function ensureAgentUser({ ownerId, harness, session }: Identity) {
       .values({ userId: agent.id, ownerId, harness, session })
       .onConflictDoNothing({ target: schema.agentProfileTable.userId });
   }
-  // The first label's case names the agent from then on.
+  // The first label's case names the agent from then on, and the harness it
+  // first ran in stays its harness.
   return {
     userId: agent.id,
     name: agent.name,
+    harness: agent.harness ?? harness,
     session: agent.session ?? session,
   };
 }
@@ -162,8 +186,8 @@ async function pruneKeys(
   }
 }
 
-// Gets or creates the agent of this owner, harness and session, brings its
-// memberships in line with the owner's and issues it a fresh key.
+// Gets or creates the agent of this owner and session, brings its memberships
+// in line with the owner's and issues it a fresh key.
 export async function issueAgentKey(
   identity: Identity,
   { permissions, expiresAt: issuerExpiresAt }: IssueOptions,
@@ -194,7 +218,7 @@ export async function issueAgentKey(
       userId: agent.userId,
       name: keyName(agent.name),
       expiresIn: AGENT_KEY_TTL_SECONDS,
-      metadata: { agent: true, harness: identity.harness },
+      metadata: { agent: true, harness: agent.harness },
       ...(permissions ? { permissions } : {}),
     },
   });
@@ -214,7 +238,7 @@ export async function issueAgentKey(
     agent: {
       id: agent.userId,
       name: agent.name,
-      harness: identity.harness,
+      harness: agent.harness,
       session: agent.session,
     },
     key: created.key,

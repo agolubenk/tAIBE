@@ -19,7 +19,10 @@ export function pathCandidates(route, path) {
   if (hadMain && !served.some((c) => !c.fallback)) {
     return { candidates: [], reason: 'у GLM (Z.AI) нет /completions (FIM) — автокомплит идёт в локальную FIM-модель Ollama (GW_CONTINUE_AUTOCOMPLETE)' }
   }
-  return { candidates: served, reason: 'нет ключей OpenRouter и подходящих локальных моделей' }
+  const reason = route.localOnly
+    ? 'уровень confidential: только локальные модели; облако — с явным разрешением (X-Allow-Cloud: 1)'
+    : 'нет ключей OpenRouter и подходящих локальных моделей'
+  return { candidates: served, reason }
 }
 const sleep = (ms, signal) =>
   new Promise((r) => {
@@ -74,18 +77,21 @@ export class Proxy {
       'x-gateway-provider': cand.provider,
       'x-gateway-key': key?.id || 'local',
       'x-gateway-attempts': String(ctx.attempts),
+      ...(ctx.confidential ? { 'x-gateway-level': 'confidential' } : {}),
     }
   }
 
-  async handle({ path, body, bytes, res, signal, reqId }) {
+  async handle({ path, body, bytes, res, signal, reqId, headers = {} }) {
     this.stats.requests++
     const started = Date.now()
     const stream = body.stream === true
     const need = requestNeeds(body, bytes)
+    const confidential = String(headers['x-task-level'] || '').trim().toLowerCase() === 'confidential'
+    const allowCloud = /^(1|true|yes)$/i.test(String(headers['x-allow-cloud'] || ''))
     await this.discovery.refreshLocal()
-    const route = this.router.resolve(body.model, need)
+    const route = this.router.resolve(body.model, need, { confidential, allowCloud })
     const { candidates, reason } = pathCandidates(route, path)
-    const ctx = { res, stream, committed: false, attempts: 0, tried: [], keepAlive: null }
+    const ctx = { res, stream, committed: false, attempts: 0, tried: [], keepAlive: null, confidential }
     const done = (outcome) => {
       clearInterval(ctx.keepAlive)
       const last = ctx.tried[ctx.tried.length - 1]

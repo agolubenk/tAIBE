@@ -152,7 +152,7 @@ export function createApp(cfg, { fetchImpl = fetch, persist = true } = {}) {
       if (!body || typeof body !== 'object' || Array.isArray(body)) return sendJson(res, 400, { error: { message: 'gateway: ожидается JSON-объект' } })
       const ac = new AbortController()
       res.on('close', () => !res.writableFinished && ac.abort())
-      await proxy.handle({ path, body, bytes: raw.length, res, signal: ac.signal, reqId: randomUUID().slice(0, 8) })
+      await proxy.handle({ path, body, bytes: raw.length, res, signal: ac.signal, reqId: randomUUID().slice(0, 8), headers: req.headers })
     } catch (err) {
       if (!res.headersSent) sendJson(res, err.status || 500, { error: { message: `gateway: ${err.message}` } })
       else res.end()

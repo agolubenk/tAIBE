@@ -8,13 +8,17 @@
 #   ssh root@VPS 'bash wg-issue.sh LABEL full' > ~/Downloads/t-boards-LABEL.conf
 # (no ssh -t: a terminal would mix the log into the file). The log and a QR code
 # for the phone app go to stderr.
-# Usage: wg-issue.sh LABEL [split|full]  ·  wg-issue.sh --revoke LABEL
+# Usage: wg-issue.sh LABEL [internal|internet|split|full]  ·  wg-issue.sh --revoke LABEL
+#   internal — доступ к ops, admin, queue и d4dev через туннель (как split); internet — выход в интернет
+#   через VPS без доступа к ним: пир получает 0.0.0.0/0, но файрвол хоста его не пускает внутрь (OPS-85).
 set -euo pipefail
 
 WG_IF=wg0
 WG_NET=10.77.0
 WG_PORT=51820
 CONF=/etc/wireguard/$WG_IF.conf
+RULES=/etc/wireguard/t-boards-rules.sh
+RESTRICTED=/etc/wireguard/t-boards-restricted
 FULL_DNS="1.1.1.1, 9.9.9.9"
 
 exec 3>&1 1>&2
@@ -33,7 +37,15 @@ fi
 label="${1:-}"
 mode="${2:-split}"
 [[ "$label" =~ ^[A-Za-z0-9._-]{1,32}$ ]] || die "имя устройства — латиница, цифры, . _ - (до 32)"
-case "$mode" in split | full) ;; *) die "режим — split или full, не «$mode»" ;; esac
+case "$mode" in
+  internal | split) route=split ;;
+  internet | full) route=full ;;
+  *) die "режим — internal, internet, split или full, не «$mode»" ;;
+esac
+if [ "$mode" = internet ]; then
+  grep -q "restricted_ips" "$RULES" 2>/dev/null ||
+    die "правила $RULES старые (нет restricted_ips) — обновите wg-setup.sh, иначе доступ к ops/admin/queue/d4dev не закроется"
+fi
 [ -f "$CONF" ] && systemctl is-active --quiet "wg-quick@$WG_IF" || die "$WG_IF не поднят — сначала wg-setup.sh"
 
 umask 077
@@ -77,7 +89,11 @@ if [ -n "$revoke" ]; then
   ' "$CONF" >"$CONF.new"
   mv "$CONF.new" "$CONF"
   ! has_label || die "блок «$label» не удалился, $CONF не тронут сверх бэкапа"
+  if [ -f "$RESTRICTED" ]; then
+    awk -v l="$label" '$1 != l' "$RESTRICTED" >"$RESTRICTED.tmp" && mv "$RESTRICTED.tmp" "$RESTRICTED"
+  fi
   apply
+  [ ! -x "$RULES" ] || "$RULES" up "$WG_IF"
   log "устройство $label отозвано, туннель с его ключом больше не пускает"
   exit 0
 fi
@@ -97,12 +113,22 @@ psk="$(wg genpsk)"
 backup
 printf '\n[Peer]\n# %s (%s)\nPublicKey = %s\nPresharedKey = %s\nAllowedIPs = %s/32\n' \
   "$label" "$mode" "$public" "$psk" "$peer_ip" >>"$CONF"
+# internet-пиры (OPS-85) не пускаются к внутренним сервисам хоста — список читает t-boards-rules.sh.
+if [ -f "$RESTRICTED" ]; then
+  awk -v l="$label" '$1 != l' "$RESTRICTED" >"$RESTRICTED.tmp" && mv "$RESTRICTED.tmp" "$RESTRICTED"
+fi
+if [ "$mode" = internet ]; then
+  printf '%s %s\n' "$label" "$peer_ip" >>"$RESTRICTED"
+  chmod 0600 "$RESTRICTED"
+fi
+# Сначала правила (DROP для internet-пира), потом живой пир: иначе окно без запрета.
+[ ! -x "$RULES" ] || "$RULES" up "$WG_IF"
 apply
 wg show "$WG_IF" peers | grep -qxF "$public" || die "пир не появился в $WG_IF; отзыв: wg-issue.sh --revoke $label"
 wg show "$WG_IF" preshared-keys | awk -v k="$public" '$1 == k && $2 != "(none)" { found = 1 } END { exit !found }' ||
   die "у пира в $WG_IF нет PresharedKey; отзыв: wg-issue.sh --revoke $label"
 
-if [ "$mode" = full ]; then
+if [ "$route" = full ]; then
   allowed="0.0.0.0/0, ::/0"
   dns="DNS = $FULL_DNS"$'\n'
 else

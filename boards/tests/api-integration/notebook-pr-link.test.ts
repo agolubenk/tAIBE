@@ -61,6 +61,32 @@ function pullRequest(body: string) {
   };
 }
 
+// A one-page PDF with a Helvetica text run and a document title.
+function leasePdfBytes(text: string) {
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+  ];
+  const stream = `BT /F1 18 Tf 72 720 Td (${text}) Tj ET`;
+  objects.push(`<< /Length ${stream.length} >>\nstream\n${stream}\nendstream`);
+  objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+  objects.push("<< /Title (Lease Policy) >>");
+  let out = "%PDF-1.4\n";
+  const offsets: number[] = [];
+  objects.forEach((object, index) => {
+    offsets.push(out.length);
+    out += `${index + 1} 0 obj\n${object}\nendobj\n`;
+  });
+  const xref = out.length;
+  out += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  out += offsets
+    .map((offset) => `${String(offset).padStart(10, "0")} 00000 n \n`)
+    .join("");
+  out += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R /Info ${objects.length} 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
+  return new TextEncoder().encode(out);
+}
+
 async function notebook() {
   const forest = await createForest();
   const path = (rest: string) => `/notebook/${forest.workspace.id}${rest}`;
@@ -352,8 +378,33 @@ describe("API integration: notebook PR and link sources", () => {
         headers: { "content-type": "application/pdf" },
       }),
     );
-    const pdf = await nb.owner("POST", "/sources/link", { url: PAGE_URL });
-    expect([pdf.status, pdf.body.code]).toEqual([415, "LINK_PDF_UNSUPPORTED"]);
+    const broken = await nb.owner("POST", "/sources/link", { url: PAGE_URL });
+    expect([broken.status, broken.body.code]).toEqual([
+      422,
+      "LINK_PDF_INVALID",
+    ]);
+
+    const pdfUrl = "https://93.184.216.34/lease.pdf";
+    mocks.page.mockResolvedValue(
+      new Response(leasePdfBytes("Lease expires in one hour, fencing held."), {
+        headers: { "content-type": "application/pdf" },
+      }),
+    );
+    const pdf = await nb.owner("POST", "/sources/link", { url: pdfUrl });
+    expect(pdf.status).toBe(200);
+    expect(pdf.body).toMatchObject({
+      kind: "link",
+      ref: pdfUrl,
+      title: "Lease Policy",
+      changed: true,
+    });
+    expect((await nb.search("fencing"))[0]?.source.ref).toBe(pdfUrl);
+    const hybrid = await nb.owner("POST", "/search", {
+      query: "fencing",
+      mode: "hybrid",
+    });
+    expect(hybrid.status).toBe(200);
+    expect(hybrid.body.results[0]?.source.ref).toBe(pdfUrl);
   });
 
   // TB-115: «Источники» show who added a link or a PR; a refresh keeps the
