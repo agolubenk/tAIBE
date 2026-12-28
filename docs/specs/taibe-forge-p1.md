@@ -48,7 +48,7 @@
 | S2 | Вебхук-шина: нормализация issue/MR/pipeline/comment/push, дедуп по delivery-id, маршрутизация подписчикам по виду/проекту, доставка HTTP с HMAC-подписью, ретраи/backoff, DLQ; `forge/gate` (webhook) публикует в шину; событие → аудит; лимиты тела/таймаут/счётчик health без скана файла | `forge/bus/` (+ правка `forge/gate/gate.py`) | S1, S3 | 0.5–1 день |
 | S3 | Журнал аудита: запись действий агента (бот, модель, сессия, хэш промпта, ветка/коммит, задача, источник), запрос/выгрузка, ротация зеркала по размеру (50 МБ → `.1`), retention `prune --days`; общая sqlite и `audit`-таблица с S1 | `forge/audit/` + CLI | S1 | 0.5 дня |
 | S4 | MCP-фасад: гейт/прокси перед штатным GitLab MCP + инструменты, которых нет в штатном; конвейер ключ → scope → квота → аудит → GitLab REST (адаптер с фейком в тестах) | `forge/mcp/` | S1, S3, S5 | 1–1.5 дня |
-| S5 | Квоты: запросы на ключ, параллельные сессии на бота (по неистёкшим записям + явный revoke при выходе), CI-минуты проекта/день по API GitLab (или до раннера не считаем); счётчики в sqlite с окном/prune, 429/403 с `Retry-After` | `forge/quota/` | S1 | 0.5 дня |
+| S5 | Квоты: запросы на ключ (минута/сутки, скользящее окно), параллельные сессии на бота (активные ключи роли в `tokens` S1 + один слот на сессию), CI-минуты проекта/сутки (счётчик `ci_add`/`ci_status`, лимит на проект; наполнение из API GitLab — S7); `QuotaExceeded(scope, retry_after)`, счётчики в sqlite с prune | `forge/quota/` | S1 | 0.5 дня |
 | S6 | Бюджеты моделей: `session_id` + `bot` в запросе к llm-gateway, gateway пишет `sha256(промпт)` и событие `model.call` в аудит, отказ при исчерпании бюджета | правки `infra/llm-gateway/` + конфиг | S1, S3 | 0.5 дня |
 | S7 | GitLab-адаптер: провижининг бот-пользователей, выдача/отзыв fine-grained PAT по команде брокера, вебхуки, credential-эндпоинт; только с «да» владельца на реальный GitLab | `forge/identity/gitlab_adapter.py` | S1, стенд P0 | 0.5–1 день |
 
@@ -56,7 +56,7 @@
 «ветка→MR» замыкается на S4+S7, поэтому S7 держим сразу после фасада.
 
 Статус: S1 — влит (`forge/identity`); S3 — влит (`forge/audit`); S2 — влит (`forge/bus` + вход `forge/gate`);
-остальные — в работе/плане.
+S5 — влит (`forge/quota`); остальные — в работе/плане.
 
 ## Вне объёма P1
 
@@ -160,3 +160,32 @@
 - **Аудит**: `Bus.publish` пишет `event.received` (`source=bus`, `task=<project>#<iid>` ≤255, `actor=user`,
   `outcome=<kind>:<action>`) через `forge/audit` (best-effort, сбой аудита не отменяет событие).
 - **CLI**: `bus.py publish '<json>' | -`, `events`, `stats`, `retry-dead`, `run`.
+
+## Контракт среза S5 (quota)
+
+- **Правила** — `quotas.json` (`quotas.example.json`): `defaults` (обязательны все четыре ключа: `requests_per_minute`,
+  `requests_per_day`, `parallel_sessions`, `ci_minutes_per_day`), переопределения по `roles` (`requests_per_minute`,
+  `requests_per_day`, `parallel_sessions`; имя роли непустое) и `projects` (`group/project`, только
+  `ci_minutes_per_day`); счётчики запросов/сессий — целые ≥1, CI-минуты — конечное число ≥0; неизвестные
+  секции/ключи, NaN/Infinity, дубликаты ключей, булевы значения, плохие имена проектов — ошибка загрузки.
+- **Счётчики** — общая sqlite `FORGE_STATE_DIR/forge.db`: `quota_hits(key, at)` (окно минуты и суток на ключ;
+  индекс `(key, at)`) и `quota_ci(project, day, minutes)` (сутки UTC).
+- **Запросы на ключ** (`consume_request(token_id, role, now?)`): скользящее окно — не больше
+  `requests_per_minute` за 60 с и `requests_per_day` за 86400 с; при превышении — `QuotaExceeded(scope,
+  retry_after)` (секунды до освобождения окна — фасад отдаёт 429 + `Retry-After`); успешный вызов записывает
+  обращение и возвращает `remaining_minute`/`remaining_day`.
+- **Параллельные сессии** (`parallel_sessions(role)`, `admit_session(role, session)`): активные сессии роли —
+  записи `tokens` S1 с `revoked_at IS NULL AND expires_at > now` (различные `session`) плюс резервации
+  `quota_sessions` (TTL 120 с). `admit_session` в `BEGIN IMMEDIATE` проверяет лимит, разрешает повтор для уже
+  активной сессии и **резервирует слот** (резервация перекрывает гонку двух диспетчеров до выдачи ключа S1; истёкшая
+  резервация удаляется; сессия в `tokens` и резервация считаются одним слотом); при `active >= parallel_sessions` —
+  `QuotaExceeded` с `retry_after` до ближайшего срока. Нет таблицы `tokens` — активных только резервации.
+- **CI-минуты** (`ci_add(project, minutes)`, `ci_status(project)`): суточный счётчик проекта против лимита
+  (проект или `defaults`); превышение — `QuotaExceeded(..., retry_after)` до полуночи UTC. Наполнение счётчика из
+  GitLab API (длительности джобов) — в адаптере S7; до раннера учёт ручной/фасадный.
+- **Prune** (`prune(keep_days=7)`): удаляет `quota_hits` старше суток, `quota_ci` старше `keep_days` суток (включая
+  текущие) и истёкшие резервации `quota_sessions`.
+- **CLI**: `quota.py check-request --token-id --role`, `parallel --role [--session]`, `ci --project [--add N]`,
+  `prune --keep-days N`; превышение — JSON `{ok:false, scope, retry_after}` и exit 3, ошибка правил — exit 2.
+- **Кто зовёт**: фасад S4 в процессе (до вызова инструмента); диспетчер/оператор — `admit_session` перед выдачей
+  ключа S1.

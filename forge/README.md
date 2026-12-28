@@ -20,6 +20,9 @@
 | `bus/bus.py` | Вебхук-шина: нормализация, дедуп, доставка подписчикам, ретраи, DLQ | P1 (FORGE-4) |
 | `bus/test_bus.py` | Тесты шины и входа вебхуков (stdlib unittest) | — |
 | `bus/subscribers.example.json` | Образец подписчиков (секрет — через имя env-переменной) | — |
+| `quota/quota.py` | Квоты: запросы на ключ, параллельные сессии, CI-минуты | P1 (FORGE-4) |
+| `quota/test_quota.py` | Тесты квот (stdlib unittest) | — |
+| `quota/quotas.example.json` | Образец правил квот | — |
 
 ## Стенд (P0) — GitLab CE
 
@@ -209,6 +212,22 @@ echo '{"action":"mcp.call","bot":"forge-bot-executor","session":"SCO-1","prompt_
 python3 forge/audit/audit.py --state /var/lib/forge query --session SCO-1 --limit 50
 python3 forge/audit/audit.py --state /var/lib/forge export --out audit-export.jsonl
 python3 forge/audit/audit.py --state /var/lib/forge prune --days 90
+```
+
+## Квоты (P1, срез S5)
+
+`forge/quota` считает в общей sqlite контрольного пункта: запросы на ключ (окно минуты и суток), параллельные
+сессии роли (по активным ключам `forge/identity`), CI-минуты проекта за сутки. Правила — `quotas.json` (образец
+`quota/quotas.example.json`). Превышение — `QuotaExceeded(scope, retry_after)`; фасад отдаёт 429 с `Retry-After`.
+
+```bash
+python3 -m unittest discover -s forge/quota -p 'test_*.py'
+python3 forge/quota/quota.py --state /var/lib/forge --rules forge/quota/quotas.json \
+  check-request --token-id <id> --role executor
+python3 forge/quota/quota.py --state /var/lib/forge --rules forge/quota/quotas.json \
+  parallel --role executor --session SCO-1
+python3 forge/quota/quota.py --state /var/lib/forge --rules forge/quota/quotas.json \
+  ci --project taibe/forge --add 5
 ```
 
 ## Приёмник вебхуков и вебхук-шина (P1, срез S2)
