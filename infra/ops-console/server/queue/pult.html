@@ -457,6 +457,24 @@ textarea.field:focus{outline:2px solid var(--accent);outline-offset:-1px;border-
   .ib-grid{grid-template-columns:minmax(0,1fr)}
   .setting-grid{grid-template-columns:minmax(0,1fr)}
 }
+
+/* ── детали пункта: id/ссылка/история, продукт, «Что не сработало», уточнить, отложить ── */
+.pult-mini{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap;font-size:11.5px;color:var(--muted)}
+.pult-mini code{padding:3px 8px;border:1px solid var(--line);border-radius:8px;background:var(--surface-2);font-size:11px;max-width:170px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pult-mini button{border:1px solid var(--line);background:var(--surface);color:var(--muted);border-radius:7px;padding:2px 8px;font:inherit;cursor:pointer}
+.pult-mini button:hover{color:var(--ink);border-color:var(--accent)}
+.pult-prod{display:flex;align-items:center;gap:8px;font-size:12.5px;color:var(--muted);margin:0 0 14px}
+.pult-prod select{border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);padding:4px 8px;font:inherit}
+.pult-lbl{display:block;font-size:12.5px;color:var(--muted);margin:14px 0 6px}
+.pult-done{display:flex;align-items:center;gap:10px;margin:12px 0 4px;flex-wrap:wrap}
+.pult-cb{display:inline-flex;align-items:center;gap:8px;font-size:13.5px;font-weight:600;cursor:pointer}
+.pult-cb input{width:16px;height:16px;accent-color:var(--accent)}
+.pult-snooze{margin:10px 0 4px;display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.pult-snooze-d summary{cursor:pointer;font-size:12.5px;color:var(--muted);list-style:none}
+.pult-snooze-d summary::-webkit-details-marker{display:none}
+.pult-snooze-opts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.pult-snooze-opts .btn{padding:5px 10px;font-size:12px}
+.pult-wait{font-size:12px;color:var(--deploy)}
 </style>
 <script>(function(){try{var t=localStorage.getItem('pult-live');var th='auto';if(t){var s=JSON.parse(t);if(s&&s.theme)th=s.theme}document.documentElement.setAttribute('data-theme',th)}catch(e){}})()</script>
 </head>
