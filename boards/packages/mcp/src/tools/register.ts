@@ -2,7 +2,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { buildFullTaskUpdateBody } from "../kaneo/task-helpers.js";
 import { excerptSearchResults } from "../view/excerpt.js";
-import { GROUP_HEADER, withHeaders } from "./agent-write.js";
+import { APPROVAL_HEADER, GROUP_HEADER, withHeaders } from "./agent-write.js";
 import { PERMANENCE } from "./forest/card-tools.js";
 import { registerForestTools } from "./forest/register-forest.js";
 import { registerFormTools } from "./form-tools.js";
@@ -151,7 +151,7 @@ export function registerTools(
     "update_project",
     {
       description:
-        "Update project metadata (PATCH-style: only provided fields are changed).",
+        "Update project metadata (PATCH-style: only provided fields are changed). An agent has no right to change a project: for a new key ask the owner with forest_request_approval set_project_key and the server writes it on «да». With the approvalId of an applied request the call answers «already applied» and changes nothing; a pending one answers 409.",
       inputSchema: z.object({
         id: nonEmptyString,
         name: optionalNonEmptyString,
@@ -159,10 +159,11 @@ export function registerTools(
         slug: optionalNonEmptyString,
         description: z.string().optional(),
         isPublic: z.boolean().optional(),
+        approvalId: z.string().trim().min(1).max(200).optional(),
       }),
     },
     async (args) => {
-      const { id, ...patch } = args;
+      const { id, approvalId, ...patch } = args;
       return run(async () => {
         const existing = (await client.json(
           `/api/project/${encodeURIComponent(id)}`,
@@ -201,12 +202,38 @@ export function registerTools(
 
         const body = { name, icon, slug, description, isPublic };
 
-        return client.json(`/api/project/${encodeURIComponent(id)}`, {
+        return withHeaders(
+          client,
+          approvalId ? { [APPROVAL_HEADER]: approvalId } : {},
+        ).json(`/api/project/${encodeURIComponent(id)}`, {
           method: "PUT",
           body: JSON.stringify(body),
         });
       });
     },
+  );
+
+  registerTool(
+    "move_project",
+    {
+      description:
+        "Move a project to another workspace. An agent has no right to move a project: ask the owner with forest_request_approval move_project and the server moves it on «да». With the approvalId of an applied request the call answers «already applied» and changes nothing; a pending one answers 409.",
+      inputSchema: z.object({
+        id: nonEmptyString,
+        workspaceId: nonEmptyString,
+        approvalId: z.string().trim().min(1).max(200).optional(),
+      }),
+    },
+    async (args) =>
+      run(() =>
+        withHeaders(
+          client,
+          args.approvalId ? { [APPROVAL_HEADER]: args.approvalId } : {},
+        ).json(`/api/project/${encodeURIComponent(args.id)}/move`, {
+          method: "PUT",
+          body: JSON.stringify({ workspaceId: args.workspaceId }),
+        }),
+      ),
   );
 
   const listTasksSchema = z.object({

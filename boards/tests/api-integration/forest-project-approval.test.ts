@@ -269,4 +269,99 @@ describe("API integration: project move and key approvals (TB-327)", () => {
     );
     expect(asked.status).toBe(404);
   });
+
+  it("answers an agent's write with the approvalId: pending 409, applied 200, another key refused", async () => {
+    const forest = await createForest();
+    const asked = await forest.agent(
+      "/approvals",
+      {
+        action: "set_project_key",
+        targetId: forest.project.id,
+        newKey: "NEWK",
+        reason: "key for the move",
+      },
+      "dev-1",
+    );
+    expect(asked.status).toBe(200);
+    const project = forest.project as {
+      name: string;
+      icon: string;
+      slug: string;
+    };
+    const body = {
+      name: project.name,
+      icon: project.icon,
+      slug: "NEWK",
+      description: "",
+      isPublic: false,
+    };
+    const header = { "x-t-boards-approval": String(asked.body.id) };
+
+    const pending = await forest.agentApi(
+      "PUT",
+      `/project/${forest.project.id}`,
+      body,
+      header,
+      "dev-1",
+    );
+    expect(pending.status).toBe(409);
+    expect(pending.body.reason).toBe("approval_pending");
+
+    const decided = await forest.owner(`/approvals/${asked.body.id}/decide`, {
+      decision: "approved",
+    });
+    expect(decided.body.status).toBe("consumed");
+
+    const applied = await forest.agentApi(
+      "PUT",
+      `/project/${forest.project.id}`,
+      body,
+      header,
+      "dev-1",
+    );
+    expect(applied.status).toBe(200);
+    expect(applied.body.alreadyApplied).toBe(true);
+
+    const mismatch = await forest.agentApi(
+      "PUT",
+      `/project/${forest.project.id}`,
+      { ...body, slug: "OTHER" },
+      header,
+      "dev-1",
+    );
+    expect(mismatch.status).toBe(409);
+    expect(mismatch.body.reason).toBe("approval_mismatch");
+  });
+
+  it("tells the agent its move was already applied after the project left the workspace", async () => {
+    const forest = await createForest();
+    const target = await createTargetWorkspace();
+    await addMember(target.id, forest.ownerId, "owner");
+    const asked = await forest.agent(
+      "/approvals",
+      {
+        action: "move_project",
+        targetId: forest.project.id,
+        targetWorkspaceId: target.id,
+        reason: "move",
+      },
+      "dev-1",
+    );
+    expect(asked.status).toBe(200);
+    const decided = await forest.owner(`/approvals/${asked.body.id}/decide`, {
+      decision: "approved",
+    });
+    expect(decided.body.status).toBe("consumed");
+
+    const applied = await forest.agentApi(
+      "PUT",
+      `/project/${forest.project.id}/move`,
+      { workspaceId: target.id },
+      { "x-t-boards-approval": String(asked.body.id) },
+      "dev-1",
+    );
+    expect(applied.status).toBe(200);
+    expect(applied.body.alreadyApplied).toBe(true);
+    expect(await projectWorkspace(forest.project.id)).toBe(target.id);
+  });
 });

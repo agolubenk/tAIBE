@@ -17,6 +17,7 @@ const HEADERS = {
 } as const;
 
 export const GROUP_HEADER = HEADERS.groupKey;
+export const APPROVAL_HEADER = HEADERS.approvalId;
 
 // Header values are Latin-1, so the note travels percent-encoded.
 const ENCODE: Partial<Record<keyof typeof HEADERS, (value: string) => string>> =
