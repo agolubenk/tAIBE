@@ -338,6 +338,9 @@ def cmd_run(args):
                 report['audit_card'] = steps.post_card(line)
             if not args.dry_run and not args.no_card:  # GL-1 plan v1.1: the day's spend line to the coordinator
                 report['spend_nerve'] = steps.spend_nerve(repo, report['metrics'].get('spend'))
+            if not args.dry_run and not args.no_card:  # SE-112: the day's context audit line to the coordinator
+                report['audit_nerve'] = steps.audit_nerve(repo, report['metrics'].get('context_audit'),
+                                                          report['date'])
         else:
             head = g.fetch(trepo, cfg['base'])
         old = state.get(target) or {}

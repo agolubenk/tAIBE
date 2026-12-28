@@ -220,9 +220,25 @@ def nightly_json(tool, args, path, keep_glob, keep, timeout=600):
         return None, {'exit': res.returncode, 'error': (res.stderr or res.stdout).strip()[-300:]}
 
 
+def audit_numbers(d):
+    """The daily audit's numbers (SE-112): money, rule repeats (the same nested file loaded again in one context),
+    skill list tokens, cold calls by cause (with their money) and the median of the first call of a session."""
+    if not isinstance(d, dict):
+        raise TypeError('not an audit report: %s' % type(d).__name__)
+    held = d.get('held') or {}
+    base = sorted(num(x) for x in d.get('base') or [])
+    cold = {k: {'n': num(v['n']), 'usd': round(num(v['usd']), 2)} for k, v in (d.get('cold') or {}).items()}
+    return {'usd': num(d.get('total'), True),
+            'repeats': sum(num(v.get('dup')) for v in (d.get('nested') or {}).values()),
+            'skill_list': num((held.get('вложение:skill_listing') or {}).get('tok') or 0),
+            'cold': cold, 'cold_usd': round(sum(v['usd'] for v in cold.values()), 2),
+            'start_median': base[len(base) // 2] if base else None, 'start_sessions': len(base)}
+
+
 def context_audit(wt):
     """The last 24 h of every session of the instance (d-f63b-economy-0711, item 4): money, the cause of each cold
-    call and the generation cost by window size. Read-only over transcripts; the full JSON stays in the run dir."""
+    call, rule repeats, the skill list and the start median (SE-112), and the generation cost by window size.
+    Read-only over transcripts; the full JSON stays in the run dir."""
     tool = os.path.join(wt, 'eval/tools/context_audit.py')
     if not os.path.isfile(tool):
         return {'skipped': 'eval/tools/context_audit.py is not in this revision'}
@@ -231,12 +247,11 @@ def context_audit(wt):
                              os.path.join(STATE_DIR, 'runs', 'context-audit-*.json'), AUDIT_KEEP)
     if err:
         return err
-    return summarize(lambda d: {
-        'exit': 0, 'file': path, 'usd': num(d.get('total'), True),
-        'cold': {k: {'n': v['n'], 'usd': round(num(v['usd']), 2)} for k, v in (d.get('cold') or {}).items()},
-        'generations': {k: dict(v, life_min=num(v['life_min']), call_usd=num(v['call_usd']),
-                                handoff_share=num(v.get('handoff_share'), True))
-                        for k, v in (d.get('generations') or {}).items()}}, data, exit=0, file=path)
+    return summarize(lambda d: dict(audit_numbers(d), exit=0, file=path,
+                                    generations={k: dict(v, life_min=num(v['life_min']), call_usd=num(v['call_usd']),
+                                                         handoff_share=num(v.get('handoff_share'), True))
+                                                 for k, v in (d.get('generations') or {}).items()}),
+                     data, exit=0, file=path)
 
 
 def spend_night(wt, day=None):
@@ -333,3 +348,80 @@ def audit_line(audit, date):
     return 'контекст %s, 24 ч: $%.0f; холодные вызовы $%.0f (%.0f %%)%s; окна: %s' % (
         date, usd, cold_usd, cold_usd / usd * 100,
         ', больше всего — %s $%.0f' % (top[0], top[1]['usd']) if top[0] else '', bands or '—')
+
+
+AUDIT_SIGNAL_PCT = 10  # рост метрики против прошлых суток на столько процентов — сигнал в строке (SE-112)
+AUDIT_GROWTH = (('usd', 'деньги'), ('repeats', 'повторы правил'), ('skill_list', 'список скиллов'),
+                ('cold_usd', 'холодные вызовы'), ('start_median', 'медиана старта'))
+
+
+def prev_audit(audit):
+    """The numbers of the previous day's audit file next to this one in runs/ (none — None)."""
+    path = (audit or {}).get('file')
+    if not isinstance(path, str):
+        return None
+    older = [p for p in sorted(glob.glob(os.path.join(os.path.dirname(path), 'context-audit-*.json'))) if p < path]
+    if not older:
+        return None
+    try:
+        with open(older[-1], encoding='utf-8') as f:
+            return audit_numbers(json.load(f))
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+
+
+def audit_growth(cur, prev):
+    """% growth of the audit's numbers against the previous day — only where both days have the number."""
+    out = {}
+    for key, label in AUDIT_GROWTH:
+        a, b = (cur or {}).get(key), (prev or {}).get(key)
+        if isinstance(a, (int, float)) and isinstance(b, (int, float)) and not isinstance(a, bool) \
+                and not isinstance(b, bool) and b > 0:
+            out[label] = (a - b) / b * 100
+    return out
+
+
+def audit_report_line(audit, prev, date):
+    """The day's context audit for the coordinator (SE-112): money, rule repeats, skill list, cold calls by cause
+    and the start median; growth against the previous day's audit by AUDIT_SIGNAL_PCT or more is named a signal;
+    '' without money."""
+    if not isinstance(audit, dict) or not audit.get('usd'):
+        return ''
+    def k(x):
+        return '%.0fK' % (x / 1000) if isinstance(x, (int, float)) and not isinstance(x, bool) else '—'
+    cold = audit.get('cold') or {}
+    causes = ', '.join('%s %s $%.0f' % (name, v['n'], v['usd'])
+                       for name, v in sorted(cold.items(), key=lambda kv: -kv[1]['usd'])) or '—'
+    cold_usd = audit.get('cold_usd', 0.0)
+    line = ('контекст %s, 24 ч: $%.0f; повторы правил %s; список скиллов %s; медиана старта %s (сессий %s); '
+            'холодные вызовы $%.0f (%.0f %%): %s') % (
+        date, audit['usd'], k(audit.get('repeats')), k(audit.get('skill_list')), k(audit.get('start_median')),
+        audit.get('start_sessions', 0), cold_usd, cold_usd / audit['usd'] * 100, causes)
+    grown = ['%s +%.0f %%' % (label, pct) for label, pct in audit_growth(audit, prev).items()
+             if pct >= AUDIT_SIGNAL_PCT]
+    if grown:
+        line += '; рост к прошлым суткам: ' + ', '.join(grown)
+    return line
+
+
+def audit_nerve(repo, audit, date):
+    """The day's context audit as one event to the tAIBE coordinator (SE-112), through the main checkout's Nerve.
+    One line a day: a second run of the day (`cycle --force`) sends nothing. Returns what happened (never raises)."""
+    line = audit_report_line(audit, prev_audit(audit), date)
+    if not line:
+        return 'no line'
+    if load_json('audit-sent.json', {}).get('day') == date:
+        return 'already sent for %s' % date
+    try:
+        res = subprocess.run([sys.executable, '-I', os.path.join(repo, 'eval/nerve/nerve.py'), 'emit', '--product',
+                              'taibe', '--kind', 'report', 'coord', line], cwd=repo, capture_output=True, text=True,
+                             timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 'not emitted: %s' % e
+    if res.returncode != 0:
+        return 'not emitted: %s' % (res.stderr or res.stdout).strip()[-200:]
+    try:
+        save_json('audit-sent.json', {'day': date})
+    except OSError as e:  # the line went out; a rerun may send it again
+        return 'emitted; not marked: %s' % e
+    return 'emitted'
