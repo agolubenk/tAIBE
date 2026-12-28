@@ -12,6 +12,7 @@ import shutil
 import subprocess
 from datetime import datetime, timedelta, timezone
 
+import hub_probe
 from journal import ALL, DIGEST, NERVOUS
 
 STOP_RE = re.compile(r"\b(стоп|откат|откати|rollback)\b", re.I)
@@ -442,6 +443,7 @@ def poll_system(ctx):
     # OPS-44: хаб и Serena — release и coord, команда из папки tAIBE; LaunchAgent хаба — раз в сутки release.
     hub = ctx.state.setdefault("hub", {"fails": 0, "down_since": ""})
     _probe_watch(ctx, hub, "hub", "хаб MCP :3050", _http_code(s["hub_health"]) == "200")
+    hub_probe.poll(ctx)  # IDEA-50: initialize раз в 5 мин — HTTP 200 у /health не ловит поломку MCP
     probes = ctx.state.setdefault("probes", {})
     for url in s.get("serena_mcp") or []:
         port = url.split("://", 1)[-1].split("/", 1)[0].rsplit(":", 1)[-1]
