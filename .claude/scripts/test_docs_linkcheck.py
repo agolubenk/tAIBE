@@ -9,6 +9,10 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "docs_linkcheck.py")
+D = "docs"
+A, B, NEW = D + "/a.md", D + "/b.md", D + "/new.md"
+GHOST = D + "/specs/ghost.md"
+HOST, HOST_X = D + "/host-only", D + "/host-only/x.md"
 
 
 def git(cwd, *args):
@@ -57,14 +61,14 @@ class DocsLinkcheckTest(unittest.TestCase):
         git(self.root, "commit", "-q", "-m", "init")
 
     def test_valid_links_and_anchors_pass(self):
-        self.write("docs/b.md", "# B\n")
-        self.write("docs/a.md", "# A heading\n\n## Sub title\n\n[b](b.md) [anchor](#sub-title) [b-anchor](b.md#b)\n")
+        self.write(B, "# B\n")
+        self.write(A, "# A heading\n\n## Sub title\n\n[b](b.md) [anchor](#sub-title) [b-anchor](b.md#b)\n")
         self.commit()
         result = self.run_linkcheck()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_dangling_file_and_anchor_fail(self):
-        self.write("docs/a.md", "# A\n\n[gone](missing.md)\n[bad-anchor](#nope)\n")
+        self.write(A, "# A\n\n[gone](missing.md)\n[bad-anchor](#nope)\n")
         self.commit()
         result = self.run_linkcheck()
         self.assertEqual(result.returncode, 1)
@@ -72,37 +76,37 @@ class DocsLinkcheckTest(unittest.TestCase):
         self.assertIn("#nope", result.stdout)
 
     def test_path_mention_is_checked(self):
-        self.write("docs/a.md", "# A\n\nСм. `docs/specs/ghost.md`.\n")
+        self.write(A, f"# A\n\nСм. `{GHOST}`.\n")
         self.commit()
         self.assertEqual(self.run_linkcheck().returncode, 1)
 
     def test_history_line_is_skipped(self):
-        self.write("docs/a.md", "# A\n\nФайл удалён: `docs/specs/ghost.md`.\n")
+        self.write(A, f"# A\n\nФайл удалён: `{GHOST}`.\n")
         self.commit()
         self.assertEqual(self.run_linkcheck().returncode, 0)
 
     def test_untracked_target_is_dangling_until_allowed(self):
-        self.write("docs/a.md", "# A\n\n[new](new.md)\n")
-        self.write("docs/new.md", "# New\n", add=False)
+        self.write(A, "# A\n\n[new](new.md)\n")
+        self.write(NEW, "# New\n", add=False)
         self.commit()
         self.assertEqual(self.run_linkcheck().returncode, 1)
         self.assertEqual(self.run_linkcheck("--include-untracked").returncode, 0)
 
     def test_host_only_mentions_do_not_fail(self):
         with open(self.host_only, "a", encoding="utf-8") as f:
-            f.write("docs/host-only/\n")
-        self.write("docs/a.md", "# A\n\nСм. `docs/host-only/x.md`.\n")
+            f.write(HOST + "/\n")
+        self.write(A, f"# A\n\nСм. `{HOST_X}`.\n")
         self.commit()
         result = self.run_linkcheck()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("host-only", result.stderr)
 
     def test_process_layer_is_checked(self):
-        self.write("process/prompts/p.md", "# P\n\nСм. `docs/specs/ghost.md`.\n")
+        self.write("process/prompts/p.md", f"# P\n\nСм. `{GHOST}`.\n")
         self.commit()
         result = self.run_linkcheck()
         self.assertEqual(result.returncode, 1)
-        self.assertIn("docs/specs/ghost.md", result.stdout)
+        self.assertIn(GHOST, result.stdout)
 
 
 if __name__ == "__main__":
