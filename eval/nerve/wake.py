@@ -79,6 +79,31 @@ def product_of(ctxs, path):
     return best
 
 
+def line_at(line):
+    """SE-228: время записи линии — по нему из нескольких панелей одной роли остаётся свежая."""
+    try:
+        import lineage as L
+        for path in L.ldir().glob("*.json"):
+            rec = L.read_json(path)
+            if isinstance(rec, dict) and rec.get("line") == line:
+                return str(rec.get("at") or "")
+    except Exception:  # noqa: BLE001 — без записи считаем линию самой старой
+        return ""
+    return ""
+
+
+def one_per_role(ctxs, panes):
+    """SE-228: одна панель на роль продукта — свежая запись линии. Пять панелей одной роли после сброса
+    (повторы spawn) не получают Enter пять раз: окно 5 ч тратится один раз."""
+    best = {}
+    for p in panes:
+        key = (_slug(product_of(ctxs, p[4])), p[1])
+        at = line_at(p[0])
+        if key not in best or at > best[key][0]:
+            best[key] = (at, p)
+    return [p for _, p in best.values()]
+
+
 def stuck_after(ctx, hit, reset):
     """D2 (условие 4 Контроля). stuck(сессия): '' — последняя полная запись assistant в хвосте транскрипта — отказ по
     лимиту этого подъёма (время отказа ≥ hit − 5 мин, его сброс — тем же разбором, что у бюджета, — равен reset);
@@ -142,6 +167,7 @@ def start(ctx, st, tag, hit, reset, label):
         import team_status
         done = {r[2] for r in rows}
         panes = [p for p in limit_unstick.role_panes() if fresh(ctxs, pre, p[0]) and p[0] not in done]
+        panes = one_per_role(ctxs, panes)
     except Exception as e:  # noqa: BLE001 — tmux недоступен: роли ждут владельца, как до SE-174
         ctx.emit(f"{pre}error", "nerve.error", DIGEST, ["release"], f"подъём не начат: {type(e).__name__}: "
                  f"{e}"[:200], "budget")
