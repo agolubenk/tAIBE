@@ -4,7 +4,11 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vite-plus/test";
+import {
+  resetDeprecatedWarnings,
+  resetProductRegistryCache,
+} from "../../products/workspace-products";
 import { getMemoryReader, memoryRoots } from "./memory-reader";
 
 const TOKEN = "synthetic-proxy-token-for-tests-only-111111";
@@ -89,5 +93,43 @@ describe("memoryRoots", () => {
       "c",
       "d",
     ]);
+  });
+
+  it("derives the roots from the product registry, with CLAUDE_MEM_PROJECTS as override (TB-207)", () => {
+    resetDeprecatedWarnings();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const dir = mkdtempSync(join(tmpdir(), "tb207-memory-roots-"));
+    writeFileSync(
+      join(dir, "taibe.json"),
+      JSON.stringify({
+        slug: "taibe",
+        repo_root: "/Users/t/Development/tAIBE",
+        github: { repo: "agolubenk/tAIBE" },
+      }),
+    );
+    try {
+      expect(
+        memoryRoots("ws1", {
+          WORKSPACE_PRODUCTS: "ws1=taibe",
+          INSTANCES_DIR: dir,
+        }),
+      ).toEqual(["tAIBE"]);
+      expect(memoryRoots("ws2", { INSTANCES_DIR: dir })).toEqual([]);
+      expect(
+        memoryRoots("ws1", {
+          WORKSPACE_PRODUCTS: "ws1=taibe",
+          INSTANCES_DIR: dir,
+          CLAUDE_MEM_PROJECTS: "ws1=tAIBE-lab",
+        }),
+      ).toEqual(["tAIBE-lab"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      resetDeprecatedWarnings();
+      resetProductRegistryCache();
+      vi.restoreAllMocks();
+    }
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("CLAUDE_MEM_PROJECTS is deprecated"),
+    );
   });
 });

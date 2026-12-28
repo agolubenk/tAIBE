@@ -26,6 +26,11 @@
     var d = itemData(id);
     return !!(d && /^[0-9a-f]{40}$/.test(d.sha || '') && /^[A-Za-z0-9._\/-]{1,200}$/.test(d.base || ''));
   }
+  /** Исполнитель мёржа: при агенте кнопки «Влить» у владельца нет (IDEA-40). */
+  function executorOf(id) {
+    var d = itemData(id);
+    return d && d.executor === 'agent' ? 'agent' : 'owner';
+  }
   function syncButton(btn, id) {
     if (btn.dataset.busy) return;
     var ok = hasVerdict(id);
@@ -64,6 +69,7 @@
   function decorate() {
     document.querySelectorAll('#sec-merge .item[data-id], #sec-queue .item[data-kind="merge"][data-id]').forEach(function (el) {
       var btn = el.querySelector('.oq-merge');
+      if (executorOf(el.dataset.id) === 'agent') { if (btn) btn.remove(); return; }
       if (!btn) {
         var row = el.querySelector('.answer');
         if (!row) return;

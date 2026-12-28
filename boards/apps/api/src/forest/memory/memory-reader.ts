@@ -9,6 +9,11 @@ import {
   withCache,
 } from "@kaneo/claude-mem-reader";
 import {
+  productRegistry,
+  readWorkspaceProducts,
+  warnDeprecated,
+} from "../../products/workspace-products";
+import {
   type CardMemoryFinder,
   createCardMemoryFinder,
 } from "./find-card-memory";
@@ -40,25 +45,38 @@ const CARD_MEMORY_TIMEOUT_MS = 1_500;
 
 // The product boundary (R-002, TB-58): a product is a workspace, and its cards
 // read only its own claude-mem projects — the repo folder («tAIBE») and its
-// worktrees («tAIBE/<topic>»). CLAUDE_MEM_PROJECTS is the pair list of
-// OQ_WORKSPACE_PRODUCTS: «<workspaceId>=<root>[|<root>], …». A workspace that
-// is not on the list gets no roots and reads nothing (fail closed). A root
-// outside the proxy's form is dropped, and at most 4 are kept: a wrong entry
-// shows less memory, never another product's.
+// worktrees («tAIBE/<topic>»). The roots follow the workspace's product in
+// WORKSPACE_PRODUCTS through the registry (TB-207); the old
+// CLAUDE_MEM_PROJECTS («<workspaceId>=<root>[|<root>], …») still overrides a
+// workspace for one more release. A workspace that is not mapped gets no
+// roots and reads nothing (fail closed). A root outside the proxy's form is
+// dropped, and at most 4 are kept: a wrong entry shows less memory, never
+// another product's.
 export function memoryRoots(
   workspaceId: string,
   env: NodeJS.ProcessEnv = process.env,
 ): string[] {
-  for (const pair of (env.CLAUDE_MEM_PROJECTS ?? "").split(",")) {
-    const [id, roots] = pair.split("=").map((part) => part.trim());
-    if (!id || id !== workspaceId || !roots) continue;
-    const valid = roots
-      .split("|")
-      .map((root) => root.trim())
-      .filter(isMemoryProjectRoot);
-    return [...new Set(valid)].slice(0, MAX_MEMORY_PROJECTS);
+  if ((env.CLAUDE_MEM_PROJECTS ?? "").trim()) {
+    warnDeprecated(
+      "CLAUDE_MEM_PROJECTS",
+      "the claude-mem roots now follow WORKSPACE_PRODUCTS through the product registry; remove it",
+    );
+    for (const pair of (env.CLAUDE_MEM_PROJECTS ?? "").split(",")) {
+      const [id, roots] = pair.split("=").map((part) => part.trim());
+      if (!id || id !== workspaceId) continue;
+      if (!roots) return [];
+      const valid = roots
+        .split("|")
+        .map((root) => root.trim())
+        .filter(isMemoryProjectRoot);
+      return [...new Set(valid)].slice(0, MAX_MEMORY_PROJECTS);
+    }
   }
-  return [];
+  const product = readWorkspaceProducts(env).get(workspaceId);
+  if (!product) return [];
+  const roots = productRegistry(env).get(product)?.memoryRoots ?? [];
+  const valid = roots.map((root) => root.trim()).filter(isMemoryProjectRoot);
+  return [...new Set(valid)].slice(0, MAX_MEMORY_PROJECTS);
 }
 
 export function getCardMemoryFinder(): CardMemoryFinder {

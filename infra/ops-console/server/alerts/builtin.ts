@@ -306,6 +306,30 @@ export const BUILTIN_RULES: NewRule[] = [
     forSamples: 1,
     severity: 'warning',
   },
+  // v7: PII-маскер (T-291, IDEA-66). В enforce вызовы есть, а детекций за час ноль — детекторы не видят ПДн;
+  // всплеск — за час ≥ 25 находок и в 5 раз больше среднего часа прошлых суток (считается в hrh-business.sh).
+  {
+    since: 7,
+    name: 'PII-маскер: в enforce нет детекций',
+    kind: 'host_metric',
+    metric: 'biz_pii_mask_enforce_silent',
+    op: 'gt',
+    threshold: 0,
+    forSamples: 2,
+    severity: 'critical',
+    repeatMin: 720,
+  },
+  {
+    since: 7,
+    name: 'PII-маскер: подозрительный всплеск детекций',
+    kind: 'host_metric',
+    metric: 'biz_pii_mask_spike',
+    op: 'gt',
+    threshold: 0,
+    forSamples: 1,
+    severity: 'warning',
+    repeatMin: 180,
+  },
 ]
 
 /**

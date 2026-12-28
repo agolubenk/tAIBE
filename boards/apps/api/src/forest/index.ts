@@ -1,11 +1,13 @@
 import { apiRouter, type BaseVariables } from "../openapi";
 import { approvalRoutes } from "./routes/approval-routes";
+import { bugBalanceRoutes } from "./routes/bug-balance-routes";
 import { bugsRoutes } from "./routes/bugs-routes";
 import { cardRoutes } from "./routes/card-routes";
 import { contextRoutes } from "./routes/context-routes";
 import { costRoutes } from "./routes/cost-routes";
 import { fellRoutes } from "./routes/fell-routes";
 import { graphRoutes } from "./routes/graph-routes";
+import { findingRoutes } from "./routes/finding-routes";
 import { guardRunRoutes } from "./routes/guard-run-routes";
 import { historyRoutes } from "./routes/history-routes";
 import { leaseRoutes } from "./routes/lease-routes";
@@ -36,6 +38,7 @@ const forest = apiRouter<BaseVariables & { workspaceId: string }>()
   .route("/", readRoutes)
   .route("/", cardRoutes)
   .route("/", guardRunRoutes)
+  .route("/", findingRoutes)
   .route("/", historyRoutes)
   .route("/", contextRoutes)
   .route("/", memoryRoutes)
@@ -47,6 +50,7 @@ const forest = apiRouter<BaseVariables & { workspaceId: string }>()
   .route("/", workersRoutes)
   .route("/", bugsRoutes)
   .route("/", pulseRoutes)
+  .route("/", bugBalanceRoutes)
   .route("/", wipRoutes)
   .route("/", permanentRoutes)
   .route("/", graphRoutes);

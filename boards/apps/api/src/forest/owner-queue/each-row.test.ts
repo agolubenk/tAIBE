@@ -219,6 +219,19 @@ describe("httpQueueClient status mapping (TB-110)", () => {
     expect(error).not.toBeInstanceOf(QueueRejected);
   });
 
+  // TB-335: the console's own 404 on an unknown path also carries the error field.
+  it("404 on an unknown path (code not_found) is a general failure, not a refused document", async () => {
+    respond(404, { error: "Не найдено", code: "not_found" });
+    for (const request of [
+      () => client().put("items", "d-tba-x", {}, 0),
+      () => client().get("items", "d-tba-x"),
+    ]) {
+      const error = await request().catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toBeInstanceOf(QueueRejected);
+    }
+  });
+
   it("401, 429 and 503 stay general failures", async () => {
     for (const status of [401, 429, 503]) {
       respond(status, { error: "x" });

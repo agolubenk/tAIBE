@@ -2,7 +2,9 @@ import { HTTPException } from "hono/http-exception";
 import db from "../database";
 import { normalizeBaseUrl, urlOrigin } from "../notebook/llm/base-url";
 import { notebookLlmConfig } from "../notebook/llm/llm-config";
+import { ApiError } from "../errors/api-error";
 import {
+  chainVersion,
   lockStoredNotebookModel,
   readStoredNotebookModel,
   type StoredNotebookModel,
@@ -51,6 +53,16 @@ export async function updateNotebookModel(
   await db.transaction(async (tx) => {
     await lockStoredNotebookModel(tx);
     const current = await readStoredNotebookModel(tx);
+    if (
+      patch.chainVersion !== undefined &&
+      patch.chainVersion !== chainVersion(current.chain)
+    ) {
+      throw new ApiError(409, {
+        message:
+          "The model chain changed since it was read; reload it before saving",
+        code: "CHAIN_VERSION_STALE",
+      });
+    }
     const next = applyFields(current, patch);
     const origin = urlOrigin(next.baseUrl ?? envBaseUrl);
     if (patch.key === null) delete next.key;

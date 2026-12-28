@@ -224,6 +224,18 @@ def live_set(roots, log=lambda m: None):
     return out, bad
 
 
+def pane_set(roots, log=lambda m: None):
+    """SE-228: {(продукт, роль): (линия, панель)} с открытой панелью без сессии Claude — вторую панель того же
+    ключа не открываем."""
+    out = {}
+    for s, root in roots.items():
+        try:
+            out |= {(s, r): v for r, v in TS.role_panes(root).items()}
+        except ERRORS as exc:
+            log(f"  {s}: панели ролей не прочитаны ({exc.__class__.__name__})")
+    return out
+
+
 def nerve_limit(slugs):
     """Действующий лимит аккаунта из состояния Нерва (общее и каждого продукта); прошедший resume не в счёт."""
     base = Path(os.environ.get("NERVE_STATE_DIR") or TOOLS.parent / "nerve" / "state")
@@ -400,6 +412,8 @@ def _run(st, limit, log, team, warn, crit, roles, roots):
     alloc = allocate(split, roles)
     steps = plan(alloc, roles)
     live, bad = live_set(roots, log)
+    panes = pane_set(roots, log)  # SE-228: панель без сессии Claude занимает место, вторую не открываю
+    held = live | set(panes)
     stuck_notice(st, roots, log)  # OPS-87: роль ждёт ввода после снятого лимита — зовём владельца
     total = int(team["total"])
     pause, hold, why = holdup(list(roles))
@@ -425,11 +439,14 @@ def _run(st, limit, log, team, warn, crit, roles, roots):
         if (s, r) in live or s in bad:
             tries.pop(key, None) if (s, r) in live else None
             continue
-        if hcap and len(live) >= hcap:  # живые роли прежнего исполнителя тоже в счёте: всего на Mac — не больше hcap
+        if (s, r) in panes:
+            log(f"  {s}/{r}: панель без сессии Claude уже открыта ({panes[(s, r)]}) — вторую не открываю")
+            continue
+        if hcap and len(held) >= hcap:  # живые роли прежнего исполнителя тоже в счёте: всего на Mac — не больше hcap
             break
         free = TS.Sys().mem_free()
         cap = min(cap, ceiling(free, cap, warn, team))  # за запуск потолок только опускается
-        if len(live) >= cap:  # и роли сверх доли: после смены доли они работают, всего — не больше потолка
+        if len(held) >= cap:  # и роли сверх доли: после смены доли они работают, всего — не больше потолка
             blocked.append(key)
             continue
         # Свои границы команды — потолок ролей и память; max_sessions — пропуск ручных запусков: в нём и сессии
@@ -451,10 +468,12 @@ def _run(st, limit, log, team, warn, crit, roles, roots):
             if (s, r) in later:
                 log(f"  {s}/{r}: сессия поднялась позже — дубль не открываю")
                 live.add((s, r))
+                held.add((s, r))
                 tries.pop(key, None)
                 ok = True
         if ok:
             live.add((s, r))
+            held.add((s, r))
             tries.pop(key, None)
         else:
             fails = int(t.get("fails", 0)) + 1

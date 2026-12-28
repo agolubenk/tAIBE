@@ -180,6 +180,9 @@ async function getBriefDoc(collection, id, doc) {
   return doc?.data?.kind === 'inbox' ? { ...out, untrusted: UNTRUSTED_NOTE } : out;
 }
 
+// SE-111: frequent queue tools load upfront in Claude Code, the rest stay behind tool search.
+const ALWAYS_LOAD_TOOLS = new Set(['oq_get', 'oq_agent_status', 'oq_patch']);
+
 const TOOLS = [
   {
     name: 'oq_list',
@@ -314,7 +317,7 @@ const TOOLS = [
       + 'done — тоже. Обычные пункты — как раньше, session не обязательна. '
       + 'Владелец ответил, но нужен снова (вопрос в ответ, вывод с ошибкой, «повторите проверку») — status blocked и просьба в note: пункт вернётся '
       + 'к нему в открытые с меткой «ждёт вас снова». doing после ответа — «работаю», пункт не переоткрывается; done и planned — тоже. '
-      + 'Передача линии: session — своя линия из первого сообщения (r.…); наследник берёт входящее предка, назвав его '
+      + 'Передача линии: session — своя линия из первого сообщения (r.…), а у сессии без линии — своё имя из реестра; наследник берёт входящее предка, назвав его '
       + '(takeover: <линия предка>) — только если его линия продолжает линию держателя. Уходя без наследника — release: true (только у входящих) '
       + 'и note «передано <сессия>»: снимается только держатель, пункт берёт названная сессия. Ответ — {id, version, updatedAt, agentStatus, agentBy}; документ checks целиком — oq_get checks <id>.',
     inputSchema: {
@@ -323,7 +326,7 @@ const TOOLS = [
         id: { type: 'string' },
         status: { type: 'string', enum: ['taken', 'doing', 'blocked', 'done', 'planned'] },
         note: { type: 'string' },
-        session: { type: 'string', description: 'своя линия из первого сообщения (например r.62u1.ab12): по ней входящее или серверный пункт, который вы ведёте, не перехватит другая сессия (409); для входящих и серверных обязательно, для остальных пунктов — нет' },
+        session: { type: 'string', description: 'своя линия из первого сообщения (например r.62u1.ab12); у сессии без линии — своё имя: по этому значению входящее или серверный пункт, который вы ведёте, не перехватит другая сессия (409); для входящих и серверных обязательно, для остальных пунктов — нет' },
         takeover: { type: 'string', description: 'входящее: линия держателя, у которого вы, наследник его линии, берёте пункт' },
         release: { type: 'boolean', description: 'входящее: отпустить свой захват или захват предка своей линии, уходя без наследника; status можно не передавать' },
       },
@@ -454,7 +457,7 @@ async function handle(msg) {
       ...(FALLBACK_NOTE ? { instructions: FALLBACK_NOTE } : {}) });
   }
   if (method === 'ping') return reply(id, {});
-  if (method === 'tools/list') return reply(id, { tools: TOOLS.map(({ run, ...t }) => t) });
+  if (method === 'tools/list') return reply(id, { tools: TOOLS.map(({ run, ...t }) => (ALWAYS_LOAD_TOOLS.has(t.name) ? { ...t, _meta: { 'anthropic/alwaysLoad': true } } : t)) });
   if (method === 'tools/call') {
     const tool = TOOLS.find((t) => t.name === params?.name);
     if (!tool) return reply(id, null, { code: -32602, message: `Нет инструмента ${params?.name}` });

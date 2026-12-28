@@ -19,11 +19,18 @@ GC="${GLM_ROLE_GC:-$HOME/.local/bin/glm-code}"
 CFG="${CLAUDE_CONFIG_DIR:-${GLM_CODE_HOME:-$HOME/.glm-code}}"
 [ -x "$GC" ] || { echo "glm_role: нет $GC — GLM Code не установлен (~/.glm-code/README.md)" >&2; exit 127; }
 
+new_sid() {
+  if command -v uuidgen >/dev/null 2>&1; then uuidgen | tr 'A-Z' 'a-z'
+  elif [ -r /proc/sys/kernel/random/uuid ]; then cat /proc/sys/kernel/random/uuid
+  else python3 -c 'import uuid; print(uuid.uuid4())'
+  fi
+}
+
 if [ "${1:-}" = "--helper-loop" ]; then
   shift
   # Быстрый выход (< 60 с: нет ключа, нет glm-code, разговор не создан — --resume ему некуда) — новый разговор;
   # 3 быстрых подряд — стоп: иначе цикл раз в 10 с запускает glm-code с пробой ключа, пока окно открыто.
-  sid="$(uuidgen | tr 'A-Z' 'a-z')"; first=1; quick=0
+  sid="$(new_sid)"; first=1; quick=0
   while :; do
     t0=$SECONDS
     if [ "$first" = 1 ]; then "$0" --helper --name glm-helper --session-id "$sid" "$@"
@@ -34,7 +41,7 @@ if [ "${1:-}" = "--helper-loop" ]; then
       echo; echo "GLM-помощник 3 раза подряд вышел быстрее минуты (код $rc) — цикл остановлен. Проверь glm-code и ключ."
       exit "$rc"
     fi
-    if [ "$quick" -gt 0 ]; then sid="$(uuidgen | tr 'A-Z' 'a-z')"; first=1; else first=0; fi
+    if [ "$quick" -gt 0 ]; then sid="$(new_sid)"; first=1; else first=0; fi
     echo; echo "GLM-помощник вышел (код $rc). Продолжу через 10 с — Ctrl+C, чтобы остановить."
     sleep 10 || break
   done

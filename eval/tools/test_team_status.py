@@ -104,6 +104,21 @@ class LiveRoleTest(Roles):
         rc, out, _ = self.run_main("live", "--role", "plan", "--cwd", str(self.root))
         self.assertEqual((rc, out), (TS.RC_MISSING, ""))
 
+    def test_pane_without_claude_is_not_a_missing_role(self):  # SE-228
+        with mock.patch.object(TS, "role_panes", lambda root: {"frontend": ("r.f1", "%7")}):
+            rc, out, _ = self.run_main("live", "--role", "frontend", "--cwd", str(self.root))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("%7", out)
+        with mock.patch.object(TS, "role_panes", lambda root: {"frontend": ("r.f1", "%7")}):
+            rc, out, _ = self.run_main("live", "--role", "plan", "--cwd", str(self.root))
+        self.assertEqual((rc, out), (TS.RC_MISSING, ""))
+
+    def test_role_panes_reads_live_tmux_panes_of_this_root(self):
+        with mock.patch("limit_unstick.role_panes", lambda: [
+                ("r.f1", "frontend", "%7", "/dev/ttys007", str(self.root / "worktrees" / "x")),
+                ("r.b2", "backend", "%8", "/dev/ttys008", "/elsewhere/proj")]):
+            self.assertEqual(TS.role_panes(str(self.root)), {"frontend": ("r.f1", "%7")})
+
     def test_status_and_stop(self):
         self.sess(702, "r.z9", "coord")
         self.sess(701, "r.a1.b2", "coord", age_h=30)

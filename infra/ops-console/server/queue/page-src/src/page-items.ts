@@ -376,7 +376,7 @@
       '<h3 class="item-title">' + esc(it.title) + '</h3>' +
       '<div class="item-head-row item-head-bottom"><div class="item-meta-left"></div>' + (srcHtml ? '<div class="chips chips-source">' + srcHtml + '</div>' : '') + '</div>' +
       '</div>';
-    return '<article class="item" data-id="' + it.id + '" data-kind="' + esc(it.kind) + '">' + head + (body || protosHtml ? '<div class="item-body">' + body + protosHtml + '</div>' : '') + filesHtml + answer + '</article>';
+    return '<article class="item" data-id="' + it.id + '" data-kind="' + esc(it.kind) + '"' + (it.executor ? ' data-executor="' + esc(it.executor) + '"' : '') + '>' + head + (body || protosHtml ? '<div class="item-body">' + body + protosHtml + '</div>' : '') + filesHtml + answer + '</article>';
   }
   // Метка «ждёт вас снова» — первым чипом (строку чипов читает и бот очереди), только пока пункт снова ждёт владельца.
   function markAgain(el: any, on: any): void {

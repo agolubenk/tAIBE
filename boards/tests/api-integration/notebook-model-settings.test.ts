@@ -287,6 +287,20 @@ describe("API integration: notebook model settings", () => {
 
   describe("model chain (TB-159)", () => {
     const CHAIN_KEY = "sk-test-chain-key";
+    const toChain = (
+      chain: Array<{
+        id: string;
+        baseUrl: string;
+        model: string;
+        models: string[];
+      }>,
+    ) =>
+      chain.map(({ id, baseUrl, model, models }) => ({
+        id,
+        baseUrl,
+        model,
+        ...(models.length ? { models } : {}),
+      }));
     const put = async (body: Record<string, unknown>) =>
       (await asAdmin())("/admin/notebook-model", { method: "PUT", body });
 
@@ -470,6 +484,44 @@ describe("API integration: notebook model settings", () => {
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
+    });
+
+    it("refuses a save made against a stale chain version and changes nothing", async () => {
+      const request = await asAdmin();
+      const put = (body: Record<string, unknown>) =>
+        request("/admin/notebook-model", { method: "PUT", body });
+      const first = await put({
+        chain: [
+          { baseUrl: "https://gw.example/v1", model: "m1", key: CHAIN_KEY },
+        ],
+      });
+      const view = await first.json();
+      const version = view.chainVersion;
+      expect(typeof version).toBe("string");
+      const kept = toChain(view.chain);
+
+      const added = await put({
+        chain: [...kept, { baseUrl: "https://second.example/v1", model: "m2" }],
+        chainVersion: version,
+      });
+      expect(added.status).toBe(200);
+      const addedView = await added.json();
+      expect(addedView.chainVersion).not.toBe(version);
+
+      const stale = await put({
+        chain: [...kept, { baseUrl: "https://third.example/v1", model: "m3" }],
+        chainVersion: version,
+      });
+      expect(stale.status).toBe(409);
+      expect(await stale.json()).toMatchObject({ code: "CHAIN_VERSION_STALE" });
+
+      const after = await (await request("/admin/notebook-model")).json();
+      expect(after.chain).toMatchObject([
+        { id: kept[0].id, model: "m1", hasKey: true, keySource: "settings" },
+        { baseUrl: "https://second.example/v1", model: "m2" },
+      ]);
+      expect(after.chain).toHaveLength(2);
+      expect(after.chainVersion).toBe(addedView.chainVersion);
     });
 
     it("drops a broken chain point and keeps the others", async () => {
