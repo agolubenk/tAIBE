@@ -10,7 +10,7 @@ TRACK ?=
 NAME ?=
 
 .PHONY: help wt-help wt-list wt-add wt-deps wt-check wt-rm wt-feature wt-fix wt-refactor wt-spike wt-review \
-	check check-eval check-layer check-boards check-infra check-forge check-repo genome-check done-index evolve focus
+	check check-eval check-layer check-boards check-infra check-forge check-repo genome-check done-index evolve focus hooks
 
 help: wt-help
 	@echo ""
@@ -41,6 +41,7 @@ wt-add:
 	else \
 		git worktree add "worktrees/$(TRACK)/$(NAME)" -b "$(TRACK)/$(NAME)" "$(WT_BASE)"; \
 	fi
+	@git config core.hooksPath .githooks
 	@if [ "$(WT_DEPS)" = 0 ]; then \
 		echo "→ зависимости пропущены (WT_DEPS=0); до гейтов досок: make wt-deps TRACK=$(TRACK) NAME=$(NAME)"; \
 	else \
@@ -130,6 +131,10 @@ genome-check:
 
 done-index:
 	python3 infra/scripts/misc/done-index.py
+
+hooks:
+	git config core.hooksPath .githooks
+	@echo "→ commit-msg: infra/checks/commitlint.py (заголовок ≤ 100, conventional commits)"
 
 # Версии слоя — из git (catalog.py); здесь — отчёт: версии, L1 по ролям против бюджета, дубли.
 evolve:
