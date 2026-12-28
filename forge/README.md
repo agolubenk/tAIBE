@@ -32,6 +32,8 @@
 | `model/budget.py` | Бюджеты моделей: прокси перед llm-gateway (ключ → бюджет → аудит → шлюз) | P1 (FORGE-4) |
 | `model/test_budget.py` | Тесты прокси и бюджетов (stdlib unittest, фейковый шлюз) | — |
 | `model/budget.example.json` | Образец правил бюджетов | — |
+| `migration/migrate.py` | Миграция с GitHub: импорт GitLab, зеркало чтения, сверка, ворота отключения | P3 (FORGE-6) |
+| `migration/test_migrate.py` | Тесты миграции (stdlib unittest, фейковые GitHub/GitLab) | — |
 
 ## Стенд (P0) — GitLab CE
 
@@ -319,6 +321,29 @@ python3 -m unittest discover -s forge/bus -p 'test_*.py'
 проект из `subscribers.json`), подпись `X-Forge-Signature: sha256=<hmac(secret, "<X-Forge-Timestamp>." + body)>`,
 ретраи с backoff, после 5 попыток — DLQ (`bus.py retry-dead`), чистка старых событий — `bus.py prune --days 90`.
 Секрет подписчика задаётся именем переменной (`secret_env`), само значение — только в окружении.
+
+## Миграция с GitHub (P3, FORGE-6)
+
+План и контракт — [`docs/specs/taibe-forge-p3.md`](../docs/specs/taibe-forge-p3.md). `forge/migration/migrate.py`
+ведёт перенос репозиториев и issues штатным GitHub-импортёром GitLab (`POST /api/v4/import/github`): GitHub на
+время перехода становится зеркалом чтения (репозитории архивируются), отключение — воротами после сверки
+числа issues и статуса импорта. Состояние — общая sqlite `FORGE_STATE_DIR/forge.db` (`migration_repos`,
+`migration_meta`), действия — в аудит; токены только из окружения (`GITHUB_TOKEN`, `GITLAB_TOKEN`).
+
+```bash
+GITHUB_TOKEN=... GITLAB_TOKEN=... python3 forge/migration/migrate.py --state /var/lib/forge \
+  plan --owner acme --target-namespace forge
+python3 forge/migration/migrate.py --state /var/lib/forge import --wait
+python3 forge/migration/migrate.py --state /var/lib/forge verify
+python3 forge/migration/migrate.py --state /var/lib/forge mirror
+python3 forge/migration/migrate.py --state /var/lib/forge decommission --confirm
+python3 -m unittest discover -s forge/migration -p 'test_*.py'
+```
+
+Порядок: `plan` → `import` → `verify` → `mirror` → `decommission`. `import` повторно не запускает уже
+импортированные проекты; `mirror` архивирует только завершённые импорты; `decommission` без `--confirm`
+показывает готовность и чек-лист (перевести remote на Forge, отозвать GitHub-токены и вебхуки), а с `--confirm`
+ставит отметку отключения.
 
 ## Ограничения и известные риски
 
