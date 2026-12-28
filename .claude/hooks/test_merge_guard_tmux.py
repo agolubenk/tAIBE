@@ -45,6 +45,9 @@ DENY = [
     ("свой конфиг", "tmux -L agents -f /tmp/x.conf ls"),
     ("чужой сокет", "tmux -S /tmp/s ls"),
     ("журнал клиента", "tmux -v -L agents ls"),
+    ("ab-pty: ввод в сессию", "ab-pty client sessions write pty_1 'echo hi'"),
+    ("ab-pty: закрыть сессию", "ab-pty kill pty_1"),
+    ("ab-pty: создать сессию", "ab-pty create -path /tmp"),
 ]
 ALLOW = [
     ("список окон", "tmux -L agents list-windows -a"),
@@ -57,6 +60,9 @@ ALLOW = [
     ("метки окон", "tmux -L agents list-windows -a -F '#{window_id} #{@wait}'"),
     ("слово tmux в тексте", "echo tmux send-keys"),
     ("grep по журналу", "grep -c send-keys /tmp/log.txt"),
+    ("ab-pty: список", "ab-pty list"),
+    ("ab-pty: хвост сессии", "ab-pty client sessions tail pty_1"),
+    ("ab-pty: версия", "ab-pty version"),
 ]
 for label, cmd in DENY:
     bash(label, cmd, True)
