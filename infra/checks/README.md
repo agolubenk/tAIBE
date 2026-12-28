@@ -24,6 +24,10 @@ rule cannot express; it does not repeat what a rule already caught.
 | Layer | `layer-ci`, `eval-ci`, `infra-ci` (existing) | hook, script and service tests; L1 budget per role; genome freshness; closed-items index | by path |
 | Canary PII (IDEA-65) | `pii_canary.py` | The synthetic e-mail, phone and bank card in `boards/packages/redact/fixtures/pii-canary.json` reach no external model: every Python AI path guard (local-leaves, ai-council, swarm) blocks them; the boards staging test (`notebook-chat.test.ts`) sends none to the provider. | every PR |
 
+`commitlint.py` (IDEA-59) is not part of `run.py`: it checks one commit message against
+`@commitlint/config-conventional` (header ≤ 100, `type(scope): subject`, body lines ≤ 100) and runs from
+`.githooks/commit-msg` — `make hooks` installs the hook for the clone and its worktrees.
+
 Run locally:
 
 ```bash

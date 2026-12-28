@@ -10,7 +10,7 @@ TRACK ?=
 NAME ?=
 
 .PHONY: help wt-help wt-list wt-add wt-deps wt-check wt-rm wt-feature wt-fix wt-refactor wt-spike wt-review \
-	check check-eval check-layer check-boards check-infra check-forge check-repo genome-check done-index evolve focus
+	check check-eval check-layer check-boards check-infra check-forge check-repo genome-check done-index evolve focus hooks
 
 help: wt-help
 	@echo ""
@@ -41,6 +41,7 @@ wt-add:
 	else \
 		git worktree add "worktrees/$(TRACK)/$(NAME)" -b "$(TRACK)/$(NAME)" "$(WT_BASE)"; \
 	fi
+	@git config core.hooksPath .githooks
 	@if [ "$(WT_DEPS)" = 0 ]; then \
 		echo "→ зависимости пропущены (WT_DEPS=0); до гейтов досок: make wt-deps TRACK=$(TRACK) NAME=$(NAME)"; \
 	else \
@@ -117,7 +118,7 @@ check-infra:
 	python3 -I infra/agent-host/test_install.py
 	@cd infra/ops-console/agent && for t in test_*.py; do python3 "$$t" || exit 1; done
 	python3 -I infra/agent-bridge/ab-back/test_server.py
-	@if command -v go >/dev/null 2>&1; then cd infra/agent-bridge/ab-pty && go test ./...; else echo "check-infra: go не установлен — тесты ab-pty пропущены (CI их гоняет)"; fi
+	@if python3 -c "import shutil,sys; sys.exit(0 if shutil.which('go') else 1)"; then cd infra/agent-bridge/ab-pty && go test ./...; else echo "check-infra: go не установлен — тесты ab-pty пропущены (CI их гоняет)"; fi
 	python3 infra/scripts/misc/done-index.py --check
 	python3 .claude/scripts/docs_linkcheck.py
 	@for f in infra/scripts/dev-ai/*.sh infra/scripts/dev-ai/lib/*.sh infra/scripts/dev/*.sh infra/agent-host/*.sh; do bash -n "$$f" || exit 1; done
@@ -130,6 +131,10 @@ genome-check:
 
 done-index:
 	python3 infra/scripts/misc/done-index.py
+
+hooks:
+	git config core.hooksPath .githooks
+	@echo "→ commit-msg: infra/checks/commitlint.py (заголовок ≤ 100, conventional commits)"
 
 # Версии слоя — из git (catalog.py); здесь — отчёт: версии, L1 по ролям против бюджета, дубли.
 evolve:
