@@ -11657,6 +11657,10 @@
             },
             "description": "Points tried in this order after the main one fails (TB-159). The daily cap is shared by all points."
           },
+          "chainVersion": {
+            "type": "string",
+            "description": "Identifies the chain on screen; send it back to save the chain, and a save against another version is refused with 409."
+          },
           "usage": {
             "type": "array",
             "items": {
@@ -11715,6 +11719,7 @@
           "pointCallsToday",
           "failsSinceStart",
           "chain",
+          "chainVersion",
           "usage"
         ]
       },
@@ -11890,6 +11895,12 @@
             },
             "maxItems": 4,
             "description": "The whole chain after the main point, in the order to try it; null removes it, leaving it out keeps it."
+          },
+          "chainVersion": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "The chain version last read; when the stored chain has moved on since, the save is refused with 409 and nothing is written."
           }
         }
       },
@@ -41340,7 +41351,7 @@
             }
           },
           "409": {
-            "description": "The server cannot store a model key",
+            "description": "The server cannot store a model key, the stored key belongs to another address, or the chain version is stale",
             "content": {
               "application/json": {
                 "schema": {
