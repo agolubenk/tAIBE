@@ -512,7 +512,19 @@ def cmd_merge(args):
             verdicts = [json.loads(ln) for ln in f if ln.strip()]
     verdicts = steps.with_kept_supersedes(verdicts)  # the brak marks a refresh wiped from the worktree
     enabled = merge_switch(code_root)
-    rows = g.merge_ready(repo, TARGETS['taibe']['base'], verdicts, enabled, load_json('prs.json', {}), args.dry_run)
+    disabled_why = None
+    if enabled:
+        pending = steps.open_merge_items(code_root)
+        if pending is None:
+            enabled, disabled_why = False, 'автомёрж отложен: очередь владельца недоступна'
+        elif pending:
+            enabled, disabled_why = False, 'автомёрж отложен: поданы пункты мёржа %d' % len(pending)
+        if disabled_why:
+            log(disabled_why)
+            if not args.dry_run:
+                steps.nerve_emit(repo, disabled_why)
+    rows = g.merge_ready(repo, TARGETS['taibe']['base'], verdicts, enabled, load_json('prs.json', {}), args.dry_run,
+                         disabled_why)
     print(json.dumps(rows, ensure_ascii=False, indent=1))
     return 0
 

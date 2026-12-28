@@ -8,8 +8,10 @@ import glob
 import json
 import os
 import re
+import ssl
 import subprocess
 import sys
+import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, '..', '..'))
@@ -33,6 +35,8 @@ UNATTRIBUTED = ('unattributed', 'не отнесено')  # key and label of bud
 CLAUDE_OVERRIDE = 'abJudgeClaude.on'  # in STATE_DIR: the owner's local «on» for nightly Claude judges
 MERGE_OVERRIDE = 'evolveAutoMerge.on'  # in STATE_DIR: the owner's local «on» for the run's auto-merge of safe PRs
 BASE = 'board-agents'  # tAIBE's default branch: where the run's PRs go
+QUEUE_PRODUCT = 'taibe'  # the product whose merge items hold the run's auto-merge (SE-220)
+QUEUE_TIMEOUT_S = 20  # one queue read: a hung console must not hold the night's lock
 
 
 def now():
@@ -114,6 +118,53 @@ def auto_merge_on(root=ROOT, override=None):
     """The run's auto-merge of its safe PRs (`evolveAutoMerge`, file `evolveAutoMerge.on`). GitHub still decides:
     `daily_git.merge_ready` refuses a base branch without required checks."""
     return owner_switch('evolveAutoMerge', MERGE_OVERRIDE, root, override)
+
+
+def queue_items(path, root=ROOT, product=QUEUE_PRODUCT, timeout=QUEUE_TIMEOUT_S):
+    """Items of the product from the owner queue (`GET /api/oq/v1/db/<path>`), token of this product only: the
+    fallback key of another product answers with an empty list, which must not look like «no merge items»."""
+    with open(os.path.join(root, 'instances', '_shared.json'), encoding='utf-8') as f:
+        shared = json.load(f)
+    queue, default = shared['queue'], shared.get('default_product') or 'hr-helper'
+    name = 'OQ_TOKEN' if product == default else 'OQ_TOKEN_%s' % product
+    token = os.environ.get(name, '').strip()
+    if not token:
+        res = subprocess.run(['bash', os.path.join(root, queue['secret_cmd']), name], capture_output=True, text=True,
+                             timeout=timeout, cwd=root)
+        token = (res.stdout or '').strip() if res.returncode == 0 else ''
+    if not token:
+        raise RuntimeError('нет ключа %s' % name)
+    try:
+        sys.path.insert(0, os.path.join(root, '.claude', 'scripts'))
+        import pipeline_settings
+        ctx = pipeline_settings._tls_context() or ssl.create_default_context()
+    except Exception:  # noqa: BLE001 — the default store still verifies
+        ctx = ssl.create_default_context()
+    url = '%s/api/oq/v1/db/%s' % (queue['url'].rstrip('/'), path)
+    req = urllib.request.Request(url, headers={'Authorization': 'Bearer ' + token})
+    with urllib.request.urlopen(req, timeout=timeout, context=ctx) as resp:
+        return json.loads(resp.read() or b'{}')
+
+
+def open_merge_items(root=ROOT, product=QUEUE_PRODUCT, timeout=QUEUE_TIMEOUT_S, get=None):
+    """IDs of the product's open merge items (`<product>-m-*`, not done, not archived), or None when the queue
+    could not be read — closed on doubt: the run skips its auto-merge."""
+    try:
+        body = (get or (lambda p: queue_items(p, root, product, timeout)))('items?open=1&product=%s' % product)
+        docs = body.get('docs') if isinstance(body, dict) else body
+        if not isinstance(docs, list) or (isinstance(body, dict) and body.get('truncated') is True):
+            return None
+        prefix = product + '-m-'
+        ids = []
+        for doc in docs:
+            if not isinstance(doc, dict) or doc.get('product') not in (None, '', product):
+                return None
+            data = doc.get('data') if isinstance(doc.get('data'), dict) else {}
+            if str(doc.get('id') or '').startswith(prefix) and data.get('archived') is not True and not data.get('done'):
+                ids.append(str(doc['id']))
+        return ids
+    except Exception:  # noqa: BLE001 — an unavailable queue is not an error: it closes auto-merge
+        return None
 
 
 def switch(name, root=ROOT):
@@ -295,6 +346,20 @@ def spend_line(s):
         ' / '.join(s.get('bands') or {}) or '—', bands or '—')
 
 
+def nerve_emit(repo, line, kind='report', role='coord'):
+    """One line as an event to the coordinator through the main checkout's Nerve: an emit from a worktree lands
+    in that worktree's own journal (SE-171). Returns what happened (never raises)."""
+    try:
+        res = subprocess.run([sys.executable, '-I', os.path.join(repo, 'eval/nerve/nerve.py'), 'emit', '--product',
+                              'taibe', '--kind', kind, role, line], cwd=repo, capture_output=True, text=True,
+                             timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return 'not emitted: %s' % e
+    if res.returncode != 0:
+        return 'not emitted: %s' % (res.stderr or res.stdout).strip()[-200:]
+    return 'emitted'
+
+
 def spend_nerve(repo, summary):
     """The line as one event to the tAIBE coordinator, through the main checkout's Nerve: an emit from a worktree
     lands in that worktree's own journal (SE-171). One line a day: a second run of the day (`cycle --force`) sends
@@ -304,14 +369,9 @@ def spend_nerve(repo, summary):
         return 'no line'
     if load_json('spend-sent.json', {}).get('day') == summary.get('day'):
         return 'already sent for %s' % summary.get('day')
-    try:
-        res = subprocess.run([sys.executable, '-I', os.path.join(repo, 'eval/nerve/nerve.py'), 'emit', '--product',
-                              'taibe', '--kind', 'report', 'coord', line], cwd=repo, capture_output=True, text=True,
-                             timeout=60)
-    except (OSError, subprocess.TimeoutExpired) as e:
-        return 'not emitted: %s' % e
-    if res.returncode != 0:
-        return 'not emitted: %s' % (res.stderr or res.stdout).strip()[-200:]
+    result = nerve_emit(repo, line)
+    if result != 'emitted':
+        return result
     try:
         save_json('spend-sent.json', {'day': summary.get('day')})
     except OSError as e:  # the line went out; a rerun may send it again
