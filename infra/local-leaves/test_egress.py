@@ -37,6 +37,30 @@ class EgressTest(unittest.TestCase):
         self.assertEqual(egress.scan("4111 1111 1111 1111\n"), ["line 1: bank card"])
         self.assertEqual(egress.scan("4111 1111 1111 1112\n"), [])
 
+    def test_full_name(self):
+        self.assertEqual(egress.scan("ответственный: Иванов Иван Иванович\n"), ["line 1: full name"])
+        self.assertEqual(egress.scan("Петров Пётр Петрович\n"), ["line 1: full name"])
+        self.assertEqual(egress.scan("Иван Иванович Иванов\n"), ["line 1: full name"])
+        self.assertEqual(egress.scan("Иванов Иван\n"), [])
+        self.assertEqual(egress.scan("Новая версия релиза\n"), [])
+
+    def test_address(self):
+        self.assertEqual(egress.scan("г. Москва, ул. Ленина, д. 5, кв. 12\n"), ["line 1: address"])
+        self.assertEqual(egress.scan("проспект Мира, дом 12\n"), ["line 1: address"])
+        self.assertEqual(egress.scan("Микрорайон Северный\n"), [])
+        self.assertEqual(egress.scan("улица в коде не адрес\n"), [])
+
+    def test_date_of_birth(self):
+        self.assertEqual(egress.scan("дата рождения: 12.05.1990\n"), ["line 1: date of birth"])
+        self.assertEqual(egress.scan("родился 1990-05-12\n"), ["line 1: date of birth"])
+        self.assertEqual(egress.scan("12.05.1990 г.р.\n"), ["line 1: date of birth"])
+        self.assertEqual(egress.scan("12.05.1990\n"), [])
+        self.assertEqual(egress.scan("реквизиты 2026-12-28\n"), [])
+
+    def test_inn(self):
+        self.assertEqual(egress.scan("ИНН 500100732259\n"), ["line 1: inn"])
+        self.assertEqual(egress.scan("500100732258\n"), [])
+
     def test_long_line_is_scanned(self):
         self.assertEqual(egress.scan("x" * 9000 + " ivan@mail.ru\n"), ["line 1: e-mail"])
 
