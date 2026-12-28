@@ -32840,7 +32840,7 @@
           "Notebook"
         ],
         "summary": "Add or refresh a web page in the notebook",
-        "description": "Fetches one https page a member asked for: every redirect hop and the connected address must be public, whatever KANEO_ALLOW_PRIVATE_WEBHOOK_DESTINATIONS says. HTML, Markdown and plain text only, up to 2 MB and 10 seconds. Two links load at a time per workspace and eight per API process; beyond that 429 LINK_BUSY. Each refusal carries its own code (LINK_*).",
+        "description": "Fetches one https page a member asked for: every redirect hop and the connected address must be public, whatever KANEO_ALLOW_PRIVATE_WEBHOOK_DESTINATIONS says. HTML, Markdown, plain text and PDF only, up to 2 MB (PDF up to 10 MB) and 10 seconds; a PDF's text is read within 10 seconds and 500 pages. Two links load at a time per workspace and eight per API process; beyond that 429 LINK_BUSY. Each refusal carries its own code (LINK_*).",
         "parameters": [
           {
             "schema": {
@@ -32862,7 +32862,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 2048,
-                    "description": "An https page with HTML, Markdown or plain text, up to 2 MB. The same URL again refreshes it."
+                    "description": "An https page with HTML, Markdown, plain text or PDF, up to 2 MB (PDF up to 10 MB). The same URL again refreshes it."
                   }
                 },
                 "required": [
@@ -32924,7 +32924,7 @@
             }
           },
           "415": {
-            "description": "Not HTML, Markdown or plain text; PDF is refused",
+            "description": "Not HTML, Markdown, plain text or PDF",
             "content": {
               "application/json": {
                 "schema": {
@@ -32934,7 +32934,7 @@
             }
           },
           "422": {
-            "description": "Private address, unreachable, timed out, error status or no text",
+            "description": "Private address, unreachable, timed out, error status, damaged or password-protected PDF, or no text",
             "content": {
               "application/json": {
                 "schema": {
