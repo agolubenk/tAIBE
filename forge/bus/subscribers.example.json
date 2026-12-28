@@ -1,0 +1,17 @@
+{
+  "subscribers": [
+    {
+      "name": "dispatcher",
+      "url": "http://127.0.0.1:8090/events",
+      "kinds": ["issue", "merge_request"],
+      "project": "taibe/forge",
+      "secret_env": "FORGE_BUS_DISPATCHER_SECRET"
+    },
+    {
+      "name": "audit-feed",
+      "url": "http://127.0.0.1:8091/events",
+      "kinds": ["pipeline", "comment", "push"],
+      "project": "*"
+    }
+  ]
+}
