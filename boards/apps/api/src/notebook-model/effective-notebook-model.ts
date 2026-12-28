@@ -1,7 +1,10 @@
 import { normalizeBaseUrl, urlOrigin } from "../notebook/llm/base-url";
 import { notebookLlmConfig, readLlmKey } from "../notebook/llm/llm-config";
 import { envEmbedModel } from "../notebook/notebook-config";
-import { readStoredNotebookModel } from "./notebook-model-store";
+import {
+  readStoredNotebookModel,
+  type StoredNotebookModel,
+} from "./notebook-model-store";
 import { openSecret } from "./secret-box";
 
 type PointKey = {
@@ -77,8 +80,10 @@ function pointKey(
 }
 
 // The admin's settings first, then the server's environment, then defaults.
-export async function effectiveNotebookModel(): Promise<NotebookModel> {
-  const stored = await readStoredNotebookModel();
+export async function effectiveNotebookModel(
+  preloaded?: StoredNotebookModel,
+): Promise<NotebookModel> {
+  const stored = preloaded ?? (await readStoredNotebookModel());
   const env = notebookLlmConfig();
   let fileKey: string | null | undefined;
   const readFileKey = () => {
