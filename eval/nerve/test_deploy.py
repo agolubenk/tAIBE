@@ -202,6 +202,7 @@ class DocAndMergeTest(unittest.TestCase):
         text = release_cli.show_text(doc, [], "hr-helper", 1, False)
         self.assertIn("#5 · деплой: деплой + 3 пробы", text)
 
+    @unittest.skipUnless(os.path.isdir(os.path.join(HERE, "..", "..", "instances")), "нет instances/ — выгрузка только eval")
     def test_products_render_without_optional_deploy(self):
         import products
         shared, prods = products.load()

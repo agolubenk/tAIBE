@@ -13,6 +13,8 @@ sys.path.insert(0, HERE)
 import products as P  # noqa: E402
 import sources  # noqa: E402
 
+NO_INSTANCES = unittest.skipUnless(os.path.isdir(P.INSTANCES), "нет instances/ — выгрузка только eval")
+
 
 def copy_instances():
     d = tempfile.mkdtemp(prefix="instances-")
@@ -36,6 +38,7 @@ def edit(d, name, fn):
         json.dump(data, f, ensure_ascii=False, indent=2)
 
 
+@NO_INSTANCES
 class RenderTest(unittest.TestCase):
     def test_config_is_rendered_byte_for_byte(self):
         with open(P.CONFIG, encoding="utf-8") as f:
@@ -74,6 +77,7 @@ class RenderTest(unittest.TestCase):
         self.assertEqual({s: sources.route_source(s, rules) for s in cases}, cases)
 
 
+@NO_INSTANCES
 class GetTest(unittest.TestCase):
     def test_get_field_and_default(self):
         import contextlib
@@ -88,6 +92,7 @@ class GetTest(unittest.TestCase):
             self.assertEqual(P.main(["get", "taibe", "no.such"]), 1)
 
 
+@NO_INSTANCES
 class ErrorsTest(unittest.TestCase):
     def setUp(self):
         self.d = copy_instances()
@@ -256,6 +261,7 @@ class ErrorsTest(unittest.TestCase):
             self.fails("похоже на ключ")
 
 
+@NO_INSTANCES
 class BaseRoleTest(unittest.TestCase):
     def test_second_session_maps_to_base_role(self):
         self.assertEqual([P.base_role(r) for r in ("backend-2", "frontend-2", "backend", "boards", "a-1", "x-10", "")],
