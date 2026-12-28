@@ -32,6 +32,57 @@ for (const value of [
   });
 }
 
+test("VPS Compose keeps the database private and passes secrets by file only", () => {
+  const vps = path.join(root, "deploy/vps");
+  const result = spawnSync(
+    "docker",
+    [
+      "compose",
+      "--project-directory",
+      vps,
+      "-f",
+      path.join(vps, "compose.yml"),
+      "config",
+      "--format",
+      "json",
+    ],
+    {
+      encoding: "utf8",
+      env: {
+        PATH: "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin",
+        HOME: process.env.HOME,
+        TB_IMAGE: "t-boards:test",
+        TB_DOMAIN: "t-boards.test",
+        TB_LE_VOLUME: "tb-test-le",
+      },
+    },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  const config = JSON.parse(result.stdout);
+  assert.equal(config.services.postgres.ports, undefined);
+
+  const app = config.services.app;
+  assert.ok(
+    app.ports.every((port) => port.host_ip === "127.0.0.1"),
+    JSON.stringify(app.ports),
+  );
+  const secrets = app.volumes.find(
+    (volume) => volume.target === "/run/tb-secrets",
+  );
+  assert.ok(secrets, "app mounts /run/tb-secrets");
+  assert.equal(secrets.read_only, true);
+  const fileEnv = Object.entries(app.environment).filter(([name]) =>
+    name.endsWith("_FILE"),
+  );
+  assert.ok(fileEnv.length > 0);
+  for (const [name, value] of fileEnv) {
+    assert.match(value, /^\/run\/tb-secrets\//, name);
+  }
+  for (const name of ["POSTGRES_PASSWORD", "AUTH_SECRET"]) {
+    assert.equal(app.environment[name], undefined, name);
+  }
+});
+
 test("minimal Compose configuration uses matching DB defaults without a published DB port", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "kaneo-compose-test-"));
   try {

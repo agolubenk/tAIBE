@@ -3,7 +3,7 @@
 
 Проверяет относительные ссылки Markdown/HTML (`](path)`, `href=`, `src=`), якоря `файл.md#раздел` и `#раздел`
 (по правилам слага заголовков GitHub) и упоминания путей `docs/...`. По умолчанию — слой документации: docs/
-(кроме plans/archive/), все CLAUDE.md и AGENTS.md, .claude/, .continue/rules/, корневые README.md и
+(кроме plans/archive/), process/, все CLAUDE.md и AGENTS.md, .claude/, .continue/rules/, корневые README.md и
 TARGET_REPO_STRUCTURE.md. `--all` — весь репозиторий, включая комментарии в коде. Строки с явным указателем на
 историю (git log/show, «удалён», «git-история») пропускаются: они намеренно называют прежний путь.
 
@@ -33,7 +33,7 @@ SKIP = re.compile(r"^(graphify-out/|apps/backend/prisma/migrations/|apps/fronten
                   r"|package-lock\.json$")
 BINARY = re.compile(r"\.(png|jpe?g|gif|webp|ico|mp4|mov|pdf|zip|gz|woff2?|ttf|otf|eot|jar|so|dylib|onnx|bin|db"
                     r"|sqlite|svg|kt|kts|swift)$", re.I)
-DOC_LAYER = re.compile(r"^(docs/|\.claude/|\.continue/rules/)|(^|/)(CLAUDE|AGENTS)\.md$"
+DOC_LAYER = re.compile(r"^(docs/|process/|\.claude/|\.continue/rules/)|(^|/)(CLAUDE|AGENTS)\.md$"
                        r"|^(README|TARGET_REPO_STRUCTURE)\.md$")
 LINK_RE = re.compile(r'\]\((<[^>]+>|[^)\s]+)(?:\s+"[^"]*")?\)|(?:href|src)="([^"]+)"')
 MENTION_RE = re.compile(r"(?<![A-Za-z0-9_\-.:/])(?:\.{1,2}/)*(docs/[A-Za-z0-9_\-./&%]*[A-Za-z0-9_\-/])")

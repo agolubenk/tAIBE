@@ -25,13 +25,28 @@ GIT_CONFIG = (".gitconfig", os.path.join(".config", "git", "config"))
 MORE_WRITES = (r"""|['"]\s*(\+<|\+?>{1,2})|>{1,2}\s*['"$(/~]|\.open\(\s*(mode\s*=\s*)?['"][wax]|(?<!\w)(sys|f|bin)?write\b"""
                r"""|WriteStream|put_contents|O_(WRONLY|RDWR|APPEND|CREAT|TRUNC)"""
                r"""|\b(copy\w*|move|(sym)?link(Sync)?|truncate|cpSync)\s*\(|FileUtils""")
+# Транскрипты сессий ~/.claude/projects/<проект>/<uuid>.jsonl и …/<uuid>/subagents/*.jsonl (SE-166): из первого
+# промпта lineage читает линию сессии — запись дала бы сессии чужую линию. memory/ в projects/ остаётся открытой.
+_PROJECTS = r"\.(?:claude|glm-code)/projects/[^/\s]+/(?:[^/\s]+\.jsonl|[^/\s]+/subagents/[^/\s]+\.jsonl)"
 HOME_WRITE = re.compile(r"\.(?:claude|glm-code)/(sessions|shell-snapshots|session-env)\b"
+                        rf"|{_PROJECTS}"
                         rf"|(?<![\w.])({'|'.join(re.escape(n) for n in sorted(SHELL_INIT))})(?![\w.])"
                         r"|(?<![\w.])\.gitconfig(?![\w.])|/git/config(?!\w)", re.I)
 
 
 def _under(f, d):
     return f == d or f.startswith(d + "/")
+
+
+def _transcript(f, home):
+    """Файл транскрипта сессии: projects/<проект>/<uuid>.jsonl или projects/<проект>/<uuid>/subagents/*.jsonl.
+    memory/ и остальное в projects/ не защищены (SE-166)."""
+    projects = os.path.join(home, "projects")
+    if not _under(f, projects):
+        return False
+    parts = f[len(projects) + 1:].split("/")
+    return (len(parts) == 2 and parts[1].endswith(".jsonl")) or (
+        len(parts) == 4 and parts[2] == "subagents" and parts[3].endswith(".jsonl"))
 
 
 @lru_cache(maxsize=16)
@@ -53,5 +68,7 @@ def home_protected(f, home_claude):
     if any(_under(f, os.path.join(home, d)) for d in GUARDED_HOME_DIRS):
         return True
     if f in {os.path.join(home, n) for n in GUARDED_HOME_FILES} or f in git_files:
+        return True
+    if _transcript(f, home):
         return True
     return os.path.basename(f) in SHELL_INIT and os.path.dirname(f) in dots

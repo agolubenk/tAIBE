@@ -32,6 +32,14 @@ export const passkeyAddedReason: Record<EmailLocale, Reason> = {
     `Отправлено на ${email}: к аккаунту в ${instance} добавлен ключ входа.`,
 };
 
+// TB-31 R-3: the password was changed from the profile.
+export const passwordChangedReason: Record<EmailLocale, Reason> = {
+  en: (email, instance = "tAI-Boards") =>
+    `Sent to ${email} because the password of your account on ${instance} was changed.`,
+  ru: (email, instance = "tAI-Boards") =>
+    `Отправлено на ${email}: пароль аккаунта в ${instance} изменён.`,
+};
+
 // TB-31 R-4: the email change. The new address gets the email because
 // someone typed it; the current one because it is the account's address.
 export const emailChangeNewReason: Record<EmailLocale, Reason> = {

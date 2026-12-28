@@ -21,6 +21,7 @@ import {
   APIError,
   createAuthMiddleware,
   getSessionFromCtx,
+  isAPIError,
 } from "better-auth/api";
 import {
   admin as adminPlugin,
@@ -46,6 +47,10 @@ import {
 import db, { schema } from "./database";
 import { authDatabaseAdapter } from "./database/auth-adapter";
 import { publishEvent } from "./events";
+import {
+  keepBugBalance,
+  parseMetadata,
+} from "./forest/bug-balance/bug-balance-settings";
 import { applyInvitationProjectAccess } from "./project-access/apply-invitation-project-access";
 import { resolveInvitationProjectAccess } from "./project-access/resolve-invitation-project-access";
 import { clearMemberProjectAccess } from "./project-access/clear-member-project-access";
@@ -115,6 +120,7 @@ import { isCloud } from "./utils/is-cloud";
 import { isDisposableEmail } from "./utils/is-disposable-email";
 import { isLocalSignInPath } from "./utils/is-local-sign-in-path";
 import { trackPasswordResetDelivery } from "./utils/password-reset-delivery";
+import { notifyPasswordChanged } from "./user/password-changed";
 import {
   assertEmailCodeRecipientAllowed,
   assertGuestRegistrationAllowed,
@@ -206,21 +212,23 @@ async function shouldDeliverSignInEmail(email: string) {
   return true;
 }
 
+const productName = "tAI-Boards";
+
 function getAuthEmailCopy(locale?: string | null) {
   const localeKey = getLocaleKey(locale);
 
   if (localeKey === "ru") {
     return {
-      magicLinkSubject: "Ссылка для входа в Kaneo",
-      otpSubject: (otp: string) => `${otp} — код для входа в Kaneo`,
-      passwordResetSubject: "Сброс пароля Kaneo",
+      magicLinkSubject: `Ссылка для входа в ${productName}`,
+      otpSubject: (otp: string) => `${otp} — код для входа в ${productName}`,
+      passwordResetSubject: `Сброс пароля ${productName}`,
     };
   }
 
   return {
-    magicLinkSubject: "Login for Kaneo",
-    otpSubject: (otp: string) => `${otp} is your Kaneo sign-in code`,
-    passwordResetSubject: "Reset your Kaneo password",
+    magicLinkSubject: `Login for ${productName}`,
+    otpSubject: (otp: string) => `${otp} is your ${productName} sign-in code`,
+    passwordResetSubject: `Reset your ${productName} password`,
   };
 }
 
@@ -506,6 +514,28 @@ export const auth = betterAuth({
       // that rather than on email verification.
       requireEmailVerificationOnInvitation: false,
       organizationHooks: {
+        // TB-171: the update replaces metadata as a whole; the bug limits key
+        // belongs to its own route, so an update keeps the stored value.
+        // Known limit: better-auth writes outside this read, so a limits save
+        // that lands between the two is lost (the older limits stay, shown in
+        // the Pulse). Both are rare admin writes; a lock needs a migration.
+        beforeUpdateOrganization: async ({ organization, member }) => {
+          if (!organization.metadata) return;
+          const [row] = await db
+            .select({ metadata: schema.workspaceTable.metadata })
+            .from(schema.workspaceTable)
+            .where(eq(schema.workspaceTable.id, member.organizationId))
+            .limit(1);
+          return {
+            data: {
+              ...organization,
+              metadata: keepBugBalance(
+                organization.metadata,
+                parseMetadata(row?.metadata ?? null),
+              ),
+            },
+          };
+        },
         beforeCreateOrganization: async ({ organization }) => {
           const check = checkWorkspaceName(organization.name ?? "");
           if (!check.ok) {
@@ -1040,6 +1070,24 @@ export const auth = betterAuth({
             viewer.user.id,
             Array.isArray(returned) ? returned : returned?.invitations,
           );
+      }
+
+      if (ctx.path === "/change-password") {
+        // TB-31 R-3: the password is changed already; the email is best effort.
+        const returned = ctx.context.returned as
+          | { user?: { id?: string } }
+          | undefined;
+        const userId =
+          !isAPIError(returned) && typeof returned?.user?.id === "string"
+            ? returned.user.id
+            : null;
+        if (userId) {
+          await notifyPasswordChanged(
+            userId,
+            clientUrl,
+            ctx.request?.headers ?? ctx.headers,
+          );
+        }
       }
 
       if (ctx.path === "/organization/leave") {

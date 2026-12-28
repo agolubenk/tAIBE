@@ -1,7 +1,23 @@
-import { and, eq, inArray, isNotNull, max, notInArray, sql } from "drizzle-orm";
+import {
+  and,
+  eq,
+  inArray,
+  isNotNull,
+  max,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import createActivities from "../../activity/controllers/create-activities";
 import db from "../../database";
+import {
+  agentJournalTable,
+  cardMetaTable,
+  guardRunTable,
+  ownerApprovalTable,
+  sessionWorkStateTable,
+} from "../../database/forest-schema";
 import {
   assetTable,
   externalLinkTable,
@@ -236,16 +252,97 @@ async function moveProject(
 
     // Subquery rather than a materialized id list: this one scales with the
     // project's total task count.
+    const projectTaskIds = tx
+      .select({ id: taskTable.id })
+      .from(taskTable)
+      .where(eq(taskTable.projectId, id));
     await tx
       .update(labelTable)
       .set({ workspaceId: targetWorkspaceId })
+      .where(inArray(labelTable.taskId, projectTaskIds));
+
+    // TB-326: the card's own service data (kind, severity, permanence,
+    // guard runs) denormalizes the workspace too; the board reads it per
+    // workspace, so it follows the cards.
+    await tx
+      .update(cardMetaTable)
+      .set({ workspaceId: targetWorkspaceId })
+      .where(inArray(cardMetaTable.taskId, projectTaskIds));
+    await tx
+      .update(guardRunTable)
+      .set({ workspaceId: targetWorkspaceId })
+      .where(inArray(guardRunTable.taskId, projectTaskIds));
+
+    // TB-326: what a session is doing now, the owner's approvals and the
+    // journal are read per workspace too; the rows about the moved cards
+    // go with them, or the new board never sees them and the old one keeps
+    // pointing at a project it no longer has.
+    const movedWorkActors = tx
+      .select({ actorId: sessionWorkStateTable.actorId })
+      .from(sessionWorkStateTable)
       .where(
-        inArray(
-          labelTable.taskId,
-          tx
-            .select({ id: taskTable.id })
-            .from(taskTable)
-            .where(eq(taskTable.projectId, id)),
+        and(
+          eq(sessionWorkStateTable.workspaceId, sourceWorkspaceId),
+          inArray(sessionWorkStateTable.taskId, projectTaskIds),
+        ),
+      );
+    // One state per actor per workspace: a row the actor already holds in
+    // the target makes way for the one that names the moved card.
+    await tx
+      .delete(sessionWorkStateTable)
+      .where(
+        and(
+          eq(sessionWorkStateTable.workspaceId, targetWorkspaceId),
+          inArray(sessionWorkStateTable.actorId, movedWorkActors),
+        ),
+      );
+    await tx
+      .update(sessionWorkStateTable)
+      .set({ workspaceId: targetWorkspaceId })
+      .where(
+        and(
+          eq(sessionWorkStateTable.workspaceId, sourceWorkspaceId),
+          inArray(sessionWorkStateTable.taskId, projectTaskIds),
+        ),
+      );
+
+    const movedApprovals = await tx
+      .update(ownerApprovalTable)
+      .set({ workspaceId: targetWorkspaceId })
+      .where(
+        and(
+          eq(ownerApprovalTable.workspaceId, sourceWorkspaceId),
+          eq(ownerApprovalTable.targetType, "task"),
+          inArray(ownerApprovalTable.targetId, projectTaskIds),
+        ),
+      )
+      .returning({ id: ownerApprovalTable.id });
+
+    await tx
+      .update(agentJournalTable)
+      .set({ workspaceId: targetWorkspaceId })
+      .where(
+        and(
+          eq(agentJournalTable.workspaceId, sourceWorkspaceId),
+          or(
+            and(
+              eq(agentJournalTable.targetType, "project"),
+              eq(agentJournalTable.targetId, id),
+            ),
+            and(
+              eq(agentJournalTable.targetType, "task"),
+              inArray(agentJournalTable.targetId, projectTaskIds),
+            ),
+            movedApprovals.length > 0
+              ? and(
+                  eq(agentJournalTable.targetType, "approval"),
+                  inArray(
+                    agentJournalTable.targetId,
+                    movedApprovals.map((approval) => approval.id),
+                  ),
+                )
+              : undefined,
+          ),
         ),
       );
 

@@ -19,6 +19,8 @@ const meta: CardMeta = {
   contextPack: null,
   permanence: null,
   permanenceParams: null,
+  fingerprint: null,
+  findingSource: null,
   nextDueAt: null,
   updatedBy: null,
   updatedAt: null,

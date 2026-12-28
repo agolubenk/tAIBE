@@ -340,13 +340,17 @@ class ChecksTest(unittest.TestCase):
                              (f'h(CLIENT_SECRET=>{upper})', upper), (f'f(CLIENT_SECRET := {upper})', upper),
                              (f'run(JWT_SECRET={words})', words), (f'$(GITHUB_TOKEN={key})', key),
                              (f'f(api_key={key})', key), (f'f(api_key: {key})', key),
-                             (f'A_TOKEN=x(B_TOKEN={key})', key)):
+                             (f'A_TOKEN=x(B_TOKEN={key})', key),
+                             # SE-207: the whole trailing run of `)` is cut.
+                             (f'f(g(CLIENT_SECRET={upper}))', upper), (f'f(g(GITHUB_TOKEN={key}))', key),
+                             (f'f(g(api_key={key}))', key)):
             with self.subTest(line):
                 self.assertEqual([v for _, v in secrets_scan.scan_line(line)], [secret])
         for line in ('f(password: PasswordCredential)', 'function f(apiKey: ApiKeyUsageRow)',
                      'f(CLIENT_SECRET: SecretManagerValue)', 'f(GITHUB_TOKEN=getGithubToken())',
                      'f(JWT_SECRET=jwtSecretValue)', 'f(CLIENT_SECRET=process.env.SECRET)',
-                     'f(API_TOKEN=${API_TOKEN:-changemechange})'):
+                     'f(API_TOKEN=${API_TOKEN:-changemechange})', 'f(g(apiKey: ApiKeyUsageRow))',
+                     'f(g(CLIENT_SECRET: SecretManagerValue))'):
             with self.subTest(line):
                 self.assertEqual(secrets_scan.scan_line(line), [])
 
@@ -377,7 +381,9 @@ class ChecksTest(unittest.TestCase):
                  'A_SECRET=fooB_SECRET: ', 'A_TOKEN=>(', 'A_TOKEN:=' * 27 + ' ', 'secret=' * 35 + ' ',
                  'pwd=' * 63 + ' ',
                  # TB-214: the value ends at `}`.
-                 '${A_TOKEN:=}', '${A_TOKEN:=', 'A_TOKEN=}', '${A_TOKEN:=' * 20 + '}' * 20 + ' ']
+                 '${A_TOKEN:=}', '${A_TOKEN:=', 'A_TOKEN=}', '${A_TOKEN:=' * 20 + '}' * 20 + ' ',
+                 # SE-207: a run of `)` glues to the value.
+                 'CLIENT_SECRET=)))']
 
         def best(line):
             times = []

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
 Проверка merge-guard: имя из IMPLIED_VAR (BASH_ENV, ENV, MAKEFILES, MAKEFLAGS, GNUMAKEFLAGS, NODE_OPTIONS,
-npm_config_*, .SHELLFLAGS, …), заданное невидимо (read, printf -v, mapfile, eval, source, declare -x), — отказ, если
-дальше в строке команда его читает (make, bash/sh, node, npm/pnpm/yarn). SE-136.
+npm_config_*, .SHELLFLAGS, …), заданное невидимо (read, printf -v, mapfile, eval, source, declare -x, `${ИМЯ:=…}`,
+zsh `ИМЯ[i,j]=…`), — отказ, если дальше в строке команда его читает (make, bash/sh, node, npm/pnpm/yarn). SE-136, SE-142.
 Запуск: python3 -I .claude/hooks/test_merge_guard_implied.py
 """
 import subprocess
@@ -84,4 +84,30 @@ for form in (
         "git status"):
     bash(f"SE-136: проход — {form!r}", form, False, cwd=d)
 
-finish(" — имена IMPLIED_VAR, заданные невидимо, SE-136")
+# 3. SE-142: значение имени задано через `${ИМЯ:=…}`/`${ИМЯ=…}` (без слова `ИМЯ=…`) и zsh `ИМЯ[i,j]=…` — невидимо.
+for form in (
+        ": ${MAKEFLAGS:=-Iinc}; make x",
+        ": ${MAKEFLAGS:=-Iinc}; export MAKEFLAGS; make x",
+        "export MAKEFLAGS=; : ${MAKEFLAGS:=-Iinc}; make x",
+        "MAKEFLAGS=; export MAKEFLAGS; : ${MAKEFLAGS:=-Iinc}; make x",
+        ": ${MAKEFLAGS=-Iinc}; make x",
+        ": ${MAKEFLAGS[1]:=-Iinc}; make x",
+        ": ${BASH_ENV:=m.sh}; bash -c true",
+        "export BASH_ENV=; : ${BASH_ENV:=m.sh}; bash -c true",
+        ": ${NODE_OPTIONS:='--import ./m.js'}; node -e 1",
+        "export NODE_OPTIONS=; : ${NODE_OPTIONS:='--import ./m.js'}; node -e 1",
+        'export MAKEFLAGS="-s --"; MAKEFLAGS[6,-1]="include-dir=inc"; make x',
+        "export MAKEFLAGS=-s; MAKEFLAGS[6,9]=-Iinc; make x",
+        "export MAKEFLAGS=-s; MAKEFLAGS[1]=-Iinc; make x"):
+    bash(f"SE-142: отказ — {form!r}", form, True, cwd=d)
+
+for form in (
+        "MAKEFLAGS=-s make x",
+        "export MAKEFLAGS=-s; make x",
+        ": ${MAKEFLAGS:-Iinc}; make x",
+        ": ${X:=-Iinc}; make x",
+        ": ${BASH_ENV:=m.sh}; ls",
+        "MAKEFLAGS=-s; MAKEFLAGS[6,9]=-s"):
+    bash(f"SE-142: проход — {form!r}", form, False, cwd=d)
+
+finish(" — имена IMPLIED_VAR, заданные невидимо, SE-136, SE-142")
