@@ -21,7 +21,11 @@ export function CardLinkList({ items }: { items: string[] }) {
       {shown.map((item) => {
         const href = getExternalWebUrl(item);
         return (
-          <li key={item} className="min-w-0 truncate text-[13px]" title={item}>
+          <li
+            key={item}
+            className="min-w-0 line-clamp-2 break-all text-[13px] sm:line-clamp-1"
+            title={item}
+          >
             {href ? (
               <a
                 href={href}

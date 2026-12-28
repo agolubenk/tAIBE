@@ -1,8 +1,9 @@
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
-import { formatDate, formatDateTime, formatRelativeTime } from "@/lib/format";
+import { formatDate, formatRelativeTime } from "@/lib/format";
 import type { ForestFire } from "./forest-types";
 import { ForestTaskLink } from "./forest-task-link";
+import { RelativeTime } from "./relative-time";
 
 // TB-45 rule 8 (S45-5b): the two reasons a permanent card burns in «Пульс».
 // The fields are additive: an item without `reason` reads as before.
@@ -77,11 +78,11 @@ export function FireWhen({ fire }: { fire: ForestFire }) {
   const className = "ms-auto text-muted-foreground text-xs";
   if (fire.reason === "episode_overdue" && fire.dueAt) {
     return (
-      <span className={className} title={formatDateTime(fire.dueAt)}>
+      <RelativeTime value={fire.dueAt} className={className}>
         {t("workspace:forest.pulse.overdue", {
           when: formatRelativeTime(fire.dueAt),
         })}
-      </span>
+      </RelativeTime>
     );
   }
   if (fire.reason === "review_due" && fire.dueAt) {
@@ -94,10 +95,10 @@ export function FireWhen({ fire }: { fire: ForestFire }) {
     );
   }
   return (
-    <span className={className} title={formatDateTime(fire.createdAt)}>
+    <RelativeTime value={fire.createdAt} className={className}>
       {t("workspace:forest.pulse.since", {
         when: formatRelativeTime(fire.createdAt),
       })}
-    </span>
+    </RelativeTime>
   );
 }

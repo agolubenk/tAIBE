@@ -3,12 +3,13 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { formatDateTime, formatRelativeTime } from "@/lib/format";
+import { formatRelativeTime } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import { getStatusDisplayLabel } from "@/lib/i18n/domain";
 import { FellDialog } from "./fell-dialog";
 import { ForestTaskLink } from "./forest-task-link";
 import type { ForestTree } from "./forest-types";
+import { RelativeTime } from "./relative-time";
 import { TreeBranches } from "./tree-branches";
 
 type TreeRowProps = {
@@ -62,15 +63,14 @@ export function TreeRow({ workspaceId, tree, sectorNames }: TreeRowProps) {
             })}
           </Badge>
           {tree.lease ? (
-            <Badge
-              variant="warning"
-              title={formatDateTime(tree.lease.expiresAt)}
-            >
+            <Badge variant="warning">
               <Lock aria-hidden="true" />
-              {t("workspace:forest.trees.leasedBy", {
-                name: tree.lease.holderName,
-                time: formatRelativeTime(tree.lease.expiresAt),
-              })}
+              <RelativeTime value={tree.lease.expiresAt}>
+                {t("workspace:forest.trees.leasedBy", {
+                  name: tree.lease.holderName,
+                  time: formatRelativeTime(tree.lease.expiresAt),
+                })}
+              </RelativeTime>
             </Badge>
           ) : null}
           {tree.sectorIds.map((sectorId) => {

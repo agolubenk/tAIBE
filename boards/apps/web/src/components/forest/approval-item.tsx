@@ -5,9 +5,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import useDecideApproval from "@/hooks/mutations/forest/use-decide-approval";
 import { cn } from "@/lib/cn";
-import { formatDateTime, formatRelativeTime } from "@/lib/format";
+import { formatRelativeTime } from "@/lib/format";
 import { ApprovalParams } from "./approval-params";
 import { ApprovalSummary } from "./approval-summary";
+import { RelativeTime } from "./relative-time";
 
 const STATUS_VARIANT: Record<string, "success" | "error" | "secondary"> = {
   approved: "success",
@@ -101,11 +102,11 @@ export function ApprovalItem({
           name: approval.requestedByName,
         })}
         {" · "}
-        <span title={formatDateTime(approval.expiresAt)}>
+        <RelativeTime value={approval.expiresAt}>
           {t("workspace:forest.approvals.expires", {
             time: formatRelativeTime(approval.expiresAt),
           })}
-        </span>
+        </RelativeTime>
       </p>
       {pending ? (
         <div className="flex gap-1.5 pt-0.5">

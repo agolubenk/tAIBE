@@ -1,6 +1,6 @@
 import { Bot, Clock, User } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { formatDateTime, formatRelativeTime } from "@/lib/format";
+import { RelativeTime } from "@/components/forest/relative-time";
 import { PropertyRow } from "../properties/property-row";
 import { CardValue } from "./card-value";
 import type { CardLease } from "./card-types";
@@ -34,9 +34,7 @@ export function CardLeaseRows({ lease }: { lease: CardLease | null }) {
       <PropertyRow label={t("tasks:card.lease.until")}>
         <CardValue>
           <Clock aria-hidden="true" className="text-muted-foreground" />
-          <span title={formatDateTime(lease.expiresAt)}>
-            {formatRelativeTime(lease.expiresAt)}
-          </span>
+          <RelativeTime value={lease.expiresAt} />
         </CardValue>
       </PropertyRow>
     </>
