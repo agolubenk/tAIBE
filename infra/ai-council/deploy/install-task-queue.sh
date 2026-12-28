@@ -9,7 +9,7 @@ set -euo pipefail
 
 LABEL=space.hrhelper.task-queue
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
-DIR="$(cd "$(dirname "$0")/../.." && pwd)"            # корень tAIBE
+DIR="$(cd "$(dirname "$0")/../../.." && pwd)"            # корень tAIBE
 TEMPLATE="$(cd "$(dirname "$0")" && pwd)/$LABEL.plist"
 LOG="$HOME/.hr-owner-queue-bot/task-queue.log"
 PYTHON="${TASK_QUEUE_PYTHON:-$(command -v python3)}"
