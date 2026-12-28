@@ -99,12 +99,9 @@ class RespawnTest(unittest.TestCase):
         self.assertEqual(len(events(self.ctx, "nerve.error")), 1)
 
     def test_poll_budget_respawns_once_on_the_reset(self):
-        old = (mock.patch.object(budget, "Meter"), mock.patch.object(sources, "active_roles", return_value=["coord"]),
-               mock.patch.object(wake, "start"), mock.patch.object(wake, "step"),
-               mock.patch.object(respawn, "on_reset"))
-        with old[0] as meter_cls, old[1], old[2], old[3], old[4] as on_reset:
-            meter_cls.return_value.update.return_value = []
-            meter_cls.return_value.total.return_value = 0.0
+        with mock.patch.object(sources, "active_roles", return_value=["coord"]), \
+                mock.patch.object(wake, "start"), mock.patch.object(wake, "step"), \
+                mock.patch.object(respawn, "on_reset") as on_reset:
             ctx = Ctx(self.root.name, self.root.name)
             ctx.state = {"budget": {"meter": {}, "waves": [], "limit": dict(LIM), "checked": "", "warned": "",
                                     "calibrated": "x"}}
