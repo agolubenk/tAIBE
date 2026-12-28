@@ -38,6 +38,7 @@ class EgressTest(unittest.TestCase):
             f"token={FAKE_JWT}",
             "ghp_" + "a" * 36,
             "Контакт: ivan.petrov@example.com, +375 (29) 123-45-67",
+            "Карта: 4111 1111 1111 1111",
             "password: hunter2hunter2",
             "  password: string;",
             "db_password=s3cr3t",
@@ -46,11 +47,12 @@ class EgressTest(unittest.TestCase):
         self.assertIn("process.env.OPENAI_API_KEY", out)
         self.assertIn("apiKey: string", out)
         for leak in ("sk-ant-abc", "abcdefghijklmnop123456", "Sup3rS3cret", "eyJhbGci", "ghp_aaaa", "ivan.petrov",
-                     "123-45-67", "hunter2", "s3cr3t"):
+                     "123-45-67", "4111 1111", "hunter2", "s3cr3t"):
             self.assertNotIn(leak, out, leak)
         self.assertIn("password: string;", out)
         self.assertIn("postgresql://app:<пароль>@postgres:5432/hr", out)
-        self.assertGreaterEqual(sum(n.values()), 8)
+        self.assertIn("Карта: <карта>", out)
+        self.assertGreaterEqual(sum(n.values()), 9)
 
     def test_private_key_block(self):
         out, n = egress.mask("x\n-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\nBBBB\n-----END OPENSSH PRIVATE KEY-----\ny")

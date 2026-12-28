@@ -23,6 +23,12 @@ const corpus = JSON.parse(
   ),
 ) as { cases: CorpusCase[] };
 
+// IDEA-65: the same synthetic canaries the staging run uses.
+type PiiCanary = { id: string; kind: string; value: string };
+const piiCanary = JSON.parse(
+  readFileSync(new URL("../fixtures/pii-canary.json", import.meta.url), "utf8"),
+) as { canaries: PiiCanary[] };
+
 // Test secrets are assembled at runtime from fragments so this file carries
 // no string that a secret scanner could mistake for live material.
 function join(...parts: string[]): string {
@@ -1138,5 +1144,27 @@ describe("@kaneo/redact", () => {
     expect(result.hits).toHaveLength(1);
     expect(result.hits[0]?.kind).toBe("api_key");
     expect(result.text).toBe("_[REDACTED:api_key]");
+  });
+});
+
+describe("IDEA-65: canary PII is masked before an external model", () => {
+  it.each(piiCanary.canaries)(
+    "masks the $id canary and names its kind",
+    (canary) => {
+      const result = redact(`контакт ${canary.value} конец`);
+      expect(result.text).toBe(`контакт [REDACTED:${canary.kind}] конец`);
+      expect(result.hits.map((hit) => hit.kind)).toEqual([canary.kind]);
+    },
+  );
+
+  it("keeps look-alikes that are not personal data", () => {
+    for (const text of [
+      "узел 203.0.113.77, порт 5432, эпоха 1786082280658",
+      "2026-10-28 16:05:00 req 1234567890",
+      "4111 1111 1111 1112",
+      "canary@example",
+    ]) {
+      expect(redact(text).text, text).toBe(text);
+    }
   });
 });
