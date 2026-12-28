@@ -35,10 +35,18 @@ export async function listCardWorkers(
         name: taskLeaseTable.holderName,
         kind: taskLeaseTable.holderKind,
         until: taskLeaseTable.expiresAt,
+        step: sessionWorkStateTable.step,
       })
       .from(taskLeaseTable)
       .innerJoin(taskTable, eq(taskTable.id, taskLeaseTable.taskId))
       .innerJoin(projectTable, eq(projectTable.id, taskTable.projectId))
+      .leftJoin(
+        sessionWorkStateTable,
+        and(
+          eq(sessionWorkStateTable.workspaceId, workspaceId),
+          eq(sessionWorkStateTable.actorId, taskLeaseTable.holderId),
+        ),
+      )
       .where(and(inProject, gt(taskLeaseTable.expiresAt, now)))
       .limit(PAGE_MAX),
     db

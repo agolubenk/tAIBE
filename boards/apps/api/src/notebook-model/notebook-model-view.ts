@@ -4,6 +4,7 @@ import {
   effectiveNotebookModel,
   type ModelPointSettings,
 } from "./effective-notebook-model";
+import { chainVersion, readStoredNotebookModel } from "./notebook-model-store";
 import { canSealSecrets } from "./secret-box";
 import { usageByWorkspace } from "./usage-by-workspace";
 
@@ -27,8 +28,9 @@ function callsByPoint(
 }
 
 export async function notebookModelView() {
+  const stored = await readStoredNotebookModel();
   const [settings, byModel, usage] = await Promise.all([
-    effectiveNotebookModel(),
+    effectiveNotebookModel(stored),
     cloudCallsByModelToday(),
     usageByWorkspace(),
   ]);
@@ -59,6 +61,7 @@ export async function notebookModelView() {
       callsToday: pointCalls.get(point.id) ?? 0,
       failsSinceStart: failsSinceStart(point.id),
     })),
+    chainVersion: chainVersion(stored.chain),
     usage,
   };
 }

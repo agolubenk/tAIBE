@@ -513,6 +513,30 @@ GIT_OPT = (rf"(?:{INTERP_SEP}(?:{GIT_VALUE_OPT})(?:[\"']?[,\s\[\]]+|=)(?:{GIT_VA
 # с каждого `git` заново (10 000 повторов — 7,9 с). Цепочка длиннее — push (лишний отказ дешевле пропуска).
 GIT_OPTS_MAX = 32
 GIT_PUSH = re.compile(rf"\bgit{GIT_OPT}{{0,{GIT_OPTS_MAX}}}{INTERP_SEP}push\b|\bgit{GIT_OPT}{{{GIT_OPTS_MAX}}}", re.I)
+# `git config alias.<имя> …` из кода (SE-146): значение с push или `!` — псевдоним-заготовка обхода, как у
+# classify_git. Ключ и значение ищутся в окне после `config`: дальше по скрипту — уже другая команда.
+GIT_CONFIG = re.compile(rf"\bgit{GIT_OPT}{{0,{GIT_OPTS_MAX}}}{INTERP_SEP}config\b", re.I)
+GIT_ALIAS_KEY = re.compile(r"\balias\.[^\s\"',;)\]\[=]+", re.I)
+GIT_ALIAS_VALUE = re.compile(r"[^\"'\n)\]\[;]+")
+
+
+def interp_alias_config(blob):
+    """Псевдоним git с push или `!` заводится из кода (`git config alias.*`, в том числе `--add`, `--replace-all`,
+    `set`): как `config_bypass` для shell, это заготовка обхода — отказ."""
+    if "alias." not in blob.lower():
+        return None
+    for m in GIT_CONFIG.finditer(blob):
+        tail = blob[m.end():m.end() + 300]
+        k = GIT_ALIAS_KEY.search(tail)
+        if not k:
+            continue
+        rest = re.sub(rf"^{INTERP_SEP}+", "", tail[k.end():])
+        if rest.startswith("!"):
+            return MAIN_WRITE
+        v = GIT_ALIAS_VALUE.match(rest)
+        if v and re.search(r"\bpush\b", v.group(0), re.I):
+            return MAIN_WRITE
+    return None
 
 # Код python/node: имя защищённой ветки в assert, тесте или списке констант — не цель push (SE-147). Целью считается
 # имя в операторе push и в том, что связано с ним именами и настройками git (`branch = "main"`, `cmd.append("main")`).
@@ -717,6 +741,8 @@ def classify_interp(a, cwd="."):
         return DEPLOY
     if GIT_PUSH.search(blob) and (re.search(r"(?<![\w-])--(all|mirror)\b", blob) or
                                   code_push_targets(blob, cwd)):
+        return MAIN_WRITE
+    if interp_alias_config(blob):
         return MAIN_WRITE
     if interp_anchor(blob):
         return ANCHOR_WRITE

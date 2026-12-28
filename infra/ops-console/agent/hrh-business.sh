@@ -202,8 +202,59 @@ case "${1:-}" in
       )
       select count(*) from x where jsonb_typeof(j) = 'object' and coalesce(j ->> 'activeSystem', '') <> 'sandbox' and $cond" ;;
 
+  # ── PII-маскер (T-291, IDEA-66) ─────────────────────────────────────────────
+  # След маскера — metadata_json -> 'piiMasking' строк ai_task_audit_logs: mode (shadow|enforce), counts по видам
+  # (email, phone, telegram, profile_link, document, card, iban, secret) и taskId. Значений ПДн в журнале нет —
+  # только счётчики. За последний час; нет следа — 0 (маскер выключен или ещё не включён), а не сбой.
+  # Режим enforce с вызовами и нулём детекций — тревога: детекторы перестали ловить.
+  pii_mask_enforce_silent)
+    pg_value "with h as (
+        select metadata_json -> 'piiMasking' m from ai_task_audit_logs
+        where created_at > now() - interval '1 hour'
+          and jsonb_typeof(metadata_json -> 'piiMasking') = 'object'
+      )
+      select case when count(*) filter (where m ->> 'mode' = 'enforce') > 0
+        and coalesce(sum((select coalesce(sum(case when v ~ '^[0-9]+$' then v::bigint else 0 end), 0)
+          from jsonb_each_text(coalesce(m -> 'counts', '{}'::jsonb)) e(k, v))), 0) = 0
+      then 1 else 0 end from h" ;;
+  # Подозрительный всплеск: за час ≥ 25 детекций и больше, чем в 5 раз превышен средний час за прошлые сутки.
+  pii_mask_spike)
+    pg_value "with x as (
+        select created_at, coalesce((select coalesce(sum(case when v ~ '^[0-9]+$' then v::bigint else 0 end), 0)
+          from jsonb_each_text(coalesce(metadata_json -> 'piiMasking' -> 'counts', '{}'::jsonb)) e(k, v)), 0) n
+        from ai_task_audit_logs
+        where created_at > now() - interval '25 hours'
+          and jsonb_typeof(metadata_json -> 'piiMasking') = 'object'
+      ), s as (
+        select coalesce(sum(n) filter (where created_at > now() - interval '1 hour'), 0) recent,
+               coalesce(sum(n) filter (where created_at <= now() - interval '1 hour'), 0) prev
+        from x
+      )
+      select case when recent >= 25 and recent > 5 * prev / 24.0 then 1 else 0 end from s" ;;
+  # Итог за час одной строкой JSON: всего детекций, вызовов в enforce, счётчики по видам и топ задач.
+  pii_mask_summary)
+    pg_value "with h as (
+        select task_id, metadata_json -> 'piiMasking' m from ai_task_audit_logs
+        where created_at > now() - interval '1 hour'
+          and jsonb_typeof(metadata_json -> 'piiMasking') = 'object'
+      ), c as (
+        select h.task_id, e.key kind, case when e.value ~ '^[0-9]+$' then e.value::bigint else 0 end n
+        from h cross join lateral jsonb_each_text(coalesce(h.m -> 'counts', '{}'::jsonb)) e
+      ), k as (
+        select kind, sum(n) n from c group by kind
+      ), t as (
+        select task_id, sum(n) n from c group by task_id
+      )
+      select (jsonb_build_object(
+          'pii_mask_detections_1h', (select coalesce(sum(n), 0) from c),
+          'pii_mask_enforce_calls_1h', (select count(*) from h where m ->> 'mode' = 'enforce')
+        )
+        || coalesce((select jsonb_object_agg('pii_kind_' || kind || '_1h', n) from k where n > 0), '{}'::jsonb)
+        || coalesce((select jsonb_object_agg('pii_task_' || left(regexp_replace(task_id, '[^A-Za-z0-9_]', '_', 'g'), 28) || '_1h', n)
+          from (select task_id, n from t where n > 0 order by n desc, task_id limit 10) z), '{}'::jsonb))::text" ;;
+
   *)
-    echo "использование: $0 companies|users|db_size_mb|stt_failed_1h|stt_diarization_failed_1h|stt_stuck|stt_orphaned|stt_queue_waiting|stt_queue_stalled|tg_api_5xx_pct|tg_api_503_pct|tg_evictions_1h|tg_subs_coverage_pct|redis_queue_mem_pct|hf_refresh_rejected|hf_refresh_errors_6h" >&2
+    echo "использование: $0 companies|users|db_size_mb|stt_failed_1h|stt_diarization_failed_1h|stt_stuck|stt_orphaned|stt_queue_waiting|stt_queue_stalled|tg_api_5xx_pct|tg_api_503_pct|tg_evictions_1h|tg_subs_coverage_pct|redis_queue_mem_pct|hf_refresh_rejected|hf_refresh_errors_6h|pii_mask_enforce_silent|pii_mask_spike|pii_mask_summary" >&2
     exit 2
     ;;
 esac

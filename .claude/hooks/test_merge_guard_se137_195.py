@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Проверка merge-guard: карточки обхода и недоразбора SE-137, SE-149, SE-150, SE-177, SE-178, SE-180, SE-182, SE-184,
+Проверка merge-guard: карточки обхода и недоразбора SE-137, SE-143, SE-149, SE-150, SE-177, SE-178, SE-180, SE-182, SE-184,
 SE-185, SE-193, SE-195. Запуск: python3 -I .claude/hooks/test_merge_guard_se137_195.py
 """
 import sys
@@ -15,6 +15,12 @@ for form in ('X="gh pr merge 1"; echo "$X"', 'X="gh"; "$X pr merge 1"', 'X="gh p
     bash(f"SE-137: в кавычках значение не делится: {form!r}", form, False)
 bash("SE-137: без кавычек значение делится на команду", 'X="gh pr merge 1"; $X', True)
 bash("SE-137: аргументы из $X без кавычек", 'X="pr merge 1"; gh $X', True)
+
+# SE-143: значение присваивания shell на слова не делит — команда после B=${A} не теряется
+for form in ('MAKEFLAGS="-s --"; MAKEFLAGS=${MAKEFLAGS}include-dir=inc make -C sub x',
+             'A="x y"; B=${A} gh pr merge 1', 'A="x y"; B=${A} git push origin main'):
+    bash(f"SE-143: присваивание с пробелом не прячет команду: {form!r}", form, True)
+bash("SE-143: присваивание с пробелом, безопасная команда", 'A="x y"; B=${A} echo y', False)
 
 # SE-149: разделитель, склеенный с редиректом, кончает команду до следующей
 for form in ("echo a;>/tmp/x gh pr merge 1", "cd /tmp; </dev/null echo ok;>/tmp/x gh pr merge 1",

@@ -36,6 +36,11 @@ import {
 
 const RECENT_MAX = 300;
 const NAMED_MAX = 200;
+let namedLimit = NAMED_MAX * 2;
+// Only for tests: a small limit instead of NAMED_MAX * 2. null — the default.
+export function setNamedLimitForTests(value: number | null) {
+  namedLimit = value ?? NAMED_MAX * 2;
+}
 const ABANDONED_MAX = 1000;
 const ABANDONED_AFTER_MS = 24 * 60 * 60 * 1000;
 // The page takes an upper-case key only (CARD_KEY in the queue page).
@@ -125,9 +130,9 @@ async function productCards(
   products: Map<string, string>,
   where: SQL | undefined,
   limit: number,
-): Promise<RecentCard[]> {
+): Promise<{ cards: RecentCard[]; hitLimit: boolean }> {
   const workspaceIds = [...products.keys()];
-  if (workspaceIds.length === 0) return [];
+  if (workspaceIds.length === 0) return { cards: [], hitLimit: false };
   const rows = await db
     .select({
       workspaceId: projectTable.workspaceId,
@@ -173,7 +178,7 @@ async function productCards(
       level: (bug ? row.severity : PRIORITY[row.priority]) ?? "",
     });
   }
-  return cards;
+  return { cards, hitLimit: rows.length >= limit };
 }
 
 // F8: cards of the mapped workspaces that moved to in-progress or in-review,
@@ -195,25 +200,41 @@ function recent(products: Map<string, string>, since: Date) {
       ),
     ),
     RECENT_MAX,
-  );
+  ).then(({ cards }) => cards);
 }
 
 // TB-107: the cards the owner named, by key, in one query; a key that no
-// mapped workspace has is dropped.
+// mapped workspace has is dropped. Exact (number, slug) pairs, not a
+// cartesian product of all numbers and slugs.
 function named(products: Map<string, string>, keys: string[]) {
-  const parts = keys.slice(0, NAMED_MAX).map(splitKey);
+  const wanted = new Set(
+    keys.slice(0, NAMED_MAX).map((key) => key.toUpperCase()),
+  );
+  const pairs = new Map<string, { slug: string; number: number }>();
+  for (const key of wanted) {
+    const pair = splitKey(key);
+    pairs.set(`${pair.slug}:${pair.number}`, pair);
+  }
+  const parts = [...pairs.values()];
   if (parts.length === 0) return Promise.resolve([]);
+  const limit = namedLimit;
   return productCards(
     products,
-    and(
-      inArray(taskTable.number, [...new Set(parts.map((key) => key.number))]),
-      inArray(sql`lower(${projectTable.slug})`, [
-        ...new Set(parts.map((key) => key.slug)),
-      ]),
+    or(
+      ...parts.map((part) =>
+        and(
+          eq(taskTable.number, part.number),
+          eq(sql`lower(${projectTable.slug})`, part.slug),
+        ),
+      ),
     ),
-    NAMED_MAX * 2,
-  ).then((cards) => {
-    const wanted = new Set(keys.map((key) => key.toUpperCase()));
+    limit,
+  ).then(({ cards, hitLimit }) => {
+    if (hitLimit) {
+      console.warn(
+        `owner-queue plan store: named cards hit the limit ${limit}; some named cards are missing`,
+      );
+    }
     return cards.filter((card) => wanted.has(card.key));
   });
 }

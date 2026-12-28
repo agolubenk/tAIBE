@@ -18,6 +18,14 @@ describe("API integration: who works on a project's cards", () => {
       "backend s-1",
     );
     expect(lease.status).toBe(200);
+    const holderState = await forest.agentApi(
+      "PUT",
+      `/forest/${forest.workspace.id}/work-state`,
+      { step: "Переносит карточку" },
+      {},
+      "backend s-1",
+    );
+    expect(holderState.status).toBe(200);
     const state = await forest.agentApi(
       "PUT",
       `/forest/${forest.workspace.id}/work-state`,
@@ -43,7 +51,11 @@ describe("API integration: who works on a project's cards", () => {
     );
     expect(byTask.size).toBe(2);
     expect(byTask.get(held.id)).toMatchObject({
-      holder: { name: "backend s-1", kind: "agent" },
+      holder: {
+        name: "backend s-1",
+        kind: "agent",
+        step: "Переносит карточку",
+      },
       session: null,
       executor: "backend s-1",
     });

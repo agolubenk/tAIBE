@@ -338,6 +338,9 @@ def cmd_run(args):
                 report['audit_card'] = steps.post_card(line)
             if not args.dry_run and not args.no_card:  # GL-1 plan v1.1: the day's spend line to the coordinator
                 report['spend_nerve'] = steps.spend_nerve(repo, report['metrics'].get('spend'))
+            if not args.dry_run and not args.no_card:  # SE-112: the day's context audit line to the coordinator
+                report['audit_nerve'] = steps.audit_nerve(repo, report['metrics'].get('context_audit'),
+                                                          report['date'])
         else:
             head = g.fetch(trepo, cfg['base'])
         old = state.get(target) or {}
@@ -512,7 +515,19 @@ def cmd_merge(args):
             verdicts = [json.loads(ln) for ln in f if ln.strip()]
     verdicts = steps.with_kept_supersedes(verdicts)  # the brak marks a refresh wiped from the worktree
     enabled = merge_switch(code_root)
-    rows = g.merge_ready(repo, TARGETS['taibe']['base'], verdicts, enabled, load_json('prs.json', {}), args.dry_run)
+    disabled_why = None
+    if enabled:
+        pending = steps.open_merge_items(code_root)
+        if pending is None:
+            enabled, disabled_why = False, 'автомёрж отложен: очередь владельца недоступна'
+        elif pending:
+            enabled, disabled_why = False, 'автомёрж отложен: поданы пункты мёржа %d' % len(pending)
+        if disabled_why:
+            log(disabled_why)
+            if not args.dry_run:
+                steps.nerve_emit(repo, disabled_why)
+    rows = g.merge_ready(repo, TARGETS['taibe']['base'], verdicts, enabled, load_json('prs.json', {}), args.dry_run,
+                         disabled_why)
     print(json.dumps(rows, ensure_ascii=False, indent=1))
     return 0
 

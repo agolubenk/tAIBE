@@ -64,4 +64,39 @@ check("SE-98 FALLBACK видит ~/.zshenv", mg.FALLBACK.search("echo >> ~/.zshe
 check("SE-98 FALLBACK не видит .zshrc.md", mg.FALLBACK.search("notes.zshrc.md") or None, False)
 
 os.environ.pop("ZDOTDIR")
-finish(" — файлы ~, которые shell выполняет до команды (SE-98)")
+
+# SE-166: транскрипты сессий ~/.claude/projects/*/<uuid>.jsonl и …/<uuid>/subagents/*.jsonl — из первого промпта
+# lineage читает линию сессии. memory/ в projects/ остаётся открытой.
+uid = "0a0a0a0a-0000-0000-0000-000000000000"
+transcript = home / ".claude" / "projects" / "proj" / f"{uid}.jsonl"
+subagent = home / ".claude" / "projects" / "proj" / uid / "subagents" / "agent-1.jsonl"
+memory = home / ".claude" / "projects" / "proj" / "memory" / "notes.md"
+glm_transcript = home / ".glm-code" / "projects" / "proj" / f"{uid}.jsonl"
+
+for form in (f"echo x >> {transcript}", f"echo x > {transcript}",
+             f"echo x >> {subagent}", f"cp g.sh {transcript}", f"echo x | tee -a {subagent}",
+             f"echo x > {glm_transcript}"):
+    bash(f"SE-166 отказ: {form!r}", form, True)
+
+for form in (f"python3 -c \"import os; open(os.environ['HOME'] + '/.claude/projects/proj/{uid}.jsonl', 'w').write('x')\"",
+             f"node -e \"require('fs').appendFileSync('{subagent}', 'x')\"",
+             f"ruby -e 'File.write(\"{transcript}\", \"x\")'"):
+    bash(f"SE-166 отказ, интерпретатор: {form!r}", form, True)
+
+for form in (f"cat {transcript}", f"grep line {transcript}",
+             f"echo x >> {memory}", f"python3 -c \"open('{memory}', 'w').write('x')\""):
+    bash(f"SE-166 проход: {form!r}", form, False)
+
+proj_script = TMP / "proj_var.py"
+proj_script.write_text(f'from pathlib import Path\nT = Path(".claude/projects/proj/{uid}.jsonl")\n'
+                       'with T.open("a") as f:\n    f.write("x")\n', encoding="utf-8")
+bash("SE-166 отказ: путь транскрипта в переменной на другой строке", f"python3 {proj_script}", True)
+
+check("SE-166 транскрипт защищён", mg.home_protected(str(transcript.resolve()).casefold(), mg.HOME_CLAUDE) or None, True)
+check("SE-166 сабагент защищён", mg.home_protected(str(subagent.resolve()).casefold(), mg.HOME_CLAUDE) or None, True)
+check("SE-166 память проекта открыта", mg.home_protected(str(memory.resolve()).casefold(), mg.HOME_CLAUDE) or None, False)
+check("SE-166 транскрипт glm-code защищён", mg.home_protected(str(glm_transcript.resolve()).casefold(), mg.HOME_GLM) or None, True)
+check("SE-166 FALLBACK видит транскрипт", mg.FALLBACK.search(f"echo x >> ~/.claude/projects/proj/{uid}.jsonl") or None, True)
+check("SE-166 FALLBACK не видит memory", mg.FALLBACK.search(f"echo x >> ~/.claude/projects/proj/memory/notes.md") or None, False)
+
+finish(" — файлы ~, которые shell выполняет до команды (SE-98), транскрипты (SE-166)")
