@@ -670,14 +670,14 @@
     var countType = function(t){ return INBOX.filter(function(x){ return x.type === t && inboxStatus(x) === 'new'; }).length; };
     var cards = list.length ? '<div class="ib-grid">' + list.map(function(x){
       var s = inboxStatus(x);
-      var actions = s === 'new' ?
+      var actions = '<button class="btn" type="button" data-ib-open="' + x.id + '">Открыть</button>' + (s === 'new' ?
         '<button class="btn primary" type="button" data-ib="work" data-id="' + x.id + '">Взять в работу</button>' +
         '<button class="btn" type="button" data-ib="queue" data-id="' + x.id + '">В очередь</button>' +
         '<button class="btn" type="button" data-ib="later" data-id="' + x.id + '">Потом</button>' +
         '<button class="btn" type="button" data-ib="reject" data-id="' + x.id + '">Отклонить</button>' :
         '<span style="font-size:12px;color:var(--muted)">' + esc(IB_STATUS[s] || s) + ' · можно вернуть кнопкой «Очередь»</span>' +
-        (s === 'reject' ? '<button class="btn" type="button" data-ib="queue" data-id="' + x.id + '">В очередь</button>' : '');
-      return '<article class="ib-card" data-ib-card="' + x.id + '">' +
+        (s === 'reject' ? '<button class="btn" type="button" data-ib="queue" data-id="' + x.id + '">В очередь</button>' : ''));
+      return '<article class="ib-card" data-ib-card="' + x.id + '" data-ib-open="' + x.id + '">' +
         '<div class="ib-top"><span class="badge-p ' + (x.sev === 'critical' ? 'urgent' : x.sev === 'high' ? 'high' : x.sev === 'low' ? 'low' : 'medium') + '">' + esc(IB_TYPES[x.type]) + '</span>' +
         '<span class="badge-p low">' + esc(prodName(x.product)) + '</span>' +
         '<span class="ib-status">' + esc(IB_STATUS[s] || s) + ' · ' + esc(x.at) + '</span></div>' +
@@ -1467,6 +1467,18 @@
 
   function itemAgeH(ts) { return ts ? (Date.now() - ts) / 3600000 : 0; }
 
+
+  function fillMemos() {
+    var memos = LIVE.work.filter(function (w) { return w && w.data && w.data.kind === 'memo'; });
+    if (!memos.length) return;
+    var html = memos.slice(0, 12).map(function (w) {
+      var title = String(w.data.name || w.data.title || 'Памятка').slice(0, 120);
+      var body = String(w.data.body || '').slice(0, 4000).replace(/[&<>]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]; }).replace(/\n/g, '<br>');
+      return '<div class="memo"><b>' + title + '</b>' + body + '</div>';
+    }).join('');
+    if (typeof DIALOGS !== 'undefined' && DIALOGS.memos) DIALOGS.memos.body = html;
+  }
+
   /* ── загрузка данных ─────────────────────────────────────────────── */
   function loadLive() {
     if (LIVE.loading) { LIVE.again = true; return; }
@@ -1518,6 +1530,7 @@
       NOTIFS = answersInfo().sort(function (a, b) { return b.at - a.at; }).slice(0, 4).map(function (a, i) {
         return { id: 'n' + i, kind: 'success', title: 'Ответ сохранён', desc: (LIVE.items.filter(function (x) { return x.id === a.id; })[0] || {}).data ? ((LIVE.items.filter(function (x) { return x.id === a.id; })[0]).data.title || a.id) : a.id, at: fmtAge(a.at), read: false };
       });
+      fillMemos();
       LIVE.loaded = true;
       LIVE.err = false;
       showLiveError(false);
@@ -2285,6 +2298,33 @@
     }
   }, true);
 
+
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    if (t.closest('[data-compose]')) { e.preventDefault(); openDlg('compose'); return; }
+    var openBtn = t.closest('[data-ib-open]');
+    if (openBtn) {
+      e.preventDefault();
+      var id = openBtn.dataset.ibOpen;
+      state.page = 'queue';
+      state.filter = 'inbox';
+      currentId = id;
+      save();
+      renderAll();
+      try { history.replaceState(null, '', '#item=' + encodeURIComponent(id)); } catch (er) {}
+      return;
+    }
+    var card = t.closest('[data-ib-card]');
+    if (card && !t.closest('button') && !t.closest('select') && !t.closest('input') && !t.closest('a')) {
+      var cid = card.dataset.ibCard;
+      state.page = 'queue';
+      state.filter = 'inbox';
+      currentId = cid;
+      save();
+      renderAll();
+    }
+  }, true);
   loadLive();
   setInterval(function () { if (!document.hidden) loadLive(); }, 12000);
   window.addEventListener('hashchange', function () { setTimeout(function () { if (/[#&]item=/.test(location.hash)) { applyHash(); renderAll(); } }, 30); });
