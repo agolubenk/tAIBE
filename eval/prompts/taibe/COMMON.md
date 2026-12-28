@@ -48,9 +48,6 @@ TB «t-boards» `mf6jpr5wftbgr3z93lvw807v`, SE «supertick-eval» `tl3j7yc2mc7ly
 ## On every step
 
 - After each step: `work_state_write <key>-taibe` and `forest_set_work_state`.
-- On leaving or handing off, close your own claude-mem work_state list: remaining items get `status: "dropped"`
-  (or `done`); work passed to a live session gets `handed_to <line>` in `note`. Never close another session's
-  list: open lists of closed sessions are what a new session reads on start (SE-34).
 - Work in `worktrees/<track>/<topic>`. Do not commit in the main checkout.
 - Next card: when your card goes to review or merges, run `python3 -I eval/tools/queue_focus.py --plan --product
   taibe`. Take the first item and its lease (`forest_acquire_lease`). If the lease is taken, take the next item.

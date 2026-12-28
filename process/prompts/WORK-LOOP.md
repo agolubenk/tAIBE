@@ -88,8 +88,7 @@ TB-171 → lease → code → gates → PR → «Сделано: TB-171 → PR #
   calls is not the cost; the bytes of the answers are. The label env caps (`MAX_MCP_OUTPUT_TOKENS`,
   `CLAUDE_CODE_AUTO_COMPACT_WINDOW`) are the last line, not permission to skip the caps.
 - Before a long job, write `work_state_write`: the task, the step, the next step. Update it at each step. A
-  successor reads it first. On close, close your own list: remaining items get `status: "dropped"`/`done`,
-  handed-off work gets `handed_to <session>` in `note`; never touch another session's list (SE-34).
+  successor reads it first.
 - If the API returns `400 [1210]` (Z.AI: invalid request parameters) two times, write `work_state`, then start a new
   session (`/clear`). The new session continues from `work_state`.
 
