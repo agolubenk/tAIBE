@@ -127,7 +127,8 @@ projects and their worktrees `<root>/<topic>`, filtered in the SQL before the 50
 is not `tAIBE`. Without them every project is read. The app sends the workspace's roots derived from its product in
 `WORKSPACE_PRODUCTS` through the registry (`instances/<slug>.json`, mounted at `/app/instances`) and, for a workspace
 without them, asks nothing and answers `reason: "no-product-map"`. The old `CLAUDE_MEM_PROJECTS` is still read as an
-override for one more release (TB-207) and logs one line that it is deprecated.
+override for one more release (TB-207) and logs one line that it is deprecated; its compose default keeps only
+Financial terminal, whose product has no entry in `instances/` yet.
 10 requests a second, then 429. 503 `{error}` with
 `unavailable` (no database yet), `schema_changed` (the file is not a database, or claude-mem changed its tables) or
 `busy` (locked). The database is

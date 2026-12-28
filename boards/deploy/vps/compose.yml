@@ -86,8 +86,9 @@ services:
       INSTANCES_DIR: /app/instances
       # Deprecated overrides (TB-58, TB-102, TB-106, TB-160), read for one
       # more release: WORKSPACE_PRODUCTS replaces them. Each logs one line
-      # that it is deprecated.
-      CLAUDE_MEM_PROJECTS: ${CLAUDE_MEM_PROJECTS:-}
+      # that it is deprecated. Financial terminal keeps its memory root here
+      # until its product has an entry in instances/.
+      CLAUDE_MEM_PROJECTS: ${CLAUDE_MEM_PROJECTS:-tn34un5k8phqk9bs3wlj37qj=terminal}
       OQ_URL: ${OQ_URL:-}
       OQ_TOKEN_NAME: ${OQ_TOKEN_NAME:-}
       OQ_WORKSPACE_PRODUCTS: ${OQ_WORKSPACE_PRODUCTS:-}
