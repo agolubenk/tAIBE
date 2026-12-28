@@ -1,0 +1,36 @@
+Продукт taibe. Окно 24.11 05:00 – 28.11 05:00: сессий 56 (+ субагентов 0), вызовов 3608, $270.4, средний контекст 161,014; модели: claude-opus-5-5 3535, <synthetic> 73
+1. Деньги: чтение кэша $113.5 (42.0%) · запись кэша 1 ч $107.2 (39.7%) · выход $49.7 (18.4%) · вход $0.0 (0.0%) · запись кэша 5 мин $0.0 (0.0%)
+   Холодные вызовы по причине: пауза ≥ 60 мин 25 = $28.9 (10.7%) · ToolSearch 13 = $16.2 (6.0%) · сжатие 12 = $6.2 (2.3%) · прочее 4 = $5.9 (2.2%) · старт 18 = $4.7 (1.7%) · пауза 5–60 мин 1 = $1.6 (0.6%)
+2. Что лежит в контексте: n · токены · хвост · $ хвоста по чтению кэша Opus
+   результат:Bash                       2676 ·  1,009,736 ·     74,536,674 · $   14.9
+   вложение:instructions                  34 ·    324,829 ·     22,050,324 · $    4.4
+   результат:mcp:plugin_claude-mem_mcp-search    171 ·    177,655 ·     21,835,378 · $    4.4
+   вложение:nested_memory                 65 ·    199,362 ·     19,143,995 · $    3.8
+   хук:SessionStart                       34 ·     86,523 ·      9,205,039 · $    1.8
+   вложение:skill_listing                 40 ·     91,805 ·      9,075,240 · $    1.8
+   результат:mcp:hub:t-boards            532 ·    131,446 ·      8,704,917 · $    1.7
+   результат:mcp:owner-queue              85 ·     30,454 ·      2,487,105 · $    0.5
+   результат:Read                         55 ·     40,973 ·      2,351,511 · $    0.5
+   хук:PreToolUse                        323 ·     22,711 ·      2,051,362 · $    0.4
+   сообщение:монитор/фон                 151 ·     18,484 ·        940,548 · $    0.2
+   хук:UserPromptSubmit                  427 ·     10,407 ·        770,468 · $    0.2
+   результат:Edit                        159 ·      7,849 ·        451,943 · $    0.1
+   результат:Write                       127 ·      8,042 ·        434,840 · $    0.1
+   результат:mcp:plugin_context-mode_context-mode      8 ·     10,384 ·        411,453 · $    0.1
+   результат:Monitor                      67 ·      5,990 ·        409,990 · $    0.1
+   итого хвост учтённого $35.1 из чтения кэша $113.5
+3. UserPromptSubmit по причине хода: человек/прочее 192/7,178т · монитор/фон 203/2,813т · сжатие 18/234т · сообщение 14/182т
+   Источники вставок хуков (событие, первый тег): SessionStart/context_window_protection 25/70,798т · SessionStart/persisted-output 9/15,725т · PreToolUse/context_guidance 33/9,513т · PreToolUse/без тега 281/9,501т · UserPromptSubmit/без тега 380/4,940т · UserPromptSubmit/grill-task-auto 46/4,600т · PreToolUse/claude-mem-retrieved-data 9/3,697т · UserPromptSubmit/dams-context 1/867т
+4. nested_memory по файлу (n · токены · из них повтор в том же контексте); повторы всего 14,938т
+   .claude/rules/07-worktrees.md                          20 ·   119,760 ·         0
+   .claude/rules/17-notion-board.md                        6 ·    30,685 ·         0
+   .claude/rules/04-type-safety.md                        22 ·    30,005 ·    14,938
+   .claude/rules/00-antipatterns.md                       15 ·    15,750 ·         0
+   docs/plans/CLAUDE.md                                    1 ·     1,631 ·         0
+   docs/CLAUDE.md                                          1 ·     1,531 ·         0
+   instructions по файлу (токены за окно): ~/.claude/projects/-Users-agolubenko-Desktop-Development-tAIBE/memory/MEMORY.md 91,691 · ~/.claude/CLAUDE.md 83,606 · CLAUDE.md 61,064 · .claude/rules/01-base.md 37,400 · .claude/rules/00-task-ingress.md 27,132 · .claude/rules/00-agent-comms.md 16,796 · .claude/rules/90-team-t3.md 7,140
+5. Инструменты: Bash 2677, mcp:hub:t-boards 532, mcp:plugin_claude-mem_mcp-search 171, Edit 159, Write 127, mcp:owner-queue 85, ToolSearch 78, Monitor 67, Read 55, SendMessage 12, mcp:plugin_context-mode_context-mode 8, TaskStop 2, ctx_execute_file 1
+   скиллы: —
+6. Первый вызов сессии: мин 0 · медиана 42,494 · макс 48,767 (сессий 21)
+7. Наблюдатель claude-mem (общий для продуктов): сессий 204, вызовов 204, $1.7 по прайсу; модели: claude-haiku-5-5 203, <synthetic> 1
+8. Поколение по окну (наибольший контекст сессии без субагентов): ≤ 250K: сессий 12 (с передачей 2), $103.3, жизнь 306.4 мин, ход $0.049, передача 24% · 250–500K: сессий 6 (с передачей 1), $167.2, жизнь 621.9 мин, ход $0.059, передача 68%
