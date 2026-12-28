@@ -13,8 +13,8 @@ import shlex
 
 from merge_guard_comments import CHANGED, comment_char_may_change, comment_char_seen, comment_readings, strip_comments  # noqa: F401 хуку
 from merge_guard_files import open_regular
-from merge_guard_vars import (ASSIGN, LOST, QCLOSE, QOPEN, QSPACE, SHELL_WORDS, SUBST, dir_vars, expand_vars,  # noqa: F401
-                              is_lost, note_vars, substitute, words)  # … — и хуку
+from merge_guard_vars import (ASSIGN, LOST, QCLOSE, QOPEN, QSPACE, SHELL_WORDS, SUBST, clean, dir_vars,  # noqa: F401
+                              expand_vars, is_lost, note_vars, substitute, words)  # … — и хуку
 from merge_guard_expand import NAMES_MAX, brace_words  # раскрытия до запуска
 from merge_guard_heredoc import cut_heredocs, heredoc_text, join_lines  # noqa: F401 — и для хука (SE-83)
 
@@ -140,7 +140,7 @@ def _ansi_decode(text):
         elif e in "uU":
             n = 4 if e == "u" else 8
             m = re.match(rf"[0-9a-fA-F]{{1,{n}}}", text[i:])
-            if m:
+            if m and int(m.group(0), 16) <= 0x10FFFF:
                 out.append(chr(int(m.group(0), 16)))
                 i += len(m.group(0))
             else:
@@ -347,7 +347,6 @@ def split_commands(tokens):
 
 def normalize(argv):
     """Команда без префиксов (см. strip_prefix), первое слово — без пути: `/opt/homebrew/bin/gh` → `gh`."""
-    from merge_guard_vars import clean
     rest = [clean(x) for x in strip_prefix(argv)]
     return [command_name(rest[0])] + rest[1:] if rest else []
 
@@ -627,26 +626,34 @@ def echo_code(argvs):
     for a in argvs or []:
         if not a:
             return []
-        cmd = command_name(a[0])
+        cmd, args = command_name(a[0]), list(a[1:])
         if cmd == "echo":
-            args = list(a[1:])
             esc = any(re.fullmatch(r"-[neE]+", x) and "e" in x.lower() for x in args)
             args = [x for x in args if not re.fullmatch(r"-[neE]+", x)]
-            text = " ".join(args)
-            out.append(_ansi_decode(text) if esc else text)
+            out.append(_ansi_decode(" ".join(args)) if esc else " ".join(args))
         elif cmd == "printf":
-            fmt, vals = (a[1], list(a[2:])) if len(a) > 1 else ("", [])
-            text = _ansi_decode(fmt).replace("%%", "\0%")
-            parts, i = [], 0
-            while "%s" in text and vals:
-                pre, suffix = text.split("%s", 1)
-                parts.append(pre + vals.pop(0))
-                text = suffix
-            out.append(("".join(parts) + text).replace("\0%", "%"))
+            while args and args[0] in ("--", "-v"):
+                args = args[1:] if args[0] == "--" else args[2:]
+            fmt = args[0] if args else ""
+            vals = list(args[1:])
+            parts, text, i = [], fmt, 0
+            while i < len(text):
+                if text.startswith("%%", i):
+                    parts.append("%")
+                    i += 2
+                elif text.startswith("%s", i):
+                    parts.append(vals.pop(0) if vals else "")
+                    i += 2
+                elif text.startswith("%b", i):
+                    parts.append(_ansi_decode(vals.pop(0) if vals else ""))
+                    i += 2
+                else:
+                    parts.append(text[i])
+                    i += 1
+            out.append(_ansi_decode("".join(parts)))
         else:
             return []
     return out
-
 
 def reads_stdin_code(a):
     """Какой разбор нужен команде, читающей код со stdin: "shell", "interp" или None."""
@@ -668,13 +675,8 @@ def _dq_escape(value):
 def expand_positionals(code, params):
     """`sh -c КОД ИМЯ АРГ…`: $0/$1…, `$@`/`$*` — из аргументов после кода (SE-184)."""
     rest = params[1:]
-    joined = " ".join(shlex.quote(x) for x in rest)
-
-    def quoted(_):
-        return joined
-
-    code = re.sub(r'"\$(?:[@*]|\{[@*]\})"', quoted, code)
-    code = re.sub(r"\$(?:[@*]|\{[@*]\})", quoted, code)
+    joined_raw = " ".join(rest)
+    joined_quoted = " ".join(shlex.quote(x) for x in rest)
     out, i, quote = [], 0, None
     while i < len(code):
         c = code[i]
@@ -688,17 +690,34 @@ def expand_positionals(code, params):
             out.append(code[i:i + 2])
             i += 2
             continue
-        if c in ("'", '"'):
-            quote = None if quote == c else (c if quote is None else quote)
+        if c == '"':
+            if quote == '"':
+                quote = None
+            else:
+                quote = '"'
             out.append(c)
             i += 1
             continue
         if c == "$":
-            m = re.match(r"\$\{([1-9]\d*)\}|\$([1-9])", code[i:])
+            m = re.match(r"\$(?:(\{)?([@*])(\})?|\{([1-9]\d*)\}|([1-9]))", code[i:])
             if m:
-                k = int(m.group(1) or m.group(2))
-                val = params[k] if k < len(params) else ""
-                out.append(_dq_escape(val) if quote == '"' else shlex.quote(val))
+                if m.group(2):
+                    if quote == '"' and code[i + m.end():i + m.end() + 1] == '"':
+                        if out and out[-1] == '"':
+                            out.pop()
+                            prev = out[-1] if out else ""
+                            out.append(joined_raw if prev in ("", " ", "\t", ";", "|", "&", "(", "\n") else
+                                       shlex.quote(" ".join(rest)))
+                            quote = None
+                            i += m.end() + 1
+                            continue
+                        out.append(joined_quoted)
+                    else:
+                        out.append(joined_quoted if quote == '"' else joined_raw)
+                else:
+                    k = int(m.group(4) or m.group(5))
+                    val = params[k] if k < len(params) else ""
+                    out.append(_dq_escape(val) if quote == '"' else val)
                 i += m.end()
                 continue
         out.append(c)

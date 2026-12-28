@@ -29,13 +29,16 @@ for form in ("bash <<< 'gh pr merge 1'", 'C="gh pr merge 1"; bash <<< "$C"', "ec
              'C=gh; echo "$C" \'pr merge 1\' | bash', 'C=gh; echo "$C pr merge 1" | bash',
              "echo 'gh pr' 'merge 1' | bash", "echo \"gh\" \"pr\" \"merge\" \"1\" | bash",
              "C='gh'$' pr merge 1'; bash <<< \"$C\"",
-             "printf '%s %s %s %s\\n' gh pr merge 1 | bash"):
+             "printf '%s %s %s %s\\n' gh pr merge 1 | bash",
+             "C=gh; printf -- '%s %s %s %s' \"$C\" pr merge 1 | bash",
+             "printf '%b' 'gh\\x20pr\\x20merge\\x201' | bash"):
     bash(f"SE-150: код из here-string/echo | bash: {form!r}", form, True)
 bash("SE-150: безопасный here-string", "bash <<< 'echo ok'", False)
 bash("SE-150: безопасный echo | bash", "echo 'echo ok' | bash", False)
 
 # SE-177: пункт мёржа tAIBE (taibe-m-…) узнаётся по полям deploy/cmd без sha/base
-for data in ({"deploy": "skip"}, {"cmd": "make x"}, {"pr": 1}, {"kind": "merge", "chips": []}):
+for data in ({"deploy": "skip"}, {"cmd": "make x"}, {"pr": 1}, {"kind": "merge", "chips": []},
+             {"subject": "fix [skip ci]"}, {"mergeMethod": "squash"}, {"repo": "o/r"}, {"after": "x"}):
     check(f"SE-177: taibe-m- пункт с {data}", run("mcp__owner-queue__oq_put", {
         "collection": "items", "id": "taibe-m-123", "data": data}), True)
 check("SE-177: обычный пункт без полей мёржа", run("mcp__owner-queue__oq_put", {
@@ -44,10 +47,15 @@ check("SE-177: обычный пункт без полей мёржа", run("mcp
 # SE-178: маска в цели cd — не буквальная папка, а неизвестная (LOST)
 bash("SE-178: cd по маске, запись в .claude/rules", "cd .claude/rule*; echo x > 01-base.md", True)
 bash("SE-178: cd в обычную папку — запись проходит", "cd /tmp && echo x > se178-ok.txt", False)
+bash("SE-178: cd по маске из папки слоя", "cd .claude/rule*; echo x > 01-base.md", True, cwd=ROOT / ".claude" / "rules")
 
 # SE-180: переполнение (>16 вариантов) не теряет решающий вариант
 many = " ".join(f"X=b{i}" for i in range(1, 17))
-for form in (f"X=a; {many}; X='gh pr merge 1'; $X", f"X=a; {many}; X=gh; $X pr merge 1"):
+for form in (f"X=a; {many}; X='gh pr merge 1'; $X", f"X=a; {many}; X=gh; $X pr merge 1",
+             "X=a; X=b; X=c; X=d; X=e; X=f; X=g; X=h; X=i; X=j; X=k; X=l; X=m; X=n; X=o; "
+             "if true; then X='gh pr merge 1'; fi; if false; then X=ok; fi; $X",
+             "X=a; " + " ".join(f"X=b{i}" for i in range(1, 16)) +
+             "; X='gh pr merge 1'; if false; then X=z; fi; $X"):
     bash(f"SE-180: переполнение вариантов: {form[:40]!r}", form, True)
 bash("SE-180: переполнение без защищённой команды", f"X=a; {many}; X=ok; $X", False)
 
@@ -59,29 +67,39 @@ bash("SE-182: безопасный ANSI-C", "bash -c $'echo\\x20ok'", False)
 
 # SE-184: позиционные аргументы sh -c КОД ИМЯ АРГ…
 for form in ("bash -c '\"$@\"' _ gh pr merge 1", "sh -c '$1 $2 $3 $4' _ gh pr merge 1",
-             "bash -c '$@' _ git push origin HEAD:main"):
+             "bash -c '$@' _ git push origin HEAD:main", "bash -c '$1' _ 'gh pr merge 1'",
+             "bash -c '$@' _ 'gh pr merge 1'", "bash -c 'X=\"$@\"; $X' _ gh pr merge 1"):
     bash(f"SE-184: позиционные аргументы: {form!r}", form, True)
 bash("SE-184: безопасные позиционные аргументы", "sh -c '\"$@\"' _ echo ok", False)
 
 # SE-185: имя переменной не сливается при снятии кавычек
 for form in ('D=.claude/rules/01-base; echo x > "$D""_x.md"', 'D=.claude/rule; echo x > "$D""s/01-base.md"',
              r"D=.claude/rule; echo x > $D\s/01-base.md", "D=.claude/rule; echo x > \"$D\"''s/01-base.md",
-             'echo x > "$PWD""/.claude/rules/01-base.md"'):
+             'echo x > "$PWD""/.claude/rules/01-base.md"', 'D=.claude/rules; echo x > "$D\\""01-base.md"'):
     bash(f"SE-185: граница имени переменной: {form!r}", form, True)
 bash("SE-185: обычная запись вне слоя проходит", "echo x > /tmp/se185-ok.txt", False)
 
 # SE-193: интерпретатор переносит или связывает папку .claude целиком
 for form in ("python3 -c \"import os; os.symlink('.claude','x')\"",
              "python3 -c \"import shutil; shutil.move('.claude','x')\"",
-             "python3 -c \"import os; os.rename('.claude','x')\""):
+             "python3 -c \"import os; os.rename('.claude','x')\"",
+             "python3 -c \"import shutil; p='.claude'; shutil.move(p,'x')\"",
+             "python3 -c \"import shutil; p='.claude'; shutil.rmtree(p)\"",
+             "python3 -c \"import os; p='.claude'; os.rename(p,'x')\""):
     bash(f"SE-193: папка .claude целиком: {form!r}", form, True)
+bash("SE-193: текст .claude в чужом файле — не перенос папки",
+     "python3 -c \"open('/tmp/x','w').write('.claude')\"", False)
 bash("SE-193: ссылка на другую папку проходит", "python3 -c \"import os; os.symlink('/tmp','other')\"", False)
 
 # SE-195: patch, ed, ex, vi/vim/nvim, 7z, cpio пишут в файл слоя
-for form in ("patch .claude/rules/01-base.md < p.diff", "ed .claude/rules/01-base.md",
-             "ex .claude/rules/01-base.md", "vi .claude/rules/01-base.md", "vim .claude/rules/01-base.md",
-             "nvim .claude/rules/01-base.md", "7z x a.7z -o.claude/rules", "7z x a.7z",
-             "cpio -idmv < a.cpio", "cpio -pdm .claude/rules < list"):
+for form in ("patch .claude/rules/01-base.md < p.diff", "patch -d .claude/rules < p.diff",
+             "patch --directory=.claude/hooks < p.diff", "patch -d.claude/rules < p.diff",
+             "ed .claude/rules/01-base.md", "ex .claude/rules/01-base.md", "vi .claude/rules/01-base.md",
+             "vim .claude/rules/01-base.md", "vim -c 'w! .claude/rules/01-base.md' /tmp/x",
+             "vim '+w! .claude/rules/01-base.md' /tmp/x", "vim -c '!gh pr merge 1' /tmp/x",
+             "nvim .claude/rules/01-base.md", "7z x a.7z -o.claude/rules", "7z X a.7z -o.claude/rules",
+             "7zz x a.7z -o.claude/rules", "7zr E a.7z -o.claude/hooks", "7z x a.7z",
+             "cpio -idmv < a.cpio", "cpio -pdm .claude/rules < list", "cpio -pdm .claude/rules /var/tmp < list"):
     bash(f"SE-195: запись в слой: {form!r}", form, True)
 bash("SE-195: безопасный 7z в чужую папку", "7z x a.7z -o/tmp/out", False)
 bash("SE-195: безопасный редактор", "vim /tmp/se195-ok.txt", False)

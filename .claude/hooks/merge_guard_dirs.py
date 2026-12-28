@@ -55,8 +55,11 @@ def _target(x, base=None):
     if GLOB.search(x):
         if base is None or is_lost(base):
             return LOST
-        hits = [h for h in sorted(glob.glob(os.path.join(glob.escape(base), os.path.expanduser(x)))) if os.path.isdir(h)]
-        return os.path.relpath(hits[0], base) if len(hits) == 1 else (LOST if hits else os.path.expanduser(x))
+        it = glob.iglob(os.path.join(glob.escape(base), os.path.expanduser(x)))
+        first = next(it, None)
+        if first is None or next(it, None) is not None or not os.path.isdir(first):
+            return os.path.expanduser(x)
+        return os.path.relpath(first, base)
     return os.path.expanduser(x)
 
 

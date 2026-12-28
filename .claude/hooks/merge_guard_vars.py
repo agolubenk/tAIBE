@@ -27,6 +27,7 @@ BLIND = "\0blind"  # ключ env: имена, заданные невидимо
 ASSIGN = re.compile(r"([^\W\d]\w*)(\[.*\])?(\+?)=(.*)", re.S)  # `A=…`, `A+=…`, `a[1]=…`; в zsh имя — и не ASCII
 VAR = re.compile(r"\$\{?([^\W\d]\w*)")
 MAX_VARIANTS = 16
+MAX_SCAN = 64  # сколько вариантов реально перебираем, даже когда уже отмечено переполнение (SE-180)
 LOST = "/.merge-guard-lost-dir"  # папка shell, которую разбор не видит (`cd "$X"`, `cd $(…)`), см. merge_guard_dirs
 GLOB = re.compile(r"[*?[]")  # `cd g*`: какую папку выберет shell, разбор не знает
 CODE = re.compile(r"[;&|\s]")  # разделитель или пробел в слове — оно в кавычках: код `bash -c`, `eval` (#480 B1)
@@ -69,7 +70,7 @@ def add(env, name, values):
     """Значения копятся (см. описание модуля); первые MAX_VARIANTS + 1 — сверх них expand_vars отмечает переполнение.
     Последнее значение сохраняется: срез не должен терять решающий вариант (SE-180)."""
     vals = list(dict.fromkeys(env.get(name, []) + values))
-    env[name] = vals[:MAX_VARIANTS] + [vals[-1]] if len(vals) > MAX_VARIANTS + 1 else vals[:MAX_VARIANTS + 1]
+    env[name] = vals[:MAX_SCAN] + [vals[-1]] if len(vals) > MAX_SCAN + 1 else vals[:MAX_SCAN + 1]
 
 
 def unknown(env, names):
@@ -287,10 +288,8 @@ def expand_vars(argv, env):
         if i and texts != [t] and CODE.search(t):  # `bash -c 'cd "a b"; $PWD/x'`: в кавычках `$PWD` раскроет вложенный
             opts = [[clean(t)]] + opts  # shell уже после своего cd — и слово как есть, первым: переполнение его не отбросит (SE-175)
         out = [x + o for x in out for o in opts]
-        if len(out) > MAX_VARIANTS:  # SE-180: срез не теряет варианты — остаются последний и «неизвестно»
-            overflow = True
-            keep = out[:MAX_VARIANTS - 1] + [out[-1]]
-            out = keep + ([[clean(x) for x in argv]] if len(keep) < MAX_VARIANTS else [])
+        if len(out) > MAX_VARIANTS:
+            overflow, out = True, out[:MAX_SCAN]
     return out, overflow
 
 

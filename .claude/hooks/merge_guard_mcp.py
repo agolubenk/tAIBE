@@ -30,7 +30,8 @@ def classify_mcp(tool, inp, cwd="."):
 
 
 APPROVAL_FIELDS = {"sha", "base"}
-MERGE_ITEM_FIELDS = APPROVAL_FIELDS | {"deploy", "pr", "cmd", "cmd2", "chips", "kind"}
+MERGE_ITEM_FIELDS = APPROVAL_FIELDS | {"deploy", "pr", "cmd", "cmd2", "chips", "kind", "subject", "mergeMethod",
+                                       "repo", "after", "after2"}
 
 
 def oq_merge_write(tool, inp):
