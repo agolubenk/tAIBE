@@ -16,6 +16,7 @@ from pathlib import Path
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import lineage as L  # noqa: E402
+from clean_env import clean_env  # noqa: E402
 
 MINE, OTHER = "r.a1.b2", "r.zz9"
 TAG = " Линия: {} (поколение {}) — метка session на карточках и в очереди."
@@ -59,9 +60,9 @@ class FirstPromptLineTest(unittest.TestCase):
         for head, args in forms.items():
             with self.subTest(head=head), tempfile.TemporaryDirectory() as tmp:
                 (Path(tmp) / "h.md").write_text("x\n", encoding="utf-8")
-                env = {**os.environ, "TMPDIR": tmp, "CLAUDE_SESSIONS_DIR": os.path.join(tmp, "s"),
-                       "TAIBE_LINEAGE_DIR": os.path.join(tmp, "l"), "NERVE_PLIST": os.path.join(tmp, "n.plist"),
-                       "TAIBE_LINEAGE": ""}
+                env = clean_env(**{"TMPDIR": tmp, "CLAUDE_SESSIONS_DIR": os.path.join(tmp, "s"),
+                                   "TAIBE_LINEAGE_DIR": os.path.join(tmp, "l"),
+                                   "NERVE_PLIST": os.path.join(tmp, "n.plist"), "TAIBE_LINEAGE": ""})
                 argv = [os.path.join(tmp, "h.md") if a == "H" else a for a in args]
                 out = subprocess.run(["bash", sh, *argv, "--dry-run", "--cwd", tmp], capture_output=True, text=True,
                                      env=env, timeout=60).stdout

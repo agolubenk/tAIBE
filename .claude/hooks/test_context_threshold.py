@@ -44,10 +44,26 @@ def bash(cmd):
     return {"tool_name": "Bash", "tool_input": {"command": cmd}}
 
 
+def load_shared_env():
+    """Общий clean_env тестов eval и слоя (SE-132): в инстансе HR — из TAIBE_ROOT, если eval/tools не рядом."""
+    for root in (REPO, Path(os.environ.get("TAIBE_ROOT") or Path.home() / "Desktop/Development/tAIBE")):
+        f = root / "eval/tools/clean_env.py"
+        if f.is_file():
+            spec = importlib.util.spec_from_file_location("clean_env", f)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+    return None
+
+
+SHARED = load_shared_env()
+
+
 def clean_env(**extra):
-    env = {k: v for k, v in os.environ.items() if k not in KNOBS}  # ручки из оболочки не меняют ожидания
-    env.update(extra)
-    return env
+    # ручки из оболочки не меняют ожидания; продукт и линию живой сессии снимает общий помощник (SE-130, SE-132)
+    if SHARED is None:
+        return {**{k: v for k, v in os.environ.items() if k not in KNOBS}, **extra}
+    return SHARED.clean_env(*KNOBS, **extra)
 
 
 class BoundaryTest(unittest.TestCase):
@@ -198,6 +214,7 @@ class SpawnTest(unittest.TestCase):
         (self.tmp / "eval/pipeline/genome/release.json").write_text("{}", encoding="utf-8")
         (self.tmp / "roles").mkdir()
         (self.tmp / "roles/5-release.md").write_text("x", encoding="utf-8")
+        self.env = clean_env(HOME=str(self.tmp / "home"))  # без продукта и линии живой сессии (SE-130, SE-132)
 
     def tearDown(self):
         self.tmpd.cleanup()
@@ -205,7 +222,7 @@ class SpawnTest(unittest.TestCase):
     def sh(self, *args, env=None, cwd_arg=True, cwd=None):
         pre = ["--cwd", str(self.tmp)] if cwd_arg else []
         return subprocess.run(["/bin/bash", str(self.spawn), *pre, "--dry-run", *args], capture_output=True,
-                              text=True, timeout=10, env=env, cwd=cwd)
+                              text=True, timeout=10, env=env if env is not None else self.env, cwd=cwd)
 
     def test_successor(self):
         r = self.sh("--handoff", str(self.handoff))
@@ -214,7 +231,7 @@ class SpawnTest(unittest.TestCase):
         r = self.sh("--handoff", str(self.handoff), "--role", "release")
         self.assertEqual((r.returncode, "ключ реестра release, роль 5, наследник" in r.stdout,
                           "genome/release.json" in r.stdout), (0, True, True))
-        no_tmpdir = {k: v for k, v in os.environ.items() if k != "TMPDIR"}
+        no_tmpdir = {k: v for k, v in clean_env().items() if k != "TMPDIR"}
         self.assertEqual(self.sh("--handoff", str(self.handoff), env=no_tmpdir).returncode, 0)
         r = self.sh("--handoff", str(self.handoff), cwd_arg=False, cwd=self.tmp)
         self.assertTrue("cd '%s'" % self.tmp.resolve() in r.stdout or "cd '%s'" % self.tmp in r.stdout)
@@ -228,9 +245,10 @@ class SpawnTest(unittest.TestCase):
         odd = self.tmp / "a\\b"
         odd.mkdir()
         r = subprocess.run(["/bin/bash", str(self.spawn), "--cwd", str(odd), "--dry-run", "--handoff",
-                            str(self.handoff)], capture_output=True, text=True, timeout=10)
+                            str(self.handoff)], capture_output=True, text=True, timeout=10, env=self.env)
         self.assertEqual(r.returncode, 2)  # обратный слэш в пути — отказ
-        r = subprocess.run(["/bin/bash", str(self.spawn), "--help"], capture_output=True, text=True, timeout=10)
+        r = subprocess.run(["/bin/bash", str(self.spawn), "--help"], capture_output=True, text=True, timeout=10,
+                           env=self.env)
         self.assertEqual((r.returncode, "set -euo" in r.stdout), (0, False))
 
 

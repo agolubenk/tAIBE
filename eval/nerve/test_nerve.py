@@ -15,6 +15,7 @@ from datetime import datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+sys.path.append(os.path.join(HERE, os.pardir, "tools"))
 
 import actions  # noqa: E402
 import budget  # noqa: E402
@@ -27,12 +28,8 @@ from journal import DIGEST, NERVOUS, Journal, read_from  # noqa: E402
 
 MSK = timezone(timedelta(hours=3))
 # Окружение живой сессии роли (геном ставит продукт и линию): подпроцесс nerve.py без них, иначе журнал уходит в
-# папку продукта, а тест читает NERVE_STATE_DIR (SE-129).
-SESSION_ENV = ("TAIBE_PRODUCT", "TAIBE_LINEAGE")
-
-
-def clean_env(**extra):
-    return {**{k: v for k, v in os.environ.items() if k not in SESSION_ENV}, **extra}
+# папку продукта, а тест читает NERVE_STATE_DIR (SE-129). Помощник общий — eval/tools/clean_env.py (SE-132).
+from clean_env import clean_env  # noqa: E402
 
 
 with open(os.path.join(HERE, "config.json"), encoding="utf-8") as _f:
