@@ -32,16 +32,15 @@ CHILD, PARENT = "r.ab12.cd34", "r.ab12"
 # SE-57: линия из 60 сегментов — 302 символа; файл с таким именем macOS не создаст (Errno 63, предел 255)
 LONG_PARENT = "r" + "".join(f".{i:04d}" for i in range(59))
 LONG_CHILD = LONG_PARENT + ".zz99"
-# Продукт и линия живой сессии роли не идут в подпроцессы тестов: spawn взял бы продукт сессии и её линию как
-# родителя, ps -E увидел бы их у поддельного claude (SE-129). Общий для тестов eval/tools.
-SESSION_ENV = ("TAIBE_PRODUCT", "TAIBE_LINEAGE")
+import clean_env as CE  # noqa: E402  # SE-132: общий помощник тестов без TAIBE_PRODUCT/TAIBE_LINEAGE
 
 
 def clean_env(**extra):
+    # Продукт и линия живой сессии роли не идут в подпроцессы тестов: spawn взял бы продукт сессии и её линию как
+    # родителя, ps -E увидел бы их у поддельного claude (SE-129).
     # SPAWN_TERMINAL=terminal: проверки окна Terminal не зависят от system.terminal в instances/_shared.json (OPS-82)
     # TAIBE_HARNESS_FILE: исполнитель — по умолчанию (claude), а не выбор владельца на этой машине (harness.py, 16.12)
-    return {**{k: v for k, v in os.environ.items() if k not in SESSION_ENV}, "SPAWN_TERMINAL": "terminal",
-            "TAIBE_HARNESS_FILE": "/nonexistent/taibe-harness", **extra}
+    return CE.clean_env(**{"SPAWN_TERMINAL": "terminal", "TAIBE_HARNESS_FILE": "/nonexistent/taibe-harness", **extra})
 
 
 def P(pid, ppid, pgid, tty, cmd, start=ST):
@@ -391,6 +390,17 @@ class CommandsTest(Base):
                                  "--tty", "/dev/ttys001"], sx), 0)
         self.assertEqual(L.read_json(L.ldir() / f"{CHILD}.json")["window_id"], "5")
         with mock.patch.dict(os.environ, {"TAIBE_LINEAGE": CHILD}), mock.patch("sys.stdout", io.StringIO()):
+            self.assertEqual(L.main(["ack"], sx), 0)
+        a = L.read_json(L.ldir() / f"{CHILD}.ack")
+        self.assertEqual((a["pid"], a["start"]), (700, ST))
+
+    def test_ack_without_env_takes_line_from_own_session(self):
+        """SE-132 (N1): без TAIBE_LINEAGE линия квитанции — своя, из живой сессии через ps -E (session_line)."""
+        me = os.getpid()
+        sx = FakeSys([P(700, 1, 700, "ttys001", "claude"), P(me, 700, me, "??", "python3 lineage.py ack")],
+                     env={700: CHILD})
+        env = {k: v for k, v in os.environ.items() if k != "TAIBE_LINEAGE"}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch("sys.stdout", io.StringIO()):
             self.assertEqual(L.main(["ack"], sx), 0)
         a = L.read_json(L.ldir() / f"{CHILD}.ack")
         self.assertEqual((a["pid"], a["start"]), (700, ST))
