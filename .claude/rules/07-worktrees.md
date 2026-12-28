@@ -83,10 +83,7 @@ python3 -I -m unittest discover -s eval/nerve -p 'test_*.py'              # make
 ## После создания worktree
 
 1. `cd worktrees/<track>/<topic>`
-2. Хуки — общие на клон (`git config core.hooksPath .githooks`, IDEA-59): `make wt-add` ставит сам; в уже существующем
-   клоне — `make hooks` (или `git config core.hooksPath .githooks`) один раз. `.githooks/commit-msg` проверяет
-   сообщение коммита (`infra/checks/commitlint.py`, заголовок ≤ 100).
-3. Зависимости — свои. `make wt-add` ставит их сам; worktree, созданный иначе (`git worktree add`, `/init-worktree`,
+2. Зависимости — свои. `make wt-add` ставит их сам; worktree, созданный иначе (`git worktree add`, `/init-worktree`,
    Claude Code): `infra/scripts/dev/wt-deps.sh install <путь>`. В доме слоя (pnpm-workspace `boards/`) скрипт
    делает `pnpm install --frozen-lockfile` в `boards/`; в npm-монорепо хоста — `npm ci` с заглушкой `DATABASE_URL`:
    postinstall бэкенда (`prisma generate`) без неё падает, и `npm ci` откатывает **весь** `node_modules`. Код возврата
@@ -99,8 +96,8 @@ python3 -I -m unittest discover -s eval/nerve -p 'test_*.py'              # make
    Обход для команды, которой зависимости не нужны, — `WT_DEPS_CHECK=0` в её начале; для всей сессии —
    `WT_DEPS_CHECK=0` в окружении, с которым запущен `claude` (хук и проверка Stop-typecheck молчат). Установку
    (`pnpm install|i|ci`) хук пропускает: это и есть починка (SE-124).
-4. Проверить локальные `.env` из `.worktreeinclude` (у досок — `boards/.env`)
-5. Один worktree — одна полоса работы: связанные задачи одного сектора (общие файлы, связанные ветки) — в одном
+3. Проверить локальные `.env` из `.worktreeinclude` (у досок — `boards/.env`)
+4. Один worktree — одна полоса работы: связанные задачи одного сектора (общие файлы, связанные ветки) — в одном
    worktree, а не в новом на каждую карточку. Отдельный PR на задачу — по-прежнему.
 
 ## Предел и уборка (владелец, 13.11, OPS-52)
