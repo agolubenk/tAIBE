@@ -26,6 +26,19 @@ const clip = (text: string, max: number) =>
 const ownWords = (reason: string) =>
   reason.replace(/^owner queue \S+ \S+: HTTP \d+\s+(?=\S)/, "");
 
+// A refusal names the row's own term (its planEnd): rows refused by the same
+// rule would each get a reason of their own, and a long note would hide some
+// of them (release lens on #684).
+const rowReason = (reason: string, data: Record<string, unknown>) => {
+  const words = ownWords(reason);
+  const planEnd =
+    typeof data.planEnd === "string" ? data.planEnd.slice(0, 10) : "";
+  return clip(
+    planEnd ? words.split(planEnd).join("срок строки") : words,
+    REASON_MAX,
+  );
+};
+
 export type RowPatch = {
   id: string;
   version: number;
@@ -80,12 +93,10 @@ export function keepWrites(answer: Answer) {
       return ref !== null && cut.has(ref.key.toUpperCase());
     });
     if (moving.length === 0) continue;
-    // The row the owner read in the item, only while it is still open.
-    // A new decision names each row's backlog or says there is none: a row
-    // without `to` takes no newly appeared row (old items had no `to`).
-    const explicit = answer.item.data.toNamed === true;
-    const named = explicit && due.to === undefined ? "" : due.to;
-    const backlog = backlogRow(row, own.values(), late, named);
+    // The row the owner read in the item, only while it is still open. A row
+    // without `to` names no backlog row: a row that appeared after the
+    // question waits for the next one (old items had no `to` either).
+    const backlog = backlogRow(row, own.values(), late, due.to ?? "");
     if (!backlog) {
       missing.add(String(row.data.track ?? "—"));
       continue;
@@ -227,7 +238,7 @@ async function applyMove(writer: PlanWriter, answer: Answer) {
       answer.written.push(write.id);
       moved += 1;
     } else {
-      const reason = clip(ownWords(result.refused), REASON_MAX);
+      const reason = rowReason(result.refused, data);
       const titles = refused.get(reason) ?? [];
       refused.set(reason, [...titles, titleOf(answer, write.id)]);
       console.warn(
