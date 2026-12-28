@@ -94,6 +94,8 @@ services:
       # TB-106: the plan product of a workspace (rows w-<product>-*), when it
       # is not its queue product.
       OQ_PLAN_PRODUCTS: ${OQ_PLAN_PRODUCTS:-}
+      # Where links to the queue point (Q-3); empty means queue.hrhelper.space.
+      OQ_PUBLIC_URL: ${OQ_PUBLIC_URL:-}
       OQ_TOKEN_FILE: /run/tb-secrets/oq_token
       # SSR push-back (TB-160, TB-116): each workspace pushes into the repo and
       # branch SSR_PUSH_TARGETS names for it (<workspaceId>=<owner>/<repo>@<branch>,
