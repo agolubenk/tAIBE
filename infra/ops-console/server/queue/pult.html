@@ -475,6 +475,19 @@ textarea.field:focus{outline:2px solid var(--accent);outline-offset:-1px;border-
 .pult-snooze-opts{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .pult-snooze-opts .btn{padding:5px 10px;font-size:12px}
 .pult-wait{font-size:12px;color:var(--deploy)}
+
+/* ── доработки UX: «Поставить задачу», ссылка на прежнюю версию, входящие ── */
+.pult-compose{white-space:nowrap;padding:7px 12px;font-size:13px;flex:none}
+.rail-btn{text-decoration:none;color:inherit}
+a.rail-btn:hover{text-decoration:none}
+.ib-card{cursor:pointer}
+.ib-card:hover{border-color:var(--accent)}
+.ib-card .ib-open{font-size:11.5px;color:var(--accent);font-weight:600}
+.ib-card .ib-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.rail-btn[data-act="compose"]{background:var(--accent-soft);color:var(--accent);font-weight:600}
+@media (max-width:860px){
+  .pult-compose{order:8;width:100%;justify-content:center}
+}
 </style>
 <script>(function(){try{var t=localStorage.getItem('pult-live');var th='auto';if(t){var s=JSON.parse(t);if(s&&s.theme)th=s.theme}document.documentElement.setAttribute('data-theme',th)}catch(e){}})()</script>
 </head>
@@ -519,6 +532,10 @@ textarea.field:focus{outline:2px solid var(--accent);outline-offset:-1px;border-
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5h.1a1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
           <span class="lbl">Настройки</span>
         </button>
+        <a class="rail-btn" href="/queue/classic" title="Прежняя страница очереди — все разделы">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M4 12h16M4 17h10"/></svg>
+          <span class="lbl">Прежняя версия</span>
+        </a>
       </nav>
       <div class="rail-sep"></div>
       <button class="rail-btn" data-act="compose" type="button" title="Поставить задачу">
@@ -595,6 +612,7 @@ textarea.field:focus{outline:2px solid var(--accent);outline-offset:-1px;border-
         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
         <input id="q" type="search" placeholder="Поиск по задачам" aria-label="Поиск по задачам">
       </label>
+      <button class="btn primary pult-compose" type="button" data-compose>＋ Поставить задачу</button>
       <div class="picker" id="pick-products">
         <button class="pill" type="button">Продукты <span class="cnt" id="prod-cnt">2</span> ▾</button>
         <div class="pop" id="pop-products"></div>
