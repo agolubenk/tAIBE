@@ -35,7 +35,7 @@ except BaseException:  # noqa: BLE001 — вход не падает из-за �
     pass
 TOOL = re.compile(r"merge_pull_request|auto_merge|github.*(run_workflow|rerun|dispatch|actions_run_trigger|push_files"
                   r"|create_or_update_file|delete_file)", re.I)
-VERDICT = ("sha", "base", "deploy", "pr", "cmd", "cmd2", "chips")  # поля m-пункта, которые читает мёрж владельца
+VERDICT = ("sha", "base", "deploy", "pr", "cmd", "cmd2", "chips", "subject", "mergeMethod", "repo", "after", "after2")  # поля m-пункта, которые читает мёрж владельца
 
 
 def queue_verdict(tool, inp):

@@ -4,9 +4,11 @@
 с неизвестной X, `cd $(…)`, `cd -` без известной прежней папки), — LOST: относительные пути от неё остаются
 неизвестными, абсолютный `cd` возвращает к известной папке. Решений не принимает: что делать с LOST, решает хук.
 """
+import glob
 import os
 import re
 
+from merge_guard_vars import GLOB
 from merge_guard_shell import ASSIGN, CURRENT, LOST, SHELL_WORDS, SUBST, exact_name, is_lost, strip_prefix
 
 DIR_CMDS = {"cd", "pushd", "popd", "dirs"}
@@ -47,8 +49,18 @@ def copy_state(st):
     return {"ds": list(st["ds"]), "old": st["old"], "lost": st["lost"]}
 
 
-def _target(x):
-    return LOST if any(m in x for m in ("$", "`", SUBST, CURRENT)) else os.path.expanduser(x)
+def _target(x, base=None):
+    if any(m in x for m in ("$", "`", SUBST, CURRENT)):
+        return LOST
+    if GLOB.search(x):
+        if base is None or is_lost(base):
+            return LOST
+        it = glob.iglob(os.path.join(glob.escape(base), os.path.expanduser(x)))
+        first = next(it, None)
+        if first is None or next(it, None) is not None or not os.path.isdir(first):
+            return os.path.expanduser(x)
+        return os.path.relpath(first, base)
+    return os.path.expanduser(x)
 
 
 def _go(st, ds):
@@ -64,7 +76,7 @@ def _cd(st, args):
     target = args[0] if args else "~"
     if target == "-":
         target = st["old"] or LOST
-    _go(st, [_target(target)] + st["ds"][1:])
+    _go(st, [_target(target, st["ds"][0])] + st["ds"][1:])
 
 
 def _index(n, size):
@@ -79,7 +91,7 @@ def _pushd(st, args):
     args = [x for x in args if x != "-n"]
     ds = st["ds"]
     if args and not NUM.fullmatch(args[0]):
-        target = (st["old"] or LOST) if args[0] == "-" else _target(args[0])
+        target = (st["old"] or LOST) if args[0] == "-" else _target(args[0], st["ds"][0])
         if no_cd:
             st["ds"] = ds[:1] + [target] + ds[1:]
         else:
