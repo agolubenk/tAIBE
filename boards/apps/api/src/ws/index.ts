@@ -14,6 +14,7 @@ export {
 } from "./connections";
 export {
   broadcastToUser,
+  closeIfSessionRevoked,
   closeProjectConnections,
   deliverToLocalUserConnections,
   revokeSessionConnections,

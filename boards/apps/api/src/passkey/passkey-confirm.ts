@@ -17,6 +17,7 @@ import {
   resetFailures,
 } from "../reauth/store";
 import { revokeSessionConnections } from "../ws";
+import { rememberRevokedSessions } from "../ws/session-connections";
 import { passkeyCount, passkeyOwner } from "./passkey-store";
 
 type AfterAuthentication = NonNullable<
@@ -52,8 +53,8 @@ function impersonated(session: object): boolean {
 /**
  * `authentication.afterVerification`: runs after the signature check, before
  * the counter update and the new session. The UV flag comes from the signed
- * authenticator data, so it cannot be forged; the plugin checks it too, since
- * 1.7.16 (TB-330). With a live session in the cookie the
+ * authenticator data, so it cannot be forged (the plugin itself checks with
+ * `requireUserVerification: false`). With a live session in the cookie the
  * key confirms that session (R-5): it must be the same user's key. A refused
  * key creates no session and sets no cookie.
  */
@@ -114,6 +115,9 @@ export async function replaceConfirmedSession(
   )
     return;
   await ctx.context.internalAdapter.deleteSession(previous.session.token);
+  // Right after the deletion: the broadcast below writes the same tombstone,
+  // and the shorter gap leaves less for a socket opening in between (TB-281).
+  rememberRevokedSessions([previous.session.id], "replaced");
   // TB-31 R-4: the new session takes the old one's place in an email change.
   await moveEmailChangeInitiator(
     fresh.user.id,
