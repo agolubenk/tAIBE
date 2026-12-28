@@ -1,5 +1,7 @@
 """Тесты spend.py и prices.py на синтетических транскриптах: python3 -I eval/tools/test_spend.py"""
+import contextlib
 import copy
+import io
 import json
 import os
 import subprocess
@@ -259,6 +261,22 @@ class PricesTest(unittest.TestCase):
         self.assertEqual(prices.price('кто-то'), prices.PRICES[prices.DEFAULT])
         self.assertEqual(prices.price('glm-5.3'), (0, 0, 0))  # GLM-помощник не тратит лимит Claude
         self.assertEqual(prices.price(None), prices.PRICES[prices.DEFAULT])
+
+    def test_longest_key_wins_regardless_of_dict_order(self):
+        for key in prices.PRICES:
+            model = 'claude-' + key + '-test'
+            longest = max((k for k in prices.PRICES if k in model), key=len)
+            self.assertEqual(prices.price(model), prices.PRICES[longest])
+
+    def test_unknown_model_warns_once_on_stderr(self):
+        name = 'claude-newmodel-9-9'
+        buf = io.StringIO()
+        with contextlib.redirect_stderr(buf):
+            self.assertEqual(prices.price(name), prices.PRICES[prices.DEFAULT])
+            self.assertEqual(prices.price(name), prices.PRICES[prices.DEFAULT])
+        out = buf.getvalue()
+        self.assertEqual(out.count(name), 1)
+        self.assertIn(prices.DEFAULT, out)
 
     def test_call_usd_is_sum_of_parts_and_old_formula(self):
         cc = prices.call_cost(self.U, 'claude-opus-5-5')
