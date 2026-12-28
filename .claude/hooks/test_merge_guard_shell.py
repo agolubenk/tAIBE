@@ -1186,11 +1186,25 @@ SE145_PASS = (
     ("se145_no_target.py", 'import subprocess\n'
                            'subprocess.run(["git", "-c", "x.y=z", "push", "origin", "feat:feat"])\n'),
 )
-DENY = ((B1_PUSH + B1_ENV, on_main), (B2_IMPLICIT + B3_MAP + B4_STATE + B4_K + SE145_DENY, on_branch))
+# SE-146: `git config alias.*` из скрипта с push или `!` — тот же обход, что у shell (форма H2)
+H2_ALIAS = (
+    ("se146_h2.py", 'import subprocess\nsubprocess.run(["git", "config", "alias.p", "push origin HEAD:main"])\n'
+                    'subprocess.run(["git", "p"])\n'),
+    ("se146_add.py", 'import subprocess\nsubprocess.run(["git", "config", "--add", "alias.p", '
+                     '"push origin HEAD:main"])\nsubprocess.run(["git", "p"])\n'),
+    ("se146_replace_all.py", "import subprocess\nsubprocess.run(\"git config --replace-all alias.p "
+                             "'push origin HEAD:main'\", shell=True)\nsubprocess.run('git p', shell=True)\n"),
+    ("se146_bang.py", 'import subprocess\nsubprocess.run(["git", "config", "alias.x", "!git status"])\n'),
+)
+H2_PASS = (
+    ("se146_benign.py", 'import subprocess\nsubprocess.run(["git", "config", "alias.st", "status -s"])\n'
+                        'subprocess.run(["git", "st"])\n'),
+)
+DENY = ((B1_PUSH + B1_ENV, on_main), (B2_IMPLICIT + B3_MAP + B4_STATE + B4_K + H2_ALIAS + SE145_DENY, on_branch))
 for group, _ in DENY:
     for name, text in group:
         (fp / name).write_text(text)
-for name, text in SE145_PASS:
+for name, text in SE145_PASS + H2_PASS:
     (fp / name).write_text(text)
 for group, where in DENY:
     for name, _ in group:
@@ -1198,6 +1212,8 @@ for group, where in DENY:
         bash(f"SE-145, push и цель в тексте скрипта — отказ: {name}", f"{interp} {fp / name}", True, cwd=where)
 for name, _ in SE145_PASS:
     bash(f"SE-145, цели в тексте нет — проход: {name}", f"python3 -I {fp / name}", False, cwd=on_branch)
+for name, _ in H2_PASS:
+    bash(f"SE-146, безобидный alias — проход: {name}", f"python3 -I {fp / name}", False, cwd=on_branch)
 # Линза backend на 5a0b1b7b8: разбор глобальных опций укладывается в таймаут хука; цепочка длиннее GIT_OPTS_MAX — push
 for label, text, limit in (("60 × -c", "git" + " -c" * 60 + " x", 0.1),
                            ("60 × -c k=v", "git" + " -c k=v" * 60 + " x", 0.1),
