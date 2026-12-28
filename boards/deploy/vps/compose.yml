@@ -77,29 +77,25 @@ services:
       # mac/memory-token-push.sh. Read on every request; without the file the
       # reader sends no header, which only the proxy's rollout mode accepts.
       CLAUDE_MEM_PROXY_TOKEN_FILE: /run/tb-secrets/claude_mem_proxy_token
-      # The product boundary (R-002, TB-58): each workspace reads only its own
-      # claude-mem projects — the repo folder and its worktrees («<root>/…»);
-      # the Mac proxy filters them in its SQL. «<workspaceId>=<root>[|<root>],
-      # …»; a workspace not listed reads nothing. Defaults: taibe → tAIBE,
-      # Lavaeon (HR Helper) → HR_Helper-v2, Financial terminal → terminal
-      # (workspaces on prod 13.11).
-      CLAUDE_MEM_PROJECTS: ${CLAUDE_MEM_PROJECTS:-lth89qy6f8j1greiy4c5cn23=tAIBE,jbza3jvj5qtkquur7mpaxzet=HR_Helper-v2,tn34un5k8phqk9bs3wlj37qj=terminal}
-      # The owner queue (TB-102): requests go there as items and «да» there
-      # is applied here. Off until the URL, the token's name in the queue and
-      # the workspace → product pairs are set; the token file is read on
-      # every call, so a rotation needs no restart.
+      # TB-207: the one workspace → product map. The product's entry in the
+      # registry (instances/<slug>.json, mounted at /app/instances) gives the
+      # push-back repo and branch and the claude-mem roots; the plan product
+      # is the product itself. Defaults: aiBoards&eval → taibe, Lavaeon (HR
+      # Helper) → hr-helper (workspaces on prod 13.11).
+      WORKSPACE_PRODUCTS: ${WORKSPACE_PRODUCTS:-lth89qy6f8j1greiy4c5cn23=taibe,jbza3jvj5qtkquur7mpaxzet=hr-helper}
+      INSTANCES_DIR: /app/instances
+      # Deprecated overrides (TB-58, TB-102, TB-106, TB-160), read for one
+      # more release: WORKSPACE_PRODUCTS replaces them. Each logs one line
+      # that it is deprecated.
+      CLAUDE_MEM_PROJECTS: ${CLAUDE_MEM_PROJECTS:-}
       OQ_URL: ${OQ_URL:-}
       OQ_TOKEN_NAME: ${OQ_TOKEN_NAME:-}
       OQ_WORKSPACE_PRODUCTS: ${OQ_WORKSPACE_PRODUCTS:-}
-      # TB-106: the plan product of a workspace (rows w-<product>-*), when it
-      # is not its queue product.
       OQ_PLAN_PRODUCTS: ${OQ_PLAN_PRODUCTS:-}
       OQ_TOKEN_FILE: /run/tb-secrets/oq_token
-      # SSR push-back (TB-160, TB-116): each workspace pushes into the repo and
-      # branch SSR_PUSH_TARGETS names for it (<workspaceId>=<owner>/<repo>@<branch>,
-      # commas). The GitHub token comes from its file only and is read on
-      # every push; without the file push-back is off and the nightly job logs
-      # one line.
+      # SSR push-back (TB-160, TB-116): the GitHub token comes from its file
+      # only and is read on every push; without the file push-back is off and
+      # the nightly job logs one line.
       SSR_PUSH_TARGETS: ${SSR_PUSH_TARGETS:-}
       SSR_PUSH_GITHUB_TOKEN_FILE: /run/tb-secrets/ssr_push_github_token
       # Mail (TB-31 R-10): off until SMTP_HOST and SMTP_FROM are set. An empty
@@ -114,6 +110,7 @@ services:
       SMTP_PASSWORD_FILE: /run/tb-secrets/smtp_password
     volumes:
       - ./secrets:/run/tb-secrets:ro
+      - ./instances:/app/instances:ro
     ports:
       - "127.0.0.1:5180:5173"
       # Public entry without WireGuard (owner taibe-d-novpn-2311 = A): the

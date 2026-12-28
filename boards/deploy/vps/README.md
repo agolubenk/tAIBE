@@ -124,8 +124,10 @@ timeout). 1 to 6 keys, each a card id (24 lowercase letters and digits), a card 
 `{id, title ≤ 120, project, createdAt}`, never the text. Up to 4 `project=<root>` parameters (a repo folder name such
 as `tAIBE`: Latin letters, digits, `.`, `_`, `-`, no slash) keep the count and the 5 newest inside those claude-mem
 projects and their worktrees `<root>/<topic>`, filtered in the SQL before the 500 window (R-002, TB-58); `tAIBE-old`
-is not `tAIBE`. Without them every project is read. The app sends the workspace's roots from `CLAUDE_MEM_PROJECTS`
-(compose holds the prod map) and, for a workspace without them, asks nothing and answers `reason: "no-product-map"`.
+is not `tAIBE`. Without them every project is read. The app sends the workspace's roots derived from its product in
+`WORKSPACE_PRODUCTS` through the registry (`instances/<slug>.json`, mounted at `/app/instances`) and, for a workspace
+without them, asks nothing and answers `reason: "no-product-map"`. The old `CLAUDE_MEM_PROJECTS` is still read as an
+override for one more release (TB-207) and logs one line that it is deprecated.
 10 requests a second, then 429. 503 `{error}` with
 `unavailable` (no database yet), `schema_changed` (the file is not a database, or claude-mem changed its tables) or
 `busy` (locked). The database is
@@ -189,13 +191,14 @@ applies the owner's answer itself. It is off until all four are set:
    work (TB-111).
 2. Put the token into `/opt/t-boards/secrets/oq_token` (0400, owner 1001), never on the command line:
    `install -m 0400 -o 1001 /dev/stdin /opt/t-boards/secrets/oq_token`, then paste and Ctrl-D.
-3. Add to `/opt/t-boards/.env`: `OQ_URL=https://ops.admin.hrhelper.space`, `OQ_TOKEN_NAME=t-boards`,
-   `OQ_WORKSPACE_PRODUCTS=<workspaceId>=hr-helper,<workspaceId>=hr-helper` (Lavaeon and aiBoards&eval; a workspace not
-   listed gets no items, only the t-boards UI). The plan rows follow the board (TB-106) by the plan product: add
-   `OQ_PLAN_PRODUCTS=lth89qy6f8j1greiy4c5cn23=taibe` (aiBoards&eval plans under `w-taibe-*`, its off-plan row is
-   `w-taibe-unplanned`). A workspace not listed there plans under its `OQ_WORKSPACE_PRODUCTS` product; items keep it.
-   Links to the queue (the panel, the «Ход работ» link in the plan item) go to the short address
-   `queue.hrhelper.space`; set `OQ_PUBLIC_URL` to override it, or `QUEUE_DOMAIN`(empty — `OPS_DOMAIN`).
+3. Add to `/opt/t-boards/.env`: `OQ_URL=https://ops.admin.hrhelper.space`, `OQ_TOKEN_NAME=t-boards`, and one
+   `WORKSPACE_PRODUCTS=<workspaceId>=<product>,…` map (TB-207; defaults on prod are aiBoards&eval → `taibe`,
+   Lavaeon → `hr-helper`; a workspace not listed gets no items, only the t-boards UI). Everything else follows the
+   product: its plan rows `w-<product>-*` (`taibe` plans under `w-taibe-*`, its off-plan row is `w-taibe-unplanned`;
+   TB-106), its push-back repo and branch and its claude-mem roots from the registry. The old `OQ_WORKSPACE_PRODUCTS`,
+   `OQ_PLAN_PRODUCTS`, `SSR_PUSH_TARGETS` and `CLAUDE_MEM_PROJECTS` still override for one more release, each logging
+   one line that it is deprecated. Links to the queue (the panel, the «Ход работ» link in the plan item) go to the
+   short address `queue.hrhelper.space`; set `OQ_PUBLIC_URL` to override it, or `QUEUE_DOMAIN`(empty — `OPS_DOMAIN`).
 4. `cd /opt/t-boards && docker compose -p t-boards up -d app`.
 
 `install.sh` keeps the `OQ_*` lines of `.env` on every update. Off again: remove the three lines and `up -d app`.
@@ -204,19 +207,20 @@ While it is off, the journal has one `queue.skip` row per start and «да» wor
 ## SSR push-back (TB-160, TB-116)
 
 The registry pushes approved versions back into the repo of their product (spec RU-9): at night (scheduler
-`10 3 * * *`), and at once after a rollback. Each workspace has its own repo and branch in `SSR_PUSH_TARGETS`; there is
-no default repo. A workspace that is not listed is not pushed, and its versions stay served. It is off until both the
-token file and `SSR_PUSH_TARGETS` are set:
+`10 3 * * *`), and at once after a rollback. Each workspace's repo and branch follow its product in the product
+registry (`instances/<slug>.json`: `github.repo`, its guard branch or `main`); there is no default repo. A workspace
+that is not mapped is not pushed, and its versions stay served. The old `SSR_PUSH_TARGETS` overrides one more release
+(TB-207). It is off until the token file and a product with a repo are set:
 
-1. On GitHub, make a fine-grained token: repository access — only the repos listed in `SSR_PUSH_TARGETS`; permission
-   Contents — read and write. Nothing else.
+1. On GitHub, make a fine-grained token: repository access — only the product repos in `instances/` (or the old
+   `SSR_PUSH_TARGETS`); permission Contents — read and write. Nothing else.
 2. Put it into `/opt/t-boards/secrets/ssr_push_github_token` (0400, owner 1001), never on the command line or the
    screen. In bash on the VPS run the line below, paste the token (it is not echoed) and press Enter:
    `read -rs T && printf '%s\n' "$T" | install -m 0400 -o 1001 /dev/stdin /opt/t-boards/secrets/ssr_push_github_token; unset T`.
    `printf` is a bash builtin, so the token is not in any process's arguments.
-3. Add to `/opt/t-boards/.env`: `SSR_PUSH_TARGETS=<workspaceId>=<owner>/<repo>@<branch>,…` — for example Lavaeon →
-   `HR_Helper-v2@main`, aiBoards&eval → `tAIBE@<branch>`. A malformed entry or a workspace named twice is left out,
-   with one log line.
+3. Map the workspace in `WORKSPACE_PRODUCTS` (see above); its product's entry in `instances/` names the repo and
+   branch. The old form `SSR_PUSH_TARGETS=<workspaceId>=<owner>/<repo>@<branch>,…` still overrides for one more
+   release; a malformed entry or a workspace named twice is left out, with one log line.
 4. `cd /opt/t-boards && docker compose -p t-boards up -d app`.
 5. Check, without printing the token:
    `docker compose -p t-boards exec -T app node -e 'let t = "", e = ""; try { t = require("fs").readFileSync(process.env.SSR_PUSH_GITHUB_TOKEN_FILE, "utf8").trim(); } catch (x) { e = x.code; } console.log(t ? "token: present" : "token: missing " + e, "| targets:", process.env.SSR_PUSH_TARGETS || "(none)")'`.
@@ -231,10 +235,10 @@ The app reads the token file on every push, so a rotation is a new file, with no
 job logs one line `SSR push-back skipped: no GitHub token: …` and a rollback answers `push.reason: "not_configured"`.
 A file that is not one token line (a second line, a space or a control character inside, over 255 characters) counts
 as no token, with the same line.
-`install.sh` keeps the `SSR_PUSH_TARGETS` line of `.env` on every update and logs one line while the token file is
-missing. The old `SSR_PUSH_GITHUB_TOKEN` variable is ignored (the token is in the file only), and so are
-`SSR_PUSH_GITHUB_REPO` and `SSR_PUSH_GITHUB_BRANCH` (one repo for every workspace), each with a log line. Off again:
-delete the token file.
+`install.sh` keeps the `WORKSPACE_PRODUCTS` and `SSR_PUSH_TARGETS` lines of `.env` on every update, ships
+`instances/` to `/opt/t-boards/instances`, and logs one line while the token file is missing. The old
+`SSR_PUSH_GITHUB_TOKEN` variable is ignored (the token is in the file only), and so are `SSR_PUSH_GITHUB_REPO` and
+`SSR_PUSH_GITHUB_BRANCH` (one repo for every workspace), each with a log line. Off again: delete the token file.
 
 ## Sign-in limits and mail (TB-31)
 
