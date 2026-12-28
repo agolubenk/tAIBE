@@ -1,6 +1,14 @@
 // @ts-nocheck — перенесённый DOM-код страницы: типы на модели (types.d.ts) и чистых модулях; строгий разбор по частям.
 (function () {
   'use strict';
+  // Шрифты Google — не блокируя первую отрисовку: раньше <link rel=stylesheet> в <head> держал разбор страницы, пока
+  // googleapis не ответит (на мобильных сетях — десятки секунд пустого экрана). Ставим тот же stylesheet из скрипта.
+  try {
+    var fontCss = document.createElement('link');
+    fontCss.rel = 'stylesheet';
+    fontCss.href = 'https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Unbounded:wght@600&family=JetBrains+Mono:wght@400;500&display=swap';
+    document.head.appendChild(fontCss);
+  } catch (e) { /* без шрифтов страница открывается на системных */ }
   var BASE = '/api/oq/v1/db/';
   var subs = {};
   // Выбор продукта вверху страницы (page-products.ts): код страницы получает пункты и задачи «Хода работ» только этого
@@ -73,6 +81,10 @@
   }
   function poll(col) {
     var s = subs[col];
+    // Один запрос коллекции за раз: WebSocket queue.ready и visibilitychange звали poll поверх уже идущего и
+    // качали items/checks по два раза (лишние ~4 МБ на телефоне); повтор после ответа — флагом again.
+    if (s.inflight) { s.again = true; return; }
+    s.inflight = true;
     clearTimeout(s.timer);
     fetch(BASE + col, { credentials: 'same-origin', headers: s.etag ? { 'If-None-Match': s.etag } : {} })
       .then(function (res) {
@@ -99,7 +111,11 @@
         noteConn(col, e);
         if (s.fail === 3) s.cbs.forEach(function (cb) { if (cb.err) cb.err(e); });
       })
-      .then(function () { s.timer = setTimeout(function () { poll(col); }, wsOpen ? (document.hidden ? 300000 : 60000) : (document.hidden ? 30000 : 4000)); });
+      .then(function () {
+        s.inflight = false;
+        if (s.again) { s.again = false; poll(col); return; }
+        s.timer = setTimeout(function () { poll(col); }, wsOpen ? (document.hidden ? 300000 : 60000) : (document.hidden ? 30000 : 4000));
+      });
   }
   document.addEventListener('visibilitychange', function () {
     if (!document.hidden) Object.keys(subs).forEach(function (col) { poll(col); });

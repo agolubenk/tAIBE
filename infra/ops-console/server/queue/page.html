@@ -6,7 +6,8 @@ try { var oqTheme = localStorage.getItem('owner-queue-theme'); if (oqTheme === '
 <title>Очередь задач</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&family=Unbounded:wght@600&family=JetBrains+Mono:wght@400;500&display=swap">
+<!-- Шрифты Google грузит shim.ts после разбора разметки: <link rel=stylesheet> здесь держал бы страницу пустой,
+     пока googleapis не ответит (мобильные сети). -->
 <!--PAGE_STYLE-->
 
 <main class="wrap">
