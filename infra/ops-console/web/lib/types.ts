@@ -472,3 +472,41 @@ export interface MaintenanceWindow {
   /** Только в списке /maintenance. */
   targetName?: string
 }
+
+/** Сигнал составного монитора «всё или ноль» (/api/emergency). */
+export interface CompositeSignal {
+  id: string
+  group: 'monitors' | 'containers' | 'agents' | 'relay'
+  label: string
+  ok: boolean
+  detail: string
+}
+
+export interface CompositeStatus {
+  ok: boolean
+  at: number
+  total: number
+  signals: CompositeSignal[]
+  down: CompositeSignal[]
+}
+
+export interface EmergencyCandidate {
+  agentId: string
+  agentName: string
+  container: string
+  state: string
+  health: string
+  stateful: boolean
+  down: boolean
+  order: number
+}
+
+export interface EmergencyJournalEntry extends Command {
+  agentName: string
+}
+
+export interface EmergencyResponse {
+  composite: CompositeStatus
+  candidates: EmergencyCandidate[]
+  journal: EmergencyJournalEntry[]
+}
