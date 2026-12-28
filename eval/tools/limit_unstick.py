@@ -184,9 +184,14 @@ def in_menu(sessions):
         sessions[0].get("waitingFor") == "dialog open"
 
 
+# Статусы реестра, при которых сессия ждёт ввода: «shell» — то же ожидание, но в фоне идёт shell (Bash в фоне, Monitor).
+# 19.12: Контроль r.vs7t с фоновым наблюдателем мёржей после 429 [1308] стоял 3 ч — glm_wake пропускал его как занятого.
+WAITING = ("idle", "shell")
+
+
 def idle_cli(sessions):
-    """D1: на tty одна сессия claude из терминала (`entrypoint` cli, не SDK), и она ждёт ввода."""
-    return len(sessions) == 1 and sessions[0].get("status") == "idle" and \
+    """D1: на tty одна сессия claude из терминала (`entrypoint` cli, не SDK), и она ждёт ввода (WAITING)."""
+    return len(sessions) == 1 and sessions[0].get("status") in WAITING and \
         sessions[0].get("entrypoint", "cli") == "cli"
 
 

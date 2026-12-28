@@ -438,6 +438,13 @@ class IdleTest(Base):
         self.assertEqual(self.keys(), [["-l", U.TEXT], ["Enter"]])
         self.assertEqual((self.asked, self.slept), (["s1"], [U.SETTLE / 3]))
 
+    def test_a_session_with_a_background_shell_gets_the_text(self):
+        # 19.12: status "shell" waits for input with a background shell (a merge watcher). It was skipped as busy.
+        self.session(self.PID, "shell", sessionId="s1")
+        self.spec({self.PANE: [EMPTY, TYPED]})
+        self.assertEqual(self.outcomes(stuck=self.stuck()), [("idle", U.IDLE + "text, enter")])
+        self.assertEqual(self.keys(), [["-l", U.TEXT], ["Enter"]])
+
     def test_no_keys_without_the_limit_or_for_another_session(self):
         cases = {"not stuck": ({}, None), "no stuck at all": ({}, "absent"), "sdk session": ({"entrypoint": "sdk-cli"},
                  ""), "busy": ({"status": "busy"}, ""), "a dialog": ({"status": "waiting", "waitingFor":
