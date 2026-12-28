@@ -135,6 +135,9 @@ const itemSchema = z
     repo: z.string().regex(/^[\w.-]{1,100}\/[\w.-]{1,100}$/, 'repo — репозиторий PR, owner/name').optional(),
     mergeMethod: z.enum(['merge', 'squash']).optional(),
     subject: z.string().min(1).max(300).regex(/^[^\r\n]+$/, 'subject — заголовок коммита одной строкой').optional(),
+    // Мёрж: кто вливает — агент (сессия) или владелец. При executor: 'agent' кнопку «Влить» не показывают, а
+    // POST /merge отказывает: двойного действия на проде не будет. Нет поля — владелец (как раньше).
+    executor: z.enum(['agent', 'owner']).optional(),
     inbox: inboxSchema.optional(),
     // Решение о сроках d-…-due… (TB-112): дата переноса каждой строки из rows. Её видит владелец; позже неё агент
     // срок строки не сдвинет (plan-end.ts).

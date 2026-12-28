@@ -242,6 +242,8 @@ export function itemFromDoc(id, data, check) {
     parts: itemParts(data),
     options,
     hasCheckbox: kind !== 'decision' && kind !== 'permit',
+    // Мёрж: кто вливает (executor пункта) — при агенте кнопки «Влить» у владельца нет.
+    executor: kind === 'merge' && (data.executor === 'agent' || data.executor === 'owner') ? data.executor : '',
     doneLabel,
     fieldLabel: (typeof data.field === 'string' ? data.field.slice(0, 120) : '') || LABELS[kind].field || '',
     multiline: kind === 'server',
