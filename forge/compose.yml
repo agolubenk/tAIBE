@@ -1,39 +1,71 @@
 # Forge — стенд GitLab CE (P0). Поднимается на Windows-машине (ai-server) отдельным продуктом и контейнером.
-# Спека — docs/specs/taibe-forge.md, карточка — FORGE-3.
+# Спека — docs/specs/taibe-forge.md, карточка — FORGE-3, процедуры — forge/README.md.
 #
-# Переменные (forge/.env, в git не кладётся):
-#   FORGE_EXTERNAL_URL  — внешний адрес GitLab (домен решается позже; локально http://localhost:8929)
-#   FORGE_SSH_PORT      — порт SSH для git (по умолчанию 2424)
+# Переменные — forge/.env (не в git; образец — forge/.env.example):
+#   FORGE_GITLAB_VERSION — тег образа gitlab/gitlab-ce (закреплён; обновление — осознанной сменой тега)
+#   FORGE_EXTERNAL_URL   — внешний адрес GitLab (домен решается позже; локально http://localhost:8929)
+#   FORGE_HTTP_PORT      — порт HTTP на хосте (по умолчанию 8929; должен совпадать с портом в FORGE_EXTERNAL_URL)
+#   FORGE_SSH_PORT       — порт SSH для git (по умолчанию 2424)
+#   FORGE_MEM_LIMIT      — потолок памяти контейнера (по умолчанию 8g; рекомендация GitLab — 16 ГБ)
 #   FORGE_SMTP_HOST     — SMTP, тот же, что у ops-консоли
-#   FORGE_SMTP_PORT     — по умолчанию 587
+#   FORGE_SMTP_PORT     — порт SMTP (по умолчанию 587, STARTTLS)
 #   FORGE_SMTP_USER     — логин SMTP
-#   FORGE_SMTP_PASSWORD — пароль SMTP
+#   FORGE_SMTP_PASSWORD — пароль SMTP (единственный секрет здесь)
+#   FORGE_SMTP_DOMAIN   — домен отправителя для HELO
+#   FORGE_SMTP_TLS      — true только для SMTPS 465; для 587 — false + STARTTLS
 #   FORGE_SMTP_FROM     — адрес отправителя
+name: forge
+
 services:
   gitlab:
-    image: gitlab/gitlab-ce:latest # закрепить точной версией после первого подъёма
-    container_name: forge-gitlab
+    image: gitlab/gitlab-ce:${FORGE_GITLAB_VERSION:-19.7.0-ce.0}
+    container_name: ${FORGE_CONTAINER_NAME:-forge-gitlab}
     hostname: forge
     restart: unless-stopped
     shm_size: "256m"
+    stop_grace_period: 180s
+    mem_limit: ${FORGE_MEM_LIMIT:-8g}
     environment:
       GITLAB_OMNIBUS_CONFIG: |
         external_url '${FORGE_EXTERNAL_URL:-http://localhost:8929}'
         gitlab_rails['gitlab_shell_ssh_port'] = ${FORGE_SSH_PORT:-2424}
+        # Режим экономии под 8 ГБ: без лишних воркеров и встроенного мониторинга.
+        puma['worker_processes'] = 2
+        sidekiq['concurrency'] = 10
+        prometheus_monitoring['enable'] = false
+        registry['enable'] = false
+        pages['enable'] = false
+        gitlab_rails['backup_keep_time'] = 604800
         gitlab_rails['smtp_enable'] = true
         gitlab_rails['smtp_address'] = '${FORGE_SMTP_HOST}'
         gitlab_rails['smtp_port'] = ${FORGE_SMTP_PORT:-587}
         gitlab_rails['smtp_user_name'] = '${FORGE_SMTP_USER}'
         gitlab_rails['smtp_password'] = '${FORGE_SMTP_PASSWORD}'
-        gitlab_rails['smtp_tls'] = true
+        gitlab_rails['smtp_domain'] = '${FORGE_SMTP_DOMAIN:-localhost}'
+        gitlab_rails['smtp_authentication'] = 'login'
+        gitlab_rails['smtp_enable_starttls_auto'] = true
+        gitlab_rails['smtp_tls'] = ${FORGE_SMTP_TLS:-false}
         gitlab_rails['gitlab_email_from'] = '${FORGE_SMTP_FROM}'
+        gitlab_rails['gitlab_email_display_name'] = 'Forge'
     ports:
-      - "8929:8929"
+      - "${FORGE_HTTP_PORT:-8929}:8929"
       - "${FORGE_SSH_PORT:-2424}:22"
     volumes:
       - forge-gitlab-config:/etc/gitlab
       - forge-gitlab-logs:/var/log/gitlab
       - forge-gitlab-data:/var/opt/gitlab
+      - ./backups:/var/opt/gitlab/backups
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8929/-/health || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 10
+      start_period: 600s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
 
 volumes:
   forge-gitlab-config:

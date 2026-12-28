@@ -8,7 +8,7 @@ import time
 from functools import lru_cache
 
 from merge_guard_crash import crash
-from merge_guard_shell import _lexer
+from merge_guard_shell import _lexer, split_ops
 
 PARTIAL = "\0partial"  # находка-метка: текст разобран только до ошибки (tokens_before_error)
 REVIEW_SECONDS = 8.0  # таймаут хука 10 с: дольше — находка, роли отказ, а не молчаливый пропуск (SE-170)
@@ -22,7 +22,7 @@ def tokens_before_error(cmd):
     out = []
     try:
         for token in _lexer(cmd):
-            out.append(token)
+            out.extend(split_ops(token))
     except ValueError:
         return out, False
     return out, True

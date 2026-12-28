@@ -8,24 +8,149 @@
 
 | Путь | Что | Фаза |
 |---|---|---|
-| `compose.yml` | Стенд GitLab CE (official image), тома, SMTP, порты | P0 (FORGE-3) |
+| `compose.yml` | Стенд GitLab CE (official image, закреплённый тег), тома, SMTP, порты, лимит памяти | P0 (FORGE-3) |
+| `.env.example` | Образец `forge/.env` — переменные без секретов | P0 (FORGE-3) |
 | `gate/gate.py` | Приёмник вебхуков GitLab → журнал JSONL, `/health` | P1 (FORGE-4) |
 | `gate/test_gate.py` | Тесты приёмника (stdlib unittest) | — |
 
-## Стенд (P0)
+## Стенд (P0) — GitLab CE
 
-Стенд живёт на Windows-машине (ai-server) отдельным продуктом и контейнером (решение владельца 27.12).
-Переменные — `forge/.env` (не в git): `FORGE_EXTERNAL_URL`, `FORGE_SSH_PORT`, `FORGE_SMTP_HOST`, `FORGE_SMTP_PORT`,
-`FORGE_SMTP_USER`, `FORGE_SMTP_PASSWORD`, `FORGE_SMTP_FROM`.
+Стенд живёт на Windows-машине (ai-server) отдельным продуктом и контейнером (решение владельца 27.12):
+один контейнер `gitlab/gitlab-ce:19.7.0-ce.0` (омнибус: PostgreSQL, Gitaly, Redis, Puma, Sidekiq внутри),
+три именованных тома и bind-каталог `forge/backups` под архивы `gitlab-backup`.
 
-```bash
-cd forge
-docker compose --env-file .env up -d
+### Требования к машине
+
+| Ресурс | Рекомендуется (docs GitLab) | Наш режим по умолчанию |
+|---|---|---|
+| CPU | 8 vCPU (4 — минимум) | как есть; Puma 2 воркера, Sidekiq 10 |
+| RAM | 16 ГБ | `FORGE_MEM_LIMIT=8g` — режим экономии |
+| Диск | 40 ГБ + репозитории + PostgreSQL, SSD/NVMe | тома Docker Desktop в WSL2; бэкапы — на NTFS |
+| Swap | для 8 ГБ обязателен | swap в `.wslconfig` WSL2 (см. ниже) |
+
+На хосте `ai-server` уже работают Ollama (на Windows) и VM WSL2 с потолком 12 ГБ (`docs/ai/service-host-2026-12-05.md`).
+GitLab в 8 ГБ укладывается, но оставляет ~4 ГБ VM на прочее: песочница и docker-службы живут там же.
+Если есть запас — подними `FORGE_MEM_LIMIT=12g` и увеличь `memory=` в `.wslconfig`.
+
+### Порты
+
+| Порт | Назначение | Открывать |
+|---|---|---|
+| `FORGE_HTTP_PORT` (8929) | веб-UI, API, вебхуки, git HTTP(S) | локально; наружу — только после выбора домена и HTTPS |
+| `FORGE_SSH_PORT` (2424) | git по SSH | локально; снаружи — по tailnet, по ключу |
+| 443/80 | вход по HTTPS (домен — позже) | когда решим домен (reverse proxy или built-in Let's Encrypt) |
+
+Порт в `FORGE_EXTERNAL_URL` должен совпадать с `FORGE_HTTP_PORT`: ссылки клонирования и редиректы GitLab строит
+из `external_url`.
+
+### Переменные (`forge/.env`)
+
+| Переменная | По умолчанию | Что |
+|---|---|---|
+| `FORGE_GITLAB_VERSION` | `19.7.0-ce.0` | тег образа; закреплён — обновление это осознанная смена тега |
+| `FORGE_EXTERNAL_URL` | `http://localhost:8929` | внешний адрес; домен решается позже |
+| `FORGE_HTTP_PORT` | `8929` | порт HTTP на хосте |
+| `FORGE_SSH_PORT` | `2424` | порт SSH для git |
+| `FORGE_MEM_LIMIT` | `8g` | потолок памяти контейнера (compose `mem_limit`) |
+| `FORGE_SMTP_HOST` | — | SMTP, тот же, что у ops-консоли |
+| `FORGE_SMTP_PORT` | `587` | порт SMTP (STARTTLS) |
+| `FORGE_SMTP_USER` | — | логин SMTP |
+| `FORGE_SMTP_PASSWORD` | — | пароль SMTP — **единственный секрет**, только в `.env` |
+| `FORGE_SMTP_DOMAIN` | `localhost` | домен для EHLO |
+| `FORGE_SMTP_TLS` | `false` | `true` только для SMTPS 465; для 587 — `false` + STARTTLS |
+| `FORGE_SMTP_FROM` | — | адрес отправителя (тот, что пропускает SPF/DKIM провайдера) |
+
+`forge/.env` в git не кладётся (`.gitignore` игнорирует `.env`); в репозитории — только `.env.example` с заглушками.
+
+### Запуск на Windows-машине
+
+1. Docker Desktop с WSL2. В `%USERPROFILE%\.wslconfig` задать память и swap под стенд (значения — пример под 8 ГБ):
+
+   ```ini
+   [wsl2]
+   memory=10GB
+   swap=8GB
+   ```
+
+   затем `wsl --shutdown` и перезапуск Docker Desktop.
+2. В каталоге продукта (например `D:\forge`): скопировать `forge/.env.example` в `forge/.env`, вписать SMTP
+   (host/port/user/password/from — те же, что у ops-консоли) и, при домене, `FORGE_EXTERNAL_URL`.
+3. Поднять стенд и смотреть логи первого прогрева (первый `reconfigure` + миграции БД — 5–10 минут):
+
+   ```powershell
+   cd forge
+   docker compose --env-file .env up -d
+   docker compose --env-file .env logs -f gitlab
+   ```
+
+4. Дождаться `healthy`: `docker compose --env-file .env ps` (healthcheck бьёт `/-/health`, старт ему даётся 10 минут).
+5. Первый вход: `root` / пароль из файла внутри контейнера (живёт 24 часа, потом удаляется):
+
+   ```powershell
+   docker exec forge-gitlab cat /etc/gitlab/initial_root_password
+   ```
+
+   Сменить пароль в UI (`http://localhost:8929`), включить 2FA владельцу. Бот-аккаунты и PAT — P1 (FORGE-4).
+6. Проверить SMTP (письмо на свой адрес):
+
+   ```powershell
+   docker exec forge-gitlab gitlab-rails runner "Notify.test_email('<you@example.com>', 'Forge SMTP test', 'ok').deliver_now"
+   ```
+
+7. Закрыть порты брандмауэром: входящие 8929 и 2424 — только с localhost и узлов tailnet
+   (`New-NetFirewallRule` с `-RemoteAddress` из tailnet, по образцу правила AI Ollama — `docs/ai/service-host-2026-12-05.md`).
+
+### Версия и обновления
+
+Тег образа закреплён в `FORGE_GITLAB_VERSION` (на 28.12.2026 — `19.7.0-ce.0`, он же `latest`). Перед обновлением:
+снять бэкап (ниже), свериться с upgrade path GitLab (через stop-версии; без пропуска major), сменить тег,
+`docker compose --env-file .env up -d`. Restore допустим только на ту же версию, что и бэкап.
+
+### Бэкап
+
+Две части — архив данных и конфиг с секретами (без него restore не расшифрует токены и 2FA):
+
+```powershell
+# 1. Архив данных: БД, репозитории, загрузки → forge/backups/<timestamp>_<version>_gitlab_backup.tar
+docker exec -t forge-gitlab gitlab-backup create STRATEGY=copy
+
+# 2. Конфиг и секреты — в отдельное защищённое место (не в git!)
+docker cp forge-gitlab:/etc/gitlab/gitlab.rb            D:\forge-backups\gitlab.rb
+docker cp forge-gitlab:/etc/gitlab/gitlab-secrets.json  D:\forge-backups\gitlab-secrets.json
 ```
 
-Минимум по docs GitLab: 8 vCPU, 16 ГБ RAM (8 ГБ с ограничениями), 40 ГБ + репозитории + PostgreSQL, SSD.
-После первого подъёма — закрепить точную версию образа в `compose.yml`, снять бэкап (`gitlab-backup`) и проверить
-restore на ту же версию.
+`backup_keep_time` (7 дней) чистит только старые архивы в `forge/backups`; конфиг-копии ротируй сам.
+Регулярность — ежедневно, планировщиком Windows (задача с теми же двумя командами). Бэкап лежит на хосте:
+копия на другой носитель — по необходимости, когда появятся реальные репозитории.
+
+### Проверка restore (та же версия)
+
+Реставрировать надо на **тот же тег** `FORGE_GITLAB_VERSION`, что и бэкап. Безопасная примерка — отдельный
+стек с другим именем проекта, своими томами и портами, чтобы не трогать боевой:
+
+```powershell
+cd forge
+$env:FORGE_CONTAINER_NAME = "forge-restore-gitlab"
+$env:FORGE_HTTP_PORT = "8930"; $env:FORGE_SSH_PORT = "2425"
+$env:FORGE_EXTERNAL_URL = "http://localhost:8930"
+docker compose -p forge-restore --env-file .env up -d
+# дождаться healthy (docker compose -p forge-restore ps), затем:
+docker cp backups\<archive>_gitlab_backup.tar forge-restore-gitlab:/var/opt/gitlab/backups/
+docker cp D:\forge-backups\gitlab.rb           forge-restore-gitlab:/etc/gitlab/gitlab.rb
+docker cp D:\forge-backups\gitlab-secrets.json forge-restore-gitlab:/etc/gitlab/gitlab-secrets.json
+docker exec -it forge-restore-gitlab gitlab-ctl reconfigure
+docker exec -it forge-restore-gitlab gitlab-ctl stop puma
+docker exec -it forge-restore-gitlab gitlab-ctl stop sidekiq
+docker exec -it -e GITLAB_ASSUME_YES=1 forge-restore-gitlab gitlab-backup restore BACKUP=<timestamp>_<version>
+docker exec -it forge-restore-gitlab gitlab-ctl restart
+docker exec -it forge-restore-gitlab gitlab-rake gitlab:check SANITIZE=true
+docker exec -it forge-restore-gitlab gitlab-rake gitlab:doctor:secrets
+```
+
+После рестарта — вход в UI на `http://localhost:8930`, клон тестового репозитория, письмо. Примерка считается
+пройденной по этим трём фактам; стек примерки убрать: `docker compose -p forge-restore down -v` (тома примерки
+удаляются, боевые — нет). Примерка на боевом стеке: остановить `puma`/`sidekiq`, положить архив в
+`/var/opt/gitlab/backups/`, тот же `gitlab-backup restore BACKUP=<...>`, `gitlab-ctl restart`.
 
 ## Приёмник вебхуков (P1)
 
@@ -36,3 +161,21 @@ python3 -m unittest discover -s forge/gate -p 'test_*.py'
 
 Вебхук GitLab → `POST http://<gate>:8088/webhook` (Secret Token = `FORGE_WEBHOOK_SECRET`); запись журнала:
 `at`, `kind`, `action`, `project`, `iid`, `user`.
+
+## Ограничения и известные риски
+
+- **8 ГБ — режим экономии.** Отключены встроенные Prometheus/monitoring, registry и Pages; Puma 2 воркера,
+  Sidekiq 10. Тяжёлые CI-джобы в этом же контейнере не запускать — раннер отдельно и с квотой (P1).
+- **Swap обязателен**: без swap в WSL2 сборка и CI будут падать по OOM. Swap в `.wslconfig` — общий для всей VM.
+- **Один контейнер на всю VM**: при пике памяти OOM-killer WSL2 может снять и песочницу, и GitLab; лимит
+  `FORGE_MEM_LIMIT=8g` защищает хост, не гарантирует соседей — не поднимать параллельно тяжёлые задачи.
+- **Ресурсосбережение Docker Desktop** может усыплять WSL-VM; первый запрос после простоя медленный, CI-пайплайны
+  требуют, чтобы машина не спала.
+- **HTTPS — только после домена.** До этого вход по `http://localhost:8929`: не выставлять порт в интернет.
+- **Restore — только на ту же версию.** Обновление — по upgrade path GitLab; откат через restore.
+- **Bind-mount только `./backups`**: данные GitLab (PostgreSQL/Gitaly) — в именованных томах WSL2, на NTFS их
+  не держать (права и скорость).
+- **CE-ограничения**: нет audit events, обязательных апрувов, merge trains, push rules — закрываются своим слоем
+  (спека, раздел «Решения»).
+- **Удалённый запуск на Windows-машине — владелец**: этот репозиторий даёт только compose, `.env.example`,
+  процедуры и проверку конфигурации.

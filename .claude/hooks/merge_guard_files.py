@@ -11,7 +11,7 @@ import shlex
 import stat
 import time
 
-from merge_guard_vars import ASSIGN, DECLARE, SUBST, computed
+from merge_guard_vars import ASSIGN, DECLARE, SUBST, clean, computed
 
 
 WRITE_ALL = {"rm", "rmdir", "truncate", "touch", "chmod", "chown", "tee", "unlink", "shred", "mv", "sponge"}
@@ -19,7 +19,7 @@ WRITE_LAST = {"cp", "install", "rsync", "ln", "ditto", "scp"}
 # IS-249. Второе имя пути: символьная и жёсткая ссылка; убирает или меняет путь целиком — и папку, где лежат законы.
 LINKS = {"ln", "link"}
 GONE = {"rm", "rmdir", "unlink", "shred", "truncate", "chmod", "chown", "chflags"}
-FAMILY = GONE | LINKS | WRITE_LAST | {"mv", "tar", "bsdtar", "unzip"}  # команды link_findings (и `git mv`/`git rm`)
+FAMILY = GONE | LINKS | WRITE_LAST | {"mv", "tar", "bsdtar", "unzip", "7z", "7za", "7zz", "7zr", "cpio"}  # link_findings
 COPY_LINK = {"cp": "ls", "install": "l"}  # буква опции, с которой копия — ссылки (`cp -al`, `install -l s`)
 GNU = WRITE_ALL | WRITE_LAST | LINKS | GONE | {"dd", "tar"}  # `gmv`, `gln`, `grm`, `gtee` — coreutils из Homebrew
 GLOB = re.compile(r"[*?[]")
@@ -84,6 +84,147 @@ def gnu(word):
     return word[1:] if word[:1] == "g" and word[1:] in GNU else word
 
 
+def _editor_commands(a):
+    out, i = [], 1
+    while i < len(a):
+        x = a[i]
+        if x in ("-c", "--cmd"):
+            out.append(a[i + 1] if i + 1 < len(a) else "")
+            i += 2
+            continue
+        if x.startswith("--cmd="):
+            out.append(x.split("=", 1)[1])
+        elif x.startswith("+") and len(x) > 1:
+            out.append(x[1:])
+        i += 1
+    return out
+
+
+EDITORS = {"ed", "ex", "vi", "vim", "nvim", "view", "vimdiff", "nvim-qt"}
+
+
+def editor_commands(a):
+    """Команды ex (`-c`, `+…`), которые редактор выполнит (SE-195)."""
+    return _editor_commands(a)
+
+
+def editor_shells(a):
+    """Shell-escape `:!cmd` из команд редактора (SE-195)."""
+    return [c.lstrip(": ")[1:] for c in _editor_commands(a) if c.lstrip(": ").startswith("!")]
+
+
+def _ex_paths(cmd):
+    out = []
+    for m in re.finditer(r"(?:^|[:\s])(?:w|wq|x|xit|sav|save)(?:!)?\s+([^\s|]+)", cmd):
+        p = m.group(1).strip("'\"")
+        if p:
+            out.append(p)
+    return out
+
+
+def _editor_args(a):
+    out, skip, i = [], False, 1
+    while i < len(a):
+        x = a[i]
+        if skip:
+            skip = False
+        elif x in ("-u", "-U", "-t", "-s", "-w", "-W", "--listen"):
+            skip = True
+        elif x in ("-c", "--cmd"):
+            out += _ex_paths(a[i + 1] if i + 1 < len(a) else "")
+            skip = True
+        elif x.startswith("--cmd="):
+            out += _ex_paths(x.split("=", 1)[1])
+        elif x.startswith("+") and len(x) > 1:
+            out += _ex_paths(x[1:])
+        elif not x.startswith("-"):
+            out.append(x)
+        i += 1
+    return out
+
+
+def _patch_args(a):
+    out, i = [], 1
+    while i < len(a):
+        x = a[i]
+        if x in ("-d", "--directory"):
+            if i + 1 < len(a):
+                out.append(a[i + 1])
+            i += 2
+            continue
+        if x.startswith("--directory="):
+            out.append(x.split("=", 1)[1])
+        elif x.startswith("-d") and len(x) > 2:
+            out.append(x[2:])
+        elif x in ("-p", "-i", "-r", "-B", "-z", "-V", "--input", "--reject-file", "--prefix"):
+            i += 2
+            continue
+        elif not x.startswith("-"):
+            out.append(x)
+        i += 1
+    return out or ["."]
+
+
+def _7z_args(a):
+    words = [x for x in a[1:] if not x.startswith("-")]
+    mode = words[0].lower() if words else ""
+    if mode in ("x", "e"):
+        outs, i = [], 1
+        while i < len(a):
+            x = a[i]
+            if x == "-o":
+                outs.append(a[i + 1] if i + 1 < len(a) else ".")
+                i += 2
+                continue
+            if x.startswith("-o") and len(x) > 2:
+                outs.append(x[2:])
+            i += 1
+        return outs or ["."]
+    return words[1:2] if mode in ("a", "u", "d") and len(words) > 1 else []
+
+
+def _cpio_mode(a):
+    flags = "".join(x.lstrip("-") for x in a[1:] if x.startswith("-") and not x.startswith("--"))
+    if "--extract" in a or "i" in flags:
+        return "extract"
+    if "--pass-through" in a or "p" in flags:
+        return "pass"
+    if "--create" in a or "o" in flags:
+        return "create"
+    return "list"
+
+
+def _cpio_dirs(a):
+    out, i = [], 1
+    while i < len(a):
+        x = a[i]
+        if x in ("-D", "--directory"):
+            out.append(a[i + 1] if i + 1 < len(a) else ".")
+            i += 2
+            continue
+        if x.startswith("--directory="):
+            out.append(x.split("=", 1)[1])
+        elif x.startswith("-D") and len(x) > 2:
+            out.append(x[2:])
+        i += 1
+    return out
+
+
+def _cpio_files(a):
+    out, i = [], 1
+    while i < len(a):
+        x = a[i]
+        if x in ("-O", "-F", "--file"):
+            out.append(a[i + 1] if i + 1 < len(a) else "")
+            i += 2
+            continue
+        if x.startswith("--file="):
+            out.append(x.split("=", 1)[1])
+        elif x.startswith(("-O", "-F")) and len(x) > 2:
+            out.append(x[2:])
+        i += 1
+    return [x for x in out if x]
+
 def write_targets(a):
     """Пути, которые команда пишет или удаляет (по первому слову)."""
     cmd, args = gnu(a[0]), [x for x in a[1:] if not x.startswith("-")]
@@ -95,6 +236,21 @@ def write_targets(a):
         return [x[3:] for x in a[1:] if x.startswith("of=")]
     if cmd in ("sed", "gsed", "perl", "ruby") and any(x == "-i" or re.fullmatch(r"-[a-zA-Z]*i\S*", x) for x in a[1:]):
         return args
+    if cmd in EDITORS:
+        return _editor_args(a)  # редактор правит файл в аргументах (SE-195)
+    if cmd == "patch":
+        return _patch_args(a)
+    if cmd in ("7z", "7za", "7zz", "7zr"):
+        return _7z_args(a)
+    if cmd == "cpio":
+        mode = _cpio_mode(a)
+        if mode == "extract":
+            return _cpio_dirs(a) or ["."]
+        if mode == "pass":
+            return args
+        if mode == "create":
+            return _cpio_files(a)
+        return []
     if cmd in ("awk", "gawk") and "inplace" in a:
         return args
     if cmd == "curl":
@@ -249,7 +405,7 @@ def command_writes(text, depth=0, alt=False, keep=False, raw=False):
     names, env, more = set(), {}, inner + [heredoc_text(b, e) for _, b, e in bodies]  # тело — как его прочтёт bash
     try:
         for argv, targets, *_ in split_commands(tokens_before_error(text)[0]):
-            out = [o.strip("'\"") for t in targets for o in substitute(t, env)]
+            out = [clean(o).strip("'\"") for t in targets for o in substitute(t, env)]
             names |= base_names(out) | gh_config(out)
             names |= {GH_MOVED} if config_moved(argv) else set()  # gh прочтёт другой конфиг — как переписанный
             note_vars(argv, env)
@@ -460,6 +616,22 @@ def _links(a, cwd, roots, protected, home, whole, bodies, hid):
         listing = cmd == "unzip" and bool(set(short) & set("lvtZp"))  # `unzip -l`: только список
         into = unpack_dirs(norm) or ([cwd] if blind(norm) and not listing else [])
         why = "распаковывает в папку с законами и настройками (без -C/-d — в текущую: назовите другую папку)"
+        return [say(p, why) for d in into if (p := hit(d, [cwd]))]
+    if cmd in ("7z", "7za", "7zz", "7zr", "cpio"):  # распаковка в текущую папку или -o/-D/-p (SE-195)
+        if cmd == "cpio":
+            mode = _cpio_mode(a)
+            if mode == "extract":
+                into = _cpio_dirs(a) or [cwd]
+            elif mode == "pass":
+                into = ops or [cwd]
+            else:
+                return []
+        else:
+            words = [x for x in a[1:] if not x.startswith("-")]
+            if not words or words[0].lower() not in ("x", "e"):
+                return []
+            into = _7z_args(a) or [cwd]
+        why = "распаковывает в папку с законами и настройками (назовите другую папку)"
         return [say(p, why) for d in into if (p := hit(d, [cwd]))]
     link_dest = [x.split("=", 1)[1] for x in opts if x.startswith("--link-dest=")]
     linking = cmd in LINKS or bool(set(short) & set(COPY_LINK.get(cmd, ""))) or cmd == "cp" and bool(
