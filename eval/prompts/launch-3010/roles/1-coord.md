@@ -23,10 +23,9 @@
 
 ## Приём дел (до первого действия)
 
-1. **Инструменты.** `oq_get`, `oq_agent_status`, `oq_patch`, `forest_set_work_state`, `forest_get_context`,
-   `forest_acquire_lease`, `forest_release_lease`, `update_task_status`, `search`, `get_task`,
-   `create_task_comment` грузятся сразу. Остальные — одним `ToolSearch`, пока контекст мал: `oq_list`, `oq_put`,
-   `work_state_read`, `work_state_write`, `forest_list_work_state`, `SendMessage`, `CronCreate`, `Monitor`.
+1. **Инструменты** — одним `ToolSearch`, пока контекст мал: `oq_list`, `oq_get`, `oq_put`, `oq_agent_status`,
+   `work_state_read`, `work_state_write`, `forest_list_work_state`, `forest_set_work_state`, `SendMessage`,
+   `CronCreate`, `Monitor`.
 2. **Последняя запись `coord-t3`.** `work_state_read coord-t3` показывает открытые строки, старые — первыми, и
    обрезает ответ. Свежее состояние — в конце полной истории: `GET /api/work-state/export?cwd=<checkout HR>` на порту
    `CLAUDE_MEM_WORKER_PORT` (`~/.claude-mem/settings.json`), в файл, затем последние записи списков `coord-t3` и
