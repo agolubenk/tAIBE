@@ -70,6 +70,10 @@ export const notebookModelSchema = z
       description:
         "Points tried in this order after the main one fails (TB-159). The daily cap is shared by all points.",
     }),
+    chainVersion: z.string().openapi({
+      description:
+        "Identifies the chain on screen; send it back to save the chain, and a save against another version is refused with 409.",
+    }),
     usage: z.array(
       z.object({
         workspaceId: z.string(),
@@ -154,6 +158,10 @@ export const updateNotebookModelBody = z
         description:
           "The whole chain after the main point, in the order to try it; null removes it, leaving it out keeps it.",
       }),
+    chainVersion: z.string().trim().min(1).max(64).optional().openapi({
+      description:
+        "The chain version last read; when the stored chain has moved on since, the save is refused with 409 and nothing is written.",
+    }),
   })
   .openapi("UpdateNotebookModelSettings");
 

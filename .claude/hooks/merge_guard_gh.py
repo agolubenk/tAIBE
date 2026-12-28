@@ -538,6 +538,123 @@ def interp_alias_config(blob):
             return MAIN_WRITE
     return None
 
+# Код python/node: имя защищённой ветки в assert, тесте или списке констант — не цель push (SE-147). Целью считается
+# имя в операторе push и в том, что связано с ним именами и настройками git (`branch = "main"`, `cmd.append("main")`).
+CODE_LITERAL = re.compile(r"'''[\s\S]*?'''|\"\"\"[\s\S]*?\"\"\"|'(?:\\.|[^'\\\n])*'|\"(?:\\.|[^\"\\\n])*\"|`(?:\\.|[^`\\])*`")
+CODE_ID = re.compile(r"[A-Za-z_]\w*")
+CODE_SKIP = frozenset("""and as assert async await break class continue def del elif else except finally for from global if import
+in is lambda nonlocal not or pass raise return try while with yield True False None self cls open print len str int list dict set
+tuple subprocess os sys re json shutil pathlib Path run shell check_output Popen bash sh echo exit input range sorted enumerate map
+format execute call""".split())
+# Аргументы вызова (kwarg) после команды — не назначение push: `subprocess.run(["git", "push"], capture_output=True)`.
+CODE_KWARG = re.compile(r",\s*(?:shell|cwd|capture_output|text|check|env|input|stdout|stderr|encoding|errors|timeout|"
+                        r"universal_newlines|executable|close_fds)\s*=")
+CODE_CONF = re.compile(r"\b(?:config|remote|refs?/|symbolic-ref|symref|mirror|environ|putenv|GIT_CONFIG\w*)\b|push", re.I)
+# Интерпретатор или обёртка в тексте — какие бы ни были флаги: строку кода он получает из данных (K8, 67c2df832).
+CODE_INTERP = re.compile(r"\b(?:sh|bash|zsh|dash|python3?|node|deno|php|perl|ruby|env|nice|xargs|timeit)\b"
+                         r"|sys\.executable|process\.execPath")
+
+
+def code_unescape(text):
+    """Строковые escape-последовательности (`ma\\x69n`, `ma\\151n`, `\\uXXXX`) — git получит раскодированное имя."""
+    return re.sub(r"\\x([0-9a-fA-F]{2})|\\([0-7]{1,3})|\\u([0-9a-fA-F]{4})",
+                  lambda m: chr(int(m.group(1), 16) if m.group(1) else int(m.group(2), 8) if m.group(2)
+                                else int(m.group(3), 16)), text)
+
+
+def code_identifiers(text):
+    """Имена кода в операторе: вне литералов и в выражениях `{…}` f-строк/шаблонов."""
+    ids = set()
+    for m in re.finditer(r"\{([^{}]*)\}", text):
+        ids.update(CODE_ID.findall(m.group(1)))
+    bare = CODE_LITERAL.sub(" ", text)
+    ids.update(CODE_ID.findall(bare))
+    return {i for i in ids if i not in CODE_SKIP}
+
+
+def code_statements(text):
+    """Операторы кода: перевод строки и `;` вне кавычек и скобок. Нужны, чтобы имя защищённой ветки из теста или
+    списка констант не принималось за цель push (SE-147)."""
+    out, start, i, n, depth = [], 0, 0, len(text), 0
+    while i < n:
+        m = CODE_LITERAL.match(text, i)
+        if m:
+            i = m.end()
+            continue
+        ch = text[i]
+        if ch == "#":
+            i = text.find("\n", i)
+            i = n if i < 0 else i
+            continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+        elif depth == 0 and ch in "\n;":
+            out.append(text[start:i])
+            start = i + 1
+        i += 1
+    out.append(text[start:])
+    return [s for s in out if s.strip()]
+
+
+def code_push_targets(text, cwd):
+    """`git push` в коде python/node пишет в защищённую ветку: имя — в назначении push или связано с ним именами и
+    настройками git; `--all`/`--mirror`, маска `*`, пустая цель `:` и `HEAD` — тоже цель. Push без назначения —
+    правило по всему тексту, как раньше (SE-147)."""
+    stmts = code_statements(text)
+    pushes = [(i, m) for i, s in enumerate(stmts) for m in GIT_PUSH.finditer(s)]
+    if not pushes:
+        return False
+    if CODE_INTERP.search(text) and mentions_protected(text, cwd):
+        return True
+    names, refs, bare = set(), set(), False
+    for i, m in pushes:
+        s = stmts[i]
+        if re.search(r"(?:[\"']-c[\"']|--config-env|(?:^|\s)-c\s)", s) and re.search(r"\binclude(?:if)?\.", s, re.I):
+            return True  # конфиг git из include не проверить — цель push неизвестна (как classify_git, opaque)
+        tail = CODE_KWARG.split(s[m.end():], 1)[0]
+        toks = [t for t in re.findall(r"[^\s\"',\[\](){}]+", tail) if t and not t.startswith("-")]
+        if len(toks) < 2:
+            bare = True
+            continue
+        names |= code_identifiers(s)
+        for t in toks[1:]:
+            u = code_unescape(t)
+            if mentions_protected(u, cwd) or "*" in t or t in (":", "+:") or t.split(":", 1)[-1] in ("HEAD", "@", ":"):
+                return True
+            refs.add(t)
+            if t.startswith("$"):
+                names |= set(CODE_ID.findall(t))  # `$B` — имя переменной окружения
+    if bare and mentions_protected(text, cwd):
+        return True
+    seen = set()
+    todo = set(names)
+    while todo:
+        name = todo.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        for j, s in enumerate(stmts):
+            if not re.search(rf"(?<![\w]){re.escape(name)}(?![\w])", s):
+                continue
+            if mentions_protected(code_unescape(s), cwd):
+                return True
+            todo |= code_identifiers(s) - seen
+            if re.match(rf"\s*(?:def|class)\s+{re.escape(name)}\b", s):
+                ind = len(s) - len(s.lstrip())
+                k = j + 1
+                while k < len(stmts) and len(stmts[k]) - len(stmts[k].lstrip()) > ind:
+                    if mentions_protected(code_unescape(stmts[k]), cwd):
+                        return True
+                    todo |= code_identifiers(stmts[k]) - seen
+                    k += 1
+    rx = re.compile("|".join(sorted(map(re.escape, refs), key=len, reverse=True))) if refs else None
+    for s in stmts:
+        if rx and rx.search(s) and CODE_CONF.search(s) and mentions_protected(code_unescape(s), cwd):
+            return True
+    return False
+
 
 REPO_IN_CODE = re.compile(r"[\"'`/](?:repos/[^/\s\"'`]+/[^/\s\"'`]+|repositories/\d+)(?=[\"'`?#\s),;]|$)")
 # Путь к части репозитория (`/git/refs/heads/……`, `/contents/…`, `/issues`): PATCH с ним — запись ресурса, а не смена
@@ -623,7 +740,7 @@ def classify_interp(a, cwd="."):
     if re.search(rf"\bgh{q}(workflow{q}run|run{q}rerun)\b|/dispatches\b", blob):
         return DEPLOY
     if GIT_PUSH.search(blob) and (re.search(r"(?<![\w-])--(all|mirror)\b", blob) or
-                                  mentions_protected(blob, cwd)):
+                                  code_push_targets(blob, cwd)):
         return MAIN_WRITE
     if interp_alias_config(blob):
         return MAIN_WRITE

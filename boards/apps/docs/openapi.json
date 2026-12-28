@@ -11657,6 +11657,10 @@
             },
             "description": "Points tried in this order after the main one fails (TB-159). The daily cap is shared by all points."
           },
+          "chainVersion": {
+            "type": "string",
+            "description": "Identifies the chain on screen; send it back to save the chain, and a save against another version is refused with 409."
+          },
           "usage": {
             "type": "array",
             "items": {
@@ -11715,6 +11719,7 @@
           "pointCallsToday",
           "failsSinceStart",
           "chain",
+          "chainVersion",
           "usage"
         ]
       },
@@ -11890,6 +11895,12 @@
             },
             "maxItems": 4,
             "description": "The whole chain after the main point, in the order to try it; null removes it, leaving it out keeps it."
+          },
+          "chainVersion": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "description": "The chain version last read; when the stored chain has moved on since, the save is refused with 409 and nothing is written."
           }
         }
       },
@@ -28924,7 +28935,7 @@
           "Forest"
         ],
         "summary": "Ask the owner for a «да»",
-        "description": "Records a pending approval for felling a tree or a sector, for an agent to close, reopen or reprioritise a card (R-022), to close a list of cards at once (close_task with taskIds, targetId the workspace id, up to 250 cards, each to its project's final column — TB-108), or for a one-time grant: create_label, attach_label, set_assignee (TB-102 R-10). The server fixes what it covers and applies it itself on the owner's «да» — in t-boards or in the owner queue; the agent does not repeat the write. close_task needs doneRef or doneReason (R-9). Felling needs task:delete.",
+        "description": "Records a pending approval for felling a tree or a sector, for an agent to close, reopen or reprioritise a card (R-022), to close a list of cards at once (close_task with taskIds, targetId the workspace id, up to 250 cards, each to its project's final column — TB-108), or for a one-time grant: create_label, attach_label, set_assignee, move_project, set_project_key (TB-102 R-10, TB-327). The server fixes what it covers and applies it itself on the owner's «да» — in t-boards or in the owner queue; the agent does not repeat the write. close_task needs doneRef or doneReason (R-9). Felling needs task:delete.",
         "parameters": [
           {
             "schema": {
@@ -28998,6 +29009,24 @@
                         ],
                         "description": "close_task without a done entry: duplicate, obsolete or import (R-9)."
                       },
+                      "projectId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "description": "move_project and set_project_key: the project id (also targetId)."
+                      },
+                      "targetWorkspaceId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "description": "move_project: the workspace the project moves into. Part of what the owner approves."
+                      },
+                      "newKey": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64,
+                        "description": "set_project_key: the project's new key (ticket-id prefix). Part of what the owner approves."
+                      },
                       "queueItemId": {
                         "type": "string",
                         "minLength": 1,
@@ -29070,6 +29099,8 @@
                           "reopen_task",
                           "set_priority",
                           "set_assignee",
+                          "move_project",
+                          "set_project_key",
                           "set_permanence"
                         ]
                       },
@@ -29119,6 +29150,24 @@
                           "import"
                         ],
                         "description": "close_task without a done entry: duplicate, obsolete or import (R-9)."
+                      },
+                      "projectId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "description": "move_project and set_project_key: the project id (also targetId)."
+                      },
+                      "targetWorkspaceId": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200,
+                        "description": "move_project: the workspace the project moves into. Part of what the owner approves."
+                      },
+                      "newKey": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64,
+                        "description": "set_project_key: the project's new key (ticket-id prefix). Part of what the owner approves."
                       },
                       "queueItemId": {
                         "type": "string",
@@ -33578,7 +33627,7 @@
           "Notebook"
         ],
         "summary": "Add or refresh a web page in the notebook",
-        "description": "Fetches one https page a member asked for: every redirect hop and the connected address must be public, whatever KANEO_ALLOW_PRIVATE_WEBHOOK_DESTINATIONS says. HTML, Markdown and plain text only, up to 2 MB and 10 seconds. Two links load at a time per workspace and eight per API process; beyond that 429 LINK_BUSY. Each refusal carries its own code (LINK_*).",
+        "description": "Fetches one https page a member asked for: every redirect hop and the connected address must be public, whatever KANEO_ALLOW_PRIVATE_WEBHOOK_DESTINATIONS says. HTML, Markdown, plain text and PDF only, up to 2 MB (PDF up to 10 MB) and 10 seconds; a PDF's text is read within 10 seconds and 500 pages. Two links load at a time per workspace and eight per API process; beyond that 429 LINK_BUSY. Each refusal carries its own code (LINK_*).",
         "parameters": [
           {
             "schema": {
@@ -33600,7 +33649,7 @@
                     "type": "string",
                     "minLength": 1,
                     "maxLength": 2048,
-                    "description": "An https page with HTML, Markdown or plain text, up to 2 MB. The same URL again refreshes it."
+                    "description": "An https page with HTML, Markdown, plain text or PDF, up to 2 MB (PDF up to 10 MB). The same URL again refreshes it."
                   }
                 },
                 "required": [
@@ -33662,7 +33711,7 @@
             }
           },
           "415": {
-            "description": "Not HTML, Markdown or plain text; PDF is refused",
+            "description": "Not HTML, Markdown, plain text or PDF",
             "content": {
               "application/json": {
                 "schema": {
@@ -33672,7 +33721,7 @@
             }
           },
           "422": {
-            "description": "Private address, unreachable, timed out, error status or no text",
+            "description": "Private address, unreachable, timed out, error status, damaged or password-protected PDF, or no text",
             "content": {
               "application/json": {
                 "schema": {
@@ -41340,7 +41389,7 @@
             }
           },
           "409": {
-            "description": "The server cannot store a model key",
+            "description": "The server cannot store a model key, the stored key belongs to another address, or the chain version is stale",
             "content": {
               "application/json": {
                 "schema": {

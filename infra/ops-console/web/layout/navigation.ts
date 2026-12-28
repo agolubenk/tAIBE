@@ -29,6 +29,12 @@ export interface NavSection extends NavEntry {
 export const NAV: NavSection[] = [
   { to: '/', label: 'Обзор', icon: 'overview', keywords: 'главная сводка дашборд состояние' },
   {
+    to: '/emergency',
+    label: 'Аварийный пульт',
+    icon: 'shield',
+    keywords: 'аварийная кнопка поднять упавший фронтенд перезапустить бэкенд всё или ноль ноль всё',
+  },
+  {
     to: '/infrastructure',
     label: 'Инфраструктура',
     icon: 'server',

@@ -99,7 +99,7 @@ async function journalApplied(
         targetType: step.targetType,
         targetId: step.targetId,
         outcome: "allowed",
-        detail: `approval ${row.id} ${row.action} ${step.field}: ${step.from ?? "∅"} → ${step.to ?? "∅"}`,
+        detail: `approval ${row.id} ${row.action} requested by ${row.requestedByKind}:${row.requestedById} ${step.field}: ${step.from ?? "∅"} → ${step.to ?? "∅"}`,
       },
       tx,
     );

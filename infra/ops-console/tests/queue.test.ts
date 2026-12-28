@@ -9,7 +9,7 @@ import { eq } from 'drizzle-orm'
 import { getDb } from '../server/db/client'
 import { oqDocs } from '../server/db/schema'
 import { createContext, runInContext } from 'node:vm'
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { api, freshApp, login } from './helpers'
 import { OPEN_RULE_JS, oqItemState } from '../server/queue/open-rule'
 import { SHIM_JS } from '../server/queue/page-scripts'
@@ -313,15 +313,24 @@ describe('grilling-карточки: прототипы в iframe и поле в
     expect((await a.patch('/db/work/w-t', { data: { planEnd: '2026-10-23' } })).status).toBe(200)
     // Решение изменили после ответа — ответ не годится, пока владелец не ответит на новый текст.
     expect((await a.put('/db/items/d-t-due-3', { data: { ...due, body: 'Задача — на 27.10', moveTo: { 'w-t': '2026-10-27' } } })).status).toBe(200)
-    expect((await answer('d-t-due-3', 'move', '2026-10-18T10:07:00.000Z')).status).toBe(200)
-    // ownerAt и updatedAt хранятся в миллисекундах: правка пункта в ту же мс не отличима от ответа (TB-261).
-    await new Promise((r) => setTimeout(r, 5))
-    expect((await a.patch('/db/items/d-t-due-3', { data: { body: 'Задача — на 30.11', moveTo: { 'w-t': '2026-11-30' } } })).status).toBe(200)
-    const stale = await a.patch('/db/work/w-t', { data: { planEnd: '2026-11-30', dueRef: 'd-t-due-3' } })
-    expect(stale.status).toBe(409)
-    expect(stale.json.error).toContain('изменено после ответа владельца')
-    expect((await answer('d-t-due-3', 'move', '2026-10-18T10:08:00.000Z')).status).toBe(200)
-    expect((await a.patch('/db/work/w-t', { data: { planEnd: '2026-11-30', dueRef: 'd-t-due-3' } })).status).toBe(200)
+    // ownerAt и updatedAt — в миллисекундах: правка пункта в ту же мс не отличима от ответа (TB-261).
+    // Поэтому часы тут задаём сами, а не надеемся, что настоящие успеют шагнуть (Date — единственное, что подменяем).
+    const t0 = Date.now()
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      vi.setSystemTime(t0)
+      expect((await answer('d-t-due-3', 'move', '2026-10-18T10:07:00.000Z')).status).toBe(200)
+      vi.setSystemTime(t0 + 1)
+      expect((await a.patch('/db/items/d-t-due-3', { data: { body: 'Задача — на 30.11', moveTo: { 'w-t': '2026-11-30' } } })).status).toBe(200)
+      const stale = await a.patch('/db/work/w-t', { data: { planEnd: '2026-11-30', dueRef: 'd-t-due-3' } })
+      expect(stale.status).toBe(409)
+      expect(stale.json.error).toContain('изменено после ответа владельца')
+      vi.setSystemTime(t0 + 2)
+      expect((await answer('d-t-due-3', 'move', '2026-10-18T10:08:00.000Z')).status).toBe(200)
+      expect((await a.patch('/db/work/w-t', { data: { planEnd: '2026-11-30', dueRef: 'd-t-due-3' } })).status).toBe(200)
+    } finally {
+      vi.useRealTimers()
+    }
     // Ответ по другой строке не сдвигает эту; решение без даты строки — тоже.
     expect((await a.put('/db/items/d-t-due-2', { data: { ...due, body: 'Другая — на 30.12', rows: ['w-other'], moveTo: { 'w-other': '2026-12-30' } } })).status).toBe(200)
     expect((await answer('d-t-due-2', 'move', '2026-10-18T10:10:00.000Z')).status).toBe(200)

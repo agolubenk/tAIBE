@@ -105,6 +105,25 @@ test('router: без ключей auto → только локальная; loca
   assert.equal(localContext({ local: { loadedCtx: {} } }, 'x:24k'), 24 * 1024)
 })
 
+test('router: уровень confidential — только локальные модели, облако лишь с явным разрешением', () => {
+  const cfg = cfgFrom({ OPENROUTER_KEY_1: 'k', OPENROUTER_MODELS_1: 'a/x:free', GW_OPENROUTER_FREE_ONLY: '0', GW_LOCAL_LOCK: 'off' })
+  const disc = fakeDiscovery(
+    { 'a/x:free': { id: 'a/x:free', free: true, tools: true, context: 100_000 } },
+    { models: [{ name: 'loc:8k', chat: true, tools: true }], loaded: ['loc:8k'], loadedCtx: { 'loc:8k': 8192 } },
+  )
+  const router = new Router(cfg, new KeyPool(cfg.keys), disc)
+  const need = requestNeeds({ messages: [] }, 100)
+  const secret = router.resolve('a/x:free', need, { confidential: true })
+  assert.equal(secret.confidential, true)
+  assert.equal(secret.localOnly, true)
+  assert.deepEqual(secret.candidates.map((c) => c.provider), ['local'])
+  const allowed = router.resolve('a/x:free', need, { confidential: true, allowCloud: true })
+  assert.equal(allowed.localOnly, false)
+  assert.ok(allowed.candidates.some((c) => c.provider === 'openrouter'))
+  const explicitLocal = router.resolve('local/loc:8k', need, { confidential: true })
+  assert.deepEqual(explicitLocal.candidates.map((c) => c.model), ['loc:8k'])
+})
+
 test('upstream: разбор ошибок OpenRouter, ошибка в теле 200 и в первом чанке', () => {
   const h = new Headers({ 'retry-after': '7', 'x-ratelimit-reset': '1800000000000' })
   const e = describeError(429, h, JSON.stringify({ error: { code: 429, message: 'Rate limit', metadata: { raw: 'upstream busy', provider_name: 'X' } } }))

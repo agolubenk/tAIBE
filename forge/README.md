@@ -32,6 +32,15 @@
 | `model/budget.py` | Бюджеты моделей: прокси перед llm-gateway (ключ → бюджет → аудит → шлюз) | P1 (FORGE-4) |
 | `model/test_budget.py` | Тесты прокси и бюджетов (stdlib unittest, фейковый шлюз) | — |
 | `model/budget.example.json` | Образец правил бюджетов | — |
+| `policy/policy.py` | Политика апрувов и проверок: MR, апрувы по SHA, check runs, допуск к мёржу | P2 (FORGE-5) |
+| `policy/merge_queue.py` | Очередь слияния: FIFO, повторная проверка допуска, адаптер GitLab API | P2 (FORGE-5) |
+| `policy/server.py` | HTTP API политики, проверок и очереди (loopback; мутации — админ-токен) | P2 (FORGE-5) |
+| `policy/policy.example.json` | Образец правил апрувов и проверок (без секретов) | — |
+| `policy/test_policy.py` | Тесты политики, очереди, адаптера и HTTP (stdlib unittest) | — |
+| `ux/ux.py` | Экраны: дашборд агентской активности, ревью, проверки (read-only HTML) | P2 (FORGE-5) |
+| `ux/static/tokens.css` | Дизайн-система: токены и компоненты | — |
+| `ux/static/forge-mark.svg` | Знак бренда tAIBE Forge | — |
+| `ux/test_ux.py` | Тесты экранов, статики и экранирования (stdlib unittest) | — |
 | `migration/migrate.py` | Миграция с GitHub: импорт GitLab, зеркало чтения, сверка, ворота отключения | P3 (FORGE-6) |
 | `migration/test_migrate.py` | Тесты миграции (stdlib unittest, фейковые GitHub/GitLab) | — |
 
@@ -322,6 +331,52 @@ python3 -m unittest discover -s forge/bus -p 'test_*.py'
 ретраи с backoff, после 5 попыток — DLQ (`bus.py retry-dead`), чистка старых событий — `bus.py prune --days 90`.
 Секрет подписчика задаётся именем переменной (`secret_env`), само значение — только в окружении.
 
+## Политика апрувов и проверок (P2, FORGE-5)
+
+`forge/policy/policy.py` закрывает то, чего нет в GitLab CE: обязательные апрувы, привязку апрува к
+head SHA, свой журнал проверок (Checks API) и допуск MR к мёржу. Агент не вливает сам: MR бота требует
+апрува человека (бот-апрувер и автор отклоняются). Правила — `policy.json` (образец
+`policy/policy.example.json`): `defaults`, `agents` (бот-аккаунты), `projects` с наложением полей.
+Состояние — в общей sqlite (`mr_state`, `approvals`, `checks`).
+
+```bash
+FORGE_STATE_DIR=/var/lib/forge FORGE_POLICY_RULES=forge/policy/policy.json \\
+  FORGE_POLICY_ADMIN_TOKEN=... python3 forge/policy/server.py --port 8092
+python3 -m unittest discover -s forge/policy -p 'test_*.py'
+```
+
+API (loopback; мутации — `Authorization: Bearer $FORGE_POLICY_ADMIN_TOKEN`, без него только чтение):
+`GET /merge-status?project=&mr=`, `POST /events` (вебхук или доставка шины), `POST /approvals` и
+`/approvals/revoke`, `POST /checks` и `PATCH /checks/{id}`, `POST /queue`, `POST /queue/process`,
+`POST /queue/{id}/cancel`, `GET /queue`, `GET /checks`, `GET /health`.
+
+## Очередь слияния (P2, FORGE-5)
+
+`forge/policy/merge_queue.py` — своя очередь слияния (merge trains в CE нет): FIFO по проекту, один
+активный слот, повторная проверка допуска и head SHA перед мёржем, мёрж через `GitLabAdapter`
+(`PUT /api/v4/projects/.../merge_requests/<iid>/merge`, токен — `FORGE_GITLAB_TOKEN`). Ошибка или
+устаревший SHA переводят запись в `failed` без вызова адаптера.
+
+```bash
+python3 forge/policy/merge_queue.py --state /var/lib/forge --config forge/policy/policy.json \\
+  queue list --project taibe/forge
+FORGE_GITLAB_URL=https://gitlab.example FORGE_GITLAB_TOKEN=... \\
+  python3 forge/policy/merge_queue.py --state /var/lib/forge --config forge/policy/policy.json \\
+  queue process --project taibe/forge
+```
+
+## Экраны и бренд (P2, FORGE-5)
+
+`forge/ux/ux.py` — read-only экраны из той же sqlite: дашборд агентской активности (`/`), ревью MR с
+апрувами, проверками, допуском и местом в очереди (`/review?project=&mr=`), проверки (`/checks`).
+Бренд — **tAIBE Forge** (коротко **Forge**), знак — `ux/static/forge-mark.svg`, дизайн-система —
+`ux/static/tokens.css` (токены цветов/отступов/типографики и компоненты без сборки).
+
+```bash
+FORGE_STATE_DIR=/var/lib/forge FORGE_POLICY_RULES=forge/policy/policy.json \\
+  python3 forge/ux/ux.py --port 8093
+python3 -m unittest discover -s forge/ux -p 'test_*.py'
+```
 ## Миграция с GitHub (P3, FORGE-6)
 
 План и контракт — [`docs/specs/taibe-forge-p3.md`](../docs/specs/taibe-forge-p3.md). `forge/migration/migrate.py`

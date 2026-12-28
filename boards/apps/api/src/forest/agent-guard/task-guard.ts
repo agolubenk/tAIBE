@@ -237,8 +237,8 @@ async function guardEdit(
     approvalId: headers.approvalId,
     workspaceId: task.workspaceId,
     action: approval.action,
-    taskId: task.id,
-    value: approval.value,
+    targetId: task.id,
+    items: [approval.value],
   });
   if (answered.kind === "refused") {
     await deny(at, answered.error);

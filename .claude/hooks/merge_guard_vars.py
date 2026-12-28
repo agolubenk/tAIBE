@@ -35,6 +35,7 @@ PWD_PHYS = "MGPWDP"  # $MGPWDP — физический путь папки shel
 GLOB = re.compile(r"[*?[]")  # `cd g*`: какую папку выберет shell, разбор не знает
 CODE = re.compile(r"[;&|\s]")  # разделитель или пробел в слове — оно в кавычках: код `bash -c`, `eval` (#480 B1)
 QOPEN, QCLOSE, QSPACE = "\x02", "\x03", "\x05"  # метки кавычек: значение в кавычках — одно слово (SE-137, SE-185)
+QUOTED_REF = re.compile(re.escape(QOPEN) + r"[^" + re.escape(QCLOSE) + r"]*" + re.escape(QCLOSE))
 
 
 def clean(text):
@@ -201,7 +202,7 @@ def note_vars(argv, env):
     if a[:1] and a[0] in DECLARE:
         unknown(env, mentioned(list(env), argv, []))  # `export X=${G:=gh}`
         return declared(a, env)
-    k = 0
+    k, ifs_values = 0, []
     for t in a:  # значение раскрывается при присваивании: `A=$PWD; cd x; cd $A` — прежняя папка
         m = ASSIGN.fullmatch(t)
         if not m:
@@ -219,9 +220,15 @@ def note_vars(argv, env):
         else:
             if env.get(ARR):
                 env[ARR].pop(name, None)  # скаляр поверх массива — массив больше не известен
-            add(env, name, [clean(v) for v in substitute(val, env)])
+            vals = [clean(v) for v in substitute(val, env)]
+            if name == "IFS":
+                ifs_values = vals  # SE-203: `IFS=… read` — префикс к команде, на следующие команды не переносится
+                continue
+            add(env, name, vals)
         if idx is not None and name in IMPLIED_NAMES:  # zsh `MAKEFLAGS[6,-1]=…` меняет часть скаляра (SE-142)
             env[BLIND] = list(dict.fromkeys(env.get(BLIND, []) + [name]))
+    if ifs_values and k == len(a):  # присваивание само по себе (`IFS=,; C=…`) — прежний IFS для следующих команд
+        add(env, "IFS", ifs_values)
     if a[:1] == ["for"] and len(a) > 2 and a[2] == "in":
         return add(env, a[1], [clean(v) for x in a[3:] for v in substitute(x, env)] or [""])
     rest = list(itertools.dropwhile(lambda t: t in ("command", "builtin", "noglob", "exec", "time"), a[k:]))
@@ -518,7 +525,7 @@ def expand_vars(argv, env):
         else:
             opts = [[w.replace(QSPACE, " ") for w in words(o)] for o in texts] if texts != [t] else [
                 [clean(t)]]
-        if sep and texts != [t]:
+        if sep and texts != [t] and VAR.search(QUOTED_REF.sub("", t)):  # SE-203: в кавычках bash не делит
             for w in (w for o in texts for w in ifs_words(o, sep)):
                 if w and w not in opts:
                     opts.append(w)
