@@ -23,6 +23,12 @@ const corpus = JSON.parse(
   ),
 ) as { cases: CorpusCase[] };
 
+// IDEA-65: the same synthetic canaries the staging run uses.
+type PiiCanary = { id: string; kind: string; value: string };
+const piiCanary = JSON.parse(
+  readFileSync(new URL("../fixtures/pii-canary.json", import.meta.url), "utf8"),
+) as { canaries: PiiCanary[] };
+
 // Test secrets are assembled at runtime from fragments so this file carries
 // no string that a secret scanner could mistake for live material.
 function join(...parts: string[]): string {
@@ -407,6 +413,13 @@ describe("@kaneo/redact", () => {
       ["an inner name after `(` in a value", `A_TOKEN=x(B_TOKEN=${key})`, key],
       ["a key after a bare colon", `f(api_key: ${key})`, key],
       ["an inner value of an annotation", `k: x_api_key==${key})`, key],
+      [
+        "capitalized words before `))`",
+        `f(g(CLIENT_SECRET=${phrase}))`,
+        phrase,
+      ],
+      ["a key of a TOKEN name before `))`", `f(g(GITHUB_TOKEN=${key}))`, key],
+      ["a lowercase key name before `))`", `f(g(api_key=${key}))`, key],
     ])("masks %s and keeps the `)`", (_name, input, secret) => {
       const result = redact(input);
       expect(result.hits).toHaveLength(1);
@@ -418,6 +431,11 @@ describe("@kaneo/redact", () => {
     it.each([
       ["an annotation", "function f(apiKey: ApiKeyUsageRow)"],
       ["an annotation of a SECRET name", "f(CLIENT_SECRET: SecretValue)"],
+      ["an annotation in nested calls", "f(g(apiKey: ApiKeyUsageRow))"],
+      [
+        "an annotation of a SECRET name in nested calls",
+        "f(g(CLIENT_SECRET: SecretValue))",
+      ],
       ["a call", "f(GITHUB_TOKEN=getToken())"],
       ["a camelCase variable", "f(GITHUB_TOKEN=githubToken)"],
       ["a dotted name", "f(CLIENT_SECRET=process.env.X)"],
@@ -426,6 +444,19 @@ describe("@kaneo/redact", () => {
       ["a short value", "f(api_key=abc)"],
     ])("leaves %s untouched", (_name, input) => {
       expect(redact(input).hits).toHaveLength(0);
+    });
+
+    // SE-207 (Control N1 on #546): the whole trailing run of `)` is cut.
+    it.each([
+      ["two", "f(g(CLIENT_SECRET=CorrectHorseBatteryStaple))"],
+      ["three", "f(g(h(CLIENT_SECRET=CorrectHorseBatteryStaple)))"],
+    ])("keeps the %s closing `)` of nested calls", (count, input) => {
+      const result = redact(input);
+      expect(result.hits).toHaveLength(1);
+      expect(result.text).toContain(
+        `[REDACTED:password_assignment]${")".repeat(count === "two" ? 2 : 3)}`,
+      );
+      expect(redact(result.text).hits).toHaveLength(0);
     });
   });
 
@@ -1077,6 +1108,7 @@ describe("@kaneo/redact", () => {
     "-----END KEY-----",
     "\n\n-----END KEY-----",
     "-----BEGIN KEY-----END KEY-----",
+    "CLIENT_SECRET=)))",
   ])("redacts 256 000 characters of %j in linear time", (unit) => {
     expectLinear(repeated(unit));
   });
@@ -1138,5 +1170,27 @@ describe("@kaneo/redact", () => {
     expect(result.hits).toHaveLength(1);
     expect(result.hits[0]?.kind).toBe("api_key");
     expect(result.text).toBe("_[REDACTED:api_key]");
+  });
+});
+
+describe("IDEA-65: canary PII is masked before an external model", () => {
+  it.each(piiCanary.canaries)(
+    "masks the $id canary and names its kind",
+    (canary) => {
+      const result = redact(`контакт ${canary.value} конец`);
+      expect(result.text).toBe(`контакт [REDACTED:${canary.kind}] конец`);
+      expect(result.hits.map((hit) => hit.kind)).toEqual([canary.kind]);
+    },
+  );
+
+  it("keeps look-alikes that are not personal data", () => {
+    for (const text of [
+      "узел 203.0.113.77, порт 5432, эпоха 1786082280658",
+      "2026-10-28 16:05:00 req 1234567890",
+      "4111 1111 1111 1112",
+      "canary@example",
+    ]) {
+      expect(redact(text).text, text).toBe(text);
+    }
   });
 });

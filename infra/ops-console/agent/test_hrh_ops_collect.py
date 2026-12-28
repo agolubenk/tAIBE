@@ -283,6 +283,16 @@ class BusinessMetrics(unittest.TestCase):
     def test_no_commands(self):
         self.assertEqual(hc.business_metrics({}), ({}, []))
 
+    def test_json_object_command_merges_scalar_metrics(self):
+        # Команда может вернуть пачку счётчиков (виды ПДн и задачи маскера): ключи уходят в общие метрики.
+        cmd = "echo '{\"pii_mask_detections_1h\": 7, \"pii_kind_email_1h\": 4, \"bad\": \"x\", \"flag\": true}'"
+        values, failed = hc.business_metrics({"pii_mask_summary": cmd})
+        self.assertEqual(values, {"pii_mask_detections_1h": 7.0, "pii_kind_email_1h": 4.0})
+        self.assertEqual(failed, [])
+        values, failed = hc.business_metrics({"broken": "echo '{not json'"})
+        self.assertEqual(values, {})
+        self.assertEqual(failed, ["broken"])
+
 
 class BackgroundInterval(unittest.TestCase):
     def test_min_interval_reuses_last_result(self):

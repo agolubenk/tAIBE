@@ -57,7 +57,7 @@ export const sendMagicLinkEmail = async (
       html: emailTemplate,
     });
   } catch (error) {
-    console.error("Error sending magic link email", error);
+    console.error("Error sending magic link email", getSmtpErrorDetails(error));
   }
 };
 
@@ -77,7 +77,7 @@ export const sendOtpEmail = async (
       html: emailTemplate,
     });
   } catch (error) {
-    console.error("Error sending OTP email", error);
+    console.error("Error sending OTP email", getSmtpErrorDetails(error));
   }
 };
 
@@ -136,7 +136,10 @@ export const sendWorkspaceInvitationEmail = async (
     });
     return { success: true };
   } catch (error) {
-    console.error("Error sending workspace invitation email", error);
+    console.error(
+      "Error sending workspace invitation email",
+      getSmtpErrorDetails(error),
+    );
     throw error;
   }
 };
@@ -160,7 +163,10 @@ export const sendNotificationEmail = async (
     });
     return { success: true };
   } catch (error) {
-    console.error("Error sending notification email", error);
+    console.error(
+      "Error sending notification email",
+      getSmtpErrorDetails(error),
+    );
     throw error;
   }
 };
@@ -307,6 +313,9 @@ export const sendTrialReminderEmail = async (
       html: emailTemplate,
     });
   } catch (error) {
-    console.error("Error sending trial reminder email", error);
+    console.error(
+      "Error sending trial reminder email",
+      getSmtpErrorDetails(error),
+    );
   }
 };

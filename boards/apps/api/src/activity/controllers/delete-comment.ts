@@ -10,22 +10,23 @@ async function deleteComment(userId: string, id: string) {
   const [existing] = await db
     .select({
       id: activityTable.id,
+      userId: activityTable.userId,
       content: activityTable.content,
       taskId: activityTable.taskId,
     })
     .from(activityTable)
-    .where(
-      and(
-        eq(activityTable.id, id),
-        eq(activityTable.userId, userId),
-        eq(activityTable.type, "comment"),
-      ),
-    )
+    .where(and(eq(activityTable.id, id), eq(activityTable.type, "comment")))
     .limit(1);
 
   if (!existing) {
     throw new HTTPException(404, {
-      message: "Comment not found or you are not the author",
+      message: "Comment not found",
+    });
+  }
+
+  if (existing.userId !== userId) {
+    throw new HTTPException(403, {
+      message: "Not the author of this comment",
     });
   }
 
@@ -42,7 +43,7 @@ async function deleteComment(userId: string, id: string) {
 
   if (!deletedComment) {
     throw new HTTPException(404, {
-      message: "Comment not found or you are not the author",
+      message: "Comment not found",
     });
   }
 

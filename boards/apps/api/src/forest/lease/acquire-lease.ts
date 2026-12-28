@@ -9,7 +9,7 @@ import { ForestError } from "../forest-error";
 import { assertCanTakeForLease } from "../wip/wip-guard";
 import { decideAcquire } from "./decide-acquire";
 
-export const LEASE_DEFAULT_SECONDS = 300;
+export const LEASE_DEFAULT_SECONDS = 60;
 export const LEASE_MAX_SECONDS = 1800;
 
 export type LeaseGrant = {
