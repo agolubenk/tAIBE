@@ -26,6 +26,7 @@ READ_VALUE = {"read": {"-p", "-d", "-i", "-n", "-N", "-t", "-u"},  # опции 
 BLIND = "\0blind"  # ключ env: имена, заданные невидимо (`read G`), "*" — любые (`source e.sh`): догадка строже
 ARR = "\0array"  # ключ env: {имя: [кортеж элементов, …]} — массивы bash (`A=(…)`, `A[i]=…`, `A+=(…)`), SE-202
 ASSIGN = re.compile(r"([^\W\d]\w*)(\[.*\])?(\+?)=(.*)", re.S)  # `A=…`, `A+=…`, `a[1]=…`; в zsh имя — и не ASCII
+EXPAND_SET = re.compile(r"\$\{([^\W\d]\w*)(?:\[[^]]*\])?:{0,2}=")  # `${ИМЯ:=…}` / `${ИМЯ=…}` — присваивание без слова `ИМЯ=…`
 VAR = re.compile(r"\$\{?([^\W\d]\w*)")
 MAX_VARIANTS = 16
 MAX_SCAN = 64  # сколько вариантов реально перебираем, даже когда уже отмечено переполнение (SE-180)
@@ -218,6 +219,8 @@ def note_vars(argv, env):
             if env.get(ARR):
                 env[ARR].pop(name, None)  # скаляр поверх массива — массив больше не известен
             add(env, name, [clean(v) for v in substitute(val, env)])
+        if idx is not None and name in IMPLIED_NAMES:  # zsh `MAKEFLAGS[6,-1]=…` меняет часть скаляра (SE-142)
+            env[BLIND] = list(dict.fromkeys(env.get(BLIND, []) + [name]))
     if a[:1] == ["for"] and len(a) > 2 and a[2] == "in":
         return add(env, a[1], [clean(v) for x in a[3:] for v in substitute(x, env)] or [""])
     rest = list(itertools.dropwhile(lambda t: t in ("command", "builtin", "noglob", "exec", "time"), a[k:]))
@@ -265,6 +268,9 @@ def note_vars(argv, env):
                 unknown(env, [name])
             else:
                 env[BLIND] = ["*"]
+    hidden = [n for n in dict.fromkeys(m for t in argv for m in EXPAND_SET.findall(t)) if n in IMPLIED_NAMES]
+    if hidden:  # `${MAKEFLAGS:=-Iinc}` задаёт значение IMPLIED_VAR без слова присваивания (SE-142)
+        env[BLIND] = list(dict.fromkeys(env.get(BLIND, []) + hidden))
     unknown(env, mentioned(list(env), argv, rest))
 
 
