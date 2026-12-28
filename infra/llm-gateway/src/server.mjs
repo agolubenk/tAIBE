@@ -10,6 +10,7 @@ import { KeyPool } from './keypool.mjs'
 import { Discovery } from './discovery.mjs'
 import { Router, localContext, LOCAL_TIERS } from './router.mjs'
 import { Proxy } from './proxy.mjs'
+import { auditLogger } from './audit.mjs'
 
 const LOG_MAX_BYTES = 5 * 1024 * 1024
 
@@ -123,7 +124,10 @@ export function createApp(cfg, { fetchImpl = fetch, persist = true } = {}) {
   const discovery = new Discovery(cfg, { fetchImpl, persist })
   const router = new Router(cfg, pool, discovery)
   const log = persist ? jsonlLogger(join(STATE_DIR, 'requests.jsonl')) : () => {}
-  const proxy = new Proxy({ cfg, pool, router, discovery, log, fetchImpl })
+  const audit = persist
+    ? auditLogger(join(STATE_DIR, 'audit.jsonl'), { retentionDays: cfg.auditRetentionDays }).write
+    : () => {}
+  const proxy = new Proxy({ cfg, pool, router, discovery, log, audit, fetchImpl })
   const app = { cfg, pool, discovery, router, proxy }
 
   app.server = createServer(async (req, res) => {
@@ -152,7 +156,7 @@ export function createApp(cfg, { fetchImpl = fetch, persist = true } = {}) {
       if (!body || typeof body !== 'object' || Array.isArray(body)) return sendJson(res, 400, { error: { message: 'gateway: ожидается JSON-объект' } })
       const ac = new AbortController()
       res.on('close', () => !res.writableFinished && ac.abort())
-      await proxy.handle({ path, body, bytes: raw.length, res, signal: ac.signal, reqId: randomUUID().slice(0, 8) })
+      await proxy.handle({ path, body, bytes: raw.length, res, signal: ac.signal, reqId: randomUUID().slice(0, 8), headers: req.headers })
     } catch (err) {
       if (!res.headersSent) sendJson(res, err.status || 500, { error: { message: `gateway: ${err.message}` } })
       else res.end()

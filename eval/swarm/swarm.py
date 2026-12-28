@@ -95,12 +95,14 @@ def build(task, blocks, max_chars):
     return msgs, masks, cut
 
 
-def call(model, msgs, timeout):
+def call(model, msgs, timeout, audit=None):
     with open(TOKEN_FILE, encoding="utf-8") as f:
         token = f.read().strip()
     data = json.dumps({"model": model, "messages": msgs, "temperature": 0.1, "stream": False}).encode()
-    req = urllib.request.Request(GW_URL, data=data, headers={
-        "Content-Type": "application/json", "Authorization": f"Bearer {token}"})
+    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {token}"}
+    if audit:
+        headers.update(audit)
+    req = urllib.request.Request(GW_URL, data=data, headers=headers)
     os.makedirs(os.path.dirname(LOCK), exist_ok=True)
     with open(LOCK, "w") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)  # по одному: локальные модели не параллелим
@@ -114,7 +116,7 @@ def call(model, msgs, timeout):
     return strip_think(msg.get("content") or ""), out.get("model", model), time.time() - t0
 
 
-def call_free(msgs, timeout):
+def call_free(msgs, timeout, audit=None):
     """Сначала настроенные бесплатные провайдеры (IDEA-7), затем пул шлюза free."""
     for p in providers.configured():
         try:
@@ -125,7 +127,7 @@ def call_free(msgs, timeout):
             return clean, f"{p['id']}:{model}", sec
         except Exception:  # noqa: BLE001 — провайдер недоступен: идём к следующему
             continue
-    return call("free", msgs, timeout)
+    return call("free", msgs, timeout, audit) if audit else call("free", msgs, timeout)
 
 
 THINK_RE = re.compile(r"(<think>|◁think▷).*?(</think>|◁/think▷)\s*", re.S)
@@ -174,10 +176,15 @@ def main():
         print("рой: выключен в настройках продукта (tAI-Boards → «Pipeline & evolution», swarm) — "
               "задачу делает сама сессия", file=sys.stderr)
         return 3
+    # Журнал шлюза (IDEA-71): задача и факт маскирования — без значений ПДн.
+    audit = {
+        "X-Task-Id": " ".join(egress.mask(args.task)[0].split())[:120],
+        "X-Masked": "1" if masks else "0",
+    }
     if args.model == "free":
-        answer, model, sec = call_free(msgs, args.timeout)
+        answer, model, sec = call_free(msgs, args.timeout, audit)
     else:
-        answer, model, sec = call(args.model, msgs, args.timeout)
+        answer, model, sec = call(args.model, msgs, args.timeout, audit)
     total, bad = check_refs(answer, blocks)
     print(answer, flush=True)
     print(f"рой: {model}, {sec:.0f} с, ушло {sent} символов, маски {masks or '—'}{', обрезано' if cut else ''}; "

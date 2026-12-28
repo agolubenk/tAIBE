@@ -127,6 +127,49 @@ class _EmptyHandler(BaseHTTPRequestHandler):
         pass
 
 
+class AuditHeadersTest(unittest.TestCase):
+    def test_call_sends_task_and_masked_headers(self):
+        seen = {}
+
+        class H(BaseHTTPRequestHandler):
+            def do_POST(self):
+                n = int(self.headers.get("content-length") or 0)
+                self.rfile.read(n)
+                seen["task"] = self.headers.get("X-Task-Id")
+                seen["masked"] = self.headers.get("X-Masked")
+                body = json.dumps({"model": "m", "choices": [{"message": {"content": "ок"}}]}).encode()
+                self.send_response(200)
+                self.send_header("content-type", "application/json")
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        with tempfile.NamedTemporaryFile("w", delete=False) as tf:
+            tf.write("tok\n")
+            token_file = tf.name
+        orig_url, orig_token = swarm.GW_URL, swarm.TOKEN_FILE
+        swarm.GW_URL = f"http://127.0.0.1:{server.server_port}/v1/chat/completions"
+        swarm.TOKEN_FILE = token_file
+        try:
+            text, model, _ = swarm.call(
+                "m", [{"role": "user", "content": "привет"}], 5,
+                {"X-Task-Id": "IDEA-71", "X-Masked": "1"})
+        finally:
+            swarm.GW_URL, swarm.TOKEN_FILE = orig_url, orig_token
+            os.unlink(token_file)
+            server.shutdown()
+            server.server_close()
+        self.assertEqual(text, "ок")
+        self.assertEqual(model, "m")
+        self.assertEqual(seen, {"task": "IDEA-71", "masked": "1"})
+
+
 class ProvidersTest(unittest.TestCase):
     def test_configured_reads_keys_and_overrides(self):
         env = {"GROQ_API_KEY": "g", "CEREBRAS_API_KEY": "c", "MISTRAL_MODEL": "m2"}
