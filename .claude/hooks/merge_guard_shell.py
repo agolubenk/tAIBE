@@ -156,6 +156,8 @@ def _ansi_decode(text):
 def _prepare(cmd):
     """Кавычки до shlex: ANSI-C `$'…'` (SE-182), метки кавычек (значение в кавычках не делится, SE-137) и граница
     имени переменной после кавычки или `\\` (SE-185)."""
+    if not re.search(r"[$'\"\\]", cmd):
+        return cmd
     out, i, quote = [], 0, None
     while i < len(cmd):
         c = cmd[i]
