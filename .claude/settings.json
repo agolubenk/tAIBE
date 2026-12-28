@@ -93,6 +93,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "mcp__.*context[-_]mode.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/pre-tool-use-glm-sandbox.py\" || true",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [
