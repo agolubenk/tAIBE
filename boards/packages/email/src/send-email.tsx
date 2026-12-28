@@ -18,6 +18,9 @@ import NotificationEmail, {
 } from "./templates/notification";
 import type { OtpEmailProps } from "./templates/otp";
 import OtpEmail from "./templates/otp";
+import PasswordChangedEmail, {
+  type PasswordChangedEmailProps,
+} from "./templates/password-changed";
 import PasswordResetEmail, {
   type PasswordResetEmailProps,
 } from "./templates/password-reset";
@@ -224,6 +227,19 @@ export const sendPasskeyAddedEmail = async (
     throw error;
   }
 };
+
+/** TB-31 R-3: the password was changed from the profile. */
+export const sendPasswordChangedEmail = async (
+  to: string,
+  subject: string,
+  data: PasswordChangedEmailProps,
+): Promise<EmailResult> =>
+  sendSecurityEmail(
+    to,
+    subject,
+    PasswordChangedEmail({ email: to, instance: instanceHost(), ...data }),
+    "password changed",
+  );
 
 /** TB-31 R-4: a step of the email change; the caller logs a failure. */
 export const sendEmailChangeConfirmEmail = async (
