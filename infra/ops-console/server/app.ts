@@ -13,6 +13,7 @@ import { authRoutes } from './routes/auth'
 import { agentInstallRoutes, agentRoutes, cronRoutes } from './routes/agent'
 import { overviewRoutes } from './routes/overview'
 import { infraRoutes } from './routes/infra'
+import { emergencyRoutes } from './routes/emergency'
 import { monitorRoutes } from './routes/monitors'
 import { alertRoutes } from './routes/alerts'
 import { incidentRoutes } from './routes/incidents'
@@ -122,6 +123,7 @@ export function createApp() {
   api.use('*', requireSession)
   api.route('/overview', overviewRoutes)
   api.route('/infra', infraRoutes)
+  api.route('/emergency', emergencyRoutes)
   api.route('/monitors', monitorRoutes)
   api.route('/alerts', alertRoutes)
   api.route('/incidents', incidentRoutes)
