@@ -336,6 +336,73 @@ describe("registerTools", () => {
     ).toThrow();
   });
 
+  it("answers create_task with a short ack; echo full returns the whole task", async () => {
+    const { server, tools } = createServerMock();
+    const task = {
+      id: "task-1",
+      number: 7,
+      title: "Draft spec",
+      description: "д".repeat(2_000),
+      status: "to-do",
+      priority: "medium",
+      projectId: "project-1",
+      position: 4,
+    };
+    const client = { json: vi.fn().mockResolvedValue(task) };
+
+    registerTools(server as never, { client: client as never });
+
+    const short = await tools.get("create_task")?.handler({
+      projectId: "project-1",
+      title: "Draft spec",
+      description: "д".repeat(2_000),
+      priority: "medium",
+      status: "to-do",
+    });
+    expect(JSON.parse(short?.content[0]?.text ?? "null")).toEqual({
+      id: "task-1",
+      number: 7,
+      title: "Draft spec",
+      status: "to-do",
+      priority: "medium",
+    });
+
+    const full = await tools.get("create_task")?.handler({
+      projectId: "project-1",
+      title: "Draft spec",
+      description: "д".repeat(2_000),
+      priority: "medium",
+      status: "to-do",
+      echo: "full",
+    });
+    expect(JSON.parse(full?.content[0]?.text ?? "null")).toEqual(task);
+  });
+
+  it("answers create_task_comment with the comment id, not its text", async () => {
+    const { server, tools } = createServerMock();
+    const comment = {
+      id: "comment-1",
+      taskId: "task-1",
+      type: "comment",
+      content: "к".repeat(2_000),
+      userId: "user-1",
+      eventData: null,
+    };
+    const client = { json: vi.fn().mockResolvedValue(comment) };
+
+    registerTools(server as never, { client: client as never });
+
+    const result = await tools.get("create_task_comment")?.handler({
+      taskId: "task-1",
+      content: "к".repeat(2_000),
+    });
+    expect(JSON.parse(result?.content[0]?.text ?? "null")).toEqual({
+      id: "comment-1",
+      taskId: "task-1",
+      type: "comment",
+    });
+  });
+
   it("creates a task relation with the expected body", async () => {
     const { server, tools } = createServerMock();
     const client = {

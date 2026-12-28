@@ -307,7 +307,7 @@ export function registerTools(
     "create_task",
     {
       description:
-        "Create a task in a project. The status is a project column slug; list_project_columns returns them, and an invalid status error lists the slugs valid for the project.",
+        'Create a task in a project. The status is a project column slug; list_project_columns returns them, and an invalid status error lists the slugs valid for the project. Answers with the short ack {id, number, title, status, priority}; echo: "full" returns the whole task.',
       inputSchema: z.object({
         projectId: nonEmptyString,
         title: nonEmptyString,
@@ -385,7 +385,7 @@ export function registerTools(
     "update_task",
     {
       description:
-        "Update a task (fetches current task, merges fields, then full update).",
+        'Update a task (fetches current task, merges fields, then full update). Answers with the short ack; echo: "full" returns the whole task.',
       inputSchema: updateTaskSchema,
     },
     async (args, client) => {
@@ -408,7 +408,7 @@ export function registerTools(
     "move_task",
     {
       description:
-        "Move a task to another project (and optional column status).",
+        'Move a task to another project (and optional column status). Answers with the short ack; echo: "full" returns the whole task.',
       inputSchema: z.object({
         taskId: nonEmptyString,
         destinationProjectId: nonEmptyString,
@@ -432,7 +432,8 @@ export function registerTools(
   registerTool(
     "update_task_status",
     {
-      description: "Update only the status (column) of a task.",
+      description:
+        'Update only the status (column) of a task. Answers with the short ack; echo: "full" returns the whole task.',
       inputSchema: z.object({
         taskId: nonEmptyString,
         status: nonEmptyString,
@@ -466,7 +467,7 @@ export function registerTools(
     "create_task_comment",
     {
       description:
-        "Add a comment to a task. A linked session sends the groupKey of the card's shared lease: its comment joins the group's dialog on the card (R-026); the lease holder joins it without one. Pass idempotencyKey on the first attempt and reuse it when retrying an unknown outcome: the repeat returns the first comment and adds no duplicate.",
+        "Add a comment to a task. A linked session sends the groupKey of the card's shared lease: its comment joins the group's dialog on the card (R-026); the lease holder joins it without one. Pass idempotencyKey on the first attempt and reuse it when retrying an unknown outcome: the repeat returns the first comment and adds no duplicate. Answers with the short ack {id, taskId, type, createdAt}; echo: \"full\" returns the whole comment.",
       inputSchema: z.object({
         taskId: nonEmptyString,
         content: nonEmptyString,
@@ -509,7 +510,8 @@ export function registerTools(
   registerTool(
     "update_task_comment",
     {
-      description: "Update one of your comments on a task.",
+      description:
+        'Update one of your comments on a task. Answers with the short ack; echo: "full" returns the whole comment.',
       inputSchema: z.object({
         commentId: nonEmptyString,
         content: nonEmptyString,
@@ -793,7 +795,7 @@ export function registerTools(
     "update_task_assignee",
     {
       description:
-        "Assign a task to a workspace member, or pass a null userId to unassign it.",
+        'Assign a task to a workspace member, or pass a null userId to unassign it. Answers with the short ack; echo: "full" returns the whole task.',
       inputSchema: z.object({
         taskId: nonEmptyString,
         userId: nonEmptyString
@@ -813,7 +815,8 @@ export function registerTools(
   registerTool(
     "update_task_due_date",
     {
-      description: "Set a task's due date. Omit dueDate to clear it.",
+      description:
+        'Set the due date of a task. Omit dueDate to clear it. Answers with the short ack; echo: "full" returns the whole task.',
       inputSchema: z.object({
         taskId: nonEmptyString,
         dueDate: optionalIsoDateTimeSchema,
