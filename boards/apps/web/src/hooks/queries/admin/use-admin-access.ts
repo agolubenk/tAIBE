@@ -13,9 +13,12 @@ export function adminAccessQueryOptions(userId: string | null | undefined) {
   });
 }
 
-function useAdminAccess() {
+function useAdminAccess(enabled = true) {
   const { user } = useAuth();
-  return useQuery(adminAccessQueryOptions(user?.id));
+  return useQuery({
+    ...adminAccessQueryOptions(user?.id),
+    enabled: Boolean(user?.id) && enabled,
+  });
 }
 
 export default useAdminAccess;
