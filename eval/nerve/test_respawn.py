@@ -1,5 +1,6 @@
 """SE-229: на сбросе окна coord каждого активного продукта, которого нет среди живых, поднимается сам
-(eval/nerve/respawn.py). Мёртвый coord — вся команда спит; пауза владельца и сбой проверки подъём не трогают.
+(eval/nerve/respawn.py): Нерв зовёт сторожа команды `team_plan.py up 1`, у которого замок, память, хаб, пауза
+и ретраи. Мёртвый coord — вся команда спит; пауза владельца и сбой проверки подъём не трогают.
 SE-228: из нескольких панелей одной роли будим одну — свежую запись линии.
 
 Run: python3 -I -m unittest discover -s eval/nerve -p 'test_respawn.py'
@@ -9,13 +10,11 @@ import sys
 import tempfile
 import unittest
 from datetime import datetime, timezone
-from types import SimpleNamespace
 from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import actions  # noqa: E402
-import budget  # noqa: E402
 import respawn  # noqa: E402
 import sources  # noqa: E402
 import wake  # noqa: E402
@@ -37,11 +36,15 @@ class Ctx:
         self.deliver = True
         self.state = {}
         self.peers = None
+        self.saved = 0
 
     def emit(self, key, kind, cls, to, text, src="", **extra):
         return self.journal.emit(key, kind, cls, to, text, src, **extra)
 
     emit_account = emit
+
+    def save(self):
+        self.saved += 1
 
     def write_mode(self, mode):
         self.mode = mode
@@ -64,14 +67,14 @@ class RespawnTest(unittest.TestCase):
             got = respawn.on_reset(self.ctx, LIM)
         return got, popen
 
-    def test_dead_coord_is_spawned_without_waiting(self):
+    def test_dead_coord_calls_the_team_keeper_in_background(self):
         got, popen = self.run_reset(live=False)
         self.assertTrue(got)
         cmd = popen.call_args.args[0]
-        self.assertEqual(cmd[:4], ["bash", os.path.abspath(respawn.SPAWN), "--launch", "--role"])
-        self.assertEqual(cmd[4:], ["coord", "--product", "hr-helper"])
+        self.assertEqual(cmd[1:], ["-I", respawn.TEAM_PLAN, "up", "1"])
         self.assertEqual(popen.call_args.kwargs["cwd"], self.root.name)
         self.assertEqual(popen.call_args.kwargs["env"]["SPAWN_GATE"], "off")
+        self.assertEqual(self.ctx.saved, 1, "state.json без лимита сохранён до зова сторожа")
         self.assertEqual(len(events(self.ctx)), 1)
         self.assertIn("coord не жив", events(self.ctx)[0]["text"])
 
@@ -122,7 +125,7 @@ class OnePanePerRoleTest(unittest.TestCase):
                  ("r.new1", "backend", "%8", "ttys002", home),
                  ("r.co00", "coord", "%6", "ttys003", home)]
         at = {"r.old1": "2026-10-28T10:00:00", "r.new1": "2026-10-28T12:00:00", "r.co00": "2026-10-28T11:00:00"}
-        with mock.patch.object(wake, "line_at", side_effect=lambda ln: at[ln]):
+        with mock.patch.object(wake, "line_ats", return_value=at):
             got = wake.one_per_role([ctx], panes)
         self.assertEqual([p[0] for p in got], ["r.new1", "r.co00"])
 
@@ -134,7 +137,7 @@ class OnePanePerRoleTest(unittest.TestCase):
         b = Q(d.name, slug="taibe", root="/другой")
         panes = [("r.a", "backend", "%7", "t", a.cfg["repo_root"]),
                  ("r.b", "backend", "%8", "t", b.cfg["repo_root"])]
-        with mock.patch.object(wake, "line_at", return_value="2026-10-28T11:00:00"):
+        with mock.patch.object(wake, "line_ats", return_value={"r.a": "1", "r.b": "1"}):
             got = wake.one_per_role([a, b], panes)
         self.assertEqual(sorted(p[0] for p in got), ["r.a", "r.b"])
 

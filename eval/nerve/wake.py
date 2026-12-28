@@ -79,26 +79,28 @@ def product_of(ctxs, path):
     return best
 
 
-def line_at(line):
-    """SE-228: время записи линии — по нему из нескольких панелей одной роли остаётся свежая."""
+def line_ats():
+    """SE-228: {линия: время записи} одним проходом по записям lineage (панели — из них же)."""
+    out = {}
     try:
         import lineage as L
         for path in L.ldir().glob("*.json"):
             rec = L.read_json(path)
-            if isinstance(rec, dict) and rec.get("line") == line:
-                return str(rec.get("at") or "")
+            if isinstance(rec, dict) and rec.get("line"):
+                out.setdefault(str(rec["line"]), str(rec.get("at") or ""))
     except Exception:  # noqa: BLE001 — без записи считаем линию самой старой
-        return ""
-    return ""
+        return {}
+    return out
 
 
 def one_per_role(ctxs, panes):
     """SE-228: одна панель на роль продукта — свежая запись линии. Пять панелей одной роли после сброса
     (повторы spawn) не получают Enter пять раз: окно 5 ч тратится один раз."""
+    ats = line_ats()
     best = {}
     for p in panes:
         key = (_slug(product_of(ctxs, p[4])), p[1])
-        at = line_at(p[0])
+        at = ats.get(p[0], "")
         if key not in best or at > best[key][0]:
             best[key] = (at, p)
     return [p for _, p in best.values()]
