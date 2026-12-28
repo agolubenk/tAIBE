@@ -8,14 +8,26 @@ import {
 
 // Who works on the card now. The fencing token stays out: it is the
 // holder's proof, not something a reader needs.
-export async function loadContextLease(taskId: string, now: Date) {
+export async function loadContextLease(
+  taskId: string,
+  workspaceId: string,
+  now: Date,
+) {
   const [lease] = await db
     .select({
       holderName: taskLeaseTable.holderName,
       holderKind: taskLeaseTable.holderKind,
+      step: sessionWorkStateTable.step,
       expiresAt: taskLeaseTable.expiresAt,
     })
     .from(taskLeaseTable)
+    .leftJoin(
+      sessionWorkStateTable,
+      and(
+        eq(sessionWorkStateTable.workspaceId, workspaceId),
+        eq(sessionWorkStateTable.actorId, taskLeaseTable.holderId),
+      ),
+    )
     .where(
       and(eq(taskLeaseTable.taskId, taskId), gt(taskLeaseTable.expiresAt, now)),
     )

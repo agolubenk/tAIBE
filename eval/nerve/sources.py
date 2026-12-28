@@ -18,6 +18,7 @@ STOP_RE = re.compile(r"\b(стоп|откат|откати|rollback)\b", re.I)
 LIMIT_TEXT_RE = re.compile(r"hit your .*?limit", re.I | re.S)
 MEM_RE = re.compile(r"free percentage:\s*(\d+)%")
 KEY_RE = re.compile(r"ключ реестра ([\w-]+)")
+LINE_RE = re.compile(r"(?<![\w.])r(?:\.[a-z0-9]+)+(?![\w.])")   # SE-144: id линии в source пункта очереди
 
 
 def run(cmd, stdin=None, timeout=30):
@@ -201,10 +202,34 @@ def _oq_watch(ctx, collection, meta):
                  f"на старые пункты Нерв не видит, нужен /changes", "queue")
 
 
-def route_source(source, rules, default="coord"):
+def line_roles():
+    """SE-144: линия → роль по записям реестра линий (lineage.py record --role): пункт очереди с source = r.<id>
+    узнаёт роль линии, даже когда имени роли в тексте нет."""
+    d = os.environ.get("TAIBE_LINEAGE_DIR") or os.path.join(os.path.expanduser("~"), ".claude", "lineage")
+    out = {}
+    for f in glob.glob(os.path.join(d, "*.json")):
+        try:
+            with open(f, encoding="utf-8") as fh:
+                m = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        if isinstance(m, dict) and isinstance(m.get("line"), str) and isinstance(m.get("role"), str) and m["role"]:
+            out[m["line"]] = m["role"]
+    return out
+
+
+def route_source(source, rules, default="coord", lines=None, roles=None):
     for pat, role in rules:
         if re.search(pat, source or "", re.I):
             return role
+    if lines:
+        m = LINE_RE.search(source or "")
+        line = m.group(0) if m else ""
+        while line:
+            role = lines.get(line)
+            if role and (roles is None or role in roles):
+                return role
+            line = line.rpartition(".")[0] if line.count(".") > 1 else ""
     return default
 
 
@@ -239,6 +264,7 @@ def _route_queue(ctx, lists, old=None):
     # Доли команды ролей (OPS-82): владелец переключает их кнопкой «Роли» в шапке /queue, ответ читает сторож Mac, не
     # роль — событие будило бы роль, а её отметка в пункте будила бы владельца ботом.
     quiet = {((ctx.cfg.get("system") or {}).get("team") or {}).get("split_item")} - {None}
+    line_map = line_roles()
     for c in checks:
         it = items.get(c["id"])
         a = c.get("data") or {}
@@ -255,7 +281,8 @@ def _route_queue(ctx, lists, old=None):
             continue
         target = ctx.for_item(c["id"], product.get(c["id"]))
         role = (BACKUP_ROLE if backup_item(c["id"])
-                else route_source(str(it.get("source", "")), target.cfg["queue"]["source_roles"]))
+                else route_source(str(it.get("source", "")), target.cfg["queue"]["source_roles"],
+                                  lines=line_map, roles=target.cfg["team"]["roles"]))
         # Роль-автор без сессии (сверх доли владельца — d-team-surplus-1711 — или закрыта), а другие роли продукта живы:
         # ответ и координатору, иначе его никто не прочтёт. Живых нет вовсе (ночь, CI) — как раньше, только роли.
         live = active_roles(target) if role != "coord" else []

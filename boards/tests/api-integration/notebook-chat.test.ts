@@ -174,6 +174,45 @@ describe("API integration: notebook chat", () => {
     expect(seen).toHaveLength(0);
   });
 
+  // IDEA-65: canary PII from the staging run never reaches the external model.
+  it("masks canary PII in the prompt sent to the provider", async () => {
+    useLlm();
+    const canaries = [
+      "canary.pii.idea65@staging-canary.example",
+      "+7 (900) 000-00-65",
+      "4111 1111 1111 1111",
+    ];
+    const forest = await createForest();
+    const owner = (method: string, rest: string, body?: unknown) =>
+      forest.ownerApi(method, `/notebook/${forest.workspace.id}${rest}`, body);
+    const stored = await owner("PUT", "/sources", {
+      kind: "repo-doc",
+      ref: "docs/canary.md",
+      title: "Канарейка",
+      text: [
+        "# Канарейка",
+        "",
+        "## Контакты",
+        "",
+        `Почта ${canaries[0]}, телефон ${canaries[1]}, карта ${canaries[2]}.`,
+      ].join("\n"),
+    });
+    expect(stored.status).toBe(200);
+
+    const asked = await owner("POST", "/threads", {
+      question: `канарейка ${canaries[0]}`,
+    });
+    expect(asked.status).toBe(201);
+    expect(asked.body.messages[1]).toMatchObject({ status: "answered" });
+
+    expect(seen).toHaveLength(1);
+    const sent = JSON.stringify(seen[0]?.messages ?? []);
+    for (const value of canaries) expect(sent).not.toContain(value);
+    expect(sent).toContain("[REDACTED:email]");
+    expect(sent).toContain("[REDACTED:phone]");
+    expect(sent).toContain("[REDACTED:card]");
+  });
+
   it("writes a cited answer from the sources and keeps the key out of the reply", async () => {
     useLlm();
     script = [{ status: 200, content: "  Аренда истекает через час [1].\n" }];

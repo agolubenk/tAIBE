@@ -401,6 +401,12 @@ elif [ -n "$HANDOFF" ]; then
     python3 -I "$TOOLS/../evolve/dupes.py" --against-l1 "$HANDOFF" --max-waste "${SPAWN_MAX_WASTE:-300}" --top 5 >&2 \
       || echo "# spawn_session: handoff повторяет постоянный контекст — в следующий раз пиши только дельту" >&2
   fi
+  # Норма handoff — ≤150 строк (SE-14, SE-34): прошлые снимки в archive/ рядом, преемнику только дельта.
+  if handoff_lines="$(wc -l < "$HANDOFF" 2>/dev/null | tr -d ' ')"; then
+    if [ "${handoff_lines:-0}" -gt 150 ] 2>/dev/null; then
+      echo "# spawn_session: handoff $handoff_lines строк — норма 150 (SE-14, SE-34): прошлые снимки перенеси в archive/ рядом, преемнику — дельту" >&2
+    fi
+  fi
   # Роль сверх доли владельца (кнопка «Роли» в /queue сменила долю) наследника не открывает: доделывает сессию, метка
   # lineage.py surplus — сторож команды больше не считает её ролью и отдаёт место новой доле, автоуборка снимает её
   # после 30 мин простоя; дела — координатору продукта (решение d-team-surplus-1711). Доли — из кэша сторожа, без сети.

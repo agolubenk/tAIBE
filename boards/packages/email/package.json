@@ -29,10 +29,10 @@
   },
   "devDependencies": {
     "@react-email/render": "^2.1.0",
-    "@react-email/ui": "6.11.0",
+    "@react-email/ui": "6.11.23",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
-    "react-email": "6.11.0",
+    "react-email": "6.11.23",
     "typescript": "^7.0.2",
     "vite-plus": "catalog:"
   }

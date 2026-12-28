@@ -26,4 +26,4 @@ The checklist is the root CLAUDE.md «PR-чеклист», plus the adversarial-
 ## Claims in the Definition of Done
 
 - Green unit tests prove the logic, not the calibration or the boundary. For thresholds, heuristics and control loops (agent ↔ server, worker ↔ queue, webhook ↔ receiver), require one live run with the real counterpart, and read the recorded reasons for its decisions before calling the work done.
-- Every reported count comes with the literal command that produced it. When verifying, re-run that command first and flag any count that does not match.
+- Every reported count comes with the literal command that produced it. A reviewer re-runs only the command its lens disputes, not the author's whole green suite from the PR body; flag any count that does not match (SE-34).

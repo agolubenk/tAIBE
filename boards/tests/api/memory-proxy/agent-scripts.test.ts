@@ -108,6 +108,23 @@ describe("memory-agent.sh token and check (OPS-19)", () => {
     expect(proxy.output()).not.toContain(token);
   });
 
+  it("check probes loopback even when the proxy listens on the tunnel address (TB-259)", async () => {
+    await agent("token");
+    proxy = await startProxy(home);
+
+    const result = await sh(
+      "memory-agent.sh",
+      ["check"],
+      scriptEnv(home, {
+        CMEM_PROXY_LISTEN: "10.77.0.2",
+        CMEM_PROXY_PORT: String(proxy.port),
+      }),
+    );
+
+    expect(result.code).toBe(0);
+    expect(result.out).toContain("с токеном 200");
+  });
+
   it("check fails while the proxy still runs without the token", async () => {
     proxy = await startProxy(home);
     writeToken(home, TOKEN);
