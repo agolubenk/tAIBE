@@ -476,6 +476,28 @@ textarea.field:focus{outline:2px solid var(--accent);outline-offset:-1px;border-
 .pult-snooze-opts .btn{padding:5px 10px;font-size:12px}
 .pult-wait{font-size:12px;color:var(--deploy)}
 
+/* ── уточнения с историей, сроки, выполненные ── */
+.clarify-status{font-size:12px;color:var(--muted)}
+.clarify-status.on{color:var(--deploy)}
+.clarify-thread{margin-top:6px}
+.clarify-log{margin:6px 0;font-size:12.5px}
+.clarify-log summary{cursor:pointer;color:var(--muted)}
+.clarify-log-body{margin-top:6px;display:grid;gap:6px}
+.clarify-qa{border-left:2px solid var(--line);padding:4px 0 4px 10px;margin:4px 0}
+.clarify-who{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+.clarify-text{white-space:pre-wrap;font-size:13px}
+.clarify-wait{font-size:12.5px;color:var(--muted);padding:4px 0}
+.clarify-current{border-left:2px solid var(--deploy);padding:4px 0 4px 10px;margin:6px 0;background:var(--surface-2);border-radius:0 8px 8px 0}
+fieldset.dates{border:1px solid var(--line);border-radius:10px;padding:8px 12px 10px;margin:10px 0;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+fieldset.dates legend{font-size:12px;color:var(--muted);padding:0 4px}
+.date-field{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;color:var(--muted)}
+.date-input{border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);padding:4px 8px;font:inherit}
+.date-presets{display:inline-flex;gap:6px;flex-wrap:wrap}
+.date-preset{border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);padding:3px 9px;font:inherit;font-size:12px;cursor:pointer}
+.date-preset:hover{border-color:var(--accent);color:var(--accent)}
+.date-err{flex-basis:100%;font-size:12px;color:var(--warn)}
+.pult-summary{padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2);font-size:13.5px;margin:10px 0}
+
 /* ── доработки UX: «Поставить задачу», ссылка на прежнюю версию, входящие ── */
 .pult-compose{white-space:nowrap;padding:7px 12px;font-size:13px;flex:none}
 .rail-btn{text-decoration:none;color:inherit}

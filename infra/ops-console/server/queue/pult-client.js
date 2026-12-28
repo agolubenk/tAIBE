@@ -16,7 +16,7 @@
     order:'sections', theme:'auto', density:'comfortable',
     page:'queue', inboxFilter:'all', metricsPeriod:'14',
     prioMode:'manual', defaultProduct:'hr', sound:false,
-    filter:'all', query:'', showWaiting:false, reportKind:'kpi',
+    filter:'all', query:'', showWaiting:false, showDone:false, reportKind:'kpi',
     products:[], roles:['all']
   };
   var state = load();
@@ -92,15 +92,16 @@
   }
   function done(it){ return !!(state.done[it.id] && state.done[it.id].done); }
   function matches(it){
-    if (done(it)) return false;
+    if (it.state === 'done' && !state.showDone) return false;
+    if (it.state !== 'done' && done(it)) return false;
     if (state.products.indexOf(it.product) === -1) return false;
-    if (!state.showWaiting && it.scheduled) return false;
+    if (!state.showWaiting && it.scheduled && it.state !== 'done') return false;
     if (state.filter !== 'all' && it.kind !== state.filter) return false;
     if (state.query && (it.title + ' ' + it.text).toLowerCase().indexOf(state.query) === -1) return false;
     return true;
   }
   function visible(){ return ITEMS.filter(matches); }
-  function openAll(){ return ITEMS.filter(function(it){ return !done(it) && state.products.indexOf(it.product) !== -1 && (state.showWaiting || !it.scheduled); }); }
+  function openAll(){ return ITEMS.filter(function(it){ return it.state !== 'done' && !done(it) && state.products.indexOf(it.product) !== -1 && (state.showWaiting || !it.scheduled); }); }
 
   /* ── верх: счётчики ─────────────────────────────────────────────── */
   function renderCounters(){
@@ -112,9 +113,13 @@
       KINDS.map(function(k){
         return '<button class="ct ' + k.id + '" type="button" data-k="' + k.id + '" aria-pressed="' + (state.filter === k.id) + '"><b>' + (counts[k.id] || 0) + '</b><span>' + k.label + '</span></button>';
       }).join('') +
+      '<button class="work-btn" id="show-done-btn" type="button" aria-pressed="' + (state.showDone) + '">' + (state.showDone ? 'Скрыть выполненные' : 'Показать выполненные') + '</button>' +
       '<button class="work-btn" id="work-btn" type="button" aria-pressed="' + (state.reports !== 'off') + '"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/></svg>Ход работ</button>';
     document.querySelectorAll('#counters .ct').forEach(function(b){
       b.addEventListener('click', function(){ state.filter = b.dataset.k; save(); renderAll(); });
+    });
+    document.getElementById('show-done-btn').addEventListener('click', function(){
+      state.showDone = !state.showDone; save(); renderAll();
     });
     document.getElementById('work-btn').addEventListener('click', function(){
       state.reports = state.reports === 'off' ? 'right' : 'off'; save(); renderAll();
@@ -125,7 +130,7 @@
   function renderPickers(){
     document.getElementById('prod-cnt').textContent = state.products.length;
     document.getElementById('pop-products').innerHTML = '<h4>Показать продукты</h4>' + PRODUCTS.map(function(p){
-      var n = ITEMS.filter(function(it){ return !done(it) && it.product === p.id; }).length;
+      var n = ITEMS.filter(function(it){ return it.state !== 'done' && !done(it) && it.product === p.id; }).length;
       return '<label><input type="checkbox" data-p="' + p.id + '"' + (state.products.indexOf(p.id) !== -1 ? ' checked' : '') + '><span>' + esc(p.name) + '</span><small>' + n + '</small></label>';
     }).join('');
     document.querySelectorAll('#pop-products input').forEach(function(cb){
@@ -1342,6 +1347,62 @@
     return again || changed ? 'again' : 'done';
   }
 
+  function clarifyAnswered(c) {
+    if (!c || c.clarify !== true) return false;
+    var a = typeof c.agentNote === 'string' ? c.agentNote.trim() : '';
+    if (!a) return false;
+    var qAt = Date.parse(c.ownerAt || c.at || '');
+    var aAt = Date.parse(c.agentAt || '');
+    return isNaN(qAt) || (!isNaN(aAt) && aAt > qAt);
+  }
+  function clarifyStatusText(c) {
+    if (!c || c.clarify !== true) return '';
+    if (clarifyAnswered(c)) return 'Ответ сессии получен — нажмите «Ознакомился», чтобы свернуть уточнение.';
+    var ansAt = Date.parse(c.ownerAt || c.at || ''), agAt = Date.parse(c.agentAt || '');
+    var working = (c.agentStatus === 'taken' || c.agentStatus === 'doing') && (isNaN(ansAt) || (!isNaN(agAt) && agAt > ansAt));
+    return working ? 'Уточнение у агента — в работе' : 'Уточнение доставлено агенту — ждёт ответа';
+  }
+  function clarifyThreadHtml(c) {
+    var log = Array.isArray(c.clarifyLog) ? c.clarifyLog : [];
+    var html = '';
+    if (log.length) {
+      html += '<details class="clarify-log"><summary>Прошлые уточнения · ' + log.length + '</summary><div class="clarify-log-body">';
+      log.forEach(function (x) {
+        html += '<div class="clarify-log-entry">' +
+          '<div class="clarify-qa"><div class="clarify-who">Вы</div><div class="clarify-text">' + esc(String(x && x.q || '').slice(0, 1500)) + '</div></div>' +
+          (x && x.a ? '<div class="clarify-qa"><div class="clarify-who">Ответ сессии</div><div class="clarify-text">' + esc(String(x.a).slice(0, 1500)) + '</div></div>' : '') +
+          '</div>';
+      });
+      html += '</div></details>';
+    }
+    if (c.clarify === true) {
+      var q = String(c.note || '').trim();
+      var answered = clarifyAnswered(c);
+      html += '<div class="clarify-current">' +
+        (q ? '<div class="clarify-qa"><div class="clarify-who">Уточнение агенту</div><div class="clarify-text">' + esc(q) + '</div></div>' : '') +
+        (answered
+          ? '<div class="clarify-qa"><div class="clarify-who">Ответ сессии</div><div class="clarify-text">' + esc(String(c.agentNote || '')) + '</div></div>'
+          : '<div class="clarify-wait">' + (q ? 'Ждёт ответа агента…' : 'Напишите уточнение в поле ниже — агент получит его, задача останется открытой.') + '</div>') +
+        '</div>';
+    }
+    return html;
+  }
+  function dateSpecOf(d) {
+    var spec = d && d.dates;
+    if (!spec || typeof spec !== 'object' || ['range', 'until', 'on'].indexOf(spec.mode) < 0) return null;
+    return { mode: spec.mode, label: typeof spec.label === 'string' && spec.label ? spec.label.slice(0, 120) : '' };
+  }
+  function fmtYmd(s) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || ''));
+    return m ? m[3] + '.' + m[2] + '.' + m[1] : '';
+  }
+  function datesSummary(spec, dates) {
+    if (!spec || !dates || typeof dates !== 'object') return '';
+    var from = fmtYmd(dates.from), to = fmtYmd(dates.to);
+    if (spec.mode === 'range') return from && to ? from + ' – ' + to : from ? 'с ' + from : to ? 'до ' + to : '';
+    if (spec.mode === 'until') return to ? 'до ' + to : '';
+    return from ? from : to || '';
+  }
   function mergeCmd(d) {
     if (!d || !d.pr) return '';
     var flag = d.mergeMethod === 'squash' ? '--squash' : d.mergeMethod === 'rebase' ? '--rebase' : '--merge';
@@ -1398,6 +1459,8 @@
     if (doc.product) item.meta.push(prodName(doc.product));
     if (scheduled) item.meta.push('⏳ ждёт до ' + fmtWhen(d.scheduledAt));
     else if (ts) item.meta.push('ждёт ' + fmtAge(ts));
+    var dspec = dateSpecOf(d);
+    if (dspec) item.dateSpec = dspec;
     var opts = optionsOf(d);
     if (opts) item.options = opts;
     var g = grillingOf(d);
@@ -1508,8 +1571,8 @@
         if (d.archived === true) return;
         var merged = Object.assign({}, d, LIVE.checks[doc.id] || {});
         var st = openState(String(d.kind || ''), merged);
-        if (st === 'done') return;
         var it = mapItem(doc, LIVE.checks[doc.id] || {});
+        it.state = st;
         it.ord = openItems.length + 1;
         openItems.push(it);
       });
@@ -2143,6 +2206,14 @@
 
   function pultBodyHtml(it, selOpt, gAns) {
     var html = '';
+    var c = LIVE.checks[it.id] || {};
+    if (it.state === 'done') {
+      var sel = it.options && it.options.filter(function (o) { return o.id === c.choice; })[0];
+      var lab = sel ? sel.label : (it.grilling && c.choice === 'grilled' ? 'Ответы подтверждены' : it.confirm);
+      var dsum = datesSummary(it.dateSpec, c.dates);
+      return '<div class="pult-summary">✓ ' + esc(lab) + (dsum ? ' · ' + esc(dsum) : '') + (c.note ? ' — ' + esc(String(c.note).slice(0, 140)) : '') + '</div>' +
+        '<div class="actions"><button class="btn ghost" type="button" data-reopen>Изменить ответ</button></div>';
+    }
     if (it.grilling) {
       html += it.grilling.map(function (g, gi) {
         var at = gAns && gAns[gi];
@@ -2162,14 +2233,34 @@
     }).join('') + '</div>';
     var fm = FIELD_META[it.kind] || { label: 'Комментарий', ph: 'Комментарий: необязательно' };
     if (it.field) fm = { label: it.field, ph: it.field };
-    html += '<label class="pult-lbl" for="note-' + esc(it.id) + '">' + esc(fm.label) + '</label>';
-    if (it.kind === 'server') html += '<textarea class="field" id="note-' + esc(it.id) + '" data-note rows="3" placeholder="' + esc(fm.ph) + '"></textarea>';
-    else html += '<input class="field" id="note-' + esc(it.id) + '" data-note placeholder="' + esc(fm.ph) + '">';
     var pickOne = !!(it.options || it.grilling);
+    var clarifyOn = !pickOne && c.clarify === true;
+    var flabel = clarifyOn ? 'Уточнение агенту (задача не закроется)' : fm.label;
+    var fph = clarifyOn ? 'Что уточнить — сообщение уйдёт агенту, задача останется открытой' : fm.ph;
+    html += '<label class="pult-lbl" for="note-' + esc(it.id) + '">' + esc(flabel) + '</label>';
+    if (it.kind === 'server') html += '<textarea class="field" id="note-' + esc(it.id) + '" data-note rows="3" placeholder="' + esc(fph) + '"></textarea>';
+    else html += '<input class="field" id="note-' + esc(it.id) + '" data-note placeholder="' + esc(fph) + '">';
     if (!pickOne) {
-      var c = LIVE.checks[it.id] || {};
+      var cAns = clarifyAnswered(c);
+      var cLog = Array.isArray(c.clarifyLog) && c.clarifyLog.length;
       html += '<div class="pult-done"><label class="pult-cb"><input type="checkbox" data-done' + (c.done === true ? ' checked' : '') + '> ' + esc(it.confirm) + '</label>' +
-        '<button type="button" class="btn ghost pult-clarify" data-clarify' + (c.clarify === true ? ' aria-pressed="true"' : '') + '>' + (c.clarify === true ? 'Уточнение отправлено' : 'Уточнить') + '</button></div>';
+        '<button type="button" class="btn ghost pult-clarify" data-clarify' + (clarifyOn ? ' aria-pressed="true"' : '') + '>' + (cAns ? 'Ознакомился' : 'Уточнить') + '</button>' +
+        '<span class="clarify-status' + (clarifyOn ? ' on' : '') + '">' + esc(clarifyStatusText(c)) + '</span></div>' +
+        '<div class="clarify-thread">' + ((clarifyOn || cLog) ? clarifyThreadHtml(c) : '') + '</div>';
+    }
+    if (it.dateSpec) {
+      var ds = it.dateSpec, dv = (c.dates && typeof c.dates === 'object') ? c.dates : {};
+      var dInput = function (part, label) {
+        return '<label class="date-field"><span>' + esc(label) + '</span><input type="date" class="date-input" data-date-part="' + part + '" value="' + esc(dv[part] || '') + '"></label>';
+      };
+      var dFields = ds.mode === 'range' ? dInput('from', 'с') + dInput('to', 'по') : ds.mode === 'until' ? dInput('to', 'до') : dInput('from', 'дата');
+      var dPresets = ds.mode === 'range'
+        ? '<button type="button" class="date-preset" data-date-preset="week">Неделя</button><button type="button" class="date-preset" data-date-preset="month">Месяц</button>'
+        : ds.mode === 'until'
+          ? '<button type="button" class="date-preset" data-date-preset="week">Через неделю</button><button type="button" class="date-preset" data-date-preset="month">Через месяц</button>'
+          : '<button type="button" class="date-preset" data-date-preset="today">Сегодня</button><button type="button" class="date-preset" data-date-preset="tomorrow">Завтра</button>';
+      html += '<fieldset class="dates"><legend>' + esc(ds.label || 'Даты') + '</legend>' + dFields +
+        '<div class="date-presets">' + dPresets + '<button type="button" class="date-preset" data-date-preset="clear">Сбросить</button></div><span class="date-err" aria-live="polite"></span></fieldset>';
     }
     html += '<div class="pult-snooze">';
     if (it.scheduled) {
@@ -2247,13 +2338,47 @@
       e.preventDefault();
       var host = b.closest('[data-id]'); if (!host) return;
       var it = ITEMS.filter(function (x) { return x.id === host.dataset.id; })[0]; if (!it) return;
+      var cc = LIVE.checks[it.id] || {};
+      var nowIso = new Date().toISOString();
+      if (cc.clarify === true && clarifyAnswered(cc)) {
+        var log = Array.isArray(cc.clarifyLog) ? cc.clarifyLog.slice(-9) : [];
+        log.push({
+          q: String(cc.note || '').trim().slice(0, 1500),
+          qAt: typeof cc.ownerAt === 'string' && cc.ownerAt ? cc.ownerAt : (cc.at || ''),
+          a: String(cc.agentNote || '').trim().slice(0, 1500),
+          aAt: typeof cc.agentAt === 'string' ? cc.agentAt : '',
+          ackAt: nowIso,
+        });
+        saveChecks(it, { clarify: false, clarifyLog: log, note: '', done: false, at: nowIso }, 'Отмечено: ответ на уточнение прочитан');
+        return;
+      }
+      if (cc.clarify === true) { saveChecks(it, { clarify: false, at: nowIso }); return; }
       var inp = host.querySelector('[data-note]');
       var text = inp ? inp.value.trim() : '';
       if (!text) { if (inp) inp.focus(); toast('Напишите уточнение в поле', { kind: 'warn' }); return; }
-      apiFetch('/api/oq/v1/db/checks/' + encodeURIComponent(it.id), { method: 'PATCH', body: { data: { clarify: true, done: false, choice: null, note: text, at: new Date().toISOString() } } }).then(function () {
-        toast('Уточнение отправлено агенту', { kind: 'success', desc: 'Пункт остаётся открытым.' });
-        loadLive();
-      }).catch(function () { toast('Не отправилось — попробуйте ещё раз', { kind: 'error' }); });
+      saveChecks(it, { clarify: true, done: false, choice: null, note: text, at: nowIso }, 'Уточнение отправлено агенту');
+      return;
+    }
+    if ((b = t.closest('[data-date-preset]'))) {
+      e.preventDefault();
+      var dhost = b.closest('[data-id]'); if (!dhost) return;
+      var dit = ITEMS.filter(function (x) { return x.id === dhost.dataset.id; })[0]; if (!dit || !dit.dateSpec) return;
+      var preset = b.dataset.datePreset, dmode = dit.dateSpec.mode;
+      var plus = function (days) { return ymd(Date.now() + days * 86400000); };
+      var dval = null;
+      if (preset !== 'clear') {
+        if (dmode === 'range') dval = { from: ymd(Date.now()), to: plus(preset === 'month' ? 30 : 7) };
+        else if (dmode === 'until') dval = { to: plus(preset === 'month' ? 30 : 7) };
+        else dval = { from: preset === 'tomorrow' ? plus(1) : ymd(Date.now()) };
+      }
+      saveChecks(dit, { dates: dval, at: new Date().toISOString() });
+      return;
+    }
+    if ((b = t.closest('[data-reopen]'))) {
+      e.preventDefault();
+      var rhost = b.closest('[data-id]'); if (!rhost) return;
+      var rit = ITEMS.filter(function (x) { return x.id === rhost.dataset.id; })[0]; if (!rit) return;
+      saveChecks(rit, { done: false, choice: null, at: new Date().toISOString() });
       return;
     }
     if ((b = t.closest('[data-snooze-set]'))) {
@@ -2270,6 +2395,19 @@
       return;
     }
   }, true);
+
+  function saveChecks(it, data, okMsg) {
+    var cc = LIVE.checks[it.id] || {};
+    var payload = { data: data };
+    if (typeof cc.at === 'string' && cc.at) payload.ifAnswerAt = cc.at;
+    return apiFetch('/api/oq/v1/db/checks/' + encodeURIComponent(it.id), { method: 'PATCH', body: payload }).then(function () {
+      if (okMsg) toast(okMsg, { kind: 'success' });
+      loadLive();
+    }, function (err) {
+      if (err && err.status === 409) { toast('Ответ уже изменён в другом окне', { kind: 'warn' }); loadLive(); }
+      else toast('Не сохранилось — попробуйте ещё раз', { kind: 'error' });
+    });
+  }
 
   function snoozeItem(id, iso) {
     var body = { data: { scheduledAt: iso } };
@@ -2295,6 +2433,21 @@
       if (!t.checked) return;
       var conf = host.querySelector('[data-confirm]');
       if (conf && !conf.disabled) conf.click();
+      return;
+    }
+    if (t.matches('[data-date-part]')) {
+      var dhost = t.closest('[data-id]'); if (!dhost) return;
+      var dit = ITEMS.filter(function (x) { return x.id === dhost.dataset.id; })[0]; if (!dit) return;
+      var dc = LIVE.checks[dit.id] || {};
+      var dv = Object.assign({}, dc.dates && typeof dc.dates === 'object' ? dc.dates : {});
+      if (t.value) dv[t.dataset.datePart] = t.value; else delete dv[t.dataset.datePart];
+      if (dit.dateSpec && dit.dateSpec.mode === 'range' && dv.from && dv.to && dv.from > dv.to) {
+        var derr = t.closest('.dates') && t.closest('.dates').querySelector('.date-err');
+        if (derr) derr.textContent = 'Дата «с» должна быть не позже «по»';
+        t.value = (dc.dates && dc.dates[t.dataset.datePart]) || '';
+        return;
+      }
+      saveChecks(dit, { dates: (dv.from || dv.to) ? dv : null, at: new Date().toISOString() });
     }
   }, true);
 
