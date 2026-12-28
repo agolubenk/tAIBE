@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import { isOffPlanRow, rowProduct } from "./plan-types";
 import {
@@ -158,6 +160,27 @@ describe("isOffPlanRow (F8)", () => {
     expect(isOffPlanRow("taibe-w-unplanned")).toBe(true);
     expect(isOffPlanRow("w-taibe-focus")).toBe(false);
     expect(isOffPlanRow("w-taibe-unplanned-extra")).toBe(false);
+  });
+});
+
+// The queue's public address lives in /opt/t-boards/.env; compose passes each
+// variable the app reads explicitly, and install.sh keeps the OQ_* lines.
+describe("owner queue deploy wiring", () => {
+  const vps = path.resolve(__dirname, "../../../../../deploy/vps");
+  const compose = readFileSync(path.join(vps, "compose.yml"), "utf8");
+  const install = readFileSync(path.join(vps, "install.sh"), "utf8");
+  const app = compose.match(
+    /\n {2}app:\n([\s\S]*?)(?=\n {2}[a-z][\w-]*:\n)/,
+  )?.[1];
+
+  it("hands OQ_PUBLIC_URL to the app and keeps it in .env", () => {
+    expect(app).toBeDefined();
+    expect(app).toContain(`OQ_PUBLIC_URL: $\{OQ_PUBLIC_URL:-}`);
+    const kept = install.match(/grep -E '([^']+)' "\$ROOT\/\.env\.prev"/)?.[1];
+    expect(kept).toBeDefined();
+    expect(new RegExp(kept ?? "$^").test("OQ_PUBLIC_URL=https://q.test")).toBe(
+      true,
+    );
   });
 });
 
