@@ -26,6 +26,9 @@
 | `mcp/facade.py` | MCP-фасад: гейт/прокси перед штатным GitLab MCP (ключ → scope → квота → аудит) | P1 (FORGE-4) |
 | `mcp/test_facade.py` | Тесты фасада (stdlib unittest, фейковый upstream) | — |
 | `mcp/tool_actions.example.json` | Образец таблицы «инструмент MCP → действие ключа» | — |
+| `model/budget.py` | Бюджеты моделей: прокси перед llm-gateway (ключ → бюджет → аудит → шлюз) | P1 (FORGE-4) |
+| `model/test_budget.py` | Тесты прокси и бюджетов (stdlib unittest, фейковый шлюз) | — |
+| `model/budget.example.json` | Образец правил бюджетов | — |
 
 ## Стенд (P0) — GitLab CE
 
@@ -215,6 +218,26 @@ echo '{"action":"mcp.call","bot":"forge-bot-executor","session":"SCO-1","prompt_
 python3 forge/audit/audit.py --state /var/lib/forge query --session SCO-1 --limit 50
 python3 forge/audit/audit.py --state /var/lib/forge export --out audit-export.jsonl
 python3 forge/audit/audit.py --state /var/lib/forge prune --days 90
+```
+
+## Бюджеты моделей (P1, срез S6)
+
+`forge/model/budget.py` — прокси перед llm-gateway для агентских сессий: ключ сессии `frg_` (`forge/identity`),
+бюджет дня роли по запросам и токенам (`budget.json`, образец `model/budget.example.json`), аудит `model.call` с
+`sha256` промпта (сырой промпт не хранится), затем проксирование в llm-gateway с его токеном из окружения.
+Превышение — 429 с `Retry-After`.
+
+```bash
+FORGE_STATE_DIR=/var/lib/forge FORGE_ROLES=forge/identity/roles.json \
+  FORGE_BUDGET_RULES=forge/model/budget.json FORGE_GATEWAY_URL=http://127.0.0.1:8789 \
+  FORGE_GATEWAY_TOKEN=... python3 forge/model/budget.py --port 8091
+python3 -m unittest discover -s forge/model -p 'test_*.py'
+# расход роли за сегодня и чистка старых суток (без запуска сервера)
+python3 forge/model/budget.py --state /var/lib/forge --rules forge/model/budget.json --usage-role executor
+python3 forge/model/budget.py --state /var/lib/forge --rules forge/model/budget.json --prune-days 7
+curl -sS -H "Authorization: Bearer $FORGE_TOKEN" -H 'Content-Type: application/json' \
+  -d '{"model":"glm","messages":[{"role":"user","content":"..."}]}' \
+  http://127.0.0.1:8091/v1/chat/completions
 ```
 
 ## MCP-фасад (P1, срез S4)

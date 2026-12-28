@@ -49,6 +49,9 @@ export async function setAgentEnabled(
       .delete(schema.apikeyTable)
       .where(eq(schema.apikeyTable.referenceId, agentId))
       .returning({ id: schema.apikeyTable.id });
+    await tx
+      .delete(schema.agentGrantTable)
+      .where(eq(schema.agentGrantTable.userId, agentId));
     // Agents never sign in; a session found here was not meant to exist.
     await tx
       .delete(schema.sessionTable)
