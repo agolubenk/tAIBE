@@ -24,6 +24,7 @@ sys.path.insert(0, HERE)
 import actions  # noqa: E402
 import budget  # noqa: E402
 import limit_unstick  # noqa: E402 — eval/tools on sys.path through budget
+import respawn  # noqa: E402
 import sources  # noqa: E402
 import wake  # noqa: E402
 from journal import read_from  # noqa: E402
@@ -536,7 +537,8 @@ class PollBudgetTest(unittest.TestCase):
         meter.first.return_value = at - timedelta(hours=1)
         with mock.patch.object(budget, "Meter", return_value=meter), \
                 mock.patch.object(sources, "active_roles", return_value=["backend", "coord"]), \
-                mock.patch.object(wake, "start") as start, mock.patch.object(wake, "step") as step:
+                mock.patch.object(wake, "start") as start, mock.patch.object(wake, "step") as step, \
+                mock.patch.object(respawn, "on_reset"):
             actions.poll_budget(ctx)
         self.steps = step.call_args_list
         return start
