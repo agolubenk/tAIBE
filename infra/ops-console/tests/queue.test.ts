@@ -18,6 +18,7 @@ import { TRACK_COLOR, deleteDoc, importDoc, unpackB64, writeDoc } from '../serve
 import { getGithubSettings, writeSetting } from '../server/settings/store'
 import { encryptSecret } from '../server/lib/crypto'
 import { setEnvForTests } from '../server/env'
+import { safeLoginNext } from '../shared/login-next'
 
 type App = Awaited<ReturnType<typeof freshApp>>
 let app: App
@@ -1430,16 +1431,41 @@ describe('OPS-18 AC-5: второй исполнитель серверного 
 })
 
 
-describe('страница /queue «Пульт»', () => {
+describe('страница /queue — полная очередь, /queue/pult — «Пульт»', () => {
   const HOST = 'ops.example.test:8797'
   const sha256 = (text: string, encoding: 'hex' | 'base64') => createHash('sha256').update(text, 'utf8').digest(encoding)
   const scriptSrc = (res: Response) =>
     (res.headers.get('content-security-policy') ?? '').split('; ').find((d) => d.startsWith('script-src ')) ?? ''
   const srcsOf = (html: string) => [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map((m) => m[1] ?? '')
 
-  it('с сессией — новый каркас, скрипт файлом с хэшем, CSP по хэшу темы', async () => {
-    expect((await app.request('/queue')).status).toBe(302)
+  it('/queue отдаёт полную страницу со всеми действиями и ссылкой на «Пульт»', async () => {
+    const anon = await app.request('/queue')
+    expect(anon.status).toBe(302)
+    expect(anon.headers.get('location')).toBe('/login?next=%2Fqueue')
     const res = await app.request('/queue', { headers: { Cookie: cookie, Host: HOST } })
+    expect(res.status).toBe(200)
+    expect(await res.clone().text()).toMatch(/\.hb-pult \{ display: none; \}/)
+    expect(res.headers.get('cache-control')).toBe('no-store')
+    const html = await res.text()
+    expect(html).toContain('<main class="wrap">')
+    for (const need of [
+      'id="compose-open"', 'id="sec-decision"', 'id="sec-permit"', 'id="layout-btn"', 'id="waiting-btn"',
+      'id="oq-history"', 'id="memo-save-dlg"', 'data-save-memo="server"', 'data-save-memo="check"',
+      'id="compose-form"', 'id="reports-open"', 'href="/queue/pult"',
+    ]) expect(html).toContain(need)
+    expect(srcsOf(html).some((s) => s.includes('/page.'))).toBe(true)
+    const same = await app.request('/queue/classic', { headers: { Cookie: cookie, Host: HOST } })
+    expect(same.status).toBe(200)
+    expect(await same.text()).toBe(html)
+  })
+
+  it('«Пульт» на /queue/pult: новый каркас, скрипт файлом с хэшем, CSP по хэшу темы', async () => {
+    const anon = await app.request('/queue/pult')
+    expect(anon.status).toBe(302)
+    expect(anon.headers.get('location')).toBe('/login?next=%2Fqueue%2Fpult')
+    expect(safeLoginNext('/queue/pult')).toBe('/queue/pult')
+    expect(safeLoginNext('/queue')).toBe('/queue')
+    const res = await app.request('/queue/pult', { headers: { Cookie: cookie, Host: HOST } })
     expect(res.status).toBe(200)
     expect(res.headers.get('cache-control')).toBe('no-store')
     const html = await res.text()
@@ -1463,13 +1489,14 @@ describe('страница /queue «Пульт»', () => {
     expect(await (await app.request(srcs[0] ?? '')).status).toBe(401)
   })
 
-  it('без примера-данных прототипа и с переключателем на прежний канон', async () => {
-    const html = await (await app.request('/queue', { headers: { Cookie: cookie, Host: HOST } })).text()
+  it('«Пульт» без примера-данных прототипа и с переключателем на полную очередь', async () => {
+    const html = await (await app.request('/queue/pult', { headers: { Cookie: cookie, Host: HOST } })).text()
     const js = await (await app.request(srcsOf(html)[0] ?? '', { headers: { Cookie: cookie } })).text()
     expect(js).not.toContain('console-proto-v2')
     expect(js).toContain('liveDashboardHtml')
     expect(js).toContain('liveWorkHtml')
-    const classic = await app.request('/queue/classic', { headers: { Cookie: cookie, Host: HOST } })
+    expect(html).toContain('href="/queue"')
+    const classic = await app.request('/queue', { headers: { Cookie: cookie, Host: HOST } })
     expect(classic.status).toBe(200)
     expect(await classic.text()).toContain('<main class="wrap">')
   })
