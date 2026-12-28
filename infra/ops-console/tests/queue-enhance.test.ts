@@ -154,6 +154,11 @@ describe('кнопка «Влить» на странице очереди', () 
     }
   })
 
+  it('исполнитель-агент — кнопки «Влить» у владельца нет (IDEA-40)', () => {
+    const page = mountPage([{ id: 'm-1', data: { kind: 'merge', pr: 1, sha: SHA, base: 'main', executor: 'agent' } }], info({}))
+    expect(page.button('m-1')).toBeNull()
+  })
+
   it('короткий SHA в пункте — не одобрение', () => {
     const page = mountPage([{ id: 'm-1', data: { kind: 'merge', pr: 1, sha: 'aaaaaaa', base: 'main' } }], info({}))
     expect(page.button('m-1').disabled).toBe(true)

@@ -22,7 +22,11 @@ export type McpToolRegistrar = ToolRegistrar;
 type ShapeToolServer = {
   registerTool(
     name: string,
-    config: { description: string; inputSchema: z.ZodRawShape },
+    config: {
+      description: string;
+      inputSchema: z.ZodRawShape;
+      _meta?: Record<string, unknown>;
+    },
     callback: (args: unknown) => Promise<CallToolResult>,
   ): unknown;
 };
@@ -35,6 +39,7 @@ export function toMcpToolRegistrar(server: ShapeToolServer): McpToolRegistrar {
         {
           description: config.description,
           inputSchema: config.inputSchema.shape,
+          ...(config._meta ? { _meta: config._meta } : {}),
         },
         (args) => callback(args),
       ),
@@ -80,7 +85,7 @@ class ApiClient {
           : typeof body === "string" && body.length > 0
             ? body.slice(0, 500)
             : `HTTP ${res.status}`;
-      throw new Error(`${path}: ${detail}`);
+      throw new Error(`${res.status} ${path}: ${detail}`);
     }
     return body as T;
   }

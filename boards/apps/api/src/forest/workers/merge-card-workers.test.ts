@@ -47,7 +47,12 @@ describe("mergeCardWorkers", () => {
     expect(workers).toEqual([
       {
         taskId: "a",
-        holder: { name: "backend · s-1", kind: "agent", until: at(23) },
+        holder: {
+          name: "backend · s-1",
+          kind: "agent",
+          step: null,
+          until: at(23),
+        },
         session: {
           name: "backend · s-1",
           kind: "agent",

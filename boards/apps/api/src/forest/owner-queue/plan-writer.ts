@@ -30,6 +30,13 @@ export class PlanWriter {
     private readonly deadline: number,
   ) {}
 
+  // Writes the run can still make. A step that needs several writes checks
+  // this before starting, so the budget never stops it halfway.
+  room(): number {
+    if (this.throttled || Date.now() > this.deadline) return 0;
+    return Math.max(0, PLAN_WRITES_PER_RUN - this.attempts);
+  }
+
   async write(run: () => Promise<QueueDoc>): Promise<WriteResult> {
     if (
       this.throttled ||

@@ -8,7 +8,7 @@ import {
   vi,
 } from "vite-plus/test";
 import { blockedDestinationError } from "../../import/blocked-destination-error";
-import { fetchLink } from "./link-fetch";
+import { type FetchedLink, fetchLink } from "./link-fetch";
 
 // Synthetic hosts only; nothing leaves the process.
 const HOSTS: Record<string, string> = {
@@ -38,6 +38,11 @@ function page(body: BodyInit | null, headers: Record<string, string> = {}) {
 
 function redirect(location: string) {
   return new Response(null, { status: 302, headers: { location } });
+}
+
+function textBody(link: FetchedLink) {
+  if (!("body" in link)) throw new Error("expected a text link");
+  return link.body;
 }
 
 function refused(status: number, code: string) {
@@ -170,7 +175,7 @@ describe("fetchLink", () => {
     ).rejects.toEqual(refused(422, "LINK_TIMEOUT"));
   });
 
-  it("refuses content types other than HTML, Markdown and plain text", async () => {
+  it("refuses content types other than HTML, Markdown, plain text and PDF", async () => {
     const json = vi.fn<Fetch>(async () =>
       page("{}", { "content-type": "application/json" }),
     );
@@ -187,9 +192,10 @@ describe("fetchLink", () => {
     const pdf = vi.fn<Fetch>(async () =>
       page("%PDF-1.7", { "content-type": "application/pdf" }),
     );
-    await expect(fetchLink(PAGE, { baseFetch: pdf })).rejects.toEqual(
-      refused(415, "LINK_PDF_UNSUPPORTED"),
-    );
+    await expect(fetchLink(PAGE, { baseFetch: pdf })).resolves.toEqual({
+      mime: "application/pdf",
+      bytes: new TextEncoder().encode("%PDF-1.7"),
+    });
   });
 
   it("refuses error statuses, redirect loops and unreachable hosts", async () => {
@@ -259,13 +265,13 @@ describe("fetchLink", () => {
         ...cp1251,
       ]);
     const fetched = async (body: Uint8Array<ArrayBuffer>, type = "text/html") =>
-      (
+      textBody(
         await fetchLink(PAGE, {
           baseFetch: vi.fn<Fetch>(async () =>
             page(body, { "content-type": type }),
           ),
-        })
-      ).body;
+        }),
+      );
 
     expect(await fetched(html('<meta charset="windows-1251">'))).toContain(
       "Привет",
@@ -326,13 +332,13 @@ describe("fetchLink", () => {
         }),
       ]);
     const read = async (body: Uint8Array<ArrayBuffer>, type: string) =>
-      (
+      textBody(
         await fetchLink(PAGE, {
           baseFetch: vi.fn<Fetch>(async () =>
             page(body, { "content-type": type }),
           ),
-        })
-      ).body;
+        }),
+      );
 
     expect(await read(utf16le("<p>Привет</p>"), "text/html")).toBe(
       "<p>Привет</p>",
@@ -345,15 +351,15 @@ describe("fetchLink", () => {
 
   it("maps <meta> labels the prescan cannot mean (TB-132)", async () => {
     const read = async (head: string, tail: number[]) =>
-      (
+      textBody(
         await fetchLink(PAGE, {
           baseFetch: vi.fn<Fetch>(async () =>
             page(new Uint8Array([...new TextEncoder().encode(head), ...tail]), {
               "content-type": "text/html",
             }),
           ),
-        })
-      ).body;
+        }),
+      );
     const utf8 = [...new TextEncoder().encode("Привет")];
 
     // An ASCII-compatible page that says utf-16 is read as UTF-8.

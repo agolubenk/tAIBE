@@ -115,7 +115,8 @@ export async function listLogs({
 // end, so the cursor never names a log whose only match is inside a secret.
 // A page can hold fewer logs than `limit`, or none, and still have a cursor.
 // The window is cut by row count and by 1 MiB of stored text, as TB-191
-// (backend lens #388, N2): a log's searchText is up to 100 000 characters.
+// (backend lens #388, N2): a log's searchText is up to 100 000 characters,
+// and its history is read for matched logs, so its bytes count too (TB-208).
 async function listVisibleLogs(
   workspaceId: string,
   search: string,
@@ -126,7 +127,7 @@ async function listVisibleLogs(
   const window = await db
     .select({
       ...listColumns,
-      bytes: sql<number>`octet_length(${timberLogTable.searchText})`,
+      bytes: sql<number>`octet_length(${timberLogTable.searchText}) + octet_length(${timberLogTable.history}::text)`,
     })
     .from(timberLogTable)
     .where(inWorkspaceAfter(workspaceId, after))

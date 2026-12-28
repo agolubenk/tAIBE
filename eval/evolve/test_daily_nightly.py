@@ -89,6 +89,7 @@ class KeptSupersedesTest(unittest.TestCase):
         got = []
         with mock.patch.object(daily.g, 'main_repo', lambda *a: '/repo'), \
                 mock.patch.object(daily, 'merge_switch', lambda *a: True), \
+                mock.patch.object(daily.steps, 'open_merge_items', lambda *a: []), \
                 mock.patch.object(daily.g, 'merge_ready', lambda repo, base, verdicts, *a: got.append(verdicts) or []), \
                 mock.patch('builtins.print'):
             daily.cmd_merge(argparse.Namespace(verdicts=path, dry_run=False))

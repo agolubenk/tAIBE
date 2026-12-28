@@ -1,3 +1,4 @@
+import { type FailCode, failCode } from "@kaneo/forest";
 import { APPLY_TRIES, causeText, DEFERRED_FAIL } from "./apply-deferral";
 import { journalQueue } from "./queue-actor";
 import type { QueueClient } from "./queue-client";
@@ -16,7 +17,7 @@ function moscow(date: Date | null): string {
 }
 
 // The owner reads the reason, not the code (product lens r1).
-const FAIL_TEXT: Record<string, string> = {
+const FAIL_TEXT: Record<Exclude<FailCode, typeof DEFERRED_FAIL>, string> = {
   queue_item_changed:
     "пункт в очереди правил не t-boards, ответ на изменённый текст не принят",
   target_gone: "карточки больше нет или она в другом пространстве",
@@ -44,13 +45,11 @@ const FAIL_TEXT: Record<string, string> = {
 
 export function failText(reason: string | null): string {
   if (!reason) return "причина не указана";
-  const code = reason.split(":")[0] ?? reason;
+  const code = failCode(reason);
   if (code === DEFERRED_FAIL) {
     return `${causeText(reason.slice(code.length + 1))}, попыток: ${APPLY_TRIES}`;
   }
-  return (
-    FAIL_TEXT[code] ?? FAIL_TEXT[reason] ?? "карточка не приняла изменение"
-  );
+  return (code && FAIL_TEXT[code]) || "карточка не приняла изменение";
 }
 
 // TB-114 п. 3: after the deferred tries the owner asks again (product, coord
