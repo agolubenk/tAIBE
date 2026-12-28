@@ -59,7 +59,7 @@ export function ApproveMatchingBar({
   if (status === "pending") {
     return (
       <div className={`${BAR} text-muted-foreground text-sm`}>
-        {t("common:loading")}
+        {t("common:empty.loading")}
       </div>
     );
   }

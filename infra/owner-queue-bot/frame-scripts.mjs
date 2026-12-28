@@ -87,6 +87,7 @@ export function snapshotPage(ids) {
       id: el.dataset.id,
       kind: sec ? sec.dataset.section : '',
       src: el.dataset.src === 'db' ? 'db' : 'seed',
+      executor: el.dataset.executor === 'agent' || el.dataset.executor === 'owner' ? el.dataset.executor : '',
       title: txt(el.querySelector('.item-title')),
       chips: Array.from(el.querySelectorAll('.chips .chip')).map((c) => txt(c)),
       done,

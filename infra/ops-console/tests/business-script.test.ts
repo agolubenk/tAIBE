@@ -317,3 +317,24 @@ describe('hrh-business.sh: разметка говорящих', () => {
     expect(sql).toContain("updated_at > now() - interval '1 hour'")
   })
 })
+
+describe('hrh-business.sh: PII-маскер', () => {
+  it('итог за час одной строкой JSON: счётчики по видам и задачам из metadata_json -> piiMasking, без значений', () => {
+    const json = '{"pii_mask_detections_1h": 5, "pii_mask_enforce_calls_1h": 2, "pii_kind_email_1h": 3, "pii_task_ai_chat_1h": 5}'
+    expect(run('pii_mask_summary', { FAKE_PG_VALUE: json })).toEqual({ code: 0, out: json })
+    const sql = readFileSync(join(dir, 'sql.log'), 'utf8')
+    expect(sql).toContain("metadata_json -> 'piiMasking'")
+    expect(sql).toContain("m ->> 'mode' = 'enforce'")
+    expect(sql).toContain("created_at > now() - interval '1 hour'")
+    // В выборку попадают только счётчики видов (counts), а не сохранённые значения ПДн.
+    expect(sql).toContain("m -> 'counts'")
+  })
+
+  it('нулевые детекции в enforce и подозрительный всплеск — отдельные условия для правил', () => {
+    expect(run('pii_mask_enforce_silent', { FAKE_PG_VALUE: '1' })).toEqual({ code: 0, out: '1' })
+    const silentSql = readFileSync(join(dir, 'sql.log'), 'utf8')
+    expect(silentSql).toContain("count(*) filter (where m ->> 'mode' = 'enforce') > 0")
+    expect(run('pii_mask_spike', { FAKE_PG_VALUE: '0' })).toEqual({ code: 0, out: '0' })
+    expect(readFileSync(join(dir, 'sql.log'), 'utf8')).toContain('recent >= 25')
+  })
+})

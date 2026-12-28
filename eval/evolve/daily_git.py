@@ -271,7 +271,7 @@ def superseded(verdicts, body):
     return bool(vid) and any(v.get('supersedes') == vid and v.get('status') != 'accepted' for v in verdicts)
 
 
-def merge_ready(repo, base, verdicts, enabled, records, dry=False):
+def merge_ready(repo, base, verdicts, enabled, records, dry=False, disabled_why=None):
     """Merge the run's own open PRs that pass every gate, through `gh pr merge --auto --match-head-commit`.
     Returns one row per PR the run opened."""
     raw = gh(repo, 'pr', 'list', '--base', base, '--state', 'open', '--limit', str(OPEN_PRS_LIMIT),
@@ -312,7 +312,7 @@ def merge_ready(repo, base, verdicts, enabled, records, dry=False):
             if not required:
                 ok, why = False, 'the base branch requires no checks — auto-merge stays closed'
         if ok and not enabled:
-            ok, why = False, 'evolveAutoMerge is off (or the settings could not be read) — waits for a person'
+            ok, why = False, disabled_why or 'evolveAutoMerge is off (or the settings could not be read) — waits for a person'
         if ok and dry:
             ok, why = False, 'would merge (dry run)'
         elif ok:

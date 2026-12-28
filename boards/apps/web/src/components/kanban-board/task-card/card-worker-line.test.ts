@@ -10,7 +10,12 @@ describe("cardWorkerLine", () => {
       cardWorkerLine(
         {
           taskId: "a",
-          holder: { name: "backend s-1", kind: "agent", until: hoursAgo(-1) },
+          holder: {
+            name: "backend s-1",
+            kind: "agent",
+            step: null,
+            until: hoursAgo(-1),
+          },
           session: {
             name: "qa s-2",
             kind: "agent",
@@ -27,6 +32,25 @@ describe("cardWorkerLine", () => {
       live: true,
       executor: null,
     });
+  });
+
+  it("shows what the holder is doing when its work state names a step", () => {
+    expect(
+      cardWorkerLine(
+        {
+          taskId: "a",
+          holder: {
+            name: "backend s-1",
+            kind: "agent",
+            step: "тесты",
+            until: hoursAgo(-1),
+          },
+          session: null,
+          executor: null,
+        },
+        now,
+      ),
+    ).toMatchObject({ source: "holder", step: "тесты" });
   });
 
   it("dims a session that has been silent for half a day", () => {

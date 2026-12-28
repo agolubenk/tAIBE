@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import useDecideApproval from "@/hooks/mutations/forest/use-decide-approval";
 import { cn } from "@/lib/cn";
+import { approvalFailWords } from "@/lib/forest/approval-fail";
 import { formatDateTime, formatRelativeTime } from "@/lib/format";
 import { ApprovalParams } from "./approval-params";
 import { ApprovalSummary } from "./approval-summary";
@@ -85,11 +86,21 @@ export function ApprovalItem({
         </p>
       ) : null}
       {shownStatus === "failed" && approval.failReason ? (
-        <p className="break-words text-destructive text-xs">
-          {t("workspace:forest.approvals.failReason", {
-            reason: approval.failReason,
-          })}
-        </p>
+        <div className="flex flex-col gap-1">
+          <p className="break-words text-destructive text-xs">
+            {t("workspace:forest.approvals.failReason", {
+              reason: approvalFailWords(approval.failReason, t),
+            })}
+          </p>
+          <details className="text-muted-foreground text-xs">
+            <summary className="cursor-pointer">
+              {t("workspace:forest.approvals.failCode.details")}
+            </summary>
+            <p className="break-words whitespace-pre-wrap">
+              {approval.failReason}
+            </p>
+          </details>
+        </div>
       ) : null}
       {approval.reason ? (
         <p className="line-clamp-4 whitespace-pre-wrap break-words text-muted-foreground text-xs">

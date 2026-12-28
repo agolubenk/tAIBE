@@ -13,6 +13,7 @@ const MASKED = /^mask(Page)?ForTokenCaller\(/;
 const NO_TEXT = new Set([
   "acquireLeaseRoute",
   "releaseLeaseRoute",
+  "requestLeaseReleaseRoute",
   "startMirrorRunRoute",
 ]);
 const ROUTE_FILES = readdirSync(__dirname).filter((file) =>

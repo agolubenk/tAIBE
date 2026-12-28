@@ -205,10 +205,11 @@ def validation_rules(value):
 
 
 def judged(value):
-    """SE-205, as `judged` of redact: the value patterns glue a closing `)` to the value, and CODE_CHARS dropped it
-    before it was judged (f(CLIENT_SECRET=<words>), CLIENT_SECRET=<key>)). One final `)` is cut, and the rest is the
-    value that is judged, also in an annotation: there the `)` is the character after it (f(password: <type>))."""
-    return value[:-1] if value.endswith(')') else value
+    """SE-205, SE-207, as `judged` of redact: the value patterns glue closing `)` to the value, and CODE_CHARS
+    dropped them before it was judged (f(CLIENT_SECRET=<words>), f(g(CLIENT_SECRET=<words>)), CLIENT_SECRET=<key>)).
+    The whole trailing run of `)` is cut, and the rest is the value that is judged, also in an annotation: there the
+    first `)` is the character after it (f(g(password: <type>)))."""
+    return value.rstrip(')')
 
 
 def assigned_shape(line, m, value):
