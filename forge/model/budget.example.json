@@ -1,0 +1,16 @@
+{
+  "defaults": {
+    "requests_per_day": 200,
+    "tokens_per_day": 500000
+  },
+  "roles": {
+    "executor": {
+      "requests_per_day": 120,
+      "tokens_per_day": 300000
+    },
+    "reviewer": {
+      "requests_per_day": 200,
+      "tokens_per_day": 500000
+    }
+  }
+}

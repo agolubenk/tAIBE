@@ -56,7 +56,7 @@
 «ветка→MR» замыкается на S4+S7, поэтому S7 держим сразу после фасада.
 
 Статус: S1 — влит (`forge/identity`); S3 — влит (`forge/audit`); S2 — влит (`forge/bus` + вход `forge/gate`);
-S5 — влит (`forge/quota`); S4 — влит (`forge/mcp`); S6 — в плане.
+S5 — влит (`forge/quota`); S4 — влит (`forge/mcp`); S6 — влит (`forge/model`).
 
 ## Вне объёма P1
 
@@ -217,3 +217,29 @@ S5 — влит (`forge/quota`); S4 — влит (`forge/mcp`); S6 — в пла
   `FORGE_MCP_PORT` (8090).
 - **Свои инструменты** — только то, чего нет в штатном MCP: `/me`; инструменты GitLab (ветка, MR, комментарий,
   пайплайн, issue) остаются у штатного MCP, фасад — гейт/прокси перед ним.
+
+## Контракт среза S6 (model)
+
+- **Прокси перед llm-gateway** (`forge/model/budget.py`, loopback): OpenAI-совместимые пути
+  `POST /v1/chat/completions` и `POST /v1/completions` (прочие — 404). Конвейер: ключ сессии S1
+  (`Authorization: Bearer $FORGE_TOKEN`) → разбор тела (`model` — непустая строка, `messages` — список или
+  `prompt` — строка; иначе 400) → резерв бюджета дня роли → аудит `model.call` **до** вызова (fail-closed: сбой
+  записи — резерв откатывается, 503 без вызова шлюза) → проксирование в `FORGE_GATEWAY_URL` с сервисным токеном
+  `FORGE_GATEWAY_TOKEN` (`FORGE_GATEWAY_AUTH_HEADER`, по умолчанию `Authorization: Bearer`); клиентский ключ
+  вверх не уходит, редиректы не выполняются. Тело ≤8 МБ, ровно один `Content-Length` (`^[0-9]{1,10}$`), chunked
+  запрещён; ответ шлюза ≤16 МБ возвращается как есть; недоступный шлюз — 502 JSON. В лог — только тип ошибки,
+  не тело/промпт.
+- **Бюджеты** — `budget.json` (`budget.example.json`): `defaults` (`requests_per_day` — целое ≥1, `tokens_per_day` —
+  конечное число ≥0) и переопределения по `roles`; дубликаты/NaN/неизвестные ключи — ошибка. Счётчики — общая
+  sqlite `FORGE_STATE_DIR/forge.db`, таблица `model_usage(day, role, session, requests, tokens)` (сутки UTC); лимит
+  действует на роль в сутки (сумма по сессиям). На запрос **резервируется** оценка токенов (`max_tokens` /
+  `max_completion_tokens` тела, иначе `--token-estimate`, по умолчанию 1000) — параллельные запросы не превышают
+  `tokens_per_day`; после ответа резерв заменяется фактическими токенами (`usage.total_tokens` из JSON или из
+  SSE-чанка `data: {...usage...}`, целое или целозначное float; если использования нет — резерв снимается).
+  Превышение запросов/токенов — 429 + `Retry-After` до полуночи UTC. `--prune-days N` чистит старые сутки,
+  `--usage-role R` — расход роли за сегодня.
+- **Аудит**: `model.call` (`source=model`, `bot` из роли, `model`, `session`,
+  `prompt_hash = sha256` канонического JSON `{"messages": …}` и/или `{"prompt": …}` с `ensure_ascii=True`,
+  `outcome=chat|completions`); сырой промпт нигде не хранится.
+- **Запуск**: `FORGE_STATE_DIR`, `FORGE_ROLES`, `FORGE_BUDGET_RULES`, `FORGE_GATEWAY_URL`, `FORGE_GATEWAY_TOKEN`
+  (секрет только в окружении), `FORGE_MODEL_PORT` (8091).
