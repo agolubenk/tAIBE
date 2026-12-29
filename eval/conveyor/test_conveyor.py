@@ -518,6 +518,22 @@ class CycleTest(TickerBase):
         statuses = {it["status"] for it in self.store.items()}
         self.assertTrue(statuses & {"queued", "running"})
 
+    def test_round_closes_while_a_pr_waits_for_merge(self):
+        self.tick()
+        tids = [tid for tid, _ in self.fake.created]
+        for tid in tids:
+            self.fake.threads[tid]["status"] = "idle"
+            self.fake.messages_by[tid] = [{"source": "assistant", "text": result_line("x", "done")}]
+        self.tick()
+        it = self.store.item("card:TB-1")
+        self.store.update_item(it["key"], status="pr_open", pr_url="https://github.com/agolubenk/taibe/pull/99")
+        self.tick()  # pr_open must not hold the round boundary
+        self.assertEqual(self.store.meta("cycle"), 2)
+        waiting = self.store.item(it["key"])
+        self.assertEqual((waiting["status"], waiting["pr_url"]),
+                         ("pr_open", "https://github.com/agolubenk/taibe/pull/99"))
+        self.assertEqual(waiting["cycle"], 2)
+
 
 class GateTest(unittest.TestCase):
     def test_local_ok_checks_memory_and_load(self):
