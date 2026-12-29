@@ -14,7 +14,7 @@ import { mergeInfo, mergeItem, redeploy } from '../queue/github'
 import { beatProduct, beatRelay, readRelay, relayBeatSchema } from '../queue/relay'
 import { acceptNotify, notifySchema } from '../queue/notify'
 import { throttleNotify, throttleWrite, writeCounted } from '../queue/throttle'
-import { beatTeam, readTeam, teamBeatSchema } from '../queue/team'
+import { beatTeam, readTeam, readTeamCloud, setTeamCloud, teamBeatSchema, teamCloudSchema } from '../queue/team'
 import { readSessions, sessionsFeedSchema, sessionsTag, writeSessions } from '../queue/sessions'
 import { filesRoutes } from './queue-files'
 import { bearerToken, rustReadEnabled, rustRpc, rustWriteEnabled } from '../queue/rust-proxy'
@@ -346,6 +346,13 @@ queueRoutes.put('/team', requireScope('agent'), async (c) => {
   const actor = c.get('oqActor')
   throttleWrite(actor.name)
   return c.json(await beatTeam(await parseBody(c, teamBeatSchema), actor.name))
+})
+// Облачный лимит ролей (queue/team.ts): жёстко 0..8, пишет владелец из «Ролей», читает сторож Mac и страница.
+queueRoutes.get('/team/cloud', requireScope('read', 'agent'), async (c) => c.json(await readTeamCloud()))
+queueRoutes.put('/team/cloud', requireScope('agent'), async (c) => {
+  const actor = c.get('oqActor')
+  throttleWrite(actor.name)
+  return c.json(await setTeamCloud((await parseBody(c, teamCloudSchema)).limit, actor.name))
 })
 
 // Сессии и агенты Mac (queue/sessions.ts, OPS-107): снимок Нерва и секция «Сессии» на /queue — она спрашивает, только

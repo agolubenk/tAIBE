@@ -1,7 +1,6 @@
 
 (function(){
   var PRODUCTS = [];
-  var ROLES = [{ id: 'all', name: 'все' }];
   var ITEMS = [];
   var KINDS = [
     { id:'decision', label:'решения' },
@@ -143,6 +142,262 @@
   }
 
   /* ── верх: продукты и роли ──────────────────────────────────────── */
+  /* ── роли: доли по продуктам, локально и облако ─────────────────── */
+  var ROLE_UI = { slugs: [], names: {}, split: {}, cloud: 0, total: 12, least: 2, dirty: false, saving: false };
+  function roleNum(v, fallback) { return typeof v === 'number' && isFinite(v) ? v : fallback; }
+  function roleTeam() { return LIVE && LIVE.team && typeof LIVE.team === 'object' ? LIVE.team : null; }
+  function roleSlugs() {
+    var out = [];
+    PRODUCTS.forEach(function (p) { if (p.id && out.indexOf(p.id) === -1) out.push(p.id); });
+    var t = roleTeam() || {};
+    var pairs = Array.isArray(t.split) && t.split.length ? t.split : Array.isArray(t.max) ? t.max : [];
+    pairs.forEach(function (pr) {
+      var id = Array.isArray(pr) ? pr[0] : '';
+      if (typeof id === 'string' && id && out.indexOf(id) === -1) out.push(id);
+    });
+    return out;
+  }
+  function roleNames(slugs) {
+    var names = {};
+    slugs.forEach(function (s) {
+      var p = PRODUCTS.filter(function (x) { return x.id === s; })[0];
+      names[s] = p ? p.name : s;
+    });
+    return names;
+  }
+  function roleTotal(slugs) {
+    var t = roleTeam();
+    var total = t ? roleNum(t.total, 12) : 12;
+    return total > 0 ? Math.round(total) : 12;
+  }
+  function roleLeast(total, n) {
+    if (n <= 0) return 0;
+    return Math.min(2, Math.floor(total / n));
+  }
+  function roleEven(slugs, total) {
+    var out = {}, n = slugs.length || 1;
+    var base = Math.floor(total / n), rest = total % n;
+    slugs.forEach(function (s, i) { out[s] = base + (i < rest ? 1 : 0); });
+    return out;
+  }
+  function roleParse(choice, slugs, total, least) {
+    if (typeof choice !== 'string' || !/^\d{1,2}(-\d{1,2})+$/.test(choice)) return null;
+    var nums = choice.split('-').map(Number);
+    if (nums.length !== slugs.length || nums.reduce(function (a, b) { return a + b; }, 0) !== total) return null;
+    if (nums.some(function (n) { return n < least; })) return null;
+    var out = {};
+    slugs.forEach(function (s, i) { out[s] = nums[i]; });
+    return out;
+  }
+  function roleFromPairs(pairs, slugs, total, least) {
+    if (!Array.isArray(pairs) || !pairs.length) return null;
+    var bySlug = {};
+    pairs.forEach(function (pr) {
+      if (Array.isArray(pr) && typeof pr[0] === 'string' && typeof pr[1] === 'number') bySlug[pr[0]] = pr[1];
+    });
+    if (slugs.some(function (s) { return typeof bySlug[s] !== 'number'; })) return null;
+    var nums = slugs.map(function (s) { return bySlug[s]; });
+    if (nums.reduce(function (a, b) { return a + b; }, 0) !== total || nums.some(function (n) { return n < least; })) return null;
+    var out = {};
+    slugs.forEach(function (s, i) { out[s] = nums[i]; });
+    return out;
+  }
+  function roleSavedSplit(slugs, total, least) {
+    var t = roleTeam() || {};
+    var ch = (LIVE && LIVE.checks && LIVE.checks['d-team-split']) || {};
+    var fromTeam = roleFromPairs(t.split, slugs, total, least);
+    if (ch.choice === 'pause') return fromTeam || roleEven(slugs, total);
+    var note = typeof ch.note === 'string' ? ch.note : '';
+    var m = /\b(\d{1,2}(?:-\d{1,2})+)\b/.exec(note);
+    return (m && roleParse(m[1], slugs, total, least)) || roleParse(ch.choice, slugs, total, least) || fromTeam || roleEven(slugs, total);
+  }
+  function roleAdjust(slugs, split, changed, val, total, least) {
+    var out = {}, n = slugs.length;
+    slugs.forEach(function (s) { out[s] = Math.max(least, Math.round(roleNum(split[s], least))); });
+    if (n <= 1) { if (n) out[slugs[0]] = total; return out; }
+    var hi = total - least * (n - 1);
+    var asked = Number(val);
+    val = Math.max(least, Math.min(hi, Math.round(isFinite(asked) ? asked : least)));
+    out[changed] = val;
+    var others = slugs.filter(function (s) { return s !== changed; });
+    var extra = total - val - least * others.length;
+    var weights = others.map(function (s) { return Math.max(0, roleNum(split[s], least) - least); });
+    var wsum = weights.reduce(function (a, b) { return a + b; }, 0);
+    if (!wsum) { weights = others.map(function () { return 1; }); wsum = others.length; }
+    var left = extra;
+    others.forEach(function (s, i) {
+      var add = i === others.length - 1 ? left : Math.max(0, Math.min(left, Math.round(extra * weights[i] / wsum)));
+      left -= add;
+      out[s] = least + add;
+    });
+    return out;
+  }
+  function roleSplitStr(slugs, split) { return slugs.map(function (s) { return split[s]; }).join('-'); }
+  function roleCloudMax() { return 8; }
+  function roleCloud() {
+    var n = LIVE && LIVE.cloud ? roleNum(LIVE.cloud.limit, 0) : 0;
+    return Math.max(0, Math.min(roleCloudMax(), Math.round(n)));
+  }
+  function roleSync(force) {
+    var slugs = roleSlugs(), total = roleTotal(slugs), least = roleLeast(total, slugs.length);
+    if (!force && ROLE_UI.dirty && ROLE_UI.slugs.join(',') === slugs.join(',') && ROLE_UI.total === total) return;
+    ROLE_UI.slugs = slugs;
+    ROLE_UI.names = roleNames(slugs);
+    ROLE_UI.total = total;
+    ROLE_UI.least = least;
+    ROLE_UI.split = roleSavedSplit(slugs, total, least);
+    ROLE_UI.cloud = roleCloud();
+    ROLE_UI.dirty = false;
+  }
+  function rolePaused() { return !!LIVE && ((LIVE.checks || {})['d-team-split'] || {}).choice === 'pause'; }
+  function roleLocalHtml() {
+    var t = roleTeam();
+    if (!t || !t.at) return '<div class="role-local">Локально: Mac ещё не присылал состояние.</div>';
+    var at = Date.parse(t.at), fresh = !isNaN(at) && (Date.now() - at) / 60000 <= 25;
+    var live = t.live === null || t.live === undefined ? null : roleNum(t.live, null);
+    var cap = t.cap === null || t.cap === undefined ? null : roleNum(t.cap, null);
+    var extra = roleNum(t.extra, 0);
+    var h = '<div class="role-local"><b>Локально:</b> ' + (live !== null && cap !== null ? 'открыто ' + live + ' из ' + cap + ' ролей' : 'сколько ролей открыто — неизвестно') +
+      (live !== null && cap !== null && extra > 0 ? ', сверх доли ещё ' + extra : '') + '.</div>';
+    if (typeof t.mem === 'number' && isFinite(t.mem)) h += '<div class="role-note">Свободно памяти: ' + Math.round(t.mem) + '%</div>';
+    if (t.pause === 'mac') h += '<div class="role-warn">Пауза включена на Mac — новые роли не открываются.</div>';
+    else if (t.pause === 'queue') h += '<div class="role-warn">Пауза включена в очереди — новые роли не открываются.</div>';
+    if (typeof t.hold === 'string' && t.hold) h += '<div class="role-warn">' + esc(t.hold) + '.</div>';
+    if (t.seen === false) h += '<div class="role-warn">Mac не видит пункт долей — выбор до него не дойдёт.</div>';
+    if (!fresh) h += '<div class="role-warn">Mac не на связи с ' + esc(fmtWhen(t.at)) + ' — выбор применится, когда он включится.</div>';
+    else h += '<div class="role-note">Отметка Mac: ' + esc(fmtWhen(t.at)) + '</div>';
+    return h;
+  }
+  function rolePatch(data) {
+    var cc = LIVE.checks['d-team-split'] || {};
+    var payload = { data: data };
+    if (typeof cc.at === 'string' && cc.at) payload.ifAnswerAt = cc.at;
+    return apiFetch('/api/oq/v1/db/checks/' + encodeURIComponent('d-team-split'), { method: 'PATCH', body: payload });
+  }
+  function roleSetMsg(text) {
+    var el = document.querySelector('#pop-roles [data-role-msg]');
+    if (el) el.textContent = text || '';
+  }
+  function roleSave() {
+    if (ROLE_UI.saving) return;
+    var slugs = ROLE_UI.slugs, split = ROLE_UI.split, total = ROLE_UI.total, least = ROLE_UI.least;
+    var sum = slugs.reduce(function (a, s) { return a + (split[s] || 0); }, 0);
+    if (!slugs.length) return roleSetMsg('Нет продуктов для распределения.');
+    if (sum !== total || slugs.some(function (s) { return (split[s] || 0) < least; })) {
+      return roleSetMsg('Сумма долей должна быть ' + total + ', не меньше ' + least + ' на продукт.');
+    }
+    var choice = roleSplitStr(slugs, split);
+    var limit = ROLE_UI.cloud;
+    ROLE_UI.saving = true;
+    roleSetMsg('Сохраняю…');
+    rolePatch({ done: true, choice: choice, note: '', at: new Date().toISOString() }).then(function () {
+      return apiFetch('/api/oq/v1/team/cloud', { method: 'PUT', body: { limit: limit } }).then(function () { return true; }, function () { return false; });
+    }).then(function (cloudOk) {
+      ROLE_UI.saving = false;
+      ROLE_UI.dirty = false;
+      state.roles = [choice];
+      save();
+      toast('Роли: ' + choice + ' · облако ' + limit + ' из ' + roleCloudMax() + (cloudOk ? '' : ' (облако не сохранилось)'), { kind: cloudOk ? 'success' : 'warn' });
+      loadLive();
+    }, function (err) {
+      ROLE_UI.saving = false;
+      if (err && err.status === 409) { toast('Ответ уже изменён в другом окне', { kind: 'warn' }); loadLive(); }
+      else { roleSetMsg('Не сохранилось — попробуйте ещё раз.'); toast('Не сохранилось — попробуйте ещё раз', { kind: 'error' }); }
+    });
+  }
+  function rolePauseToggle() {
+    if (ROLE_UI.saving) return;
+    if (rolePaused()) return roleSave();
+    ROLE_UI.saving = true;
+    roleSetMsg('Ставлю паузу…');
+    rolePatch({ done: true, choice: 'pause', note: '', at: new Date().toISOString() }).then(function () {
+      ROLE_UI.saving = false;
+      ROLE_UI.dirty = false;
+      state.roles = ['pause'];
+      save();
+      toast('Пауза включена — новые роли не открываются до выбора долей', { kind: 'success' });
+      loadLive();
+    }, function (err) {
+      ROLE_UI.saving = false;
+      if (err && err.status === 409) { toast('Ответ уже изменён в другом окне', { kind: 'warn' }); loadLive(); }
+      else { roleSetMsg('Не сохранилось — попробуйте ещё раз.'); toast('Не сохранилось — попробуйте ещё раз', { kind: 'error' }); }
+    });
+  }
+  function renderRoles() {
+    var pop = document.getElementById('pop-roles');
+    if (!pop) return;
+    roleSync();
+    var cnt = document.getElementById('role-cnt');
+    if (cnt) cnt.textContent = rolePaused() ? 'пауза' : (ROLE_UI.slugs.length ? roleSplitStr(ROLE_UI.slugs, ROLE_UI.split) : '');
+    if (ROLE_UI.dirty && pop.querySelector('[data-role-form]')) {
+      var loc = pop.querySelector('[data-role-local]');
+      if (loc) loc.innerHTML = roleLocalHtml();
+      return;
+    }
+    var slugs = ROLE_UI.slugs, total = ROLE_UI.total, least = ROLE_UI.least, paused = rolePaused();
+    var hi = Math.max(least, total - least * Math.max(0, slugs.length - 1));
+    var rows = slugs.map(function (s) {
+      var v = ROLE_UI.split[s], name = esc(ROLE_UI.names[s] || s);
+      return '<label class="role-row"><span class="role-name">' + name + '</span>' +
+        '<input type="range" data-role-range="' + esc(s) + '" min="' + least + '" max="' + hi + '" step="1" value="' + v + '" aria-label="Ролей у ' + name + '">' +
+        '<input type="number" class="role-num" data-role-num="' + esc(s) + '" min="' + least + '" max="' + hi + '" step="1" value="' + v + '" aria-label="Ролей у ' + name + ' числом">' +
+        '</label>';
+    }).join('');
+    var sum = slugs.reduce(function (a, s) { return a + ROLE_UI.split[s]; }, 0);
+    pop.innerHTML = '<div data-role-form>' +
+      '<h4>Роли по продуктам</h4>' +
+      '<div class="role-sub">Всего ролей <b>' + total + '</b> — сумма долей продуктов</div>' +
+      (rows || '<div class="role-note">Нет продуктов для распределения.</div>') +
+      '<div class="role-sum">Итого: <b data-role-sum>' + sum + '</b> из ' + total + '</div>' +
+      '<div data-role-local>' + roleLocalHtml() + '</div>' +
+      '<h4>Облако</h4>' +
+      '<label class="role-row"><span class="role-name">Облачные роли</span>' +
+      '<input type="range" data-cloud-range min="0" max="' + roleCloudMax() + '" step="1" value="' + ROLE_UI.cloud + '" aria-label="Облачных ролей">' +
+      '<input type="number" class="role-num" data-cloud-num min="0" max="' + roleCloudMax() + '" step="1" value="' + ROLE_UI.cloud + '" aria-label="Облачных ролей числом"></label>' +
+      '<div class="role-note">Потолок — ' + roleCloudMax() + ' параллельных облачных сессий: <b data-cloud-sum>' + ROLE_UI.cloud + ' из ' + roleCloudMax() + '</b></div>' +
+      '<div class="role-actions"><button class="btn primary" type="button" data-role-save>Сохранить доли</button>' +
+      '<button class="btn" type="button" data-role-pause>' + (paused ? 'Снять паузу' : 'Пауза') + '</button></div>' +
+      '<div class="role-msg" data-role-msg role="status"></div>' +
+      '</div>';
+    function paintRoleInputs() {
+      slugs.forEach(function (s) {
+        pop.querySelectorAll('[data-role-range="' + s + '"], [data-role-num="' + s + '"]').forEach(function (inp) { inp.value = ROLE_UI.split[s]; });
+      });
+      var sumEl = pop.querySelector('[data-role-sum]');
+      if (sumEl) sumEl.textContent = slugs.reduce(function (a, s) { return a + ROLE_UI.split[s]; }, 0);
+    }
+    pop.querySelectorAll('[data-role-range], [data-role-num]').forEach(function (inp) {
+      var slug = inp.getAttribute('data-role-range') || inp.getAttribute('data-role-num');
+      var onInput = function () {
+        ROLE_UI.split = roleAdjust(slugs, ROLE_UI.split, slug, inp.value, total, least);
+        ROLE_UI.dirty = true;
+        paintRoleInputs();
+        roleSetMsg('');
+      };
+      inp.addEventListener('input', onInput);
+      inp.addEventListener('change', onInput);
+    });
+    function paintCloud() {
+      pop.querySelectorAll('[data-cloud-range], [data-cloud-num]').forEach(function (inp) { inp.value = ROLE_UI.cloud; });
+      var el = pop.querySelector('[data-cloud-sum]');
+      if (el) el.textContent = ROLE_UI.cloud + ' из ' + roleCloudMax();
+    }
+    pop.querySelectorAll('[data-cloud-range], [data-cloud-num]').forEach(function (inp) {
+      var onInput = function () {
+        ROLE_UI.cloud = Math.max(0, Math.min(roleCloudMax(), Math.round(Number(inp.value) || 0)));
+        ROLE_UI.dirty = true;
+        paintCloud();
+        roleSetMsg('');
+      };
+      inp.addEventListener('input', onInput);
+      inp.addEventListener('change', onInput);
+    });
+    var saveBtn = pop.querySelector('[data-role-save]');
+    if (saveBtn) saveBtn.addEventListener('click', roleSave);
+    var pauseBtn = pop.querySelector('[data-role-pause]');
+    if (pauseBtn) pauseBtn.addEventListener('click', rolePauseToggle);
+  }
+
   function renderPickers(){
     document.getElementById('prod-cnt').textContent = state.products.length;
     document.getElementById('pop-products').innerHTML = '<h4>Показать продукты</h4>' + PRODUCTS.map(function(p){
@@ -160,31 +415,14 @@
       });
     });
 
-    document.getElementById('role-cnt').textContent = state.roles.length;
-    document.getElementById('pop-roles').innerHTML = '<h4>Настройка ролей</h4>' + ROLES.map(function(r){
-      return '<label><input type="checkbox" data-r="' + r.id + '"' + (state.roles.indexOf(r.id) !== -1 ? ' checked' : '') + '><span>' + esc(r.name) + '</span></label>';
-    }).join('') + '<h4 style="margin-top:8px">Подписывать ответы как</h4><label><input type="radio" name="as-role" checked><span>' + esc((ROLES.filter(function(r){ return r.id === state.roles[0]; })[0] || ROLES[0]).name) + '</span></label>';
-    document.querySelectorAll('#pop-roles input[data-r]').forEach(function(cb){
-      cb.addEventListener('change', function(){
-        var id = cb.dataset.r;
-        var teamIt = ITEMS.filter(function (x) { return x.id === 'd-team-split'; })[0];
-        if (teamIt) {
-          state.roles = [id]; save();
-          saveChecks(teamIt, { done: true, choice: id, note: '', at: new Date().toISOString() },
-            'Роли: ' + ((ROLES.filter(function (r) { return r.id === id; })[0] || {}).name || id));
-          return;
-        }
-        var i = state.roles.indexOf(id);
-        if (cb.checked && i === -1) state.roles.push(id);
-        if (!cb.checked && i !== -1) state.roles.splice(i, 1);
-        if (!state.roles.length){ state.roles = [id]; cb.checked = true; }
-        save(); renderAll();
-      });
-    });
+    renderRoles();
 
     ['pick-products','pick-roles','pick-notifs'].forEach(function(id){
       var el = document.getElementById(id);
-      el.querySelector('.pill').addEventListener('click', function(e){
+      var pill = el.querySelector('.pill');
+      if (pill.dataset.bound) return;
+      pill.dataset.bound = '1';
+      pill.addEventListener('click', function(e){
         e.stopPropagation();
         var wasOpen = el.classList.contains('open');
         document.querySelectorAll('.picker.open').forEach(function(p){ p.classList.remove('open'); });
@@ -1535,7 +1773,7 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
 
   applyTheme(); renderPickers(); renderNotifs(); renderAll();
   /* ── живой слой «Пульта»: данные очереди вместо примеров прототипа ── */
-  var LIVE = { items: [], checks: {}, work: [], products: [], files: {}, prs: null, loaded: false, loading: false, again: false, err: false, hashDone: false, sessions: null, sessAt: 0, sessTag: '', sessErr: false, sessSeq: 0, defaultProduct: 'hr-helper', wsProduct: {} };
+  var LIVE = { items: [], checks: {}, work: [], products: [], files: {}, prs: null, team: null, cloud: null, loaded: false, loading: false, again: false, err: false, hashDone: false, sessions: null, sessAt: 0, sessTag: '', sessErr: false, sessSeq: 0, defaultProduct: 'hr-helper', wsProduct: {} };
   var DAY = 86400000;
 
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -2561,10 +2799,14 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
       apiFetch('/api/oq/v1/db/work'),
       apiFetch('/api/oq/v1/products'),
       apiFetch('/api/oq/v1/files/summary').catch(function () { return { items: {} }; }),
-      apiFetch('/api/oq/v1/prs').catch(function () { return { prs: [], error: 'нет связи' }; })
+      apiFetch('/api/oq/v1/prs').catch(function () { return { prs: [], error: 'нет связи' }; }),
+      apiFetch('/api/oq/v1/team').catch(function () { return null; }),
+      apiFetch('/api/oq/v1/team/cloud').catch(function () { return null; })
     ]).then(function (res) {
       LIVE.files = (res[4] && res[4].items) || {};
       LIVE.prs = res[5] || { prs: [] };
+      LIVE.team = res[6] && typeof res[6] === 'object' ? res[6] : null;
+      LIVE.cloud = res[7] && typeof res[7] === 'object' ? res[7] : null;
       LIVE.items = (res[0] && res[0].docs) || [];
       LIVE.checks = {};
       ((res[1] && res[1].docs) || []).forEach(function (c) { LIVE.checks[c.id] = c.data || {}; });
@@ -2578,14 +2820,6 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
       if (!Array.isArray(state.products) || !state.products.length) state.products = ids.slice();
       state.products = state.products.filter(function (id) { return ids.indexOf(id) !== -1; });
       if (!state.products.length && ids.length) state.products = ids.slice();
-      var teamDoc = LIVE.items.filter(function (x) { return x.id === 'd-team-split'; })[0];
-      var teamOpts = teamDoc && teamDoc.data && Array.isArray(teamDoc.data.options) ? teamDoc.data.options : [];
-      var tr = teamOpts.filter(function (o) { return o && typeof o.id === 'string' && /^\d{1,2}(-\d{1,2})+$/.test(o.id) && typeof o.label === 'string'; }).slice(0, 8)
-        .map(function (o) { return { id: o.id, name: o.label.slice(0, 60) }; });
-      if (tr.length) tr.push({ id: 'pause', name: 'Пауза — новые роли не открывать' });
-      ROLES = tr.length ? tr : [{ id: 'all', name: 'все' }];
-      var tChoice = (LIVE.checks['d-team-split'] || {}).choice;
-      state.roles = [tr.length && typeof tChoice === 'string' && tChoice ? tChoice : (ROLES[0] && ROLES[0].id) || 'all'];
 
       var openItems = [];
       LIVE.items.forEach(function (doc) {

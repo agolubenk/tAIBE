@@ -58,6 +58,8 @@ SOURCE = "team_plan (сторож команды ролей на Mac, OPS-82)"
 PAUSE_CHOICE = "pause"  # ответ на пункт долей: кнопка «Пауза» в шапке /queue
 _SENT = {}             # последняя отметка этого запуска: такая же — без PUT
 STATE_API = "/team"     # PUT /api/oq/v1/team: настройка консоли, не документ очереди (infra/ops-console/server/queue/team.ts)
+CLOUD_API = "/team/cloud"  # GET /api/oq/v1/team/cloud: облачный лимит ролей (настройка консоли, 0..8)
+CLOUD_MAX = 8           # потолок параллельных облачных сессий-ролей (решение владельца 29.12)
 RAISE_GAP = 8        # п.п. памяти сверх mem_warn, чтобы вернуть полный состав
 PAUSE_AFTER = 15     # с между ролями: MCP и первый ход предыдущей успевают взять память
 LATE_CHECK_S = 45    # OPS-120: пауза перед вторичной проверкой живой роли — сессия могла подняться позже 90 с
@@ -331,13 +333,25 @@ def holdup(slugs):
     return "", "", ""
 
 
+def read_cloud():
+    """Облачный лимит ролей из консоли (GET /team/cloud, 0..8); нет связи или старый сервер — None."""
+    try:
+        doc = Q.oq_request(CLOUD_API)
+    except ERRORS:
+        return None
+    n = doc.get("limit") if isinstance(doc, dict) else None
+    if isinstance(n, bool) or not isinstance(n, int) or not 0 <= n <= CLOUD_MAX:
+        return None
+    return n
+
+
 def publish(st, team, log):
     """Состояние команды для кнопки «Роли» в шапке /queue — каждый запуск; время отметки ставит консоль."""
     doc = {"item": team["split_item"], "total": int(team["total"]), "seen": _SENT.get("seen", True),
-           **{k: st.get(k) for k in ("split", "alloc", "max", "src", "want", "live", "extra", "cap", "pause", "hold")}}
+           **{k: st.get(k) for k in ("split", "alloc", "max", "src", "want", "live", "extra", "cap", "cloud", "pause", "hold")}}
     mem = st.get("mem")
     doc["mem"] = round(mem, 1) if isinstance(mem, (int, float)) else None
-    doc = {k: v for k, v in doc.items() if v is not None or k in ("want", "live", "extra", "cap", "mem")}
+    doc = {k: v for k, v in doc.items() if v is not None or k in ("want", "live", "extra", "cap", "mem", "cloud")}
     if _SENT.get("doc") == doc:
         return
     _SENT.pop("doc", None)
@@ -420,7 +434,8 @@ def _run(st, limit, log, team, warn, crit, roles, roots):
     # alloc — что Mac держит на деле: доля больше числа ролей продукта отдаёт остаток другому (10-2 при 8 ролях — 8-4).
     st.update(split=[[s, n] for s, n in split.items()], alloc=[[s, n] for s, n in alloc.items()],
               max=[[s, len(r)] for s, r in roles.items()], src=src, want=len(steps), pause=pause, hold=hold,
-              live=len([x for x in steps if x in live]), extra=len(live - set(steps)), mem=TS.Sys().mem_free())
+              live=len([x for x in steps if x in live]), extra=len(live - set(steps)), mem=TS.Sys().mem_free(),
+              cloud=read_cloud())
     publish(st, team, log)  # до открытия ролей: проход при входе идёт до получаса — страница видит его сразу
     if why:
         log(f"команда: {why} — роли не открываю")
@@ -513,6 +528,9 @@ def show():
         " · ПАУЗА владельца в очереди" if queue_pause_path().exists() else ""
     print("доли: " + " · ".join(f"{s} {n}" for s, n in split.items()) + f" ({src}); всего {team['total']}, при "
           f"свободной памяти < {warn}% — {team['floor']}, обратно от {warn + RAISE_GAP}%{paused}")
+    cloud = read_cloud()
+    if cloud is not None:
+        print(f"облако: {cloud} из {CLOUD_MAX} облачных сессий-ролей")
     tries = load_state().get("roles") or {}
     F.note(H.role_cap(H.current()), roles)
     for s, r in plan(allocate(split, roles), roles):
