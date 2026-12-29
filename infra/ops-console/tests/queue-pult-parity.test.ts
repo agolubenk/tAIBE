@@ -295,3 +295,61 @@ describe('«Пульт»: grilling (свой вариант, конфликты)
     expect(clientJs).toContain("d-team-split")
   })
 })
+
+describe('«Пульт»: памятки, «Как пользоваться», «Для агентов» — паритет с классикой', () => {
+  it('памятка work/memo-*: команды, автор, скрытие — API сохраняет и дополняет данные', async () => {
+    const id = 'taibe-memo-parity'
+    const data = {
+      kind: 'memo', title: 'Памятка паритета', body: 'Первый абзац.\n\nВторой абзац.',
+      cmds: [{ label: 'Проверка', cmd: 'echo ok' }],
+      order: 1, added: '2026-12-29', source: 'taibe-07',
+    }
+    expect((await bearer(owner).put(`/db/work/${id}`, { data })).status).toBe(200)
+    const list = (await bearer(owner).get('/db/work')).json.docs
+    const doc = list.filter((d: { id: string }) => d.id === id)[0]
+    expect(doc.data.kind).toBe('memo')
+    expect(doc.data.cmds[0].cmd).toBe('echo ok')
+    expect(typeof doc.version).toBe('number')
+    expect(typeof doc.updatedAt).toBe('number')
+    const hide = await bearer(owner).patch(`/db/work/${id}`, { data: { archived: true } })
+    expect(hide.status).toBe(200)
+    expect(hide.json.data.archived).toBe(true)
+    expect(hide.json.data.title).toBe('Памятка паритета')
+  })
+
+  it('клиент «Пульта»: памятки из живых work/memo-* — команды, копирование, автор, скрытые, ошибки', () => {
+    for (const s of [
+      'function oqmList', 'function oqmReveal', 'function oqmHidden', 'function oqmByline', 'function oqmParas',
+      'function memoCardHtml', 'function renderMemos', 'function memoSave', 'function memoCopy',
+      'memo-host', 'data-memo-copy', 'data-memo-arch', 'Скопировать', '✓ Скопировано',
+      'В команде скрытые символы', 'Скрытые (', 'Вернуть', 'Не сохранено: ', 'Записал ', 'изменено ',
+      'Нет связи с базой — памятки не загружены.', 'Памяток пока нет.',
+    ]) expect(clientJs).toContain(s)
+    expect(clientJs).not.toContain('Вливание PR')
+    expect(clientJs).not.toContain('Один пункт — один ответ')
+  })
+
+  it('«Как пользоваться»: все пункты классики перенесены дословно', () => {
+    const pageHtml = readFileSync(join(process.cwd(), 'server/queue/page.html'), 'utf8')
+    const howtoOl = pageHtml.match(/id="howto-d"[\s\S]*?(<ol>[\s\S]*?<\/ol>)/)?.[1] ?? ''
+    expect(howtoOl.length).toBeGreaterThan(5000)
+    const adapted = howtoOl.replace('<a href="#ssh-howto">как подключиться</a>', '<button type="button" class="memo-link" data-open-memos>как подключиться</button>')
+    expect(clientJs).toContain(adapted)
+    const legend = pageHtml.match(/id="howto-d"[\s\S]*?(<div class="legend">[\s\S]*?<\/div>)/)?.[1] ?? ''
+    expect(legend.length).toBeGreaterThan(100)
+    expect(clientJs).toContain(legend)
+  })
+
+  it('«Для агентов»: перенесён весь блок API, коллекций, полей и MCP', () => {
+    const pageHtml = readFileSync(join(process.cwd(), 'server/queue/page.html'), 'utf8')
+    const body = pageHtml.match(/<details class="agent-howto">[\s\S]*?<summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/)
+    if (!body) throw new Error('в page.html нет блока «Для агентов»')
+    const title = (body[1] ?? '').trim(), content = (body[2] ?? '').trim()
+    expect(clientJs).toContain(title)
+    expect(clientJs).toContain(content)
+    const pre = content.match(/<pre>[\s\S]*?<\/pre>/)?.[0] ?? ''
+    expect(pre.length).toBeGreaterThan(3000)
+    expect(content).toContain('/api/oq/v1/db/')
+    for (const s of ['items/&lt;id&gt;', 'checks/&lt;id&gt;', 'work/memo-&lt;id&gt;', 'grilling:', 'dependsOn', 'ifVersion', 'oq_patch']) expect(pre).toContain(s)
+  })
+})

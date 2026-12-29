@@ -105,6 +105,16 @@ describe('«Пульт»: роли — ползунки по продуктам,
     expect(pultHtml).toContain('.role-row{')
     expect(pultHtml).toContain('.role-warn{')
   })
+  it('ползунок приводит строковый value к числу, сумма всегда равна лимиту', () => {
+    expect(clientJs).toContain('var asked = Number(val)')
+    expect(clientJs).toContain('isFinite(asked) ? asked : least')
+  })
+  it('попап «Роли» работает и до загрузки данных: обработчики не дублируются, LIVE проверяется на наличие', () => {
+    expect(clientJs).toContain('pill.dataset.bound')
+    expect(clientJs).toContain("return LIVE && LIVE.team && typeof LIVE.team === 'object' ? LIVE.team : null;")
+    expect(clientJs).toContain('function roleSlugs()')
+    expect(clientJs).toContain('PRODUCTS.forEach(function (p) { if (p.id && out.indexOf(p.id) === -1) out.push(p.id); });')
+  })
   it('пауза ролей остаётся доступной, клиент синтаксически валиден', () => {
     expect(clientJs).toContain("choice: 'pause'")
     expect(clientJs).toContain('function rolePauseToggle()')
