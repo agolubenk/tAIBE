@@ -6,6 +6,7 @@
  */
 import { and, lt, sql } from 'drizzle-orm'
 import { z } from 'zod'
+import { isBusyError } from '../db/busy'
 import { getDb } from '../db/client'
 import { activity, alerts, checkResults, checkRollups, deliveries, reports } from '../db/schema'
 import { expireStaleCommands } from '../containers/commands'
@@ -88,9 +89,23 @@ export interface TickSummary {
   tasks: Record<string, 'ok' | 'skipped' | string>
 }
 
-async function every(key: string, intervalMs: number, now: number, fn: () => Promise<unknown>): Promise<'ok' | 'skipped' | string> {
-  if (now - (await readMarker(key)) < intervalMs) return 'skipped'
-  await writeMarker(key, now)
+/**
+ * Отметка и задача: отказ БД (в т. ч. SQLITE_BUSY от ночного бэкапа) не роняет весь тик, а остаётся статусом
+ * задачи. Отметка не записана — задача повторится на следующем тике.
+ */
+export async function every(key: string, intervalMs: number, now: number, fn: () => Promise<unknown>): Promise<'ok' | 'skipped' | 'busy' | string> {
+  try {
+    if (now - (await readMarker(key)) < intervalMs) return 'skipped'
+    await writeMarker(key, now)
+  } catch (err) {
+    if (isBusyError(err)) {
+      console.warn(`[ops] task ${key}: база занята, повторим позже`)
+      return 'busy'
+    }
+    const message = err instanceof Error ? err.message : String(err)
+    console.warn(`[ops] task ${key} failed:`, message)
+    return `error: ${message.slice(0, 200)}`
+  }
   try {
     await fn()
     return 'ok'
@@ -223,7 +238,11 @@ export async function runTick(opts: { light?: boolean } = {}): Promise<TickSumma
     }
     await writeMarker('tick', now)
   } catch (err) {
-    captureException(err, { tags: { where: 'scheduler.tick' }, target: 'ops' })
+    if (isBusyError(err)) {
+      console.warn('[ops] tick отложен: база консоли занята')
+    } else {
+      captureException(err, { tags: { where: 'scheduler.tick' }, target: 'ops' })
+    }
     throw err
   } finally {
     await releaseLease('tick')
