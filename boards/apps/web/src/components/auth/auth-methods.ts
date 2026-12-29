@@ -58,7 +58,17 @@ export function getSignInFooter(
 }
 
 export function getSafeRedirectPath(path: string | undefined) {
-  return path?.startsWith("/") && !path.includes("//") ? path : undefined;
+  if (!path?.startsWith("/") || path.includes("//")) return undefined;
+  // Browsers normalize backslashes and control characters into the URL, so
+  // "/\evil.example" or "/\t/evil.example" would leave the origin. Resolve the
+  // path against a fixed base and keep it only when the origin stays put.
+  try {
+    const origin = "https://redirect.invalid";
+    if (new URL(path, origin).origin !== origin) return undefined;
+  } catch {
+    return undefined;
+  }
+  return path;
 }
 
 export function getSignInSubtitleKey(

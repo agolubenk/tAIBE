@@ -110,6 +110,8 @@ describe("auth methods", () => {
     ["/dashboard/settings", "/dashboard/settings"],
     ["//evil.example", undefined],
     ["https://evil.example", undefined],
+    ["/\\evil.example", undefined],
+    ["/\t/evil.example", undefined],
     [undefined, undefined],
   ])("only keeps same-origin redirect %s", (path, expected) => {
     expect(getSafeRedirectPath(path)).toBe(expected);
