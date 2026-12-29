@@ -56,6 +56,8 @@ const mirror = await createMirror({
     sandbox: process.env.OQB_SANDBOX !== '0',
     token: store.config.queueToken,
   },
+  rpc: () => import('./rpc-mirror.mjs'),
+  chromium: () => import('./mirror.mjs'),
 });
 const queueApi = new QueueApi({ url: store.config.artifactUrl, token: store.config.queueToken });
 
