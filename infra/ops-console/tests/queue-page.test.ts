@@ -1824,3 +1824,14 @@ describe('загрузка страницы на телефоне: шрифты 
     expect(SHIM_JS).toContain('if (s.again) { s.again = false; poll(col); return; }')
   })
 })
+
+describe('классическая /queue: выбранная карточка и горячие клавиши', () => {
+  it('страница знает выбор карточки, стрелки и клавиши h/i/l/q/e', () => {
+    expect(PAGE_SCRIPT).toContain('selectCard')
+    expect(PAGE_SCRIPT).toContain("ev.code === 'KeyH'")
+    expect(PAGE_SCRIPT).toContain("ev.code === 'KeyI'")
+    expect(PAGE_SCRIPT).toContain("ev.code === 'KeyL'")
+    expect(PAGE_SCRIPT).toContain("ev.code === 'KeyQ'")
+    expect(PAGE_SCRIPT).toContain("ev.code === 'KeyE'")
+  })
+})

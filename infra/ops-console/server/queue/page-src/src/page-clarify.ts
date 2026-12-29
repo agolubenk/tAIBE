@@ -267,6 +267,64 @@
     if (el) el.classList.add('is-target');
     showTarget();
   });
+  // Выбранная карточка: клик по карточке или стрелки — is-target + #item=<id> без перезагрузки и без прыжка.
+  // Горячие клавиши выбранной карточки — как в «Пульте»: h история, i id, l ссылка, q отложить, e изменить ответ.
+  function selectCard(id: any, scroll: any): void {
+    if (!id) return;
+    var prev: any = document.querySelector('.item.is-target');
+    if (prev && prev.dataset.id !== id) prev.classList.remove('is-target');
+    TARGET = id; targetShown = true;
+    var el: any = itemEl(id);
+    if (el) el.classList.add('is-target');
+    try { history.replaceState(null, '', '#item=' + encodeURIComponent(id)); } catch (e) { /* приватное окно */ }
+    if (scroll && el) el.scrollIntoView({ block: 'center' });
+  }
+  function visibleCards(): any[] {
+    var all = document.querySelectorAll('section .list > .item[data-id]');
+    var out: any[] = [];
+    for (var i = 0; i < all.length; i++) if ((all[i] as any).getClientRects().length > 0) out.push(all[i]);
+    return out;
+  }
+  function stepCard(dir: any): void {
+    var cards = visibleCards(); if (!cards.length) return;
+    var i = cards.findIndex(function (el: any) { return el.dataset.id === TARGET; });
+    if (i < 0) i = 0; else i = Math.max(0, Math.min(cards.length - 1, i + dir));
+    selectCard(cards[i].dataset.id, true);
+    try { cards[i].focus({ preventScroll: true }); } catch (e) { /* не фокусируется — не беда */ }
+  }
+  document.addEventListener('click', function (ev: any) {
+    var t = ev.target;
+    if (!t || !t.closest) return;
+    if (t.closest('button, a, input, textarea, select, summary, label, details')) return;
+    var el = t.closest('.item[data-id]');
+    if (el) selectCard(el.dataset.id, false);
+  });
+  document.addEventListener('keydown', function (ev: any) {
+    if (ev.defaultPrevented) return;
+    var t = ev.target;
+    var tag = t && t.tagName;
+    if (tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT' || (t && t.isContentEditable)) return;
+    if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+    if (document.querySelector('dialog[open]')) return;
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+      if (t && t.closest && t.closest('.options, .grill, .gq, .dates')) return;
+      ev.preventDefault();
+      stepCard(ev.key === 'ArrowDown' ? 1 : -1); return;
+    }
+    if (ev.code === 'KeyJ' || ev.key === 'j') { ev.preventDefault(); stepCard(1); return; }
+    if (ev.code === 'KeyK' || ev.key === 'k') { ev.preventDefault(); stepCard(-1); return; }
+    var el: any = TARGET ? itemEl(TARGET) : null;
+    if (!el) { var cards = visibleCards(); if (!cards.length) return; el = cards[0]; selectCard(el.dataset.id, false); }
+    if (ev.code === 'KeyH') { var hb = el.querySelector('.hist-btn'); if (hb) { ev.preventDefault(); hb.click(); } return; }
+    if (ev.code === 'KeyI') { var bi = el.querySelector('[data-copy-id]'); if (bi) { ev.preventDefault(); bi.click(); } return; }
+    if (ev.code === 'KeyL') { var bl = el.querySelector('[data-copy-link]'); if (bl) { ev.preventDefault(); bl.click(); } return; }
+    if (ev.code === 'KeyQ') {
+      var dz: any = el.querySelector('details.snooze-more');
+      if (dz) { ev.preventDefault(); dz.open = !dz.open; var f: any = dz.open && dz.querySelector('.snooze-set'); if (f && f.focus) f.focus(); }
+      return;
+    }
+    if (ev.code === 'KeyE') { var br: any = el.querySelector('.reopen'); if (br) { ev.preventDefault(); br.click(); } return; }
+  });
   // Таяние ответа (просьба владельца 15.11): MELT[id] — пункт, на который владелец только что ответил на этой странице.
   // Пока он тает, он не прячется к выполненным и стоит на месте открытого; вид и 10 с — CSS (.is-melting, oq-melt),
   // конец — animationend. Ответ с другого устройства или от агента не тает: при загрузке страницы выполненных много.
