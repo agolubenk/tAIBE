@@ -697,6 +697,7 @@ export class RpcMirror {
         profileDir, url: this.url, token: this.token, log: this.log,
         headless: true, channel: process.env.OQB_BROWSER_CHANNEL || 'chromium',
         sandbox: process.env.OQB_SANDBOX !== '0',
+        opTimeout: 120_000, frameTimeout: 90_000,
       });
     });
     const profileDir = mkdtempSync(join(tmpdir(), 'oq-page-'));

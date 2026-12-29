@@ -17,8 +17,8 @@ const OP_TIMEOUT = 45_000;
 const SLOW_OP_MS = 2_000;
 
 export class ArtifactMirror {
-  constructor({ profileDir, url, headless = false, channel = 'chrome', sandbox = true, token = '', log = console.log }) {
-    Object.assign(this, { profileDir, url, headless, channel, sandbox, token });
+  constructor({ profileDir, url, headless = false, channel = 'chrome', sandbox = true, token = '', log = console.log, opTimeout = OP_TIMEOUT, frameTimeout = 30_000 }) {
+    Object.assign(this, { profileDir, url, headless, channel, sandbox, token, opTimeout, frameTimeout });
     this.log = typeof log === 'function' ? log : (...a) => log?.log?.(...a);
     this.ctx = null;
     this.page = null;
@@ -110,7 +110,7 @@ export class ArtifactMirror {
    * Все обращения к странице по одному, у каждого потолок времени. Таймаут — значит страница зависла:
    * браузер помечается сломанным и перезапускается перед следующей операцией.
    */
-  run(fn, timeoutMs = OP_TIMEOUT, name = 'операция') {
+  run(fn, timeoutMs = this.opTimeout, name = 'операция') {
     const queued = Date.now();
     const task = async () => {
       const started = Date.now();
@@ -146,7 +146,7 @@ export class ArtifactMirror {
     }
   }
 
-  async findFrame(timeoutMs = 30_000) {
+  async findFrame(timeoutMs = this.frameTimeout) {
     if (this.cachedFrame && !this.cachedFrame.isDetached()) return this.cachedFrame;
     const until = Date.now() + timeoutMs;
     while (Date.now() < until) {
