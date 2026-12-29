@@ -1420,5 +1420,18 @@ try:
 finally:
     merge_guard_partial.REVIEW_SECONDS = _old_seconds
 
+# --- SE-135: stdin в /dev/null (крон, launchd, CI) — /dev/stdin и ссылка на него остаются потоком: realpath у них
+# тоже /dev/null, но Makefile из потока, а не пустой файл ---
+_saved_stdin = os.dup(0)
+_null = os.open(os.devnull, os.O_RDONLY)
+try:
+    os.dup2(_null, 0)
+    for form in ("make -f /dev/stdin x", "make -f in.mk x", "make -C d5 all", "cd d5 && make all"):
+        bash(f"SE-135 stdin=/dev/null, отказ: {form!r}", form, True, cwd=o)
+finally:
+    os.dup2(_saved_stdin, 0)
+    os.close(_saved_stdin)
+    os.close(_null)
+
 if __name__ == "__main__":
     finish(" — формы shell")

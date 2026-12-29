@@ -352,8 +352,10 @@ def make_files(a, cwd, streams=None):
 
 
 def _stream(p):
-    """make прочтёт путь как поток, а не файл: устройство (кроме /dev/null), FIFO, папка, битая ссылка (SE-135)."""
-    return not is_lost(p) and os.path.realpath(p) != os.devnull and (
+    """make прочтёт путь как поток, а не файл: устройство (кроме самого /dev/null), FIFO, папка, битая ссылка (SE-135).
+    /dev/null сверяется по имени пути, а не по realpath: /dev/stdin (и ссылка на него) при пустом stdin указывает туда
+    же, но это поток, а не пустой Makefile."""
+    return not is_lost(p) and os.path.normpath(p) != os.devnull and (
         device(p, "/") or os.path.lexists(p) and not os.path.isfile(p))
 
 
