@@ -289,9 +289,9 @@ def main(argv=None) -> int:
     cancel.add_argument("--project", required=True)
     cancel.add_argument("--id", type=int, required=True)
     args = ap.parse_args(argv)
-    svc = policy.PolicyService(args.state, policy.load_rules(args.config))
-    mq = MergeQueue(svc)
     try:
+        svc = policy.PolicyService(args.state, policy.load_rules(args.config))
+        mq = MergeQueue(svc)
         if args.action == "list":
             print(json.dumps(mq.entries(args.project, active_only=args.active), ensure_ascii=False, indent=2))
         elif args.action == "enqueue":
@@ -305,6 +305,9 @@ def main(argv=None) -> int:
     except policy.PolicyError as e:
         print(json.dumps({"ok": False, "error": e.error}, ensure_ascii=False), file=sys.stderr)
         return 3 if e.code == 409 else 2
+    except (ValueError, OSError, sqlite3.Error) as e:
+        print(f"forge merge queue: {e}", file=sys.stderr)
+        return 2
     return 0
 
 

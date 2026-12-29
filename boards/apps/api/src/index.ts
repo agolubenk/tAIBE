@@ -10,7 +10,7 @@ import { createNodeWebSocket } from "@hono/node-ws";
 import { OpenAPIHono } from "@hono/zod-openapi";
 import * as Sentry from "@sentry/node";
 import type { Session, User } from "better-auth/types";
-import { eq, sql } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { Hono } from "hono";
 import { compress } from "hono/compress";
 import { cors } from "hono/cors";
@@ -26,7 +26,9 @@ import column from "./column";
 import comment from "./comment";
 import config from "./config";
 import customField from "./custom-field";
-import db, { getDatabase, schema } from "./database";
+import db, { schema } from "./database";
+import { runDatabaseMigrations } from "./database/run-database-migrations";
+import { skipsStartupMigrations } from "./database/skip-startup-migrations";
 import { apiErrorSchema } from "./errors/api-error-schema";
 import { httpExceptionResponse } from "./errors/http-exception-response";
 import {
@@ -38,9 +40,6 @@ import {
   validationHook,
   validationHookWithMessage,
 } from "./errors/validation-error";
-import { migrateWithDriftCheck } from "./database/migrate-with-drift-check";
-import { prepareDatabaseStartup } from "./database/prepare-database-startup";
-import { waitForDatabase } from "./database/wait-for-database";
 import discordIntegration from "./discord-integration";
 import { eventContext } from "./events";
 import externalLink from "./external-link";
@@ -60,13 +59,11 @@ import invitation from "./invitation";
 import label from "./label";
 import mattermostIntegration from "./mattermost-integration";
 import mcpRoutes, { mcpWellKnownRoutes } from "./mcp";
-import { migrateColumns } from "./migrations/column-migration";
 import notification from "./notification";
 import notificationPreferences from "./notification-preferences";
 import oauth from "./oauth";
 import { createRoute, errorResponse, jsonResponse, z } from "./openapi";
 import { initializePlugins } from "./plugins";
-import { migrateGitHubIntegration } from "./plugins/github/migration";
 import project from "./project";
 import { assertProjectAccess } from "./project-access/assert-project-access";
 import { getPublicProject } from "./project/controllers/get-public-project";
@@ -101,7 +98,6 @@ import timeEntry from "./time-entry";
 import user from "./user";
 import getAvatar from "./user/controllers/get-avatar";
 import { assertAgentAuthRoute } from "./agent-identity/agent-auth-routes";
-import { realignAgentRoles } from "./agent-identity/realign-agent-roles";
 import { assertApiKeyAuthRoute } from "./utils/api-key-auth-routes";
 import { apiKeyRejection } from "./utils/api-key-rejection";
 import {
@@ -120,19 +116,12 @@ import { getInvitationDetails } from "./utils/check-registration-allowed";
 import { authRateLimitWarning } from "./utils/auth-rate-limit";
 import { clientIpMiddleware } from "./utils/client-ip";
 import { exposeRetryAfter } from "./utils/expose-retry-after";
-import { migrateApiKeyReferenceId } from "./utils/migrate-apikey-reference-id";
-import { migrateNotificationPreferencesSchema } from "./utils/migrate-notification-preferences-schema";
-import { migrateSessionColumn } from "./utils/migrate-session-column";
-import { migrateBrevnaColumns } from "./utils/migrate-brevna-columns";
-import { migrateNotebookMaskedSearch } from "./utils/migrate-notebook-masked-search";
-import { migrateWorkspaceUserEmail } from "./utils/migrate-workspace-user-email";
 import { normalizeApiServerUrl } from "./utils/openapi-spec";
 import {
   assertScopedKeyAuthRoute,
   limitAuthResponseToScope,
   scopedApiKeyGuard,
 } from "./utils/scoped-api-key-guard";
-import { seedDefaultWorkspaceRoles } from "./utils/seed-default-workspace-roles";
 import { drainSignInEmails } from "./utils/sign-in-email-tasks";
 import { validateWorkspaceAccess } from "./utils/validate-workspace-access";
 import { requireWorkspacePermission } from "./utils/require-workspace-permission";
@@ -1152,40 +1141,10 @@ export function createApp() {
 }
 
 export async function runStartupTasks() {
-  const currentDir = dirname(fileURLToPath(import.meta.url));
-
-  await prepareDatabaseStartup({
-    waitForDatabase: async () => {
-      await waitForDatabase({
-        query: async () => {
-          await getDatabase().execute(sql`SELECT 1`);
-        },
-      });
-    },
-    runStartupMigrations: async () => {
-      await migrateWorkspaceUserEmail();
-      await migrateSessionColumn();
-
-      console.log("🔄 Migrating database...");
-      // migrate(), then TB-64: an applied migration whose file changed afterwards.
-      await migrateWithDriftCheck(getDatabase(), `${currentDir}/../drizzle`);
-      console.log("✅ Database migrated successfully!");
-      // Renames rows of "column", so it runs after the migrations that create
-      // the table: before them a fresh database has no "column" and startup fails.
-      await migrateBrevnaColumns();
-      await migrateNotebookMaskedSearch();
-    },
-  });
-
-  // After Drizzle migrations: apikey table must exist so we can align columns
-  // with Better Auth (reference_id + nullable user_id).
-  await migrateApiKeyReferenceId();
-
-  await migrateNotificationPreferencesSchema();
-  await migrateGitHubIntegration();
-  await migrateColumns();
-  await seedDefaultWorkspaceRoles();
-  await realignAgentRoles();
+  if (!skipsStartupMigrations()) {
+    const currentDir = dirname(fileURLToPath(import.meta.url));
+    await runDatabaseMigrations(`${currentDir}/../drizzle`);
+  }
 
   initializePlugins();
   initializeScheduler();

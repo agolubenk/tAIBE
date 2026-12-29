@@ -83,6 +83,7 @@ GitLab в 8 ГБ укладывается, но оставляет ~4 ГБ VM н
 | `FORGE_HTTP_PORT` | `8929` | порт HTTP на хосте |
 | `FORGE_SSH_PORT` | `2424` | порт SSH для git |
 | `FORGE_MEM_LIMIT` | `8g` | потолок памяти контейнера (compose `mem_limit`) |
+| `FORGE_CONTAINER_NAME` | `forge-gitlab` | имя контейнера (в примерке restore — своё, `forge-restore-gitlab`) |
 | `FORGE_SMTP_HOST` | — | SMTP, тот же, что у ops-консоли |
 | `FORGE_SMTP_PORT` | `587` | порт SMTP (STARTTLS) |
 | `FORGE_SMTP_USER` | — | логин SMTP |

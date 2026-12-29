@@ -11,6 +11,16 @@ vi.mock("../../apps/api/src/auth", () => ({
   auth: { api: { getSession: authMocks.getSession } },
 }));
 
+// TB-133: a tool call journals without waiting. Without a database the insert
+// failed after the test and its console.error landed in the closing worker.
+const journalMocks = vi.hoisted(() => ({
+  writeJournal: vi.fn(async () => undefined),
+}));
+
+vi.mock("../../apps/api/src/forest/journal", () => ({
+  writeJournal: journalMocks.writeJournal,
+}));
+
 const protocolVersion = "2026-07-28";
 
 const currentUser = {
@@ -84,6 +94,7 @@ async function rpcBody(response: Response): Promise<RpcBody> {
 afterEach(() => {
   vi.unstubAllGlobals();
   authMocks.getSession.mockClear();
+  journalMocks.writeJournal.mockClear();
 });
 
 describe("MCP 2026-07-28 stateless HTTP", () => {
@@ -247,6 +258,14 @@ describe("MCP 2026-07-28 stateless HTTP", () => {
     expect(response.status).toBe(200);
     expect(apiFetch).toHaveBeenCalledOnce();
     expect(body.result.content[0].text).toContain('"status":"qa"');
+    expect(journalMocks.writeJournal).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: "mcp.call",
+        targetType: "task",
+        targetId: "task-1",
+        outcome: "allowed",
+      }),
+    );
   });
 
   it("keeps legacy initialize traffic on the sessionful route", async () => {
