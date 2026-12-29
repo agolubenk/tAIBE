@@ -267,62 +267,34 @@
     if (el) el.classList.add('is-target');
     showTarget();
   });
-  // Выбранная карточка в /queue: клик или стрелки — is-target + #item=<id>; h, i, l, q, e как в «Пульте».
+  // Карточка /queue: клик, стрелки; h, i, l, q, e — как в «Пульте».
   function selectCard(id: any, scroll: any): void {
-    if (!id) return;
-    var prev: any = document.querySelector('.item.is-target');
-    if (prev && prev.dataset.id !== id) prev.classList.remove('is-target');
-    TARGET = id; targetShown = true;
-    var el: any = itemEl(id);
-    if (el) el.classList.add('is-target');
-    try { history.replaceState(null, '', '#item=' + encodeURIComponent(id)); } catch (e) { /* приватное окно */ }
-    if (scroll && el) el.scrollIntoView({ block: 'center' });
+    var p = document.querySelector('.item.is-target');
+    if (p && p.dataset.id !== id) p.classList.remove('is-target');
+    TARGET = id; targetShown = false;
+    var el = itemEl(id); if (el) el.classList.add('is-target');
+    try { history.replaceState(null, '', '#item=' + id); } catch (x) {}
+    if (scroll) showTarget(); else targetShown = true;
   }
-  function visibleCards(): any[] {
-    var all = document.querySelectorAll('section .list > .item[data-id]');
-    var out: any[] = [];
-    for (var i = 0; i < all.length; i++) if (all[i].getClientRects().length > 0) out.push(all[i]);
-    return out;
-  }
-  function stepCard(dir: any): void {
-    var cards = visibleCards(); if (!cards.length) return;
-    var i = cards.findIndex(function (el: any) { return el.dataset.id === TARGET; });
-    if (i < 0) i = 0; else i = Math.max(0, Math.min(cards.length - 1, i + dir));
-    selectCard(cards[i].dataset.id, true);
-    try { cards[i].focus({ preventScroll: true }); } catch (e) { /* не фокусируется — не беда */ }
+  function stepCard(d: any): void {
+    var c = Array.prototype.filter.call(document.querySelectorAll('section .list>.item[data-id]'), function (e: any) { return e.getClientRects().length; });
+    var i = c.findIndex(function (e: any) { return e.dataset.id === TARGET; });
+    if (c.length) selectCard(c[i < 0 ? 0 : Math.max(0, Math.min(c.length - 1, i + d))].dataset.id, 1);
   }
   document.addEventListener('click', function (ev: any) {
-    var t = ev.target;
-    if (!t || !t.closest) return;
-    if (t.closest('button, a, input, textarea, select, summary, label, details')) return;
-    var el = t.closest('.item[data-id]');
-    if (el) selectCard(el.dataset.id, false);
+    var t = ev.target, b = t && t.closest && t.closest('.item[data-id]');
+    if (b && !t.closest('button,a,input,textarea,select,summary,label,details')) selectCard(b.dataset.id);
   });
   document.addEventListener('keydown', function (ev: any) {
-    if (ev.defaultPrevented) return;
-    var t = ev.target;
-    var tag = t && t.tagName;
-    if (tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT' || (t && t.isContentEditable)) return;
-    if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
-    if (document.querySelector('dialog[open]')) return;
-    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
-      if (t && t.closest && t.closest('.options, .grill, .gq, .dates')) return;
-      ev.preventDefault();
-      stepCard(ev.key === 'ArrowDown' ? 1 : -1); return;
-    }
-    if (ev.code === 'KeyJ' || ev.key === 'j') { ev.preventDefault(); stepCard(1); return; }
-    if (ev.code === 'KeyK' || ev.key === 'k') { ev.preventDefault(); stepCard(-1); return; }
-    var el: any = TARGET ? itemEl(TARGET) : null;
-    if (!el) { var cards = visibleCards(); if (!cards.length) return; el = cards[0]; selectCard(el.dataset.id, false); }
-    if (ev.code === 'KeyH') { var hb = el.querySelector('.hist-btn'); if (hb) { ev.preventDefault(); hb.click(); } return; }
-    if (ev.code === 'KeyI') { var bi = el.querySelector('[data-copy-id]'); if (bi) { ev.preventDefault(); bi.click(); } return; }
-    if (ev.code === 'KeyL') { var bl = el.querySelector('[data-copy-link]'); if (bl) { ev.preventDefault(); bl.click(); } return; }
-    if (ev.code === 'KeyQ') {
-      var dz: any = el.querySelector('details.snooze-more');
-      if (dz) { ev.preventDefault(); dz.open = !dz.open; var f: any = dz.open && dz.querySelector('.snooze-set'); if (f && f.focus) f.focus(); }
-      return;
-    }
-    if (ev.code === 'KeyE') { var br: any = el.querySelector('.reopen'); if (br) { ev.preventDefault(); br.click(); } return; }
+    var t = ev.target, k = ev.code, sel = k === 'KeyH' ? '.hist-btn' : k === 'KeyI' ? '[data-copy-id]' : k === 'KeyL' ? '[data-copy-link]' : k === 'KeyE' ? '.reopen' : '';
+    if (ev.defaultPrevented || ev.metaKey || ev.ctrlKey || ev.altKey || document.querySelector('dialog[open]')) return;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    var a = k === 'KeyJ' || ev.key === 'ArrowDown' ? 1 : k === 'KeyK' || ev.key === 'ArrowUp' ? -1 : 0;
+    if (a) { if (!t.closest || !t.closest('.options, .grill, .gq, .dates')) { ev.preventDefault(); stepCard(a); } return; }
+    var el = TARGET && itemEl(TARGET); if (!el) return;
+    sel = sel || (k === 'KeyQ' ? 'details.snooze-more' : '');
+    var b = sel && el.querySelector(sel);
+    if (b) { ev.preventDefault(); if (k === 'KeyQ') b.open = !b.open; else b.click(); }
   });
   // Таяние ответа (просьба владельца 15.11): MELT[id] — пункт, на который владелец только что ответил на этой странице.
   // Пока он тает, он не прячется к выполненным и стоит на месте открытого; вид и 10 с — CSS (.is-melting, oq-melt),

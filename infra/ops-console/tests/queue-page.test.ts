@@ -1827,11 +1827,12 @@ describe('загрузка страницы на телефоне: шрифты 
 
 describe('классическая /queue: выбранная карточка и горячие клавиши', () => {
   it('страница знает выбор карточки, стрелки и клавиши h/i/l/q/e', () => {
-    expect(PAGE_SCRIPT).toContain('selectCard')
-    expect(PAGE_SCRIPT).toContain("ev.code === 'KeyH'")
-    expect(PAGE_SCRIPT).toContain("ev.code === 'KeyI'")
-    expect(PAGE_SCRIPT).toContain("ev.code === 'KeyL'")
-    expect(PAGE_SCRIPT).toContain("ev.code === 'KeyQ'")
-    expect(PAGE_SCRIPT).toContain("ev.code === 'KeyE'")
+    expect(PAGE_SCRIPT).toContain('function selectCard')
+    expect(PAGE_SCRIPT).toContain('function stepCard')
+    expect(PAGE_SCRIPT).toContain("'KeyH'")
+    expect(PAGE_SCRIPT).toContain("'KeyI'")
+    expect(PAGE_SCRIPT).toContain("'KeyL'")
+    expect(PAGE_SCRIPT).toContain("'KeyQ'")
+    expect(PAGE_SCRIPT).toContain("'KeyE'")
   })
 })
