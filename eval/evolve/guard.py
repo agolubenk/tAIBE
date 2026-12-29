@@ -40,6 +40,7 @@ TOOL = re.compile(r'^[A-Za-z_][\w|().*-]{0,79}$')
 MEMORY = re.compile(r'^(?:|[\w.-]{1,80}\.md)$')
 PATTERN_MS = 50
 PATTERN_KB = 100
+NEEDS_CASES = 'needs at least one case it fires on and one it stays quiet on'
 TIMING = r'''
 import json, re, sys, time
 pattern = sys.stdin.read()
@@ -122,7 +123,7 @@ def check_antigens(rows, cases, base_rows=(), timing=pattern_ms):
         own = cases.get(row.get('id')) or {}
         fires, quiet = own.get('fires') or [], own.get('quiet') or []
         if not fires or not quiet:
-            problems.append('needs at least one case it fires on and one it stays quiet on')
+            problems.append(NEEDS_CASES)
         if not problems:
             rx, tool_rx = re.compile(row['pattern'], re.S), re.compile(row['tool'])
             for case in fires:

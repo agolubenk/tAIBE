@@ -20,6 +20,7 @@ import daily_git as g  # noqa: E402
 import daily_session as session  # noqa: E402
 import daily_steps as steps  # noqa: E402
 from test_daily import CASES, NEW, OLD  # noqa: E402
+from test_daily_guard import ROW as ANTIGEN_ROW  # noqa: E402
 
 CASES_TEXT = ''.join(json.dumps(c) + '\n' for c in CASES)
 SKILL = '.claude/skills/new-skill/SKILL.md'
@@ -217,6 +218,28 @@ class PublishTest(RepoTest):
         rows = self.publish(RuntimeError('gh pr list: network'))
         self.assertEqual(sorted(r['refused'] for r in rows if 'refused' in r), [self.WAITS, self.FREE])
         self.assertFalse([r for r in rows if 'would_open' in r])
+
+
+class PublishAntigensTest(RepoTest):
+    """SE-191: publish refuses an antigen row without fire/quiet cases instead of opening a red PR."""
+
+    def setUp(self):
+        super().setUp()
+        self.write('README.md', 'base\n')
+        self.git('add', '.')
+        self.git('commit', '-qm', 'base')
+        self.write(session.ANTIGENS, json.dumps([ANTIGEN_ROW]))
+        self.write(session.ANTIGEN_CASES, '{}')
+
+    def test_a_row_without_cases_is_refused_and_no_pr_opens(self):
+        out = []
+        with mock.patch.object(session, 'print', lambda text, **k: out.append(text), create=True):
+            daily.main(['publish', '--worktree', '.', '--dry-run'])
+        rows = json.loads(out[0])
+        refused = [r for r in rows if r.get('refused') == 'antigens']
+        self.assertTrue(refused, rows)
+        self.assertIn(session.guard.NEEDS_CASES, refused[0]['why'])
+        self.assertFalse([r for r in rows if 'would_open' in r], rows)
 
 
 if __name__ == '__main__':
