@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -215,6 +221,192 @@ test("minimal Compose configuration uses matching DB defaults without a publishe
     assert.equal(config.services.postgres.environment.POSTGRES_DB, "kaneo");
     assert.equal(config.services.postgres.ports, undefined);
     assert.match(config.services.postgres.healthcheck.test[1], /POSTGRES_USER/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("install.sh keeps every VPS compose variable across an update", () => {
+  const install = readFileSync(
+    path.join(root, "deploy/vps/install.sh"),
+    "utf8",
+  );
+  const compose = readFileSync(
+    path.join(root, "deploy/vps/compose.yml"),
+    "utf8",
+  );
+  const pattern = install.match(/kept="\$\(grep -E '([^']+)'/)?.[1];
+  assert.ok(pattern, "install.sh has the .env.prev keep filter");
+  const keep = new RegExp(pattern);
+  const body = compose
+    .split("\n")
+    .filter((line) => !line.trim().startsWith("#"))
+    .join("\n");
+  const names = [
+    ...new Set(
+      [
+        ...body.matchAll(
+          /\$(?:\{([A-Za-z_][A-Za-z0-9_]*)(?:[:?+-][^}]*)?\}|([A-Za-z_][A-Za-z0-9_]*))/g,
+        ),
+      ].map((match) => match[1] ?? match[2]),
+    ),
+  ];
+  assert.ok(names.length >= 20, `parsed ${names.length} compose variables`);
+  for (const name of names) {
+    assert.match(
+      name,
+      /^[A-Z][A-Z0-9_]*$/,
+      `compose variable ${name} cannot be kept by the uppercase keep filter`,
+    );
+  }
+  // write_files writes these itself; parse the list so drift fails loudly.
+  const written = new Set(
+    [...install.matchAll(/echo "([A-Z][A-Z0-9_]*)=/g)].map((match) => match[1]),
+  );
+  for (const name of ["TB_IMAGE", "TB_DOMAIN", "TB_LE_VOLUME"]) {
+    assert.ok(written.has(name), `write_files no longer writes ${name}`);
+  }
+  for (const name of names.filter((name) => !written.has(name))) {
+    assert.ok(
+      keep.test(`${name}=value`),
+      `${name} is dropped from .env when install.sh rewrites it`,
+    );
+  }
+});
+
+test("bundle.sh ships every VPS file install.sh copies or runs", () => {
+  const bundle = readFileSync(path.join(root, "deploy/vps/bundle.sh"), "utf8");
+  const install = readFileSync(
+    path.join(root, "deploy/vps/install.sh"),
+    "utf8",
+  );
+  const shipped = new Set(
+    [...bundle.matchAll(/\$vps\/([A-Za-z0-9._/-]+)/g)].map((match) => match[1]),
+  );
+  assert.ok(shipped.size >= 10, `parsed ${shipped.size} shipped files`);
+  const needed = [
+    ...new Set(
+      [...install.matchAll(/\$here["']?\/["']?([A-Za-z0-9._*/-]+)/g)].map(
+        (match) => match[1],
+      ),
+    ),
+  ];
+  assert.ok(needed.length >= 10, `parsed ${needed.length} install entries`);
+  for (const name of ["compose.yml", "render-tls.sh", "tls.conf.template"]) {
+    assert.ok(
+      needed.includes(name),
+      `install.sh reference to ${name} not parsed`,
+    );
+  }
+  // VERSION and image.tar.gz are written by bundle.sh itself; instances/ is
+  // copied by its own cp line, not under $vps.
+  for (const name of needed) {
+    if (name === "VERSION" || name === "image.tar.gz") continue;
+    if (name === "instances" || name.startsWith("instances/")) continue;
+    assert.ok(shipped.has(name), `bundle.sh does not ship ${name}`);
+  }
+  assert.match(
+    bundle,
+    /cp\s+"?\$app"?\/\.\.\/instances\/\*\.json/,
+    "bundle.sh copies the instances registry",
+  );
+});
+
+test("check-dockerfile-deps.mjs catches a missing transitive workspace package", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "tb-dockerfile-deps-"));
+  const script = path.join(root, "deploy/check-dockerfile-deps.mjs");
+  const manifest = (name, dependencies = {}) =>
+    JSON.stringify({ name, dependencies });
+  const write = (rel, body) => {
+    mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    writeFileSync(path.join(dir, rel), body);
+  };
+  const dockerfile = path.join(dir, "Dockerfile");
+  const run = () =>
+    spawnSync("node", [script, dir, dockerfile], { encoding: "utf8" });
+  try {
+    write(
+      "apps/web/package.json",
+      manifest("web", { "@kaneo/a": "workspace:*" }),
+    );
+    write(
+      "packages/a/package.json",
+      manifest("@kaneo/a", { "@kaneo/b": "workspace:*" }),
+    );
+    write("packages/b/package.json", manifest("@kaneo/b"));
+
+    writeFileSync(
+      dockerfile,
+      [
+        "FROM node:24 AS builder",
+        "COPY apps/web ./apps/web",
+        "COPY packages/a ./packages/a",
+        "FROM node:24 AS other",
+        "COPY --from=builder /app /app",
+        "",
+      ].join("\n"),
+    );
+    const missing = run();
+    assert.equal(missing.status, 1);
+    assert.match(missing.stderr, /packages\/b/);
+
+    writeFileSync(
+      dockerfile,
+      [
+        "FROM node:24 AS builder",
+        "COPY apps/web ./apps/web",
+        "COPY packages/a ./packages/a",
+        "COPY packages/b ./packages/b",
+        "",
+      ].join("\n"),
+    );
+    const ok = run();
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.match(ok.stdout, /ok, 1 app stage/);
+
+    writeFileSync(dockerfile, "FROM node:24\nCOPY package.json ./\n");
+    const none = run();
+    assert.equal(none.status, 1);
+    assert.match(none.stderr, /no stage copies/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("check-dist-esm.mjs accepts a loadable entry and rejects an extensionless import", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "tb-dist-esm-"));
+  const script = path.join(root, "deploy/check-dist-esm.mjs");
+  const write = (rel, body) => {
+    mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    writeFileSync(path.join(dir, rel), body);
+  };
+  try {
+    write(
+      "ok/package.json",
+      JSON.stringify({
+        name: "ok",
+        type: "module",
+        exports: "./dist/index.js",
+      }),
+    );
+    write("ok/dist/index.js", "export const value = 1;\n");
+    const good = spawnSync("node", [script, dir], { encoding: "utf8" });
+    assert.equal(good.status, 0, good.stderr);
+    assert.match(good.stdout, /ok, 1 files/);
+
+    write(
+      "bad/package.json",
+      JSON.stringify({
+        name: "bad",
+        type: "module",
+        exports: "./dist/index.js",
+      }),
+    );
+    write("bad/dist/index.js", 'import { x } from "./other";\nexport { x };\n');
+    write("bad/dist/other.js", "export const x = 1;\n");
+    const bad = spawnSync("node", [script, dir], { encoding: "utf8" });
+    assert.equal(bad.status, 1);
+    assert.match(bad.stderr, /bad\/dist\/index\.js: "\.\/other" names no file/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
