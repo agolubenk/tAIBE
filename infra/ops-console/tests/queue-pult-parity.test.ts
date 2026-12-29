@@ -353,3 +353,52 @@ describe('«Пульт»: памятки, «Как пользоваться», �
     for (const s of ['items/&lt;id&gt;', 'checks/&lt;id&gt;', 'work/memo-&lt;id&gt;', 'grilling:', 'dependsOn', 'ifVersion', 'oq_patch']) expect(pre).toContain(s)
   })
 })
+
+describe('«Пульт»: клавиатура карточки и цвета', () => {
+  const pultHtml = readFileSync(join(process.cwd(), 'server/queue/pult.html'), 'utf8')
+
+  it('горячие клавиши выбранной карточки: h история, i id, l ссылка, q отложить', () => {
+    expect(clientJs).toContain("e.code === 'KeyH'")
+    expect(clientJs).toContain("e.code === 'KeyI'")
+    expect(clientJs).toContain("e.code === 'KeyL'")
+    expect(clientJs).toContain("e.code === 'KeyQ'")
+    expect(clientJs).toContain("e.code === 'KeyE'")
+    expect(clientJs).toContain("e.code === 'KeyC'")
+    expect(clientJs).toContain("e.code === 'KeyU'")
+  })
+
+  it('после отметки ответ можно отменить — тост «Отменить» возвращает пункт в открытые', () => {
+    expect(clientJs).toContain('undoQueueAnswer')
+    expect(clientJs).toContain("label: 'Отменить'")
+    expect(clientJs).toContain('done: false, choice: null')
+  })
+
+  it('стрелки идут по порядку списка, таяние останавливается при возврате, выбор в списке держится в центре', () => {
+    expect(clientJs).toContain('orderedVisible(visible())')
+    expect(clientJs).toContain('if (MELT[currentId]) stopMelt(currentId)')
+    expect(clientJs).toContain("scrollRowIntoView('center')")
+    expect(clientJs).toContain('keepScroll')
+  })
+
+  it('сверка PR с GitHub: кнопка, запрос к api.github.com, чипы «влито/ещё нет»', () => {
+    expect(clientJs).toContain('sverkaRun')
+    expect(clientJs).toContain('sverka-btn')
+    expect(clientJs).toContain('api.github.com/repos/')
+    expect(clientJs).toContain('сверка: влито')
+  })
+
+  it('справка по горячим клавишам по «?»', () => {
+    expect(clientJs).toContain('showHotkeys')
+    expect(clientJs).toContain('Горячие клавиши')
+    expect(pultHtml).toContain('.hk-row')
+  })
+
+  it('выбранная карточка помнится между перезагрузками', () => {
+    expect(clientJs).toContain('pult-current-id')
+  })
+
+  it('цвета: «на сервере» пурпурный, «сделано» зелёный', () => {
+    expect(pultHtml).toContain('--ssh:#7b3fa0')
+    expect(pultHtml).toMatch(/\.pult-summary\{[^}]*color:var\(--done\)/)
+  })
+})

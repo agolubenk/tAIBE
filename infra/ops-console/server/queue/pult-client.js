@@ -22,7 +22,7 @@
   var PAGE_KEYS = ['queue','inbox','dashboard','metrics','work','priorities','roadmap','epochs','settings'];
   try { var h = (location.hash || '').replace('#',''); if (PAGE_KEYS.indexOf(h) !== -1) state.page = h; } catch(e){}
   var chosen = null;
-  var currentId = null;
+  var currentId = (function () { try { return localStorage.getItem('pult-current-id') || null; } catch (e) { return null; } })();
 
   var wsEl = document.getElementById('workspace');
   var toastsEl = document.getElementById('toasts');
@@ -95,7 +95,8 @@
   function saveSeen(){ try { localStorage.setItem(SEEN_KEY, JSON.stringify(itemSeen)); } catch(e){} }
   function markSeen(it){ if (!it.updated) return; itemSeen[it.id] = { v: it.version || 0, at: it.updatedAt || 0 }; saveSeen(); delete it.updated; }
   var ST_LABEL = { taken: 'взял', doing: 'в работе', done: 'сделано', blocked: 'ждёт', planned: 'в плане' };
-  var MELT = {}, meltTimer = null;
+  var MELT = {}, HELD = {}, meltTimer = null;
+  function stopMelt(id){ if (!MELT[id]) return; delete MELT[id]; HELD[id] = true; }
   function meltLeftOf(id){ var t0 = MELT[id]; if (!t0) return ''; var sec = Math.ceil((10000 - (Date.now() - t0)) / 1000); return sec > 0 ? 'исчезнет через ' + sec + ' с' : ''; }
   function tickMelt(){
     var ids = Object.keys(MELT); if (!ids.length) { if (meltTimer) { clearInterval(meltTimer); meltTimer = null; } return; }
@@ -107,7 +108,7 @@
   function startMelt(){ if (!meltTimer) meltTimer = setInterval(tickMelt, 500); }
   function done(it){ return !!(state.done[it.id] && state.done[it.id].done); }
   function matches(it){
-    if (it.state === 'done' && !state.showDone && !MELT[it.id]) return false;
+    if (it.state === 'done' && !state.showDone && !MELT[it.id] && !HELD[it.id]) return false;
     if (it.state !== 'done' && done(it)) return false;
     if (state.products.indexOf(it.product) === -1) return false;
     if (!state.showWaiting && it.scheduled && it.state !== 'done') return false;
@@ -129,13 +130,15 @@
         return '<button class="ct ' + k.id + '" type="button" data-k="' + k.id + '" aria-pressed="' + (state.filter === k.id) + '"><b>' + (counts[k.id] || 0) + '</b><span>' + k.label + '</span></button>';
       }).join('') +
       '<button class="work-btn" id="show-done-btn" type="button" aria-pressed="' + (state.showDone) + '">' + (state.showDone ? 'Скрыть выполненные' : 'Показать выполненные') + '</button>' +
-      '<button class="work-btn" id="work-btn" type="button" aria-pressed="' + (state.reports !== 'off') + '"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/></svg>Ход работ</button>';
+      '<button class="work-btn" id="work-btn" type="button" aria-pressed="' + (state.reports !== 'off') + '"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/></svg>Ход работ</button>' +
+      '<button class="work-btn" id="sverka-btn" type="button" title="Сверить PR пунктов с GitHub: влито или ещё нет">Сверка</button>';
     document.querySelectorAll('#counters .ct').forEach(function(b){
       b.addEventListener('click', function(){ state.filter = b.dataset.k; save(); renderAll(); });
     });
     document.getElementById('show-done-btn').addEventListener('click', function(){
       state.showDone = !state.showDone; save(); renderAll();
     });
+    document.getElementById('sverka-btn').addEventListener('click', function(){ sverkaRun(); });
     document.getElementById('work-btn').addEventListener('click', function(){
       state.reports = state.reports === 'off' ? 'right' : 'off'; save(); renderAll();
     });
@@ -491,6 +494,7 @@
   function renderWorkspace(){
     var vis = visible();
     if (currentId && !vis.some(function(it){ return it.id === currentId; })) currentId = null;
+    try { if (currentId) localStorage.setItem('pult-current-id', currentId); else localStorage.removeItem('pult-current-id'); } catch (e) {}
     if (drawerOpen && (!isMobile() || state.view !== 'split' || !currentId)) closeDrawerState();
     if (isMobile() && state.view === 'split'){
       if (!currentId && vis.length) currentId = vis[0].id;
@@ -502,6 +506,13 @@
     }
     var cols = colsSpec();
     resetCharts();
+    // Перерисовка пересоздаёт колонки: прежний scrollTop списка сохраняем, иначе очередь прыгает наверх при каждом
+    // обновлении/отметке, а выбранная карточка уезжает из поля зрения.
+    var keepScroll = {};
+    wsEl.querySelectorAll(':scope > .col').forEach(function(c){
+      var t = c.classList.contains('list') ? 'list' : c.classList.contains('feed') ? 'feed' : '';
+      if (t) keepScroll[t] = c.scrollTop;
+    });
     wsEl.style.gridTemplateColumns = cols.map(function(c){ return c.size; }).join(' ');
     var single = state.view === 'split' && state.layout === 'single';
     if (!currentId && vis.length && !single) currentId = vis[0].id;
@@ -513,6 +524,10 @@
       if (c.type === 'single') return '<section class="col detail" aria-label="Один столбец"><div class="in">' + singleHtml(vis) + '</div></section>';
       return '<section class="col reports" aria-label="Ход работ">' + reportsHtml() + '</section>';
     }).join('');
+    wsEl.querySelectorAll(':scope > .col').forEach(function(c){
+      var t = c.classList.contains('list') ? 'list' : c.classList.contains('feed') ? 'feed' : '';
+      if (t && keepScroll[t] !== undefined) c.scrollTop = keepScroll[t];
+    });
 
     bindWorkspace();
     mountCharts(wsEl);
@@ -989,16 +1004,42 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     if (rail.classList.contains('open') && !e.target.closest('.rail') && !e.target.closest('#hamb')) rail.classList.remove('open');
   });
 
+  function scrollRowIntoView(block){
+    var sel = wsEl.querySelector('.row[aria-current="true"]') || wsEl.querySelector('.feed-item[aria-current="true"]');
+    if (!sel) return;
+    if (block === 'center'){
+      var col = sel.closest ? sel.closest('.col') : null;
+      if (col){
+        var cr = col.getBoundingClientRect(), er = sel.getBoundingClientRect();
+        col.scrollTop = Math.max(0, col.scrollTop + (er.top - cr.top) - (col.clientHeight - er.height) / 2);
+        return;
+      }
+    }
+    if (sel.scrollIntoView){ try { sel.scrollIntoView({ block: block || 'nearest' }); } catch(er){} }
+  }
+  function hotkeyClick(sel){
+    var card = activeCard(); if (!card) return false;
+    var b = card.querySelector(sel); if (!b) return false;
+    b.click();
+    return true;
+  }
+  function hotkeySnooze(){
+    var card = activeCard(); if (!card) return;
+    var d = card.querySelector('details.pult-snooze-d');
+    if (!d) return;
+    if (!d.open){ d.open = true; var f = d.querySelector('[data-snooze-set]'); if (f && f.focus) try { f.focus(); } catch(er){} }
+    else d.open = false;
+  }
   function stepTask(dir){
-    var vis = visible(); if (!vis.length) return;
+    var vis = orderedVisible(visible()); if (!vis.length) return;
     var i = vis.findIndex(function(x){ return x.id === currentId; });
     if (i < 0) i = 0;
     var n = Math.max(0, Math.min(vis.length - 1, i + dir));
     if (vis[n].id === currentId) return;
     currentId = vis[n].id;
+    if (MELT[currentId]) stopMelt(currentId);
     renderWorkspace();
-    var sel = wsEl.querySelector('.row[aria-current="true"]');
-    if (sel && sel.scrollIntoView){ try { sel.scrollIntoView({ block: 'nearest' }); } catch(er){} }
+    scrollRowIntoView('nearest');
   }
   function activeCard(){
     var vis = visible();
@@ -1036,6 +1077,14 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
       var opts = host ? host.querySelectorAll('.opts .opt') : wsEl.querySelectorAll('.opts .opt');
       var opt = opts[+e.key - 1]; if (opt) opt.click();
     }
+    else if (e.code === 'KeyH'){ e.preventDefault(); hotkeyClick('[data-hist]'); }
+    else if (e.code === 'KeyI'){ e.preventDefault(); hotkeyClick('[data-copy-id]'); }
+    else if (e.code === 'KeyL'){ e.preventDefault(); hotkeyClick('[data-copy-link]'); }
+    else if (e.code === 'KeyQ'){ e.preventDefault(); hotkeySnooze(); }
+    else if (e.code === 'KeyE'){ e.preventDefault(); hotkeyClick('[data-reopen]'); }
+    else if (e.code === 'KeyC'){ e.preventDefault(); hotkeyClick('.copy'); }
+    else if (e.code === 'KeyU'){ e.preventDefault(); hotkeyClick('[data-clarify]'); }
+    else if (e.key === '?' || (e.code === 'Slash' && e.shiftKey)){ e.preventDefault(); showHotkeys(); }
   });
 
   /* ── страницы «Пульта»: входящие, дашборд, метрики, приоритеты, роудмап, настройки ── */
@@ -4044,9 +4093,10 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
       it.state = 'done';
       MELT[it.id] = Date.now();
       startMelt();
-      toast(it.kindLabel + ' · отмечено', { kind: 'success', desc: it.title });
+      toast(it.kindLabel + ' · отмечено', { kind: 'success', desc: it.title, action: { label: 'Отменить', fn: function () { undoQueueAnswer(it, data.at); } } });
       nextQueueItem(it);
       renderAll();
+      scrollRowIntoView('center');
       loadLive();
     }).catch(function (err) {
       btn.disabled = false;
@@ -4055,10 +4105,31 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     });
   }, true);
 
+  function undoQueueAnswer(it, writtenAt) {
+    var cc = LIVE.checks[it.id] || {};
+    var payload = { data: { done: false, choice: null, at: new Date().toISOString() } };
+    payload.ifAnswerAt = cc.at || writtenAt || '';
+    apiFetch('/api/oq/v1/db/checks/' + encodeURIComponent(it.id), { method: 'PATCH', body: payload }).then(function () {
+      delete MELT[it.id]; delete HELD[it.id];
+      currentId = it.id;
+      toast(it.kindLabel + ' · ответ отменён', { kind: 'info', desc: it.title });
+      loadLive();
+    }, function (err) {
+      if (err && err.status === 409) toast('Ответ уже изменён в другом окне', { kind: 'warn' });
+      else toast('Не удалось отменить', { kind: 'error' });
+      loadLive();
+    });
+  }
+
   function nextQueueItem(it) {
-    var vis = visible();
-    var idx = vis.findIndex(function (x) { return x.id === it.id; });
-    if (vis.length > 1) currentId = vis[(idx + 1) % vis.length].id;
+    var order = orderedVisible(visible());
+    var idx = order.findIndex(function (x) { return x.id === it.id; });
+    var target = null;
+    if (order.length > 1) {
+      if (idx >= 0 && idx < order.length - 1) target = order[idx + 1];
+      else if (idx > 0) target = order[idx - 1];
+    }
+    if (target && target.id !== it.id) currentId = target.id;
     renderWorkspace();
   }
 
@@ -4218,7 +4289,8 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
         '<div class="pult-snooze-opts" role="group" aria-label="На сколько отложить">' +
         SNOOZE_PERIODS.map(function (p) { return '<button type="button" class="btn" data-snooze-set="' + p[1] + '">' + p[0] + '</button>'; }).join('') + '</div></details>';
     }
-    html += '<span class="hints">' + (pickOne ? '<kbd>1</kbd>–<kbd>3</kbd> выбрать · ' : '') + '<kbd>↑</kbd><kbd>↓</kbd> задачи · <kbd>↵</kbd> подтвердить</span></div>';
+    html += '<span class="hints">' + (pickOne ? '<kbd>1</kbd>–<kbd>3</kbd> выбрать · ' : '') + '<kbd>↑</kbd><kbd>↓</kbd> задачи · <kbd>↵</kbd> подтвердить · ' +
+      '<kbd>h</kbd> история · <kbd>i</kbd> id · <kbd>l</kbd> ссылка · <kbd>q</kbd> отложить · <kbd>e</kbd> изменить · <kbd>c</kbd> команда</span></div>';
     return html;
   }
 
@@ -4253,7 +4325,13 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     var subRow = '<div class="pult-subrow">' + prodSel + memoSave + '</div>';
     var updChip = it.updated ? '<span class="chip ok" title="Карточку обновили с прошлого просмотра">обновлено</span>' : '';
     if (it.updated) markSeen(it);
-    return '<div class="dwrap' + (MELT[it.id] ? ' is-melting' : '') + '" data-id="' + esc(it.id) + '"><div class="dk"><span class="badge ' + esc(it.kind) + '">' + esc(it.kindLabel) + '</span>' + updChip +
+    var sv = SVERKA[it.id];
+    var svChip = sv === 'merged' ? '<span class="chip ok" title="Сверено по GitHub: PR влит">сверка: влито ✓</span>'
+      : sv === 'open' ? '<span class="chip wait" title="Сверено по GitHub: PR ещё открыт">сверка: открыт</span>'
+      : sv === 'closed' ? '<span class="chip wait" title="Сверено по GitHub: PR закрыт без мёржа">сверка: закрыт</span>'
+      : sv === 'none' ? '<span class="chip" title="Сверено по GitHub: PR не найден">сверка: PR не найден</span>'
+      : sv === 'err' ? '<span class="chip" title="GitHub не ответил">сверка: нет ответа</span>' : '';
+    return '<div class="dwrap' + (MELT[it.id] ? ' is-melting' : '') + '" data-id="' + esc(it.id) + '"><div class="dk"><span class="badge ' + esc(it.kind) + '">' + esc(it.kindLabel) + '</span>' + updChip + svChip +
       '<span class="dk-meta">' + meta + '</span><span class="dk-tools">' + nav + mini + '</span></div>' +
       subRow + '<h2>' + esc(it.title) + '</h2>' +
       '<p class="txt">' + esc(it.text) + '</p>' +
@@ -4271,6 +4349,77 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
       toast(msg || 'Скопировано', { kind: 'success', duration: 2000 });
     }, function () { toast('Скопируйте вручную: ' + text, { kind: 'warn' }); });
   }
+  var SVERKA = {}, sverkaBusy = false;
+  function prRefOf(it) {
+    var found = [];
+    (it.prototypes || []).forEach(function (p) {
+      var m = /^https:\/\/github\.com\/([^/]+)\/([^/#?]+)\/pull\/(\d+)/.exec(p.href || '');
+      if (m) found.push({ owner: m[1], repo: m[2], n: +m[3] });
+    });
+    if (!found.length) {
+      var t = (it.title || '') + '\n' + (it.text || '');
+      var m2 = /github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)/.exec(t);
+      if (m2) found.push({ owner: m2[1], repo: m2[2], n: +m2[3] });
+      else {
+        var m3 = /(?:PR|tAIBE)\s*#(\d+)/.exec(t);
+        if (m3) found.push({ owner: 'agolubenk', repo: 'tAIBE', n: +m3[1] });
+      }
+    }
+    return found[0] || null;
+  }
+  function sverkaOne(ref, cb) {
+    var url = 'https://api.github.com/repos/' + encodeURIComponent(ref.owner) + '/' + encodeURIComponent(ref.repo) + '/pulls/' + ref.n;
+    fetch(url, { headers: { Accept: 'application/vnd.github+json' } }).then(function (r) {
+      if (r.status === 404) return cb('none');
+      if (!r.ok) return cb('err');
+      return r.json().then(function (j) { cb(j && j.merged_at ? 'merged' : j && j.state === 'open' ? 'open' : 'closed'); });
+    }).catch(function () { cb('err'); });
+  }
+  function sverkaRun() {
+    if (sverkaBusy) return;
+    var jobs = [];
+    ITEMS.forEach(function (it) {
+      var ref = prRefOf(it);
+      if (ref) jobs.push({ id: it.id, ref: ref });
+    });
+    if (!jobs.length) { toast('Сверка: пунктов с PR в очереди нет', { kind: 'info' }); return; }
+    sverkaBusy = true;
+    var left = jobs.length, counts = { merged: 0, open: 0, closed: 0, none: 0, err: 0 };
+    toast('Сверка: проверяю PR на GitHub', { kind: 'info', desc: jobs.length + ' пунктов' });
+    jobs.forEach(function (job) {
+      sverkaOne(job.ref, function (st) {
+        SVERKA[job.id] = st; counts[st] = (counts[st] || 0) + 1;
+        if (--left === 0) {
+          sverkaBusy = false;
+          renderWorkspace();
+          toast('Сверка готова: влито ' + counts.merged + ', ещё нет ' + (counts.open + counts.closed + counts.none) +
+            (counts.err ? ', ошибок ' + counts.err : ''), { kind: 'success' });
+        } else if (left % 10 === 0) renderWorkspace();
+      });
+    });
+  }
+
+  function showHotkeys() {
+    var rows = [
+      ['↑ ↓ / k j', 'предыдущая / следующая задача'],
+      ['1 2 3', 'выбрать вариант ответа'],
+      ['↵ Enter', 'подтвердить ответ'],
+      ['h', 'история карточки'],
+      ['i', 'скопировать id'],
+      ['l', 'скопировать ссылку'],
+      ['q', 'отложить'],
+      ['e', 'изменить ответ'],
+      ['c', 'копировать команду'],
+      ['u', 'уточнить / ознакомился'],
+      ['?', 'эта справка'],
+      ['Esc', 'закрыть окно']
+    ];
+    dlg.innerHTML = '<div class="panel" style="width:min(520px,100%)"><div class="ph"><h3>Горячие клавиши</h3><button class="close" type="button" data-close>✕</button></div>' +
+      '<div class="hotkeys">' + rows.map(function (r) { return '<div class="hk-row"><kbd>' + esc(r[0]) + '</kbd><span>' + esc(r[1]) + '</span></div>'; }).join('') + '</div></div>';
+    dlg.classList.add('open');
+    var cl = dlg.querySelector('[data-close]'); if (cl) cl.addEventListener('click', function () { dlg.classList.remove('open'); dlg.innerHTML = ''; });
+  }
+
   function showHistory(id) {
     var dlg = document.getElementById('dlg');
     if (!dlg) return;
@@ -4433,7 +4582,7 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
   function snoozeItem(id, iso) {
     var body = { data: { scheduledAt: iso } };
     apiFetch('/api/oq/v1/db/items/' + encodeURIComponent(id), { method: 'PATCH', body: body }).then(function () {
-      toast(iso ? 'Пункт отложен' : 'Пункт возвращён в очередь', { kind: 'success' });
+      toast(iso ? 'Пункт отложен' : 'Пункт возвращён в очередь', { kind: 'success', action: iso ? { label: 'Вернуть', fn: function () { snoozeItem(id, null); } } : undefined });
       loadLive();
     }).catch(function () { toast('Не удалось отложить пункт', { kind: 'error' }); });
   }

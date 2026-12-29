@@ -10,7 +10,7 @@
   color-scheme:light;
   --bg:#f3f5f8; --surface:#fff; --surface-2:#f8f9fc; --ink:#18212c; --muted:#5a6574; --line:#dde2ea;
   --accent:#2c55c4; --accent-soft:#e6ecfb; --done:#2f7d57; --done-soft:#e3f2ea;
-  --deploy:#9a5a0c; --deploy-soft:#fbefdc; --ssh:#116a72; --ssh-soft:#dff1f2; --warn:#a23b3b;
+  --deploy:#9a5a0c; --deploy-soft:#fbefdc; --ssh:#7b3fa0; --ssh-soft:#f1e4fb; --warn:#a23b3b;
   --code-bg:#f0f2f6;
   --font-display:"Unbounded","Onest",system-ui,sans-serif;
   --font-body:"Onest",system-ui,-apple-system,"Segoe UI",sans-serif;
@@ -20,14 +20,14 @@
   :root:not([data-theme="light"]){
     --bg:#0f1319; --surface:#161c24; --surface-2:#1a222c; --ink:#e5e9ef; --muted:#9aa5b4; --line:#29313c;
     --accent:#86a6ff; --accent-soft:#1d2a48; --done:#6cc596; --done-soft:#17301f;
-    --deploy:#f0b462; --deploy-soft:#3a2a12; --ssh:#6fd0d6; --ssh-soft:#12302f; --warn:#f08a8a;
+    --deploy:#f0b462; --deploy-soft:#3a2a12; --ssh:#c9a0f5; --ssh-soft:#2a1b3d; --warn:#f08a8a;
     --code-bg:#1d242e; color-scheme:dark;
   }
 }
 :root[data-theme="dark"]{
   --bg:#0f1319; --surface:#161c24; --surface-2:#1a222c; --ink:#e5e9ef; --muted:#9aa5b4; --line:#29313c;
   --accent:#86a6ff; --accent-soft:#1d2a48; --done:#6cc596; --done-soft:#17301f;
-  --deploy:#f0b462; --deploy-soft:#3a2a12; --ssh:#6fd0d6; --ssh-soft:#12302f; --warn:#f08a8a;
+  --deploy:#f0b462; --deploy-soft:#3a2a12; --ssh:#c9a0f5; --ssh-soft:#2a1b3d; --warn:#f08a8a;
   --code-bg:#1d242e; color-scheme:dark;
 }
 *{box-sizing:border-box}
@@ -513,6 +513,9 @@ textarea.field:focus{outline:2px solid var(--accent);outline-offset:-1px;border-
 .pult-files a:hover{border-color:var(--accent);color:var(--accent)}
 
 /* ── таяние ответа и «Сохранить в памятки» ── */
+.hotkeys{display:grid;gap:8px;font-size:13.5px;margin-top:4px}
+.hk-row{display:flex;gap:12px;align-items:baseline}
+.hk-row kbd{flex:none;min-width:104px;text-align:center;font:12px/1 var(--font-mono);border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:3px 6px;background:var(--surface-2)}
 .melt-left{font-size:12px;color:var(--muted);margin:6px 0}
 @keyframes oq-melt{0%{opacity:1}55%{opacity:.6}100%{opacity:0}}
 .dwrap.is-melting{animation:oq-melt 10s cubic-bezier(.45,0,.85,.55) forwards}
@@ -542,7 +545,7 @@ fieldset.dates legend{font-size:12px;color:var(--muted);padding:0 4px}
 .date-preset{border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);padding:3px 9px;font:inherit;font-size:12px;cursor:pointer}
 .date-preset:hover{border-color:var(--accent);color:var(--accent)}
 .date-err{flex-basis:100%;font-size:12px;color:var(--warn)}
-.pult-summary{padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2);font-size:13.5px;margin:10px 0}
+.pult-summary{padding:10px 12px;border:1px solid transparent;border-radius:10px;background:var(--done-soft);color:var(--done);font-size:13.5px;margin:10px 0}
 
 /* ── доработки UX: «Поставить задачу», ссылка на прежнюю версию, входящие ── */
 .pult-compose{white-space:nowrap;padding:7px 12px;font-size:13px;flex:none}

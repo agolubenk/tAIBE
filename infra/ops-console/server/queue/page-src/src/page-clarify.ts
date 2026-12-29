@@ -267,6 +267,35 @@
     if (el) el.classList.add('is-target');
     showTarget();
   });
+  // Карточка /queue: клик, стрелки; h, i, l, q, e — как в «Пульте».
+  function selectCard(id: any, scroll: any): void {
+    var p = document.querySelector('.item.is-target');
+    if (p && p.dataset.id !== id) p.classList.remove('is-target');
+    TARGET = id; targetShown = false;
+    var el = itemEl(id); if (el) el.classList.add('is-target');
+    try { history.replaceState(null, '', '#item=' + id); } catch (x) {}
+    if (scroll) showTarget(); else targetShown = true;
+  }
+  function stepCard(d: any): void {
+    var c = Array.prototype.filter.call(document.querySelectorAll('section .list>.item[data-id]'), function (e: any) { return e.getClientRects().length; });
+    var i = c.findIndex(function (e: any) { return e.dataset.id === TARGET; });
+    if (c.length) selectCard(c[i < 0 ? 0 : Math.max(0, Math.min(c.length - 1, i + d))].dataset.id, 1);
+  }
+  document.addEventListener('click', function (ev: any) {
+    var t = ev.target, b = t && t.closest && t.closest('.item[data-id]');
+    if (b && !t.closest('button,a,input,textarea,select,summary,label,details')) selectCard(b.dataset.id);
+  });
+  document.addEventListener('keydown', function (ev: any) {
+    var t = ev.target, k = ev.code, sel = k === 'KeyH' ? '.hist-btn' : k === 'KeyI' ? '[data-copy-id]' : k === 'KeyL' ? '[data-copy-link]' : k === 'KeyE' ? '.reopen' : '';
+    if (ev.defaultPrevented || ev.metaKey || ev.ctrlKey || ev.altKey || document.querySelector('dialog[open]')) return;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    var a = k === 'KeyJ' || ev.key === 'ArrowDown' ? 1 : k === 'KeyK' || ev.key === 'ArrowUp' ? -1 : 0;
+    if (a) { if (!t.closest || !t.closest('.options, .grill, .gq, .dates')) { ev.preventDefault(); stepCard(a); } return; }
+    var el = TARGET && itemEl(TARGET); if (!el) return;
+    sel = sel || (k === 'KeyQ' ? 'details.snooze-more' : '');
+    var b = sel && el.querySelector(sel);
+    if (b) { ev.preventDefault(); if (k === 'KeyQ') b.open = !b.open; else b.click(); }
+  });
   // Таяние ответа (просьба владельца 15.11): MELT[id] — пункт, на который владелец только что ответил на этой странице.
   // Пока он тает, он не прячется к выполненным и стоит на месте открытого; вид и 10 с — CSS (.is-melting, oq-melt),
   // конец — animationend. Ответ с другого устройства или от агента не тает: при загрузке страницы выполненных много.
