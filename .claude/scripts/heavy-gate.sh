@@ -62,9 +62,25 @@ reap() {
 }
 
 mkdir -p "$(dirname "$LOCK")" || exit 125
+# Нет права записи — замок не взять и протухший не снять: ждать нечего, даже если каталог замка уже есть.
+if [ ! -w "$(dirname "$LOCK")" ]; then
+  echo "heavy-gate: нет записи в $(dirname "$LOCK") (песочница?); команда не запущена." \
+    "Запуск вне песочницы или запись в каталог разрешает владелец" >&2
+  exit 125
+fi
 said=""
 since=$(date +%s)
 while ! mkdir "$LOCK" 2>/dev/null; do
+  # Замка нет, а mkdir не прошёл — нет права записи (песочница glm-code не пускает в ~/.claude, 19.12: гейт backend
+  # ждал 3,5 ч). Ждать нечего: второй mkdir отличает гонку с чужим rm от запрета записи.
+  if [ ! -d "$LOCK" ]; then
+    if mkdir "$LOCK" 2>/dev/null; then break; fi
+    if [ ! -d "$LOCK" ]; then
+      echo "heavy-gate: не создать замок $LOCK — нет записи в $(dirname "$LOCK") (песочница?); команда не запущена." \
+        "Запуск вне песочницы или запись в каталог разрешает владелец" >&2
+      exit 125
+    fi
+  fi
   pid="$(field 1)"
   start="$(field 2)"
   if stale "$pid" "$start"; then

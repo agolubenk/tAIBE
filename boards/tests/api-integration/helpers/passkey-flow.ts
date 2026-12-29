@@ -31,17 +31,28 @@ export async function register(
   app: App,
   cookies: string,
   key: SoftPasskey,
-  options: { uv?: boolean; body?: Record<string, unknown> } = {},
+  options: {
+    uv?: boolean;
+    body?: Record<string, unknown>;
+    /** Replaces the readable copy of the signed data; undefined drops it. */
+    authenticatorData?: string;
+  } = {},
 ) {
   const started = await get(app, "/passkey/generate-register-options", cookies);
   if (started.status !== 200) return started;
   const challenge = (await started.clone().json()) as { challenge: string };
+  const created = key.create(challenge, { uv: options.uv });
+  if ("authenticatorData" in options) {
+    Object.assign(created.response, {
+      authenticatorData: options.authenticatorData,
+    });
+  }
   return post(
     app,
     "/passkey/verify-registration",
     withCookies(cookies, started),
     {
-      response: key.create(challenge, { uv: options.uv }),
+      response: created,
       name: "Laptop",
       ...options.body,
     },

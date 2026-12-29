@@ -31,15 +31,27 @@ failures = []
 checked = [0]
 
 
-def run(tool, inp, who=C4, sessions=SESSIONS, control=CONTROL, cwd=ROOT):
+def run(tool, inp, who=C4, sessions=SESSIONS, control=CONTROL, cwd=ROOT, keep_state=False):
     data = {"tool_name": tool, "tool_input": inp, "session_id": who["sessionId"], "cwd": str(cwd)}
-    return mg.decide(data, lambda: sessions, lambda: control, roots=[str(ROOT)])
+    if not keep_state:  # опции shell из прошлого вызова (SE-236) — своё состояние у каждого теста
+        mg.shellopts.drop(who["sessionId"])
+    try:
+        return mg.decide(data, lambda: sessions, lambda: control, roots=[str(ROOT)])
+    finally:
+        if not keep_state:
+            mg.shellopts.drop(who["sessionId"])
 
 
 def check(label, got, want_deny):
     checked[0] += 1
     if (got is not None) != want_deny:
         failures.append(f"{label}: ждали {'отказ' if want_deny else 'проход'}, получили {got!r}")
+
+
+def same(got, want):
+    """Для check(…, same(f(x), want), False): None, только если got == want; иначе repr(got) — и неожиданный None тоже
+    провал (`None if f(x) == want else f(x)` его пропускал)."""
+    return None if got == want else repr(got)
 
 
 def bash(label, cmd, want_deny, **kw):

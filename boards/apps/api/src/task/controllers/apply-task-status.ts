@@ -4,6 +4,9 @@ import type db from "../../database";
 import { columnTable, taskTable } from "../../database/schema";
 import { assertValidTaskStatus } from "../validate-task-fields";
 import { assertStatusMayChange } from "../../forest/permanence/permanent-status";
+import { assertWipRoom, lockWorkspace } from "../../forest/wip/wip-guard";
+import { raiseRelatedPriorities } from "../../forest/wip/raise-related";
+import { workspaceOfProject } from "../../forest/wip/wip-store";
 
 type TaskTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 type Task = typeof taskTable.$inferSelect;
@@ -44,6 +47,17 @@ export async function applyTaskStatusInTx(
     { taskId: before.id, from: before.status, to: status },
   ]);
 
+  // TB-268: entering «в работе» needs a free WIP slot of the product.
+  const enteringWork =
+    status === "in-progress" && before.status !== "in-progress";
+  if (enteringWork) {
+    const workspaceId = await workspaceOfProject(before.projectId, tx);
+    if (workspaceId) {
+      await lockWorkspace(workspaceId, tx);
+      await assertWipRoom(workspaceId, tx);
+    }
+  }
+
   const [updated] = await tx
     .update(taskTable)
     .set({ status, columnId: column?.id ?? null })
@@ -55,5 +69,6 @@ export async function applyTaskStatusInTx(
       message: "Failed to update task status",
     });
   }
+  if (enteringWork) await raiseRelatedPriorities(tx, updated);
   return updated;
 }

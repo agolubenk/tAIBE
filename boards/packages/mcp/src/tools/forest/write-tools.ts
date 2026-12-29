@@ -14,7 +14,7 @@ export function registerForestWriteTools(
     "forest_acquire_lease",
     {
       description:
-        "Take or renew the write lease on a task before editing it. Linked sessions share one lease by sending the same groupKey. A conflict names the holder; a lapsed lease is taken over with a higher fencingToken.",
+        "Take or renew the write lease on a task before editing it. The default TTL is 60 seconds; renew on each step. Linked sessions share one lease by sending the same groupKey. A conflict names the holder and the step its work state names; a lapsed lease is taken over with a higher fencingToken.",
       inputSchema: z.object({
         workspaceId: id,
         taskId: id,
@@ -46,10 +46,30 @@ export function registerForestWriteTools(
   );
 
   registerTool(
+    "forest_request_lease_release",
+    {
+      description:
+        "Ask the lease holder to release the card within a minute: caps the live lease to at most 60 seconds from now. The lease and its fencingToken stay with the holder — a working holder renews on its next step, and a waiting session takes the card when the holder stops renewing.",
+      inputSchema: z.object({
+        workspaceId: id,
+        taskId: id,
+        session: sessionField,
+      }),
+    },
+    ({ workspaceId, taskId, session }) =>
+      run(() =>
+        forestCall(client, workspaceId, "/leases/request-release", {
+          body: { taskId },
+          session,
+        }),
+      ),
+  );
+
+  registerTool(
     "forest_request_approval",
     {
       description:
-        "Ask the owner for a «да»: fell a tree (root task with its subtasks) or a sector, close a task (move it to a final column or archived), reopen a done or archived one (a card in «Брёвна», status closed, is terminal), change its priority or the category of a permanent question (set_permanence), or a one-time grant: create_label, attach_label, set_assignee. Only the owner answers — in the t-boards UI or in the owner queue, where the server puts the request itself (never add a queue item for it). On «да» the server applies the action itself, the whole path to the target status included; do not repeat the write. Read the outcome with forest_list_approvals: consumed (applied), rejected, failed (failReason) or expired. close_task needs doneRef or doneReason; with taskIds it closes a list of cards at once (targetId = workspace id).",
+        "Ask the owner for a «да»: fell a tree (root task with its subtasks) or a sector, close a task (move it to a final column or archived), reopen a done or archived one (a card in «Брёвна», status closed, is terminal), change its priority or the category of a permanent question (set_permanence), or a one-time grant: create_label, attach_label, set_assignee, move_project, set_project_key (the server moves the project or changes its key as the owner; the agent gets no project right). Only the owner answers — in the t-boards UI or in the owner queue, where the server puts the request itself (never add a queue item for it). On «да» the server applies the action itself, the whole path to the target status included; do not repeat the write. Read the outcome with forest_list_approvals: consumed (applied), rejected, failed (failReason) or expired. close_task needs doneRef or doneReason; with taskIds it closes a list of cards at once (targetId = workspace id).",
       inputSchema: z.object({
         workspaceId: id,
         action: z.enum([
@@ -61,11 +81,25 @@ export function registerForestWriteTools(
           "create_label",
           "attach_label",
           "set_assignee",
+          "move_project",
+          "set_project_key",
           "set_permanence",
         ]),
         targetId: id.describe(
-          "Root task id, sector id, the task to close, reopen, reprioritize or assign; create_label and close_task with taskIds: the workspace id; attach_label: the workspace label id.",
+          "Root task id, sector id, the task to close, reopen, reprioritize or assign; create_label and close_task with taskIds: the workspace id; attach_label: the workspace label id; move_project and set_project_key: the project id.",
         ),
+        targetWorkspaceId: id
+          .optional()
+          .describe("move_project: the workspace the project moves into."),
+        newKey: z
+          .string()
+          .trim()
+          .min(1)
+          .max(64)
+          .optional()
+          .describe(
+            "set_project_key: the project's new key (ticket-id prefix).",
+          ),
         value: z
           .string()
           .trim()
@@ -110,6 +144,24 @@ export function registerForestWriteTools(
           .optional()
           .describe(
             "set_permanence (targetId = the task): the category and its params as forest_set_card_meta takes them; null and null remove the category. Use it for the owner's three changes: entering, leaving or changing accepted, removing a category, the schedule of periodic.",
+          ),
+        queueItemId: z
+          .string()
+          .trim()
+          .min(1)
+          .max(200)
+          .optional()
+          .describe(
+            "set_priority (TB-314): the owner queue item with intent «priorities» written by the owner's console session. The server applies the raise at once when that item authorizes it.",
+          ),
+        relatedTo: z
+          .string()
+          .trim()
+          .min(1)
+          .max(200)
+          .optional()
+          .describe(
+            "set_priority with queueItemId: the card the owner named. A related card may only be raised up to that card's priority.",
           ),
         reason,
         session: sessionField.optional(),

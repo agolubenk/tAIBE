@@ -596,5 +596,6 @@ export async function deleteS3Object(key: string): Promise<void> {
       Bucket: config.bucket,
       Key: key,
     }),
+    { abortSignal: AbortSignal.timeout(10_000) },
   );
 }

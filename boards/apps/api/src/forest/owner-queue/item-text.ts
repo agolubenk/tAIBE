@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { keysByProject, projectCounts } from "../approval/batch-close-params";
+import { oneLine, quoted } from "./one-line";
 import { categoryName, permanenceLines } from "./permanence-text";
 import { itemIdPrefix } from "./queue-config";
 
@@ -41,7 +42,7 @@ export function approvalItemId(
 
 function batchKeys(approval: ItemApproval): string[] {
   if (approval.action !== "close_task") return [];
-  return (approval.params?.keys ?? "").split(",").filter(Boolean);
+  return (approval.params?.keys ?? "").split(",").filter(Boolean).map(oneLine);
 }
 
 function actionLine(approval: ItemApproval): string {
@@ -67,6 +68,10 @@ function actionLine(approval: ItemApproval): string {
       return `создать метку «${p.name ?? "?"}» (${p.color ?? "?"}) на карточках: ${(p.taskIds ?? "").split(",").filter(Boolean).length}`;
     case "attach_label":
       return `поставить метку «${p.labelName ?? "?"}» на карточки: ${(p.taskIds ?? "").split(",").filter(Boolean).length}`;
+    case "move_project":
+      return `перенести проект «${p.projectName ?? p.projectId ?? "?"}» в пространство «${p.targetWorkspaceName ?? p.targetWorkspaceId ?? "?"}»`;
+    case "set_project_key":
+      return `сменить ключ проекта «${p.projectName ?? p.projectId ?? "?"}»: «${p.projectKey ?? "?"}» → «${p.newKey ?? "?"}»`;
     case "fell_tree":
       return "срубить дерево (карточки уйдут в журнал и семена)";
     case "fell_sector":
@@ -94,7 +99,8 @@ function moscowTime(date: Date): string {
 
 // The server writes the whole text (spec «Пункт очереди»): workspace, card,
 // action with current → target value, term and done-log ref. The agent's
-// reason is a separate paragraph marked as the agent's text.
+// reason is a separate quoted paragraph marked as the agent's text. Titles and
+// names in the server's lines are agent text too, so each line is one line.
 export function approvalItemData({
   approval,
   workspaceName,
@@ -113,10 +119,9 @@ export function approvalItemData({
   const action = actionLine(approval);
   const batch = batchKeys(approval);
   const cardLine = card ? `${card.key} «${card.title}»` : "—";
-  const title = `t-boards: ${action}${card ? ` — ${card.key}` : ""}`.slice(
-    0,
-    300,
-  );
+  const title = oneLine(
+    `t-boards: ${action}${card ? ` — ${card.key}` : ""}`,
+  ).slice(0, 300);
   const paragraphs = [
     `Пространство: ${workspaceName}`,
     batch.length > 0
@@ -124,7 +129,7 @@ export function approvalItemData({
       : `Карточка: ${cardLine}`,
     `Действие: ${action}${card?.current ? ` (сейчас: «${card.current}»)` : ""}`,
     `Срок ответа: до ${moscowTime(approval.expiresAt)}. Просит: ${approval.requestedByName}.`,
-  ];
+  ].map(oneLine);
   // A removal ("" category) has no params to read, whatever is stored.
   const permanence =
     approval.action === "set_permanence" && approval.params?.permanence
@@ -137,7 +142,7 @@ export function approvalItemData({
   }
   if (batch.length === 0 && taskKeys.length > 0) {
     paragraphs.push(
-      `Карточки:\n${taskKeys.map((key) => `- ${key}`).join("\n")}`,
+      `Карточки:\n${taskKeys.map((key) => `- ${oneLine(key)}`).join("\n")}`,
     );
   }
   if (batch.length > 0) {
@@ -146,12 +151,25 @@ export function approvalItemData({
       "Не закрывается карточка, которая после заявки изменилась, перенесена в другой проект, удалена, срублена, взята в аренду, занята другой записью или уже закрыта. После «Да» здесь появится отчёт: сколько закрыто и что пропущено.",
     );
   }
-  if (approval.doneRef) paragraphs.push(`Журнал закрытых: ${approval.doneRef}`);
+  const checks = (approval.params?.checks ?? "")
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (checks.length > 0) {
+    paragraphs.push(
+      `Предпроверки:\n${checks.map((line) => `- ${oneLine(line)}`).join("\n")}`,
+    );
+  }
+  if (approval.doneRef) {
+    paragraphs.push(oneLine(`Журнал закрытых: ${approval.doneRef}`));
+  }
   if (approval.doneReason) {
-    paragraphs.push(`Без записи в журнале закрытых: ${approval.doneReason}`);
+    paragraphs.push(
+      oneLine(`Без записи в журнале закрытых: ${approval.doneReason}`),
+    );
   }
   if (approval.reason) {
-    paragraphs.push(`Текст агента:\n${approval.reason.slice(0, 4000)}`);
+    paragraphs.push(`Текст агента:\n${quoted(approval.reason.slice(0, 4000))}`);
   }
   paragraphs.push(
     "«Да» — t-boards применит действие сам. Статус этого пункта ведёт только t-boards.",

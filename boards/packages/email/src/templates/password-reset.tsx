@@ -35,7 +35,7 @@ const messages = {
     ignoreTitle: "Didn't ask for this?",
     ignore:
       "You can ignore this email. Your password stays the same until someone opens this link and sets a new one.",
-    footer: "Kaneo security email",
+    footer: "tAI-Boards security email",
   },
   ru: {
     preview: "Ссылка внутри — для нового пароля. Действует 1 час.",
@@ -49,7 +49,7 @@ const messages = {
     ignoreTitle: "Не запрашивали сброс?",
     ignore:
       "Просто проигнорируйте это письмо. Пароль не изменится, пока кто-то не откроет эту ссылку и не задаст новый.",
-    footer: "Письмо безопасности Kaneo",
+    footer: "Письмо безопасности tAI-Boards",
   },
 } as const;
 

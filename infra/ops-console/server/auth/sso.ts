@@ -18,6 +18,7 @@ import { httpRequest, type HttpResult } from '../lib/http'
 import { logActivity } from '../activity'
 import { destroyUserSessions, resolveSession } from './session'
 import { suspendForUser } from '../telegram/subscriptions'
+import { getGeneralSettings } from '../settings/store'
 
 export const SSO_STATE_COOKIE = 'ops_sso_state'
 /** Страница, на которую вернуть после входа через платформу (только из LOGIN_NEXT_PATHS). */
@@ -25,10 +26,17 @@ export const SSO_NEXT_COOKIE = 'ops_sso_next'
 export const SSO_STATE_TTL_SEC = 600
 /** Сессия SSO-учётки короче локальной: роль живёт в платформе, а повторный вход — в один клик. */
 export const SSO_SESSION_TTL_MS = 12 * 3_600_000
-/** Как часто сверять право входа с платформой. */
-export const SSO_RECHECK_MS = 5 * 60_000
-/** Пауза перед повторной сверкой, если платформа не ответила. */
-const SSO_RETRY_MS = 60_000
+/** Как часто сверять право входа с платформой (просмотр). */
+export const SSO_RECHECK_MS = 15_000
+/** Изменяющее действие доверяет подтверждению не старше этого; старше — сверка перед выполнением. */
+export const SSO_ACTION_FRESH_MS = 3_000
+/** Сколько ждём ответ продукта на сверку. */
+export const SSO_INTROSPECT_TIMEOUT_MS = 2_000
+/** Пауза перед повторной сверкой после сбоя: просмотр и изменяющее действие. */
+const SSO_RETRY_VIEW_MS = 60_000
+const SSO_RETRY_ACTION_MS = 10_000
+/** Не больше стольких сверок перед действиями в минуту на человека. */
+export const SSO_ACTION_RECHECKS_PER_MIN = 20
 
 const identitySchema = z.object({
   platform_admin_id: z.string().min(1).max(64),
@@ -172,20 +180,31 @@ export async function upsertSsoUser(identity: SsoIdentity): Promise<{ id: number
 
 // ── Перепроверка живых сессий ───────────────────────────────────────────────
 
+/** Решение о сессии для запроса: кто вошёл и чем закончилась последняя сверка с платформой. */
+export interface SessionResolution {
+  user: SessionUser
+  /** SSO-учётка: последняя сверка закончилась сбоем (продукт недоступен или ответил 429). */
+  outage: boolean
+  /** 429 платформы на сверке перед изменяющим действием — действие не выполнять (503). */
+  throttled: boolean
+}
+
+type RecheckResult = { user: SessionUser; outage: false } | { outage: true; throttled: boolean }
+
 /** Одна сверка на пользователя одновременно: параллельные запросы ждут общий результат. */
-const inflight = new Map<number, Promise<SessionUser | null>>()
-/** После сбоя связи с продуктом — не дёргать его на каждом запросе. */
-const retryAt = new Map<number, number>()
+const inflight = new Map<number, Promise<RecheckResult | null>>()
+/** Когда последняя сверка закончилась сбоем (мс); успешная сверка пишет ssoCheckedAt и перекрывает отметку. */
+const outageAt = new Map<number, number>()
+/** Времена сверок перед действиями — лимит в минуту на человека. */
+const actionChecks = new Map<number, number[]>()
+/** Когда платформа ответила 429 на сверке перед действием: до следующей сверки действия не выполняем. */
+const throttledAt = new Map<number, number>()
 
 export function resetSsoStateForTests(): void {
   inflight.clear()
-  retryAt.clear()
-}
-
-function keepOnOutage(user: SessionUser, reason: string): SessionUser {
-  retryAt.set(user.id, Date.now() + SSO_RETRY_MS)
-  console.warn(`[ops] SSO: платформа не подтвердила доступ ${user.email} (${reason}) — сессия остаётся до следующей сверки`)
-  return user
+  outageAt.clear()
+  actionChecks.clear()
+  throttledAt.clear()
 }
 
 async function closeSsoSessions(user: SessionUser, why: string, revoked = false): Promise<null> {
@@ -195,6 +214,29 @@ async function closeSsoSessions(user: SessionUser, why: string, revoked = false)
   // отключает алерты всем SSO-админам разом.
   if (revoked) await suspendForUser(user.id, why)
   return null
+}
+
+/** 4xx (кроме 429) и ответ не по контракту: подтвердить доступ нечем — 401, но сессии не удаляем. */
+function rejectCheck(user: SessionUser, why: string): null {
+  console.warn(`[ops] SSO: сверка доступа ${user.email} не прошла (${why}) — 401, сессии не удалены`)
+  return null
+}
+
+function outageResult(user: SessionUser, why: string, throttled = false): RecheckResult {
+  outageAt.set(user.id, Date.now())
+  if (throttled) throttledAt.set(user.id, Date.now())
+  else throttledAt.delete(user.id)
+  console.warn(`[ops] SSO: платформа не подтвердила доступ ${user.email} (${why}) — сессия остаётся до следующей сверки`)
+  return { outage: true, throttled }
+}
+
+/** Сверка перед действием не чаще SSO_ACTION_RECHECKS_PER_MIN раз в минуту на человека. */
+function takeActionCheck(userId: number, now: number): boolean {
+  const times = (actionChecks.get(userId) ?? []).filter((t) => now - t < 60_000)
+  if (times.length >= SSO_ACTION_RECHECKS_PER_MIN) return false
+  times.push(now)
+  actionChecks.set(userId, times)
+  return true
 }
 
 /**
@@ -209,7 +251,7 @@ export async function introspectPlatformAdmin(
   if (!platformId) return 'revoked'
   let res: HttpResult
   try {
-    res = await callProduct(env, 'introspect', { platform_admin_id: platformId }, 5_000)
+    res = await callProduct(env, 'introspect', { platform_admin_id: platformId }, SSO_INTROSPECT_TIMEOUT_MS)
   } catch {
     return 'outage'
   }
@@ -224,20 +266,21 @@ export async function introspectPlatformAdmin(
   return 'active'
 }
 
-async function recheck(env: OpsEnv, user: SessionUser, platformId: string): Promise<SessionUser | null> {
+async function recheck(env: OpsEnv, user: SessionUser, platformId: string): Promise<RecheckResult | null> {
   let res: HttpResult
   try {
-    res = await callProduct(env, 'introspect', { platform_admin_id: platformId }, 5_000)
+    res = await callProduct(env, 'introspect', { platform_admin_id: platformId }, SSO_INTROSPECT_TIMEOUT_MS)
   } catch (err) {
-    return keepOnOutage(user, err instanceof Error ? err.message : String(err))
+    return outageResult(user, err instanceof Error ? err.message : String(err))
   }
   // Сеть, 5xx, 429 — сбой продукта: пускаем с прежней ролью. Прочие 4xx (неверный секрет,
-  // SSO в продукте выключен — 404) и ответ не по контракту — подтвердить доступ нечем.
-  if (res.status >= 500 || res.status === 429) return keepOnOutage(user, `HTTP ${res.status}`)
-  if (!res.ok) return closeSsoSessions(user, `платформа отклонила сверку доступа (HTTP ${res.status})`)
+  // SSO в продукте выключен — 404) и ответ не по контракту — подтвердить доступ нечем: 401 без удаления сессий.
+  if (res.status >= 500 || res.status === 429) return outageResult(user, `HTTP ${res.status}`, res.status === 429)
+  if (!res.ok) return rejectCheck(user, `платформа отклонила сверку доступа (HTTP ${res.status})`)
   const parsed = introspectSchema.safeParse(parseJson(res.text))
-  if (!parsed.success) return closeSsoSessions(user, 'платформа ответила на сверку доступа не по контракту')
-  retryAt.delete(user.id)
+  if (!parsed.success) return rejectCheck(user, 'платформа ответила на сверку доступа не по контракту')
+  outageAt.delete(user.id)
+  throttledAt.delete(user.id)
   if (!parsed.data.active) return closeSsoSessions(user, 'доступ к консоли отозван в платформе', true)
   const identity = parsed.data
   const patch = await profilePatch(user.id, identity)
@@ -248,27 +291,58 @@ async function recheck(env: OpsEnv, user: SessionUser, platformId: string): Prom
   if (identity.console_role !== user.role) {
     await logActivity('auth', `Роль ${user.email} изменена платформой: ${user.role} → ${identity.console_role}`, 'system', '/settings?tab=users')
   }
-  return { ...user, role: identity.console_role, name: patch.name, email: patch.email ?? user.email }
+  return { user: { ...user, role: identity.console_role, name: patch.name, email: patch.email ?? user.email }, outage: false }
 }
 
 /**
- * Сессия по cookie с учётом платформы. Локальная учётка — как есть. SSO-учётка: SSO выключен в
- * этой консоли — не пускаем (подтвердить доступ нечем); иначе раз в SSO_RECHECK_MS сверяем с
- * продуктом: отозван → сессии закрыты (null), сменилась роль → обновлена.
+ * Сессия по cookie с учётом платформы. Локальная учётка — как есть. SSO-учётка:
+ * SSO выключен в этой консоли — не пускаем (подтвердить доступ нечем); иначе сверяем с продуктом:
+ * просмотр — раз в SSO_RECHECK_MS, изменяющее действие — если подтверждению больше SSO_ACTION_FRESH_MS.
+ * После сбоя сверки пауза: действие — 10 с, просмотр — 60 с. Потолок сбоя (ssoOutageMaxMin > 0):
+ * продукт не подтверждал доступ дольше потолка — 401, сессию не удаляем.
  */
-export async function resolveActiveSession(token: string | undefined): Promise<SessionUser | null> {
+export async function resolveActiveSession(
+  token: string | undefined,
+  opts: { action?: boolean } = {},
+): Promise<SessionResolution | null> {
   const session = await resolveSession(token)
   if (!session) return null
   const { platformId, ssoCheckedAt, ...user } = session
-  if (!platformId) return user
+  if (!platformId) return { user, outage: false, throttled: false }
   const env = getEnv()
   if (!ssoEnabled(env)) return null
   const now = Date.now()
-  if (now - (ssoCheckedAt?.getTime() ?? 0) < SSO_RECHECK_MS || now < (retryAt.get(user.id) ?? 0)) return user
+  const checkedAt = ssoCheckedAt?.getTime() ?? 0
+  const failedAt = outageAt.get(user.id)
+  const inOutage = failedAt !== undefined && failedAt > checkedAt
+  const { ssoOutageMaxMin } = await getGeneralSettings()
+  const capMs = ssoOutageMaxMin * 60_000
+  const overCap = () => capMs > 0 && Date.now() - checkedAt >= capMs
+  // Потолок проверяется до сверки и до паузы повтора: сессию не удаляем, просто 401.
+  if (inOutage && overCap()) return null
+
+  const freshEnough = now - checkedAt < (opts.action ? SSO_ACTION_FRESH_MS : SSO_RECHECK_MS)
+  const pausedAfterOutage =
+    inOutage && failedAt !== undefined && now < failedAt + (opts.action ? SSO_RETRY_ACTION_MS : SSO_RETRY_VIEW_MS)
+  if (freshEnough || pausedAfterOutage) {
+    // 429 на сверке перед действием держит действие закрытым до следующей сверки, даже в паузе повтора.
+    const throttled = Boolean(opts.action && inOutage && (throttledAt.get(user.id) ?? 0) > checkedAt)
+    return { user, outage: inOutage, throttled }
+  }
+
   let pending = inflight.get(user.id)
   if (!pending) {
+    // Лимит сверок перед действиями исчерпан — действие не выполняем без свежего подтверждения: 503.
+    if (opts.action && !takeActionCheck(user.id, now)) return { user, outage: inOutage, throttled: true }
     pending = recheck(env, user, platformId).finally(() => inflight.delete(user.id))
     inflight.set(user.id, pending)
   }
-  return pending
+  const result = await pending
+  if (!result) return null
+  if (result.outage) {
+    // После сверки, закончившейся сбоем, потолок проверяется ещё раз.
+    if (overCap()) return null
+    return { user, outage: true, throttled: Boolean(opts.action && result.throttled) }
+  }
+  return { user: result.user, outage: false, throttled: false }
 }

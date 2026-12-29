@@ -9,7 +9,7 @@ export const boundedGithubFetch: typeof fetch = async (input, init) => {
   const deadline = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       controller.abort();
-      reject(new Error("GitHub import request timed out"));
+      reject(new Error("GitHub request timed out"));
     }, GITHUB_IMPORT_REQUEST_TIMEOUT_MS);
   });
   try {
@@ -25,7 +25,7 @@ export const boundedGithubFetch: typeof fetch = async (input, init) => {
         });
         if (controller.signal.aborted) {
           void response.body?.cancel().catch(() => {});
-          throw new Error("GitHub import request timed out");
+          throw new Error("GitHub request timed out");
         }
         reader = response.body?.getReader();
         // Fixed storage also bounds overhead when a stream uses tiny chunks.

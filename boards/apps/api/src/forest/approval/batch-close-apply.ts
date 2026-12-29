@@ -7,6 +7,7 @@ import { writeJournal } from "../journal";
 import type { Tx } from "../tx";
 import type { ActionOutcome, AppliedStep } from "./action-outcome";
 import { ApprovalFailure, failureReason } from "./approval-failure";
+import { assertApprovedStatus } from "./approved-status";
 import { approvalParamsHash } from "./approval-params";
 import {
   type BatchCard,
@@ -38,6 +39,9 @@ async function closeOne(
       task.status === target ? "already_closed" : "changed",
     );
   }
+  // TB-252: the owner approved a closing status; the column can have lost
+  // isFinal or gone since. The same check a single «да» does (TB-90).
+  await assertApprovedStatus(tx, task.projectId, target, true);
   const [lease] = await tx
     .select({ holder: taskLeaseTable.holderName })
     .from(taskLeaseTable)

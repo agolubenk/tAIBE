@@ -31,14 +31,34 @@ const TRANSIENT_TTL_MS = 5 * 60_000
 
 const MERGE_RE = /^Merge pull request #(\d+) from [^\s/:]+[/:](\S+)/
 
-/** Класс изменения по заголовку коммита: ветка merge-коммита PR, иначе conventional-заголовок squash-коммита. */
+/** Заголовок PR из тела merge-коммита GitHub: первая непустая строка после шапки «Merge pull request #…». */
+function mergeRequestTitle(message: string): string {
+  const lines = message.split('\n')
+  for (let i = 1; i < lines.length; i += 1) {
+    const line = (lines[i] ?? '').trim()
+    if (line) return line
+  }
+  return ''
+}
+
+/** Ветка merge-коммита сама называет класс (`feature/…`, `fix/…`); прочие (`capy/…`, `dependabot/…`) — по заголовку PR. */
+function mergeBranchKind(branch: string): ChangeKind | null {
+  if (/^(feature|feat)\//.test(branch)) return 'feature'
+  if (/^fix\//.test(branch)) return 'fix'
+  return null
+}
+
+/** Класс изменения по заголовку коммита: ветка merge-коммита PR, заголовок PR (для веток без префикса типа), иначе conventional. */
 export function classifyCommit(message: string): ChangeKind {
   const subject = message.split('\n', 1)[0] ?? ''
   const merge = MERGE_RE.exec(subject)
   if (merge) {
-    const branch = merge[2] ?? ''
-    if (/^(feature|feat)\//.test(branch)) return 'feature'
-    return /^fix\//.test(branch) ? 'fix' : 'other'
+    const kind = mergeBranchKind(merge[2] ?? '')
+    if (kind) return kind
+    // Ветка от агента или бота (`capy/…`, `dependabot/…`) типа не сообщает: заголовок PR в теле merge-коммита — да.
+    const title = mergeRequestTitle(message)
+    if (/^feat[(:!]/.test(title)) return 'feature'
+    return /^fix[(:!]/.test(title) ? 'fix' : 'other'
   }
   if (/^feat[(:!]/.test(subject)) return 'feature'
   if (/^fix[(:!]/.test(subject)) return 'fix'
@@ -54,7 +74,14 @@ const FEAT_SCOPE_RE = /^feat\(([^)]*)\)!?:/
  */
 export function commitModules(message: string): string[] {
   const subject = message.split('\n', 1)[0] ?? ''
-  const scope = FEAT_SCOPE_RE.exec(subject)?.[1] ?? ''
+  const merge = MERGE_RE.exec(subject)
+  let title = subject
+  if (merge) {
+    // Merge-коммит ветки feature/fix модулей не даёт (их знает только conventional-заголовок); ветка без типа — по заголовку PR.
+    if (mergeBranchKind(merge[2] ?? '')) return []
+    title = mergeRequestTitle(message)
+  }
+  const scope = FEAT_SCOPE_RE.exec(title)?.[1] ?? ''
   return [...new Set(scope.split(/[,+]/).map((m) => m.trim().toLowerCase()).filter(Boolean))]
 }
 

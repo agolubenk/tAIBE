@@ -5,7 +5,7 @@
 вход в систему — без окна): службы launchd из system.dev.agents
 (instances/_shared.json) загружаются, если их сняли; сервер tmux ролей и окна сервисов; приложения
 system.dev.apps_on (Ollama); хаб MCP, если молчит; затем команда ролей по продуктам (team_plan.py up: 12 ролей,
-доли — из очереди владельца, при нехватке памяти — 10). Docker не запускается — он для тестов. Сторож
+доли — из очереди задач, при нехватке памяти — 10). Docker не запускается — он для тестов. Сторож
 space.hrhelper.team-keeper раз в 10 мин доводит команду до плана.
 Выключить (`agents_up.py --down`, ярлык «Разработка ВЫКЛ»): ждёт конца git и evolve; те же службы снимаются
 (launchctl bootout — до «ВКЛ» или следующего входа), хаб и serena останавливаются, приложения system.dev.apps_off
@@ -264,10 +264,16 @@ def write(path, data, mode):
 
 def host_copies():
     """(копия в ~/.local/bin, исходник слоя): живой контур GLM не зависит от checkout'а и worktree (SE-233).
-    glm-route.py — маршрут сессии GLM Code (16.12, вариант А: один headroom :8787), его зовёт ~/.local/bin/glm-code."""
+    glm-route.py — маршрут сессии GLM Code (16.12, вариант А: один headroom :8787), его зовёт ~/.local/bin/glm-code;
+    glm-code и glm-headroom — тоже из репозитория (OPS-126), а не только на Mac."""
     here, root, dst = Path(__file__).resolve().parent, Path(__file__).resolve().parents[2], home() / ".local" / "bin"
     return [(dst / "glm-tmux", here / "glm_tmux.sh"), (dst / "glm-proxy.mjs", root / "infra/glm-proxy/server.mjs"),
-            (dst / "glm-route.py", root / ".claude/scripts/glm_route.py")]
+            (dst / "glm-route.py", root / ".claude/scripts/glm_route.py"),
+            (dst / "glm-code", here / "glm_code.sh"),
+            (dst / "glm-headroom", root / "infra/glm-proxy/glm-headroom.sh"),
+            # OPS-128: панель z.ai под launchd — вне Desktop (TCC интерпретатора uv) и со своим helper'ом рядом
+            (dst / "glm_quota.py", root / ".claude/scripts/glm_quota.py"),
+            (dst / "mcp-secret.sh", root / "infra/scripts/dev-ai/mcp-secret.sh")]
 
 
 def install(log=print):

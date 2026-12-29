@@ -46,6 +46,10 @@ function followCard(
   const next: Record<string, unknown> = {
     ...(entry as Record<string, unknown>),
     st: card.status,
+    // TB-271: `s` is the card's level now (a bug's severity, a task's P0–P3):
+    // the owner orders rows by it, so a priority changed on the board must
+    // reach the row too.
+    ...(card.level ? { s: card.level } : {}),
   };
   if (abandoned?.has(uid)) next[MARK_FIELD] = ABANDONED_MARK;
   else if (abandoned && next[MARK_FIELD] === ABANDONED_MARK) {

@@ -18,6 +18,7 @@ function screen<M>(load: () => Promise<M>, pick: (m: M) => ComponentType) {
 }
 const loaders = {
   overview: () => import('./pages/Overview'),
+  emergency: () => import('./pages/Emergency'),
   infrastructure: () => import('./pages/Infrastructure'),
   host: () => import('./pages/Host'),
   monitoring: () => import('./pages/Monitoring'),
@@ -25,6 +26,7 @@ const loaders = {
   incidents: () => import('./pages/Incidents'),
   incident: () => import('./pages/incidents/IncidentPage'),
   deploys: () => import('./pages/Deploys'),
+  sentry: () => import('./pages/Sentry'),
   events: () => import('./pages/Events'),
   reports: () => import('./pages/Reports'),
   settings: () => import('./pages/Settings'),
@@ -32,6 +34,7 @@ const loaders = {
 /** Экран, на который открыта вкладка, — грузим сразу, параллельно с /me (глубокая ссылка не ждёт второй запрос). */
 const ENTRY: Array<[RegExp, () => Promise<unknown>]> = [
   [/^\/$/, loaders.overview],
+  [/^\/emergency/, loaders.emergency],
   [/^\/infrastructure\/[^/]+/, loaders.host],
   [/^\/infrastructure/, loaders.infrastructure],
   [/^\/monitoring/, loaders.monitoring],
@@ -39,6 +42,7 @@ const ENTRY: Array<[RegExp, () => Promise<unknown>]> = [
   [/^\/incidents\/[^/]+/, loaders.incident],
   [/^\/incidents/, loaders.incidents],
   [/^\/deploys/, loaders.deploys],
+  [/^\/sentry/, loaders.sentry],
   [/^\/events/, loaders.events],
   [/^\/reports/, loaders.reports],
   [/^\/settings/, loaders.settings],
@@ -67,6 +71,7 @@ if (typeof window !== 'undefined') {
   })
 }
 const OverviewPage = screen(loaders.overview, (m) => m.OverviewPage)
+const EmergencyPage = screen(loaders.emergency, (m) => m.EmergencyPage)
 const InfrastructurePage = screen(loaders.infrastructure, (m) => m.InfrastructurePage)
 const HostPage = screen(loaders.host, (m) => m.HostPage)
 const MonitoringPage = screen(loaders.monitoring, (m) => m.MonitoringPage)
@@ -74,6 +79,7 @@ const AlertsPage = screen(loaders.alerts, (m) => m.AlertsPage)
 const IncidentsPage = screen(loaders.incidents, (m) => m.IncidentsPage)
 const IncidentPage = screen(loaders.incident, (m) => m.IncidentPage)
 const DeploysPage = screen(loaders.deploys, (m) => m.DeploysPage)
+const SentryPage = screen(loaders.sentry, (m) => m.SentryPage)
 const EventsPage = screen(loaders.events, (m) => m.EventsPage)
 const ReportsPage = screen(loaders.reports, (m) => m.ReportsPage)
 const ReportPage = screen(loaders.reports, (m) => m.ReportPage)
@@ -130,6 +136,7 @@ export function App() {
               <Route path="/login" element={<LoginPage />} />
               <Route path="/status" element={<PublicStatusPage />} />
               <Route path="/" element={page(<OverviewPage />)} />
+              <Route path="/emergency" element={page(<EmergencyPage />)} />
               <Route path="/infrastructure" element={page(<InfrastructurePage />)} />
               <Route path="/infrastructure/:id" element={page(<HostPage />)} />
               <Route path="/monitoring" element={page(<MonitoringPage />)} />
@@ -137,6 +144,7 @@ export function App() {
               <Route path="/incidents" element={page(<IncidentsPage />)} />
               <Route path="/incidents/:id" element={page(<IncidentPage />)} />
               <Route path="/deploys" element={page(<DeploysPage />)} />
+              <Route path="/sentry" element={page(<SentryPage />)} />
               <Route path="/events" element={page(<EventsPage />)} />
               <Route path="/reports" element={page(<ReportsPage />)} />
               <Route path="/reports/:id" element={page(<ReportPage />)} />

@@ -11,14 +11,26 @@ const refused = (status: number, body: Record<string, unknown>) =>
   });
 
 describe("forestRefusal", () => {
-  it("takes the forest code from the message, not the generic body code", async () => {
+  it("takes the forest code from body.reason, not the generic body code", async () => {
+    const error = await refused(400, {
+      message: "permanence_invalid: reviewAt: Invalid date",
+      code: "BAD_REQUEST",
+      reason: "permanence_invalid",
+    });
+    expect(forestRefusal(error)).toEqual({
+      code: "permanence_invalid",
+      reason: "reviewAt: Invalid date",
+    });
+  });
+
+  it("falls back to body.code when the body has no reason", async () => {
     const error = await refused(400, {
       message: "permanence_invalid: reviewAt: Invalid date",
       code: "BAD_REQUEST",
     });
     expect(forestRefusal(error)).toEqual({
-      code: "permanence_invalid",
-      reason: "reviewAt: Invalid date",
+      code: "BAD_REQUEST",
+      reason: "permanence_invalid: reviewAt: Invalid date",
     });
   });
 
@@ -48,6 +60,7 @@ describe("refusalWords", () => {
       message:
         "permanent: a permanent question does not change status: remove its category first",
       code: "CONFLICT",
+      reason: "permanent",
     });
     expect(refusalWords(error, t)).toBe(
       "tasks:card.permanence.errors.permanent",
@@ -65,10 +78,13 @@ describe("refusalWords", () => {
 
   // GLM #601: a code from the prototype of an object is not a known refusal.
   it("gives nothing for a code that names an object method", async () => {
-    // The code in the message prefix and the code of the body.
     for (const body of [
-      { message: "constructor: something else", code: "CONFLICT" },
-      { message: "something else", code: "toString" },
+      {
+        message: "constructor: something else",
+        code: "CONFLICT",
+        reason: "constructor",
+      },
+      { message: "something else", code: "CONFLICT", reason: "toString" },
     ]) {
       const error = await refused(409, body);
       expect(forestRefusal(error)?.code).toMatch(/^(constructor|toString)$/);

@@ -31,8 +31,9 @@ export async function loadApprovalTargets(
   ];
   const taskIds = ids("task");
   const sectorIds = ids("sector");
+  const projectIds = ids("project");
 
-  const [tasks, sectors] = await Promise.all([
+  const [tasks, sectors, projects] = await Promise.all([
     taskIds.length
       ? db
           .select({
@@ -63,6 +64,18 @@ export async function loadApprovalTargets(
             ),
           )
       : [],
+    projectIds.length
+      ? db
+          .select({ id: projectTable.id, name: projectTable.name })
+          .from(projectTable)
+          .where(
+            and(
+              inArray(projectTable.id, projectIds),
+              eq(projectTable.workspaceId, workspaceId),
+              projectAccessCondition(userId, projectTable.id),
+            ),
+          )
+      : [],
   ]);
 
   const targets = new Map<string, ApprovalTarget>();
@@ -75,6 +88,14 @@ export async function loadApprovalTargets(
       number: null,
       projectId: null,
       projectName: null,
+    });
+  }
+  for (const project of projects) {
+    targets.set(targetKey("project", project.id), {
+      title: project.name,
+      number: null,
+      projectId: project.id,
+      projectName: project.name,
     });
   }
   return (item: { targetType: string; targetId: string }) =>

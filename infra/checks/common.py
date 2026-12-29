@@ -6,7 +6,7 @@ import subprocess
 ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 ALLOW = 'infra/checks/allow.txt'
 # Vendored or upstream trees: their own maintainers check them; we only watch secrets and hygiene there.
-VENDORED = ('claude-plugins-official/', 'eval/context/supertick-src/')
+VENDORED = ('claude-plugins-official/', 'eval/context/supertick-src/', 'infra/agent-bridge/')
 
 
 class Finding:

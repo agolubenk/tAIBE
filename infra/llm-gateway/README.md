@@ -41,6 +41,12 @@
 | `<alias>` | свой пул из `GW_ALIAS_<NAME>=a,b,local/c` |
 | любой другой id | модель OpenRouter с этим id; за ней запасные из `free` (снятая или упёршаяся в лимит модель не роняет запрос, подмена видна в `x-gateway-model`; пауза выбранной до 10 с — шлюз ждёт её, а не подменяет). Платный id при `GW_OPENROUTER_FREE_ONLY=1` (по умолчанию) в OpenRouter не уходит: вместо него `:free`-вариант, если он есть, иначе пул `free` |
 
+### Уровень задачи confidential (IDEA-70)
+
+Заголовок `X-Task-Level: confidential` — шлюз по умолчанию берёт только локальные модели Ollama, даже если клиент
+просит облачную. Облако для такой задачи — только с явным разрешением `X-Allow-Cloud: 1`; ответ несёт
+`x-gateway-level: confidential`. Нет подходящей локальной модели — 503 с причиной.
+
 Автокомплит и эмбеддинги Continue идут не через шлюз, а прямо в Ollama: `tiel-coder-fim:latest` и
 `qwen3-embedding:0.6b` (`GW_CONTINUE_AUTOCOMPLETE`/`GW_CONTINUE_EMBED`) — исключения из замка, см. «Мимо замка». FIM-эндпоинта `/completions` у Z.AI нет —
 облачный GLM в роли autocomplete давал `HTTP 404 … api.z.ai/api/paas/v4/completions`. Шлюз запрос на
@@ -84,10 +90,23 @@
 | Автокомплит Continue (`tiel-coder-fim:latest`) | подсказка на каждой паузе набора; ждать вызов консилиума нельзя (`modelTimeout` 15 с) |
 | Эмбеддинги Continue (`qwen3-embedding:0.6b`, индексация; профили `.continue/agents/config.yaml` и корневой `.continue/config.yaml`, «Qwen3 Embedding 0.6B — Codebase») | малая модель, малые пачки (`maxBatchSize` 8) |
 | Воркер блокнота t-boards (`boards/deploy/vps/mac/notebook-worker.mjs`, `/api/embed`) | эмбеддинги, вызовы по одному в процессе |
-| Backend продукта в docker | OPS-28 |
 | Ручные команды в терминале (`ollama run`, `curl`), Strix профиль A (`infra/scripts/security/.env.strix.example`) | запускает человек, видит очередь сам |
 
 Метаданные (`/api/tags`, `/api/ps`, `/api/show`) — не инференс, замок им не нужен.
+
+### Backend продукта в Docker (OPS-28)
+
+Backend HR Helper в Docker ходит не в Ollama напрямую, а на хост-прокси `127.0.0.1:11435` (из контейнера —
+`host.docker.internal:11435`): `npm run ollama:proxy:start` (фон, pid и лог в `infra/llm-gateway/.state/`;
+`ollama:proxy:stop|status|logs`; для отладки в терминале — `npm run ollama:proxy`). Прокси прозрачно пересылает запросы в `OLLAMA_PROXY_URL`
+(по умолчанию `http://127.0.0.1:11434`) и на инференс-эндпоинтах (`/api/chat`, `/api/generate`, `/api/embed`,
+`/api/embeddings`) берёт тот же машинный flock, что шлюз и консилиум; `/api/tags` и прочие метаданные идут без
+замка. Для L-модели сначала берётся лок L-модели, затем лок инференса — как у шлюза (OPS-59). Настройки:
+`OLLAMA_PROXY_PORT` (11435), `OLLAMA_PROXY_HOST` (127.0.0.1), `OLLAMA_PROXY_URL`, `OLLAMA_PROXY_WAIT_MS` (180000).
+Целевая среда — Docker Desktop (macOS/Windows): он сам разрешает `host.docker.internal` в loopback хоста. На
+Linux-хосте `host.docker.internal:host-gateway` ведёт на IP моста, а не на `127.0.0.1`: либо слушать прокси на
+интерфейсе моста (`OLLAMA_PROXY_HOST=172.17.0.1` или `0.0.0.0` с firewall на 11435), либо запускать контейнер в
+хост-сети. Прод с `OLLAMA_ENABLED=false` прокси не нужен.
 
 ## Как работает ротация
 

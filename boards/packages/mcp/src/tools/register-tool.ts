@@ -4,12 +4,14 @@ import {
   type AgentIdentity,
   harnessSlug,
   withAgentIdentity,
+  withSession,
 } from "../kaneo/agent-identity.js";
 import { errorResult } from "../utils/mcp-result.js";
 import { withBoardTextRule } from "../view/board-text.js";
 import { shapeResult } from "../view/shape-result.js";
 import { splitView, viewOptionsShape } from "../view/view-options.js";
 import { defaultCounter } from "../view/wire-format.js";
+import { ACK_KINDS, echoSchema, writeAck } from "./write-ack.js";
 import {
   agentWriteShape,
   isAgentWriteTool,
@@ -26,6 +28,19 @@ export type RegisterTool = <S extends z.ZodObject>(
   config: { description: string; inputSchema: S },
   callback: (args: z.output<S>, client: ToolClient) => Promise<CallToolResult>,
 ) => unknown;
+
+// SE-111: the work cycle calls these on every step. Claude Code tool search keeps MCP schemas
+// deferred, so a first call through ToolSearch rewrites the cache; these few load upfront.
+const ALWAYS_LOAD_TOOLS = new Set([
+  "create_task_comment",
+  "forest_acquire_lease",
+  "forest_get_context",
+  "forest_release_lease",
+  "forest_set_work_state",
+  "get_task",
+  "search",
+  "update_task_status",
+]);
 
 // Tools whose answer goes through the R-031 view (etag, filters, budget).
 const READ_TOOLS = new Set([
@@ -53,7 +68,9 @@ const READ_TOOLS = new Set([
   "forest_get_card_meta",
   "forest_get_context",
   "forest_get_card_memory",
+  "forest_get_memory_summary",
   "forest_list_work_state",
+  "forest_wip_status",
   "notebook_search",
   "get_form_responses",
 ]);
@@ -111,6 +128,9 @@ export type RegisterHooks = {
   // R-010: every tool takes session and harness, and the call runs as that
   // session's own agent. Left out where the server already knows the caller.
   agentIdentity?: { defaultHarness: () => string };
+  // TB-295: the stdio server registers the session's launch line values for
+  // its journal rows. The remote /mcp knows its caller already.
+  sessionMeta?: boolean;
 };
 
 const identityShape = {
@@ -146,6 +166,7 @@ export function createRegisterTool(
   return (name, config, callback) => {
     const read = isReadTool(name);
     const agentWrite = isAgentWriteTool(name);
+    const ackKind = ACK_KINDS[name];
     // Forest tools and agent writes already take a session; it names the
     // agent too.
     const ownSession = agentWrite || "session" in config.inputSchema.shape;
@@ -154,23 +175,55 @@ export function createRegisterTool(
       : config.inputSchema.extend(
           ownSession ? { harness: identityShape.harness } : identityShape,
         );
-    const inputSchema = read
-      ? base.extend(viewOptionsShape)
-      : agentWrite
-        ? base.extend(agentWriteShape)
-        : base;
+    const inputSchema = ackKind
+      ? (read
+          ? base.extend(viewOptionsShape)
+          : agentWrite
+            ? base.extend(agentWriteShape)
+            : base
+        ).extend({
+          echo: echoSchema,
+        })
+      : read
+        ? base.extend(viewOptionsShape)
+        : agentWrite
+          ? base.extend(agentWriteShape)
+          : base;
+    const trimAck = (
+      result: CallToolResult,
+      data: Record<string, unknown>,
+    ): CallToolResult => {
+      if (
+        !ackKind ||
+        data.echo === "full" ||
+        result.isError ||
+        !answers.has(result)
+      )
+        return result;
+      const acked = writeAck(ackKind, answers.get(result));
+      return {
+        content: [{ type: "text", text: JSON.stringify(acked) ?? "null" }],
+        isError: false,
+      };
+    };
     const dispatch = async (
       data: Record<string, unknown>,
     ): Promise<CallToolResult> => {
       if (agentWrite) {
         const { headers, rest } = splitAgentWrite(data);
-        return callback(
+        const result = await callback(
           rest as z.output<typeof config.inputSchema>,
           withHeaders(client, headers),
         );
+        return trimAck(result, data);
       }
-      if (!read)
-        return callback(data as z.output<typeof config.inputSchema>, client);
+      if (!read) {
+        const result = await callback(
+          data as z.output<typeof config.inputSchema>,
+          client,
+        );
+        return trimAck(result, data);
+      }
       const { view, rest } = splitView(data);
       const result = await callback(
         rest as z.output<typeof config.inputSchema>,
@@ -189,17 +242,27 @@ export function createRegisterTool(
         return { result: errorResult(z.prettifyError(parsed.error)) };
       }
       const data = { ...(parsed.data as Record<string, unknown>) };
-      if (!agentIdentity) return { result: await dispatch(data) };
-      const identity: AgentIdentity = {
-        harness:
-          harnessSlug(data.harness as string | undefined) ??
-          agentIdentity.defaultHarness(),
-        session: data.session as string | undefined,
-      };
-      delete data.harness;
-      if (!ownSession) delete data.session;
-      const result = await withAgentIdentity(identity, () => dispatch(data));
-      return { result, identity };
+      const session =
+        typeof data.session === "string" ? data.session : undefined;
+      let identity: AgentIdentity | undefined;
+      if (agentIdentity) {
+        identity = {
+          harness:
+            harnessSlug(data.harness as string | undefined) ??
+            agentIdentity.defaultHarness(),
+          session: data.session as string | undefined,
+        };
+        delete data.harness;
+        if (!ownSession) delete data.session;
+      } else if (session) {
+        identity = { harness: "mcp", session };
+      }
+      const result = await withSession(session, () =>
+        identity
+          ? withAgentIdentity(identity, () => dispatch(data))
+          : dispatch(data),
+      );
+      return { result, ...(identity ? { identity } : {}) };
     };
     return server.registerTool(
       name,
@@ -207,6 +270,9 @@ export function createRegisterTool(
         ...config,
         description: withBoardTextRule(name, config.description),
         inputSchema,
+        ...(ALWAYS_LOAD_TOOLS.has(name)
+          ? { _meta: { "anthropic/alwaysLoad": true } }
+          : {}),
       },
       async (args) => {
         if (!onCall) return (await handle(args)).result;

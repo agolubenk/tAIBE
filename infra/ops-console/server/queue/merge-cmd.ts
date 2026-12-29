@@ -238,3 +238,32 @@ export function looseRepos(cmd: string, pr: number | null): FoundRepos {
   const { env, prs } = scanRepos(cmd, pr)
   return { repos: [...prs.repos, ...env.repos], problems: [...prs.problems, ...env.problems] }
 }
+
+/** Папка чекаута репозитория на машине владельца/агента: `~/Desktop/Development/<name>`; карта repo→папка может
+ *  переопределить (ключи без учёта регистра). */
+export function repoDirOf(repo: string, dirs: Record<string, string> = {}): string {
+  const key = Object.keys(dirs).find((k) => k.toLowerCase() === repo.toLowerCase())
+  if (key) return dirs[key]!
+  return `~/Desktop/Development/${repo.split('/')[1] ?? repo}`
+}
+
+const SAFE_WORD = /^[A-Za-z0-9_@%+=:,./~-]+$/
+const shellWord = (s: string): string => (SAFE_WORD.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`)
+
+/** Готовая команда для терминала/агента: перейти в папку нужного репозитория и влить PR. Нужна там, где консоль
+ *  сама влить не может (кросс-репо без токена, cd/подстановка в команде пункта). */
+export function ghMergeCommand(m: {
+  pr: number
+  repo: string
+  sha?: string | null
+  method?: 'merge' | 'squash' | null
+  subject?: string | null
+  dir?: string
+}): string {
+  const dir = m.dir ?? repoDirOf(m.repo)
+  const parts = ['cd', shellWord(dir), '&&', 'gh', 'pr', 'merge', String(m.pr), '-R', shellWord(m.repo)]
+  if (m.sha && /^[0-9a-f]{40}$/.test(m.sha)) parts.push('--match-head-commit', m.sha)
+  if (m.method === 'squash') parts.push('--squash')
+  if (m.subject) parts.push('--subject', shellWord(m.subject))
+  return parts.join(' ')
+}

@@ -1,8 +1,10 @@
 import { and, desc, eq, gt, inArray, notExists, sql } from "drizzle-orm";
+import { taskStatusName } from "../../task/task-status-name";
 import db from "../../database";
 import {
   sectorTable,
   sectorTreeTable,
+  sessionWorkStateTable,
   taskLeaseTable,
 } from "../../database/forest-schema";
 import {
@@ -50,6 +52,7 @@ export async function listTrees(
       number: taskTable.number,
       title: taskTable.title,
       status: taskTable.status,
+      statusName: taskStatusName,
       isCompleted: taskIsCompleted,
       priority: taskTable.priority,
       projectId: taskTable.projectId,
@@ -89,9 +92,17 @@ export async function listTrees(
             taskId: taskLeaseTable.taskId,
             holderName: taskLeaseTable.holderName,
             holderKind: taskLeaseTable.holderKind,
+            step: sessionWorkStateTable.step,
             expiresAt: taskLeaseTable.expiresAt,
           })
           .from(taskLeaseTable)
+          .leftJoin(
+            sessionWorkStateTable,
+            and(
+              eq(sessionWorkStateTable.workspaceId, workspaceId),
+              eq(sessionWorkStateTable.actorId, taskLeaseTable.holderId),
+            ),
+          )
           .where(
             and(
               inArray(taskLeaseTable.taskId, ids),
@@ -125,6 +136,7 @@ export async function listTrees(
           ? {
               holderName: lease.holderName,
               holderKind: lease.holderKind,
+              step: lease.step,
               expiresAt: lease.expiresAt,
             }
           : null,

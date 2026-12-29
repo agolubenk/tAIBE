@@ -14,6 +14,7 @@ export const treeParam = workspaceParam.extend({ rootId: z.string() });
 const liveLeaseSchema = z.object({
   holderName: z.string(),
   holderKind: z.string(),
+  step: z.string().nullable(),
   expiresAt: responseTimestamp,
 });
 
@@ -25,6 +26,10 @@ export const treesSchema = z
         number: z.number().nullable(),
         title: z.string(),
         status: z.string(),
+        statusName: z.string().nullable().openapi({
+          description:
+            "The column's display name. Null for tasks outside a column, such as planned ones, or a deleted column.",
+        }),
         isCompleted: z.boolean(),
         priority: z.string().nullable(),
         projectId: z.string(),
@@ -54,6 +59,10 @@ export const treeBranchesSchema = z
         number: z.number().nullable(),
         title: z.string(),
         status: z.string(),
+        statusName: z.string().nullable().openapi({
+          description:
+            "The column's display name. Null for tasks outside a column, such as planned ones, or a deleted column.",
+        }),
         projectId: z.string(),
       }),
     ),
@@ -73,6 +82,7 @@ export const leasesSchema = z
       projectName: z.string(),
       holderName: z.string(),
       holderKind: z.string(),
+      step: z.string().nullable(),
       groupKey: z.string().nullable(),
       acquiredAt: responseTimestamp,
       expiresAt: responseTimestamp,

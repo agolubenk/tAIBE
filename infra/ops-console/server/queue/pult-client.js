@@ -1,0 +1,2688 @@
+
+(function(){
+  var PRODUCTS = [];
+  var ROLES = [{ id: 'all', name: 'все' }];
+  var ITEMS = [];
+  var KINDS = [
+    { id:'decision', label:'решения' },
+    { id:'merge', label:'мёржи' },
+    { id:'server', label:'на сервере' },
+    { id:'check', label:'проверить' },
+    { id:'inbox', label:'входящие' }
+  ];
+
+  var DEF = {
+    view:'split', layout:'list-left', reports:'off',
+    order:'sections', theme:'auto', density:'comfortable',
+    page:'queue', inboxFilter:'all', metricsPeriod:'14',
+    prioMode:'auto', defaultProduct:'hr', sound:false,
+    filter:'all', query:'', showWaiting:false, showDone:false, reportKind:'kpi',
+    products:[], roles:['all']
+  };
+  var state = load();
+  var PAGE_KEYS = ['queue','inbox','dashboard','metrics','work','priorities','roadmap','epochs','settings'];
+  try { var h = (location.hash || '').replace('#',''); if (PAGE_KEYS.indexOf(h) !== -1) state.page = h; } catch(e){}
+  var chosen = null;
+  var currentId = null;
+
+  var wsEl = document.getElementById('workspace');
+  var toastsEl = document.getElementById('toasts');
+  var NOTIFS = [];
+
+  function load(){
+    var s = {}; try { s = JSON.parse(localStorage.getItem('pult-live') || '{}') || {}; } catch(e){}
+    var out = Object.assign({}, DEF, s);
+    out.done = s.done || {};
+    out.products = Array.isArray(s.products) ? s.products : [];
+    out.roles = out.roles || DEF.roles.slice();
+    out.inboxStatus = s.inboxStatus || {};
+    out.prio = s.prio || {};
+    out.prioOrder = s.prioOrder || [];
+    return out;
+  }
+  function save(){ try { localStorage.setItem('pult-live', JSON.stringify(state)); } catch(e){} }
+  function esc(s){ return String(s).replace(/[&<>"]/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]; }); }
+  var TOAST_ICONS = { success:'✓', info:'i', warn:'!', error:'✕' };
+  function toast(text, opts){
+    opts = opts || {};
+    var kind = opts.kind || 'info';
+    var el = document.createElement('div');
+    el.className = 'toast ' + kind;
+    el.setAttribute('role', kind === 'error' ? 'alert' : 'status');
+    el.innerHTML = '<span class="tico" aria-hidden="true">' + (TOAST_ICONS[kind] || 'i') + '</span>' +
+      '<span class="tx"><span class="tt">' + esc(text) + '</span>' + (opts.desc ? '<span class="td">' + esc(opts.desc) + '</span>' : '') + '</span>' +
+      (opts.action ? '<button class="tact" type="button">' + esc(opts.action.label) + '</button>' : '') +
+      '<button class="tclose" type="button" aria-label="Закрыть">✕</button>' +
+      '<i class="tprog"></i>';
+    toastsEl.appendChild(el);
+    var stack = toastsEl.querySelectorAll('.toast');
+    if (stack.length > 4){ stack[0].remove(); }
+    var duration = opts.duration || (kind === 'error' ? 6000 : kind === 'info' ? 3200 : 4000);
+    el.style.setProperty('--dur', duration + 'ms');
+    var timer = null, left = duration, startedAt = 0;
+    function close(){ clearTimeout(timer); timer = null; el.classList.add('out'); setTimeout(function(){ el.remove(); }, 170); }
+    function start(){ startedAt = Date.now(); clearTimeout(timer); timer = setTimeout(close, left); el.classList.remove('paused'); }
+    function pause(){ if (!timer) return; clearTimeout(timer); timer = null; left -= Date.now() - startedAt; el.classList.add('paused'); }
+    el.addEventListener('mouseenter', pause); el.addEventListener('mouseleave', start);
+    el.addEventListener('focusin', pause); el.addEventListener('focusout', start);
+    el.querySelector('.tclose').addEventListener('click', close);
+    var act = el.querySelector('.tact');
+    if (act) act.addEventListener('click', function(){ close(); if (opts.action.fn) opts.action.fn(); });
+    start();
+    return { close: close };
+  }
+  function notify(n){ NOTIFS.unshift({ id:'n' + Date.now(), kind:n.kind || 'info', title:n.title, desc:n.desc || '', unread:true }); if (NOTIFS.length > 12) NOTIFS.pop(); renderNotifs(); }
+  function renderNotifs(){
+    var unread = NOTIFS.filter(function(n){ return n.unread; }).length;
+    var cnt = document.getElementById('bell-cnt');
+    cnt.textContent = unread;
+    cnt.style.display = unread ? '' : 'none';
+    document.getElementById('pop-notifs').innerHTML =
+      '<div class="nh"><h4>Уведомления</h4>' + (unread ? '<button type="button" id="notifs-read">Прочитать все</button>' : '') + '</div>' +
+      (NOTIFS.length ? NOTIFS.map(function(n){
+        return '<div class="nitem' + (n.unread ? '' : ' read') + '"><span class="nd" aria-hidden="true"></span><span><span class="nt">' + esc(n.title) + '</span><span class="ns">' + esc(n.desc) + '</span></span></div>';
+      }).join('') : '<div class="nempty">Пока нет уведомлений</div>');
+    var read = document.getElementById('notifs-read');
+    if (read) read.addEventListener('click', function(){ NOTIFS.forEach(function(n){ n.unread = false; }); renderNotifs(); });
+  }
+  function applyTheme(){
+    if (state.theme === 'auto') document.documentElement.removeAttribute('data-theme');
+    else document.documentElement.setAttribute('data-theme', state.theme);
+    document.getElementById('theme-name').textContent = state.theme === 'auto' ? 'авто' : state.theme === 'dark' ? 'тёмная' : 'светлая';
+  }
+  var SEEN_KEY = 'pult-item-seen';
+  var itemSeen = (function () { try { var o = JSON.parse(localStorage.getItem(SEEN_KEY) || '{}'); return o && typeof o === 'object' ? o : {}; } catch (e) { return {}; } })();
+  function saveSeen(){ try { localStorage.setItem(SEEN_KEY, JSON.stringify(itemSeen)); } catch(e){} }
+  function markSeen(it){ if (!it.updated) return; itemSeen[it.id] = { v: it.version || 0, at: it.updatedAt || 0 }; saveSeen(); delete it.updated; }
+  var ST_LABEL = { taken: 'взял', doing: 'в работе', done: 'сделано', blocked: 'ждёт', planned: 'в плане' };
+  var MELT = {}, meltTimer = null;
+  function meltLeftOf(id){ var t0 = MELT[id]; if (!t0) return ''; var sec = Math.ceil((10000 - (Date.now() - t0)) / 1000); return sec > 0 ? 'исчезнет через ' + sec + ' с' : ''; }
+  function tickMelt(){
+    var ids = Object.keys(MELT); if (!ids.length) { if (meltTimer) { clearInterval(meltTimer); meltTimer = null; } return; }
+    var expired = false;
+    ids.forEach(function (id) { if (Date.now() - MELT[id] >= 10000) { delete MELT[id]; expired = true; } });
+    if (expired) { loadLive(); return; }
+    document.querySelectorAll('.melt-left').forEach(function (el) { el.textContent = meltLeftOf(el.dataset.meltLeft); });
+  }
+  function startMelt(){ if (!meltTimer) meltTimer = setInterval(tickMelt, 500); }
+  function done(it){ return !!(state.done[it.id] && state.done[it.id].done); }
+  function matches(it){
+    if (it.state === 'done' && !state.showDone && !MELT[it.id]) return false;
+    if (it.state !== 'done' && done(it)) return false;
+    if (state.products.indexOf(it.product) === -1) return false;
+    if (!state.showWaiting && it.scheduled && it.state !== 'done') return false;
+    if (state.filter !== 'all' && it.kind !== state.filter) return false;
+    if (state.query && (it.title + ' ' + it.text).toLowerCase().indexOf(state.query) === -1) return false;
+    return true;
+  }
+  function visible(){ return ITEMS.filter(matches); }
+  function openAll(){ return ITEMS.filter(function(it){ return it.state !== 'done' && !done(it) && state.products.indexOf(it.product) !== -1 && (state.showWaiting || !it.scheduled); }); }
+
+  /* ── верх: счётчики ─────────────────────────────────────────────── */
+  function renderCounters(){
+    var open = openAll();
+    var counts = {};
+    open.forEach(function(it){ counts[it.kind] = (counts[it.kind] || 0) + 1; });
+    document.getElementById('counters').innerHTML =
+      '<button class="ct all" type="button" data-k="all" aria-pressed="' + (state.filter === 'all') + '"><span>Все · ' + open.length + '</span></button>' +
+      KINDS.map(function(k){
+        return '<button class="ct ' + k.id + '" type="button" data-k="' + k.id + '" aria-pressed="' + (state.filter === k.id) + '"><b>' + (counts[k.id] || 0) + '</b><span>' + k.label + '</span></button>';
+      }).join('') +
+      '<button class="work-btn" id="show-done-btn" type="button" aria-pressed="' + (state.showDone) + '">' + (state.showDone ? 'Скрыть выполненные' : 'Показать выполненные') + '</button>' +
+      '<button class="work-btn" id="work-btn" type="button" aria-pressed="' + (state.reports !== 'off') + '"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/></svg>Ход работ</button>';
+    document.querySelectorAll('#counters .ct').forEach(function(b){
+      b.addEventListener('click', function(){ state.filter = b.dataset.k; save(); renderAll(); });
+    });
+    document.getElementById('show-done-btn').addEventListener('click', function(){
+      state.showDone = !state.showDone; save(); renderAll();
+    });
+    document.getElementById('work-btn').addEventListener('click', function(){
+      state.reports = state.reports === 'off' ? 'right' : 'off'; save(); renderAll();
+    });
+  }
+
+  /* ── верх: продукты и роли ──────────────────────────────────────── */
+  function renderPickers(){
+    document.getElementById('prod-cnt').textContent = state.products.length;
+    document.getElementById('pop-products').innerHTML = '<h4>Показать продукты</h4>' + PRODUCTS.map(function(p){
+      var n = ITEMS.filter(function(it){ return it.state !== 'done' && !done(it) && it.product === p.id; }).length;
+      return '<label><input type="checkbox" data-p="' + p.id + '"' + (state.products.indexOf(p.id) !== -1 ? ' checked' : '') + '><span>' + esc(p.name) + '</span><small>' + n + '</small></label>';
+    }).join('');
+    document.querySelectorAll('#pop-products input').forEach(function(cb){
+      cb.addEventListener('change', function(){
+        var id = cb.dataset.p;
+        var i = state.products.indexOf(id);
+        if (cb.checked && i === -1) state.products.push(id);
+        if (!cb.checked && i !== -1) state.products.splice(i, 1);
+        if (!state.products.length){ state.products = [id]; cb.checked = true; }
+        save(); renderAll();
+      });
+    });
+
+    document.getElementById('role-cnt').textContent = state.roles.length;
+    document.getElementById('pop-roles').innerHTML = '<h4>Настройка ролей</h4>' + ROLES.map(function(r){
+      return '<label><input type="checkbox" data-r="' + r.id + '"' + (state.roles.indexOf(r.id) !== -1 ? ' checked' : '') + '><span>' + esc(r.name) + '</span></label>';
+    }).join('') + '<h4 style="margin-top:8px">Подписывать ответы как</h4><label><input type="radio" name="as-role" checked><span>' + esc((ROLES.filter(function(r){ return r.id === state.roles[0]; })[0] || ROLES[0]).name) + '</span></label>';
+    document.querySelectorAll('#pop-roles input[data-r]').forEach(function(cb){
+      cb.addEventListener('change', function(){
+        var id = cb.dataset.r;
+        var teamIt = ITEMS.filter(function (x) { return x.id === 'd-team-split'; })[0];
+        if (teamIt) {
+          state.roles = [id]; save();
+          saveChecks(teamIt, { done: true, choice: id, note: '', at: new Date().toISOString() },
+            'Роли: ' + ((ROLES.filter(function (r) { return r.id === id; })[0] || {}).name || id));
+          return;
+        }
+        var i = state.roles.indexOf(id);
+        if (cb.checked && i === -1) state.roles.push(id);
+        if (!cb.checked && i !== -1) state.roles.splice(i, 1);
+        if (!state.roles.length){ state.roles = [id]; cb.checked = true; }
+        save(); renderAll();
+      });
+    });
+
+    ['pick-products','pick-roles','pick-notifs'].forEach(function(id){
+      var el = document.getElementById(id);
+      el.querySelector('.pill').addEventListener('click', function(e){
+        e.stopPropagation();
+        var wasOpen = el.classList.contains('open');
+        document.querySelectorAll('.picker.open').forEach(function(p){ p.classList.remove('open'); });
+        el.classList.toggle('open', !wasOpen);
+      });
+    });
+  }
+  document.addEventListener('click', function(e){
+    if (!e.target.closest('.picker')) document.querySelectorAll('.picker.open').forEach(function(p){ p.classList.remove('open'); });
+  });
+
+  /* ── левый рельс ────────────────────────────────────────────────── */
+  function renderRail(){
+    var set = function(id, v){ document.querySelectorAll('#' + id + ' button').forEach(function(b){ b.setAttribute('aria-pressed', String(b.dataset.v === v)); }); };
+    set('seg-view', state.view);
+    set('seg-layout', state.layout);
+    set('seg-reports', state.reports);
+    document.getElementById('order-name').textContent = state.order === 'sections' ? 'по разделам' : 'одной очередью';
+    document.getElementById('reports-name').textContent = state.reports === 'off' ? 'скрыт' : state.reports === 'left' ? 'слева' : 'справа';
+    var waitN = ITEMS.filter(function(it){ return !done(it) && it.scheduled; }).length;
+    document.getElementById('waiting-name').textContent = state.showWaiting ? 'показаны' : 'скрыты (' + waitN + ')';
+    document.getElementById('row-cols').style.display = state.view === 'feed' ? 'none' : '';
+  }
+
+  /* ── рабочая область ────────────────────────────────────────────── */
+  var PAGE_TITLES = { queue:'Очередь задач', inbox:'Входящие задачи и идеи', dashboard:'Дашборд', metrics:'Метрики и графики', work:'Ход работ', priorities:'Приоритеты', roadmap:'Роудмап и Гант', epochs:'Эпохи, фазы и версии', settings:'Настройки' };
+
+  function renderAll(){
+    document.body.classList.toggle('compact', state.density === 'compact');
+    document.getElementById('page-title').textContent = PAGE_TITLES[state.page] || 'Очередь задач';
+    var queuePage = state.page === 'queue';
+    document.getElementById('counters').style.display = queuePage ? '' : 'none';
+    wsEl.style.display = queuePage ? '' : 'none';
+    var pageEl = document.getElementById('page');
+    pageEl.hidden = queuePage;
+    renderNav();
+    renderRail();
+    if (queuePage){
+      renderCounters(); renderWorkspace(); pageEl.innerHTML = '';
+    } else {
+      pageEl.innerHTML = pageHtml();
+      bindPage();
+    }
+  }
+
+  function colsSpec(){
+    var cols = [];
+    if (state.view === 'feed'){
+      cols.push({ type:'feed', size:'minmax(0,1fr)' });
+    } else if (state.layout === 'single'){
+      cols.push({ type:'single', size:'minmax(0,1fr)' });
+    } else if (state.layout === 'list-left'){
+      cols.push({ type:'list', size:'380px' }, { type:'detail', size:'minmax(0,1fr)' });
+    } else {
+      cols.push({ type:'detail', size:'minmax(0,1fr)' }, { type:'list', size:'380px' });
+    }
+    if (state.reports !== 'off'){
+      var r = { type:'reports', size:'320px' };
+      if (state.reports === 'left') cols.unshift(r); else cols.push(r);
+    }
+    return cols;
+  }
+
+  function renderWorkspace(){
+    var cols = colsSpec();
+    wsEl.style.gridTemplateColumns = cols.map(function(c){ return c.size; }).join(' ');
+    var vis = visible();
+    if (currentId && !vis.some(function(it){ return it.id === currentId; })) currentId = null;
+    var single = state.view === 'split' && state.layout === 'single';
+    if (!currentId && vis.length && !single) currentId = vis[0].id;
+
+    wsEl.innerHTML = cols.map(function(c){
+      if (c.type === 'list') return '<section class="col list" aria-label="Список пунктов">' + listHtml(vis) + '</section>';
+      if (c.type === 'detail') return '<section class="col detail" aria-label="Выбранный пункт"><div class="in">' + detailHtml(vis) + '</div></section>';
+      if (c.type === 'feed') return '<section class="col feed" aria-label="Очередь одной лентой"><div class="in">' + feedHtml(vis) + '</div></section>';
+      if (c.type === 'single') return '<section class="col detail" aria-label="Один столбец"><div class="in">' + singleHtml(vis) + '</div></section>';
+      return '<section class="col reports" aria-label="Ход работ">' + reportsHtml() + '</section>';
+    }).join('');
+
+    bindWorkspace();
+  }
+
+  function listHtml(vis){
+    if (!vis.length) return '<div class="empty">По этому фильтру ничего нет.</div>';
+    if (state.order === 'sections'){
+      return KINDS.map(function(k){
+        var items = vis.filter(function(it){ return it.kind === k.id; });
+        if (!items.length) return '';
+        return '<div class="sec-h">' + k.label + ' <span class="n">' + items.length + '</span></div>' + items.map(rowHtml).join('');
+      }).join('');
+    }
+    var ordered = vis.slice().sort(function(a, b){
+      var pa = PRIO_ORDER.indexOf(prioOf(a)), pb = PRIO_ORDER.indexOf(prioOf(b));
+      if (pa !== pb) return pa - pb;
+      return (a.ord || 99) - (b.ord || 99);
+    });
+    return '<div class="sec-h">по порядку выполнения <span class="n">' + ordered.length + '</span></div>' + ordered.map(rowHtml).join('');
+  }
+  function rowHtml(it){
+    return '<button class="row k-' + it.kind + '" type="button" data-id="' + it.id + '" aria-current="' + (it.id === currentId) + '">' +
+      '<span class="ic" aria-hidden="true">' + it.icon + '</span>' +
+      '<span class="tx"><span class="ttl">' + esc(it.title) + '</span><span class="sub">' + esc(it.kindLabel) + ' · от: ' + esc(it.from) + (it.scheduled ? ' · ⏳ ждёт' : '') + '</span></span>' +
+      '<span class="age">' + esc(it.age) + '</span></button>';
+  }
+
+  function bodyHtml(it, optsCls){
+    var html = '';
+    if (it.grilling){
+      html += it.grilling.map(function(g, gi){
+        return '<div class="grill" data-g="' + gi + '" style="margin-bottom:14px"><div style="font-size:12.5px;color:var(--muted);margin-bottom:6px">' + esc(g.q) + '</div><div class="opts">' +
+          g.opts.map(function(o, oi){
+            return '<button type="button" class="opt" data-g="' + gi + '" data-o="' + oi + '" aria-pressed="false"><span class="k">' + (oi+1) + '</span><span><b>' + esc(o) + '</b></span></button>';
+          }).join('') + '</div></div>';
+      }).join('');
+    } else if (it.options){
+      html += '<div class="opts">' + it.options.map(function(o, i){
+        return '<button type="button" class="opt" data-opt="' + o.id + '" aria-pressed="false"><span class="k">' + (i+1) + '</span><span><b>' + esc(o.label) + '</b><small>' + esc(o.hint || '') + '</small></span></button>';
+      }).join('') + '</div>';
+    }
+    if (it.command) html += '<div class="codewrap"><pre>' + esc(it.command) + '</pre><button class="copy" type="button">Копировать</button></div>';
+    if (it.command2) html += '<div class="codewrap"><pre>' + esc(it.command2) + '</pre><button class="copy" type="button">Копировать</button></div>';
+    if (it.blocked && it.blocked.length) html += '<div class="pult-blocked">Сначала ответьте: ' + esc(it.blocked.join(', ')) + '</div>';
+    if (it.proto) html += '<div class="actions" style="margin-bottom:14px"><button class="btn ghost" data-proto type="button">🔗 Открыть прототип</button></div>';
+    if (it.prototypes) html += '<div class="actions" style="margin-bottom:14px">' + it.prototypes.map(function(p){
+      return '<button class="btn ghost" data-proto="' + esc(p.text) + '" type="button">🔗 ' + esc(p.text) + '</button>';
+    }).join('') + '</div>';
+    if (it.comment || it.field) html += '<textarea class="field" data-note rows="2" placeholder="' + esc(it.field || 'Комментарий: необязательно') + '"></textarea>';
+    var pickOne = !!(it.options || it.grilling);
+    var asked = state.clarify && state.clarify[it.id];
+    html += '<div class="actions"><button class="btn primary" data-confirm type="button" ' + (pickOne ? 'disabled' : '') + '>' + esc(it.confirm) + '</button>' +
+      '<button class="btn ghost" data-later type="button">Позже</button>' +
+      (!pickOne ? '<button class="btn ghost" data-clarify type="button">' + (asked ? 'Уточнение отправлено' : 'Уточнить') + '</button>' : '') +
+      '<span class="hints">' + (pickOne ? '<kbd>1</kbd>–<kbd>3</kbd> выбрать · ' : '') + '<kbd>↵</kbd> подтвердить</span></div>' +
+      '<div class="clarify" data-clarify-box hidden><textarea class="field" data-clarify-text rows="2" placeholder="Уточнение агенту — без закрытия пункта"></textarea>' +
+      '<button class="btn" data-clarify-send type="button">Отправить уточнение</button></div>';
+    return html;
+  }
+
+  function detailHtml(vis){
+    var it = vis.filter(function(x){ return x.id === currentId; })[0];
+    if (!it) return '<div class="empty">Пунктов нет — всё разобрано.</div>';
+    var meta = (it.meta || []).map(function(m){
+      var cls = /✓/.test(m) ? ' ok' : /ждёт/.test(m) ? ' wait' : '';
+      return '<span class="chip' + cls + '">' + esc(m) + '</span>';
+    }).join('');
+    return '<div class="dwrap" data-id="' + it.id + '"><div class="dk"><span class="badge ' + it.kind + '">' + it.kindLabel + '</span>' + meta + '</div>' +
+      '<h2>' + esc(it.title) + '</h2>' +
+      '<p class="txt">' + esc(it.text) + '</p>' +
+      bodyHtml(it) + '</div>';
+  }
+
+  function feedHtml(vis){
+    if (!vis.length) return '<div class="empty">По этому фильтру ничего нет.</div>';
+    return vis.map(function(it){
+      var meta = (it.meta || []).map(function(m){
+        var cls = /✓/.test(m) ? ' ok' : /ждёт/.test(m) ? ' wait' : '';
+        return '<span class="chip' + cls + '">' + esc(m) + '</span>';
+      }).join('');
+      return '<article class="feed-item" data-id="' + it.id + '">' +
+        '<div class="fk"><span class="badge ' + it.kind + '">' + it.kindLabel + '</span>' + meta + '<span style="margin-left:auto">' + esc(it.age) + '</span></div>' +
+        '<h3>' + esc(it.title) + '</h3><p>' + esc(it.text) + '</p>' + bodyHtml(it) + '</article>';
+    }).join('');
+  }
+
+  function singleHtml(vis){
+    if (currentId && vis.some(function(it){ return it.id === currentId; })){
+      return '<button class="back-btn" type="button" data-back>← К списку</button>' + detailHtml(vis);
+    }
+    return '<div class="sec-h">список пунктов <span class="n">' + vis.length + '</span></div>' + (vis.length ? vis.map(rowHtml).join('') : '<div class="empty">По этому фильтру ничего нет.</div>');
+  }
+
+  function reportsHtml(){
+    var tabs = [['kpi','Показатели'],['versions','Версии'],['pr','PR'],['gantt','Гант']];
+    var body = '';
+    if (state.reportKind === 'versions'){
+      body = '<div class="vcard"><span class="chip">Lavaeon</span><div class="vn">v1.8.3.4</div><div style="font-size:11.5px;color:var(--muted);margin-top:4px">a — глобальная, b — фичи плана, c — вне плана, d — баги</div></div>' +
+        '<div class="vcard"><span class="chip">tAIBE</span><div class="vn">v0.2.1.6</div><div style="font-size:11.5px;color:var(--muted);margin-top:4px">номер — предложение панели, владелец решает</div></div>' +
+        '<div class="vcard"><span class="chip">план</span><div style="font-size:12.5px;margin-top:4px">−0,4 недели от плана · пересчёт в 00:00 и 12:00 без ИИ</div></div>';
+    } else if (state.reportKind === 'pr'){
+      body = '<div class="wcard"><h4>Сколько PR ждали мёржа</h4><div class="big">1,3 <small>ч в среднем · цель 1</small></div><div class="spark"><i style="height:80%"></i><i style="height:60%"></i><i style="height:70%"></i><i style="height:40%"></i><i style="height:55%"></i><i class="hi" style="height:30%"></i><i style="height:25%"></i></div></div>' +
+        '<div class="wcard"><h4>Открытых PR ждут вас</h4><div class="big">1 <small>hr_helper-v2#8426</small></div></div>';
+    } else if (state.reportKind === 'gantt'){
+      body = '<div class="gantt"><h4>Диаграмма Ганта: фазы</h4><div class="g">' +
+        '<div class="gr"><span>фаза 1</span><div class="bar"><i style="left:0;width:55%;opacity:.4"></i><i class="done" style="left:0;width:40%"></i></div></div>' +
+        '<div class="gr"><span>фаза 2</span><div class="bar"><i style="left:35%;width:40%;opacity:.4"></i><i class="done" style="left:35%;width:22%"></i></div></div>' +
+        '<div class="gr"><span>фаза 3</span><div class="bar"><i style="left:60%;width:35%;opacity:.4"></i></div></div>' +
+        '<div class="gr"><span>релиз</span><div class="bar"><i style="left:90%;width:8%;background:var(--done)"></i></div></div>' +
+      '</div></div>';
+    } else {
+      body = '<div class="wcard"><h4>Ваша очередь по дням</h4><div class="big">4,2 <small>мин/день · было 9,1</small></div><div class="spark"><i style="height:30%"></i><i style="height:55%"></i><i style="height:80%"></i><i class="hi" style="height:100%"></i><i style="height:60%"></i><i style="height:45%"></i><i style="height:35%"></i></div></div>' +
+        '<div class="wcard"><h4>Закрыто за неделю</h4><div class="big">31 <small>пункт · 7 вчера</small></div><div class="spark"><i style="height:35%"></i><i style="height:50%"></i><i style="height:45%"></i><i style="height:70%"></i><i style="height:65%"></i><i class="hi" style="height:95%"></i><i style="height:85%"></i></div></div>' +
+        '<div class="wcard"><h4>Готовность по разделам</h4><div class="big">94% <small>6 из 7 разделов</small></div><div class="spark"><i style="height:60%"></i><i class="hi" style="height:92%"></i><i style="height:70%"></i><i style="height:80%"></i><i style="height:50%"></i><i class="hi" style="height:88%"></i><i class="hi" style="height:96%"></i></div></div>';
+    }
+    return '<div class="rhead"><h3>Ход работ</h3><button type="button" data-close-reports>скрыть</button></div>' +
+      '<div class="rtabs">' + tabs.map(function(t){ return '<button type="button" data-r="' + t[0] + '" aria-pressed="' + (state.reportKind === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</div>' +
+      body +
+      '<div class="rasof">на 27.12 12:30 · пересчёт в 00:00 и 12:00</div>';
+  }
+
+  /* ── привязка действий в области ────────────────────────────────── */
+  function bindWorkspace(){
+    wsEl.querySelectorAll('.row').forEach(function(b){
+      b.addEventListener('click', function(){
+        currentId = b.dataset.id;
+        renderWorkspace();
+        if (window.innerWidth <= 860 && state.view === 'split'){
+          var d = wsEl.querySelector('.col.detail');
+          if (d) d.scrollIntoView({behavior:'smooth', block:'start'});
+        }
+      });
+    });
+    var back = wsEl.querySelector('[data-back]');
+    if (back) back.addEventListener('click', function(){ currentId = null; renderWorkspace(); });
+
+    wsEl.querySelectorAll('.opt').forEach(function(b){
+      b.addEventListener('click', function(){
+        var host = b.closest('[data-id]');
+        if (b.dataset.g !== undefined){
+          host.querySelectorAll('.opt[data-g="' + b.dataset.g + '"]').forEach(function(x){ x.setAttribute('aria-pressed', 'false'); });
+          b.setAttribute('aria-pressed', 'true');
+          var cg = host.querySelector('.gcustom[data-gcustom="' + b.dataset.g + '"]');
+          if (cg) cg.value = '';
+          var all = Array.prototype.slice.call(host.querySelectorAll('.grill')).every(function(g){
+            if (g.querySelector('.opt[aria-pressed="true"]')) return true;
+            var inp = g.querySelector('.gcustom');
+            return !!(inp && inp.value.trim());
+          });
+          chosen = all ? 'grill' : null;
+        } else {
+          host.querySelectorAll('.opt[data-opt]').forEach(function(x){ x.setAttribute('aria-pressed', 'false'); });
+          b.setAttribute('aria-pressed', 'true');
+          chosen = b.dataset.opt;
+        }
+        var c = host.querySelector('[data-confirm]');
+        if (c) c.disabled = !chosen;
+      });
+    });
+    wsEl.querySelectorAll('.copy').forEach(function(btn){
+      btn.addEventListener('click', function(){
+        var t = btn.closest('.codewrap').querySelector('pre').textContent;
+        (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(function(){ toast('Команда скопирована', { kind:'success', duration:2200 }); }, function(){ toast('Скопируйте командой ⌘C', { kind:'warn' }); });
+      });
+    });
+    wsEl.querySelectorAll('[data-proto]').forEach(function(b){
+      b.addEventListener('click', function(){ openProto(b.dataset.proto || 'Прототип'); });
+    });
+    wsEl.querySelectorAll('[data-clarify]').forEach(function(btn){
+      btn.addEventListener('click', function(){
+        var host = btn.closest('[data-id]');
+        var box = host && host.querySelector('[data-clarify-box]');
+        if (box) box.hidden = !box.hidden;
+      });
+    });
+    wsEl.querySelectorAll('[data-clarify-send]').forEach(function(btn){
+      btn.addEventListener('click', function(){
+        var host = btn.closest('[data-id]');
+        var it = ITEMS.filter(function(x){ return x.id === host.dataset.id; })[0];
+        var ta = host.querySelector('[data-clarify-text]');
+        var text = ta ? ta.value.trim() : '';
+        if (!text){ toast('Напишите уточнение', { kind:'warn', duration:2400 }); return; }
+        state.clarify = state.clarify || {};
+        state.clarify[it.id] = text;
+        save(); toast('Уточнение отправлено агенту', { kind:'success', desc:'Пункт остаётся открытым до ответа.' });
+        renderWorkspace();
+      });
+    });
+    wsEl.querySelectorAll('.rtabs button').forEach(function(b){
+      b.addEventListener('click', function(){ state.reportKind = b.dataset.r; save(); renderWorkspace(); });
+    });
+    wsEl.querySelectorAll('[data-confirm]').forEach(function(btn){
+      btn.addEventListener('click', function(){
+        var host = btn.closest('[data-id]');
+        var it = ITEMS.filter(function(x){ return x.id === host.dataset.id; })[0];
+        var note = host.querySelector('[data-note]');
+        var prevDone = state.done[it.id];
+        state.done[it.id] = { done:true, choice:chosen, note: note ? note.value.trim() : '', at:Date.now() };
+        chosen = null; save();
+        var vis = visible();
+        if (it.id === currentId) currentId = vis.length ? vis[0].id : null;
+        renderAll();
+        notify({ kind:'success', title: it.kindLabel + ' · отмечено', desc: it.title });
+        toast(it.kindLabel + ' · отмечено', { kind:'success', desc: it.title, action:{ label:'Отменить', fn:function(){
+          if (prevDone) state.done[it.id] = prevDone; else delete state.done[it.id];
+          currentId = it.id; save(); renderAll();
+        } } });
+      });
+    });
+    wsEl.querySelectorAll('[data-later]').forEach(function(btn){
+      btn.addEventListener('click', function(){
+        var host = btn.closest('[data-id]');
+        var vis = visible(); var i = vis.findIndex(function(x){ return x.id === host.dataset.id; });
+        if (vis.length > 1){ currentId = vis[(i + 1) % vis.length].id; renderWorkspace(); }
+        toast('Оставили на потом', { kind:'info', desc:'Пункт вернётся в очередь.' });
+      });
+    });
+    var closeRep = wsEl.querySelector('[data-close-reports]');
+    if (closeRep) closeRep.addEventListener('click', function(){ state.reports = 'off'; save(); renderAll(); });
+  }
+
+  /* ── рельс: действия и настройки ────────────────────────────────── */
+  document.getElementById('rail').addEventListener('click', function(e){
+    var btn = e.target.closest('[data-act]'); if (!btn) return;
+    var act = btn.dataset.act;
+    if (act === 'theme'){
+      state.theme = state.theme === 'auto' ? 'dark' : state.theme === 'dark' ? 'light' : 'auto';
+      save(); applyTheme(); toast('Тема: ' + (state.theme === 'auto' ? 'как в системе' : state.theme === 'dark' ? 'тёмная' : 'светлая'), { kind:'info', duration:2200 });
+    } else if (act === 'order'){
+      state.order = state.order === 'sections' ? 'queue' : 'sections'; save(); renderAll();
+      toast('Очередь: ' + (state.order === 'sections' ? 'по разделам' : 'одной очередью'), { kind:'info', duration:2400 });
+    } else if (act === 'reports'){
+      state.reports = state.reports === 'off' ? 'right' : 'off'; save(); renderAll();
+    } else if (act === 'waiting'){
+      state.showWaiting = !state.showWaiting; save(); renderAll();
+      toast(state.showWaiting ? 'Показаны ожидающие' : 'Ожидающие скрыты', { kind:'info', desc: state.showWaiting ? 'Пункты с отложенной датой видны в списке.' : 'Вернутся в список по расписанию.' });
+    } else if (act === 'compose') openDlg('compose');
+    else if (act === 'memos') openDlg('memos');
+    else if (act === 'howto') openDlg('howto');
+    else if (act === 'agents') openDlg('agents');
+  });
+  document.getElementById('rail').addEventListener('click', function(e){
+    var b = e.target.closest('[data-nav]'); if (!b) return;
+    state.page = b.dataset.nav; save(); renderAll();
+    document.getElementById('rail').classList.remove('open');
+    try { if (location.hash !== '#' + state.page) history.replaceState(null, '', '#' + state.page); } catch(e){}
+    try { window.scrollTo(0, 0); } catch(e){}
+  });
+  document.querySelectorAll('#seg-view button').forEach(function(b){
+    b.addEventListener('click', function(){ state.view = b.dataset.v; save(); renderAll(); });
+  });
+  document.querySelectorAll('#seg-layout button').forEach(function(b){
+    b.addEventListener('click', function(){ state.layout = b.dataset.v; if (state.layout === 'single') currentId = null; save(); renderAll(); });
+  });
+  document.querySelectorAll('#seg-view button').forEach(function(b){
+    b.addEventListener('click', function(){ if (b.dataset.v === 'feed') currentId = null; });
+  });
+  document.querySelectorAll('#seg-reports button').forEach(function(b){
+    b.addEventListener('click', function(){ state.reports = b.dataset.v; save(); renderAll(); });
+  });
+
+  /* ── диалоги рельса ─────────────────────────────────────────────── */
+  var dlg = document.getElementById('dlg');
+  var DIALOGS = {
+    compose: { title:'Поставить задачу', lead:'Пункт появится во «Входящих» — его возьмёт агент-сессия. Тип, срочность и важность подобраны по тексту: поправьте, если не так.',
+      body:'<textarea class="field" id="cmp-text" rows="4" placeholder="Ошибка, идея или задача…"></textarea>' +
+        '<div style="display:flex;gap:16px;flex-wrap:wrap;margin-bottom:12px">' +
+          '<div><div class="cmp-l">Тип</div><div data-cmp="type">' + dim([['bug','🐞 ошибка'],['idea','💡 идея'],['task','📝 задача'],['alert','🚨 алерт']], 'task') + '</div></div>' +
+          '<div><div class="cmp-l">Срочность</div><div data-cmp="urg">' + dim([['now','⚡ сейчас'],['queue','🗂 в очередь']], 'queue') + '</div></div>' +
+          '<div><div class="cmp-l">Важность</div><div data-cmp="sev">' + dim([['critical','🔴 критично'],['high','🟠 высокая'],['medium','средняя'],['low','низкая']], 'medium') + '</div></div>' +
+        '</div>' +
+        '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn primary" id="cmp-send" type="button">Поставить</button><label class="btn ghost" style="cursor:pointer">📎 Прикрепить<input type="file" id="cmp-files" multiple hidden></label><span style="color:var(--muted);font-size:12px">📎 до 10 файлов, 20 МБ · картинки, PDF, docx, xlsx, текст/лог</span></div>' },
+    memos: { title:'Памятки', lead:'Короткие шпаргалки, которые агенты держат под рукой.',
+      body:'<div class="memo"><b>Вливание PR</b>Только владелец жмёт «Влить». Агент готовит PR и ждёт.</div><div class="memo"><b>Ответы в очереди</b>Один пункт — один ответ. Комментарий можно оставить любой.</div><div class="memo"><b>Прототипы</b>HTML кладётся в раздачу консоли, кнопка «Прототип» открывает его в окне.</div>' },
+    howto: { title:'Как пользоваться очередью', lead:'Очередь — только то, что требует вас.',
+      body:'<ol><li>Слева выберите пункт — справа откроются детали и действия.</li><li>Ответьте: вариант, галочка «Влил» / «Выполнил» или комментарий.</li><li>Счётчики вверху фильтруют по типу, поиск ищет по названию.</li><li>Вид «Одна лента» убирает список и показывает только карточки.</li><li>«Ход работ» открывается колонкой слева или справа — или прячется.</li></ol><p style="color:var(--muted);font-size:13px">Горячие клавиши: <code>j</code>/<code>k</code> — по списку, <code>1</code>–<code>3</code> — вариант, <code>↵</code> — подтвердить.</p>' },
+    agents: { title:'Инструкции для агентов', lead:'Что агент делает с очередью, а что — нет.',
+      body:'<div class="memo"><b>Писать в очередь</b><code>oq_put</code> — создать пункт, <code>oq_patch</code> — обновить. Один пункт — одна карточка.</div><div class="memo"><b>Нельзя</b>Отвечать за владельца, менять его ответы, вливать код в main.</div><div class="memo"><b>Прототипы</b><code>/api/public/prototypes/&lt;name&gt;.html</code> — и ссылка в <code>data.prototypes</code>.</div>' }
+  };
+  function dim(opts, def){
+    return opts.map(function(o){
+      return '<button class="cmp-chip" type="button" data-v="' + o[0] + '" aria-pressed="' + (o[0] === def) + '">' + o[1] + '</button>';
+    }).join('');
+  }
+  function openProto(title){
+    dlg.innerHTML = '<div class="panel" style="width:min(760px,100%)"><div class="ph"><h3>' + esc(title) + '</h3><button class="close" type="button" data-close>✕</button></div>' +
+      '<p class="lead">Прототип открывается во встроенном окне из раздачи консоли — /api/public/prototypes/.</p>' +
+      '<div style="border:1px solid var(--line);border-radius:12px;background:var(--surface-2);height:220px;display:grid;place-items:center;color:var(--muted);font-size:13px">Здесь откроется HTML прототипа</div>' +
+      '<div class="actions" style="margin-top:12px"><a class="btn" href="#" onclick="return false">Открыть в новой вкладке</a></div></div>';
+    dlg.classList.add('open');
+    dlg.querySelector('[data-close]').addEventListener('click', closeDlg);
+  }
+  function openDlg(kind){
+    var d = DIALOGS[kind];
+    dlg.innerHTML = '<div class="panel"><div class="ph"><h3>' + d.title + '</h3><button class="close" type="button" data-close>✕</button></div>' +
+      '<p class="lead">' + d.lead + '</p>' + d.body + '</div>';
+    dlg.classList.add('open');
+    var cl = dlg.querySelector('[data-close]'); if (cl) cl.addEventListener('click', closeDlg);
+    if (kind === 'compose'){
+      dlg.querySelectorAll('.cmp-chip').forEach(function(b){
+        b.addEventListener('click', function(){
+          b.parentNode.querySelectorAll('.cmp-chip').forEach(function(x){ x.setAttribute('aria-pressed', 'false'); });
+          b.setAttribute('aria-pressed', 'true');
+        });
+      });
+      dlg.querySelector('#cmp-send').addEventListener('click', function(){
+        var ta = dlg.querySelector('#cmp-text');
+        var text = ta.value.trim() || 'Без описания';
+        var pick = function(sel){ return dlg.querySelector('[data-cmp="' + sel + '"] .cmp-chip[aria-pressed="true"]'); };
+        var t = pick('type'), u = pick('urg'), sv = pick('sev');
+        var id = 'i' + Date.now();
+        ITEMS.unshift({
+          id:id, ord: 0, kind:'inbox', kindLabel:'Входящее', icon:'!', age:'сейчас', product: state.products[0] || 'hr', from:'вы',
+          title: text.slice(0, 120), text:'Поставлено из очереди: ' + text,
+          meta:[t ? t.textContent : '📝 задача', u ? u.textContent : '🗂 в очередь', sv ? sv.textContent : 'средняя'],
+          confirm:'Принять'
+        });
+        INBOX.unshift({
+          id:'ib' + Date.now(), type:(t && /ошибка/.test(t.textContent)) ? 'bug' : (t && /идея/.test(t.textContent)) ? 'idea' : (t && /алерт/.test(t.textContent)) ? 'alert' : 'task',
+          title: text.slice(0, 120), text:'Поставлено из очереди: ' + text,
+          product: state.defaultProduct || state.products[0] || 'hr', from:'владелец', at:'сейчас',
+          sev:(sv && /критич/.test(sv.textContent)) ? 'critical' : (sv && /высок/i.test(sv.textContent)) ? 'high' : (sv && /низк/.test(sv.textContent)) ? 'low' : 'medium',
+          urg:(u && /сейчас/.test(u.textContent)) ? 'now' : 'queue', status:'new'
+        });
+        state.inboxFilter = 'all';
+        state.filter = 'all';
+        currentId = id;
+        save(); closeDlg();
+        notify({ kind:'info', title:'Задача поставлена во «Входящие»', desc:text.slice(0, 60) });
+        toast('Задача поставлена во «Входящие»', { kind:'success', desc:'Агент-сессия возьмёт её в работу.', action:{ label:'Открыть', fn:function(){ currentId = id; renderAll(); } } });
+        renderAll();
+      });
+    }
+    var ok = dlg.querySelector('[data-dlg-ok]');
+    if (ok) ok.addEventListener('click', function(){ closeDlg(); toast('Готово'); });
+  }
+  function closeDlg(){ dlg.classList.remove('open'); dlg.innerHTML = ''; }
+  dlg.addEventListener('click', function(e){ if (e.target === dlg) closeDlg(); });
+  document.addEventListener('keydown', function(e){ if (e.key === 'Escape') closeDlg(); });
+
+  /* ── поиск, меню на телефоне, клавиатура ────────────────────────── */
+  document.getElementById('q').addEventListener('input', function(e){ state.query = e.target.value.trim().toLowerCase(); if (state.page === 'queue'){ renderWorkspace(); renderCounters(); } else if (state.page === 'inbox'){ renderAll(); } });
+  document.getElementById('hamb').addEventListener('click', function(){ document.getElementById('rail').classList.toggle('open'); });
+  document.addEventListener('click', function(e){
+    var rail = document.getElementById('rail');
+    if (rail.classList.contains('open') && !e.target.closest('.rail') && !e.target.closest('#hamb')) rail.classList.remove('open');
+  });
+
+  document.addEventListener('keydown', function(e){
+    if (dlg.classList.contains('open')) return;
+    if (state.page !== 'queue') return;
+    var t = e.target;
+    if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT')) return;
+    var vis = visible(); if (!vis.length) return;
+    var i = vis.findIndex(function(x){ return x.id === currentId; });
+    if (e.key === 'j'){ currentId = vis[Math.min(i + 1, vis.length - 1)].id; renderWorkspace(); }
+    else if (e.key === 'k'){ currentId = vis[Math.max(i - 1, 0)].id; renderWorkspace(); }
+    else if (e.key === 'Enter'){ var c = wsEl.querySelector('[data-confirm]'); if (c && !c.disabled){ e.preventDefault(); c.click(); } }
+    else if (e.key >= '1' && e.key <= '3'){ var opt = wsEl.querySelectorAll('.details .opt, .opts .opt')[+e.key - 1]; if (opt) opt.click(); }
+  });
+
+  /* ── страницы «Пульта»: входящие, дашборд, метрики, приоритеты, роудмап, настройки ── */
+  var INBOX = [];
+  var IB_TYPES = { idea:'💡 идея', task:'📝 задача', bug:'🐞 ошибка', alert:'🚨 алерт' };
+  var IB_STATUS = { 'new':'новая', later:'отложено', done:'принято' };
+  var SEV_LABEL = { critical:'🔴 критично', high:'🟠 высокая', medium:'средняя', low:'низкая' };
+  var URG_LABEL = { now:'⚡ сейчас', queue:'🗂 в очередь' };
+
+  var PRIO_LABEL = { urgent:'срочно', high:'высокий', medium:'средний', low:'низкий' };
+  var PRIO_ORDER = ['urgent','high','medium','low'];
+
+  var WEEK_LABELS = ['23.11','30.11','07.12','14.12','21.12','28.12','04.01','11.01'];
+  var ROADMAP = [];
+  var MILESTONES = [];
+
+  function renderNav(){
+    document.querySelectorAll('#nav [data-nav]').forEach(function(b){
+      if (b.dataset.nav === state.page) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+    });
+    var cnt = document.getElementById('nav-inbox-cnt');
+    if (cnt) cnt.textContent = INBOX.filter(function(x){ return inboxStatus(x) === 'new'; }).length;
+  }
+
+  function inboxStatus(it){ return it.status || 'new'; }
+  function prodName(id){ var p = PRODUCTS.filter(function(x){ return x.id === id; })[0]; return p ? p.name : id; }
+
+  function svgLines(series, opts){
+    opts = opts || {};
+    var w = 360, h = 120, padL = 24, padR = 8, padT = 8, padB = 18;
+    var all = []; series.forEach(function(s){ all = all.concat(s.vals); });
+    var max = Math.max.apply(null, all) || 1;
+    var n = series[0].vals.length;
+    function X(i){ return padL + i * (w - padL - padR) / Math.max(1, n - 1); }
+    function Y(v){ return h - padB - v * (h - padT - padB) / max; }
+    var grid = [];
+    for (var g = 0; g <= 3; g++){
+      var gy = (padT + g * (h - padT - padB) / 3).toFixed(1);
+      grid.push('<line x1="' + padL + '" y1="' + gy + '" x2="' + (w - padR) + '" y2="' + gy + '" stroke="var(--line)" stroke-width="1"/>' +
+        '<text x="' + (padL - 4) + '" y="' + (+gy + 3) + '" font-size="8.5" fill="var(--muted)" text-anchor="end">' + Math.round(max * (3 - g) / 3) + '</text>');
+    }
+    var lines = series.map(function(s){
+      var pts = s.vals.map(function(v, i){ return X(i).toFixed(1) + ',' + Y(v).toFixed(1); }).join(' ');
+      var area = pts + ' ' + X(n - 1).toFixed(1) + ',' + (h - padB) + ' ' + X(0).toFixed(1) + ',' + (h - padB);
+      var dots = s.vals.map(function(v, i){ return '<circle cx="' + X(i).toFixed(1) + '" cy="' + Y(v).toFixed(1) + '" r="2.1" fill="' + s.color + '"/>'; }).join('');
+      return (s.area ? '<polygon points="' + area + '" fill="' + s.color + '" opacity=".08"/>' : '') +
+        '<polyline points="' + pts + '" fill="none" stroke="' + s.color + '" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>' + dots;
+    }).join('');
+    var labels = (opts.labels || []).map(function(l, i){
+      if (opts.labels.length > 8 && i % 2) return '';
+      return '<text x="' + X(i).toFixed(1) + '" y="' + (h - 4) + '" font-size="8.5" fill="var(--muted)" text-anchor="middle">' + esc(l) + '</text>';
+    }).join('');
+    return '<svg class="chart" viewBox="0 0 ' + w + ' ' + h + '" role="img" aria-label="' + esc(opts.label || 'График') + '">' + grid.join('') + lines + labels + '</svg>';
+  }
+
+  function hbars(rows){
+    return '<div class="bars">' + rows.map(function(r){
+      return '<div class="bar-row"><span>' + esc(r.label) + '</span><span class="track"><span class="fill ' + (r.cls || '') + '" style="width:' + Math.min(100, Math.round(r.value / r.max * 100)) + '%"></span></span><b>' + r.value + '</b></div>';
+    }).join('') + '</div>';
+  }
+
+  /* ── HTML страниц ───────────────────────────────────────────────── */
+  function pageHtml(){
+    if (state.page === 'inbox') return inboxHtml();
+    if (state.page === 'dashboard') return dashboardHtml();
+    if (state.page === 'metrics') return metricsHtml();
+    if (state.page === 'work') return workHtml();
+    if (state.page === 'priorities') return prioritiesHtml();
+    if (state.page === 'roadmap') return roadmapHtml();
+    if (state.page === 'epochs') return epochsHtml();
+    if (state.page === 'settings') return settingsHtml();
+    return '';
+  }
+
+  function inboxHtml(){
+    var open = INBOX.filter(function(x){ return inboxStatus(x) === 'new'; });
+    var list = INBOX.filter(function(x){
+      var s = inboxStatus(x);
+      if (state.inboxFilter === 'open' && s !== 'new') return false;
+      if (state.inboxFilter !== 'all' && state.inboxFilter !== 'open' && x.type !== state.inboxFilter) return false;
+      if (state.query && (x.title + ' ' + x.text).toLowerCase().indexOf(state.query) === -1) return false;
+      return true;
+    });
+    var tab = function(id, label){
+      return '<button class="tab" type="button" data-tab="' + id + '" aria-pressed="' + (state.inboxFilter === id) + '">' + label + '</button>';
+    };
+    var countType = function(t){ return INBOX.filter(function(x){ return x.type === t && inboxStatus(x) === 'new'; }).length; };
+    var cards = list.length ? '<div class="ib-grid">' + list.map(function(x){
+      var s = inboxStatus(x);
+      var actions = '<button class="btn" type="button" data-ib-open="' + x.id + '">Открыть</button>' + (s === 'new' ?
+        '<button class="btn primary" type="button" data-ib="work" data-id="' + x.id + '">Взять в работу</button>' +
+        '<button class="btn" type="button" data-ib="queue" data-id="' + x.id + '">В очередь</button>' +
+        '<button class="btn" type="button" data-ib="later" data-id="' + x.id + '">Потом</button>' +
+        '<button class="btn" type="button" data-ib="reject" data-id="' + x.id + '">Отклонить</button>' :
+        '<span style="font-size:12px;color:var(--muted)">' + esc(IB_STATUS[s] || s) + ' · можно вернуть кнопкой «Очередь»</span>' +
+        (s === 'reject' ? '<button class="btn" type="button" data-ib="queue" data-id="' + x.id + '">В очередь</button>' : ''));
+      return '<article class="ib-card" data-ib-card="' + x.id + '" data-ib-open="' + x.id + '">' +
+        '<div class="ib-top"><span class="badge-p ' + (x.sev === 'critical' ? 'urgent' : x.sev === 'high' ? 'high' : x.sev === 'low' ? 'low' : 'medium') + '">' + esc(IB_TYPES[x.type]) + '</span>' +
+        '<span class="badge-p low">' + esc(prodName(x.product)) + '</span>' +
+        '<span class="ib-status">' + esc(IB_STATUS[s] || s) + ' · ' + esc(x.at) + '</span></div>' +
+        '<h3>' + esc(x.title) + '</h3><p>' + esc(x.text) + '</p>' +
+        '<div style="font-size:11.5px;color:var(--muted)">от: ' + esc(x.from) + ' · ' + esc(SEV_LABEL[x.sev] || x.sev) + ' · ' + esc(URG_LABEL[x.urg] || x.urg) + '</div>' +
+        '<div class="ib-actions">' + actions + '</div></article>';
+    }).join('') + '</div>' : '<div class="pcard"><div class="empty">Под этот фильтр ничего не попало.</div></div>';
+
+    return '<div class="page-hero"><div><h2>Входящие задачи и идеи</h2>' +
+      '<p>Всё, что пришло в консоль: алерты мониторинга, идеи, баги и задачи. Отсюда пункт уходит в работу, в общую очередь или отклоняется — исход виден в фильтрах.</p></div>' +
+      '<div class="sp"><button class="btn primary" type="button" data-compose>Поставить задачу</button></div></div>' +
+      '<div class="kpis">' +
+        '<div class="kpi"><div class="k">Ждут разбора</div><div class="v">' + open.length + '<small>из ' + INBOX.length + '</small></div><div class="d"><span class="up">новые за 24 ч: ' + INBOX.filter(function(x){ return /ч|сейчас|41/.test(x.at) && inboxStatus(x) === 'new'; }).length + '</span></div></div>' +
+        '<div class="kpi"><div class="k">Идеи</div><div class="v">' + countType('idea') + '<small>новых</small></div><div class="d">ждём решения владельца</div></div>' +
+        '<div class="kpi"><div class="k">Ошибки</div><div class="v">' + countType('bug') + '<small>новых</small></div><div class="d">из них с алертом: ' + countType('alert') + '</div></div>' +
+        '<div class="kpi"><div class="k">Задачи</div><div class="v">' + countType('task') + '<small>новых</small></div><div class="d">плановые проверки</div></div>' +
+      '</div>' +
+      '<div class="tabs">' +
+        tab('all', 'Все · ' + INBOX.length) + tab('open', 'Ждут разбора · ' + open.length) +
+        tab('idea', '💡 Идеи · ' + countType('idea')) + tab('bug', '🐞 Ошибки · ' + countType('bug')) +
+        tab('task', '📝 Задачи · ' + countType('task')) + tab('alert', '🚨 Алерты · ' + countType('alert')) +
+      '</div>' + cards +
+      '<div class="dgrid"><div class="pcard"><h3>Откуда приходят входящие</h3><p class="sub">Источники и правило: ничего не теряется, у каждого пункта есть исход.</p>' +
+        '<table class="tbl"><thead><tr><th>Источник</th><th>Что приносит</th><th class="num">За сутки</th></tr></thead><tbody>' +
+        '<tr><td>Мониторинг</td><td>алерты контейнеров, сертификатов, рестартов</td><td class="num">2</td></tr>' +
+        '<tr><td>Агенты и контроль</td><td>идеи и follow-up после сессий</td><td class="num">4</td></tr>' +
+        '<tr><td>Владелец</td><td>задачи кнопкой «Поставить задачу»</td><td class="num">1</td></tr>' +
+        '<tr><td>Шаблоны проверок</td><td>плановые пункты «проверить руками»</td><td class="num">1</td></tr></tbody></table></div>' +
+        '<div class="pcard"><h3>Как разбирать входящие</h3><p class="sub">Порядок для ролей и агентов.</p>' +
+        '<div class="set-row2"><span>Срочно + критично<small>сразу в работу, владельцу — уведомление</small></span><span class="badge-p urgent">в работу</span></div>' +
+        '<div class="set-row2"><span>Идея без срока<small>накапливается в очереди идей, раз в неделю смотрим</small></span><span class="badge-p medium">в очередь</span></div>' +
+        '<div class="set-row2"><span>Плановое<small>уходит в «Потом» с датой возврата</small></span><span class="badge-p low">потом</span></div>' +
+        '<div class="set-row2"><span>Дубль или неактуально<small>отклоняется с причиной, не удаляется</small></span><span class="badge-p low">отклонить</span></div></div></div>';
+  }
+
+  function dashboardHtml(){
+    var open = openAll();
+    var byKind = {}; OPEN_KINDS.forEach(function(k){ byKind[k] = open.filter(function(it){ return it.kind === k; }).length; });
+    var maxKind = Math.max.apply(null, KINDS.map(function(k){ return byKind[k.id] || 0; })) || 1;
+    var flow = svgLines([
+      { vals:[4,3,5,4,6,5,3,7,4,6,5,4,6,5], color:'var(--accent)', area:true },
+      { vals:[3,2,4,1,5,3,4,6,5,4,7,3,4,5], color:'var(--done)' }
+    ], { labels:['14.12','15.12','16.12','17.12','18.12','19.12','20.12','21.12','22.12','23.12','24.12','25.12','26.12','27.12'], label:'Поток задач за 14 дней' });
+    return '<div class="page-hero"><div><h2>Дашборд очереди</h2>' +
+      '<p>Сводка по всей очереди: сколько открыто, что ждёт ответа владельца, как идёт поток и что требует внимания прямо сейчас.</p></div>' +
+      '<div class="sp"><button class="btn" type="button" data-nav-jump="metrics">Метрики и графики</button><button class="btn" type="button" data-nav-jump="roadmap">Роудмап</button></div></div>' +
+      '<div class="kpis">' +
+        '<div class="kpi"><div class="k">Открыто в очереди</div><div class="v">' + open.length + '<small>пунктов</small></div><div class="d"><span class="down">+3 к вчера</span></div></div>' +
+        '<div class="kpi"><div class="k">Ждут ответа владельца</div><div class="v">' + open.filter(function(it){ return it.kind === 'decision' || it.kind === 'inbox'; }).length + '<small>решения</small></div><div class="d">среднее ожидание 2 ч 40 м</div></div>' +
+        '<div class="kpi"><div class="k">В работе у агентов</div><div class="v">7<small>сессий</small></div><div class="d"><span class="up">4 закрылись за час</span></div></div>' +
+        '<div class="kpi"><div class="k">Закрыто за неделю</div><div class="v">18<small>пунктов</small></div><div class="d"><span class="up">+12% к прошлой</span></div></div>' +
+        '<div class="kpi"><div class="k">Среднее время ответа</div><div class="v">3,2<small>ч</small></div><div class="d"><span class="up">−25 мин</span></div></div>' +
+        '<div class="kpi"><div class="k">Аптайм сервисов</div><div class="v">99,4<small>%</small></div><div class="d">2 инцидента за месяц</div></div>' +
+      '</div>' +
+      '<div class="dgrid">' +
+        '<div class="pcard"><h3>Поток задач, 14 дней</h3><p class="sub">Поступило и закрыто. Пунктир — средняя за период.</p>' + flow +
+          '<div class="legend"><span><i></i>поступило</span><span><i class="g"></i>закрыто</span></div></div>' +
+        '<div class="pcard"><h3>Очередь по типам</h3><p class="sub">Сколько открытых пунктов в каждом разделе.</p>' +
+          hbars(KINDS.map(function(k){ return { label: k.label, value: byKind[k.id] || 0, max: maxKind, cls: k.id === 'decision' ? '' : k.id === 'merge' ? 'g' : k.id === 'server' ? 'o' : k.id === 'check' ? 'r' : '' }; })) +
+          '<div class="legend"><span><i></i>решения</span><span><i class="g"></i>мёржи</span><span><i class="o"></i>сервер</span><span><i class="r"></i>проверки</span></div></div>' +
+      '</div>' +
+      '<div class="dgrid3">' +
+        '<div class="pcard"><h3>По продуктам</h3><p class="sub">Открытые пункты и доля месяца.</p>' +
+          hbars(PRODUCTS.map(function(p, i){
+            var n = open.filter(function(it){ return it.product === p.id; }).length;
+            return { label: p.name, value: n, max: Math.max(1, open.length), cls: ['', 'g', 'o'][i % 3] };
+          })) + '</div>' +
+        '<div class="pcard"><h3>Требует внимания</h3><p class="sub">Просрочки и блокеры.</p>' +
+          '<div class="set-row2"><span>Решение по очереди MCP-хаба<small>ждёт 2 ч · важность высокая</small></span><span class="badge-p high">решение</span></div>' +
+          '<div class="set-row2"><span>Алерт deploy-contabo<small>2 рестарта за 10 минут</small></span><span class="badge-p urgent">срочно</span></div>' +
+          '<div class="set-row2"><span>Проверка липкой шапки на iPhone<small>ждёт счётчик 1 ч</small></span><span class="badge-p medium">проверить</span></div>' +
+          '<div class="set-row2"><span>Мёрж hr_helper-v2#8426<small>CI зелёный, ревью без замечаний</small></span><span class="badge-p high">мёрж</span></div></div>' +
+        '<div class="pcard"><h3>Последние события</h3><p class="sub">Что происходило в очереди.</p>' +
+          '<table class="tbl"><tbody>' +
+          '<tr><td>12:15</td><td>Деплой консоли завершён</td></tr>' +
+          '<tr><td>11:48</td><td>Агент закрыл OPSP-31, запись в DONE</td></tr>' +
+          '<tr><td>11:02</td><td>Прототип «Пульт» опубликован в раздаче</td></tr>' +
+          '<tr><td>10:30</td><td>Владелец одобрил мёрж #8426</td></tr>' +
+          '<tr><td>09:41</td><td>Алерт: deploy-contabo, 2 рестарта</td></tr></tbody></table></div>' +
+      '</div>' +
+      '<div class="dgrid">' +
+        '<div class="pcard"><h3>Пульс по дням недели</h3><p class="sub">Когда владелец чаще всего отвечает — видно, куда ставить дайджест.</p>' +
+          hbars([['Пн','20'],['Вт','26'],['Ср','22'],['Чт','30'],['Пт','34'],['Сб','9'],['Вс','6']].map(function(x, i){
+            return { label: x[0], value: +x[1], max: 34, cls: i === 4 ? '' : i < 4 ? 'g' : 'o' };
+          })) + '</div>' +
+        '<div class="pcard"><h3>Состав очереди</h3><p class="sub">Открытые пункты по типам.</p>' +
+          donutHtml(KINDS.map(function(k, i){ return { label: k.label, value: byKind[k.id] || 0, color: ['var(--accent)','var(--done)','var(--deploy)','var(--warn)','#8b5cf6'][i % 5] }; }).filter(function(p){ return p.value > 0; }), 'открытых') + '</div>' +
+      '</div>' +
+      '<div class="dgrid">' +
+        '<div class="pcard"><h3>Когда приходит работа</h3><p class="sub">Плотность событий по дням недели и двум часам.</p>' + heatmapHtml() + '</div>' +
+        '<div class="pcard"><h3>Стоимость сессий за неделю</h3><p class="sub">Демо-оценка по ролям, часы агентов.</p>' + stackHtml(roleWorkRows(), ROLE_LEGEND) + '</div>' +
+      '</div>';
+  }
+
+  var OPEN_KINDS = KINDS.map(function(k){ return k.id; });
+
+  function metricsHtml(){
+    var per = state.metricsPeriod;
+    var days = per === '7' ? ['21.12','22.12','23.12','24.12','25.12','26.12','27.12'] :
+               per === '30' ? ['28.11','01.12','04.12','07.12','10.12','13.12','16.12','19.12','22.12','25.12','27.12'] :
+               ['14.12','15.12','16.12','17.12','18.12','19.12','20.12','21.12','22.12','23.12','24.12','25.12','26.12','27.12'];
+    var flow = per === '7' ? [4,3,5,6,4,7,5] : per === '30' ? [3,4,3,5,6,4,5,4,6,5,4] : [4,3,5,4,6,5,3,7,4,6,5,4,6,5];
+    var closed = per === '7' ? [3,2,4,5,3,6,4] : per === '30' ? [3,3,2,4,5,3,4,4,5,5,4] : [3,2,4,1,5,3,4,6,5,4,7,3,4,5];
+    var resp = per === '7' ? [2.4,2.8,2.1,3.0,2.6,1.9,2.2] : per === '30' ? [3.4,3.1,2.9,3.0,2.6,2.8,2.4,2.5,2.2,2.4,2.2] : [3.8,3.4,3.1,3.6,3.0,2.8,2.6,3.1,2.4,2.7,2.2,2.5,2.3,2.2];
+    var sessions = per === '7' ? [6,7,5,8,6,9,7] : per === '30' ? [5,6,7,5,6,5,7,6,7,6,7] : [5,6,7,6,8,7,6,9,8,7,10,8,7,8];
+    var deploys = per === '7' ? [2,1,3,2,4,2,3] : per === '30' ? [1,2,1,2,3,1,2,2,2,1,2] : [1,2,1,2,3,1,2,3,2,2,4,2,2,3];
+    var periodTabs = [['7','7 дней'],['14','14 дней'],['30','30 дней']].map(function(x){
+      return '<button class="tab" type="button" data-period="' + x[0] + '" aria-pressed="' + (per === x[0]) + '">' + x[1] + '</button>';
+    }).join('');
+    return '<div class="page-hero"><div><h2>Метрики и графики</h2>' +
+      '<p>Динамика очереди и конвейера: поток задач, время ответа владельца, работа агентов и деплои. Переключите период — графики перестроятся.</p></div>' +
+      '<div class="sp"><div class="tabs">' + periodTabs + '</div></div></div>' +
+      '<div class="kpis">' +
+        '<div class="kpi"><div class="k">Поступило за период</div><div class="v">' + flow.reduce(function(a, b){ return a + b; }, 0) + '<small>пунктов</small></div><div class="d"><span class="up">в среднем ' + (flow.reduce(function(a, b){ return a + b; }, 0) / flow.length).toFixed(1) + ' в день</span></div></div>' +
+        '<div class="kpi"><div class="k">Закрыто за период</div><div class="v">' + closed.reduce(function(a, b){ return a + b; }, 0) + '<small>пунктов</small></div><div class="d"><span class="up">' + Math.round(closed.reduce(function(a, b){ return a + b; }, 0) / flow.reduce(function(a, b){ return a + b; }, 0) * 100) + '% от поступивших</span></div></div>' +
+        '<div class="kpi"><div class="k">Среднее время ответа</div><div class="v">' + (resp.reduce(function(a, b){ return a + b; }, 0) / resp.length).toFixed(1) + '<small>ч</small></div><div class="d"><span class="up">цель ≤ 4 ч</span></div></div>' +
+        '<div class="kpi"><div class="k">Часов работы агентов</div><div class="v">' + sessions.reduce(function(a, b){ return a + b; }, 0) + '<small>ч</small></div><div class="d">' + sessions.reduce(function(a, b){ return a + b; }, 0) + ' сессий</div></div>' +
+        '<div class="kpi"><div class="k">Деплоев</div><div class="v">' + deploys.reduce(function(a, b){ return a + b; }, 0) + '<small>за период</small></div><div class="d"><span class="up">0 откатов</span></div></div>' +
+      '</div>' +
+      '<div class="dgrid">' +
+        '<div class="pcard"><h3>Поток: поступило и закрыто</h3><p class="sub">По всей очереди, ' + esc(per) + ' дней.</p>' + svgLines([
+          { vals: flow, color:'var(--accent)', area:true }, { vals: closed, color:'var(--done)' }
+        ], { labels: ['','','','','','',''], label:'Поток задач' }) + '<div class="legend"><span><i></i>поступило</span><span><i class="g"></i>закрыто</span></div></div>' +
+        '<div class="pcard"><h3>Время ответа владельца</h3><p class="sub">Часы от постановки до ответа, по дням.</p>' + svgLines([
+          { vals: resp, color:'var(--deploy)', area:true }
+        ], { labels: ['','','','','','',''], label:'Время ответа владельца' }) + '<div class="legend"><span><i class="o"></i>часы</span><span>цель ≤ 4 ч</span></div></div>' +
+      '</div>' +
+      '<div class="dgrid">' +
+        '<div class="pcard"><h3>Часы работы агентов</h3><p class="sub">Сессии по дням: растёт — значит конвейер загружен.</p>' + svgLines([
+          { vals: sessions, color:'var(--accent)', area:true }
+        ], { labels: ['','','','','','',''], label:'Часы работы агентов' }) + '</div>' +
+        '<div class="pcard"><h3>Деплои по дням</h3><p class="sub">Релизы консоли и бэкенда.</p>' + svgLines([
+          { vals: deploys, color:'var(--warn)', area:true }
+        ], { labels: ['','','','','','',''], label:'Деплои' }) + '</div>' +
+      '</div>' +
+      '<div class="dgrid">' +
+        '<div class="pcard"><h3>Метрики по продуктам</h3><p class="sub">Открытые пункты, закрытые за неделю и среднее время ответа.</p>' +
+          '<table class="tbl"><thead><tr><th>Продукт</th><th class="num">Открыто</th><th class="num">Закрыто</th><th class="num">Ответ</th><th class="num">Просрочено</th></tr></thead><tbody>' +
+          '<tr><td>' + esc(prodName('hr')) + '</td><td class="num">6</td><td class="num">9</td><td class="num">2,8 ч</td><td class="num">1</td></tr>' +
+          '<tr><td>' + esc(prodName('tai')) + '</td><td class="num">4</td><td class="num">7</td><td class="num">3,6 ч</td><td class="num">0</td></tr>' +
+          '<tr><td>' + esc(prodName('lav')) + '</td><td class="num">1</td><td class="num">2</td><td class="num">4,1 ч</td><td class="num">0</td></tr></tbody></table></div>' +
+        '<div class="pcard"><h3>Скорость конвейера</h3><p class="sub">Среднее время этапов за ' + esc(per) + ' дней.</p>' +
+          hbars([
+            { label:'PR → CI зелёный', value:18, max:60, cls:'' },
+            { label:'CI → ревью', value:26, max:60, cls:'g' },
+            { label:'Ревью → мёрж', value:44, max:60, cls:'o' },
+            { label:'Мёрж → деплой', value:32, max:60, cls:'r' }
+          ]) + '<div class="legend"><span>минуты, среднее по 12 PR</span></div></div>' +
+      '</div>' +
+      '<div class="dgrid">' +
+        '<div class="pcard"><h3>Закрыто по продуктам</h3><p class="sub">Доля продуктов в закрытых пунктах за период.</p>' +
+          donutHtml([{ label:'hr_helper-v2', value:9, color:'var(--accent)' }, { label:'tAIBE', value:7, color:'var(--done)' }, { label:'Lavaeon', value:2, color:'var(--deploy)' }], 'закрыто') + '</div>' +
+        '<div class="pcard"><h3>Накопительный итог закрытых</h3><p class="sub">Сколько закрыто с начала периода.</p>' +
+          svgLines([{ vals: cumulative(closed), color:'var(--done)', area:true }], { labels: ['','','','','','',''], label:'Накопительный итог закрытых' }) +
+          '<div class="legend"><span><i class="g"></i>накопительно</span></div></div>' +
+      '</div>' +
+      '<div class="pcard"><h3>Часы агентов по ролям</h3><p class="sub">Где заняты роли за период, часы.</p>' + stackHtml(roleWorkRows(), ROLE_LEGEND) + '</div>';
+  }
+
+  function prioOf(it){
+    var pc = LIVE.checks[it.id] || {};
+    if (pc.priority && PRIO_LABEL[pc.priority]) return pc.priority;
+    if (it.kind === 'decision') return 'urgent';
+    if (it.kind === 'inbox' || it.kind === 'merge') return 'high';
+    if (it.kind === 'server') return 'medium';
+    return 'low';
+  }
+
+  function prioList(){
+    var items = openAll().slice();
+    var order = state.prioMode === 'manual' ? (state.prioOrder || []) : [];
+    items.sort(function(a, b){
+      var ia = order.indexOf(a.id), ib = order.indexOf(b.id);
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      var pa = PRIO_ORDER.indexOf(prioOf(a)), pb = PRIO_ORDER.indexOf(prioOf(b));
+      return pa - pb || (a.ord || 0) - (b.ord || 0);
+    });
+    return items;
+  }
+
+  function prioritiesHtml(){
+    var list = prioList();
+    var counts = {};
+    PRIO_ORDER.forEach(function(p){ counts[p] = openAll().filter(function(it){ return prioOf(it) === p; }).length; });
+    return '<div class="page-hero"><div><h2>Управление приоритетами</h2>' +
+      '<p>Ручной порядок разбора и важность каждого открытого пункта. Срочность можно менять прямо в строке; стрелки двигают пункт в очереди.</p></div>' +
+      '<div class="sp"><div class="seg2">' +
+        '<button type="button" data-prio-mode="manual" aria-pressed="' + (state.prioMode !== 'auto') + '">Вручную</button>' +
+        '<button type="button" data-prio-mode="auto" aria-pressed="' + (state.prioMode === 'auto') + '">По важности</button>' +
+      '</div><button class="btn" type="button" data-prio-auto>Сбросить ручной порядок</button></div></div>' +
+      '<div class="kpis">' +
+        '<div class="kpi"><div class="k">Срочно</div><div class="v">' + counts.urgent + '<small>пунктов</small></div><div class="d">разбирать первыми</div></div>' +
+        '<div class="kpi"><div class="k">Высокий</div><div class="v">' + counts.high + '<small>пунктов</small></div><div class="d">в пределах дня</div></div>' +
+        '<div class="kpi"><div class="k">Средний</div><div class="v">' + counts.medium + '<small>пунктов</small></div><div class="d">в пределах недели</div></div>' +
+        '<div class="kpi"><div class="k">Низкий</div><div class="v">' + counts.low + '<small>пунктов</small></div><div class="d">когда будет время</div></div>' +
+      '</div>' +
+      '<div class="pcard" style="padding:0"><div style="padding:14px 16px 6px"><h3>Очередь разбора</h3><p class="sub">Порядок влияет на то, какой пункт владелец видит первым.</p></div>' +
+      (list.length ? list.map(function(it, i){
+        return '<div class="prio-row" data-prio-row="' + it.id + '"><span class="ord">' + (i + 1) + '</span>' +
+          '<span class="ttl">' + esc(it.title) + '</span>' +
+          '<select data-prio="' + it.id + '" aria-label="Важность">' +
+            PRIO_ORDER.map(function(p){ return '<option value="' + p + '"' + (prioOf(it) === p ? ' selected' : '') + '>' + PRIO_LABEL[p] + '</option>'; }).join('') +
+          '</select>' +
+          '<span class="mv"><button type="button" data-mv="up" data-id="' + it.id + '" title="Выше" aria-label="Выше">↑</button><button type="button" data-mv="down" data-id="' + it.id + '" title="Ниже" aria-label="Ниже">↓</button></span></div>';
+      }).join('') : '<div class="empty" style="padding:16px">Открытых пунктов нет.</div>') + '</div>' +
+      '<div class="dgrid"><div class="pcard"><h3>Правила важности</h3><p class="sub">Как пункту назначается приоритет по умолчанию.</p>' +
+        '<div class="set-row2"><span>Решение или входящее с критичным алертом<small>срочно — уведомление владельцу сразу</small></span><span class="badge-p urgent">срочно</span></div>' +
+        '<div class="set-row2"><span>Мёрж и входящее с идеей<small>высокий — разбираем в тот же день</small></span><span class="badge-p high">высокий</span></div>' +
+        '<div class="set-row2"><span>Серверные работы и плановые проверки<small>средний — в пределах недели</small></span><span class="badge-p medium">средний</span></div>' +
+        '<div class="set-row2"><span>Ручные проверки без срока<small>низкий — когда будет время</small></span><span class="badge-p low">низкий</span></div></div>' +
+        '<div class="pcard"><h3>Как менять порядок</h3><p class="sub">Подсказка для владельца.</p>' +
+        '<div class="set-row2"><span>Важность в строке<small>выберите значение в списке справа</small></span><span class="badge-p medium">select</span></div>' +
+        '<div class="set-row2"><span>Стрелки ↑ ↓<small>переставляют пункт, порядок сохраняется</small></span><span class="badge-p medium">вручную</span></div>' +
+        '<div class="set-row2"><span>«Сбросить ручной порядок»<small>вернуть сортировку по важности</small></span><span class="badge-p low">сброс</span></div></div></div>';
+  }
+
+  function roadmapHtml(){
+    var bars = ROADMAP.map(function(r){
+      var left = (r.start / 8 * 100).toFixed(2), width = (r.len / 8 * 100).toFixed(2), prog = Math.round(r.prog * 100);
+      return '<div class="g2-row"><div class="name">' + esc(r.name) + '<small>' + esc(r.sub) + '</small></div>' +
+        '<div class="g2-track"><div class="g2-bar ' + (r.color || '') + '" style="left:' + left + '%;width:' + width + '%"><span class="prog" style="width:' + prog + '%"></span><span>' + esc(r.tag) + '</span></div>' +
+        '<div class="g2-today" style="left:62%"></div></div></div>';
+    }).join('');
+    return '<div class="page-hero"><div><h2>Роудмап, планы и Гант</h2>' +
+      '<p>Куда движется продукт: направления, сроки и прогресс. Внизу — план на ближайшие недели и контрольные точки.</p></div>' +
+      '<div class="sp"><button class="btn" type="button" data-nav-jump="priorities">Приоритеты</button><button class="btn" type="button" data-nav-jump="dashboard">Дашборд</button></div></div>' +
+      '<div class="gantt-wrap"><div class="g2">' +
+        '<div class="g2-head"><span>Направление</span><div class="g2-weeks">' + WEEK_LABELS.map(function(w){ return '<span>' + w + '</span>'; }).join('') + '</div></div>' +
+        bars +
+      '</div></div>' +
+      '<div class="legend" style="margin-top:-4px"><span><i></i>в работе</span><span><i class="g"></i>идет по плану</span><span><i class="o"></i>ждёт решения</span><span><i class="r"></i>риск</span><span>вертикальная линия — сегодня</span></div>' +
+      '<div class="dgrid">' +
+        '<div class="pcard"><h3>План на ближайшие недели</h3><p class="sub">Что делаем и что уже закрыто.</p>' +
+          '<table class="tbl"><thead><tr><th>Неделя</th><th>Главная цель</th><th class="num">Прогресс</th></tr></thead><tbody>' +
+          '<tr><td>23.11</td><td>Прототип «Пульт»: все разделы очереди в одном окне</td><td class="num">100%</td></tr>' +
+          '<tr><td>30.11</td><td>Входящие и приоритеты в консоли</td><td class="num">80%</td></tr>' +
+          '<tr><td>07.12</td><td>Метрики и графики на реальных данных</td><td class="num">60%</td></tr>' +
+          '<tr><td>14.12</td><td>Роудмап и Гант с фазами проектов</td><td class="num">45%</td></tr>' +
+          '<tr><td>21.12</td><td>Настройки «Пульта» и экспорт настроек</td><td class="num">30%</td></tr>' +
+          '<tr><td>28.12</td><td>Закрытие года: ноль открытых долгов</td><td class="num">10%</td></tr></tbody></table></div>' +
+        '<div class="pcard"><h3>Контрольные точки</h3><p class="sub">Дедлайны и их статус.</p>' +
+          '<table class="tbl"><thead><tr><th>Дата</th><th>Событие</th><th>Статус</th></tr></thead><tbody>' +
+          MILESTONES.map(function(m){ return '<tr><td class="num">' + esc(m.date) + '</td><td>' + esc(m.name) + '</td><td><span class="badge-p ' + (m.status === 'в работе' ? 'medium' : 'low') + '">' + esc(m.status) + '</span></td></tr>'; }).join('') +
+          '</tbody></table></div>' +
+      '</div>' +
+      '<div class="dgrid3">' +
+        '<div class="pcard"><h3>Итоги декабря</h3><p class="sub">Что закрыли в этом месяце.</p><p style="font-size:12.5px;line-height:1.55;margin:0">Очередь задач перенесена в «Пульт», прототипы отдаются из раздачи консоли, CI зелёный, закрыто 18 пунктов.</p></div>' +
+        '<div class="pcard"><h3>Цели января</h3><p class="sub">Куда смотрим в следующем месяце.</p><p style="font-size:12.5px;line-height:1.55;margin:0">Приоритеты и входящие на реальных данных, VPN-профили для команды, первые вакансии в ATS.</p></div>' +
+        '<div class="pcard"><h3>Риски</h3><p class="sub">Что может сдвинуть сроки.</p><p style="font-size:12.5px;line-height:1.55;margin:0">Зависимость от ручного обновления прод-образа, ключи провайдеров ИИ на проде и доступ к WireGuard.</p></div>' +
+      '</div>';
+  }
+
+  function settingsHtml(){
+    var seg = function(set, val, opts){
+      return '<div class="seg2">' + opts.map(function(o){
+        return '<button type="button" data-set="' + set + '" data-val="' + o[0] + '" aria-pressed="' + (state[set] === o[0]) + '">' + o[1] + '</button>';
+      }).join('') + '</div>';
+    };
+    return '<div class="page-hero"><div><h2>Настройки</h2>' +
+      '<p>Всё, что влияет на вид и поведение «Пульта». Настройки сохраняются между сессиями — их можно выгрузить и перенести.</p></div>' +
+      '<div class="sp"><button class="btn" type="button" data-export>Выгрузить настройки</button><button class="btn" type="button" data-reset>Сбросить</button></div></div>' +
+      '<div class="setting-grid">' +
+        '<div class="pcard"><h3>Внешний вид</h3><p class="sub">Тема и плотность списков.</p>' +
+          '<div class="set-row2"><span>Тема<small>«авто» следует теме системы</small></span>' + seg('theme', state.theme, [['auto','Авто'],['light','Светлая'],['dark','Тёмная']]) + '</div>' +
+          '<div class="set-row2"><span>Плотность<small>компактная ужимает отступы в строках</small></span>' + seg('density', state.density, [['comfortable','Обычная'],['compact','Компактная']]) + '</div>' +
+        '</div>' +
+        '<div class="pcard"><h3>Очередь задач</h3><p class="sub">Раскладка страницы очереди.</p>' +
+          '<div class="set-row2"><span>Вид<small>«список + деталь» или одна лента</small></span>' + seg('view', state.view, [['split','Список + деталь'],['feed','Одна лента']]) + '</div>' +
+          '<div class="set-row2"><span>Колонки<small>где стоит список</small></span>' + seg('layout', state.layout, [['list-left','Список слева'],['list-right','Деталь слева'],['single','Один столбец']]) + '</div>' +
+          '<div class="set-row2"><span>Отчёты<small>колонка «Ход работ»</small></span>' + seg('reports', state.reports, [['off','Скрыть'],['left','Слева'],['right','Справа']]) + '</div>' +
+          '<div class="set-row2"><span>Порядок<small>по разделам или одной очередью</small></span>' + seg('order', state.order, [['sections','По разделам'],['queue','Одной очередью']]) + '</div>' +
+          '<div class="set-row2"><span>Ожидающие пункты<small>показывать отложенные до даты</small></span><label><input type="checkbox" data-toggle="showWaiting"' + (state.showWaiting ? ' checked' : '') + '> показывать</label></div>' +
+        '</div>' +
+        '<div class="pcard"><h3>По умолчанию</h3><p class="sub">Для новых пунктов и уведомлений.</p>' +
+          '<div class="set-row2"><span>Продукт<small>кнопка «Поставить задачу»</small></span><select data-set="defaultProduct">' + PRODUCTS.map(function(p){ return '<option value="' + p.id + '"' + (state.defaultProduct === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') + '</select></div>' +
+          '<div class="set-row2"><span>Звук уведомлений<small>короткий сигнал на новое событие</small></span><label><input type="checkbox" data-toggle="sound"' + (state.sound ? ' checked' : '') + '> включён</label></div>' +
+          '<div class="set-row2"><span>Видимые продукты<small>фильтр в шапке</small></span><span style="font-size:12px;color:var(--muted)">' + esc(state.products.map(prodName).join(', ')) + '</span></div>' +
+        '</div>' +
+        '<div class="pcard"><h3>Отчёты и данные</h3><p class="sub">Демонстрационные данные прототипа.</p>' +
+          '<div class="set-row2"><span>Объём очереди<small>открытых пунктов</small></span><span>' + openAll().length + '</span></div>' +
+          '<div class="set-row2"><span>Входящие<small>всего / ждут разбора</small></span><span>' + INBOX.length + ' / ' + INBOX.filter(function(x){ return inboxStatus(x) === 'new'; }).length + '</span></div>' +
+          '<div class="set-row2"><span>Прототип<small>данные живут в localStorage браузера</small></span><span class="badge-p medium">v1.9</span></div>' +
+        '</div>' +
+      '</div>';
+  }
+
+  /* ── действия на страницах ──────────────────────────────────────── */
+  function bindPage(){
+    var pageEl = document.getElementById('page');
+    pageEl.querySelectorAll('[data-nav-jump]').forEach(function(b){
+      b.addEventListener('click', function(){ state.page = b.dataset.navJump; save(); renderAll(); try { window.scrollTo(0, 0); } catch(e){} });
+    });
+    pageEl.querySelectorAll('[data-compose]').forEach(function(b){
+      b.addEventListener('click', function(){ openDlg('compose'); });
+    });
+    pageEl.querySelectorAll('[data-tab]').forEach(function(b){
+      b.addEventListener('click', function(){ state.inboxFilter = b.dataset.tab; save(); renderAll(); });
+    });
+    pageEl.querySelectorAll('[data-period]').forEach(function(b){
+      b.addEventListener('click', function(){ state.metricsPeriod = b.dataset.period; save(); renderAll(); });
+    });
+    pageEl.querySelectorAll('[data-prio]').forEach(function(sel){
+      sel.addEventListener('change', function(){
+        var pit = ITEMS.filter(function (x) { return x.id === sel.dataset.prio; })[0];
+        if (!pit) return;
+        saveChecks(pit, { priority: sel.value, at: new Date().toISOString() }, 'Важность: ' + PRIO_LABEL[sel.value]);
+      });
+    });
+    pageEl.querySelectorAll('[data-mv]').forEach(function(b){
+      b.addEventListener('click', function(){
+        var list = prioList().map(function(x){ return x.id; });
+        var i = list.indexOf(b.dataset.id); if (i === -1) return;
+        var j = b.dataset.mv === 'up' ? i - 1 : i + 1;
+        if (j < 0 || j >= list.length) return;
+        var tmp = list[i]; list[i] = list[j]; list[j] = tmp;
+        state.prioOrder = list; state.prioMode = 'manual'; save(); renderAll();
+      });
+    });
+    pageEl.querySelectorAll('[data-prio-mode]').forEach(function(b){
+      b.addEventListener('click', function(){ state.prioMode = b.dataset.prioMode; save(); renderAll(); });
+    });
+    pageEl.querySelectorAll('[data-prio-auto]').forEach(function(b){
+      b.addEventListener('click', function(){ state.prioOrder = []; state.prioMode = 'auto'; save(); renderAll(); toast('Порядок сброшен — сортировка по важности', { kind:'info' }); });
+    });
+    pageEl.querySelectorAll('[data-set]').forEach(function(b){
+      if (b.tagName === 'SELECT'){
+        b.addEventListener('change', function(){ state[b.dataset.set] = b.value; save(); renderAll(); });
+        return;
+      }
+      b.addEventListener('click', function(){
+        state[b.dataset.set] = b.dataset.val; save();
+        if (b.dataset.set === 'theme') applyTheme();
+        renderAll();
+      });
+    });
+    pageEl.querySelectorAll('[data-toggle]').forEach(function(cb){
+      cb.addEventListener('change', function(){ state[cb.dataset.toggle] = cb.checked; save(); renderAll(); });
+    });
+    pageEl.querySelectorAll('[data-export]').forEach(function(b){
+      b.addEventListener('click', function(){
+        var data = JSON.stringify(state, null, 2);
+        if (navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(data).catch(function(){}); }
+        toast('Настройки скопированы в буфер', { kind:'success', desc:'JSON со всеми параметрами «Пульта»' });
+      });
+    });
+    pageEl.querySelectorAll('[data-reset]').forEach(function(b){
+      b.addEventListener('click', function(){
+        var keep = { theme: state.theme, page: state.page };
+        state = Object.assign({}, DEF, keep);
+        state.done = {}; state.inboxStatus = {}; state.prio = {}; state.prioOrder = [];
+        state.products = DEF.products.slice(); state.roles = DEF.roles.slice();
+        save(); renderAll();
+        toast('Настройки сброшены', { kind:'info' });
+      });
+    });
+  }
+
+  function IBTYPE(it){ return it.type === 'bug' ? '🐞 ошибка' : it.type === 'idea' ? '💡 идея' : it.type === 'alert' ? '🚨 алерт' : '📝 задача'; }
+
+  window.addEventListener('hashchange', function(){
+    var h = (location.hash || '').replace('#','');
+    if (PAGE_KEYS.indexOf(h) !== -1 && h !== state.page){ state.page = h; save(); renderAll(); }
+  });
+  /* ── эпохи, фазы, версии и дополнительные графики ── */
+  var EPOCHS = [];
+  var EPOCH_MONTHS = ['Сен','Окт','Ноя','Дек','Янв','Фев','Мар','Апр'];
+  var PHASE_RELEASES = [];
+  var VERSIONS = [];
+  var ROLE_COLORS = { owner:'var(--warn)', control:'var(--accent)', frontend:'var(--done)', backend:'var(--deploy)', devops:'#8b5cf6' };
+
+  function svgColumns(vals, labels, opts){
+    opts = opts || {};
+    var w = 360, h = 120, padL = 22, padR = 8, padT = 10, padB = 20;
+    var all = vals.slice(); if (opts.forecast) all = all.concat(opts.forecast);
+    var max = Math.max.apply(null, all) || 1;
+    var totalN = vals.length + (opts.forecast ? opts.forecast.length : 0);
+    var slot = (w - padL - padR) / Math.max(1, totalN), bw = Math.max(4, slot * 0.58);
+    function Y(v){ return h - padB - v * (h - padT - padB) / max; }
+    var grid = [];
+    for (var g = 0; g <= 3; g++){
+      var gy = (padT + g * (h - padT - padB) / 3).toFixed(1);
+      grid.push('<line x1="' + padL + '" y1="' + gy + '" x2="' + (w - padR) + '" y2="' + gy + '" stroke="var(--line)" stroke-width="1"/>' +
+        '<text x="' + (padL - 4) + '" y="' + (+gy + 3) + '" font-size="8.5" fill="var(--muted)" text-anchor="end">' + Math.round(max * (3 - g) / 3) + '</text>');
+    }
+    var bars = [];
+    vals.forEach(function(v, i){
+      var x = padL + i * slot + (slot - bw) / 2, y = Y(v), hh = (h - padB) - y;
+      var col = (opts.colors && opts.colors[i]) || opts.color || 'var(--accent)';
+      bars.push('<rect x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(1, hh).toFixed(1) + '" rx="2" fill="' + col + '"/>');
+    });
+    if (opts.forecast) opts.forecast.forEach(function(v, i){
+      var idx = vals.length + i, x = padL + idx * slot + (slot - bw) / 2, y = Y(v), hh = (h - padB) - y;
+      bars.push('<rect x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(1, hh).toFixed(1) + '" rx="2" fill="none" stroke="' + (opts.forecastColor || 'var(--muted)') + '" stroke-width="1.3" stroke-dasharray="3 2"/>');
+    });
+    var labs = (labels || []).map(function(l, i){
+      if ((labels || []).length > 8 && i % 2) return '';
+      return '<text x="' + (padL + i * slot + slot / 2).toFixed(1) + '" y="' + (h - 5) + '" font-size="8.5" fill="var(--muted)" text-anchor="middle">' + esc(l) + '</text>';
+    }).join('');
+    return '<svg class="chart" viewBox="0 0 ' + w + ' ' + h + '" role="img" aria-label="' + esc(opts.label || 'График') + '">' + grid.join('') + bars.join('') + labs + '</svg>';
+  }
+
+  function donutHtml(parts, caption){
+    var total = parts.reduce(function(a, b){ return a + b.value; }, 0) || 1;
+    var r = 48, c = 2 * Math.PI * r, off = 0;
+    var segs = parts.map(function(p){
+      var len = p.value / total * c;
+      var el = '<circle cx="64" cy="64" r="' + r + '" fill="none" stroke="' + p.color + '" stroke-width="14" stroke-dasharray="' + len.toFixed(1) + ' ' + (c - len).toFixed(1) + '" stroke-dashoffset="' + (-off).toFixed(1) + '" transform="rotate(-90 64 64)"/>';
+      off += len;
+      return el;
+    }).join('');
+    var svg = '<svg viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="' + esc(caption || 'Диаграмма') + '">' + segs +
+      '<text x="64" y="61" text-anchor="middle" font-size="21" font-weight="700" fill="var(--ink)">' + total + '</text>' +
+      '<text x="64" y="76" text-anchor="middle" font-size="9" fill="var(--muted)">' + esc(caption || 'всего') + '</text></svg>';
+    var leg = '<div class="donut-legend">' + parts.map(function(p){
+      return '<div class="dl"><i style="background:' + p.color + '"></i><span>' + esc(p.label) + '</span><b>' + p.value + '</b></div>';
+    }).join('') + '</div>';
+    return '<div class="donut-wrap">' + svg + leg + '</div>';
+  }
+
+  function heatmapHtml(){
+    var hours = ['00','02','04','06','08','10','12','14','16','18','20','22'];
+    var days = ['Пн','Вт','Ср','Чт','Пт','Сб','Вс'];
+    var seed = 17;
+    function rnd(){ seed = (seed * 9301 + 49297) % 233280; return seed / 233280; }
+    var out = '<div class="heat"><span></span>' + hours.map(function(h){ return '<span class="hh">' + h + '</span>'; }).join('');
+    days.forEach(function(d, di){
+      out += '<span class="hd">' + d + '</span>';
+      hours.forEach(function(h, hi){
+        var work = di < 5 && hi >= 4 && hi <= 10;
+        var v = work ? (rnd() < 0.2 ? 1 : rnd() < 0.45 ? 2 : rnd() < 0.65 ? 3 : 4) : (rnd() < 0.55 ? 0 : rnd() < 0.6 ? 1 : 2);
+        out += '<span class="heat-cell' + (v ? ' h' + v : '') + '" title="' + d + ' ' + h + ':00 — ' + v + ' событий"></span>';
+      });
+    });
+    out += '</div><div class="heat-scale">меньше <i></i><i class="h1"></i><i class="h2"></i><i class="h3"></i><i class="h4"></i> больше</div>';
+    return out;
+  }
+
+  function stackHtml(rows, legend){
+    return '<div class="stack">' + rows.map(function(r){
+      var segs = r.segs.map(function(s){
+        return '<i style="width:' + (s.value / Math.max(1, r.total) * 100).toFixed(1) + '%;background:' + s.color + '" title="' + esc(s.label) + ': ' + s.value + '"></i>';
+      }).join('');
+      return '<div class="stack-row"><span>' + esc(r.label) + '</span><span class="stack-track">' + segs + '</span><b style="text-align:right;font-variant-numeric:tabular-nums">' + esc(r.right !== undefined ? r.right : r.total) + '</b></div>';
+    }).join('') + '</div>' + (legend ? '<div class="stack-legend">' + legend.map(function(l){ return '<span><i style="background:' + l.color + '"></i>' + esc(l.label) + '</span>'; }).join('') + '</div>' : '');
+  }
+
+  function versionRows(){
+    return VERSIONS.map(function(v){
+      var open = Math.max(0, v.total - v.done);
+      return {
+        label: v.ver,
+        total: v.total,
+        right: v.done + '/' + v.total,
+        segs: [
+          { label:'сделано', value:v.done, color:'var(--done)' },
+          { label:'открыто', value:open - v.late, color:'var(--accent)' },
+          { label:'просрочено', value:v.late, color:'var(--warn)' }
+        ].filter(function(s){ return s.value > 0; })
+      };
+    });
+  }
+  var VER_LEGEND = [ { label:'сделано', color:'var(--done)' }, { label:'открыто', color:'var(--accent)' }, { label:'просрочено', color:'var(--warn)' } ];
+
+  var ROLE_LEGEND = [
+    { label:'контроль', color:ROLE_COLORS.control }, { label:'фронтенд', color:ROLE_COLORS.frontend },
+    { label:'бэкенд', color:ROLE_COLORS.backend }, { label:'DevOps', color:ROLE_COLORS.devops }, { label:'владелец', color:ROLE_COLORS.owner }
+  ];
+  function roleWorkRows(){
+    function row(label, right, a, b, c, d, e){
+      return { label: label, total: a + b + c + d + e, right: right, segs: [
+        { label:'контроль', value:a, color:ROLE_COLORS.control }, { label:'фронтенд', value:b, color:ROLE_COLORS.frontend },
+        { label:'бэкенд', value:c, color:ROLE_COLORS.backend }, { label:'DevOps', value:d, color:ROLE_COLORS.devops },
+        { label:'владелец', value:e, color:ROLE_COLORS.owner }
+      ].filter(function(x){ return x.value > 0; }) };
+    }
+    return [row('hr_helper-v2', '62 ч', 18, 14, 12, 10, 8), row('tAIBE', '38 ч', 10, 9, 8, 6, 5), row('Lavaeon', '11 ч', 3, 3, 2, 2, 1)];
+  }
+  function cumulative(vals){
+    var sum = 0;
+    return vals.map(function(v){ sum += v; return sum; });
+  }
+
+  function workHtml(){
+    var weekLabels = ['31.10','07.11','14.11','21.11','28.11','05.12','12.12','19.12'];
+    var closedWeeks = [12,15,18,14,20,17,22,19];
+    var prWait = [2.4,2.0,1.8,1.6,1.5,1.7,1.4,1.3];
+    var plan = [0,2,5,9,14,18,22,26];
+    var fact = [0,1,4,7,11,14,17,20];
+    var sections = [
+      { label:'Очередь', value:10, max:10 },
+      { label:'Входящие', value:9, max:10 },
+      { label:'Дашборд', value:8, max:10 },
+      { label:'Метрики', value:8, max:10 },
+      { label:'Приоритеты', value:9, max:10 },
+      { label:'Роудмап', value:8, max:10 },
+      { label:'Настройки', value:7, max:10 }
+    ];
+    return '<div class="page-hero"><div><h2>Ход работ</h2>' +
+      '<p>Разрез по вашей очереди и плану: сколько времени забирает очередь, как идёт план, сколько PR ждут мёржа и насколько готовы разделы.</p></div>' +
+      '<div class="sp"><button class="btn" type="button" data-nav-jump="epochs">Эпохи и версии</button><button class="btn" type="button" data-nav-jump="metrics">Метрики</button></div></div>' +
+      '<div class="kpis">' +
+        '<div class="kpi"><div class="k">Ваша очередь по дням</div><div class="v">4,2<small>мин/день</small></div><div class="d"><span class="up">было 9,1</span></div></div>' +
+        '<div class="kpi"><div class="k">Закрыто за неделю</div><div class="v">31<small>пункт</small></div><div class="d"><span class="up">7 вчера</span></div></div>' +
+        '<div class="kpi"><div class="k">Готовность разделов</div><div class="v">94<small>%</small></div><div class="d">6 из 7 разделов</div></div>' +
+        '<div class="kpi"><div class="k">PR ждут мёржа</div><div class="v">1,3<small>ч</small></div><div class="d">цель ≤ 1 ч</div></div>' +
+      '</div>' +
+      '<div class="dgrid">' +
+        '<div class="pcard"><h3>Ваша очередь по дням</h3><p class="sub">Минуты, которые очередь забирает у владельца.</p>' +
+          svgLines([{ vals:[8.1,7.4,6.9,6.2,5.8,5.1,4.7,4.2], color:'var(--accent)', area:true }], { labels:weekLabels, label:'Ваша очередь по дням' }) +
+          '<div class="legend"><span><i></i>минут в день</span></div></div>' +
+        '<div class="pcard"><h3>Закрыто за неделю</h3><p class="sub">Пункты, закрытые за 8 недель.</p>' +
+          svgColumns(closedWeeks, weekLabels, { color:'var(--done)', label:'Закрыто по неделям' }) +
+          '<div class="legend"><span><i class="g"></i>закрыто</span></div></div>' +
+      '</div>' +
+      '<div class="dgrid">' +
+        '<div class="pcard"><h3>План и факт</h3><p class="sub">Накопительно: сколько строк плана закрыто к дате.</p>' +
+          svgLines([{ vals:plan, color:'var(--muted)' }, { vals:fact, color:'var(--done)', area:true }], { labels:weekLabels, label:'План и факт' }) +
+          '<div class="legend"><span><i style="background:var(--muted)"></i>план</span><span><i class="g"></i>факт</span></div></div>' +
+        '<div class="pcard"><h3>Сколько PR ждали мёржа</h3><p class="sub">Часы от зелёного CI до мёржа.</p>' +
+          svgColumns(prWait, weekLabels, { color:'var(--deploy)', label:'PR ждали мёржа' }) +
+          '<div class="legend"><span><i class="o"></i>часы</span><span>цель ≤ 1 ч</span></div></div>' +
+      '</div>' +
+      '<div class="dgrid">' +
+        '<div class="pcard"><h3>Готовность по разделам</h3><p class="sub">Насколько раздел «Пульта» готов к работе.</p>' +
+          hbars(sections.map(function(x){ return { label:x.label, value:x.value, max:x.max, cls:x.value >= 9 ? 'g' : x.value >= 7 ? '' : 'o' }; })) + '</div>' +
+        '<div class="pcard"><h3>План и факт по версиям</h3><p class="sub">Сделано, открыто и просрочено по номерам версий.</p>' +
+          stackHtml(versionRows(), VER_LEGEND) + '</div>' +
+      '</div>' +
+      '<div class="pcard"><h3>Очередь задач и номер версии</h3><p class="sub">a — глобальная версия, b — фичи плана, c — вне плана, d — баги. Пересчёт в 00:00 и 12:00 без ИИ.</p>' +
+        '<div class="stack"><div class="stack-row"><span>Lavaeon</span><span class="ver-badge g" style="justify-self:start">v1.8.3.4</span><b style="text-align:right">−0,4 нед</b></div>' +
+        '<div class="stack-row"><span>tAIBE</span><span class="ver-badge">v0.2.1.6</span><b style="text-align:right">предложение</b></div>' +
+        '<div class="stack-row"><span>hr_helper-v2</span><span class="ver-badge o">v2.14.0</span><b style="text-align:right">в плане</b></div></div></div>';
+  }
+
+  function epochsHtml(){
+    var tone = { 'закрыта':'g', 'идёт':'', 'план':'o' };
+    var cards = EPOCHS.map(function(e){
+      var prog = Math.round(e.prog * 100);
+      return '<div class="epoch-card">' +
+        '<div class="eh"><h3>' + esc(e.name) + '</h3><span class="st badge-p ' + (e.status === 'закрыта' ? 'low' : e.status === 'идёт' ? 'medium' : 'low') + '">' + esc(e.status) + '</span></div>' +
+        '<div class="meta"><span>' + esc(e.sub) + '</span><span class="ver-badge">' + esc(e.versions[0]) + (e.versions.length > 1 ? ' … ' + esc(e.versions[e.versions.length - 1]) : '') + '</span></div>' +
+        '<div class="theme">' + esc(e.theme) + '</div>' +
+        '<div class="progress ' + e.color + '"><span style="width:' + prog + '%"></span></div>' +
+        '<div class="meta"><span>' + prog + '% эпохи</span><span>·</span><span>фаз: ' + e.phases.length + '</span><span>·</span><span>версий: ' + e.versions.length + '</span></div>' +
+        '<div class="epoch-phases">' + e.phases.map(function(ph){
+          return '<div class="ph"><span class="n">' + esc(ph.n) + '</span><span class="bar2"><i style="width:' + Math.round(ph.p * 100) + '%"></i></span><span>' + Math.round(ph.p * 100) + '%</span></div>';
+        }).join('') + '</div></div>';
+    }).join('');
+
+    var rows = EPOCHS.map(function(e){
+      var left = (e.start / 8 * 100).toFixed(2), width = (e.len / 8 * 100).toFixed(2), prog = Math.round(e.prog * 100);
+      return '<div class="g2-row"><div class="name">' + esc(e.name) + '<small>' + esc(e.sub) + '</small></div>' +
+        '<div class="g2-track"><div class="g2-bar ' + (e.color || '') + '" style="left:' + left + '%;width:' + width + '%"><span class="prog" style="width:' + prog + '%"></span><span>' + prog + '%</span></div>' +
+        '<div class="g2-today" style="left:37%"></div></div></div>';
+    }).join('');
+
+    var pace = [12,15,18,14,20,17,22,19];
+    var forecast = [21,22];
+    var paceLabels = ['31.10','07.11','14.11','21.11','28.11','05.12','12.12','19.12','26.12','02.01'];
+
+    return '<div class="page-hero"><div><h2>Эпохи, фазы и версии</h2>' +
+      '<p>Большие эпохи продукта, фазы-выпуски и версии: что уже закрыто, что идёт и какой прогноз по темпу.</p></div>' +
+      '<div class="sp"><button class="btn" type="button" data-nav-jump="work">Ход работ</button><button class="btn" type="button" data-nav-jump="roadmap">Роудмап</button></div></div>' +
+      '<div class="kpis">' +
+        '<div class="kpi"><div class="k">Текущая эпоха</div><div class="v" style="font-size:18px">Эпоха 1</div><div class="d">Пульт и входящие</div></div>' +
+        '<div class="kpi"><div class="k">Текущая фаза</div><div class="v" style="font-size:18px">Фаза 1.3</div><div class="d">Эпохи, фазы и версии</div></div>' +
+        '<div class="kpi"><div class="k">Текущая версия</div><div class="v" style="font-size:18px">v1.8.3.4</div><div class="d">выпущена 27.12</div></div>' +
+        '<div class="kpi"><div class="k">Темп</div><div class="v">18,5<small>в неделю</small></div><div class="d"><span class="up">прогноз 21</span></div></div>' +
+      '</div>' +
+      '<div class="dgrid3">' + cards + '</div>' +
+      '<div class="gantt-wrap"><div class="g2">' +
+        '<div class="g2-head"><span>Эпоха</span><div class="g2-weeks">' + EPOCH_MONTHS.map(function(m){ return '<span>' + m + '</span>'; }).join('') + '</div></div>' +
+        rows +
+      '</div></div>' +
+      '<div class="legend" style="margin-top:-4px"><span><i class="g"></i>закрыта</span><span><i></i>идёт</span><span><i class="o"></i>план</span><span><i class="r"></i>риск</span><span>линия — сегодня</span></div>' +
+      '<div class="dgrid">' +
+        '<div class="pcard"><h3>Фазы-выпуски Lavaeon</h3><p class="sub">Фаза плана и её выпуск: сколько строк закрыто к дате.</p>' +
+          PHASE_RELEASES.map(function(ph){
+            var pct = Math.round(ph.done / ph.total * 100);
+            return '<div class="set-row2"><span>' + esc(ph.name) + '<small>' + esc(ph.date) + ' · ' + esc(ph.ver) + ' · ' + esc(ph.state) + '</small></span>' +
+              '<span style="display:flex;align-items:center;gap:8px;flex:1;max-width:280px"><span class="progress ' + (ph.state === 'идёт' ? '' : 'o') + '" style="flex:1"><span style="width:' + pct + '%"></span></span><b>' + ph.done + '/' + ph.total + '</b></span></div>';
+          }).join('') + '</div>' +
+        '<div class="pcard"><h3>Темп за 8 недель и прогноз</h3><p class="sub">Закрытые строки плана по неделям; пунктир — прогноз по тренду.</p>' +
+          svgColumns(pace, paceLabels, { color:'var(--accent)', forecast:forecast, forecastColor:'var(--muted)', label:'Темп за 8 недель и прогноз' }) +
+          '<div class="legend"><span><i></i>факт</span><span><i style="background:transparent;border:1px solid var(--muted)"></i>прогноз</span></div></div>' +
+      '</div>' +
+      '<div class="dgrid">' +
+        '<div class="pcard"><h3>План и факт по версиям</h3><p class="sub">Сделано / открыто / просрочено по каждой версии.</p>' + stackHtml(versionRows(), VER_LEGEND) + '</div>' +
+        '<div class="pcard"><h3>Новое в текущей версии v1.8.3.4</h3><p class="sub">27.12.2026 · Эпоха 1 · Фаза 1.3</p>' +
+          '<ul class="chg-list">' + VERSIONS[0].changes.map(function(c){ return '<li>' + esc(c) + '</li>'; }).join('') + '</ul>' +
+          '<div class="legend" style="margin-top:10px"><span>спринт закрыт · 9 из 9 строк</span></div></div>' +
+      '</div>' +
+      '<div class="pcard"><h3>История версий</h3><p class="sub">Версия → эпоха и фаза → что вошло.</p>' +
+        '<table class="tbl"><thead><tr><th>Версия</th><th>Дата</th><th>Эпоха</th><th>Фаза</th><th>Статус</th><th class="num">Готово</th><th>Ключевое</th></tr></thead><tbody>' +
+        VERSIONS.map(function(v){
+          var cls = v.status === 'выпущена' ? 'g' : v.status === 'в работе' ? 'o' : 'low';
+          return '<tr><td><b>' + esc(v.ver) + '</b></td><td class="num">' + esc(v.date) + '</td><td>' + esc(v.epoch) + '</td><td>' + esc(v.phase) + '</td>' +
+            '<td><span class="ver-badge ' + (v.status === 'выпущена' ? 'g' : v.status === 'в работе' ? 'o' : '') + '">' + esc(v.status) + '</span></td>' +
+            '<td class="num">' + v.done + '/' + v.total + '</td><td>' + esc(v.changes.join('; ')) + '</td></tr>';
+        }).join('') + '</tbody></table></div>';
+  }
+
+  applyTheme(); renderPickers(); renderNotifs(); renderAll();
+  /* ── живой слой «Пульта»: данные очереди вместо примеров прототипа ── */
+  var LIVE = { items: [], checks: {}, work: [], products: [], files: {}, loaded: false, loading: false, again: false, err: false, hashDone: false };
+  var DAY = 86400000;
+
+  function pad2(n) { return n < 10 ? '0' + n : '' + n; }
+  function fmtDayShort(ts) { var d = new Date(ts); return pad2(d.getDate()) + '.' + pad2(d.getMonth() + 1); }
+  function ymd(ts) { var d = new Date(ts); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+  function startOfDay(ts) { var d = new Date(ts); d.setHours(0, 0, 0, 0); return d.getTime(); }
+  function parseYmd(s) { if (!s) return 0; var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s)); return m ? new Date(+m[1], +m[2] - 1, +m[3]).getTime() : 0; }
+  function fmtAge(ts) {
+    if (!ts) return '';
+    var m = Math.floor((Date.now() - ts) / 60000);
+    if (m < 1) return 'сейчас';
+    if (m < 60) return m + ' мин';
+    var h = Math.floor(m / 60);
+    if (h < 24) return h + ' ч';
+    return Math.floor(h / 24) + ' дн';
+  }
+  function fmtWhen(iso) { var t = Date.parse(iso); if (!t) return ''; try { return new Date(t).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); } catch (e) { return ''; } }
+
+  function apiFetch(path, opts) {
+    var o = opts || {};
+    var init = { method: o.method || 'GET', credentials: 'same-origin', headers: {} };
+    if (o.body !== undefined) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(o.body); }
+    if ((o.method || 'GET') !== 'GET') init.headers['X-Ops-Csrf'] = '1';
+    return fetch(path, init).then(function (r) {
+      if (!r.ok) { var err = new Error('HTTP ' + r.status); err.status = r.status; throw err; }
+      return r.json();
+    });
+  }
+
+  function openState(kind, c) {
+    c = c || {};
+    var answered = kind === 'decision' || kind === 'permit' ? !!c.choice : kind === 'inbox' || kind === 'prompt' ? !!c.done || c.agentStatus === 'done' : !!c.done;
+    if (!answered) return 'open';
+    var blocked = typeof c.blockedAt === 'string' ? c.blockedAt : c.agentAt;
+    var answeredAt = typeof c.ownerAt === 'string' ? c.ownerAt : c.at;
+    var again = c.agentStatus === 'blocked' && typeof blocked === 'string' && typeof answeredAt === 'string' && Date.parse(blocked) > Date.parse(answeredAt);
+    var changed = typeof c.cmdChangedAt === 'string' && typeof answeredAt === 'string' && Date.parse(c.cmdChangedAt) >= Date.parse(answeredAt);
+    return again || changed ? 'again' : 'done';
+  }
+
+  function clarifyAnswered(c) {
+    if (!c || c.clarify !== true) return false;
+    var a = typeof c.agentNote === 'string' ? c.agentNote.trim() : '';
+    if (!a) return false;
+    var qAt = Date.parse(c.ownerAt || c.at || '');
+    var aAt = Date.parse(c.agentAt || '');
+    return isNaN(qAt) || (!isNaN(aAt) && aAt > qAt);
+  }
+  function clarifyStatusText(c) {
+    if (!c || c.clarify !== true) return '';
+    if (clarifyAnswered(c)) return 'Ответ сессии получен — нажмите «Ознакомился», чтобы свернуть уточнение.';
+    var ansAt = Date.parse(c.ownerAt || c.at || ''), agAt = Date.parse(c.agentAt || '');
+    var working = (c.agentStatus === 'taken' || c.agentStatus === 'doing') && (isNaN(ansAt) || (!isNaN(agAt) && agAt > ansAt));
+    return working ? 'Уточнение у агента — в работе' : 'Уточнение доставлено агенту — ждёт ответа';
+  }
+  function clarifyThreadHtml(c) {
+    var log = Array.isArray(c.clarifyLog) ? c.clarifyLog : [];
+    var html = '';
+    if (log.length) {
+      html += '<details class="clarify-log"><summary>Прошлые уточнения · ' + log.length + '</summary><div class="clarify-log-body">';
+      log.forEach(function (x) {
+        html += '<div class="clarify-log-entry">' +
+          '<div class="clarify-qa"><div class="clarify-who">Вы</div><div class="clarify-text">' + esc(String(x && x.q || '').slice(0, 1500)) + '</div></div>' +
+          (x && x.a ? '<div class="clarify-qa"><div class="clarify-who">Ответ сессии</div><div class="clarify-text">' + esc(String(x.a).slice(0, 1500)) + '</div></div>' : '') +
+          '</div>';
+      });
+      html += '</div></details>';
+    }
+    if (c.clarify === true) {
+      var q = String(c.note || '').trim();
+      var answered = clarifyAnswered(c);
+      html += '<div class="clarify-current">' +
+        (q ? '<div class="clarify-qa"><div class="clarify-who">Уточнение агенту</div><div class="clarify-text">' + esc(q) + '</div></div>' : '') +
+        (answered
+          ? '<div class="clarify-qa"><div class="clarify-who">Ответ сессии</div><div class="clarify-text">' + esc(String(c.agentNote || '')) + '</div></div>'
+          : '<div class="clarify-wait">' + (q ? 'Ждёт ответа агента…' : 'Напишите уточнение в поле ниже — агент получит его, задача останется открытой.') + '</div>') +
+        '</div>';
+    }
+    return html;
+  }
+  function dateSpecOf(d) {
+    var spec = d && d.dates;
+    if (!spec || typeof spec !== 'object' || ['range', 'until', 'on'].indexOf(spec.mode) < 0) return null;
+    return { mode: spec.mode, label: typeof spec.label === 'string' && spec.label ? spec.label.slice(0, 120) : '' };
+  }
+  function fmtYmd(s) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || ''));
+    return m ? m[3] + '.' + m[2] + '.' + m[1] : '';
+  }
+  function datesSummary(spec, dates) {
+    if (!spec || !dates || typeof dates !== 'object') return '';
+    var from = fmtYmd(dates.from), to = fmtYmd(dates.to);
+    if (spec.mode === 'range') return from && to ? from + ' – ' + to : from ? 'с ' + from : to ? 'до ' + to : '';
+    if (spec.mode === 'until') return to ? 'до ' + to : '';
+    return from ? from : to || '';
+  }
+  function mergeCmd(d) {
+    if (!d || !d.pr) return '';
+    var flag = d.mergeMethod === 'squash' ? '--squash' : d.mergeMethod === 'rebase' ? '--rebase' : '--merge';
+    return 'gh pr merge ' + d.pr + ' ' + flag + (d.sha ? ' --match-head-commit ' + String(d.sha).slice(0, 12) : '') + (d.repo ? ' -R ' + d.repo : '') + (d.base && d.base !== 'main' && d.base !== 'board-agents' ? ' --base ' + d.base : '');
+  }
+  function linksOf(d) {
+    var out = [];
+    (Array.isArray(d.prototypes) ? d.prototypes : []).forEach(function (p) {
+      if (p && typeof p.href === 'string' && /^https:\/\//.test(p.href) && p.href.length <= 2000) out.push({ text: String(p.text || p.title || 'Прототип').slice(0, 120), href: p.href });
+    });
+    (Array.isArray(d.links) ? d.links : []).forEach(function (l) {
+      if (l && typeof l.href === 'string' && /^https?:\/\//.test(l.href) && l.href.length <= 2000) out.push({ text: String(l.text || l.href).slice(0, 120), href: l.href });
+    });
+    return out;
+  }
+  function optionsOf(d) {
+    if (!Array.isArray(d.options)) return null;
+    var out = d.options.slice(0, 20).map(function (o, i) {
+      if (!o || typeof o !== 'object') return null;
+      var label = typeof o.label === 'string' ? o.label : String(o.id || ('Вариант ' + (i + 1)));
+      return { id: String(o.id == null ? i : o.id).slice(0, 60), label: label.slice(0, 300), hint: typeof o.hint === 'string' ? o.hint.slice(0, 300) : '' };
+    }).filter(Boolean);
+    return out.length ? out : null;
+  }
+  function grillingOf(d) {
+    var g = d && d.grilling;
+    if (!g || typeof g !== 'object' || !Array.isArray(g.questions)) return null;
+    var qs = g.questions.slice(0, 10).map(function (q) {
+      if (!q || typeof q.id !== 'string' || typeof q.title !== 'string' || !Array.isArray(q.options)) return null;
+      var opts = q.options.slice(0, 8).map(function (o) {
+        if (!o || typeof o.id !== 'string' || typeof o.label !== 'string') return null;
+        return { id: o.id, label: o.label.slice(0, 300), hint: typeof o.hint === 'string' ? o.hint.slice(0, 300) : '' };
+      }).filter(Boolean);
+      if (!opts.length) return null;
+      return { q: q.title.slice(0, 500), hint: typeof q.hint === 'string' ? q.hint.slice(0, 500) : '', opts: opts.map(function (o) { return o.label; }), hints: opts.map(function (o) { return o.hint; }), ids: opts.map(function (o) { return o.id; }), qid: q.id };
+    }).filter(Boolean);
+    return qs.length ? qs : null;
+  }
+  function grillingConflictsOf(d) {
+    var g = d && d.grilling;
+    if (!g || !Array.isArray(g.conflicts)) return [];
+    return g.conflicts.slice(0, 20).map(function (c) {
+      if (!c || typeof c !== 'object' || !c.a || !c.b || typeof c.a.q !== 'string' || typeof c.b.q !== 'string') return null;
+      return { aq: c.a.q.slice(0, 40), bq: c.b.q.slice(0, 40), message: typeof c.message === 'string' ? c.message.slice(0, 500) : '' };
+    }).filter(Boolean);
+  }
+
+  function mapItem(doc, checks) {
+    var d = doc.data || {};
+    var kind = String(d.kind || '');
+    var meta = KIND_META[KINDS.filter(function (k) { return k.id === kind; })[0] ? kind : 'inbox'] || { single: kind || 'Пункт', icon: '•', confirm: 'Готово' };
+    var ts = doc.createdAt || parseYmd(d.added);
+    var scheduled = !!(d.scheduledAt && Date.parse(d.scheduledAt) > Date.now());
+    var src = String(d.source || d.from || '').slice(0, 60);
+    var item = {
+      id: doc.id, ord: 0, kind: kind || 'inbox', kindLabel: meta.single, icon: meta.icon,
+      age: fmtAge(ts), product: doc.product || '', from: src || '—',
+      title: String(d.title || doc.id), text: String(d.body || ''),
+      meta: [], scheduled: scheduled, confirm: meta.confirm, comment: true
+    };
+    if (src) item.meta.push('от: ' + src);
+    if (doc.product) item.meta.push(prodName(doc.product));
+    if (scheduled) item.meta.push('⏳ ждёт до ' + fmtWhen(d.scheduledAt));
+    else if (ts) item.meta.push('ждёт ' + fmtAge(ts));
+    var dspec = dateSpecOf(d);
+    if (dspec) item.dateSpec = dspec;
+    var opts = optionsOf(d);
+    if (opts) item.options = opts;
+    var g = grillingOf(d);
+    if (g) item.grilling = g;
+    var gc = grillingConflictsOf(d);
+    if (gc.length) item.grillingConflicts = gc;
+    var cmd = typeof d.cmd === 'string' && d.cmd.trim() ? d.cmd : mergeCmd(d);
+    if (cmd) item.command = cmd;
+    var links = linksOf(d);
+    if (links.length) item.prototypes = links;
+    if (typeof d.expect === 'string' && d.expect.trim()) item.field = 'Ответ: ' + d.expect.trim().slice(0, 200);
+    if (typeof d.after === 'string' && d.after.trim()) item.after = d.after.slice(0, 8000);
+    if (typeof d.cmd2 === 'string' && d.cmd2.trim()) item.command2 = d.cmd2.slice(0, 8000);
+    if (typeof d.after2 === 'string' && d.after2.trim()) item.after2 = d.after2.slice(0, 8000);
+    if (Array.isArray(d.dependsOn)) item.dependsOn = d.dependsOn.filter(function (x) { return typeof x === 'string' && /^[A-Za-z0-9_.~:@+-]{1,80}$/.test(x); }).slice(0, 8);
+    item.version = doc.version || 0;
+    item.updatedAt = doc.updatedAt || 0;
+    return item;
+  }
+
+  var KIND_META = {
+    decision: { single: 'Решение', icon: '?', confirm: 'Готово' },
+    permit: { single: 'Разрешение', icon: '§', confirm: 'Разрешить' },
+    merge: { single: 'Мёрж', icon: '⇥', confirm: 'Влить' },
+    server: { single: 'На сервере', icon: '☰', confirm: 'Выполнил' },
+    check: { single: 'Проверить руками', icon: '✓', confirm: 'Проверил' },
+    inbox: { single: 'Входящее', icon: '!', confirm: 'Готово' },
+    prompt: { single: 'Промпт', icon: '»', confirm: 'Готово' }
+  };
+
+  function workRows() {
+    return LIVE.work.filter(function (w) { return w && w.data && w.data.title && !w.data.kind; });
+  }
+  function workTracks() {
+    var map = {};
+    LIVE.work.forEach(function (w) { if (w && w.data && w.data.kind === 'track') map[w.id] = w.data.name || w.id; });
+    return map;
+  }
+  function answersInfo() {
+    var byId = {};
+    LIVE.items.forEach(function (x) { byId[x.id] = x; });
+    var out = [];
+    Object.keys(LIVE.checks).forEach(function (id) {
+      var c = LIVE.checks[id] || {};
+      var doc = byId[id];
+      if (!doc) return;
+      var d = doc.data || {};
+      var kind = d.kind || '';
+      var merged = Object.assign({}, d, c);
+      var st = openState(kind, merged);
+      if (st === 'open') return;
+      var at = Date.parse(c.ownerAt || c.at || '');
+      if (!at) return;
+      var created = doc.createdAt || parseYmd(d.added);
+      out.push({ id: id, kind: kind, at: at, created: created, resp: at > created && created ? (at - created) / 3600000 : null, product: doc.product || '' });
+    });
+    return out;
+  }
+  function daysBack(n) {
+    var out = [], t0 = startOfDay(Date.now());
+    for (var i = n - 1; i >= 0; i--) out.push(t0 - i * DAY);
+    return out;
+  }
+  function byDayCounts(days, stamps) {
+    var arr = days.map(function () { return 0; });
+    var first = days[0], last = days[days.length - 1] + DAY;
+    stamps.forEach(function (ts) {
+      if (!ts || ts < first || ts >= last) return;
+      var idx = Math.floor((startOfDay(ts) - first) / DAY);
+      if (idx >= 0 && idx < arr.length) arr[idx]++;
+    });
+    return arr;
+  }
+  function avg(arr) { var v = arr.filter(function (x) { return typeof x === 'number' && isFinite(x); }); if (!v.length) return 0; return v.reduce(function (a, b) { return a + b; }, 0) / v.length; }
+
+  function itemAgeH(ts) { return ts ? (Date.now() - ts) / 3600000 : 0; }
+
+
+  function fillMemos() {
+    var memos = LIVE.work.filter(function (w) { return w && w.data && w.data.kind === 'memo'; });
+    if (!memos.length) return;
+    var html = memos.slice(0, 12).map(function (w) {
+      var title = String(w.data.name || w.data.title || 'Памятка').slice(0, 120);
+      var body = String(w.data.body || '').slice(0, 4000).replace(/[&<>]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]; }).replace(/\n/g, '<br>');
+      return '<div class="memo"><b>' + title + '</b>' + body + '</div>';
+    }).join('');
+    if (typeof DIALOGS !== 'undefined' && DIALOGS.memos) DIALOGS.memos.body = html;
+  }
+
+  /* ── загрузка данных ─────────────────────────────────────────────── */
+  function loadLive() {
+    if (LIVE.loading) { LIVE.again = true; return; }
+    LIVE.loading = true;
+    Promise.all([
+      apiFetch('/api/oq/v1/db/items'),
+      apiFetch('/api/oq/v1/db/checks'),
+      apiFetch('/api/oq/v1/db/work'),
+      apiFetch('/api/oq/v1/products'),
+      apiFetch('/api/oq/v1/files/summary').catch(function () { return { items: {} }; })
+    ]).then(function (res) {
+      LIVE.files = (res[4] && res[4].items) || {};
+      LIVE.items = (res[0] && res[0].docs) || [];
+      LIVE.checks = {};
+      ((res[1] && res[1].docs) || []).forEach(function (c) { LIVE.checks[c.id] = c.data || {}; });
+      LIVE.work = (res[2] && res[2].docs) || [];
+      var prods = (res[3] && Array.isArray(res[3].products) ? res[3].products : []);
+      PRODUCTS = prods.map(function (p) { return { id: p.slug, name: p.name || p.slug }; });
+      var ids = PRODUCTS.map(function (p) { return p.id; });
+      if (!Array.isArray(state.products) || !state.products.length) state.products = ids.slice();
+      state.products = state.products.filter(function (id) { return ids.indexOf(id) !== -1; });
+      if (!state.products.length && ids.length) state.products = ids.slice();
+      var teamDoc = LIVE.items.filter(function (x) { return x.id === 'd-team-split'; })[0];
+      var teamOpts = teamDoc && teamDoc.data && Array.isArray(teamDoc.data.options) ? teamDoc.data.options : [];
+      var tr = teamOpts.filter(function (o) { return o && typeof o.id === 'string' && /^\d{1,2}(-\d{1,2})+$/.test(o.id) && typeof o.label === 'string'; }).slice(0, 8)
+        .map(function (o) { return { id: o.id, name: o.label.slice(0, 60) }; });
+      if (tr.length) tr.push({ id: 'pause', name: 'Пауза — новые роли не открывать' });
+      ROLES = tr.length ? tr : [{ id: 'all', name: 'все' }];
+      var tChoice = (LIVE.checks['d-team-split'] || {}).choice;
+      state.roles = [tr.length && typeof tChoice === 'string' && tChoice ? tChoice : (ROLES[0] && ROLES[0].id) || 'all'];
+
+      var openItems = [];
+      LIVE.items.forEach(function (doc) {
+        var d = doc.data || {};
+        if (d.archived === true) return;
+        var merged = Object.assign({}, d, LIVE.checks[doc.id] || {});
+        var st = openState(String(d.kind || ''), merged);
+        var it = mapItem(doc, LIVE.checks[doc.id] || {});
+        it.state = st;
+        var fl = LIVE.files[doc.id];
+        if (fl && fl.files && fl.files.length) it.files = fl.files;
+        it.ord = openItems.length + 1;
+        openItems.push(it);
+      });
+      ITEMS = openItems;
+      ITEMS.forEach(function (it) {
+        var cc = LIVE.checks[it.id] || {};
+        if (it.state === 'again') it.meta.unshift('ждёт вас снова');
+        if (cc.agentStatus) it.meta.push((ST_LABEL[cc.agentStatus] || cc.agentStatus) + (cc.agentNote ? ': ' + String(cc.agentNote).slice(0, 80) : ''));
+        if (it.dependsOn && it.dependsOn.length) {
+          var blocked = it.dependsOn.filter(function (dep) { var d = ITEMS.filter(function (x) { return x.id === dep; })[0]; return !d || d.state === 'open'; });
+          if (blocked.length) {
+            it.blocked = blocked.map(function (dep) { var d = ITEMS.filter(function (x) { return x.id === dep; })[0]; return d ? d.title : dep; });
+            blocked.forEach(function (dep) { it.meta.push('ждёт: ' + dep); });
+          }
+        }
+        if (it.version) {
+          var rec = itemSeen[it.id];
+          if (!rec) { itemSeen[it.id] = { v: it.version, at: it.updatedAt || 0 }; saveSeen(); }
+          else if (rec.v !== it.version || rec.at !== (it.updatedAt || 0)) it.updated = true;
+        }
+      });
+      INBOX = openItems.filter(function (it) { return it.kind === 'inbox'; }).map(function (it) {
+        var d = (LIVE.items.filter(function (x) { return x.id === it.id; })[0] || {}).data || {};
+        var c = LIVE.checks[it.id] || {};
+        var ib = d.inbox || {};
+        var ts = (LIVE.items.filter(function (x) { return x.id === it.id; })[0] || {}).createdAt || parseYmd(d.added);
+        var ist = openState('inbox', Object.assign({}, d, c));
+        var when = d.scheduledAt && Date.parse(d.scheduledAt) > Date.now();
+        return {
+          id: it.id, type: ib.type || 'task', title: it.title, text: it.text,
+          product: it.product, from: it.from, at: fmtAge(ts), sev: ib.severity || 'medium',
+          urg: ib.urgency || 'queue', status: ist === 'done' ? 'done' : when ? 'later' : 'new'
+        };
+      });
+      NOTIFS = answersInfo().sort(function (a, b) { return b.at - a.at; }).slice(0, 4).map(function (a, i) {
+        return { id: 'n' + i, kind: 'success', title: 'Ответ сохранён', desc: (LIVE.items.filter(function (x) { return x.id === a.id; })[0] || {}).data ? ((LIVE.items.filter(function (x) { return x.id === a.id; })[0]).data.title || a.id) : a.id, at: fmtAge(a.at), read: false };
+      });
+      fillMemos();
+      LIVE.loaded = true;
+      LIVE.err = false;
+      showLiveError(false);
+      if (!LIVE.hashDone) { LIVE.hashDone = true; applyHash(); }
+      renderNotifs();
+      renderPickers();
+      renderAll();
+    }).catch(function () {
+      LIVE.err = true;
+      showLiveError(true);
+      renderAll();
+    }).then(function () {
+      LIVE.loading = false;
+      if (LIVE.again) { LIVE.again = false; loadLive(); }
+    });
+  }
+
+  function showLiveError(on) {
+    var el = document.getElementById('live-err');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'live-err';
+      el.style.cssText = 'position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:60;background:#fde8e8;color:#8c2b2b;padding:10px 16px;border-radius:12px;font:13px system-ui;display:none;align-items:center;gap:12px;box-shadow:0 10px 30px rgba(0,0,0,.15)';
+      el.innerHTML = 'Нет связи с базой — данных нет. <button type="button" style="border:0;background:transparent;color:inherit;text-decoration:underline;cursor:pointer">Обновить</button>';
+      el.querySelector('button').addEventListener('click', function () { loadLive(); });
+      document.body.appendChild(el);
+    }
+    el.style.display = on ? 'flex' : 'none';
+  }
+
+  function applyHash() {
+    var m = /[#&]item=([^&]+)/.exec(location.hash || '');
+    if (!m) return;
+    var id = decodeURIComponent(m[1]);
+    var it = ITEMS.filter(function (x) { return x.id === id; })[0];
+    if (!it) return;
+    if (state.products.indexOf(it.product) === -1) { state.products.push(it.product); save(); }
+    state.page = 'queue';
+    currentId = id;
+  }
+
+  /* ── общие куски живых страниц ─────────────────────────────────── */
+  function liveProducts() { return PRODUCTS.slice(); }
+  function openQueue() { return openAll(); }
+
+  function activeAgentsCount() {
+    var n = 0;
+    ITEMS.forEach(function (it) { var c = LIVE.checks[it.id] || {}; if (['taken', 'doing', 'blocked'].indexOf(c.agentStatus) >= 0) n++; });
+    return n;
+  }
+  function overdueItems() {
+    var now = Date.now(), out = [];
+    ITEMS.forEach(function (it) {
+      var d = (LIVE.items.filter(function (x) { return x.id === it.id; })[0] || {}).data || {};
+      if ((d.scheduledAt && Date.parse(d.scheduledAt) < now) || (it.scheduled && false)) out.push(it);
+      else if (it.age && /дн/.test(it.age) && parseInt(it.age, 10) >= 2) out.push(it);
+    });
+    return out;
+  }
+
+  function liveDashboardHtml() {
+    var open = openQueue();
+    var byKind = {};
+    KINDS.forEach(function (k) { byKind[k.id] = open.filter(function (it) { return it.kind === k.id; }).length; });
+    var maxKind = Math.max.apply(null, KINDS.map(function (k) { return byKind[k.id] || 0; }).concat([1]));
+    var days = daysBack(14);
+    var createdStamps = LIVE.items.map(function (doc) { return doc.createdAt || parseYmd((doc.data || {}).added); });
+    var created = byDayCounts(days, createdStamps);
+    var answered = answersInfo();
+    var closed = byDayCounts(days, answered.map(function (a) { return a.at; }));
+    var labels = days.map(fmtDayShort);
+    var answeredWeek = answered.filter(function (a) { return a.at >= Date.now() - 7 * DAY; });
+    var avgResp = avg(answered.filter(function (a) { return a.at >= Date.now() - 30 * DAY; }).map(function (a) { return a.resp; }));
+    var waitOwner = open.filter(function (it) { return it.kind === 'decision' || it.kind === 'permit' || it.kind === 'inbox'; }).length;
+    var overdue = overdueItems().length;
+    var attention = open.slice().sort(function (a, b) { return (PRIO_ORDER.indexOf(prioOf(a))) - (PRIO_ORDER.indexOf(prioOf(b))); }).slice(0, 4);
+    return '<div class="page-hero"><div><h2>Дашборд очереди</h2>' +
+      '<p>Сводка по всей очереди: сколько открыто, что ждёт ответа владельца, как идёт поток и что требует внимания прямо сейчас.</p></div>' +
+      '<div class="sp"><button class="btn" type="button" data-nav-jump="metrics">Метрики и графики</button><button class="btn" type="button" data-nav-jump="roadmap">Роадмап</button></div></div>' +
+      '<div class="kpis">' +
+        '<div class="kpi"><div class="k">Открыто в очереди</div><div class="v">' + open.length + '<small>пунктов</small></div><div class="d">' + (open.filter(function (it) { return it.scheduled; }).length) + ' ждут срока</div></div>' +
+        '<div class="kpi"><div class="k">Ждут ответа владельца</div><div class="v">' + waitOwner + '<small>пунктов</small></div><div class="d">решения, разрешения, входящие</div></div>' +
+        '<div class="kpi"><div class="k">В работе у агентов</div><div class="v">' + activeAgentsCount() + '<small>пунктов</small></div><div class="d">по статусам агентов</div></div>' +
+        '<div class="kpi"><div class="k">Закрыто за неделю</div><div class="v">' + answeredWeek.length + '<small>пунктов</small></div><div class="d">' + (answered.filter(function (a) { return a.at >= Date.now() - 14 * DAY && a.at < Date.now() - 7 * DAY; }).length) + ' на прошлой</div></div>' +
+        '<div class="kpi"><div class="k">Среднее время ответа</div><div class="v">' + (avgResp ? avgResp.toFixed(1) : '—') + '<small>ч</small></div><div class="d">за 30 дней</div></div>' +
+        '<div class="kpi"><div class="k">Требуют внимания</div><div class="v">' + overdue + '<small>пунктов</small></div><div class="d">дольше 2 дней или просрочены</div></div>' +
+      '</div>' +
+      '<div class="dgrid">' +
+        '<div class="pcard"><h3>Поток задач, 14 дней</h3><p class="sub">Поступило и закрыто по всем пунктам очереди.</p>' + svgLines([
+          { vals: created, color: 'var(--accent)', area: true }, { vals: closed, color: 'var(--done)' }
+        ], { labels: labels, label: 'Поток задач за 14 дней' }) + '<div class="legend"><span><i></i>поступило</span><span><i class="g"></i>закрыто</span></div></div>' +
+        '<div class="pcard"><h3>Очередь по типам</h3><p class="sub">Сколько открытых пунктов в каждом разделе.</p>' +
+          hbars(KINDS.map(function (k) { return { label: k.label, value: byKind[k.id] || 0, max: maxKind, cls: k.id === 'decision' ? '' : k.id === 'merge' ? 'g' : k.id === 'server' ? 'o' : k.id === 'check' ? 'r' : '' }; })) +
+          '<div class="legend"><span><i></i>решения</span><span><i class="g"></i>мёржи</span><span><i class="o"></i>сервер</span><span><i class="r"></i>проверки</span></div></div>' +
+      '</div>' +
+      '<div class="dgrid">' +
+        '<div class="pcard"><h3>По продуктам</h3><p class="sub">Открытые пункты по продуктам.</p>' +
+          hbars(PRODUCTS.map(function (p, i) { return { label: p.name, value: open.filter(function (it) { return it.product === p.id; }).length, max: Math.max(1, open.length), cls: ['', 'g', 'o'][i % 3] }; })) + '</div>' +
+        '<div class="pcard"><h3>Требует внимания</h3><p class="sub">Приоритетные пункты очереди.</p>' +
+          (attention.length ? attention.map(function (it) {
+            return '<div class="set-row2"><span>' + esc(it.title) + '<small>от: ' + esc(it.from) + ' · ' + esc(it.age || 'сейчас') + '</small></span><span class="badge-p ' + (prioOf(it) === 'urgent' ? 'urgent' : prioOf(it) === 'high' ? 'high' : prioOf(it) === 'medium' ? 'medium' : 'low') + '">' + esc(kindShort(it.kind)) + '</span></div>';
+          }).join('') : '<div class="empty">Открытых пунктов нет.</div>') + '</div>' +
+      '</div>';
+  }
+  function kindShort(id) { for (var i = 0; i < KINDS.length; i++) if (KINDS[i].id === id) return KINDS[i].label; return id; }
+
+  function liveMetricsHtml() {
+    var per = state.metricsPeriod;
+    var n = per === '7' ? 7 : per === '30' ? 30 : 14;
+    var days = daysBack(n);
+    var labels = days.map(fmtDayShort);
+    var createdStamps = LIVE.items.map(function (doc) { return doc.createdAt || parseYmd((doc.data || {}).added); });
+    var created = byDayCounts(days, createdStamps);
+    var answered = answersInfo();
+    var closed = byDayCounts(days, answered.map(function (a) { return a.at; }));
+    var respByDay = days.map(function (d0) {
+      var from = d0, to = d0 + DAY;
+      var list = answered.filter(function (a) { return a.at >= from && a.at < to && a.resp != null; }).map(function (a) { return a.resp; });
+      return avg(list);
+    });
+    var open = openQueue();
+    var overdue = overdueItems().length;
+    var totalCreated = created.reduce(function (a, b) { return a + b; }, 0);
+    var totalClosed = closed.reduce(function (a, b) { return a + b; }, 0);
+    var avgResp = avg(answered.filter(function (a) { return a.at >= Date.now() - n * DAY; }).map(function (a) { return a.resp; }));
+    var products = PRODUCTS.map(function (p) {
+      var openCount = open.filter(function (it) { return it.product === p.id; }).length;
+      var closedCount = answered.filter(function (a) { return a.at >= Date.now() - n * DAY && a.product === p.id; }).length;
+      var avgR = avg(answered.filter(function (a) { return a.at >= Date.now() - n * DAY && a.product === p.id; }).map(function (a) { return a.resp; }));
+      var over = open.filter(function (it) { return it.product === p.id; }).filter(function (it) { return /дн/.test(it.age || '') && parseInt(it.age, 10) >= 2; }).length;
+      return { p: p, open: openCount, closed: closedCount, resp: avgR, overdue: over };
+    });
+    var tab = function (v, l) { return '<button class="tab" type="button" data-period="' + v + '" aria-pressed="' + String(per === v) + '">' + l + '</button>'; };
+    return '<div class="page-hero"><div><h2>Метрики и графики</h2>' +
+      '<p>Динамика очереди: поток задач, время ответа владельца и состав открытых пунктов. Переключите период — графики перестроятся.</p></div>' +
+      '<div class="sp"><div class="tabs">' + tab('7', '7 дней') + tab('14', '14 дней') + tab('30', '30 дней') + '</div></div></div>' +
+      '<div class="kpis">' +
+        '<div class="kpi"><div class="k">Поступило за период</div><div class="v">' + totalCreated + '<small>пунктов</small></div><div class="d"><span class="up">в среднем ' + (totalCreated / Math.max(1, n)).toFixed(1) + ' в день</span></div></div>' +
+        '<div class="kpi"><div class="k">Закрыто за период</div><div class="v">' + totalClosed + '<small>пунктов</small></div><div class="d">' + (totalCreated ? Math.round(totalClosed / totalCreated * 100) + '% от поступивших' : '—') + '</div></div>' +
+        '<div class="kpi"><div class="k">Среднее время ответа</div><div class="v">' + (avgResp ? avgResp.toFixed(1) : '—') + '<small>ч</small></div><div class="d">цель ≤ 4 ч</div></div>' +
+        '<div class="kpi"><div class="k">Открыто сейчас</div><div class="v">' + open.length + '<small>пунктов</small></div><div class="d">из них ' + overdue + ' требуют внимания</div></div>' +
+      '</div>' +
+      '<div class="dgrid">' +
+        '<div class="pcard"><h3>Поток: поступило и закрыто</h3><p class="sub">По всей очереди, ' + esc(per) + ' дней.</p>' + svgLines([
+          { vals: created, color: 'var(--accent)', area: true }, { vals: closed, color: 'var(--done)' }
+        ], { labels: labels, label: 'Поток задач' }) + '<div class="legend"><span><i></i>поступило</span><span><i class="g"></i>закрыто</span></div></div>' +
+        '<div class="pcard"><h3>Время ответа владельца</h3><p class="sub">Часы от постановки до ответа, по дням.</p>' + svgLines([
+          { vals: respByDay, color: 'var(--deploy)', area: true }
+        ], { labels: labels, label: 'Время ответа владельца' }) + '<div class="legend"><span><i class="o"></i>часы</span><span>цель ≤ 4 ч</span></div></div>' +
+      '</div>' +
+      '<div class="dgrid">' +
+        '<div class="pcard"><h3>Метрики по продуктам</h3><p class="sub">Открытые пункты, закрытые за период и среднее время ответа.</p>' +
+          '<table class="tbl"><thead><tr><th>Продукт</th><th class="num">Открыто</th><th class="num">Закрыто</th><th class="num">Ответ</th><th class="num">Просрочено</th></tr></thead><tbody>' +
+          products.map(function (x) { return '<tr><td>' + esc(x.p.name) + '</td><td class="num">' + x.open + '</td><td class="num">' + x.closed + '</td><td class="num">' + (x.resp ? x.resp.toFixed(1) + ' ч' : '—') + '</td><td class="num">' + x.overdue + '</td></tr>'; }).join('') +
+          '</tbody></table></div>' +
+        '<div class="pcard"><h3>Типы открытых пунктов</h3><p class="sub">Сколько сейчас ждут в каждом разделе.</p>' +
+          hbars(KINDS.map(function (k) { return { label: k.label, value: open.filter(function (it) { return it.kind === k.id; }).length, max: Math.max(1, open.length), cls: k.id === 'merge' ? 'g' : k.id === 'server' ? 'o' : k.id === 'check' ? 'r' : '' }; })) + '</div>' +
+      '</div>' +
+      '<div class="dgrid">' +
+        '<div class="pcard"><h3>Закрыто по продуктам</h3><p class="sub">Доля продуктов в закрытых пунктах за период.</p>' +
+          donutHtml(PRODUCTS.map(function (p, i) { return { label: p.name, value: products[i] ? products[i].closed : 0, color: ['var(--accent)', 'var(--done)', 'var(--deploy)'][i % 3] }; }), 'закрыто') + '</div>' +
+        '<div class="pcard"><h3>Накопительный итог закрытых</h3><p class="sub">Сколько закрыто с начала периода.</p>' +
+          svgLines([{ vals: cumulative(closed), color: 'var(--done)', area: true }], { labels: labels, label: 'Накопительный итог закрытых' }) +
+          '<div class="legend"><span><i class="g"></i>накопительно</span></div></div>' +
+      '</div>';
+  }
+
+  function weeksBack(k) {
+    var out = [], now = new Date(startOfDay(Date.now()));
+    var dow = (now.getDay() + 6) % 7;
+    var mon = now.getTime() - dow * DAY;
+    for (var i = k - 1; i >= 0; i--) out.push(mon - i * 7 * DAY);
+    return out;
+  }
+  function liveVersions() {
+    var groups = {};
+    workRows().forEach(function (w) {
+      var d = w.data || {};
+      var ver = d.ver || 'outside';
+      var g = groups[ver] || (groups[ver] = { ver: ver, done: 0, total: 0, late: 0, titles: [], end: 0 });
+      g.total++;
+      if (d.status === 'done') { g.done++; if (g.titles.length < 4) g.titles.push(d.title); if (d.end) g.end = Math.max(g.end, parseYmd(d.end)); }
+      else if (parseYmd(d.planEnd) && parseYmd(d.planEnd) < Date.now()) g.late++;
+    });
+    return groups;
+  }
+  function versionOrder(v) {
+    var order = ['v0', 'v1', 'v2', 'v3', 'v4', 'v5', 'outside'];
+    return Object.keys(v).sort(function (a, b) { var ia = order.indexOf(a), ib = order.indexOf(b); if (ia === -1) ia = 50; if (ib === -1) ib = 50; return ia - ib || a.localeCompare(b); });
+  }
+  function verplan() {
+    var doc = LIVE.work.filter(function (w) { return w.id === 'plans-versions'; })[0];
+    return (doc && doc.data) || null;
+  }
+  function liveStackVersions() {
+    var v = liveVersions();
+    return versionOrder(v).map(function (k) {
+      var g = v[k];
+      return { label: g.ver === 'outside' ? 'вне версий' : g.ver, total: g.total, right: g.done + '/' + g.total, segs: [
+        { label: 'сделано', value: g.done, color: 'var(--done)' },
+        { label: 'открыто', value: Math.max(0, g.total - g.done - g.late), color: 'var(--accent)' },
+        { label: 'просрочено', value: g.late, color: 'var(--warn)' }
+      ].filter(function (s) { return s.value > 0; }) };
+    });
+  }
+
+  function liveWorkHtml() {
+    var rows = workRows();
+    var vmap = workTracks();
+    var open = rows.filter(function (w) { return w.data.status !== 'done'; });
+    var overdue = open.filter(function (w) { var d = parseYmd(w.data.planEnd); return d && d < Date.now(); });
+    var weeks = weeksBack(8);
+    var weekLabels = weeks.map(fmtDayShort);
+    var weeklyDone = weeks.map(function (w0) { return rows.filter(function (w) { var e = parseYmd(w.data.end); return w.data.status === 'done' && e >= w0 && e < w0 + 7 * DAY; }).length; });
+    var planCum = weeks.map(function (w0) { return rows.filter(function (w) { var e = parseYmd(w.data.planEnd); return e && e < w0 + 7 * DAY; }).length; });
+    var factCum = weeks.map(function (w0) { return rows.filter(function (w) { var e = parseYmd(w.data.end); return w.data.status === 'done' && e && e < w0 + 7 * DAY; }).length; });
+    var doneWeek = rows.filter(function (w) { var e = parseYmd(w.data.end); return w.data.status === 'done' && e >= Date.now() - 7 * DAY; }).length;
+    var tracks = {};
+    rows.forEach(function (w) { var t = w.data.track || '—'; tracks[t] = (tracks[t] || 0) + (w.data.status === 'done' ? 0 : 1); });
+    var trackRows = Object.keys(tracks).map(function (k) { return { label: vmap[k] || k, value: tracks[k] }; }).filter(function (x) { return x.value > 0; }).sort(function (a, b) { return b.value - a.value; }).slice(0, 8);
+    var maxT = Math.max.apply(null, trackRows.map(function (x) { return x.value; }).concat([1]));
+    var versions = liveVersions();
+    var vOrder = versionOrder(versions);
+    var lastDone = vOrder.filter(function (k) { return k !== 'outside' && versions[k].done > 0; }).slice(-1)[0] || 'v0';
+    return '<div class="page-hero"><div><h2>Ход работ</h2>' +
+      '<p>Разрез по вашей очереди и плану: сколько времени забирает очередь, как идёт план, сколько строк просрочено и по каким версиям.</p></div>' +
+      '<div class="sp"><button class="btn" type="button" data-nav-jump="epochs">Эпохи и версии</button><button class="btn" type="button" data-nav-jump="metrics">Метрики</button></div></div>' +
+      '<div class="kpis">' +
+        '<div class="kpi"><div class="k">Открыто строк плана</div><div class="v">' + open.length + '<small>строк</small></div><div class="d">из ' + rows.length + ' в плане</div></div>' +
+        '<div class="kpi"><div class="k">Закрыто за неделю</div><div class="v">' + doneWeek + '<small>строк</small></div><div class="d">по дате закрытия</div></div>' +
+        '<div class="kpi"><div class="k">Просрочено</div><div class="v">' + overdue.length + '<small>строк</small></div><div class="d">срок прошёл, работа идёт</div></div>' +
+        '<div class="kpi"><div class="k">Версий в плане</div><div class="v">' + (vOrder.filter(function (k) { return k !== 'outside'; }).length) + '<small>версий</small></div><div class="d">последняя с работой: ' + esc(lastDone) + '</div></div>' +
+      '</div>' +
+      '<div class="dgrid">' +
+        '<div class="pcard"><h3>Закрыто за неделю</h3><p class="sub">Строки плана, закрытые за 8 недель.</p>' +
+          svgColumns(weeklyDone, weekLabels, { color: 'var(--done)', label: 'Закрыто по неделям' }) +
+          '<div class="legend"><span><i class="g"></i>закрыто</span></div></div>' +
+        '<div class="pcard"><h3>План и факт</h3><p class="sub">Накопительно: сколько строк плана должно быть закрыто и сколько закрыто.</p>' +
+          svgLines([{ vals: planCum, color: 'var(--muted)' }, { vals: factCum, color: 'var(--done)', area: true }], { labels: weekLabels, label: 'План и факт' }) +
+          '<div class="legend"><span><i style="background:var(--muted)"></i>план</span><span><i class="g"></i>факт</span></div></div>' +
+      '</div>' +
+      '<div class="dgrid">' +
+        '<div class="pcard"><h3>План и факт по версиям</h3><p class="sub">Сделано, открыто и просрочено по номерам версий.</p>' + stackHtml(liveStackVersions(), VER_LEGEND) + '</div>' +
+        '<div class="pcard"><h3>Открытые строки по трекам</h3><p class="sub">Где сейчас лежит незакрытая работа.</p>' +
+          hbars(trackRows.map(function (x, i) { return { label: x.label, value: x.value, max: maxT, cls: ['', 'g', 'o', 'r'][i % 4] }; })) + '</div>' +
+      '</div>';
+  }
+
+  function liveRoadmapHtml() {
+    var trackNames = workTracks();
+    var t0 = startOfDay(Date.now()) - 14 * DAY;
+    var span = 8 * 7 * DAY;
+    var groups = {};
+    workRows().forEach(function (w) {
+      var d = w.data;
+      var s = parseYmd(d.planStart), e = parseYmd(d.planEnd);
+      if (!s || !e) return;
+      var key = d.track || '—';
+      var g = groups[key] || (groups[key] = { key: key, name: trackNames[key] || key, min: s, max: e, total: 0, done: 0 });
+      g.min = Math.min(g.min, s); g.max = Math.max(g.max, e); g.total++;
+      if (d.status === 'done') g.done++;
+    });
+    var list = Object.keys(groups).map(function (k) { return groups[k]; })
+      .filter(function (g) { return g.max >= t0 && g.min <= t0 + span; })
+      .sort(function (a, b) { return a.min - b.min; }).slice(0, 10);
+    var bars = list.map(function (g) {
+      var left = Math.max(0, (g.min - t0) / span * 100), end = Math.min(100, (g.max - t0) / span * 100);
+      var width = Math.max(2, end - left), prog = Math.round(g.done / Math.max(1, g.total) * 100);
+      return '<div class="g2-row"><div class="name">' + esc(g.name) + '<small>строк: ' + g.total + ' · закрыто ' + g.done + '</small></div>' +
+        '<div class="g2-track"><div class="g2-bar ' + (g.done === g.total ? 'g' : '') + '" style="left:' + left.toFixed(2) + '%;width:' + width.toFixed(2) + '%"><span class="prog" style="width:' + prog + '%"></span><span>' + prog + '%</span></div></div></div>';
+    }).join('');
+    var todayPos = (2 / 8 * 100).toFixed(1);
+    var weekHeads = [];
+    for (var i = 0; i < 8; i++) weekHeads.push(fmtDayShort(t0 + i * 7 * DAY));
+    var m = [];
+    var vp = verplan();
+    if (vp && Array.isArray(vp.phases)) vp.phases.forEach(function (ph) { var ts = parseYmd(ph.date); if (ts) m.push({ date: fmtDayShort(ts), name: ph.name, status: ts < Date.now() ? 'закрыта' : 'в работе' }); });
+    var ms = m.slice(0, 8);
+    var nearest = workRows().filter(function (w) { var d = parseYmd(w.data.planEnd); return d && d >= Date.now() - 3 * DAY; }).sort(function (a, b) { return parseYmd(a.data.planEnd) - parseYmd(b.data.planEnd); }).slice(0, 6);
+    return '<div class="page-hero"><div><h2>Роадмап, планы и Гант</h2>' +
+      '<p>Куда движется продукт по строкам плана: направления, сроки и прогресс. План берётся из очереди работ.</p></div>' +
+      '<div class="sp"><button class="btn" type="button" data-nav-jump="priorities">Приоритеты</button><button class="btn" type="button" data-nav-jump="dashboard">Дашборд</button></div></div>' +
+      '<div class="gantt-wrap"><div class="g2">' +
+        '<div class="g2-head"><span>Направление</span><div class="g2-weeks">' + weekHeads.map(function (w) { return '<span>' + w + '</span>'; }).join('') + '</div></div>' +
+        (bars || '<div class="empty">Строк плана с датами нет.</div>') +
+      '</div></div>' +
+      '<div class="legend" style="margin-top:-4px"><span><i class="g"></i>закрыто</span><span><i></i>в работе</span><span>вертикальная отметка — сегодня</span></div>' +
+      '<div class="dgrid">' +
+        '<div class="pcard"><h3>Ближайшие сроки строк</h3><p class="sub">Что должно закрыться по плану.</p>' +
+          '<table class="tbl"><thead><tr><th>Срок</th><th>Строка плана</th><th>Статус</th></tr></thead><tbody>' +
+          (nearest.length ? nearest.map(function (w) {
+            var ts = parseYmd(w.data.planEnd);
+            return '<tr><td class="num">' + fmtDayShort(ts) + '</td><td>' + esc(w.data.title) + '</td><td><span class="badge-p ' + (w.data.status === 'done' ? 'low' : ts < Date.now() ? 'urgent' : 'medium') + '">' + (w.data.status === 'done' ? 'закрыта' : ts < Date.now() ? 'просрочена' : 'в плане') + '</span></td></tr>';
+          }).join('') : '<tr><td colspan="3" class="empty">Ближайших сроков нет.</td></tr>') +
+          '</tbody></table></div>' +
+        '<div class="pcard"><h3>Контрольные точки</h3><p class="sub">Фазы и вехи плана.</p>' +
+          '<table class="tbl"><thead><tr><th>Дата</th><th>Событие</th><th>Статус</th></tr></thead><tbody>' +
+          (ms.length ? ms.map(function (x) { return '<tr><td class="num">' + esc(x.date) + '</td><td>' + esc(x.name) + '</td><td><span class="badge-p ' + (x.status === 'в работе' ? 'medium' : 'low') + '">' + esc(x.status) + '</span></td></tr>'; }).join('') : '<tr><td colspan="3" class="empty">Фаз в плане нет.</td></tr>') +
+          '</tbody></table></div>' +
+      '</div>';
+  }
+
+  function liveEpochsHtml() {
+    var vp = verplan();
+    var versions = liveVersions();
+    var vOrder = versionOrder(versions);
+    var phases = (vp && Array.isArray(vp.phases)) ? vp.phases : [];
+    var phaseCards = phases.map(function (ph) {
+      var g = versions[ph.ver] || { done: 0, total: 0 };
+      var pct = g.total ? Math.round(g.done / g.total * 100) : 0;
+      var closed = parseYmd(ph.date) && parseYmd(ph.date) < Date.now();
+      return '<div class="epoch-card">' +
+        '<div class="eh"><h3>' + esc(ph.name || ph.id) + '</h3><span class="st badge-p ' + (closed ? 'low' : 'medium') + '">' + (closed ? 'закрыта' : 'план') + '</span></div>' +
+        '<div class="meta"><span>' + esc(ph.date || '') + '</span><span class="ver-badge">' + esc(ph.ver || '') + '</span></div>' +
+        '<div class="theme">Строк по версии: ' + g.done + ' из ' + g.total + ' закрыто</div>' +
+        '<div class="progress ' + (closed ? 'g' : '') + '"><span style="width:' + pct + '%"></span></div>' +
+        '<div class="meta"><span>' + pct + '% версии</span></div></div>';
+    }).join('');
+    var weeks = weeksBack(8);
+    var pace = weeks.map(function (w0) { return workRows().filter(function (w) { var e = parseYmd(w.data.end); return w.data.status === 'done' && e >= w0 && e < w0 + 7 * DAY; }).length; });
+    var avgPace = avg(pace);
+    var forecast = [Math.round(avgPace), Math.round(avgPace)];
+    var paceLabels = weeks.map(fmtDayShort).concat(['прогноз']);
+    var phaseRows = phases.map(function (ph) {
+      var g = versions[ph.ver] || { done: 0, total: 0 };
+      var pct = g.total ? Math.round(g.done / g.total * 100) : 0;
+      return '<div class="set-row2"><span>' + esc(ph.name) + '<small>' + esc(ph.date) + ' · ' + esc(ph.ver) + '</small></span>' +
+        '<span style="display:flex;align-items:center;gap:8px;flex:1;max-width:280px"><span class="progress ' + (parseYmd(ph.date) < Date.now() ? 'g' : '') + '" style="flex:1"><span style="width:' + pct + '%"></span></span><b>' + g.done + '/' + g.total + '</b></span></div>';
+    }).join('');
+    var listOrder = vOrder;
+    var lastVer = listOrder.filter(function (k) { return k !== 'outside' && versions[k].done > 0; }).slice(-1)[0];
+    var lastG = lastVer ? versions[lastVer] : null;
+    var forecastAt = vp && vp.forecast && vp.forecast.versions ? vp.forecast.versions : {};
+    var rows = listOrder.map(function (k) {
+      var g = versions[k];
+      var fc = forecastAt[k] || '';
+      return '<tr><td><b>' + esc(k === 'outside' ? 'вне версий' : k) + '</b></td><td class="num">' + (fc ? esc(fc) : '—') + '</td><td>' + g.done + '</td><td>' + (g.total - g.done) + '</td><td>' + g.late + '</td><td>' + esc((g.titles || []).join('; ').slice(0, 160)) + '</td></tr>';
+    }).join('');
+    return '<div class="page-hero"><div><h2>Эпохи, фазы и версии</h2>' +
+      '<p>Фазы-выпуски и версии продукта по строкам плана: что уже закрыто, что идёт и какой прогноз по темпу.</p></div>' +
+      '<div class="sp"><button class="btn" type="button" data-nav-jump="work">Ход работ</button><button class="btn" type="button" data-nav-jump="roadmap">Роадмап</button></div></div>' +
+      '<div class="kpis">' +
+        '<div class="kpi"><div class="k">Версий в плане</div><div class="v" style="font-size:18px">' + listOrder.filter(function (k) { return k !== 'outside'; }).length + '</div><div class="d">версий с работой</div></div>' +
+        '<div class="kpi"><div class="k">Фаз-выпусков</div><div class="v" style="font-size:18px">' + phases.length + '</div><div class="d">из плана фаз и версий</div></div>' +
+        '<div class="kpi"><div class="k">Темп за 8 недель</div><div class="v">' + (avgPace ? avgPace.toFixed(1) : '0') + '<small>строк/нед</small></div><div class="d">прогноз ' + (forecast[0]) + '</div></div>' +
+        '<div class="kpi"><div class="k">Последняя версия с работой</div><div class="v" style="font-size:18px">' + esc(lastVer || '—') + '</div><div class="d">' + (lastG ? lastG.done + ' из ' + lastG.total + ' строк' : 'нет данных') + '</div></div>' +
+      '</div>' +
+      '<div class="dgrid3">' + (phaseCards || '<div class="empty">План фаз и версий ещё не заведён.</div>') + '</div>' +
+      '<div class="dgrid">' +
+        '<div class="pcard"><h3>Фазы-выпуски</h3><p class="sub">Фаза плана и её выпуск: сколько строк закрыто по версии.</p>' + (phaseRows || '<div class="empty">Фаз в плане нет.</div>') + '</div>' +
+        '<div class="pcard"><h3>Темп за 8 недель и прогноз</h3><p class="sub">Закрытые строки плана по неделям; пунктир — прогноз по среднему темпу.</p>' +
+          svgColumns(pace, paceLabels, { color: 'var(--accent)', forecast: forecast, forecastColor: 'var(--muted)', label: 'Темп за 8 недель и прогноз' }) +
+          '<div class="legend"><span><i></i>факт</span><span><i style="background:transparent;border:1px solid var(--muted)"></i>прогноз</span></div></div>' +
+      '</div>' +
+      '<div class="pcard"><h3>Версии: план и факт</h3><p class="sub">Даты прогноза — из плана фаз и версий.</p>' +
+        '<table class="tbl"><thead><tr><th>Версия</th><th>Прогноз</th><th class="num">Сделано</th><th class="num">Открыто</th><th class="num">Просрочено</th><th>Что вошло</th></tr></thead><tbody>' +
+        (rows || '<tr><td colspan="6" class="empty">Версий нет.</td></tr>') + '</tbody></table></div>';
+  }
+
+  function liveInboxHtml() {
+    var open = INBOX.filter(function (x) { return inboxStatus(x) === 'new'; });
+    var list = INBOX.filter(function (x) {
+      var s = inboxStatus(x);
+      if (state.inboxFilter === 'open' && s !== 'new') return false;
+      if (state.inboxFilter !== 'all' && state.inboxFilter !== 'open' && x.type !== state.inboxFilter) return false;
+      if (state.query && (x.title + ' ' + x.text).toLowerCase().indexOf(state.query) === -1) return false;
+      return true;
+    });
+    var tab = function (id, label) { return '<button class="tab" type="button" data-tab="' + id + '" aria-pressed="' + (state.inboxFilter === id) + '">' + label + '</button>'; };
+    var countType = function (t) { return INBOX.filter(function (x) { return x.type === t && inboxStatus(x) === 'new'; }).length; };
+    var cards = list.length ? '<div class="ib-grid">' + list.map(function (x) {
+      var s = inboxStatus(x);
+      var actions = s === 'new' ?
+        '<button class="btn primary" type="button" data-ib="accept" data-id="' + x.id + '">Принято</button>' +
+        '<button class="btn" type="button" data-ib="later" data-id="' + x.id + '">Отложить на день</button>' +
+        '<button class="btn" type="button" data-ib="reject" data-id="' + x.id + '">Отклонить</button>' :
+        '<span style="font-size:12px;color:var(--muted)">' + esc(IB_STATUS[s] || s) + (s === 'later' ? '' : '') + '</span>' +
+        (s === 'later' ? '<button class="btn" type="button" data-ib="accept" data-id="' + x.id + '">Принято</button>' + '<button class="btn" type="button" data-ib="reject" data-id="' + x.id + '">Отклонить</button>' : '');
+      return '<article class="ib-card" data-ib-card="' + x.id + '">' +
+        '<div class="ib-top"><span class="badge-p ' + (x.sev === 'critical' ? 'urgent' : x.sev === 'high' ? 'high' : x.sev === 'low' ? 'low' : 'medium') + '">' + esc(IB_TYPES[x.type] || x.type) + '</span>' +
+        '<span class="badge-p low">' + esc(prodName(x.product)) + '</span>' +
+        '<span class="ib-status">' + esc(IB_STATUS[s] || s) + ' · ' + esc(x.at) + '</span></div>' +
+        '<h3>' + esc(x.title) + '</h3><p>' + esc(x.text) + '</p>' +
+        '<div style="font-size:11.5px;color:var(--muted)">от: ' + esc(x.from) + ' · ' + esc(SEV_LABEL[x.sev] || x.sev) + ' · ' + esc(URG_LABEL[x.urg] || x.urg) + '</div>' +
+        '<div class="ib-actions">' + actions + '</div></article>';
+    }).join('') + '</div>' : '<div class="pcard"><div class="empty">Под этот фильтр ничего не попало.</div></div>';
+    return '<div class="page-hero"><div><h2>Входящие задачи и идеи</h2>' +
+      '<p>Всё, что пришло в консоль. Отсюда пункт уходит в работу, в общую очередь или отклоняется — исход виден в фильтрах.</p></div>' +
+      '<div class="sp"><button class="btn primary" type="button" data-compose>Поставить задачу</button></div></div>' +
+      '<div class="kpis">' +
+        '<div class="kpi"><div class="k">Ждут разбора</div><div class="v">' + open.length + '<small>из ' + INBOX.length + '</small></div><div class="d">новые входящие</div></div>' +
+        '<div class="kpi"><div class="k">Идеи</div><div class="v">' + countType('idea') + '<small>новых</small></div><div class="d">ждём решения владельца</div></div>' +
+        '<div class="kpi"><div class="k">Ошибки и алерты</div><div class="v">' + (countType('bug') + countType('alert')) + '<small>новых</small></div><div class="d">нужен разбор</div></div>' +
+        '<div class="kpi"><div class="k">Задачи</div><div class="v">' + countType('task') + '<small>новых</small></div><div class="d">плановые</div></div>' +
+      '</div>' +
+      '<div class="tabs">' + tab('all', 'Все · ' + INBOX.length) + tab('open', 'Ждут разбора · ' + open.length) +
+        tab('idea', '💡 Идеи · ' + countType('idea')) + tab('bug', '🐞 Ошибки · ' + countType('bug')) +
+        tab('task', '📝 Задачи · ' + countType('task')) + tab('alert', '🚨 Алерты · ' + countType('alert')) +
+      '</div>' + cards +
+      '<div class="dgrid"><div class="pcard"><h3>Как разбирать входящие</h3><p class="sub">Порядок для ролей и агентов.</p>' +
+        '<div class="set-row2"><span>Срочно + критично<small>сразу в работу</small></span><span class="badge-p urgent">в работу</span></div>' +
+        '<div class="set-row2"><span>Идея без срока<small>накапливается в очереди идей</small></span><span class="badge-p medium">в очередь</span></div>' +
+        '<div class="set-row2"><span>Плановое<small>уходит в «Потом»</small></span><span class="badge-p low">потом</span></div>' +
+        '<div class="set-row2"><span>Дубль или неактуально<small>отклоняется с причиной</small></span><span class="badge-p low">отклонить</span></div></div>' +
+        '<div class="pcard"><h3>Где ответить по входящему</h3><p class="sub">Входящее — такой же пункт очереди, ответ пишется в карточке.</p>' +
+          '<div class="set-row2"><span>Открыть в очереди<small>кнопка «Очередь задач» в рельсе</small></span><span class="badge-p medium">Очередь</span></div>' +
+          '<div class="set-row2"><span>Ответ владельца<small>комментарий и «Готово» в детали пункта</small></span><span class="badge-p high">ответ</span></div></div></div>';
+  }
+
+  function liveSettingsHtml() {
+    var seg = function (set, val, opts) {
+      return '<div class="seg2">' + opts.map(function (o) {
+        return '<button type="button" data-set="' + set + '" data-val="' + o[0] + '" aria-pressed="' + (state[set] === o[0]) + '">' + o[1] + '</button>';
+      }).join('') + '</div>';
+    };
+    return '<div class="page-hero"><div><h2>Настройки</h2>' +
+      '<p>Всё, что влияет на вид и поведение «Пульта». Настройки сохраняются между сессиями — их можно выгрузить и перенести.</p></div>' +
+      '<div class="sp"><button class="btn" type="button" data-export>Выгрузить настройки</button><button class="btn" type="button" data-reset>Сбросить</button></div></div>' +
+      '<div class="setting-grid">' +
+        '<div class="pcard"><h3>Внешний вид</h3><p class="sub">Тема и плотность списков.</p>' +
+          '<div class="set-row2"><span>Тема<small>«авто» следует теме системы</small></span>' + seg('theme', state.theme, [['auto', 'Авто'], ['light', 'Светлая'], ['dark', 'Тёмная']]) + '</div>' +
+          '<div class="set-row2"><span>Плотность<small>компактная ужимает отступы в строках</small></span>' + seg('density', state.density, [['comfortable', 'Обычная'], ['compact', 'Компактная']]) + '</div>' +
+        '</div>' +
+        '<div class="pcard"><h3>Очередь задач</h3><p class="sub">Раскладка страницы очереди.</p>' +
+          '<div class="set-row2"><span>Вид<small>«список + деталь» или одна лента</small></span>' + seg('view', state.view, [['split', 'Список + деталь'], ['feed', 'Одна лента']]) + '</div>' +
+          '<div class="set-row2"><span>Колонки<small>где стоит список</small></span>' + seg('layout', state.layout, [['list-left', 'Список слева'], ['list-right', 'Деталь слева'], ['single', 'Один столбец']]) + '</div>' +
+          '<div class="set-row2"><span>Отчёты<small>колонка «Ход работ»</small></span>' + seg('reports', state.reports, [['off', 'Скрыть'], ['left', 'Слева'], ['right', 'Справа']]) + '</div>' +
+          '<div class="set-row2"><span>Порядок<small>по разделам или одной очередью</small></span>' + seg('order', state.order, [['sections', 'По разделам'], ['queue', 'Одной очередью']]) + '</div>' +
+          '<div class="set-row2"><span>Ожидающие пункты<small>показывать отложенные до даты</small></span><label><input type="checkbox" data-toggle="showWaiting"' + (state.showWaiting ? ' checked' : '') + '> показывать</label></div>' +
+        '</div>' +
+        '<div class="pcard"><h3>По умолчанию</h3><p class="sub">Для новых пунктов и уведомлений.</p>' +
+          '<div class="set-row2"><span>Продукт<small>кнопка «Поставить задачу»</small></span><select data-set="defaultProduct">' + PRODUCTS.map(function (p) { return '<option value="' + p.id + '"' + (state.defaultProduct === p.id ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('') + '</select></div>' +
+          '<div class="set-row2"><span>Звук уведомлений<small>короткий сигнал на новое событие</small></span><label><input type="checkbox" data-toggle="sound"' + (state.sound ? ' checked' : '') + '> включён</label></div>' +
+          '<div class="set-row2"><span>Видимые продукты<small>фильтр в шапке</small></span><span style="font-size:12px;color:var(--muted)">' + esc(state.products.map(prodName).join(', ')) + '</span></div>' +
+        '</div>' +
+        '<div class="pcard"><h3>Данные очереди</h3><p class="sub">Сейчас в базе консоли.</p>' +
+          '<div class="set-row2"><span>Открытых пунктов<small>в очереди</small></span><span>' + openAll().length + '</span></div>' +
+          '<div class="set-row2"><span>Входящие<small>всего / ждут разбора</small></span><span>' + INBOX.length + ' / ' + INBOX.filter(function (x) { return inboxStatus(x) === 'new'; }).length + '</span></div>' +
+          '<div class="set-row2"><span>Источник данных<small>база консоли очереди</small></span><span class="badge-p medium">живые</span></div>' +
+        '</div>' +
+      '</div>';
+  }
+
+  function liveReportsHtml() {
+    var tabs = [['kpi', 'Показатели'], ['versions', 'Версии'], ['pr', 'PR'], ['gantt', 'Гант']];
+    var answered = answersInfo();
+    var body = '';
+    if (state.reportKind === 'versions') {
+      var versions = liveVersions();
+      body = versionOrder(versions).slice(0, 5).map(function (k) { var g = versions[k]; return '<div class="vcard"><span class="chip">' + esc(k === 'outside' ? 'вне версий' : k) + '</span><div class="vn">' + g.done + '/' + g.total + '</div><div style="font-size:11.5px;color:var(--muted);margin-top:4px">закрыто строк · просрочено ' + g.late + '</div></div>'; }).join('');
+    } else if (state.reportKind === 'pr') {
+      var merges = openQueue().filter(function (it) { return it.kind === 'merge'; });
+      body = '<div class="wcard"><h4>Открытых PR ждут мёржа</h4><div class="big">' + merges.length + ' <small>в очереди</small></div></div>' +
+        merges.slice(0, 3).map(function (it) { return '<div class="wcard"><h4>' + esc(it.title) + '</h4><div style="font-size:12px;color:var(--muted)">' + esc(it.from) + ' · ' + esc(it.age) + '</div></div>'; }).join('');
+    } else if (state.reportKind === 'gantt') {
+      var rows = workRows().filter(function (w) { return w.data.planStart && w.data.planEnd; }).slice(0, 6);
+      var t0 = startOfDay(Date.now()) - 14 * DAY, span = 56 * DAY;
+      body = '<div class="gantt"><h4>Строки плана</h4><div class="g">' + rows.map(function (w) {
+        var l = Math.max(0, (parseYmd(w.data.planStart) - t0) / span * 100), r = Math.min(100, (parseYmd(w.data.planEnd) - t0) / span * 100);
+        return '<div class="gr"><span>' + esc(String(w.data.title).slice(0, 18)) + '</span><div class="bar"><i style="left:' + l.toFixed(1) + '%;width:' + Math.max(4, r - l).toFixed(1) + '%;opacity:.4"></i>' + (w.data.status === 'done' ? '<i class="done" style="left:' + l.toFixed(1) + '%;width:' + Math.max(4, (r - l) * 0.8).toFixed(1) + '%"></i>' : '') + '</div></div>';
+      }).join('') + '</div></div>';
+    } else {
+      var open = openQueue();
+      body = '<div class="wcard"><h4>Открыто в очереди</h4><div class="big">' + open.length + ' <small>пунктов</small></div></div>' +
+        '<div class="wcard"><h4>Закрыто за неделю</h4><div class="big">' + answered.filter(function (a) { return a.at >= Date.now() - 7 * DAY; }).length + ' <small>пунктов</small></div></div>' +
+        '<div class="wcard"><h4>Ждут ответа владельца</h4><div class="big">' + open.filter(function (it) { return it.kind === 'decision' || it.kind === 'permit' || it.kind === 'inbox'; }).length + ' <small>пунктов</small></div></div>';
+    }
+    return '<div class="rtabs">' + tabs.map(function (t) { return '<button type="button" data-r="' + t[0] + '" aria-pressed="' + (state.reportKind === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</div>' + body;
+  }
+
+  /* подменяем страницы на живые */
+  dashboardHtml = liveDashboardHtml;
+  metricsHtml = liveMetricsHtml;
+  workHtml = liveWorkHtml;
+  roadmapHtml = liveRoadmapHtml;
+  epochsHtml = liveEpochsHtml;
+  inboxHtml = liveInboxHtml;
+  settingsHtml = liveSettingsHtml;
+  reportsHtml = liveReportsHtml;
+  versionRows = function () { return liveStackVersions(); };
+  openProto = function (title) {
+    var link = null;
+    ITEMS.forEach(function (it) { (it.prototypes || []).forEach(function (p) { if (!link && p.text === title) link = p; }); });
+    if (link) { window.open(link.href, '_blank', 'noopener'); return; }
+    toast('Прототип не найден в пунктах', { kind: 'info' });
+  };
+
+  document.addEventListener('input', function (e) {
+    var t = e.target;
+    if (!t || !t.matches || !t.matches('.gcustom')) return;
+    var host = t.closest('[data-id]'); if (!host) return;
+    var gi = t.dataset.gcustom;
+    if (t.value.trim()) host.querySelectorAll('.opt[data-g="' + gi + '"]').forEach(function (x) { x.setAttribute('aria-pressed', 'false'); });
+    var all = Array.prototype.slice.call(host.querySelectorAll('.grill')).every(function (g) {
+      if (g.querySelector('.opt[aria-pressed="true"]')) return true;
+      var inp = g.querySelector('.gcustom');
+      return !!(inp && inp.value.trim());
+    });
+    chosen = all ? 'grill' : null;
+    var c = host.querySelector('[data-confirm]');
+    if (c) c.disabled = !all;
+  }, true);
+
+  /* ── сохранение ответа владельца в базу очереди ─────────────────── */
+  wsEl.addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-confirm]');
+    if (!btn || !wsEl.contains(btn)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    var host = btn.closest('[data-id]');
+    if (!host) return;
+    var it = ITEMS.filter(function (x) { return x.id === host.dataset.id; })[0];
+    if (!it) return;
+    var noteEl = host.querySelector('[data-note]');
+    var data = { note: noteEl ? noteEl.value.trim() : '', at: new Date().toISOString() };
+    if (it.grilling) {
+      var answers = {}, ok = true;
+      host.querySelectorAll('.grill').forEach(function (gEl, gi) {
+        var q = it.grilling[gi];
+        if (!q) { ok = false; return; }
+        var on = gEl.querySelector('.opt[aria-pressed="true"]');
+        if (on) {
+          var oi = parseInt(on.dataset.o, 10);
+          if (!q.ids || !q.ids[oi]) { ok = false; return; }
+          answers[q.qid] = { option: q.ids[oi] };
+          return;
+        }
+        var inp = gEl.querySelector('.gcustom');
+        var txt = inp ? inp.value.trim() : '';
+        if (txt) { answers[q.qid] = { option: '__custom', text: txt.slice(0, 2000) }; return; }
+        ok = false;
+      });
+      if (!ok) { toast('Ответьте на все вопросы', { kind: 'warn' }); return; }
+      data.answers = answers;
+      data.choice = 'grilled';
+      data.done = true;
+    } else if (it.options) {
+      if (!chosen) { toast('Выберите вариант', { kind: 'warn' }); return; }
+      data.choice = chosen;
+      data.done = true;
+    } else {
+      data.done = true;
+      if (it.kind === 'decision' || it.kind === 'permit') data.choice = 'done';
+    }
+    btn.disabled = true;
+    var base = (LIVE.checks[it.id] && typeof LIVE.checks[it.id].at === 'string') ? LIVE.checks[it.id].at : '';
+    var payload = { data: data };
+    if (base) payload.ifAnswerAt = base;
+    apiFetch('/api/oq/v1/db/checks/' + encodeURIComponent(it.id), { method: 'PATCH', body: payload }).then(function () {
+      chosen = null;
+      delete state.done[it.id];
+      LIVE.checks[it.id] = Object.assign({}, LIVE.checks[it.id] || {}, data);
+      it.state = 'done';
+      MELT[it.id] = Date.now();
+      startMelt();
+      toast(it.kindLabel + ' · отмечено', { kind: 'success', desc: it.title });
+      nextQueueItem(it);
+      renderAll();
+      loadLive();
+    }).catch(function (err) {
+      btn.disabled = false;
+      if (err && err.status === 409) { toast('Ответ уже изменён в другом окне', { kind: 'warn' }); loadLive(); }
+      else toast('Не сохранилось — попробуйте ещё раз', { kind: 'error' });
+    });
+  }, true);
+
+  function nextQueueItem(it) {
+    var vis = visible();
+    var idx = vis.findIndex(function (x) { return x.id === it.id; });
+    if (vis.length > 1) currentId = vis[(idx + 1) % vis.length].id;
+    renderWorkspace();
+  }
+
+  /* входящие: реальные ответы владельца — «Принято»/«Отклонено» в checks, «Отложить» в scheduledAt */
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('[data-ib]');
+    if (!b) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    var id = b.dataset.id, act = b.dataset.ib;
+    var item = INBOX.filter(function (x) { return x.id === id; })[0];
+    var it = ITEMS.filter(function (x) { return x.id === id; })[0];
+    if (!item || !it) return;
+    var now = new Date().toISOString();
+    if (act === 'later') { snoozeItem(id, new Date(Date.now() + 86400000).toISOString()); return; }
+    var body = act === 'reject' ? { done: true, note: 'Отклонено', at: now } : { done: true, at: now };
+    var msg = act === 'reject' ? 'Отклонено' : 'Принято';
+    saveChecks(it, body, msg);
+  }, true);
+
+  function uploadFile(itemId, file) {
+    return fetch('/api/oq/v1/files?item=' + encodeURIComponent(itemId), {
+      method: 'POST', credentials: 'same-origin',
+      headers: { 'X-Ops-Csrf': '1', 'X-File-Name': encodeURIComponent(file.name || 'file'), 'Content-Type': 'application/octet-stream' },
+      body: file,
+    }).then(function (r) {
+      if (r.ok) return r.json();
+      return r.json().catch(function () { return {}; }).then(function (j) { throw new Error((j && j.error) || ('HTTP ' + r.status)); });
+    });
+  }
+  function uploadComposeFiles(itemId) {
+    var inp = dlg && dlg.querySelector('#cmp-files');
+    var files = inp && inp.files ? Array.prototype.slice.call(inp.files) : [];
+    if (!files.length) return Promise.resolve();
+    return files.reduce(function (p, f) {
+      return p.then(function () { return uploadFile(itemId, f).catch(function () { toast('Файл не принят: ' + f.name, { kind: 'warn' }); }); });
+    }, Promise.resolve());
+  }
+
+  /* «Поставить задачу» — создаём входящее в базе очереди */
+  document.addEventListener('click', function (e) {
+    var btn = e.target.closest && e.target.closest('#cmp-send');
+    if (!btn) return;
+    e.preventDefault(); e.stopImmediatePropagation();
+    var dlg = btn.closest('.sheetdlg');
+    var ta = dlg && dlg.querySelector('#cmp-text');
+    var text = ta && ta.value.trim() ? ta.value.trim() : 'Без описания';
+    var pick = function (sel) { return dlg.querySelector('[data-cmp="' + sel + '"] .cmp-chip[aria-pressed="true"]'); };
+    var t = pick('type'), u = pick('urg'), sv = pick('sev');
+    var txt = function (el, def) { return el ? el.textContent : def; };
+    var type = /ошибка/.test(txt(t, '')) ? 'bug' : /идея/.test(txt(t, '')) ? 'idea' : /алерт/.test(txt(t, '')) ? 'alert' : 'task';
+    var urg = /сейчас/.test(txt(u, '')) ? 'now' : 'queue';
+    var sev = /критич/.test(txt(sv, '')) ? 'critical' : /высок/i.test(txt(sv, '')) ? 'high' : /низк/.test(txt(sv, '')) ? 'low' : 'medium';
+    var now = new Date();
+    var stamp = now.getFullYear() + pad2(now.getMonth() + 1) + pad2(now.getDate()) + '-' + pad2(now.getHours()) + pad2(now.getMinutes()) + pad2(now.getSeconds());
+    var id = 'i-' + stamp + '-' + Math.random().toString(16).slice(2, 6);
+    var payload = {
+      kind: 'inbox', added: ymd(now.getTime()), source: 'queue-page',
+      title: text.slice(0, 120), body: 'Написано владельцем на странице очереди.\n\n' + text,
+      inbox: { text: text, type: type, urgency: urg, severity: sev, receivedAt: now.toISOString(), forwarded: false, origin: 'сам (страница очереди)', originKind: 'self' },
+      chips: [[IB_TYPES[type] || '📝 задача'], urg === 'now' ? ['⚡ Сейчас', 'wait'] : ['🗂 В очередь']]
+    };
+    apiFetch('/api/oq/v1/db/items/' + encodeURIComponent(id), { method: 'PUT', body: { data: payload } }).then(function () {
+      return uploadComposeFiles(id).then(function () {
+        if (typeof closeDlg === 'function') closeDlg();
+        toast('Задача поставлена во «Входящие»', { kind: 'success', desc: text.slice(0, 60) });
+        state.inboxFilter = 'all';
+        loadLive();
+      });
+    }).catch(function () { toast('Не удалось поставить задачу', { kind: 'error' }); });
+  }, true);
+
+  /* ── старт ───────────────────────────────────────────────────────── */
+
+  var sel = {}, gsel = {};
+  /* ── детали пункта: id/ссылка/история, продукт, «Что не сработало», уточнение, отложить ── */
+  var FIELD_META = {
+    check: { label: 'Что не сработало', ph: 'Пусто, если всё в порядке' },
+    server: { label: 'Ответ: вывод команды или результат', ph: 'Вставьте вывод команды' },
+    merge: { label: 'Комментарий: номер деплоя, ошибки', ph: 'Комментарий: номер деплоя, ошибки' },
+    decision: { label: 'Комментарий: необязательно', ph: 'Комментарий: необязательно' },
+    permit: { label: 'Комментарий: необязательно', ph: 'Комментарий: необязательно' },
+    inbox: { label: 'Комментарий', ph: 'Комментарий: необязательно' },
+    prompt: { label: 'Комментарий', ph: 'Комментарий: необязательно' }
+  };
+  var SNOOZE_PERIODS = [['15 мин', 900000], ['1 ч', 3600000], ['3 ч', 10800000], ['12 ч', 43200000], ['1 д', 86400000], ['3 д', 259200000], ['1 нед', 604800000]];
+
+  function pultBodyHtml(it, selOpt, gAns) {
+    var html = '';
+    var c = LIVE.checks[it.id] || {};
+    if (it.state === 'done') {
+      var sel = it.options && it.options.filter(function (o) { return o.id === c.choice; })[0];
+      var lab = sel ? sel.label : (it.grilling && c.choice === 'grilled' ? 'Ответы подтверждены' : it.confirm);
+      var dsum = datesSummary(it.dateSpec, c.dates);
+      var melt = MELT[it.id] ? '<div class="melt-left" data-melt-left="' + esc(it.id) + '">' + esc(meltLeftOf(it.id)) + '</div>' : '';
+      return '<div class="pult-summary">✓ ' + esc(lab) + (dsum ? ' · ' + esc(dsum) : '') + (c.note ? ' — ' + esc(String(c.note).slice(0, 140)) : '') + '</div>' + melt +
+        '<div class="actions"><button class="btn ghost" type="button" data-reopen>Изменить ответ</button></div>';
+    }
+    if (it.grilling) {
+      html += it.grilling.map(function (g, gi) {
+        var at = gAns && gAns[gi];
+        return '<div class="grill" data-g="' + gi + '" style="margin-bottom:14px"><div style="font-size:12.5px;color:var(--muted);margin-bottom:6px">' + esc(g.q) + '</div>' +
+          (g.hint ? '<div class="grill-hint">' + esc(g.hint) + '</div>' : '') + '<div class="opts">' +
+          g.opts.map(function (o, oi) {
+            return '<button type="button" class="opt" data-g="' + gi + '" data-o="' + oi + '" aria-pressed="' + (at === oi) + '"><span class="k">' + (oi + 1) + '</span><span><b>' + esc(o) + '</b>' + (g.hints && g.hints[oi] ? '<small>' + esc(g.hints[oi]) + '</small>' : '') + '</span></button>';
+          }).join('') + '</div>' +
+          '<label class="grill-custom-l"><span>Свой вариант</span><input type="text" class="field gcustom" data-gcustom="' + gi + '" maxlength="2000" placeholder="Свой ответ на вопрос ' + (gi + 1) + '"></label></div>';
+      }).join('') +
+        (it.grillingConflicts && it.grillingConflicts.length ? '<div class="grill-conflicts">Возможные противоречия:<ul>' + it.grillingConflicts.map(function (c) { return '<li>' + esc(c.message || 'Ответы противоречат друг другу') + '</li>'; }).join('') + '</ul></div>' : '');
+    } else if (it.options) {
+      html += '<div class="opts">' + it.options.map(function (o, i) {
+        return '<button type="button" class="opt" data-opt="' + esc(o.id) + '" aria-pressed="' + (selOpt === o.id) + '"><span class="k">' + (i + 1) + '</span><span><b>' + esc(o.label) + '</b>' + (o.hint ? '<small>' + esc(o.hint) + '</small>' : '') + '</span></button>';
+      }).join('') + '</div>';
+    }
+    if (it.command) html += '<div class="codewrap"><pre>' + esc(it.command) + '</pre><button class="copy" type="button">Копировать</button></div>';
+    if (it.prototypes) html += '<div class="actions" style="margin-bottom:14px">' + it.prototypes.map(function (p) {
+      return '<button class="btn ghost" data-proto="' + esc(p.text) + '" type="button">🔗 ' + esc(p.text) + '</button>';
+    }).join('') + '</div>';
+    var fm = FIELD_META[it.kind] || { label: 'Комментарий', ph: 'Комментарий: необязательно' };
+    if (it.field) fm = { label: it.field, ph: it.field };
+    var pickOne = !!(it.options || it.grilling);
+    var clarifyOn = !pickOne && c.clarify === true;
+    var flabel = clarifyOn ? 'Уточнение агенту (задача не закроется)' : fm.label;
+    var fph = clarifyOn ? 'Что уточнить — сообщение уйдёт агенту, задача останется открытой' : fm.ph;
+    html += '<label class="pult-lbl" for="note-' + esc(it.id) + '">' + esc(flabel) + '</label>';
+    if (it.kind === 'server') html += '<textarea class="field" id="note-' + esc(it.id) + '" data-note rows="3" placeholder="' + esc(fph) + '"></textarea>';
+    else html += '<input class="field" id="note-' + esc(it.id) + '" data-note placeholder="' + esc(fph) + '">';
+    if (!pickOne) {
+      var cAns = clarifyAnswered(c);
+      var cLog = Array.isArray(c.clarifyLog) && c.clarifyLog.length;
+      html += '<div class="pult-done"><label class="pult-cb"><input type="checkbox" data-done' + (c.done === true ? ' checked' : '') + '> ' + esc(it.confirm) + '</label>' +
+        '<button type="button" class="btn ghost pult-clarify" data-clarify' + (clarifyOn ? ' aria-pressed="true"' : '') + '>' + (cAns ? 'Ознакомился' : 'Уточнить') + '</button>' +
+        '<span class="clarify-status' + (clarifyOn ? ' on' : '') + '">' + esc(clarifyStatusText(c)) + '</span></div>' +
+        '<div class="clarify-thread">' + ((clarifyOn || cLog) ? clarifyThreadHtml(c) : '') + '</div>';
+    }
+    if (it.dateSpec) {
+      var ds = it.dateSpec, dv = (c.dates && typeof c.dates === 'object') ? c.dates : {};
+      var dInput = function (part, label) {
+        return '<label class="date-field"><span>' + esc(label) + '</span><input type="date" class="date-input" data-date-part="' + part + '" value="' + esc(dv[part] || '') + '"></label>';
+      };
+      var dFields = ds.mode === 'range' ? dInput('from', 'с') + dInput('to', 'по') : ds.mode === 'until' ? dInput('to', 'до') : dInput('from', 'дата');
+      var dPresets = ds.mode === 'range'
+        ? '<button type="button" class="date-preset" data-date-preset="week">Неделя</button><button type="button" class="date-preset" data-date-preset="month">Месяц</button>'
+        : ds.mode === 'until'
+          ? '<button type="button" class="date-preset" data-date-preset="week">Через неделю</button><button type="button" class="date-preset" data-date-preset="month">Через месяц</button>'
+          : '<button type="button" class="date-preset" data-date-preset="today">Сегодня</button><button type="button" class="date-preset" data-date-preset="tomorrow">Завтра</button>';
+      html += '<fieldset class="dates"><legend>' + esc(ds.label || 'Даты') + '</legend>' + dFields +
+        '<div class="date-presets">' + dPresets + '<button type="button" class="date-preset" data-date-preset="clear">Сбросить</button></div><span class="date-err" aria-live="polite"></span></fieldset>';
+    }
+    html += '<div class="pult-snooze">';
+    if (it.scheduled) {
+      html += '<span class="pult-wait">⏳ отложено до ' + esc(fmtWhen((LIVE.items.filter(function (x) { return x.id === it.id; })[0] || {}).data && (LIVE.items.filter(function (x) { return x.id === it.id; })[0] || {}).data.scheduledAt)) + '</span>' +
+        '<button class="btn ghost" type="button" data-unsnooze>↩ Вернуть в очередь</button>';
+    } else {
+      html += '<details class="pult-snooze-d"><summary title="Временно скрыть пункт из открытых">⏳ Отложить</summary><div class="pult-snooze-opts">' +
+        SNOOZE_PERIODS.map(function (p) { return '<button type="button" class="btn ghost" data-snooze-set="' + p[1] + '">' + p[0] + '</button>'; }).join('') + '</div></details>';
+    }
+    html += '</div>';
+    var ready = !(it.blocked && it.blocked.length) && (!pickOne || (it.grilling ? it.grilling.every(function (q, gi) { return gAns && typeof gAns[gi] === 'number'; }) : !!selOpt));
+    html += '<div class="actions"><button class="btn primary" data-confirm type="button" ' + (ready ? '' : 'disabled') + '>' + esc(it.confirm) + '</button>' +
+      '<button class="btn ghost" data-later type="button">Позже</button>' +
+      '<span class="hints">' + (pickOne ? '<kbd>1</kbd>–<kbd>3</kbd> выбрать · ' : '') + '<kbd>↵</kbd> подтвердить</span></div>';
+    return html;
+  }
+
+  function pultDetailHtml(vis) {
+    var it = vis.filter(function (x) { return x.id === currentId; })[0];
+    if (!it) return '<div class="empty">Пунктов нет — всё разобрано.</div>';
+    var meta = (it.meta || []).map(function (m) {
+      var cls = /✓/.test(m) ? ' ok' : /ждёт/.test(m) ? ' wait' : '';
+      return '<span class="chip' + cls + '">' + esc(m) + '</span>';
+    }).join('');
+    var mini = '<span class="pult-mini" role="group" aria-label="id, ссылка и история карточки"><code title="id пункта">' + esc(it.id) + '</code>' +
+      '<button type="button" data-copy-id="' + esc(it.id) + '" title="Скопировать id пункта">id</button>' +
+      '<button type="button" data-copy-link="' + esc(it.id) + '" title="Скопировать ссылку на карточку">ссылка</button>' +
+      '<button type="button" data-hist="' + esc(it.id) + '" title="Прежние версии карточки">история</button></span>';
+    var prodOpts = PRODUCTS.map(function (p) { return '<option value="' + esc(p.id) + '"' + (p.id === it.product ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('');
+    var prodSel = '<label class="pult-prod"><span>Продукт:</span><select data-product="' + esc(it.id) + '">' + prodOpts + '</select></label>';
+    var memoSave = (it.kind === 'server' || it.kind === 'check') ? ' <button type="button" class="btn ghost pult-memo-save" data-save-memo="' + esc(it.kind) + '">Сохранить в памятки</button>' : '';
+    var updChip = it.updated ? '<span class="chip ok" title="Карточку обновили с прошлого просмотра">обновлено</span>' : '';
+    if (it.updated) markSeen(it);
+    return '<div class="dwrap' + (MELT[it.id] ? ' is-melting' : '') + '" data-id="' + esc(it.id) + '"><div class="dk"><span class="badge ' + esc(it.kind) + '">' + esc(it.kindLabel) + '</span>' + updChip + meta + '<span style="margin-left:auto">' + mini + '</span></div>' +
+      prodSel + memoSave + '<h2>' + esc(it.title) + '</h2>' +
+      '<p class="txt">' + esc(it.text) + '</p>' +
+      (it.after ? '<p class="txt">' + esc(it.after) + '</p>' : '') +
+      (it.files && it.files.length ? '<div class="pult-files">' + it.files.map(function (f) {
+        return '<a href="/api/oq/v1/files/' + encodeURIComponent(f.id) + '" target="_blank" rel="noopener">📎 ' + esc(f.name || f.id) + '</a>';
+      }).join(' ') + '</div>' : '') +
+      pultBodyHtml(it, sel[it.id], gsel[it.id]) +
+      (it.after2 ? '<p class="txt">' + esc(it.after2) + '</p>' : '') + '</div>';
+  }
+  bodyHtml = pultBodyHtml;
+  detailHtml = pultDetailHtml;
+
+  function pultCopy(text, msg) {
+    (navigator.clipboard ? navigator.clipboard.writeText(text) : Promise.reject()).then(function () {
+      toast(msg || 'Скопировано', { kind: 'success', duration: 2000 });
+    }, function () { toast('Скопируйте вручную: ' + text, { kind: 'warn' }); });
+  }
+  function showHistory(id) {
+    var dlg = document.getElementById('dlg');
+    if (!dlg) return;
+    dlg.innerHTML = '<div class="panel" style="width:min(760px,100%)"><div class="ph"><h3>История пункта</h3><button class="close" type="button" data-close>✕</button></div>' +
+      '<p class="lead">' + esc(id) + '</p><div id="hist-body" style="font-size:13px;line-height:1.5">Загружаю…</div></div>';
+    dlg.classList.add('open');
+    var cl = dlg.querySelector('[data-close]'); if (cl) cl.addEventListener('click', function () { dlg.classList.remove('open'); dlg.innerHTML = ''; });
+    apiFetch('/api/oq/v1/history/items/' + encodeURIComponent(id) + '?limit=25').then(function (r) {
+      var events = (r && r.events) || [];
+      var body = dlg.querySelector('#hist-body');
+      if (!events.length) { body.innerHTML = '<div class="empty">История пуста.</div>'; return; }
+      var ACTION = { set: 'создано', update: 'изменено', import: 'импорт', merge: 'мёрж', product: 'смена продукта', delete: 'удалено' };
+      body.innerHTML = events.map(function (ev) {
+        var after = ev.after || ev.snapshot || {};
+        var keys = Object.keys(after).filter(function (k) { return ['title', 'body', 'options', 'links', 'chips', 'archived', 'product', 'scheduledAt', 'cmd'].indexOf(k) >= 0; });
+        var when = ev.at || ev.ts || ev.time || '';
+        try { if (when) when = new Date(when).toLocaleString('ru-RU'); } catch (e) {}
+        return '<div style="padding:10px 0;border-bottom:1px solid var(--line)"><div style="color:var(--muted);font-size:11.5px">' + esc(when) + ' · ' + esc(ACTION[ev.action] || ev.action || '') + (ev.actor ? ' · ' + esc(ev.actor) : '') + '</div>' +
+          '<div style="margin-top:4px">' + esc(keys.map(function (k) { return k + ': ' + String(after[k]).slice(0, 120); }).join('; ')) + '</div></div>';
+      }).join('');
+    }).catch(function (e) { var body = dlg.querySelector('#hist-body'); if (body) body.innerHTML = '<div class="empty">История недоступна: ' + esc(e.message) + '</div>'; });
+  }
+
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    var b;
+    if ((b = t.closest('[data-copy-id]'))) { e.preventDefault(); pultCopy(b.dataset.copyId, 'id скопирован'); return; }
+    if ((b = t.closest('[data-copy-link]'))) { e.preventDefault(); pultCopy(location.origin + '/queue#item=' + b.dataset.copyLink, 'Ссылка на карточку скопирована'); return; }
+    if ((b = t.closest('[data-hist]'))) { e.preventDefault(); showHistory(b.dataset.hist); return; }
+    if ((b = t.closest('[data-save-memo]'))) { e.preventDefault(); openMemoSave(b.dataset.saveMemo); return; }
+    if ((b = t.closest('[data-clarify]'))) {
+      e.preventDefault();
+      var host = b.closest('[data-id]'); if (!host) return;
+      var it = ITEMS.filter(function (x) { return x.id === host.dataset.id; })[0]; if (!it) return;
+      var cc = LIVE.checks[it.id] || {};
+      var nowIso = new Date().toISOString();
+      if (cc.clarify === true && clarifyAnswered(cc)) {
+        var log = Array.isArray(cc.clarifyLog) ? cc.clarifyLog.slice(-9) : [];
+        log.push({
+          q: String(cc.note || '').trim().slice(0, 1500),
+          qAt: typeof cc.ownerAt === 'string' && cc.ownerAt ? cc.ownerAt : (cc.at || ''),
+          a: String(cc.agentNote || '').trim().slice(0, 1500),
+          aAt: typeof cc.agentAt === 'string' ? cc.agentAt : '',
+          ackAt: nowIso,
+        });
+        saveChecks(it, { clarify: false, clarifyLog: log, note: '', done: false, at: nowIso }, 'Отмечено: ответ на уточнение прочитан');
+        return;
+      }
+      if (cc.clarify === true) { saveChecks(it, { clarify: false, at: nowIso }); return; }
+      var inp = host.querySelector('[data-note]');
+      var text = inp ? inp.value.trim() : '';
+      if (!text) { if (inp) inp.focus(); toast('Напишите уточнение в поле', { kind: 'warn' }); return; }
+      saveChecks(it, { clarify: true, done: false, choice: null, note: text, at: nowIso }, 'Уточнение отправлено агенту');
+      return;
+    }
+    if ((b = t.closest('[data-date-preset]'))) {
+      e.preventDefault();
+      var dhost = b.closest('[data-id]'); if (!dhost) return;
+      var dit = ITEMS.filter(function (x) { return x.id === dhost.dataset.id; })[0]; if (!dit || !dit.dateSpec) return;
+      var preset = b.dataset.datePreset, dmode = dit.dateSpec.mode;
+      var plus = function (days) { return ymd(Date.now() + days * 86400000); };
+      var dval = null;
+      if (preset !== 'clear') {
+        if (dmode === 'range') dval = { from: ymd(Date.now()), to: plus(preset === 'month' ? 30 : 7) };
+        else if (dmode === 'until') dval = { to: plus(preset === 'month' ? 30 : 7) };
+        else dval = { from: preset === 'tomorrow' ? plus(1) : ymd(Date.now()) };
+      }
+      saveChecks(dit, { dates: dval, at: new Date().toISOString() });
+      return;
+    }
+    if ((b = t.closest('[data-reopen]'))) {
+      e.preventDefault();
+      var rhost = b.closest('[data-id]'); if (!rhost) return;
+      var rit = ITEMS.filter(function (x) { return x.id === rhost.dataset.id; })[0]; if (!rit) return;
+      saveChecks(rit, { done: false, choice: null, at: new Date().toISOString() });
+      return;
+    }
+    if ((b = t.closest('[data-snooze-set]'))) {
+      e.preventDefault();
+      var host2 = b.closest('[data-id]'); if (!host2) return;
+      var ms = parseInt(b.dataset.snoozeSet, 10) || 0;
+      snoozeItem(host2.dataset.id, new Date(Date.now() + ms).toISOString());
+      return;
+    }
+    if ((b = t.closest('[data-unsnooze]'))) {
+      e.preventDefault();
+      var host3 = b.closest('[data-id]'); if (!host3) return;
+      snoozeItem(host3.dataset.id, null);
+      return;
+    }
+  }, true);
+
+  function saveChecks(it, data, okMsg) {
+    var cc = LIVE.checks[it.id] || {};
+    var payload = { data: data };
+    if (typeof cc.at === 'string' && cc.at) payload.ifAnswerAt = cc.at;
+    return apiFetch('/api/oq/v1/db/checks/' + encodeURIComponent(it.id), { method: 'PATCH', body: payload }).then(function () {
+      if (okMsg) toast(okMsg, { kind: 'success' });
+      loadLive();
+    }, function (err) {
+      if (err && err.status === 409) { toast('Ответ уже изменён в другом окне', { kind: 'warn' }); loadLive(); }
+      else toast('Не сохранилось — попробуйте ещё раз', { kind: 'error' });
+    });
+  }
+
+  var KIND_NAME = { decision: 'Решения', permit: 'Разрешения', merge: 'Мёржи', server: 'На сервере', check: 'Проверить руками' };
+  function memoPrompt(kind, picked) {
+    var lines = ['Вынеси в памятки команды и действия из раздела «' + (KIND_NAME[kind] || kind) + '» очереди задач:'];
+    picked.forEach(function (it) { lines.push('- ' + it.id + ' — ' + it.title); });
+    lines.push('');
+    lines.push('Перед сохранением доработай текст промптом: переформулируй шаги и команды коротко и понятно, сохранив точные команды и порядок действий.');
+    lines.push('Проверь результат со стороны сессии-создателя пункта и Контроля (второй проход) и исправь замечания.');
+    lines.push('Запиши памятку в «Памятки» (/queue, work/memo-<id>): title, body, cmds[{label, cmd}] — команды с кнопкой «Скопировать». Мёржить и выкатывать ничего не нужно.');
+    return lines.join('\n');
+  }
+  function openMemoSave(kind) {
+    var list = ITEMS.filter(function (it) { return it.kind === kind && it.state !== 'done'; });
+    var label = KIND_NAME[kind] || kind;
+    dlg.innerHTML = '<div class="panel"><div class="ph"><h3>Сохранить в памятки</h3><button class="close" type="button" data-close>✕</button></div>' +
+      '<p class="lead">Раздел «' + esc(label) + '». Отметьте пункты, команды и действия которых сохранить в памятки, и отправьте агенту — сессия доработает текст, Контроль проверит его.</p>' +
+      '<div class="memo-pick-list" id="memo-save-list">' + (list.length ? list.map(function (it) {
+        return '<label class="pult-cb" style="display:flex;margin:4px 0"><input type="checkbox" value="' + esc(it.id) + '" checked> <span>' + esc(it.title) + ' <small style="color:var(--muted)">' + esc(it.id) + '</small></span></label>';
+      }).join('') : '<p class="empty">В разделе нет открытых пунктов.</p>') + '</div>' +
+      '<textarea class="field" id="memo-save-prompt" rows="8"></textarea>' +
+      '<div class="actions"><button class="btn primary" id="memo-save-send" type="button">Отправить агенту</button><span id="memo-save-status" style="font-size:12px;color:var(--muted)"></span></div></div>';
+    dlg.classList.add('open');
+    dlg.querySelector('[data-close]').addEventListener('click', closeDlg);
+    var ta = dlg.querySelector('#memo-save-prompt'), listEl = dlg.querySelector('#memo-save-list');
+    var pickedItems = function () {
+      var out = [];
+      listEl.querySelectorAll('input[type="checkbox"]:checked').forEach(function (cb) {
+        var it = ITEMS.filter(function (x) { return x.id === cb.value; })[0]; if (it) out.push(it);
+      });
+      return out;
+    };
+    var refresh = function () { ta.value = memoPrompt(kind, pickedItems()).slice(0, 8000); };
+    refresh();
+    listEl.addEventListener('change', refresh);
+    dlg.querySelector('#memo-save-send').addEventListener('click', function () {
+      var text = ta.value.trim() || 'Без описания';
+      var ids = pickedItems().map(function (x) { return x.id; });
+      var now = new Date();
+      var stamp = now.getFullYear() + pad2(now.getMonth() + 1) + pad2(now.getDate()) + '-' + pad2(now.getHours()) + pad2(now.getMinutes()) + pad2(now.getSeconds());
+      var id = 'i-' + stamp + '-' + Math.random().toString(16).slice(2, 6);
+      var payload = {
+        kind: 'inbox', added: ymd(now.getTime()), source: 'queue-page',
+        title: ('В памятки: ' + ids.join(', ')).slice(0, 120), body: 'Написано владельцем на странице очереди.\n\n' + text,
+        inbox: { text: text, type: 'task', urgency: 'queue', receivedAt: now.toISOString(), forwarded: false, origin: 'сам (страница очереди)', originKind: 'self' },
+        chips: [['📝 задача'], ['🗂 В очередь']]
+      };
+      apiFetch('/api/oq/v1/db/items/' + encodeURIComponent(id), { method: 'PUT', body: { data: payload } }).then(function () {
+        closeDlg();
+        toast('Запрос агенту отправлен', { kind: 'success', desc: 'Памятка появится после доработки агентом' });
+        loadLive();
+      }).catch(function () { toast('Не удалось отправить', { kind: 'error' }); });
+    });
+  }
+
+  function snoozeItem(id, iso) {
+    var body = { data: { scheduledAt: iso } };
+    apiFetch('/api/oq/v1/db/items/' + encodeURIComponent(id), { method: 'PATCH', body: body }).then(function () {
+      toast(iso ? 'Пункт отложен' : 'Пункт возвращён в очередь', { kind: 'success' });
+      loadLive();
+    }).catch(function () { toast('Не удалось отложить пункт', { kind: 'error' }); });
+  }
+
+  document.addEventListener('change', function (e) {
+    var t = e.target;
+    if (!t || !t.matches) return;
+    if (t.matches('[data-product]')) {
+      var id = t.dataset.product, to = t.value;
+      apiFetch('/api/oq/v1/items/' + encodeURIComponent(id) + '/product', { method: 'POST', body: { to: to } }).then(function () {
+        toast('Продукт пункта изменён', { kind: 'success', desc: prodName(to) });
+        loadLive();
+      }).catch(function (err) { toast('Не удалось сменить продукт: ' + (err && err.message ? err.message : ''), { kind: 'error' }); });
+      return;
+    }
+    if (t.matches('[data-done]')) {
+      var host = t.closest('[data-id]'); if (!host) return;
+      if (!t.checked) return;
+      var conf = host.querySelector('[data-confirm]');
+      if (conf && !conf.disabled) conf.click();
+      return;
+    }
+    if (t.matches('[data-date-part]')) {
+      var dhost = t.closest('[data-id]'); if (!dhost) return;
+      var dit = ITEMS.filter(function (x) { return x.id === dhost.dataset.id; })[0]; if (!dit) return;
+      var dc = LIVE.checks[dit.id] || {};
+      var dv = Object.assign({}, dc.dates && typeof dc.dates === 'object' ? dc.dates : {});
+      if (t.value) dv[t.dataset.datePart] = t.value; else delete dv[t.dataset.datePart];
+      if (dit.dateSpec && dit.dateSpec.mode === 'range' && dv.from && dv.to && dv.from > dv.to) {
+        var derr = t.closest('.dates') && t.closest('.dates').querySelector('.date-err');
+        if (derr) derr.textContent = 'Дата «с» должна быть не позже «по»';
+        t.value = (dc.dates && dc.dates[t.dataset.datePart]) || '';
+        return;
+      }
+      saveChecks(dit, { dates: (dv.from || dv.to) ? dv : null, at: new Date().toISOString() });
+    }
+  }, true);
+
+
+  document.addEventListener('click', function (e) {
+    var t = e.target;
+    if (!t || !t.closest) return;
+    if (t.closest('[data-compose]')) { e.preventDefault(); openDlg('compose'); return; }
+    var openBtn = t.closest('[data-ib-open]');
+    if (openBtn) {
+      e.preventDefault();
+      var id = openBtn.dataset.ibOpen;
+      state.page = 'queue';
+      state.filter = 'inbox';
+      currentId = id;
+      save();
+      renderAll();
+      try { history.replaceState(null, '', '#item=' + encodeURIComponent(id)); } catch (er) {}
+      return;
+    }
+    var card = t.closest('[data-ib-card]');
+    if (card && !t.closest('button') && !t.closest('select') && !t.closest('input') && !t.closest('a')) {
+      var cid = card.dataset.ibCard;
+      state.page = 'queue';
+      state.filter = 'inbox';
+      currentId = cid;
+      save();
+      renderAll();
+    }
+  }, true);
+  loadLive();
+  var wsOpen = false, wsSocket = null, wsTries = 0, wsTimer = 0, liveDebounce = 0;
+  function scheduleLive() {
+    clearTimeout(liveDebounce);
+    liveDebounce = setTimeout(function () { if (!document.hidden) loadLive(); }, 400);
+  }
+  function wsConnect() {
+    if (typeof WebSocket !== 'function' || typeof location === 'undefined') return;
+    var sock;
+    try { sock = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/oq/v1/ws'); } catch (e) { return; }
+    wsSocket = sock;
+    sock.onopen = function () { wsOpen = true; wsTries = 0; };
+    sock.onmessage = function (ev) {
+      var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+      if (!m) return;
+      if (m.method === 'queue.ready') { scheduleLive(); return; }
+      if (m.method !== 'queue.changed') return;
+      scheduleLive();
+    };
+    sock.onclose = sock.onerror = function () {
+      if (wsSocket !== sock) return;
+      wsSocket = null; wsOpen = false;
+      var delay = [1000, 2000, 5000, 15000, 30000][Math.min(wsTries, 4)];
+      wsTries++;
+      clearTimeout(wsTimer);
+      wsTimer = setTimeout(wsConnect, delay);
+    };
+  }
+  setInterval(function () { if (!document.hidden && !wsOpen) loadLive(); }, 12000);
+  setInterval(function () { if (!document.hidden && wsOpen) loadLive(); }, 60000);
+  wsConnect();
+  window.addEventListener('hashchange', function () { setTimeout(function () { if (/[#&]item=/.test(location.hash)) { applyHash(); renderAll(); } }, 30); });
+
+
+})();

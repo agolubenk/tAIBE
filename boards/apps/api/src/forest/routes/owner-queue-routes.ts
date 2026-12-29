@@ -74,7 +74,7 @@ function queueOrOff() {
   }
   return {
     client: httpQueueClient(config),
-    queueUrl: `${config.url}/queue`,
+    queueUrl: `${config.publicUrl}/queue`,
     // Queue and plan products of the mapped workspaces: the ones an item id
     // may name (d-taibe-… → taibe).
     knownProducts: [

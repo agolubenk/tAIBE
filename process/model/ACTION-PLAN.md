@@ -42,12 +42,12 @@
 | `SUCCESSOR-PROMPT-1-QUEUE.md` | роль «Исполнитель»: код и PR | сессия 21 |
 | `SUCCESSOR-PROMPT-2-CONTROL.md` | роль «Контроль»: ревью до мёржа, проверка прода, сверка очереди и Notion | сессия dd |
 | `SUCCESSOR-PROMPT-3-F5.md` | роль «Мёржи, деплои, ИИ-провайдеры» | сессия 46 |
-| `SUCCESSOR-PROMPT-3-OWNER-QUEUE.md` | очередь владельца: ops-консоль, бот, MCP | сессия 09 |
+| `SUCCESSOR-PROMPT-3-OWNER-QUEUE.md` | очередь задач: ops-консоль, бот, MCP | сессия 09 |
 | `AGENTS.md`, `TARGET_REPO_STRUCTURE.md` | каноны репозитория, в git | правки — docs-PR в `main` |
 
 Убрано 20.10:
 - `ACTION-BOARD.md` — в архиве (там же, где копия плана);
-- «Очередь владельца HR Helper.html» — удалён;
+- «Очередь задач HR Helper.html» — удалён;
 - `COUNCIL-DRIFT-DESIGN.md` и `DRIFT-47.md` — переносятся в `docs/ai/` (docs-PR). Ваше действие с 18 предложениями
   дрейфа — пункт `c-drift18` в очереди.
 

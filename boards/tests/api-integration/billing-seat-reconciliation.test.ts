@@ -154,4 +154,24 @@ describe("API integration: seat reconciliation", () => {
     ].sort();
     expect(seats).toEqual([1, 4]);
   });
+
+  it("leaves seats unchanged after a provider timeout, then repairs them on the next pass", async () => {
+    const owner = await createWorkspaceMember({ role: "owner" });
+    await billing(owner.workspace.id, { seats: 1 });
+    await addMember(owner.workspace.id);
+    updateSubscriptionSeats.mockRejectedValueOnce(
+      new Error("Request timed out"),
+    );
+
+    await expect(reconcileWorkspaceSeats()).resolves.toEqual({
+      degraded: true,
+    });
+    expect(await seatsOf(owner.workspace.id)).toBe(1);
+
+    await expect(reconcileWorkspaceSeats()).resolves.toEqual({
+      degraded: false,
+    });
+    expect(updateSubscriptionSeats).toHaveBeenCalledTimes(2);
+    expect(await seatsOf(owner.workspace.id)).toBe(2);
+  });
 });

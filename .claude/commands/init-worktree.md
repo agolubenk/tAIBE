@@ -53,9 +53,17 @@ git worktree add "${WT_PATH}" "${BRANCH}"
 
 ## Завершение ветки
 
-- Схлопывать свои коммиты через `git reset --soft $(git merge-base HEAD origin/main)`, а не `origin/main`. Иначе в
-  коммит молча попадает откат чужих изменений, влитых в main после ответвления.
-- После любого `reset` — `git diff --stat origin/main`: в списке только свои файлы.
+- База ветки — та же, что при создании: `WT_BASE` из `Makefile`, без неё — `main` (в доме слоя — `board-agents`,
+  в host-проекте — `main`). Переменная `BASE` из блока создания здесь уже не видна — вычислить заново:
+
+```bash
+BASE="$(sed -n 's/^WT_BASE ?= //p' Makefile 2>/dev/null)"; BASE="${BASE:-main}"
+```
+
+- Схлопывать свои коммиты через `git reset --soft $(git merge-base HEAD "origin/${BASE}")`, а не `origin/${BASE}`.
+  Иначе в коммит молча попадает откат чужих изменений, влитых в базу после ответвления. В host-проекте с базой
+  `main` это `origin/main`.
+- После любого `reset` — `git diff --stat "origin/${BASE}"`: в списке только свои файлы.
 
 ## Проверка
 

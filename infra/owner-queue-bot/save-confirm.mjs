@@ -2,8 +2,9 @@
 // Страница сохраняет ответ запросом PATCH/PUT /api/oq/v1/db/checks/<id> (page-scripts.ts), консоль возвращает
 // сохранённую запись целиком. Ответ сети видит Playwright, а не код страницы. Без Playwright — для тестов.
 
-const CHECKS_PATH = '/api/oq/v1/db/checks/';
 export const SAVE_WAIT_MS = 6_000;
+/** Путь записи документа коллекции (checks — ответ владельца, items — срок отложения scheduledAt). */
+export const docWritePath = (collection, id) => `/api/oq/v1/db/${collection}/${id}`;
 export const CHANGED_ELSEWHERE = 'Ответ уже изменён в другом месте — сохранён тот, что новее. Откройте пункт ещё раз.';
 export const SAVE_FAILED = 'Страница не смогла сохранить ответ в общую базу. Повторите или ответьте на странице /queue.';
 
@@ -14,8 +15,8 @@ export const pathOf = (url) => { try { return decodeURIComponent(new URL(url).pa
  * result(expect, ms) → { ok, confirmed, error }: confirmed — консоль сохранила запись, и она совпала с expect.
  * Страница могла отправить и прежнюю правку того же пункта (своя очередь записей) — ждём совпадающую до срока.
  */
-export function watchSave(page, id) {
-  const path = CHECKS_PATH + id;
+export function watchSave(page, id, collection = 'checks') {
+  const path = docWritePath(collection, id);
   const writes = [];
   let wake = null;
   const onResponse = (r) => {

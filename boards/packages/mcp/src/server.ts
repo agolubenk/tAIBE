@@ -66,6 +66,7 @@ export function createStdioServer(): {
     client,
     ...(journal ? { onCall: journal.record } : {}),
     ...(agentSessions ? { agentIdentity: { defaultHarness } } : {}),
+    sessionMeta: true,
   });
   return { server, close: () => journal?.close() ?? Promise.resolve() };
 }

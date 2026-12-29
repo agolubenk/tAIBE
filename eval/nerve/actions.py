@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone
 
 import account
 import budget
+import respawn
 import sources
 import wake
 from journal import DIGEST, NERVOUS
@@ -23,6 +24,21 @@ from journal import DIGEST, NERVOUS
 
 def _iso(dt):
     return dt.isoformat(timespec="minutes") if dt else ""
+
+
+def _write_budget_warn(roles, text, at):
+    """OPS-36: метка budget.warn для занятых ролей — файл, который печатает хук context-threshold.py."""
+    base = os.environ.get("CTX_BUDGET_DIR") or os.path.join(os.path.expanduser("~"), ".claude", "ctx-budget")
+    try:
+        os.makedirs(base, mode=0o700, exist_ok=True)
+        path = os.path.join(base, "warn.json")
+        tmp = path + ".tmp"
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump({"at": at, "roles": list(roles), "text": text}, fh, ensure_ascii=False)
+        os.replace(tmp, path)
+    except OSError:
+        pass
 
 
 def _dt(s):
@@ -47,6 +63,29 @@ def quota5(st, cfg, acct=account.CURRENT):
         acct = account.observe(st, time.time())
     q, st["quota_src"] = account.quota(st["waves"], cfg["budget"]["waves_for_quota"], acct)
     return q if q else cfg["budget"]["quota5h_default"]
+
+
+def window_quota(st, cfg, meter, now_l):
+    """(начало окна 5 ч, квота-оценка, квота по своему тарифу или None) — SE-225."""
+    acct = account.observe(st, now_l.timestamp())
+    mark, exact = account.anchor(st["waves"], acct, now_l.timestamp())
+    seen, key, bound = st.get("window") or {}, [acct["id"], acct["tier"]] if acct else None, None
+    if seen and seen["start"] >= (mark or 0):  # отказа с тех пор не было: дальше от прошлого окна, а не от сброса —
+        mark, exact = seen["start"], seen["exact"]  # иначе через keep_days без отказа окно снова терялось бы
+        bound = seen["bound"] if seen["key"] == key else None
+    ws, exact, passed = budget.windows(meter, now_l, datetime.fromtimestamp(mark, now_l.tzinfo) if mark else None, exact)
+    # Начало угадано — 5 ч накрывают не больше двух настоящих окон, и в одном из них не меньше половины расхода.
+    bound = max([usd if sure else usd / 2 for start, usd, sure in passed if account.whole(acct, start.timestamp())] +
+                ([bound] if bound else []), default=None)
+    if ws < now_l:
+        st["window"] = {"start": ws.timestamp(), "exact": exact, "bound": bound, "key": key}
+    gate_q, src = account.known(st["waves"], cfg["budget"]["waves_for_quota"], acct, bound)
+    est = quota5(st, cfg, acct)
+    if src == "account" or (src == "bound" and gate_q >= est):
+        est = gate_q
+    if gate_q:
+        st["quota_src"] = src
+    return ws, est, gate_q
 
 
 EVOLVE_DIR = os.path.expanduser(os.environ.get("EVOLVE_STATE_DIR") or "~/.claude/evolve")  # как daily_steps.STATE_DIR
@@ -103,7 +142,7 @@ def poll_budget(ctx):
         if now_l >= _dt(lim["resume"]) or early:
             why = "запросы снова проходят — похоже, сменили аккаунт" if early and now_l < _dt(lim["resume"]) \
                 else f"сброс {lim['reset'][11:16]}"
-            roles = sources.active_roles(ctx) or ["coord"]
+            roles = wake.resume_roles(ctx, lim["hit"])
             ctx.emit_account(f"limit:resume:{lim['reset']}", "limit.resume", NERVOUS, roles,
                      f"лимит снят ({why}): продолжай с work_state", "budget")
             st["limit"] = None
@@ -116,28 +155,35 @@ def poll_budget(ctx):
                 wake.start(ctx, st, f"early:{lim['hit']}", lim["hit"], lim["reset"], f"ранний подъём (лимит "
                            f"{lim['hit'][11:16]}, сброс {_dt(lim['reset']):%d.%m %H:%M})")
                 st.setdefault("unstick_due", []).append({"reset": lim["reset"], "hit": lim["hit"]})
+            if ctx.deliver and b.get("respawn", True):
+                respawn.on_reset(ctx, st, lim)
             lim = None
     wake.due(ctx, st, now_l)
+    if ctx.deliver and b.get("respawn", True):
+        respawn.tick(ctx, st, now_l)
 
-    q = quota5(st, cfg)
-    # Окно 5 ч начинается не раньше последнего отказа: дальше либо простой до сброса (расход 0),
-    # либо другой аккаунт со свежим окном. И не раньше прошедшего сброса.
-    marks = [d for w in st["waves"] for d in (_dt(w.get("hit")), _dt(w.get("reset"))) if d and d <= now_l]
-    ws = budget.window_start(now_l, max(marks) if marks else None, 5)
+    ws, q, gate_q = window_quota(st, cfg, meter, now_l)
     used = meter.total(ws, now_l)
-    share5 = used / q if q else None
+    share5 = used / q if q else None  # оценка: предвестник, пачки, очередь подъёма
     warned = _dt(st.get("warned"))
     if (share5 is not None and share5 >= b["warn_at"] and not lim
             and (not warned or now_l - warned >= timedelta(hours=5))):
         roles = sources.active_roles(ctx) or ["coord"]
-        if ctx.emit_account(f"budget:warn:{_iso(now_l)}", "budget.warn", NERVOUS, roles,
-                    f"окно 5 ч израсходовано на {round(share5 * 100)}% (${used:.0f} из ~${q:.0f} до прошлых "
-                    f"сбоев): допиши шаг, запиши work_state, тяжёлое не начинай", "budget"):
-            st["warned"] = _iso(now_l)
+        warn_roles = sorted(set(roles + [r for p in (getattr(ctx, "peers", None) or {}).values()
+                                         for r in sources.active_roles(p)]))
+        warn_text = (f"окно 5 ч израсходовано на {round(share5 * 100)}% (${used:.0f} из ~${q:.0f} до прошлых "
+                     f"сбоев): допиши шаг, запиши work_state, тяжёлое не начинай")
+        ctx.emit_account(f"budget:warn:{_iso(now_l)}", "budget.warn", NERVOUS, ["coord"], warn_text, "budget")
+        st["warned"] = _iso(now_l)
+        _write_budget_warn(warn_roles, warn_text, _iso(now_l))
     wake.step(ctx, st, now_l, share5 is not None and share5 >= b["warn_at"])
     mode = budget.decide_mode(now_l, share5, _dt(lim["resume"]) if lim else None, cfg)
+    # Предел задач (WIP) читает share5: только по данным своего тарифа, иначе null — «меньше 0.70» не выполнено.
+    mode.update(share5=round(used / gate_q, 3) if gate_q else None, share5_est=mode["share5"],
+                quota_src=st["quota_src"])
     mode.update(quota5=round(q, 1), used5=round(used, 1), window_from=_iso(ws),
-                week_usd=round(meter.total(budget.week_start(now_l, *_week(cfg))), 1), at=_iso(now_l))
+                week_usd=round(meter.total(budget.week_start(now_l, *_week(cfg), _week_anchor(st, ctx.journal))), 1),
+                at=_iso(now_l))
     mode.update(product_shares(meter, st["meter"], share5, q, ws, now_l))
     ctx.write_mode(mode)
 
@@ -146,6 +192,21 @@ def _week(cfg):
     w = cfg["budget"]["week_reset"]
     hh, mm = (int(x) for x in w["time"].split(":"))
     return w["weekday"], hh, mm
+
+
+def _week_anchor(st, journal=None):
+    """Наблюдённый сброс недельной квоты: из состояния или из журнала (ключи limit:weekly:<сброс>); иначе None —
+    начало недели по календарю (SE-224: календарь Thu 19:00 устарел, а неделя Claude сбрасывается своим временем)."""
+    known = _dt(st.get("week_reset_at"))
+    if known:
+        return known
+    out = None
+    for k in getattr(journal, "keys", ()):
+        if isinstance(k, str) and k.startswith("limit:weekly:"):
+            t = _dt(k.split("limit:weekly:", 1)[1])
+            if t and (out is None or t > out):
+                out = t
+    return out
 
 
 
@@ -158,6 +219,8 @@ def _on_limit(ctx, st, meter, ts, text):
     reset = budget.parse_reset(m.group(2), ts_l)
     if not reset:
         return
+    if kind == "weekly":
+        st["week_reset_at"] = _iso(reset)
     key = f"limit:{kind}:{_iso(reset)}"
     if key in ctx.journal.keys:
         return
@@ -169,6 +232,8 @@ def _on_limit(ctx, st, meter, ts, text):
         acct = account.observe(st, ctx.now.timestamp())
         if acct and acct["since"] <= ts.timestamp():  # вход сменили позже отказа — чей отказ, не знаем: без метки
             wave.update(acct=acct["id"], mult=acct["mult"])
+            if account.whole(acct, (reset - timedelta(hours=5)).timestamp()):  # тариф сменили посреди окна — без метки
+                wave["tier"] = acct["tier"]
         st["waves"].append(wave)
         st["waves"] = st["waves"][-50:]
     resume = budget.resume_at(reset, ctx.cfg)
@@ -183,8 +248,8 @@ def _on_limit(ctx, st, meter, ts, text):
                    f"переключите и отметьте «сделано».")
 
 
-def owner_item(ctx, iid, title, body):
-    """Пункт владельцу: сначала GET — существующий не перезаписывается."""
+def owner_item(ctx, iid, title, body, cmd=""):
+    """Пункт владельцу: сначала GET — существующий не перезаписывается. cmd — одна команда владельцу."""
     base = f"{ctx.cfg['queue']['url'].rstrip('/')}/api/oq/v1/db/items/{iid}"
     hdr = f"Authorization: Bearer {ctx.oq_token()}\n"
     code, out, _ = sources.run(["curl", "-sS", "-o", "/dev/null", "-w", "%{http_code}", "-m", "20", "-H", "@-", base],
@@ -192,7 +257,7 @@ def owner_item(ctx, iid, title, body):
     if out.strip() == "200":
         return False
     data = {"data": {"kind": "check", "title": title[:200], "body": body, "added": ctx.now.astimezone(ctx.tz).strftime(
-        "%Y-%m-%d"), "source": "nerve (supertick-eval/nerve, демон на Mac)"}}
+        "%Y-%m-%d"), "source": "nerve (supertick-eval/nerve, демон на Mac)", **({"cmd": cmd} if cmd else {})}}
     payload = os.path.join(ctx.state_dir, f"oq-{iid}.json")
     with open(payload, "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False)

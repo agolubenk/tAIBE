@@ -19,6 +19,7 @@ function fallbackMessage(status: number): string {
 export class HttpError extends Error {
   status: number;
   code?: string;
+  reason?: string;
   issues?: ApiErrorIssue[];
   missingPermissions?: string[];
   target?: string;
@@ -28,6 +29,7 @@ export class HttpError extends Error {
     this.name = "HttpError";
     this.status = status;
     this.code = details.code;
+    this.reason = details.reason;
     this.issues = details.issues;
     this.missingPermissions = details.missingPermissions;
     this.target = details.target;

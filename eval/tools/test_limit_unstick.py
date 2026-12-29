@@ -90,6 +90,11 @@ EMPTY = """  resume on its own (/rate-limit-options to try again)
 """
 PREFILLED = EMPTY.replace("❯ ", "❯ continue")
 DRAFT = EMPTY.replace("❯ ", "❯ исправь тест")
+SLEPT = EMPTY.replace("  ⏵⏵ auto", f"  {U.ASLEEP}\n  Press Enter to continue\n  ⏵⏵ auto")  # SE-234: по документации
+SLEPT_ABOVE = f"  {U.ASLEEP}\n" + EMPTY.split("\n", 2)[2]  # живого снимка нет: строка может быть и над рамкой
+SLEPT_TYPED = SLEPT.replace("❯\u00a0", "❯\u00a0" + U.TEXT)
+HINT = "продолжай по плану теста"  # OPS-121: neutral text with the attributes of Claude Code 2.1.355
+HINTED = PREFILLED.replace("continue", f"\x1b[2m{HINT}\x1b[0m")
 TYPED = PREFILLED.replace("continue", U.TEXT)        # the input line after send-keys -l TEXT
 MIXED = PREFILLED.replace("continue", "ab" + U.TEXT)  # the owner typed «ab» between the snapshot and the text
 # Раскладка в рамке — предположение до снимка; матч её тоже принимает.
@@ -220,6 +225,39 @@ class MatchTest(Base):
                      "──────── " + "x" * 65 + " ─", "──────── │ x │ ─"):
             with self.subTest(line):
                 self.assertFalse(U.rule(line))
+
+
+class HintTest(Base):
+    """OPS-121: Claude Code shows a dim suggestion in the empty input line; Ctrl+S cannot stash it."""
+
+    def test_a_dim_suggestion_is_an_empty_input_line(self):
+        cursor = HINTED.replace("\x1b[2mп", "\x1b[7mп\x1b[0;2m")  # the cursor stands on the first character
+        self.assertEqual((U.draft(HINTED.replace("\x1b[2m", "").replace("\x1b[0m", "")), cursor != HINTED), (HINT, True))
+        for shown in (HINTED, cursor):
+            self.assertEqual(U.draft(U.plain(shown)), "")
+            self.assertNotIn("\x1b", U.plain(shown))
+
+    def test_text_of_the_owner_stays(self):
+        for line, want in (("исправь тест", "исправь тест"),
+                           ("\x1b[1mисправь\x1b[0m тест", "исправь тест"),
+                           ("исправь\x1b[2m тест\x1b[0m", "исправь тест"),    # typed text and a dim completion
+                           ("/\x1b[2mreview\x1b[0m", "/review"),             # one typed character is not a cursor
+                           ("\x1b[7mи\x1b[27mсправь", "исправь"),            # the cursor on the first typed character
+                           ("\x1b[38;2;2;2;2mисправь\x1b[39m", "исправь"),   # «2» inside a color is not «dim»
+                           ("\x1b[38;5;2mисправь\x1b[39m", "исправь"),
+                           ("\x1b[2m\x1b[22mисправь", "исправь")):
+            with self.subTest(line):
+                self.assertEqual(U.draft(U.plain(PREFILLED.replace("continue", line))), want)
+
+    def test_other_dim_lines_stay(self):
+        self.assertEqual(U.plain("\x1b[2m  status\x1b[0m\nx"), "  status\nx")
+        self.assertEqual(U.plain("\x1b]8;;https://e.x/\x1b\\link\x1b]8;;\x1b\\"), "link")
+
+    def test_the_lift_types_over_the_suggestion_without_a_stash(self):  # 23.12 10:20: «stash; not confirmed, no text»
+        self.session(self.PID, "waiting", "dialog open", version="2.1.355")
+        self.spec({self.PANE: [MENU, HINTED, TYPED]})
+        self.assertEqual(self.outcomes(), [("menu", "esc, text, enter")])
+        self.assertEqual(self.keys(), [["Escape"], ["-l", U.TEXT], ["Enter"]])
 
 
 class UnstickTest(Base):
@@ -403,10 +441,16 @@ class IdleTest(Base):
         self.assertEqual(self.keys(), [["-l", U.TEXT], ["Enter"]])
         self.assertEqual((self.asked, self.slept), (["s1"], [U.SETTLE / 3]))
 
+    def test_a_session_with_a_background_shell_gets_the_text(self):
+        # 19.12: status "shell" waits for input with a background shell (a merge watcher). It was skipped as busy.
+        self.session(self.PID, "shell", sessionId="s1")
+        self.spec({self.PANE: [EMPTY, TYPED]})
+        self.assertEqual(self.outcomes(stuck=self.stuck()), [("idle", U.IDLE + "text, enter")])
+        self.assertEqual(self.keys(), [["-l", U.TEXT], ["Enter"]])
+
     def test_no_keys_without_the_limit_or_for_another_session(self):
         cases = {"not stuck": ({}, None), "no stuck at all": ({}, "absent"), "sdk session": ({"entrypoint": "sdk-cli"},
-                 ""), "busy": ({"status": "busy"}, ""), "a dialog": ({"status": "waiting", "waitingFor":
-                 "permission prompt"}, "")}
+                 ""), "busy, not stuck": ({"status": "busy"}, None)}
         for why, (extra, answer) in cases.items():
             with self.subTest(why):
                 self.log.unlink(missing_ok=True)
@@ -415,7 +459,36 @@ class IdleTest(Base):
                 got = self.outcomes(stuck=None if answer == "absent" else self.stuck(answer))
                 self.assertEqual(got[0][0], None)
                 self.assertEqual(self.keys(), [])
-        self.assertEqual(self.asked, ["s1"], "stuck is asked only for one idle cli session")
+        self.assertEqual(self.asked, ["s1", "s1"], "stuck is asked only for one cli session")
+
+    def test_the_reset_during_sleep_gets_only_enter(self):  # SE-234: «Your usage limit has reset», Enter continues
+        for screens, tail, sent, woke in (
+                ([SLEPT, SLEPT, EMPTY], "slept, enter", [["Enter"]], True),
+                ([SLEPT_ABOVE, SLEPT_ABOVE, EMPTY], "slept, enter", [["Enter"]], True),
+                ([SLEPT, SLEPT, SLEPT, SLEPT_TYPED], "slept, enter; still waits, text, enter",
+                 [["Enter"], ["-l", U.TEXT], ["Enter"]], True),
+                ([SLEPT, DRAFT], "slept; typed, no enter", [], False)):
+            with self.subTest(tail):
+                self.log.unlink(missing_ok=True)
+                self.spec({self.PANE: screens}, by_capture=True)
+                got = self.run_unstick(stuck=self.stuck())
+                self.assertEqual([(d["kind"], d["action"], d["woke"]) for d in got], [("idle", U.IDLE + tail, woke)])
+                self.assertEqual(self.keys(), sent)
+
+    def test_the_same_words_in_the_dialog_above_are_not_the_sign(self):
+        self.assertFalse(U.slept(f"  {U.ASLEEP}\n" + "  строка ответа\n" * U.INPUT_ZONE + EMPTY))
+
+    def test_a_role_on_the_limit_with_another_status_is_a_line_without_keys(self):  # SE-234, acceptance 3
+        for extra, seen in (({"status": "busy"}, "status busy"),
+                            ({"status": "waiting", "waitingFor": "permission prompt"},
+                             "status waiting (permission prompt)")):
+            with self.subTest(seen):
+                self.log.unlink(missing_ok=True)
+                self.session(self.PID, **extra, sessionId="s1")
+                self.spec({self.PANE: [SLEPT]})
+                self.assertEqual(self.outcomes(stuck=self.stuck()), [("idle", U.AFTER + seen)])
+                self.assertEqual(self.outcomes(stuck=self.stuck(), wake=False), [(None, "no keys: " + seen)])
+                self.assertEqual(self.keys(), [])
 
     def test_a_screen_that_does_not_fit_gets_a_line_without_keys(self):
         for screen, why in ((DRAFT, "input not empty, no keys: no stash in claude ?"),  # SE-219: no version

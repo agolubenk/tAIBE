@@ -195,6 +195,19 @@ export async function workspaceName(workspaceId: string) {
 
 // The card a task request is about, with the value it has now.
 export async function itemCard(approval: ApprovalRow): Promise<ItemCard> {
+  if (approval.targetType === "project") {
+    const [row] = await db
+      .select({ name: projectTable.name, slug: projectTable.slug })
+      .from(projectTable)
+      .where(eq(projectTable.id, approval.targetId))
+      .limit(1);
+    if (!row) return null;
+    return {
+      key: row.slug,
+      title: row.name,
+      current: approval.action === "set_project_key" ? row.slug : null,
+    };
+  }
   if (approval.targetType !== "task") return null;
   const [row] = await db
     .select({

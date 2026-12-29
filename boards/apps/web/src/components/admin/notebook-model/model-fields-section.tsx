@@ -13,6 +13,7 @@ import type { NotebookModelSettings } from "@/fetchers/admin/get-notebook-model"
 import useUpdateNotebookModel, {
   NOTEBOOK_MODEL_MUTATION_KEY,
 } from "@/hooks/mutations/admin/use-update-notebook-model";
+import { isOpenRouter } from "./api-address";
 import { createModelFormSchema } from "./create-model-form-schema";
 import {
   type ModelFormValues,
@@ -23,6 +24,7 @@ import {
 const FIELDS = [
   { name: "baseUrl", inputMode: "url" },
   { name: "model", inputMode: "text" },
+  { name: "models", inputMode: "text" },
   { name: "embedModel", inputMode: "text" },
   { name: "dailyMax", inputMode: "numeric" },
 ] as const;
@@ -43,6 +45,7 @@ export function ModelFieldsSection({
     defaultValues: current,
   });
   const { isDirty } = form.formState;
+  const openRouter = isOpenRouter(form.watch("baseUrl"));
 
   // A save of the key section must not wipe fields being edited here.
   useEffect(() => {
@@ -65,33 +68,35 @@ export function ModelFieldsSection({
       <Form {...form}>
         <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-3">
           <SettingsCard>
-            {FIELDS.map(({ name, inputMode }) => (
-              <FormField
-                key={name}
-                control={form.control}
-                name={name}
-                render={({ field }) => (
-                  <SettingsFormRow
-                    label={t(
-                      `settings:adminNotebookModel.fields.${name}.label`,
-                    )}
-                    description={t(
-                      `settings:adminNotebookModel.fields.${name}.hint`,
-                    )}
-                  >
-                    <Input
-                      size="sm"
-                      className="sm:w-64"
-                      inputMode={inputMode}
-                      autoComplete="off"
-                      spellCheck={false}
-                      disabled={saving}
-                      {...field}
-                    />
-                  </SettingsFormRow>
-                )}
-              />
-            ))}
+            {FIELDS.filter(({ name }) => name !== "models" || openRouter).map(
+              ({ name, inputMode }) => (
+                <FormField
+                  key={name}
+                  control={form.control}
+                  name={name}
+                  render={({ field }) => (
+                    <SettingsFormRow
+                      label={t(
+                        `settings:adminNotebookModel.fields.${name}.label`,
+                      )}
+                      description={t(
+                        `settings:adminNotebookModel.fields.${name}.hint`,
+                      )}
+                    >
+                      <Input
+                        size="sm"
+                        className="sm:w-64"
+                        inputMode={inputMode}
+                        autoComplete="off"
+                        spellCheck={false}
+                        disabled={saving}
+                        {...field}
+                      />
+                    </SettingsFormRow>
+                  )}
+                />
+              ),
+            )}
           </SettingsCard>
           <div className="flex justify-end">
             <Button

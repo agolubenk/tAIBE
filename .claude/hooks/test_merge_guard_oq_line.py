@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""OPS-88: в oq_agent_status session сессия пишет своё имя, его хвост или свою линию r.<…> — чужую нет.
+"""OPS-88/OPS-132 (SE-140): в oq_agent_status session сессия пишет свою линию r.<…>, а без линии — своё имя или его
+хвост; чужого не пишет.
 
 Сервер очереди узнаёт наследника захвата только по линии (`infra/ops-console/server/queue/store.ts`, LINE), а имя окна
 роли Т3 (`taibe-backend-4rn2`) линией не является.
@@ -24,9 +25,20 @@ def verdict(session, line="r.62u1.4rn2", tool=TOOL):
 
 
 class OqLine(unittest.TestCase):
-    def test_own_name_tail_and_line_pass(self):
-        for value in ("taibe-backend-4rn2", "4rn2", "r.62u1.4rn2"):
-            self.assertIsNone(verdict(value), value)
+    def test_own_line_passes(self):
+        self.assertIsNone(verdict("r.62u1.4rn2"))
+
+    def test_own_name_refused_when_line_exists(self):
+        # OPS-132: у сессии со своей линией (Т3) — только линия: имя сервер линией не считает, и наследник не мог
+        # перехватить захват (heirOf); в отказе — подсказка с линией.
+        for value in ("taibe-backend-4rn2", "4rn2"):
+            why = verdict(value)
+            self.assertIsNotNone(why, value)
+            self.assertIn("r.62u1.4rn2", why)
+
+    def test_own_name_passes_without_line(self):
+        for value in ("taibe-backend-4rn2", "4rn2"):
+            self.assertIsNone(verdict(value, line=None), value)
 
     def test_foreign_line_refused(self):
         # предок, сосед, «наследник» чужой линии и префикс без точки — не своя линия

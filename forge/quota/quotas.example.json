@@ -1,0 +1,22 @@
+{
+  "defaults": {
+    "requests_per_minute": 30,
+    "requests_per_day": 2000,
+    "parallel_sessions": 2,
+    "ci_minutes_per_day": 60
+  },
+  "roles": {
+    "executor": {
+      "requests_per_minute": 60,
+      "parallel_sessions": 1
+    },
+    "reviewer": {
+      "parallel_sessions": 2
+    }
+  },
+  "projects": {
+    "taibe/forge": {
+      "ci_minutes_per_day": 90
+    }
+  }
+}

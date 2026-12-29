@@ -103,6 +103,7 @@ describe("API integration: permanent questions (TB-45 S45-1)", () => {
     });
     expect(accepted.status).toBe(403);
     expect(accepted.body.message).toContain("approval_required");
+    expect(accepted.body.reason).toBe("approval_required");
 
     const removed = await agentPut(forest, task.id, { permanence: null });
     expect(removed.status).toBe(403);
@@ -139,12 +140,14 @@ describe("API integration: permanent questions (TB-45 S45-1)", () => {
     });
     expect(noDate.status).toBe(400);
     expect(noDate.body.message).toContain("reviewAt");
+    expect(noDate.body.reason).toBe("permanence_invalid");
 
     const noCategory = await ownerPut(forest, task.id, {
       permanenceParams: { state: "dormant" },
     });
     expect(noCategory.status).toBe(400);
     expect(noCategory.body.message).toContain("permanence_invalid");
+    expect(noCategory.body.reason).toBe("permanence_invalid");
   });
 
   it("gives no category to a card in a final column", async () => {
@@ -158,5 +161,6 @@ describe("API integration: permanent questions (TB-45 S45-1)", () => {
     const put = await ownerPut(forest, task.id, check);
     expect(put.status).toBe(409);
     expect(put.body.message).toContain("final_status");
+    expect(put.body.reason).toBe("final_status");
   });
 });

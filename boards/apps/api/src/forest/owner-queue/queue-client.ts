@@ -18,8 +18,13 @@ export type QueuePage = {
 };
 
 // TB-156: open — only items open to the owner, by the console's own rule
-// (GET /db/items?open=1); ifNoneMatch — the ETag of a cached page.
-export type QueueListOptions = { open?: boolean; ifNoneMatch?: string };
+// (GET /db/items?open=1); ifNoneMatch — the ETag of a cached page; since —
+// only documents updated at or after this time (ms).
+export type QueueListOptions = {
+  open?: boolean;
+  ifNoneMatch?: string;
+  since?: number;
+};
 
 // An attachment of an inbox item, metadata only (ops-console GET /files).
 export type QueueFile = {
@@ -63,8 +68,9 @@ export class QueueConflict extends Error {
   }
 }
 
-// 400 or 422 from the queue: it refused this document (schema, size). Only
-// this item is wrong; the next ones may pass (TB-110).
+// 400 or 422 from the queue: it refused this document (schema, size). 404 on a
+// write: the token does not see the product of the id (TB-270). Only this item
+// is wrong; the next ones may pass (TB-110).
 export class QueueRejected extends Error {
   readonly status: number;
   constructor(message: string, status: number) {
@@ -130,13 +136,14 @@ export async function listAll(
   client: QueueClient,
   collection: QueueCollection,
   deadline = Number.POSITIVE_INFINITY,
+  options: QueueListOptions = {},
 ): Promise<ListResult> {
   const docs: QueueDoc[] = [];
   let truncated = false;
   let offset = 0;
   for (let page = 0; page < LIST_PAGES_MAX; page += 1) {
     if (page > 0 && Date.now() > deadline) break;
-    const next = await client.list(collection, offset);
+    const next = await client.list(collection, offset, options);
     docs.push(...next.docs);
     truncated ||= next.truncated;
     if (next.nextOffset === null || next.nextOffset <= offset) {
@@ -176,14 +183,24 @@ export function httpQueueClient(
       string,
       unknown
     >;
-    if (response.status === 404 && method === "GET") return null;
+    // The console answers an unknown path with a 404 and JSON error too
+    // (code «not_found», TB-335): that is a wrong address, not a missing doc.
+    const wrongAddress = response.status === 404 && json.code === "not_found";
+    if (response.status === 404 && method === "GET" && !wrongAddress)
+      return null;
     if (response.status === 409) {
       throw new QueueConflict(String(json.error ?? "version conflict"));
     }
     if (!response.ok) {
       const message =
         `owner queue ${method} ${path}: HTTP ${response.status} ${String(json.error ?? "")}`.trim();
-      if (response.status === 400 || response.status === 422) {
+      // A 404 without the queue's own error is a wrong address: every write
+      // would fail, so it is not about this document.
+      const unseen =
+        response.status === 404 &&
+        typeof json.error === "string" &&
+        !wrongAddress;
+      if (response.status === 400 || response.status === 422 || unseen) {
         throw new QueueRejected(message, response.status);
       }
       if (response.status === 429) throw new QueueThrottled(message);
@@ -224,6 +241,8 @@ export function httpQueueClient(
         offset: String(offset),
       });
       if (options.open) query.set("open", "1");
+      if (options.since !== undefined)
+        query.set("since", String(options.since));
       const path = `/db/${collection}?${query}`;
       const response = await request(
         "GET",

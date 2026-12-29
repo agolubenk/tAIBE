@@ -1,4 +1,16 @@
 import {
+  grantAgentPermission,
+  listAgentGrants,
+  revokeAgentPermission,
+} from "../agent-grants/manage";
+import {
+  agentGrantListSchema,
+  agentGrantParam,
+  agentGrantSchema,
+  grantAgentPermissionBody,
+  revokedAgentGrantSchema,
+} from "../agent-grants/schema";
+import {
   apiRouter,
   type BaseVariables,
   createRoute,
@@ -16,6 +28,7 @@ import {
   requestWorkspaceScope,
   scopeAllowsWorkspace,
 } from "../utils/api-key-workspace-scope";
+import { requireUserSession } from "../utils/require-user-session";
 import { workspaceAccess } from "../utils/workspace-access-middleware";
 import getMyCapabilitiesCtrl from "./controllers/get-my-capabilities";
 import getMyProjectAccessCtrl from "./controllers/get-my-project-access";
@@ -182,6 +195,84 @@ const updateMemberProjectAccessRoute = createRoute({
   },
 });
 
+const listAgentGrantsRoute = createRoute({
+  method: "get",
+  operationId: "listAgentGrants",
+  path: "/{workspaceId}/agent-grants",
+  tags: ["Agents"],
+  summary: "List agent grants in a workspace",
+  description:
+    "Actions an agent may take in this workspace beyond the static agent role, one row per agent and action. A grant is only in effect while the agent is a member and its owner holds the same action here.",
+  middleware: [
+    workspaceAccess.fromParam("workspaceId"),
+    requireUserSession,
+    requireWorkspacePermission({ task: ["assign"] }),
+  ] as const,
+  request: { params: workspaceIdParam },
+  responses: {
+    200: jsonResponse("Agent grants in the workspace", agentGrantListSchema),
+    403: errorResponse(
+      "A user session is required, or missing task:assign permission",
+    ),
+    404: errorResponse("Workspace not found"),
+  },
+});
+
+const grantAgentPermissionRoute = createRoute({
+  method: "put",
+  operationId: "grantAgentPermission",
+  path: "/{workspaceId}/agent-grants",
+  tags: ["Agents"],
+  summary: "Grant an action to an agent in a workspace",
+  description:
+    "Let one agent (a member account of role agent) take an allowlisted action in this workspace, without changing the agent role. Only task:assign can be granted, only a signed-in person with task:assign in the workspace may grant it, and the grant stays inert while the agent's owner lacks the action here.",
+  middleware: [
+    workspaceAccess.fromParam("workspaceId"),
+    requireUserSession,
+    requireWorkspacePermission({ task: ["assign"] }),
+  ] as const,
+  request: {
+    params: workspaceIdParam,
+    body: {
+      required: true,
+      content: { "application/json": { schema: grantAgentPermissionBody } },
+    },
+  },
+  responses: {
+    200: jsonResponse("The agent grant", agentGrantSchema),
+    400: errorResponse("The permission cannot be granted to an agent"),
+    403: errorResponse(
+      "A user session is required, missing task:assign permission, or the agent's owner lacks the permission in the workspace",
+    ),
+    404: errorResponse(
+      "Workspace not found, or no active agent with that id in the workspace",
+    ),
+  },
+});
+
+const revokeAgentGrantRoute = createRoute({
+  method: "delete",
+  operationId: "revokeAgentPermission",
+  path: "/{workspaceId}/agent-grants/{agentId}/{permission}",
+  tags: ["Agents"],
+  summary: "Revoke an agent grant",
+  description:
+    "Remove an action granted to an agent in this workspace. Revoking a grant that does not exist changes nothing.",
+  middleware: [
+    workspaceAccess.fromParam("workspaceId"),
+    requireUserSession,
+    requireWorkspacePermission({ task: ["assign"] }),
+  ] as const,
+  request: { params: agentGrantParam },
+  responses: {
+    200: jsonResponse("The revoked grant", revokedAgentGrantSchema),
+    403: errorResponse(
+      "A user session is required, or missing task:assign permission",
+    ),
+    404: errorResponse("Workspace not found"),
+  },
+});
+
 const workspace = apiRouter<BaseVariables & { workspaceId: string }>()
   .openapi(listWorkspacesRoute, async (c) => {
     const scope = requestWorkspaceScope(c);
@@ -236,6 +327,30 @@ const workspace = apiRouter<BaseVariables & { workspaceId: string }>()
       }),
       200,
     );
+  })
+  .openapi(listAgentGrantsRoute, async (c) =>
+    c.json(await listAgentGrants(c.get("workspaceId")), 200),
+  )
+  .openapi(grantAgentPermissionRoute, async (c) => {
+    const body = c.req.valid("json");
+    return c.json(
+      await grantAgentPermission({
+        workspaceId: c.get("workspaceId"),
+        agentId: body.agentId,
+        permission: body.permission,
+        grantedBy: c.get("userId"),
+      }),
+      200,
+    );
+  })
+  .openapi(revokeAgentGrantRoute, async (c) => {
+    const { agentId, permission } = c.req.valid("param");
+    const revoked = await revokeAgentPermission({
+      workspaceId: c.get("workspaceId"),
+      agentId,
+      permission,
+    });
+    return c.json({ agentId, permission, revoked }, 200);
   });
 
 export default workspace;

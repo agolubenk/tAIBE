@@ -63,7 +63,7 @@ export function EmailShell({
                 />
               </Column>
               <Column className="k-text" style={wordmark}>
-                Kaneo
+                tAI-Boards
               </Column>
             </Row>
             {children}

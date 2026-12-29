@@ -1,8 +1,12 @@
 """Expand write-target masks before checking protected paths."""
 import re
+from functools import lru_cache
 
 from merge_guard_expand import BRACE, NAMES_MAX, SEQ, brace_words
+from merge_guard_home import HOME_WRITE
 from merge_guard_files import BRACE_CCL, EMULATE, GLOB, SHELL_OPTS, Unread, _budget, _paths
+from merge_guard_vars import clean, substitute
+from merge_guard_shellopts import active as shell_opts_active
 
 
 def _raw_words(text):
@@ -61,21 +65,37 @@ def _active_masks(targets, raw_text):
     return list(reversed(result))
 
 
-def write_target_findings(targets, cwd, roots, protected, shell_text="", raw_text=""):
-    """Return protected write targets, including paths selected by shell globs."""
-    targets = [target for target in targets if target and not target.startswith("-")]
+@lru_cache(maxsize=8)
+def _shell_option_text(shell_text):
+    """SHELL_OPTS / EMULATE в тексте команды: текст один на все команды разбора — считаем раз (SE-170)."""
+    unquoted = re.sub(r"['\"\\]", "", shell_text.casefold())
+    return bool(SHELL_OPTS.search(re.sub(r"[_-]", "", unquoted)) or EMULATE.search(unquoted))
+
+
+SIGN = re.compile(r"\.claude/(rules|hooks|settings|merge-guard)|eval/tools/lineage|/git/config", re.I)
+
+
+def _sign(target):
+    """Признак защищённого пути в цели с неизвестной переменной: .claude/…, lineage, файл запуска shell (HOME_WRITE)."""
+    return bool(SIGN.search(target) or HOME_WRITE.search(target))
+
+
+def write_target_findings(targets, cwd, roots, protected, shell_text="", raw_text="", env=None):
+    """Return protected write targets, including paths selected by shell globs; env — известные значения shell
+    (`.git` из `d=.git; echo x > $d/config`, SE-141)."""
+    targets = [clean(x) for t in targets if t and not t.startswith("-") for x in (substitute(t, env) if env else [t])]
     if not targets:
         return []
 
     active_masks = _active_masks(targets, raw_text or shell_text)
-    unquoted = re.sub(r"['\"\\]", "", shell_text.casefold())
-    normalized = re.sub(r"[_-]", "", unquoted)
     try:
-        if (SHELL_OPTS.search(normalized) or EMULATE.search(unquoted)) and any(active_masks):
+        if (_shell_option_text(shell_text) or shell_opts_active()) and any(active_masks):
             raise Unread("опция оболочки меняет, что находит маска")
 
         found = []
         for target, active in zip(targets, active_masks):
+            if "$" in target and _sign(target):  # неизвестная переменная в цели с признаком защищённого пути (SE-158)
+                raise Unread("неизвестная переменная в цели записи")
             if active and BRACE_CCL.search(target):
                 raise Unread("скобки `{…}` без `,` и `..` — с `braceccl` это буквы")
             expanded = brace_words(target) if active and (BRACE.search(target) or SEQ.search(target)) else [target]

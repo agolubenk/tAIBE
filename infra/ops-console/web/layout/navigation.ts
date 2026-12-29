@@ -29,6 +29,12 @@ export interface NavSection extends NavEntry {
 export const NAV: NavSection[] = [
   { to: '/', label: 'Обзор', icon: 'overview', keywords: 'главная сводка дашборд состояние' },
   {
+    to: '/emergency',
+    label: 'Аварийный пульт',
+    icon: 'shield',
+    keywords: 'аварийная кнопка поднять упавший фронтенд перезапустить бэкенд всё или ноль ноль всё',
+  },
+  {
     to: '/infrastructure',
     label: 'Инфраструктура',
     icon: 'server',
@@ -65,6 +71,7 @@ export const NAV: NavSection[] = [
   },
   { to: '/incidents', label: 'Инциденты', icon: 'flame', keywords: 'аварии сбои постмортем', count: (c) => [c.incidents, false] },
   { to: '/deploys', label: 'Деплои', icon: 'rocket', keywords: 'github actions релизы выкат ci версия продукта' },
+  { to: '/sentry', label: 'Sentry', icon: 'alert', keywords: 'ошибки проблемы issue sentry сессии стек' },
   { to: '/events', label: 'События', icon: 'list', keywords: 'журнал лента активность аудит' },
   { to: '/reports', label: 'Отчёты ИИ-совету', icon: 'report', keywords: 'ии-совет совет директоров приёмник расписание дайджест' },
   {

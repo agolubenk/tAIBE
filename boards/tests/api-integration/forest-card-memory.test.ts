@@ -16,7 +16,7 @@ import {
 } from "vite-plus/test";
 import db, { schema } from "../../apps/api/src/database";
 import { resetTestDatabase } from "./helpers/database";
-import { createForest } from "./helpers/forest";
+import { createForest, relate } from "./helpers/forest";
 
 // TB-113: card memory through the Mac proxy's exact key search. One loopback
 // server stands in for the memory proxy (/api/card-memory) and the owner
@@ -324,5 +324,85 @@ describe("API integration: card memory (TB-113)", () => {
     }
     expect(asked).toEqual([]);
     expect(queueAsked).toEqual([]);
+  });
+
+  // TB-113, C-3: the same exact-key memory over a tree and over a sector's
+  // trees, one card at a time, cards with memory only.
+  it("summarizes a tree's memory and a sector's trees", async () => {
+    const forest = await createForest();
+    memoryProjects([forest.workspace.id, "tAIBE"]);
+    const root = await numberedCard(forest.project.id, "memg", 1);
+    const child = await numberedCard(forest.project.id, "memg", 2);
+    await relate(root.id, child.id, "subtask");
+    const [sector] = await db
+      .insert(schema.sectorTable)
+      .values({
+        workspaceId: forest.workspace.id,
+        name: "Sector",
+        detectedBy: "links-v1",
+        signature: "memory-summary-test",
+      })
+      .returning();
+    if (!sector) throw new Error("fixture");
+    await db
+      .insert(schema.sectorTreeTable)
+      .values({ sectorId: sector.id, taskId: root.id });
+
+    const tree = await forest.agent(`/memory/summary?treeId=${root.id}`);
+    expect(tree.status).toBe(200);
+    expect(tree.body).toMatchObject({
+      available: true,
+      treeId: root.id,
+      sectorId: null,
+      truncated: false,
+      pending: 0,
+    });
+    expect(tree.body.cards).toHaveLength(2);
+    expect(
+      tree.body.cards.map(
+        (card: { taskId: string; number: number; count: number }) => [
+          card.taskId,
+          card.number,
+          card.count,
+        ],
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        [child.id, 2, 4],
+        [root.id, 1, 4],
+      ]),
+    );
+    expect([...asked].sort()).toEqual(
+      [
+        [child.id, "MEMG-2"],
+        [root.id, "MEMG-1"],
+      ].sort(),
+    );
+
+    const viaSector = await forest.agent(
+      `/memory/summary?sectorId=${sector.id}`,
+    );
+    expect(viaSector.status).toBe(200);
+    expect(viaSector.body).toMatchObject({
+      sectorId: sector.id,
+      treeId: null,
+    });
+    expect(
+      viaSector.body.cards
+        .map((card: { taskId: string }) => card.taskId)
+        .sort(),
+    ).toEqual([root.id, child.id].sort());
+
+    expect((await forest.agent("/memory/summary")).status).toBe(400);
+    expect(
+      (
+        await forest.agent(
+          `/memory/summary?treeId=${root.id}&sectorId=${sector.id}`,
+        )
+      ).status,
+    ).toBe(400);
+    expect((await forest.agent("/memory/summary?sectorId=nope")).status).toBe(
+      404,
+    );
   });
 });

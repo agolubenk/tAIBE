@@ -1,0 +1,7 @@
+{"jsonrpc": "2.0", "id": 2, "result": {"tools": [
+  {"name": "t-boards_1mcp_get_task", "inputSchema": {"type": "object"}},
+  {"name": "t-boards_1mcp_list_tasks", "inputSchema": {"type": "object"}},
+  {"name": "sentry_1mcp_whoami", "inputSchema": {"type": "object"}},
+  {"name": "context7_1mcp_query-docs", "inputSchema": {"type": "object"}},
+  {"name": "notion-extra_1mcp_search", "inputSchema": {"type": "object"}}
+]}}

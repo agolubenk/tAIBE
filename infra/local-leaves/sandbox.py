@@ -7,15 +7,25 @@ client itself waits too long (a killed client does not stop its container). The 
 (tests of eval/nerve call git); `ensure_image()` builds it once. The exit code 125 of `docker run` is a failure of
 docker, not of the leaf: SandboxError. The tree worktree does not change here; `take()` copies a leaf into it.
 """
+import hashlib
 import os
+import re
 import shutil
 import subprocess
+import tempfile
 import uuid
 
 import probe_rules
 
 DEFAULT_IMAGE = "taibe-leaf-gate:py3.12"
 IMAGE = os.environ.get("LOCAL_LEAVES_GATE_IMAGE", DEFAULT_IMAGE)
+# OPS-111: гейт TS-листьев (boards api/web) — node той же версии, что в CI досок, и зависимости досок в слое образа по
+# хэшу pnpm-lock.yaml. Сборка образа — один раз на lockfile (нужна сеть), сам гейт — без сети.
+NODE_IMAGE = "node:24.19.0-bookworm-slim"
+TS_IMAGE_PREFIX = "taibe-leaf-gate:ts-"
+TS_RECIPE = "3"  # версия рецепта образа: меняется вместе с Dockerfile — старый слой не переиспользуется
+TS_CMD = re.compile(r"\b(pnpm|vp|vitest|tsc|tsgo|node|npx|npm|yarn|turbo)\b")
+TS_EXT = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")
 DOCKERFILE = ("FROM python:3.12-slim\nRUN apt-get update && apt-get install -y --no-install-recommends git "
               "&& rm -rf /var/lib/apt/lists/*\n")
 GIT_ID = ["-c", "user.email=dispatcher@local", "-c", "user.name=local-leaves"]
@@ -44,6 +54,59 @@ def ensure_image() -> None:
     r = _run(["docker", "build", "-q", "-t", IMAGE, "-"], inp=DOCKERFILE, timeout=900)
     if r.returncode != 0:
         raise SandboxError(f"docker build {IMAGE}: {r.stderr[-300:]}")
+
+
+def needs_ts(cmd: str, files=()) -> bool:
+    """Гейт идёт образом TS: в команде инструмент Node/TS или среди изменённых файлов — TS/JS в boards/ (OPS-111)."""
+    return bool(TS_CMD.search(cmd or "")) or any(
+        str(f).startswith("boards/") and str(f).endswith(TS_EXT) for f in files)
+
+
+def ensure_ts_image(dest: str) -> str:
+    """Образ гейта TS: node (как в CI досок) + pnpm + `node_modules` досок по pnpm-lock.yaml экспорта. Тег — хэш
+    lockfile: новый lockfile — новый слой; сеть нужна только сборке, гейт идёт с --network none."""
+    lock = os.path.join(dest, "boards", "pnpm-lock.yaml")
+    if not os.path.isfile(lock):
+        raise SandboxError("гейт TS: в экспорте нет boards/pnpm-lock.yaml")
+    with open(lock, "rb") as fh:
+        tag = TS_IMAGE_PREFIX + hashlib.sha256(fh.read()).hexdigest()[:12] + "-" + TS_RECIPE
+    if _run(["docker", "image", "inspect", tag], timeout=60).returncode == 0:
+        return tag
+    pkg = os.path.join(dest, "boards", "package.json")
+    with open(pkg, encoding="utf-8") as fh:
+        m = re.search(r'"packageManager"\s*:\s*"pnpm@([^"]+)"', fh.read())
+    pnpm = m.group(1) if m else "10"
+    with tempfile.TemporaryDirectory(prefix="ll-ts-image-") as ctx:
+        # весь boards без node_modules и сборок (~13 МБ): воркспейс pnpm ставит зависимости из манифестов пакетов
+        shutil.copytree(os.path.join(dest, "boards"), os.path.join(ctx, "boards"),
+                        ignore=shutil.ignore_patterns("node_modules", ".git", "dist", "build", "coverage", ".turbo"))
+        dockerfile = (
+            f"FROM {NODE_IMAGE}\n"
+            "RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \\\n"
+            "    && rm -rf /var/lib/apt/lists/*\n"
+            f"RUN npm install -g pnpm@{pnpm}\n"
+            "WORKDIR /w\n"
+            "COPY boards/ /w/boards/\n"
+            "RUN cd /w/boards && pnpm install --frozen-lockfile --ignore-scripts\n")
+        with open(os.path.join(ctx, "Dockerfile"), "w", encoding="utf-8") as fh:
+            fh.write(dockerfile)
+        r = _run(["docker", "build", "-q", "-t", tag, ctx], timeout=1800)
+        if r.returncode != 0:
+            raise SandboxError(f"docker build {tag}: {r.stderr[-300:]}")
+    return tag
+
+
+def ts_gate(dest: str, cmd: str, timeout_s: int):
+    """Гейт TS-листа: образ с node и node_modules досок, экспорт — только на чтение в /leaf; в контейнере рабочий
+    каталог /w копируется из /leaf (записать может только слой контейнера), затем команда гейта без сети."""
+    image = ensure_ts_image(dest)
+    args = ["--network", "none", "--memory", "1g", "--cpus", "1", "--pids-limit", "256",
+            "--security-opt", "no-new-privileges", "--tmpfs", "/tmp:rw,size=512m",
+            "-e", "HOME=/tmp", "-e", "CI=true", "-e", "NODE_OPTIONS=--max-old-space-size=768",
+            "-v", f"{os.path.abspath(dest)}:/leaf:ro", "-w", "/w", image]
+    rc, out, err = contained(args, ["sh", "-c", f"cp -a /leaf/boards/. /w/boards/ 2>/dev/null || true; cd /w && {cmd}"],
+                             timeout_s)
+    return rc, out + err
 
 
 def contained(args: list, cmd: list, timeout_s: int):
@@ -112,7 +175,10 @@ def changed(dest: str) -> list:
 
 
 def gate(dest: str, cmd: str, timeout_s: int = 600):
-    """Run `cmd` in the container over `dest`. Return (exit code, log). A timeout gives code 124."""
+    """Run `cmd` in the container over `dest`. Return (exit code, log). A timeout gives code 124. TS-лист (OPS-111)
+    идёт образом с node и node_modules досок (ts_gate)."""
+    if needs_ts(cmd) and os.environ.get("LOCAL_LEAVES_GATE_IMAGE", "") == "":
+        return ts_gate(dest, cmd, timeout_s)
     args = ["--network", "none", "--memory", "1g", "--cpus", "1", "--pids-limit", "256",
             "--read-only", "--tmpfs", "/tmp", "--user", "65534:65534", "--security-opt", "no-new-privileges",
             "-e", "PYTHONDONTWRITEBYTECODE=1", "-e", "HOME=/tmp", "-v", f"{os.path.abspath(dest)}:/w:ro", "-w", "/w",

@@ -71,6 +71,14 @@ function removeFromWorkspace(workspaceId: string, ownerId: string) {
     for (const { userId } of rows) {
       await clearMemberProjectAccess(workspaceId, userId, tx);
     }
+    await tx
+      .delete(schema.agentGrantTable)
+      .where(
+        and(
+          eq(schema.agentGrantTable.workspaceId, workspaceId),
+          inArray(schema.agentGrantTable.userId, agentIds),
+        ),
+      );
     return rows.map((r) => r.userId);
   });
 }

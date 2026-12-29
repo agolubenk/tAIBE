@@ -7,7 +7,7 @@ m-пункты очереди по уже влитым PR. Только stdlib; 
     python3 -I eval/tools/release_status.py --pulls pulls.json --comments comments.json [--oq items.json]  # офлайн
 
 Источники: `gh api repos/<repo>/pulls?state=all` и `.../issues/<n>/comments` (или файлы с тем же JSON — для
-разбора прошлого дня и тестов); `--oq` — выгрузка очереди владельца (список документов `{id, data:{kind, title,
+разбора прошлого дня и тестов); `--oq` — выгрузка очереди задач (список документов `{id, data:{kind, title,
 body, status|done}}`, как отдаёт `oq_list items`). m-пункт относится к PR, если в id, заголовке или тексте есть
 `#<номер>` или `m-<номер>`.
 Выход: таблица и сводка «что сделать» — головы без нужного числа линз, открытые m-пункты по влитым PR. Код 0.
@@ -116,7 +116,7 @@ def main(argv):
     ap.add_argument("--limit", type=int, default=30)
     ap.add_argument("--pulls", help="JSON списка PR (как /pulls?state=all)")
     ap.add_argument("--comments", help="JSON {номер: [комментарии]}")
-    ap.add_argument("--oq", help="JSON пунктов очереди владельца")
+    ap.add_argument("--oq", help="JSON пунктов очереди задач")
     ap.add_argument("--min-lenses", type=int, default=3)
     a = ap.parse_args(argv)
     if a.pulls:

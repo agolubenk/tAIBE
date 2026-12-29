@@ -4,10 +4,12 @@ import { cutTg, escText, LINK_UNIT_RE, revealInvisible, safeHttps, sanitizeTg, t
 
 export const KINDS = {
   decision: { icon: '🧭', cmd: 'decisions' },
+  permit: { icon: '🔐', cmd: 'permits' },
   merge: { icon: '🔀', cmd: 'merges' },
   server: { icon: '🖥', cmd: 'server' },
   check: { icon: '✋', cmd: 'checks' },
   inbox: { icon: '📥', cmd: 'inbox' },
+  prompt: { icon: '📝', cmd: 'prompts' },
 };
 const ST_ICON = { taken: '🙋', doing: '⚙️', done: '☑️', blocked: '⏸', planned: '🗓' };
 const MAX = 3900; // запас до лимита Telegram 4096
@@ -87,7 +89,7 @@ export function mergeItems(base, part, ids) {
 }
 
 // Входящее закрывает агент («сделано») или владелец («Принято»); остальные пункты — только ответ владельца.
-const isClosed = (it) => it.done || (it.kind === 'inbox' && it.agentStatus === 'done');
+const isClosed = (it) => it.done || ((it.kind === 'inbox' || it.kind === 'prompt') && it.agentStatus === 'done');
 const openOf = (snap, kind) => snap.items.filter((it) => it.kind === kind && !isClosed(it));
 const freshOf = (snap) => snap.items.filter((it) => it.src === 'db' && !it.done);
 
@@ -103,7 +105,7 @@ export function menuView(snap, { notify, hint = 'проверьте, что ops-
   Object.keys(KINDS).forEach((k) => {
     const s = sectionOf(snap, k);
     const open = openOf(snap, k).length;
-    const waiting = k === 'inbox' ? `у агентов: ${open}` : `ждут: ${open}`;
+    const waiting = k === 'inbox' || k === 'prompt' ? `у агентов: ${open}` : `ждут: ${open}`;
     lines.push(`${KINDS[k].icon} <b>${esc(s.title)}</b> — ${esc(s.count)}${open ? ` · <b>${waiting}</b>` : ' · всё закрыто'}`);
   });
   const secBtn = (k) => btn(`${KINDS[k].icon} ${sectionOf(snap, k).title} · ${openOf(snap, k).length}`, `s:${k}:0:0`);
@@ -111,9 +113,10 @@ export function menuView(snap, { notify, hint = 'проверьте, что ops-
   return {
     text: lines.join('\n'),
     keyboard: [
-      [secBtn('decision'), secBtn('merge')],
-      [secBtn('server'), secBtn('check')],
-      [secBtn('inbox')],
+      [secBtn('decision'), secBtn('permit')],
+      [secBtn('merge'), secBtn('server')],
+      [secBtn('check'), secBtn('inbox')],
+      [secBtn('prompt')],
       ...(fresh ? [[btn(`🆕 От сессий · ${fresh}`, 'f')]] : []),
       [btn('📊 Ход работ', 'w'), btn('📈 Графики и Гант', 'g')],
       [btn('🔄 Обновить', 'm'), btn(notify ? '🔔 Уведомления: вкл' : '🔕 Уведомления: выкл', 't'), btn('ℹ️ Справка', 'v')],
@@ -140,7 +143,7 @@ function listKeyboard(list) {
 export function sectionView(snap, kind, { page = 0, showDone = false } = {}) {
   const s = sectionOf(snap, kind);
   const all = snap.items.filter((it) => it.kind === kind);
-  const doneCount = all.filter((it) => it.done).length;
+  const doneCount = typeof s.done === 'number' ? s.done : all.filter((it) => it.done).length;
   const list = showDone ? all : all.filter((it) => !it.done);
   const pages = Math.max(1, Math.ceil(list.length / PAGE));
   const p = Math.min(Math.max(0, page), pages - 1);
@@ -193,7 +196,21 @@ export function guideMessages(snap) {
 }
 
 export function sshMessages(snap) {
-  const msgs = pack([snap.sshGuide ? sanitizeTg(snap.sshGuide) : 'Инструкции нет.']).map((text) => ({ text }));
+  const memos = Array.isArray(snap.memos) ? snap.memos : [];
+  const memo = memos.find((m) => m.id === 'taibe-memo-server-login') || memos.find((m) => /вход и выход на сервер/i.test(m.title || ''));
+  const pieces = [];
+  if (memo) {
+    pieces.push(`<b>${esc(memo.title)}</b>`);
+    String(memo.body || '').replace(/\r\n?/g, '\n').split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean).forEach((p) => pieces.push(esc(p)));
+    (memo.cmds || []).forEach((c) => {
+      if (c.label) pieces.push(`<i>${esc(c.label)}</i>`);
+      const { text, found } = revealInvisible(c.cmd);
+      if (found) pieces.push('⚠️ <b>В команде есть невидимые символы</b> (показаны как ⟦U+…⟧) — не выполняйте, пока не разберётесь.');
+      pieces.push(PRE_OPEN + escText(text) + PRE_CLOSE);
+    });
+  } else if (snap.sshGuide) pieces.push(sanitizeTg(snap.sshGuide));
+  if (!pieces.length) pieces.push('Инструкции нет.');
+  const msgs = pack(pieces).map((text) => ({ text }));
   msgs[msgs.length - 1].keyboard = [[btn(`${KINDS.server.icon} К разделу`, 's:server:0:0'), btn('🏠 Меню', 'm')]];
   return msgs;
 }
@@ -227,6 +244,7 @@ function answerBlock(it) {
   if (it.done) lines.push(`✅ <b>${esc(cut(it.summary.replace(/^✓\s*/, ''), 300) || 'Сделано')}</b>`);
   else lines.push(it.kind === 'decision' ? '⏳ <b>Ждёт вашего выбора</b>' : `⏳ <b>Ждёт отметки «${esc(it.doneLabel || 'Сделано')}»</b>`);
   if (it.agentStatus) lines.push(`${ST_ICON[it.agentStatus] || '🤖'} Агент: <b>${esc(it.agentStatusText)}</b>${it.agentNote ? ' — ' + esc(cut(it.agentNote, 400)) : ''}`);
+  if (it.kind === 'merge' && it.executor) lines.push(`🔀 Вливает: ${it.executor === 'agent' ? 'агент' : 'владелец'}`);
   if (it.holder) lines.push(silentHolder(it) ? `<b>${esc(cut(it.holder, 200))}</b>` : esc(cut(it.holder, 200)));
   if (it.note) lines.push(`📝 ${esc(it.fieldLabel || 'Комментарий')}: <i>${esc(cut(it.note, 600))}</i>`);
   if (it.saveErr) lines.push('⚠️ Не сохранилось у агента — повторите');
@@ -249,14 +267,18 @@ function itemKeyboard(it, next) {
   const k = keyOf(it.id);
   const v = verOf(it);
   const kb = [];
-  if (it.kind === 'decision') {
+  if (it.kind === 'decision' || it.kind === 'permit') {
     it.options.forEach((o) => kb.push([btn(`${o.pressed ? '✅ ' : ''}${o.label}${o.hint ? ' · ' + o.hint : ''}`, `o:${k}:${optKey(o.id)}:${v}`)]));
   } else if (it.hasCheckbox) {
     kb.push([it.done ? btn(`↩️ Снять «${it.doneLabel || 'Сделано'}»`, `d:${k}:0:${v}`) : btn(`✅ ${it.doneLabel || 'Сделано'}`, `d:${k}:1:${v}`)]);
   }
-  if (it.kind === 'merge' && !it.done) kb.unshift([btn('🚀 Влить сейчас…', `M:${k}:${v}`)]);
+  // При исполнителе-агенте кнопки «Влить» у владельца нет: PR вливает сессия (IDEA-40).
+  if (it.kind === 'merge' && !it.done && it.executor !== 'agent') kb.unshift([btn('🚀 Влить сейчас…', `M:${k}:${v}`)]);
+  if (it.kind !== 'inbox' && it.kind !== 'prompt' && !it.done) {
+    kb.push([it.scheduledAt ? btn('↩️ Вернуть в очередь', `z:${k}:0:${v}`) : btn('⏳ Отложить…', `Z:${k}:${v}`)]);
+  }
   const row = [btn(`✏️ ${cut(it.fieldLabel || 'Комментарий', 30)}`, `n:${k}`)];
-  if (it.kind === 'decision' && it.done) row.push(btn('↩️ Изменить ответ', `r:${k}:${v}`));
+  if ((it.kind === 'decision' || it.kind === 'permit') && it.done) row.push(btn('↩️ Изменить ответ', `r:${k}:${v}`));
   kb.push(row);
   const nav = [btn(`⬅️ ${KINDS[it.kind]?.icon || ''} Раздел`, `s:${it.kind}:0:0`), btn('🔄', `i:${k}:r`)];
   if (next) nav.push(btn('➡️ Следующий', `i:${keyOf(next.id)}`));
@@ -356,10 +378,10 @@ export function backNotice(downMs) {
 }
 
 export const HELP = [
-  '<b>Бот «Очередь владельца»</b> повторяет страницу /queue ops-консоли: те же пункты, кнопки и ответы, сохранение в ту же базу.',
+  '<b>Бот «Очередь задач»</b> повторяет страницу /queue ops-консоли: те же пункты, кнопки и ответы, сохранение в ту же базу.',
   '',
   '/menu — сводка и разделы (сводка обновляется сама)',
-  '/decisions · /merges · /server · /checks · /inbox — разделы',
+  '/decisions · /permits · /merges · /server · /checks · /inbox · /prompts — разделы',
   '/work — «Ход работ»: показатели, отставание, отчёт по задачам',
   '/charts — графики, Гант и роадмап картинками',
   '/notify — включить или выключить уведомления',

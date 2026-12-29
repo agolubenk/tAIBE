@@ -1,13 +1,15 @@
 /**
- * API очереди владельца: /api/oq/v1. Документы в формате базы артефакта (страница /queue, агенты, бот),
+ * API очереди задач: /api/oq/v1. Документы в формате базы артефакта (страница /queue, агенты, бот),
  * журнал, мёрж и деплой. Доступ — токен очереди или сессия владельца консоли (server/queue/auth.ts).
  */
 import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
+import { upgradeWebSocket } from '@hono/node-server'
 import { z } from 'zod'
 import { apiError } from '../http-types'
 import { parseBody } from '../lib/validate'
 import { requireQueueActor, requireScope, type QueueEnv } from '../queue/auth'
+import { subscribeQueue } from '../queue/events'
 import { mergeInfo, mergeItem, redeploy } from '../queue/github'
 import { beatProduct, beatRelay, readRelay, relayBeatSchema } from '../queue/relay'
 import { acceptNotify, notifySchema } from '../queue/notify'
@@ -15,12 +17,13 @@ import { throttleNotify, throttleWrite, writeCounted } from '../queue/throttle'
 import { beatTeam, readTeam, teamBeatSchema } from '../queue/team'
 import { readSessions, sessionsFeedSchema, sessionsTag, writeSessions } from '../queue/sessions'
 import { filesRoutes } from './queue-files'
+import { bearerToken, rustReadEnabled, rustRpc, rustWriteEnabled } from '../queue/rust-proxy'
 import { etagMatches } from '../queue/etag'
 import { acceptsGzip, GZIP_MIN_BYTES, gzipJson, gzipListOnce } from '../queue/list-gzip'
 import { collectionTag, listDocs, listOpenItems, openItemsTag, type DocList } from '../queue/list'
-import { changesSince, CURSOR, eventCursor, listsWithCursor } from '../queue/changes'
+import { changesSince, CURSOR, cursorEpoch, eventCursor, listsWithCursor } from '../queue/changes'
 import { changesPage } from '../queue/changes-pages'
-import { changeItemProduct } from '../queue/product-change'
+import { changeItemProduct, changeWorkProduct } from '../queue/product-change'
 import { historyQuery, historyReplyBody } from '../queue/history-view'
 import { recentPrs } from '../queue/prs'
 import { canSee, DEFAULT_PRODUCT, listProducts, PRODUCT_BOARDS, PRODUCT_SLUG, visibilityKey, type Visibility } from '../queue/products'
@@ -51,6 +54,56 @@ function collectionOf(raw: string): Collection {
 export const queueRoutes = new Hono<QueueEnv>()
 queueRoutes.use('*', requireQueueActor)
 
+/**
+ * Живые события очереди (docs/specs/queue-rust.md, фаза 2): страница /queue слушает WebSocket вместо опроса раз в 4 с,
+ * бот — тот же канал. Авторизация та же, что у API: токен очереди (Bearer или ?token=) либо сессия владельца.
+ * Сервер шлёт `queue.ready` сразу после подключения и `queue.changed` на каждую запись oqWrite (server/queue/events.ts).
+ */
+queueRoutes.get(
+  '/ws',
+  upgradeWebSocket((c) => {
+    const actor = c.get('oqActor')
+    let unsubscribe: (() => void) | null = null
+    let open = true
+    const send = (ws: { send: (data: string) => void }, body: unknown) => {
+      if (!open) return
+      try {
+        ws.send(JSON.stringify(body))
+      } catch {
+        // клиент уже отвалился; отписку сделает onClose
+      }
+    }
+    return {
+      onOpen(_evt, ws) {
+        send(ws, { jsonrpc: '2.0', method: 'queue.ready', params: { actor: actor.name, products: actor.products } })
+        unsubscribe = subscribeQueue((event) => {
+          send(ws, { jsonrpc: '2.0', method: 'queue.changed', params: event })
+        })
+      },
+      onMessage(evt, ws) {
+        if (typeof evt.data !== 'string') return
+        let msg: { method?: string; id?: unknown }
+        try {
+          msg = JSON.parse(evt.data) as { method?: string; id?: unknown }
+        } catch {
+          return
+        }
+        if (msg?.method === 'queue.ping') send(ws, { jsonrpc: '2.0', id: msg.id ?? null, result: { pong: true } })
+      },
+      onClose() {
+        open = false
+        unsubscribe?.()
+        unsubscribe = null
+      },
+      onError() {
+        open = false
+        unsubscribe?.()
+        unsubscribe = null
+      },
+    }
+  }),
+)
+
 // Области — и на маршруте, и в хранилище (server/queue/store.ts): одна проверка не держится на другой.
 /** Обрезка потолком — полями рядом с docs и только когда она была: без обрезки JSON прежний, только { docs }. */
 const listBody = ({ docs, capped }: DocList) => (capped ? { docs, truncated: true, total: capped.total, limit: capped.limit } : { docs })
@@ -70,6 +123,17 @@ async function listResponse(c: Context<QueueEnv>, key: string, tag: string, buil
 
 queueRoutes.get('/db/:col', requireScope('read', 'agent'), async (c) => {
   const col = collectionOf(c.req.param('col'))
+  const rawSince = c.req.query('since')
+  const since = rawSince === undefined ? undefined : Number(rawSince)
+  if (since !== undefined && (!Number.isInteger(since) || since < 0)) throw apiError(400, 'since — время в миллисекундах')
+  // Постепенный перевод на Rust: чтение по токену, если OQ_RUST_PROXY=read|all (?open=1 остаётся в Node).
+  const rustToken = bearerToken(c.req.header('authorization'))
+  if (rustToken && rustReadEnabled() && c.req.query('open') !== '1' && since === undefined) {
+    const result = (await rustRpc(rustToken, 'queue.list', { collection: col })) as { docs?: Array<{ product?: string }> } | null
+    const product = c.req.query('product')
+    const docs = (result?.docs ?? []).filter((d) => !product || d.product === product)
+    return c.json({ docs })
+  }
   // ?open=1 — только открытые владельцу пункты, по тому же правилу, что на странице (MCP oq_list open_only). Ответ
   // зависит и от checks — ETag по обеим коллекциям; open: true — сервер фильтр применил (старый сервер параметр не знает).
   // Ключ кэша сжатого тела — с видимостью: у токенов разных продуктов разные списки. ?product=<slug> — только этот
@@ -79,7 +143,11 @@ queueRoutes.get('/db/:col', requireScope('read', 'agent'), async (c) => {
   if (col === 'items' && c.req.query('open') === '1') {
     return listResponse(c, `items?open=1|${vis}`, await openItemsTag(products), async () => ({ ...listBody(await listOpenItems(products)), open: true }))
   }
-  return listResponse(c, `${col}|${vis}`, await collectionTag(col, products), async () => listBody(await listDocs(col, products)))
+  // ?since=<мс> — только документы, обновлённые не раньше этого времени: окно владельца (7 дней) вместо всей коллекции.
+  const fullTag = await collectionTag(col, products)
+  const tag = since === undefined ? fullTag : fullTag.replace(/"$/, `|since=${since}"`)
+  const key = since === undefined ? `${col}|${vis}` : `${col}|${vis}|since=${since}`
+  return listResponse(c, key, tag, async () => listBody(await listDocs(col, products, since)))
 })
 
 /** ?col=items,checks — коллекции дельты; без параметра — все. Порядок — как в COLLECTIONS (ключ кэша один). */
@@ -135,9 +203,9 @@ queueRoutes.get('/changes', requireScope('read', 'agent'), async (c) => {
       return { full: true, cursor, collections: Object.fromEntries(cols.map((col) => [col, listBody(lists[col]!)])) }
     }
     if (!acceptsGzip(c.req.header('accept-encoding'))) return c.json(await build(), 200, noStore)
-    // Тег — теги видимых коллекций и текущий курсор журнала: тело несёт общий курсор, и без него в теге кэш отдавал
-    // бы старый курсор после событий чужих продуктов — 410 по кругу (queue/changes.ts, eventCursor).
-    const tags = [...(await Promise.all(cols.map((col) => collectionTag(col, products)))), String(await eventCursor())].join(',')
+    // Тег — теги видимых коллекций, текущий курсор журнала и поколение базы: тело несёт общий курсор, и без них в теге
+    // кэш отдавал бы старый курсор после событий чужих продуктов или новой миграции — 410 по кругу (queue/changes.ts).
+    const tags = [...(await Promise.all(cols.map((col) => collectionTag(col, products)))), String(await eventCursor()), await cursorEpoch()].join(',')
     const gz = gzipListOnce(`changes:${cols.join(',')}|${visibilityKey(products)}`, tags, build)
     return c.body(await gz.body, 200, { ...noStore, 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' })
   }
@@ -153,6 +221,15 @@ queueRoutes.post('/items/:id/product', requireScope('owner'), async (c) => {
   return writeCounted(actor.name, async () => {
     const body = await parseBody(c, productChangeSchema)
     return c.json(await changeItemProduct(actor, c.req.param('id'), body.to, body.reason ?? ''))
+  })
+})
+
+/** Продукт строки «Хода работ» меняет владелец (TB-28, §5.4) — до копии чинит перекос `w-taibe-*`. */
+queueRoutes.post('/work/:id/product', requireScope('owner'), async (c) => {
+  const actor = c.get('oqActor')
+  return writeCounted(actor.name, async () => {
+    const body = await parseBody(c, productChangeSchema)
+    return c.json(await changeWorkProduct(actor, c.req.param('id'), body.to, body.reason ?? ''))
   })
 })
 
@@ -172,6 +249,12 @@ queueRoutes.get('/products', requireScope('read', 'agent'), async (c) => {
 })
 
 queueRoutes.get('/db/:col/:id', requireScope('read', 'agent'), async (c) => {
+  const rustToken = bearerToken(c.req.header('authorization'))
+  if (rustToken && rustReadEnabled()) {
+    const doc = await rustRpc(rustToken, 'queue.get', { collection: collectionOf(c.req.param('col')), id: c.req.param('id') })
+    if (!doc) throw apiError(404, 'Нет такого документа')
+    return c.json(doc)
+  }
   const doc = await getDoc(collectionOf(c.req.param('col')), c.req.param('id'), c.get('oqActor').products)
   if (!doc) throw apiError(404, 'Нет такого документа')
   return c.json(doc)
@@ -180,6 +263,30 @@ queueRoutes.get('/db/:col/:id', requireScope('read', 'agent'), async (c) => {
 for (const [method, merge] of [['put', false], ['patch', true]] as const) {
   queueRoutes[method]('/db/:col/:id', requireScope('agent'), async (c) => {
     const actor = c.get('oqActor')
+    const rustToken = bearerToken(c.req.header('authorization'))
+    if (rustToken && rustWriteEnabled()) {
+      const body = await parseBody(c, writeSchema)
+      if (body.takeover === undefined && body.release === undefined) {
+        const doc = await rustRpc(rustToken, merge ? 'queue.patch' : 'queue.put', {
+          collection: collectionOf(c.req.param('col')),
+          id: c.req.param('id'),
+          data: body.data,
+          ifVersion: body.ifVersion,
+          ifAnswerAt: body.ifAnswerAt,
+        })
+        return c.json(doc)
+      }
+      const doc = await writeCounted(actor.name, () =>
+        writeDoc(actor, collectionOf(c.req.param('col')), c.req.param('id'), body.data, {
+          merge,
+          ifVersion: body.ifVersion,
+          ifAnswerAt: body.ifAnswerAt,
+          takeover: body.takeover,
+          release: body.release,
+        }),
+      )
+      return c.json(doc)
+    }
     // Отказ 4xx (409 версии, 403, 422) лимит записи не съедает — writeCounted (GLM-ревью #221).
     const doc = await writeCounted(actor.name, async () => {
       const body = await parseBody(c, writeSchema)
@@ -197,6 +304,11 @@ for (const [method, merge] of [['put', false], ['patch', true]] as const) {
 
 queueRoutes.delete('/db/:col/:id', requireScope('owner'), async (c) => {
   const actor = c.get('oqActor')
+  const rustToken = bearerToken(c.req.header('authorization'))
+  if (rustToken && rustWriteEnabled()) {
+    await rustRpc(rustToken, 'queue.delete', { collection: collectionOf(c.req.param('col')), id: c.req.param('id') })
+    return c.json({ ok: true })
+  }
   await writeCounted(actor.name, () => deleteDoc(actor, collectionOf(c.req.param('col')), c.req.param('id')))
   return c.json({ ok: true })
 })
@@ -221,6 +333,10 @@ queueRoutes.put('/relay', requireScope('agent'), async (c) => {
   // основного) — 422.
   const none = actor.products !== '*' && actor.products.length === 0
   if (!product) throw beat.product || none ? apiError(404, 'Нет автопередачи для продуктов токена') : apiError(422, 'Укажите product: токен видит несколько продуктов')
+  // OPS-69, п. 4: владелец (`*`) отмечает только существующий продукт — иначе запись живёт 24 ч под выдуманным slug.
+  if (actor.products === '*' && beat.product && !(await listProducts()).some((p) => p.slug === beat.product)) {
+    throw apiError(404, `Нет такого продукта: ${beat.product}`)
+  }
   return c.json(await beatRelay(beat, product, actor.products))
 })
 

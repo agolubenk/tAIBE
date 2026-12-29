@@ -8,6 +8,7 @@ describe("parseApiErrorBody", () => {
         JSON.stringify({
           message: "title: Required",
           code: "VALIDATION_ERROR",
+          reason: "permanence_invalid",
           issues: [{ path: "body.title", message: "Required" }],
           missingPermissions: ["task:update"],
         }),
@@ -15,6 +16,7 @@ describe("parseApiErrorBody", () => {
     ).toEqual({
       message: "title: Required",
       code: "VALIDATION_ERROR",
+      reason: "permanence_invalid",
       issues: [{ path: "body.title", message: "Required" }],
       missingPermissions: ["task:update"],
     });
@@ -26,6 +28,7 @@ describe("parseApiErrorBody", () => {
         JSON.stringify({
           message: "Nope",
           code: 3,
+          reason: 4,
           issues: [{ path: 1 }],
           missingPermissions: [true],
         }),

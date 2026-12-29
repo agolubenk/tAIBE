@@ -9,6 +9,7 @@ import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { serve } from '@hono/node-server'
 import { serveStatic } from '@hono/node-server/serve-static'
+import { WebSocketServer } from 'ws'
 import { createApp } from './app'
 import { getEnv } from './env'
 import { runMigrations } from './db/migrate'
@@ -19,6 +20,8 @@ import { writeMarker } from './settings/store'
 import { startPolling } from './telegram/bot'
 import { handleUpdate, updateSchema } from './telegram/updates'
 import { webhookMode } from './telegram/store'
+import { initQueueStore } from './queue/oq-mirror'
+import { initSentry } from './sentry'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const distDir = join(root, 'dist')
@@ -26,9 +29,12 @@ const distDir = join(root, 'dist')
 async function main(): Promise<void> {
   const env = getEnv()
   await runMigrations()
+  await initSentry()
   // Отметка старта: пока консоль была выключена, агенты не могли отчитаться (server/agents/silence.ts).
   await writeMarker('up_since', Date.now())
   await ensureBuiltinRules()
+  // Хранилище очереди задач (TB-28): сверка колонок `oq`, отказ старта первичной при отставании, setval.
+  await initQueueStore()
   const owner = await bootstrapOwner()
   if (owner === 'not_configured') {
     console.warn('[ops] пользователей нет: задайте OPS_ADMIN_EMAIL и OPS_ADMIN_PASSWORD (.env) и перезапустите — создастся владелец')
@@ -48,7 +54,10 @@ async function main(): Promise<void> {
   // 3G идёт до 45 минут: страница ждёт до часа (oqfUploadTimeout), сервер — чуть дольше. Медленных клиентов на других
   // путях держит nginx: тело он собирает сам, а здесь ждёт не больше 60 с между порциями (client_body_timeout).
   const serverOptions = { requestTimeout: 65 * 60_000 }
-  serve({ fetch: app.fetch, port: env.port, hostname: env.host, serverOptions }, (info) => {
+  // WebSocket страницы /queue (server/routes/queue.ts, GET /api/oq/v1/ws): живая подписка на queue.changed вместо
+  // опроса раз в 4 с. Сервер сокета — из ws, noServer: апгрейд делает @hono/node-server по маршруту Hono.
+  const websocket = { server: new WebSocketServer({ noServer: true }) }
+  serve({ fetch: app.fetch, port: env.port, hostname: env.host, serverOptions, websocket }, (info) => {
     const db = env.databaseUrl.startsWith('file:') ? env.databaseUrl : 'libSQL (удалённая)'
     console.log(`[ops] консоль: ${env.publicUrl}  (слушает ${env.host}:${info.port}, БД: ${db})`)
   })

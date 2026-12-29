@@ -1,4 +1,4 @@
-import { and, eq, notInArray } from "drizzle-orm";
+import { and, eq, inArray, notInArray } from "drizzle-orm";
 import { schema } from "../database";
 import type { DbOrTx } from "../project-access/db-or-tx";
 import { agentWorkspaceRole } from "./agent-workspace-role";
@@ -32,6 +32,17 @@ export async function mirrorMemberships(
     .delete(schema.workspaceUserTable)
     .where(left)
     .returning({ workspaceId: schema.workspaceUserTable.workspaceId });
+  const leftIds = leftRows.map((row) => row.workspaceId);
+  if (leftIds.length) {
+    await tx
+      .delete(schema.agentGrantTable)
+      .where(
+        and(
+          eq(schema.agentGrantTable.userId, agentId),
+          inArray(schema.agentGrantTable.workspaceId, leftIds),
+        ),
+      );
+  }
 
   const agentMembers = await tx
     .select({

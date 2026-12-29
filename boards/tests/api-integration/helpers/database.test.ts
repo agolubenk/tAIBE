@@ -6,7 +6,12 @@ import {
   mcpOauthStateTable,
   taskReminderSentTable,
 } from "../../../apps/api/src/database/schema";
+import { settleEventHandlers } from "../../../apps/api/src/events/in-flight";
+import { dispatchNotification } from "../../../apps/api/src/notification/controllers/create-notification";
 import { resetTestDatabase } from "./database";
+import { createWorkspaceMember } from "./fixtures";
+import { holdNotificationTable } from "./hold-locks";
+import { untilSomeoneWaitsOnALock } from "./lock-wait";
 
 async function seedMcpOauthStateRow(): Promise<string> {
   const id = `mcp-oauth-${randomUUID()}`;
@@ -142,5 +147,32 @@ describe("resetTestDatabase", () => {
     } finally {
       await db.execute(sql.raw(`DROP TABLE ${quoted}`));
     }
+  });
+
+  it("waits for a delivery that nobody awaits", async () => {
+    // The reader that met TRUNCATE in 40P01 (TB-291): the delivery starts in
+    // the background and stops here at the lock.
+    const { user } = await createWorkspaceMember();
+    const [notification] = await db
+      .insert(schema.notificationTable)
+      .values({ userId: user.id, title: "Reset" })
+      .returning();
+    if (!notification) throw new Error("no notification");
+
+    const release = await holdNotificationTable();
+    let settled = false;
+    let settling: Promise<void> | undefined;
+    try {
+      await dispatchNotification(notification);
+      settling = settleEventHandlers().then(() => {
+        settled = true;
+      });
+      await untilSomeoneWaitsOnALock("the delivery");
+      expect(settled).toBe(false);
+    } finally {
+      await release();
+    }
+    await settling;
+    expect(settled).toBe(true);
   });
 });

@@ -7,7 +7,7 @@ function isDisallowedIpv4(ip: string): boolean {
     return true;
   }
 
-  const [a, b] = parts as [number, number, number, number];
+  const [a, b, c] = parts as [number, number, number, number];
 
   return (
     a === 0 ||
@@ -19,42 +19,117 @@ function isDisallowedIpv4(ip: string): boolean {
     (a === 100 && b >= 64 && b <= 127) ||
     (a === 169 && b === 254) ||
     (a === 172 && b >= 16 && b <= 31) ||
-    (a === 192 && b === 168)
+    (a === 192 && b === 168) ||
+    // IANA special-purpose ranges: protocol assignments and documentation.
+    (a === 192 && b === 0 && (c === 0 || c === 2)) ||
+    (a === 192 && b === 88 && c === 99) ||
+    (a === 198 && (b === 18 || b === 19)) ||
+    (a === 198 && b === 51 && c === 100) ||
+    (a === 203 && b === 0 && c === 113) ||
+    // Multicast, reserved and limited broadcast.
+    a >= 224
   );
 }
 
-// ::ffff:127.0.0.1 is an IPv4 destination wearing an IPv6 shape, and the URL
-// parser rewrites it to the hex form ::ffff:7f00:1, so both must be unwrapped.
-function mappedIpv4(ip: string): string | null {
-  const dotted = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
-  if (dotted?.[1]) return dotted[1];
+function ipv4FromBytes(bytes: number[]): string {
+  return bytes.join(".");
+}
 
-  const hex = ip.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
-  if (!hex?.[1] || !hex[2]) return null;
-
-  const high = Number.parseInt(hex[1], 16);
-  const low = Number.parseInt(hex[2], 16);
-  return `${high >> 8}.${high & 0xff}.${low >> 8}.${low & 0xff}`;
+// Expands an IPv6 literal (with optional `::` and dotted IPv4 tail) to its 16
+// bytes. Every spelling a URL parser can emit goes through here, so all the
+// embedded IPv4 forms below compare the same way.
+function ipv6Bytes(ip: string): number[] | null {
+  if (net.isIP(ip) !== 6) return null;
+  let input = ip.toLowerCase();
+  const dotted = input.match(/(\d+\.\d+\.\d+\.\d+)$/);
+  if (dotted?.[1]) {
+    const octets = dotted[1].split(".").map((part) => Number(part));
+    if (octets.length !== 4 || octets.some((part) => part > 255)) return null;
+    const high = ((octets[0] ?? 0) << 8) | (octets[1] ?? 0);
+    const low = ((octets[2] ?? 0) << 8) | (octets[3] ?? 0);
+    input = `${input.slice(0, -dotted[1].length)}${high.toString(16)}:${low.toString(16)}`;
+  }
+  const halves = input.split("::");
+  if (halves.length > 2) return null;
+  let groups: string[];
+  if (halves.length === 2) {
+    const left = halves[0] ? halves[0].split(":") : [];
+    const right = halves[1] ? halves[1].split(":") : [];
+    const missing = 8 - left.length - right.length;
+    if (missing < 0) return null;
+    groups = [...left, ...Array<string>(missing).fill("0"), ...right];
+  } else {
+    groups = input.split(":");
+  }
+  if (groups.length !== 8) return null;
+  const bytes: number[] = [];
+  for (const group of groups) {
+    const value = Number.parseInt(group, 16);
+    if (Number.isNaN(value) || value < 0 || value > 0xffff) return null;
+    bytes.push(value >> 8, value & 0xff);
+  }
+  return bytes;
 }
 
 function isDisallowedIpv6(ip: string): boolean {
-  const normalized = ip.toLowerCase();
+  const bytes = ipv6Bytes(ip);
+  if (!bytes) return true;
 
-  const mapped = mappedIpv4(normalized);
-  if (mapped) {
-    return isDisallowedIpv4(mapped);
+  const zeros = (start: number, end: number) =>
+    bytes.slice(start, end).every((byte) => byte === 0);
+
+  // :: and ::1
+  if (zeros(0, 15) && (bytes[15] === 0 || bytes[15] === 1)) return true;
+
+  // IPv4-mapped ::ffff:0:0/96.
+  if (zeros(0, 10) && bytes[10] === 0xff && bytes[11] === 0xff) {
+    return isDisallowedIpv4(ipv4FromBytes(bytes.slice(12)));
   }
 
-  return (
-    normalized === "::" ||
-    normalized === "::1" ||
-    normalized.startsWith("fe8") ||
-    normalized.startsWith("fe9") ||
-    normalized.startsWith("fea") ||
-    normalized.startsWith("feb") ||
-    normalized.startsWith("fc") ||
-    normalized.startsWith("fd")
-  );
+  // IPv4-compatible ::/96. URL parsers rewrite ::127.0.0.1 to ::7f00:1.
+  if (zeros(0, 12)) {
+    return isDisallowedIpv4(ipv4FromBytes(bytes.slice(12)));
+  }
+
+  // IPv4-translated ::ffff:0:0/96.
+  if (
+    zeros(0, 8) &&
+    bytes[8] === 0xff &&
+    bytes[9] === 0xff &&
+    bytes[10] === 0 &&
+    bytes[11] === 0
+  ) {
+    return isDisallowedIpv4(ipv4FromBytes(bytes.slice(12)));
+  }
+
+  // NAT64 well-known prefix 64:ff9b::/96.
+  if (
+    bytes[0] === 0x00 &&
+    bytes[1] === 0x64 &&
+    bytes[2] === 0xff &&
+    bytes[3] === 0x9b &&
+    zeros(4, 12)
+  ) {
+    return isDisallowedIpv4(ipv4FromBytes(bytes.slice(12)));
+  }
+
+  // 6to4 2002::/16 carries the IPv4 address in its next four bytes.
+  if (bytes[0] === 0x20 && bytes[1] === 0x02) {
+    return isDisallowedIpv4(ipv4FromBytes(bytes.slice(2, 6)));
+  }
+
+  // Unique local fc00::/7, link-local fe80::/10, site-local fec0::/10,
+  // multicast ff00::/8.
+  if ((bytes[0] ?? 0) === 0xff) return true;
+  if (((bytes[0] ?? 0) & 0xfe) === 0xfc) return true;
+  if (
+    bytes[0] === 0xfe &&
+    (((bytes[1] ?? 0) & 0xc0) === 0x80 || ((bytes[1] ?? 0) & 0xc0) === 0xc0)
+  ) {
+    return true;
+  }
+
+  return false;
 }
 
 export function isDisallowedAddress(address: string): boolean {

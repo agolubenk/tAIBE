@@ -81,19 +81,26 @@ async function actorFromToken(token: string): Promise<Actor | null> {
 }
 
 /** Актор запроса или null (страница /queue решает сама: редирект на вход). */
-export async function resolveActor(authHeader: string | undefined, sessionToken: string | undefined): Promise<Actor | null> {
+export async function resolveActor(
+  authHeader: string | undefined,
+  sessionToken: string | undefined,
+  opts: { action?: boolean } = {},
+): Promise<Actor | null> {
   const bearer = authHeader?.match(/^Bearer\s+(\S+)$/i)?.[1]
   if (bearer) return actorFromToken(bearer)
-  const user = await resolveActiveSession(sessionToken)
-  if (!user || user.role !== 'owner') return null
+  const resolved = await resolveActiveSession(sessionToken, opts)
+  if (!resolved) return null
+  if (resolved.throttled) throw apiError(503, 'Платформа временно ограничила сверку доступа — повторите через минуту')
+  const user = resolved.user
+  if (user.role !== 'owner') return null
   return { name: `console:${user.email}`, scopes: ['owner'], products: '*' }
 }
 
 export const requireQueueActor: MiddlewareHandler<QueueEnv> = async (c, next) => {
   const auth = c.req.header('authorization')
-  const actor = await resolveActor(auth, getCookie(c, SESSION_COOKIE))
-  if (!actor) throw apiError(401, 'Нужен токен очереди или вход владельца консоли')
   const mutating = c.req.method !== 'GET' && c.req.method !== 'HEAD'
+  const actor = await resolveActor(auth, getCookie(c, SESSION_COOKIE), { action: mutating })
+  if (!actor) throw apiError(401, 'Нужен токен очереди или вход владельца консоли')
   if (mutating && !auth && c.req.header('x-ops-csrf') !== '1') throw apiError(403, 'Нет CSRF-заголовка')
   c.set('oqActor', actor)
   await next()

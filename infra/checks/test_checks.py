@@ -16,6 +16,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import commitlint  # noqa: E402
 import run  # noqa: E402
 import secrets_scan  # noqa: E402
 
@@ -93,6 +94,20 @@ class ChecksTest(unittest.TestCase):
         for line in quiet:
             with self.subTest(line):
                 self.assertEqual(secrets_scan.scan_line(line), [])
+
+    def test_secrets_route_path_is_not_a_secret(self):
+        # OPS-90: a route path under a bare `password` name (ASSIGNED had no path filter, only NAMED did).
+        for line in ('password: "/tb/reauth/password",', 'password: "/api/auth/reset/password"',
+                     'passwd = ./secrets/db_password', 'password = ~/secrets/db_password',
+                     'SECRET=/run/tb-secrets/postgres_password:ro'):
+            with self.subTest(line):
+                self.assertEqual(secrets_scan.scan_line(line), [])
+        # A key after the same name is still found, also glued to a path or with capitals.
+        key = 'Qz8Lm4' + 'Rt7Wx2Ny5Kp9Bv3'
+        for line in ('password: "%s"' % key, 'password: "/run/x/%s"' % key, 'password: "//host/%s"' % key,
+                     'password: "/AbCdEfGhIjKlMnOpQrSt"'):
+            with self.subTest(line):
+                self.assertEqual(len(secrets_scan.scan_line(line)), 1)
 
     def test_secrets_env_name_after_lowercase_prefix(self):
         # TB-136 security lens: found on b3e63b792, missed on 6ff80cf69.
@@ -325,13 +340,17 @@ class ChecksTest(unittest.TestCase):
                              (f'h(CLIENT_SECRET=>{upper})', upper), (f'f(CLIENT_SECRET := {upper})', upper),
                              (f'run(JWT_SECRET={words})', words), (f'$(GITHUB_TOKEN={key})', key),
                              (f'f(api_key={key})', key), (f'f(api_key: {key})', key),
-                             (f'A_TOKEN=x(B_TOKEN={key})', key)):
+                             (f'A_TOKEN=x(B_TOKEN={key})', key),
+                             # SE-207: the whole trailing run of `)` is cut.
+                             (f'f(g(CLIENT_SECRET={upper}))', upper), (f'f(g(GITHUB_TOKEN={key}))', key),
+                             (f'f(g(api_key={key}))', key)):
             with self.subTest(line):
                 self.assertEqual([v for _, v in secrets_scan.scan_line(line)], [secret])
         for line in ('f(password: PasswordCredential)', 'function f(apiKey: ApiKeyUsageRow)',
                      'f(CLIENT_SECRET: SecretManagerValue)', 'f(GITHUB_TOKEN=getGithubToken())',
                      'f(JWT_SECRET=jwtSecretValue)', 'f(CLIENT_SECRET=process.env.SECRET)',
-                     'f(API_TOKEN=${API_TOKEN:-changemechange})'):
+                     'f(API_TOKEN=${API_TOKEN:-changemechange})', 'f(g(apiKey: ApiKeyUsageRow))',
+                     'f(g(CLIENT_SECRET: SecretManagerValue))'):
             with self.subTest(line):
                 self.assertEqual(secrets_scan.scan_line(line), [])
 
@@ -362,7 +381,9 @@ class ChecksTest(unittest.TestCase):
                  'A_SECRET=fooB_SECRET: ', 'A_TOKEN=>(', 'A_TOKEN:=' * 27 + ' ', 'secret=' * 35 + ' ',
                  'pwd=' * 63 + ' ',
                  # TB-214: the value ends at `}`.
-                 '${A_TOKEN:=}', '${A_TOKEN:=', 'A_TOKEN=}', '${A_TOKEN:=' * 20 + '}' * 20 + ' ']
+                 '${A_TOKEN:=}', '${A_TOKEN:=', 'A_TOKEN=}', '${A_TOKEN:=' * 20 + '}' * 20 + ' ',
+                 # SE-207: a run of `)` glues to the value.
+                 'CLIENT_SECRET=)))']
 
         def best(line):
             times = []
@@ -466,6 +487,7 @@ class ChecksTest(unittest.TestCase):
 
     def test_data(self):
         write(self.root, 'bad.json', '{"a": 1,}')
+        write(self.root, 'dup.json', '{"a": 1, "a": 2}')
         write(self.root, 'tsconfig.json', '{ // comments are fine here\n}')
         write(self.root, 'log.jsonl', '{"a": 1}\nnot json\n')
         write(self.root, 'eval/board/plan-1.json', json.dumps({'projects': [{'key': 'P', 'cards': [
@@ -481,6 +503,8 @@ class ChecksTest(unittest.TestCase):
         got = self.findings('data')
         paths = {(p, m) for _, level, p, m in got if level == 'error'}
         self.assertIn(('bad.json', 'invalid JSON'), paths)
+        raw = self.findings_raw('data')
+        self.assertTrue(any(f.path == 'dup.json' and "duplicate key 'a'" in f.message for f in raw))
         self.assertNotIn(('tsconfig.json', 'invalid JSON'), paths)
         self.assertIn(('log.jsonl', 'invalid JSON line'), paths)
         plan = {m for p, m in paths if p == 'eval/board/plan-1.json'}
@@ -568,6 +592,33 @@ class ChecksTest(unittest.TestCase):
         self.assertIn(('syntax', 'error', 'bad.py', 'python'), got)
         self.assertIn(('syntax', 'error', 'bad.sh', 'bash -n'), got)
         self.assertFalse(any(p == 'ok.py' for _, _, p, _ in got))
+
+    def test_commitlint(self):
+        # IDEA-59: the rules of @commitlint/config-conventional without node_modules.
+        for message in ('fix(web): кнопка «ИИ-ревью» в строке PR',
+                        'feat!: x\n\nbody line\n',
+                        'fix(checks): ' + 'x' * 82,
+                        'Merge branch \'origin/topic\' into fix/x',
+                        'Merge branch \'origin/topic\' into dev/y',
+                        'Revert "fix: x"',
+                        'fixup! feat: x'):
+            with self.subTest(message):
+                self.assertEqual(commitlint.check(message), [])
+        self.assertTrue(any('type must be one of' in e for e in commitlint.check('evolve: x')))
+        long_header = 'fix(web): ' + 'x' * 100
+        self.assertEqual(commitlint.check(long_header),
+                         ['header must not be longer than 100 characters, current length is %d' % len(long_header)])
+        self.assertIn('subject may not be empty', commitlint.check('fix: '))
+        self.assertIn('subject may not end with full stop', commitlint.check('fix: add thing.'))
+        self.assertIn('type must be lower-case', commitlint.check('FIX: add thing'))
+        self.assertTrue(any('type must be one of' in e for e in commitlint.check('fixes: add thing')))
+        self.assertTrue(any('header must be "type(scope): subject"' in e for e in commitlint.check('fix add thing')))
+        self.assertTrue(any('body line 3' in e for e in commitlint.check('fix: x\n\n' + 'y' * 101)))
+        msg = os.path.join(self.root, 'COMMIT_EDITMSG')
+        write(self.root, 'COMMIT_EDITMSG', 'fix: x\n\nbody\n')
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(commitlint.main([msg]), 0)
+            self.assertEqual(commitlint.main(['--message', 'fix: ' + 'x' * 200]), 1)
 
     def test_allowlist_and_exit_code(self):
         write(self.root, 'a.zip', b'PK', 'wb')

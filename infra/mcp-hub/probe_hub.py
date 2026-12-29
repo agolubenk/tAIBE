@@ -15,9 +15,13 @@ council_queue_status.
 """
 import argparse
 import json
+import os
 import sys
 import time
 import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))  # python3 -I: каталог скрипта не в sys.path
+import hub_tools  # noqa: E402
 
 FAILS: list[str] = []
 
@@ -32,7 +36,7 @@ class Hub:
     def __init__(self, url: str, timeout: float) -> None:
         self.url, self.timeout, self.sid, self.seq = url, timeout, None, 0
 
-    def post(self, body: dict) -> dict | None:
+    def post(self, body: dict) -> dict:
         headers = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
         if self.sid:
             headers["mcp-session-id"] = self.sid
@@ -40,17 +44,17 @@ class Hub:
         with urllib.request.urlopen(req, timeout=self.timeout) as resp:
             self.sid = resp.headers.get("mcp-session-id") or self.sid
             raw = resp.read().decode()
-        if raw.lstrip().startswith("{"):
-            return json.loads(raw)
-        events = [json.loads(line[5:]) for line in raw.splitlines() if line.startswith("data:") and line[5:].strip()]
-        return events[-1] if events else None
+        # OPS-150/153: событие SSE с id запроса, а не последнее — иначе уведомление после ответа даёт пустой список.
+        return hub_tools.parse_rpc(raw, body.get("id"))
 
     def rpc(self, method: str, params: dict) -> dict:
         self.seq += 1
         res = self.post({"jsonrpc": "2.0", "id": self.seq, "method": method, "params": params}) or {}
         if "error" in res:
             raise RuntimeError(res["error"])
-        return res.get("result", {})
+        if "result" not in res:
+            raise RuntimeError(f"{method}: в ответе нет result")
+        return res["result"]
 
     def open(self) -> None:
         self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
@@ -61,6 +65,17 @@ class Hub:
         res = self.rpc("tools/call", {"name": tool, "arguments": args})
         text = "\n".join(c.get("text", "") for c in res.get("content", []) if c.get("type") == "text")
         return not res.get("isError"), text
+
+    def close(self) -> None:
+        """IDEA-50: DELETE сессии — иначе каждый запуск оставляет в хабе сессию на весь TTL."""
+        if not self.sid:
+            return
+        try:
+            req = urllib.request.Request(self.url, headers={"mcp-session-id": self.sid}, method="DELETE")
+            urllib.request.urlopen(req, timeout=self.timeout).close()
+        except Exception:  # noqa: BLE001 — сессию хаб уберёт сам по TTL
+            pass
+        self.sid = None
 
 
 def pair(raw: str) -> tuple[str, str]:
@@ -79,14 +94,16 @@ def serena_symbol(args: argparse.Namespace) -> None:
         call_args["relative_path"] = args.symbol_path
     deadline, last = time.monotonic() + args.serena_wait, ""
     while True:
+        serena = Hub(args.serena_url, args.serena_wait + 30)
         try:
-            serena = Hub(args.serena_url, args.serena_wait + 30)
             serena.open()
             ok, last = serena.call("find_symbol", call_args)
             if ok and expect in last:
                 break
         except Exception as exc:  # noqa: BLE001 — LSP ещё грузится или serena не ответила
             ok, last = False, repr(exc)
+        finally:
+            serena.close()
         if time.monotonic() >= deadline:
             break
         time.sleep(15)
@@ -108,9 +125,13 @@ def main() -> int:
     hub = Hub(args.url, args.timeout)
     try:
         hub.open()
-        tools = [t["name"] for t in hub.rpc("tools/list", {}).get("tools", [])]
+        listed = hub.rpc("tools/list", {})
+        if not isinstance(listed.get("tools"), list):
+            raise RuntimeError(f"tools/list: в результате нет tools ({listed})")
+        tools = [t["name"] for t in listed["tools"]]
     except Exception as exc:  # noqa: BLE001 — хаб не ответил: это и есть результат пробы
         check(f"хаб {args.url} отвечает", False, exc)
+        hub.close()
         return 1
     counts: dict[str, int] = {}
     for name in tools:
@@ -139,6 +160,7 @@ def main() -> int:
             ok, text = False, repr(exc)
         check(title, ok and (expect is None or expect in text), text)
 
+    hub.close()
     print(f"\n{'OK' if not FAILS else 'FAILED'}: {len(FAILS)} провалов")
     return 1 if FAILS else 0
 

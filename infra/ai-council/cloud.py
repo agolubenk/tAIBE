@@ -41,6 +41,8 @@ from ollama import Completion  # noqa: E402  — один тип результ�
 
 DOWN_TTL = 300           # сек: после сетевого сбоя не долбим провайдера на каждом вызове
 MAX_RETRIES_429 = 3      # экспоненциальный backoff + jitter (лимиты у обоих провайдеров — RPM)
+RESERVATION_TTL_SECONDS = 3600   # резерв упавшего процесса держит оценку не дольше часа (окно — 5 ч)
+_AUTO_LEDGER = object()          # build(..., ledger=...) по умолчанию открывает журнал по env
 
 # Где искать ключи: env → файл ключа → .continue/.env (там же их читает Continue).
 KEY_SOURCES = {
@@ -238,6 +240,9 @@ class CloudClient:
     rate_limits: dict = field(default_factory=dict)  # {"gemini": {"max_calls_per_2min": 4, …}}
     budget: Budget = field(default_factory=Budget)
     store: object | None = None
+    # Общий журнал аккаунта `_shared` (Ф1 OPS-23): расход, квоты и резерв на все продукты Mac.
+    # None — журнал выключен, бюджет считается по базе продукта (self.store), как до Ф1.
+    ledger: object | None = None
     request_timeout: int = 180
     logger: object = None
     # Профиль текущего прогона. Влияет ТОЛЬКО на потолок вызовов внутри прогона:
@@ -265,13 +270,19 @@ class CloudClient:
         if callable(self.logger):
             self.logger(msg)
 
+    @property
+    def budget_store(self):
+        """Где живёт счёт денег и квот: общий журнал, если он есть, иначе база продукта."""
+        return self.ledger if self.ledger is not None else self.store
+
     # ── квота подписки (общая отметка процессов) ─────────────────────────────
     def quota_until(self, provider: str) -> float:
         """До какого времени квота подписки провайдера исчерпана; 0 — не исчерпана или отметки нет."""
-        if self.store is None or not provider:
+        store = self.budget_store
+        if store is None or not provider:
             return 0.0
         import queue_control      # noqa: PLC0415 — queue_control тянет store; держим cloud лёгким
-        state = queue_control.get_state(self.store, QUOTA_STATE_PREFIX + provider) or {}
+        state = queue_control.get_state(store, QUOTA_STATE_PREFIX + provider) or {}
         until = float(state.get("until") or 0)
         return until if until > time.time() else 0.0
 
@@ -280,14 +291,15 @@ class CloudClient:
         now_ts = time.time()
         until = provider_reset(error, now_ts) or (now_ts + QUOTA_UNKNOWN_RESET_SECONDS)
         until = min(max(until, now_ts + QUOTA_RESUME_GRACE_SECONDS), now_ts + QUOTA_MAX_WAIT_SECONDS)
-        if self.store is None:
+        store = self.budget_store
+        if store is None:
             self.log(f"    ⚠ {provider}: квота подписки исчерпана, но клиент без базы — отметка не сохранена, "
                      "следующие вызовы снова уйдут в сеть")
             return until
         import queue_control  # noqa: PLC0415
         # Отметку только продлеваем: процесс, не разобравший время сброса, не должен укоротить чужую.
         until = max(until, self.quota_until(provider))
-        queue_control.set_state(self.store, QUOTA_STATE_PREFIX + provider,
+        queue_control.set_state(store, QUOTA_STATE_PREFIX + provider,
                                 {"until": int(until), "why": (error or "")[:300], "at": int(now_ts)})
         self.log(f"    ⏸ {provider}: квота подписки исчерпана — вызовы режима GLM 5.x ждут до {_when(until)}")
         return until
@@ -338,13 +350,25 @@ class CloudClient:
 
     # ── бюджетные стопы ──────────────────────────────────────────────────────
     def _used_since(self, since: int) -> dict:
-        if self.store is None:
+        store = self.budget_store
+        if store is None:
             return {"calls": sum(self._calls_this_run.values()), "tokens": 0, "usd": 0.0}
-        row = self.store.q1(
-            "SELECT COUNT(*) calls, COALESCE(SUM(tokens_in + tokens_out), 0) tokens, "
-            "COALESCE(SUM(usd), 0) usd FROM cloud_usage WHERE created_at >= ? AND ok = 1",
-            (since,),
-        ) or {}
+        # В общем журнале строка «в полёте» (reserved=1) держит оценку вызова до факта,
+        # но только до TTL: просроченный резерв считается освобождённым.
+        if self.ledger is not None:
+            cutoff = int(time.time()) - RESERVATION_TTL_SECONDS
+            row = store.q1(
+                "SELECT COUNT(*) calls, COALESCE(SUM(tokens_in + tokens_out), 0) tokens, "
+                "COALESCE(SUM(usd), 0) usd FROM cloud_usage WHERE created_at >= ? "
+                "AND (ok = 1 OR (reserved = 1 AND created_at >= ?))",
+                (since, cutoff),
+            ) or {}
+        else:
+            row = store.q1(
+                "SELECT COUNT(*) calls, COALESCE(SUM(tokens_in + tokens_out), 0) tokens, "
+                "COALESCE(SUM(usd), 0) usd FROM cloud_usage WHERE created_at >= ? AND ok = 1",
+                (since,),
+            ) or {}
         return {"calls": int(row.get("calls") or 0),
                 "tokens": int(row.get("tokens") or 0),
                 "usd": float(row.get("usd") or 0.0)}
@@ -357,7 +381,25 @@ class CloudClient:
         """То же за скользящее окно плана — главная метрика на подписке."""
         return self._used_since(int(time.time()) - self.budget.window_hours * 3600)
 
+    def _purge_stale_reservations(self) -> int:
+        """Снять пометку reserved с резервов старше RESERVATION_TTL_SECONDS (упавший процесс)."""
+        if self.ledger is None:
+            return 0
+        cutoff = int(time.time()) - RESERVATION_TTL_SECONDS
+        try:
+            row = self.ledger.q1("SELECT COUNT(*) n FROM cloud_usage WHERE reserved = 1 AND created_at < ?",
+                                 (cutoff,))
+            if not row or not int(row.get("n") or 0):
+                return 0
+            cur = self.ledger.x(
+                "UPDATE cloud_usage SET reserved = 0, refused = 'резерв устарел' "
+                "WHERE reserved = 1 AND created_at < ?", (cutoff,))
+            return int(cur.rowcount or 0)
+        except Exception:                               # noqa: BLE001 — уборка не роняет вызов
+            return 0
+
     def check_budget(self, run_id: str, model: str) -> tuple[bool, str]:
+        self._purge_stale_reservations()
         b = self.budget
         used_run = self._calls_this_run.get(run_id, 0)
         allowance = self.run_allowance()
@@ -402,7 +444,8 @@ class CloudClient:
         Отказы по бюджету (`refused`) в сеть не ушли — их не считаем."""
         provider = self.provider_of(model)
         limits = (self.rate_limits or {}).get(provider) or {}
-        if not limits or self.store is None:
+        store = self.budget_store
+        if not limits or store is None:
             return True, ""
         now_ts = int(time.time())
         for key, minutes in (("max_calls_per_2min", 2), ("max_calls_per_30min", 30)):
@@ -413,7 +456,7 @@ class CloudClient:
             cap = int(limits[key])
             if cap <= 0:
                 return False, f"лимит частоты {provider}: вызовы запрещены ({key}={cap})"
-            row = self.store.q1(
+            row = store.q1(
                 "SELECT COUNT(*) n FROM cloud_usage WHERE provider = ? "
                 "AND (refused IS NULL OR refused = '') AND created_at >= ?", (provider, now_ts - minutes * 60),
             ) or {}
@@ -432,7 +475,7 @@ class CloudClient:
         cap = int(limits["max_requests_per_24h"])
         if cap <= 0:
             return False, f"лимит частоты {provider}: вызовы запрещены (max_requests_per_24h={cap})"
-        row = self.store.q1(
+        row = self.budget_store.q1(
             "SELECT COUNT(*) n, MIN(created_at) first FROM cloud_usage WHERE provider = ? "
             "AND (refused IS NULL OR refused = '') AND created_at >= ?", (provider, now_ts - 86400),
         ) or {}
@@ -456,6 +499,158 @@ class CloudClient:
             return (node.get("fallback") or {}).get("pricing") or {}
         return self.pricing
 
+    @staticmethod
+    def _product_slug() -> str:
+        try:
+            import product
+            return product.current().slug or "unknown"
+        except Exception:                               # noqa: BLE001 — журнал не роняет вызов
+            return "unknown"
+
+    def ensure_import(self) -> int:
+        """Первый запуск с журналом: перенести строки cloud_usage базы продукта за текущее окно.
+
+        Маркер `import:<продукт>` в council_state ставится в той же транзакции `BEGIN IMMEDIATE`,
+        что и строки: одновременный старт второго процесса видит маркер и не удваивает расход.
+        После отката `AI_COUNCIL_LEDGER=0` маркер уже стоит, поэтому журнал включают после конца
+        окна (или доимпортом по ключу строки) — иначе счёт окна будет занижен.
+        """
+        if self.ledger is None or self.store is None:
+            return 0
+        slug = self._product_slug()
+        key = f"import:{slug}"
+        now_ts = int(time.time())
+        since = min(now_ts - self.budget.window_hours * 3600, day_start(), now_ts - 86400)
+        try:
+            rows = self.store.q(
+                "SELECT run_id, role, provider, model, tokens_in, tokens_out, usd, ms, ok, refused, "
+                "error, created_at FROM cloud_usage WHERE created_at >= ?", (since,))
+        except Exception as exc:                        # noqa: BLE001 — импорт не роняет вызов
+            self.log(f"    ! перенос окна в общий журнал не удался: {exc}")
+            return 0
+        with self.ledger.immediate() as conn:
+            if conn.execute("SELECT 1 FROM council_state WHERE key = ?", (key,)).fetchone():
+                return 0
+            for row in rows:
+                conn.execute(
+                    "INSERT INTO cloud_usage (run_id, product, role, provider, model, tokens_in, tokens_out, "
+                    "usd, ms, ok, refused, error, created_at, reserved) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,0)",
+                    (row["run_id"], slug, row["role"], row["provider"], row["model"], row["tokens_in"],
+                     row["tokens_out"], row["usd"], row["ms"], row["ok"], row["refused"], row["error"],
+                     row["created_at"]))
+            now_ts = int(time.time())
+            conn.execute("INSERT OR REPLACE INTO council_state (key, value, updated_at) VALUES (?,?,?)",
+                         (key, json.dumps({"at": now_ts, "rows": len(rows), "since": since}), now_ts))
+            if rows:
+                self.log(f"    журнал аккаунта: перенесено строк окна ({slug}): {len(rows)}")
+            return len(rows)
+
+    @staticmethod
+    def _estimate_tokens(messages: list[dict] | None, schema: dict | None = None) -> int:
+        """Верхняя оценка входа для резерва: символы / 3 плюс запас на формат."""
+        text = ""
+        for message in messages or []:
+            content = message.get("content") if isinstance(message, dict) else None
+            if isinstance(content, str):
+                text += content
+            elif isinstance(content, list):
+                for part in content:
+                    if isinstance(part, dict):
+                        text += str(part.get("text") or part.get("content") or "")
+        if schema is not None:
+            try:
+                text += json.dumps(schema, ensure_ascii=False)
+            except (TypeError, ValueError):
+                pass
+        return max(1, (len(text) + 2) // 3 + 256)
+
+    def _reserve(self, run_id: str, role: str, model: str, provider: str,
+                 tokens_in: int, tokens_out: int, pricing: dict | None = None) -> tuple[int | None, str]:
+        """Резерв вызова в общем журнале до сети (Ф1 OPS-23).
+
+        Проверка потолков и вставка строки `reserved=1` — в одной транзакции `BEGIN IMMEDIATE`:
+        два процесса с остатком на один вызов не проходят оба. Возвращает (id, ""), а при
+        отказе — (None, причина); отказ запишет вызывающий (`record(..., refused=why)`).
+        """
+        if self.ledger is None:
+            return None, ""
+        b = self.budget
+        worst = estimate_usd(pricing or self.pricing, model, tokens_in, tokens_out)
+        now_ts = int(time.time())
+        with self.ledger.immediate() as conn:
+            def agg(since: int) -> tuple[int, int, float]:
+                row = conn.execute(
+                    "SELECT COUNT(*) calls, COALESCE(SUM(tokens_in + tokens_out), 0) tokens, "
+                    "COALESCE(SUM(usd), 0) usd FROM cloud_usage "
+                    "WHERE created_at >= ? AND (ok = 1 OR reserved = 1)", (since,)).fetchone()
+                return int(row["calls"] or 0), int(row["tokens"] or 0), float(row["usd"] or 0.0)
+
+            used_run = self._calls_this_run.get(run_id, 0)
+            allowance = self.run_allowance()
+            if used_run >= allowance:
+                return None, (f"исчерпан лимит облачных вызовов на прогон "
+                              f"({used_run}/{allowance}" + (f", профиль {self.profile}" if self.profile else "") + ")")
+            wc, _wt, _wu = agg(now_ts - b.window_hours * 3600)
+            if wc >= b.max_calls_per_window:
+                return None, (f"исчерпано окно плана: {wc}/{b.max_calls_per_window} "
+                              f"вызовов за последние {b.window_hours} ч")
+            dc, dt, du = agg(day_start())
+            if dc >= b.max_calls_per_day:
+                return None, f"исчерпан суточный лимит вызовов ({dc}/{b.max_calls_per_day})"
+            if dt >= b.max_tokens_per_day:
+                return None, f"исчерпан суточный лимит токенов ({dt}/{b.max_tokens_per_day})"
+            if b.max_tokens_per_day > 0 and dt + tokens_in + tokens_out > b.max_tokens_per_day:
+                return None, (f"вызов оценочно добавит {tokens_in + tokens_out} токенов, а до суточного "
+                              f"потолка осталось {b.max_tokens_per_day - dt}")
+            if b.max_usd_per_day > 0 and du >= b.max_usd_per_day:
+                return None, f"исчерпан суточный бюджет (${du:.4f}/${b.max_usd_per_day})"
+            if b.max_usd_per_day > 0 and worst > 0 and du + worst > b.max_usd_per_day:
+                return None, (f"вызов оценочно стоит до ${worst:.4f}, а до потолка осталось "
+                              f"${b.max_usd_per_day - du:.4f}")
+            cur = conn.execute(
+                "INSERT INTO cloud_usage (run_id, product, role, provider, model, tokens_in, tokens_out, "
+                "usd, ms, ok, refused, error, created_at, reserved) "
+                "VALUES (?,?,?,?,?,?,?,?,0,0,'','',?,1)",
+                (run_id, self._product_slug(), role, provider, model, tokens_in, tokens_out,
+                 worst, now_ts))
+            return int(cur.lastrowid), ""
+
+    def _finalize(self, reservation: int | None, run_id: str, role: str, model: str,
+                  contour: str, result: Completion) -> None:
+        """Факт вызова: строка резерва в журнале получает токены и цену, та же строка пишется в базу
+        продукта (двойная запись до Ф4). Без резерва — поведение `record`."""
+        if reservation is None:
+            self.record(run_id, role, model, contour, result)
+            return
+        usd = estimate_usd(self.pricing_of(contour), model, result.tokens_in, result.tokens_out)
+        if result.ok:
+            self._calls_this_run[run_id] = self._calls_this_run.get(run_id, 0) + 1
+        now_ts = int(time.time())
+        try:
+            cur = self.ledger.x(
+                "UPDATE cloud_usage SET run_id=?, role=?, provider=?, model=?, tokens_in=?, tokens_out=?, "
+                "usd=?, ms=?, ok=?, refused='', error=?, reserved=0 WHERE id=?",
+                (run_id, role, contour, model, result.tokens_in, result.tokens_out, usd,
+                 result.ms, 1 if result.ok else 0, result.error, reservation))
+            if int(cur.rowcount or 0) == 0:             # строки резерва уже нет — факт не теряем
+                self.log(f"    ⚠ резерв cloud_usage #{reservation} не найден — пишу факт новой строкой")
+                self.ledger.x(
+                    "INSERT INTO cloud_usage (run_id, product, role, provider, model, tokens_in, tokens_out, "
+                    "usd, ms, ok, refused, error, created_at, reserved) VALUES (?,?,?,?,?,?,?,?,?,?,'',?,?,0)",
+                    (run_id, self._product_slug(), role, contour, model, result.tokens_in,
+                     result.tokens_out, usd, result.ms, 1 if result.ok else 0, result.error, now_ts))
+        except Exception as exc:                        # noqa: BLE001 — учёт не роняет прогон
+            self.log(f"    ! не удалось завершить резерв cloud_usage: {exc}")
+        if self.store is not None:
+            try:
+                self.store.x(
+                    "INSERT INTO cloud_usage (run_id, role, provider, model, tokens_in, tokens_out, "
+                    "usd, ms, ok, refused, error, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (run_id, role, contour, model, result.tokens_in, result.tokens_out, usd,
+                     result.ms, 1 if result.ok else 0, "", result.error, now_ts))
+            except Exception as exc:                    # noqa: BLE001
+                self.log(f"    ! не удалось записать cloud_usage: {exc}")
+
     def record(self, run_id: str, role: str, model: str, contour: str,
                result: Completion, refused: str = "") -> None:
         """`contour` — провайдер (`zai`) либо его второй контур (`zai:fallback`): в
@@ -465,17 +660,27 @@ class CloudClient:
         usd = estimate_usd(self.pricing_of(contour), model, result.tokens_in, result.tokens_out)
         if result.ok:
             self._calls_this_run[run_id] = self._calls_this_run.get(run_id, 0) + 1
-        if self.store is None:
-            return
-        try:
-            self.store.x(
-                "INSERT INTO cloud_usage (run_id, role, provider, model, tokens_in, tokens_out, "
-                "usd, ms, ok, refused, error, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                (run_id, role, provider, model, result.tokens_in, result.tokens_out, usd,
-                 result.ms, 1 if result.ok else 0, refused, result.error, int(time.time())),
-            )
-        except Exception as exc:                        # noqa: BLE001 — учёт не роняет прогон
-            self.log(f"    ! не удалось записать cloud_usage: {exc}")
+        now_ts = int(time.time())
+        if self.store is not None:
+            try:
+                self.store.x(
+                    "INSERT INTO cloud_usage (run_id, role, provider, model, tokens_in, tokens_out, "
+                    "usd, ms, ok, refused, error, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (run_id, role, provider, model, result.tokens_in, result.tokens_out, usd,
+                     result.ms, 1 if result.ok else 0, refused, result.error, now_ts),
+                )
+            except Exception as exc:                    # noqa: BLE001 — учёт не роняет прогон
+                self.log(f"    ! не удалось записать cloud_usage: {exc}")
+        if self.ledger is not None:
+            try:
+                self.ledger.x(
+                    "INSERT INTO cloud_usage (run_id, product, role, provider, model, tokens_in, tokens_out, "
+                    "usd, ms, ok, refused, error, created_at, reserved) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,0)",
+                    (run_id, self._product_slug(), role, provider, model, result.tokens_in, result.tokens_out,
+                     usd, result.ms, 1 if result.ok else 0, refused, result.error, now_ts),
+                )
+            except Exception as exc:                    # noqa: BLE001
+                self.log(f"    ! не удалось записать общий журнал cloud_usage: {exc}")
 
     # ── HTTP ─────────────────────────────────────────────────────────────────
     def _post(self, provider: str, url: str, body: dict, headers: dict,
@@ -546,6 +751,14 @@ class CloudClient:
 
         provider = self.provider_of(model)
         cap = min(max_tokens or self.budget.max_tokens_out, self.budget.max_tokens_out)
+        reservation, rwhy = self._reserve(
+            run_id, role, model, provider,
+            self._estimate_tokens(messages, schema), cap)
+        if self.ledger is not None and reservation is None:
+            self.log(f"    ⊘ облако не вызвано: {rwhy}")
+            result = Completion(False, "", None, model, 0, 0, 0, rwhy)
+            self.record(run_id, role, model, provider, result, refused=rwhy)
+            return result
         started = time.time()
         self._contour_of_last_call = ""
         if provider == "gemini":
@@ -554,7 +767,7 @@ class CloudClient:
             result = self._openai_compatible(provider, model, messages, schema, temperature, cap)
         result.ms = result.ms or int((time.time() - started) * 1000)
         contour = self._contour_of_last_call or provider
-        self.record(run_id, role, model, contour, result)
+        self._finalize(reservation, run_id, role, model, contour, result)
         if (not result.ok and self.budget.glm_mode and contour == provider
                 and QUOTA_ERROR_MARK in (result.error or "")):
             until = self._mark_quota(provider, result.error or "")
@@ -592,9 +805,10 @@ class CloudClient:
 
     def fallback_spent_today(self, provider: str) -> dict:
         """{"calls": n, "usd": x} по второму контуру за сутки — отдельно от подписки."""
-        if self.store is None:
+        store = self.budget_store
+        if store is None:
             return {"calls": 0, "usd": 0.0}
-        row = self.store.q1(
+        row = store.q1(
             "SELECT COUNT(*) n, COALESCE(SUM(usd), 0) usd FROM cloud_usage "
             "WHERE provider = ? AND ok = 1 AND created_at >= ?",
             (f"{provider}:fallback", day_start())) or {}
@@ -734,6 +948,13 @@ class CloudClient:
         # только о том, что прокси помнит прошлый ответ, а не о том, что ключ ещё жив.
         messages = [{"role": "user",
                      "content": f"Ответь одним словом: ok (проверка {int(time.time())})"}]
+        reservation, rwhy = self._reserve(
+            run_id, "doctor", model, tag, self._estimate_tokens(messages), 16,
+            pricing=self.pricing_of(tag))
+        if self.ledger is not None and reservation is None:
+            self.record(run_id, "doctor", model, tag,
+                        Completion(False, "", None, model, 0, 0, 0, rwhy), refused=rwhy)
+            return False, rwhy
         started = time.time()
         if provider == "gemini":
             if contour == "fallback":
@@ -752,7 +973,7 @@ class CloudClient:
                 int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0),
                 "" if data is not None else error)
         result.ms = int((time.time() - started) * 1000)
-        self.record(run_id, "doctor", model, tag, result)
+        self._finalize(reservation, run_id, "doctor", model, tag, result)
         if not result.ok:
             return False, result.error
         detail = f"ответ за {result.ms} мс, {result.tokens_in}+{result.tokens_out} токенов"
@@ -1006,8 +1227,20 @@ def _to_gemini_schema(schema: dict) -> dict:
     return out
 
 
-def build(cfg, store=None, logger=None) -> CloudClient:
-    """Собрать клиент из config.Config. Ключи читаются здесь — не хранятся в конфиге."""
+def build(cfg, store=None, logger=None, ledger=_AUTO_LEDGER) -> CloudClient:
+    """Собрать клиент из config.Config. Ключи читаются здесь — не хранятся в конфиге.
+    `ledger` — общий журнал аккаунта (`SharedLedger`; `None` выключает явно); не задан —
+    открывается по env (`AI_COUNCIL_SHARED_LEDGER` / `AI_COUNCIL_LEDGER=0` для отката)."""
+    if ledger is _AUTO_LEDGER:
+        try:
+            import ledger as shared_ledger
+            ledger = shared_ledger.open_from_env()
+            if ledger is not None and callable(logger):
+                logger(f"    журнал аккаунта: {ledger.path}")
+        except Exception as exc:                        # noqa: BLE001 — журнал не роняет конфиг
+            if callable(logger):
+                logger(f"    ! общий журнал недоступен: {exc}")
+            ledger = None
     node = cfg.get("models.cloud", {}) or {}
     providers: dict = {}
     for name, spec in (node.get("providers") or {}).items():
@@ -1035,12 +1268,13 @@ def build(cfg, store=None, logger=None) -> CloudClient:
             "key": read_key(name),
             "fallback": fallback,
         }
-    return CloudClient(
+    client = CloudClient(
         providers=providers,
         pricing=node.get("pricing", {}) or {},
         rate_limits=node.get("rate_limits", {}) or {},
         budget=Budget.from_cfg(cfg),
         store=store,
+        ledger=ledger,
         request_timeout=int(node.get("request_timeout_seconds", 180)),
         logger=logger,
         headroom={
@@ -1051,6 +1285,15 @@ def build(cfg, store=None, logger=None) -> CloudClient:
             "providers": list(cfg.get("models.cloud.headroom.providers", ["zai"]) or []),
         },
     )
+    if client.ledger is not None:
+        try:
+            if client.store is not None:
+                client.ensure_import()
+            client._purge_stale_reservations()
+        except Exception as exc:                        # noqa: BLE001 — импорт не роняет конфиг
+            if callable(logger):
+                logger(f"    ! общий журнал: импорт окна не удался: {exc}")
+    return client
 
 
 def _report(cfg, store) -> int:

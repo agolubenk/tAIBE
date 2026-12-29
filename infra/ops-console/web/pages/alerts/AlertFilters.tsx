@@ -1,5 +1,4 @@
 /** Фильтры активных алертов: важность и ответственный (как в прототипе). */
-import type { Alert } from '../../lib/types'
 import { Select } from '../../ui/Controls'
 import s from '../pages.module.css'
 
@@ -9,18 +8,28 @@ export interface AlertFilterValue {
   owner: string
 }
 
-export function filterAlerts(alerts: Alert[], f: AlertFilterValue, me: string | null): Alert[] {
-  return alerts.filter((a) => {
-    if (f.severity && a.severity !== f.severity) return false
-    if (f.owner === 'none') return !a.acknowledgedBy
-    if (f.owner === 'me') return Boolean(me) && a.acknowledgedBy === me
-    if (f.owner) return a.acknowledgedBy === f.owner
-    return true
-  })
+/** Запрос страницы алертов: фильтры считает сервер — по всему окну, а не по загруженным строкам (OPS-32). */
+export function alertListParams(
+  status: 'firing' | 'all',
+  f: AlertFilterValue,
+  p: { page: number; pageSize: number; focus: number | null },
+): string {
+  const q = new URLSearchParams({ status, days: '14', page: String(p.page), pageSize: String(p.pageSize) })
+  if (f.severity) q.set('severity', f.severity)
+  if (f.owner) q.set('owner', f.owner)
+  if (p.focus) q.set('focus', String(p.focus))
+  return q.toString()
 }
 
-export function AlertFilters({ value, onChange, alerts }: { value: AlertFilterValue; onChange: (v: AlertFilterValue) => void; alerts: Alert[] }) {
-  const owners = [...new Set(alerts.map((a) => a.acknowledgedBy).filter((x): x is string => Boolean(x)))].sort()
+export function AlertFilters({
+  value,
+  onChange,
+  owners,
+}: {
+  value: AlertFilterValue
+  onChange: (v: AlertFilterValue) => void
+  owners: string[]
+}) {
   return (
     <div className={s.filterBar} style={{ padding: '12px 16px 0' }}>
       <Select aria-label="Важность" value={value.severity} onChange={(e) => onChange({ ...value, severity: e.target.value as AlertFilterValue['severity'] })}>

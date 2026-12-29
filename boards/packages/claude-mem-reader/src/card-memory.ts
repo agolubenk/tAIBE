@@ -38,7 +38,7 @@ export type CardMemoryClient = {
 /** The Mac proxy's own route: an exact key search in claude-mem.db (TB-113). */
 export const CARD_MEMORY_PATH = "/api/card-memory";
 
-const FORMS = new Set<MemoryKeyForm>(["id", "key", "queue"]);
+const FORMS = new Set<MemoryKeyForm>(["id", "key", "queue", "backlog"]);
 
 export function createCardMemoryClient(
   options: ClaudeMemReaderOptions,

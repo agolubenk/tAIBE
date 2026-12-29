@@ -199,12 +199,12 @@ describe('продукт пункта на странице', () => {
   it('заголовок вкладки — выбранный продукт; доски продуктов — в подмену базы', async () => {
     const p = mountPage({ filter: 'taibe' })
     await p.flush()
-    expect(p.title()).toBe('Очередь владельца · tAIBE')
+    expect(p.title()).toBe('Очередь задач · tAIBE')
     expect(p.window.__oqBoards).toHaveBeenCalledWith(PRODUCTS)
     const pick = p.picker()!
     pick.value = ''
     pick.fire('change')
-    expect(p.title()).toBe('Очередь владельца')
+    expect(p.title()).toBe('Очередь задач')
   })
 
   it('вернуть прежний продукт можно сразу, до нового снимка', async () => {
@@ -339,6 +339,8 @@ describe('отбор снимков по продукту в подмене ба
     work: [
       { id: 'w-hr', data: { title: 'HR', track: 'core' }, version: 1, product: 'hr-helper' },
       { id: 'taibe-w-1', data: { title: 'tAIBE', track: 'core' }, version: 1, product: 'taibe' },
+      // Строка плана tAIBE старым порядком id «taibe-w-…»: продукт — по id, хотя столбец продукта и карточки — HR.
+      { id: 'taibe-w-hr', data: { title: 'tAIBE старым префиксом', track: 'core', cards: [{ key: 'IS-2', ws: 'hr-helper-lavaeon' }] }, version: 1, product: 'hr-helper' },
       { id: 'track-core', data: { kind: 'track', title: 'Ядро' }, version: 1, product: 'hr-helper' },
       // Задача и сводка tAIBE, записанные токеном HR: продукт — по доске карточек и data.ws, когда карта известна.
       { id: 'w-tb', data: { title: 'tAIBE через HR', track: 'core', cards: [{ key: 'OPS-34', ws: 'aiboards-eval' }, { id: 'q' }] }, version: 1, product: 'hr-helper' },
@@ -464,7 +466,7 @@ describe('отбор снимков по продукту в подмене ба
     expect(s.last('items')).toEqual(['d-hr', 'taibe-d-1', 'd-old', 'taibe-d-link'])
     s.win.__oqView('hr-helper')
     expect(s.last('items')).toEqual(['d-hr', 'd-old'])
-    expect(s.last('work')).toEqual(['w-hr', 'track-core', 'w-tb', 'w-mixed', 'w-taibe-from-hr', 'w-taibe-inputs', 'cards-stats-aiboards-eval'])
+    expect(s.last('work')).toEqual(['w-hr', 'taibe-w-hr', 'track-core', 'w-tb', 'w-mixed', 'w-taibe-from-hr', 'w-taibe-inputs', 'cards-stats-aiboards-eval'])
     s.win.__oqView('')
     expect(s.last('items')).toEqual(['d-hr', 'taibe-d-1', 'd-old', 'taibe-d-link'])
     // Ответы при смене выбора не перевыдаются: их отбор не меняется.
@@ -492,7 +494,7 @@ describe('отбор снимков по продукту в подмене ба
     await s.subscribe()
     expect(s.win.__oqDefaultProduct).toBe('hr-helper')
     s.win.__oqBoards([{ slug: 'hr-helper', boards: ['hr-helper-lavaeon'] }, { slug: 'taibe', boards: ['aiboards-eval'] }])
-    expect(s.last('work')).toEqual(['taibe-w-1', 'track-core', 'w-tb', 'w-taibe-from-hr', 'w-taibe-inputs', 'cards-stats-aiboards-eval'])
+    expect(s.last('work')).toEqual(['taibe-w-1', 'taibe-w-hr', 'track-core', 'w-tb', 'w-taibe-from-hr', 'w-taibe-inputs', 'cards-stats-aiboards-eval'])
     s.win.__oqView('hr-helper')
     expect(s.last('work')).toEqual(['w-hr', 'track-core', 'w-mixed'])
     // Пункты очереди — только по столбцу product.

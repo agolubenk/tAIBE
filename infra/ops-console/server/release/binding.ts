@@ -14,8 +14,9 @@ export type DeployRow = typeof deploys.$inferSelect
 
 /** Строк хватает с запасом: опрос GitHub приносит 15 последних запусков за раз. */
 const ROWS = 50
-const FAILED = new Set(['failure', 'timed_out', 'cancelled'])
-const IGNORED = new Set([NOT_STARTED, 'skipped'])
+const FAILED = new Set(['failure', 'timed_out'])
+// cancelled — запуск отменили; выкладка не завершалась, прод не менялся (раньше отмена блокировала автоназначение версии).
+const IGNORED = new Set([NOT_STARTED, 'skipped', 'cancelled'])
 
 const runKeyNum = (r: DeployRow) => {
   const n = Number(r.runKey)
@@ -43,6 +44,11 @@ const toRun = (r: DeployRow): BindingRun => ({
   conclusion: r.conclusion,
   at: (r.finishedAt ?? r.startedAt ?? r.createdAt).getTime(),
 })
+
+/** Успешные не ручные выкатки от старых к новым: границы деплоев для автоназначения версии (OPSP-28). */
+export function goodDeployRuns(rows: readonly DeployRow[]): DeployRow[] {
+  return rows.filter(isGood).sort((a, b) => startMs(a) - startMs(b) || runKeyNum(a) - runKeyNum(b))
+}
 
 /** Чистая логика привязки: строки в любом порядке, новизна — по старту последней попытки, затем по номеру запуска. */
 export function computeBinding(rows: readonly DeployRow[]): ReleaseBinding {

@@ -9,14 +9,19 @@ import {
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   getSsrDiff,
+  rollbackSsrEntity,
   type SsrDiff,
   type SsrEntity,
   type SsrVersionSummary,
 } from "@/fetchers/ssr/ssr-fetchers";
+import { toast } from "@/lib/toast";
 import { EntitySection } from "./entity-section";
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
+}));
+vi.mock("@/lib/toast", () => ({
+  toast: { warning: vi.fn(), error: vi.fn(), success: vi.fn() },
 }));
 vi.mock("@/fetchers/ssr/ssr-fetchers", () => ({
   approveSsrDraft: vi.fn(),
@@ -120,5 +125,41 @@ describe("EntitySection", () => {
     expect(await screen.findByText("+new line")).toBeTruthy();
     expect(approve.disabled).toBe(false);
     expect(getSsrDiff).toHaveBeenCalledWith("ws-1", "e-1", "latest", "2");
+  });
+
+  // TB-241: the rollback stands even when the push to the repo failed, and
+  // the owner must hear about the push.
+  it("warns when the rollback's push to the repository failed", async () => {
+    vi.mocked(getSsrDiff).mockResolvedValue({
+      from: 2,
+      to: 1,
+      toVersionId: "v-1",
+      toBlobSha: "sha-1",
+      files: [{ path: ".ai/templates/brief.md", diff: "-new line" }],
+    });
+    vi.mocked(rollbackSsrEntity).mockResolvedValue({
+      push: { pushed: false, reason: "not_configured" },
+    } as Awaited<ReturnType<typeof rollbackSsrEntity>>);
+    renderSection(entity("template", [version(2, "latest"), version(1)]), 2);
+    // v1 is not the latest, so its row has the only rollback button.
+    const rollbackDiff = screen.getAllByRole("button", {
+      name: "workspace:ssr.diffShow",
+    })[1];
+    if (!rollbackDiff) throw new Error("no diff button");
+    fireEvent.click(rollbackDiff);
+    expect(await screen.findByText("-new line")).toBeTruthy();
+    const button = screen.getByRole("button", {
+      name: "workspace:ssr.rollback",
+    }) as HTMLButtonElement;
+    await vi.waitFor(() => expect(button.disabled).toBe(false));
+    fireEvent.click(button);
+    await vi.waitFor(() =>
+      expect(toast.warning).toHaveBeenCalledWith(
+        "workspace:ssr.rollbackPushedFailed",
+        expect.objectContaining({
+          description: "workspace:ssr.rollbackPushReason",
+        }),
+      ),
+    );
   });
 });

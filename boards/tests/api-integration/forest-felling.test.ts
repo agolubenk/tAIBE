@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it } from "vite-plus/test";
 import db, { schema } from "../../apps/api/src/database";
 import {
   agentJournalTable,
+  sectorTable,
+  sectorTreeTable,
   seedTable,
   taskLeaseTable,
   timberLogTable,
@@ -180,6 +182,60 @@ describe("API integration: forest felling", () => {
     });
     expect(felled.status).toBe(200);
     expect(felled.body.taskCount).toBe(2);
+  });
+
+  it("does not rebuild sectors from trees already in the timber yard", async () => {
+    const forest = await createForest();
+    const a = await plantTree(forest.project.id, "Alpha");
+    const b = await plantTree(forest.project.id, "Beta");
+    await relate(a.child.id, b.child.id, "related");
+    await finish(a.root.id, a.child.id, b.root.id, b.child.id);
+
+    const detected = await forest.agent("/sectors/detect", {});
+    const sector = detected.body[0];
+    const first = await forest.owner("/fell", {
+      kind: "sector",
+      sectorId: sector.id,
+      reason: "first cut",
+    });
+    expect(first.status).toBe(200);
+    expect(first.body.logIds).toHaveLength(2);
+
+    const again = await forest.agent("/sectors/detect", {});
+    expect(again.body).toHaveLength(0);
+
+    // Older boards may still have an active sector naming felled trees: the
+    // felling skips what is already logged and logs only the new tree.
+    const c = await plantTree(forest.project.id, "Gamma");
+    await finish(c.root.id, c.child.id);
+    const [stale] = await db
+      .insert(sectorTable)
+      .values({
+        workspaceId: forest.workspace.id,
+        name: "Stale",
+        detectedBy: "links-v1",
+        signature: "stale-sector",
+      })
+      .returning();
+    await db.insert(sectorTreeTable).values([
+      { sectorId: stale!.id, taskId: a.root.id },
+      { sectorId: stale!.id, taskId: c.root.id },
+    ]);
+
+    const second = await forest.owner("/fell", {
+      kind: "sector",
+      sectorId: stale!.id,
+      reason: "second cut",
+    });
+    expect(second.status).toBe(200);
+    expect(second.body.logIds).toHaveLength(1);
+    expect(second.body.taskCount).toBe(2);
+
+    const logs = await db
+      .select({ id: timberLogTable.id })
+      .from(timberLogTable)
+      .where(eq(timberLogTable.workspaceId, forest.workspace.id));
+    expect(logs).toHaveLength(3);
   });
 
   it("detects a sector, fells it and grows a project from its seeds", async () => {

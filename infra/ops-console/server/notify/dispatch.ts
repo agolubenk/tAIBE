@@ -17,6 +17,7 @@ import { getDb } from '../db/client'
 import { channels, deliveries, type ChannelKind } from '../db/schema'
 import { decryptJson } from '../lib/crypto'
 import { getEnv } from '../env'
+import { queuePublicUrl } from '../http-types'
 import { SENDERS, editTelegram, messageIdInChat, telegramChatId, type OutgoingMessage } from './senders'
 import {
   THREAD_ROOT_EVENTS,
@@ -292,6 +293,10 @@ export async function broadcast(
   }
 }
 
+/** Ссылка в уведомлении: на очередь — короткий адрес (queue.hrhelper.space), на остальное — адрес консоли. */
 export function consoleLink(route: string): string {
-  return `${getEnv().publicUrl}${route.startsWith('/') ? route : `/${route}`}`
+  const env = getEnv()
+  const path = route.startsWith('/') ? route : `/${route}`
+  const base = /^\/queue(?:[/?#]|$)/.test(path) ? queuePublicUrl(env.allowedHosts, env.publicUrl) : env.publicUrl
+  return `${base}${path}`
 }

@@ -99,6 +99,12 @@ class CanonTest(Base):
         self.assertEqual(env["HEADROOM_PROXY_EXTENSIONS"], "zai_window")
         self.assertEqual(env["HEADROOM_ALLOWED_BASE_URLS"], "http://127.0.0.1:8792,api.z.ai")
         self.assertEqual(env["HEADROOM_ZAI_QUOTA_SCRIPT"], "/repo/.claude/scripts/glm_quota.py")
+        # OPS-128: копия в ~/.local/bin важнее checkout'а — панель читает её (вне Desktop, под launchd)
+        copy = self.home / ".local/bin/glm_quota.py"
+        copy.write_text("#!/usr/bin/env python3\n")
+        with mock.patch.object(H, "main_checkout", lambda: Path("/repo")):
+            env = plistlib.loads(H.plist_bytes())["EnvironmentVariables"]
+        self.assertEqual(env["HEADROOM_ZAI_QUOTA_SCRIPT"], str(copy))
 
     def test_fallback_env_equals_plist_env(self):
         """Ревью 16.12: запасной процесс терял список адресов — сессии GLM через :8787 получали 400."""

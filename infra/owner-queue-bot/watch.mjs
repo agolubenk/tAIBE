@@ -1,8 +1,9 @@
 // Фон: новые пункты и статусы агентов → уведомления; связь со страницей → предупреждения; живая сводка.
 import { agentNotice, backNotice, localNotice, menuFingerprint, menuView, newItemsNotice } from './view.mjs';
 
-// Раз в час — свежая вкладка (mirror.freshPage): за час опросов Playwright копит ~3 тыс. объектов запросов
-// вместо потолка в 10 тыс. Сама загрузка — пара секунд, действия владельца ждут её в общей очереди.
+// Раз в час — перезапуск браузера зеркала (mirror.reload): свежая вкладка отпускала объекты Playwright (за час
+// опросов ~3 тыс. запросов), но процесс Chromium продолжал копить нагрузку на процессор. Перезапуск — пара секунд,
+// действия владельца ждут его в общей очереди.
 const RELOAD_MS = 3600_000;
 // Выкатка консоли — 1–2 мин без ответа: страница сама возвращается к общей базе (подмена базы повторяет снимок), и
 // владельцу молчим. Связи нет дольше — сигнал; консоль не приняла токен (401/403) — сразу: сам он не вернётся.
@@ -13,7 +14,7 @@ export const LOCAL_GRACE_MS = 180_000;
 // и сигнал с причиной не приходил вовсе.
 const LOCAL_BACKOFF_MS = [LOCAL_GRACE_MS + 60_000, 300_000, 600_000, 1_800_000];
 
-export function createWatcher({ store, tg, mirror, snap, broadcast, errText, hint, log, isStandby, now = Date.now }) {
+export function createWatcher({ store, tg, mirror, snap, broadcast, errText, hint, log, isStandby, capture, now = Date.now }) {
   let failStreak = 0;
   let lastMode = null;
   let lastGen = 0;
@@ -79,6 +80,7 @@ export function createWatcher({ store, tg, mirror, snap, broadcast, errText, hin
       // причине — второе, менее точное сообщение не шлём.
       if (failStreak >= 4 && !alerted.ready && !alerted.local && !isStandby()) {
         alerted.ready = true;
+        capture?.(e);
         await broadcast({ text: errText(e) });
       }
       if (failStreak % 6 === 3) await mirror.reload().catch(() => {});

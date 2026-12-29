@@ -2,8 +2,11 @@
 """Линия сессий: предшественник уходит сам после проверенного приёма, закончившиеся сессии убираются по списку.
 
   lineage.py record --line L --terminal terminal|iterm|tmux|print [--window-id N] [--tty /dev/ttysNNN] [--role K]
-                    [--pane %N --pane-pid PID --server PID:START]
+                    [--product S] [--pane %N --pane-pid PID --server PID:START]
       spawn_session.sh при открытии окна: id окна и tty вкладки (у tmux — и панели) → <каталог>/<L>.json
+  lineage.py predecessor [--role K] [--product S] [--line L] [--exclude L]
+      последняя запись линии той же роли и продукта (кроме линии --exclude и её потомков) — имя предшественника;
+      --line L — своя линия при --handoff, если её роль и продукт совпали
   lineage.py line
       своя линия: TAIBE_LINEAGE → «Линия:» в аргументах claude → первый промпт транскрипта (сессия после --resume)
   lineage.py ack
@@ -32,24 +35,24 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import sys
 import time
 from collections import namedtuple
+from datetime import datetime
 from pathlib import Path
 
+_TOOLS = os.path.dirname(os.path.realpath(__file__))  # python3 -I и exec_module хука: папки скрипта в sys.path нет
+if _TOOLS not in sys.path:
+    sys.path.append(_TOOLS)
+from lineage_prompt import (LINE_ARG_RE, LINE_RE, PROMPT_MAX_BYTES, SPAWN_HEAD_RE, TRANSCRIPT_MAX_BYTES,  # noqa: E402
+                            first_prompt_line, glm_home, homes, norm, projects_dir, projects_dirs, prompt_text,
+                            read_json, session_files, session_json, session_line, sessions_dir, sessions_dirs,
+                            transcript_line, valid_line)
+
 Proc = namedtuple("Proc", "pid ppid pgid tty start command")
-LINE_RE = re.compile(r"^r(\.[a-z0-9]+)*$")
-# Линия в первом сообщении spawn_session.sh: « Линия: <линия> (поколение N) — метка session …». Якорь на хвост: цитата
-# чужой линии («Линия: r.x» из handoff) без него не совпадает (TB-122, как HR #602).
-LINE_ARG_RE = re.compile(r"Линия: (r(?:\.[a-z0-9]+)+) \(поколение \d+\) — метка session")
-# Начало первого сообщения spawn_session.sh (first_message: роль с пусковым файлом, роль-наследник, наследник без
-# роли). Из транскрипта линия читается только из первой строки первого промпта, которая так начинается: вставленный
-# handoff с цитатой чужого первого сообщения начинается иначе.
-SPAWN_HEAD_RE = re.compile(r"Сборка Т3, ключ реестра [a-z0-9_-]+, роль \d+[,.] |Наследник сессии\. Handoff: ")
-PROMPT_MAX_BYTES = 1 << 20      # строка транскрипта длиннее — вывод инструмента или картинка, не первое сообщение
-TRANSCRIPT_MAX_BYTES = 8 << 20  # потолок чтения транскрипта на вызов
 LAUNCHER_RE = re.compile(r"/claude-spawn\.[A-Za-z0-9]+/[a-z]+(?:-[2-9])?\.sh(\s|$)")  # пусковой скрипт spawn_session.sh
 SHELLS = {"login", "zsh", "bash", "sh", "fish", "tcsh", "csh"}
 TERM_WAIT = 10          # с между TERM и KILL
@@ -62,67 +65,12 @@ def ldir():
     return Path(os.environ.get("TAIBE_LINEAGE_DIR") or Path.home() / ".claude" / "lineage")
 
 
-def sessions_dir():
-    return Path(os.environ.get("CLAUDE_SESSIONS_DIR") or Path.home() / ".claude" / "sessions")
-
-
-def projects_dir():
-    return Path(os.environ.get("CLAUDE_PROJECTS_DIR") or Path.home() / ".claude" / "projects")
-
-
-# Харнесс-агностичность (владелец 16.12, eval/tools/harness.py): роль на GLM — тот же Claude Code с
-# CLAUDE_CONFIG_DIR=~/.glm-code, её sessions/<pid>.json и транскрипты лежат там. Живые сессии, линии и сторожа
-# смотрят все дома; переменные CLAUDE_SESSIONS_DIR / CLAUDE_PROJECTS_DIR (тесты, ручной разбор) — только свой.
-def glm_home():
-    """Конфиг-дом glm-code (CLAUDE_CONFIG_DIR его сессий): GLM_CODE_HOME или ~/.glm-code."""
-    return Path(os.environ.get("GLM_CODE_HOME") or Path.home() / ".glm-code")
-
-
-def homes():
-    """Конфиг-дома харнессов: ~/.claude (claude) и дом glm-code. Первый — основной."""
-    return [Path.home() / ".claude", glm_home()]
-
-
-def sessions_dirs():
-    return [sessions_dir()] if os.environ.get("CLAUDE_SESSIONS_DIR") else [h / "sessions" for h in homes()]
-
-
-def projects_dirs():
-    return [projects_dir()] if os.environ.get("CLAUDE_PROJECTS_DIR") else [h / "projects" for h in homes()]
-
-
-def session_files():
-    """Файлы sessions/*.json всех домов, по имени внутри дома."""
-    return [f for d in sessions_dirs() if d.is_dir() for f in sorted(d.glob("*.json"))]
-
-
-def session_json(pid):
-    """sessions/<pid>.json сессии pid из любого дома. Файл есть в двух домах (старый pid в одном, живой в другом) —
-    свежий по mtime: живая сессия пишет свой файл при каждой смене статуса."""
-    found = []
-    for d in sessions_dirs():
-        f = d / f"{pid}.json"
-        try:
-            found.append((f.stat().st_mtime, f))
-        except OSError:
-            continue
-    return read_json(max(found)[1]) if found else None
-
-
-def norm(s):
-    return " ".join(str(s or "").split())
-
-
 def stamp():
     return time.strftime("%Y-%m-%dT%H:%M:%S%z")
 
 
 def argv0(p):
     return os.path.basename(p.command.split(" ", 1)[0]) if p and p.command else ""
-
-
-def valid_line(line):
-    return bool(line) and LINE_RE.match(line) is not None
 
 
 # SE-57: имя файла — не больше 255 байт (APFS, ext4). Поколение добавляет к линии 5 символов, к основе имени —
@@ -206,34 +154,29 @@ def write_json(path, data):
     os.replace(tmp, path)
 
 
-def read_json(path):
-    try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-
-
 class Sys:
     """Всё, что трогает процессы и окна, — здесь: тесты подменяют этот класс."""
 
     def procs(self):
         out = subprocess.run(["ps", "-A", "-ww", "-o", "pid=,ppid=,pgid=,stat=,tty=,lstart=,command="],
-                             capture_output=True, text=True, env=C_ENV, check=True).stdout
+                             capture_output=True, text=True, errors="replace", env=C_ENV, check=True).stdout
         res = {}
         for ln in out.splitlines():
             t = ln.split(None, 10)
-            if len(t) < 10 or t[3].startswith("Z"):
-                continue  # зомби — уже не процесс: его ждёт только родитель
+            command = t[10] if len(t) > 10 else ""
+            if len(t) < 10 or t[3].startswith("Z") or command.startswith("("):
+                # зомби — уже не процесс; «(Python)» — ps не читает аргументы выходящего процесса (SE-190)
+                continue
             try:
                 pid, ppid, pgid = int(t[0]), int(t[1]), int(t[2])
             except ValueError:
                 continue
-            res[pid] = Proc(pid, ppid, pgid, t[4], " ".join(t[5:10]), t[10] if len(t) > 10 else "")
+            res[pid] = Proc(pid, ppid, pgid, t[4], " ".join(t[5:10]), command)
         return res
 
     def alive(self, p):
         """Жив ли p (старт тот же — тот же процесс) без полного ps -A: ≈3 мс CPU вместо ≈355 мс (замер роли 6)."""
-        r = subprocess.run(["ps", "-o", "stat=,lstart=", "-p", str(p.pid)], capture_output=True, text=True, env=C_ENV)
+        r = subprocess.run(["ps", "-o", "stat=,lstart=", "-p", str(p.pid)], capture_output=True, text=True, errors="replace", env=C_ENV)
         t = r.stdout.split(None, 1)
         return len(t) == 2 and not t[0].startswith("Z") and norm(t[1]) == norm(p.start)
 
@@ -250,7 +193,7 @@ class Sys:
     def env_line(self, pid):
         """TAIBE_LINEAGE из окружения процесса (ps -E: только свои процессы). Последнее вхождение — окружение
         печатается после аргументов, а в аргументах (первое сообщение) могло встретиться то же слово."""
-        r = subprocess.run(["ps", "-E", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True,
+        r = subprocess.run(["ps", "-E", "-ww", "-o", "command=", "-p", str(pid)], capture_output=True, text=True, errors="replace",
                            env=C_ENV)
         vals = [tok.split("=", 1)[1] for tok in r.stdout.split() if tok.startswith("TAIBE_LINEAGE=")]
         return vals[-1] if vals else None
@@ -313,74 +256,6 @@ class Sys:
 
     def sleep(self, s):
         time.sleep(s)
-
-
-def prompt_text(row):
-    """Текст промпта пользователя из строки транскрипта; "" — служебная строка или только tool_result. Блоки — через
-    перевод строки: склейка пробелом собирала бы якорь из хвоста одного блока и начала другого."""
-    if not isinstance(row, dict) or row.get("type") != "user" or row.get("isMeta"):
-        return ""
-    msg = row.get("message")
-    c = msg.get("content") if isinstance(msg, dict) else None
-    if isinstance(c, str):
-        return c
-    return "\n".join(str(x.get("text", "")) for x in c or [] if isinstance(x, dict) and x.get("type") == "text")
-
-
-def first_prompt_line(path, max_lines=400):
-    """Линия из первой строки первого промпта с текстом, если строка — первое сообщение spawn_session.sh
-    (SPAWN_HEAD_RE); иначе None. Две разные линии в ней — None: какая своя, не понять. Строка транскрипта длиннее
-    PROMPT_MAX_BYTES до первого промпта — None: не прочитан, не угадывать."""
-    seen = 0
-    with open(path, "rb") as fh:
-        for i, raw in enumerate(fh):
-            seen += len(raw)
-            if i >= max_lines or seen > TRANSCRIPT_MAX_BYTES:
-                break
-            if b'"user"' not in raw:
-                continue
-            if len(raw) > PROMPT_MAX_BYTES:
-                return None
-            try:
-                text = prompt_text(json.loads(raw.decode("utf-8", errors="replace")))
-            except ValueError:
-                continue
-            if not text.strip():
-                continue
-            first = text.lstrip().split("\n", 1)[0]  # только первый промпт: дальше линии чужих сессий в цитатах
-            if not SPAWN_HEAD_RE.match(first):
-                return None
-            found = set(LINE_ARG_RE.findall(first))
-            return found.pop() if len(found) == 1 else None
-    return None
-
-
-def transcript_line(session_id):
-    """Линия из первого промпта транскрипта: у сессии, поднятой через --resume, нет ни TAIBE_LINEAGE, ни первого
-    сообщения в аргументах (так 05.11 воскресили роли после лимита). Правило чтения — first_prompt_line (TB-122)."""
-    if not re.fullmatch(r"[0-9a-f-]{36}", str(session_id or "")):
-        return None
-    for f in [f for d in projects_dirs() for f in sorted(d.glob(f"*/{session_id}.jsonl"))]:
-        try:
-            return first_prompt_line(f)
-        except OSError:
-            continue
-    return None
-
-
-def session_line(sx, p):
-    """Линия сессии p: окружение → «Линия:» в аргументах → первый промпт транскрипта (sessions/<pid>.json того же
-    старта, иначе pid уже у другого процесса)."""
-    line = sx.env_line(p.pid)
-    if valid_line(line or ""):
-        return line
-    m = LINE_ARG_RE.search(p.command)
-    if m:
-        return m.group(1)
-    d = session_json(p.pid)
-    if isinstance(d, dict) and norm(d.get("procStart")) == norm(p.start):
-        return transcript_line(d.get("sessionId"))
-    return None
 
 
 def ancestor_claude(procs, pid):
@@ -465,7 +340,7 @@ def cmd_record(sx, a):
     if not valid_line(a.line):
         return die(f"плохая линия: {a.line!r}")
     rec = {"line": a.line, "terminal": a.terminal, "window_id": a.window_id or None, "tty": a.tty or None,
-           "role": a.role or None, "at": stamp()}
+           "role": a.role or None, "product": a.product or None, "at": stamp()}
     if a.terminal == "tmux":  # панель закрывается, только если все три совпали (tmux_host.close_pane)
         rec.update(pane=a.pane or None, pane_pid=a.pane_pid or None, server=a.server or None)
     write_json(lfile(a.line, ".json"), rec)
@@ -482,14 +357,72 @@ def cmd_line(sx, a):
     return 0
 
 
+def record_time(rec, path):
+    """Время записи линии: «at» (не двигается, когда lineage.py exited дописывает код выхода), иначе mtime."""
+    raw = rec.get("at")
+    if isinstance(raw, str):
+        try:
+            stamp = raw.strip().replace("Z", "+00:00")
+            if re.search(r"[+-]\d{4}$", stamp):
+                stamp = stamp[:-2] + ":" + stamp[-2:]
+            return datetime.fromisoformat(stamp).timestamp()
+        except ValueError:
+            pass
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return 0
+
+
+def cmd_predecessor(sx, a):
+    """Последняя запись линии той же роли и продукта: имя предшественника для первого сообщения новой сессии."""
+    if a.line:
+        rec = read_json(lfile(a.line, ".json")) or {}
+        if not a.role or rec.get("role") == a.role:
+            if not a.product or rec.get("product") in (None, a.product):
+                print(a.line)
+                return 0
+    found = []
+    for line, path in line_records():
+        launcher = a.exclude or ""
+        if launcher and (line == launcher or line.startswith(launcher + ".")):
+            continue
+        rec = read_json(path) or {}
+        if a.role and rec.get("role") != a.role:
+            continue
+        if a.product and rec.get("product") != a.product:
+            continue
+        found.append((record_time(rec, path), line))
+    if not found:
+        return 1
+    print(max(found)[1])
+    return 0
+
+
+def ack_sandbox(e, path):
+    """OPS-148: в песочнице Bash (Claude Code) `ps` и запись в ~/.claude/lineage закрыты — вместо трейсбека одна
+    строка с командой повтора вне песочницы; квитанции нет, сторож предшественника ждёт."""
+    what = f"запись {path}" if path else "ps"
+    return die(f"не удалось выполнить {what}: {e} — квитанция не записана; если это песочница Bash (Claude Code), "
+               f"повтори вне песочницы: python3 -I {shlex.quote(os.path.realpath(__file__))} ack "
+               f"(Bash с dangerouslyDisableSandbox)")
+
+
 def cmd_ack(sx, a):
-    me = ancestor_claude(sx.procs(), os.getpid())
+    try:
+        me = ancestor_claude(sx.procs(), os.getpid())
+    except (OSError, subprocess.SubprocessError) as e:
+        return ack_sandbox(e, None)
     if me is None:
         return die("не под claude: квитанцию пишет сама сессия-наследник из своего Bash")
     line = os.environ.get("TAIBE_LINEAGE", "") or session_line(sx, me) or ""
     if not valid_line(line):
         return die("нет линии (TAIBE_LINEAGE, первый промпт) — сессию открыл не spawn_session.sh, квитанция не нужна")
-    write_json(lfile(line, ".ack"), {"line": line, "pid": me.pid, "start": me.start, "at": stamp()})
+    path = lfile(line, ".ack")
+    try:
+        write_json(path, {"line": line, "pid": me.pid, "start": me.start, "at": stamp()})
+    except OSError as e:
+        return ack_sandbox(e, path)
     print(f"ack: линия {line}, claude {me.pid} — предшественника снимет его сторож")
     return 0
 
@@ -510,11 +443,17 @@ def main(argv=None, sx=None):
     r.add_argument("--window-id", default="")
     r.add_argument("--tty", default="")
     r.add_argument("--role", default="")
+    r.add_argument("--product", default="")
     r.add_argument("--pane", default="", help="tmux: id панели (%%N)")
     r.add_argument("--pane-pid", default="", help="tmux: pid пусковой оболочки панели")
     r.add_argument("--server", default="", help="tmux: pid:start_time сервера")
     sub.add_parser("ack")
     sub.add_parser("line")
+    pr = sub.add_parser("predecessor")
+    pr.add_argument("--role", default="")
+    pr.add_argument("--product", default="")
+    pr.add_argument("--line", default="", help="своя линия: она и есть предшественник, если роль и продукт совпали")
+    pr.add_argument("--exclude", default="", help="не брать эту линию и её потомков")
     sp = sub.add_parser("surplus")
     sp.add_argument("--handoff", default="")
     sp.add_argument("--role", default="")
@@ -541,7 +480,8 @@ def main(argv=None, sx=None):
     add_seat_args(sub.add_parser("seat"))
     a = ap.parse_args(argv)
     sx = sx or Sys()
-    return {"record": cmd_record, "ack": cmd_ack, "line": cmd_line, "surplus": cmd_surplus, "retire": cmd_retire,
+    return {"record": cmd_record, "ack": cmd_ack, "line": cmd_line, "predecessor": cmd_predecessor,
+            "surplus": cmd_surplus, "retire": cmd_retire,
             "reap": cmd_reap, "autoclose": cmd_autoclose, "exited": cmd_exited, "seat": cmd_seat}[a.cmd](sx, a)
 
 

@@ -42,7 +42,10 @@ RETURN = ('Give exactly one fenced code block with the language tag `json` and n
           'prints exactly DEFECT as its last line if the defect is in the code, else OK. A crash of the probe is not a '
           'defect: do not print DEFECT in a bare `except`, in `except Exception` or in `except ImportError`; such a '
           'probe does not run. If the defect is an exception, catch only its type (`except KeyError:`) and print '
-          'DEFECT. A blocking finding without a probe, or with a probe that does not print DEFECT, becomes a note. '
+          'DEFECT. The probe runs on the changed code and on the code before the diff: it must print DEFECT on the '
+          'changed code and OK before the diff. Use the exact paths, names and constants from the diff; a probe that '
+          'prints DEFECT on both is a wrong fixture and confirms nothing. A blocking finding without a probe, or with '
+          'a probe that does not print DEFECT, becomes a note. '
           '"changes" '
           'needs at least one critical or major finding. Max 8 findings. An empty findings list with "approve" is '
           'correct when you find no defect.')
@@ -87,16 +90,25 @@ def parse(text: str) -> dict:
         data = json.loads(raw)
     except ValueError as e:
         raise BadVerdict(f"no JSON verdict: {e}") from None
+    # keep in sync with VALID_VERDICTS in eval/result_status.py (drift there fails closed: exit 2)
     if not isinstance(data, dict) or data.get("verdict") not in ("approve", "changes"):
         raise BadVerdict("verdict is not approve or changes")
+    raw_findings = data.get("findings", [])
+    if not isinstance(raw_findings, list):
+        raise BadVerdict("findings missing or not a list")
+    if len(raw_findings) > MAX_FINDINGS:
+        raise BadVerdict(f"too many findings: {len(raw_findings)}")
     findings = []
-    for f in data.get("findings") or []:
-        if isinstance(f, dict) and f.get("severity") in SEVERITIES and str(f.get("what", "")).strip():
-            item = {"severity": f["severity"], "where": str(f.get("where", ""))[:120], "what": str(f["what"])[:400]}
-            if isinstance(f.get("probe"), str) and f["probe"].strip():
-                item["probe"] = f["probe"][:PROBE_MAX]
-            findings.append(item)
-    findings = findings[:MAX_FINDINGS]
+    for f in raw_findings:
+        if not isinstance(f, dict) or f.get("severity") not in SEVERITIES:
+            raise BadVerdict("finding has an invalid severity")
+        where, what = f.get("where"), f.get("what")
+        if not isinstance(where, str) or not where.strip() or not isinstance(what, str) or not what.strip():
+            raise BadVerdict("finding has no location or description")
+        item = {"severity": f["severity"], "where": where[:120], "what": what[:400]}
+        if isinstance(f.get("probe"), str) and f["probe"].strip():
+            item["probe"] = f["probe"][:PROBE_MAX]
+        findings.append(item)
     blocking = [f for f in findings if f["severity"] in ("critical", "major")]
     if data["verdict"] == "changes" and not blocking:
         raise BadVerdict("changes without a critical or major finding")

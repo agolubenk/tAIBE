@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Опрос очереди владельца Нервом: условный сжатый запрос (ETag/304 из памяти процесса), счётчик байт по дням,
+"""Опрос очереди задач Нервом: условный сжатый запрос (ETag/304 из памяти процесса), счётчик байт по дням,
 сигналы о потолке списка. python3 -I -m unittest discover -s eval/nerve -p 'test_*.py'"""
 import json
 import os
@@ -130,6 +130,20 @@ class QueuePollTest(unittest.TestCase):
         ev = [e for e in self.events() if e["kind"] == "owner.answer"]
         self.assertEqual(sorted(ev[0]["to"]), ["coord", "release"])
 
+    def test_answer_to_item_with_source_line_id_goes_to_the_line_role(self):
+        """SE-144: source = id линии Контроля (r.6brn) без имени роли в тексте — ответ идёт роли release."""
+        os.makedirs(os.environ["TAIBE_LINEAGE_DIR"], exist_ok=True)
+        with open(os.path.join(os.environ["TAIBE_LINEAGE_DIR"], "r.6brn.json"), "w", encoding="utf-8") as f:
+            json.dump({"line": "r.6brn", "role": "release"}, f)
+        check = {"id": "d-1", "version": 2, "data": {"choice": "yes", "done": True, "at": "2026-10-28T07:00:00Z"}}
+        sources.run = FakeCurl({"items": [_item(1, source="r.6brn")], "checks": [check]})
+        real = sources.map_roles
+        self.addCleanup(setattr, sources, "map_roles", real)
+        sources.map_roles = lambda ctx: {"release": ("x", 0)}
+        sources.poll_queue(self.ctx)
+        ev = [e for e in self.events() if e["kind"] == "owner.answer"]
+        self.assertEqual(ev[0]["to"], ["release"])
+
     def test_answer_to_live_role_or_when_nobody_is_live_stays_with_the_role(self):
         check = {"id": "d-1", "version": 2, "data": {"choice": "yes", "done": True, "at": "2026-10-28T07:00:00Z"}}
         real = sources.map_roles
@@ -206,6 +220,24 @@ class QueuePollTest(unittest.TestCase):
         sources.poll_queue(self.ctx)
         self.assertFalse(any("If-None-Match" in (stdin or "") for _, stdin, _ in fake.calls))
         self.assertEqual(sources._OQ_CACHE, {})
+
+    def test_full_list_uses_long_timeout(self):
+        seen = []
+        fake = FakeCurl({"items": [], "checks": []})
+        sources.run = lambda cmd, stdin=None, timeout=30: (seen.append((cmd[cmd.index("-m") + 1], timeout)),
+                                                           fake(cmd, stdin, timeout))[1]
+        sources.poll_queue(self.ctx)
+        self.assertTrue(seen)
+        self.assertTrue(all(m == str(sources._OQ_FULL_TIMEOUT_S) for m, _ in seen))
+        self.assertTrue(all(t == sources._OQ_FULL_TIMEOUT_S + 5 for _, t in seen))
+
+    def test_body_break_is_a_failure_not_unicode_error(self):
+        def broken(cmd, stdin=None, timeout=30):
+            raise UnicodeDecodeError("utf-8", b"\xff", 0, 1, "invalid start byte")
+        sources.run = broken
+        with self.assertRaises(RuntimeError) as cm:
+            sources._oq_get(self.ctx, "items")
+        self.assertIn("обрыв тела", str(cm.exception))
 
 
 if __name__ == "__main__":

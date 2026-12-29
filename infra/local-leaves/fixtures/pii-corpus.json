@@ -1,0 +1,239 @@
+{
+	"_about": "IDEA-67: golden corpus of the PII detectors in egress.scan (e-mail, phone, Russian passport, SNILS, bank card by Luhn). A case is a packet fragment; `expect` is the exact finding list of egress.scan (line number and kind, never the value). Positive fixtures use reserved domains (.example) and synthetic numbers. infra/local-leaves/test_pii_corpus.py reads this file; infra CI runs it with the local-leaves tests on every infra/** change.",
+	"cases": [
+		{
+			"id": "email-simple",
+			"detector": "e-mail",
+			"text": "contact: ivan.petrov@work.example\n",
+			"expect": ["line 1: e-mail"]
+		},
+		{
+			"id": "email-plus-subdomain",
+			"detector": "e-mail",
+			"text": "mail: Ivan+tag@sub.mail.example\n",
+			"expect": ["line 1: e-mail"]
+		},
+		{
+			"id": "email-uppercase",
+			"detector": "e-mail",
+			"text": "CONTACT: A.Petrov@MAIL.EXAMPLE\n",
+			"expect": ["line 1: e-mail"]
+		},
+		{
+			"id": "email-second-line",
+			"detector": "e-mail",
+			"text": "subject: x\ncontact: ivan.petrov@work.example\n",
+			"expect": ["line 2: e-mail"]
+		},
+		{
+			"id": "email-example-domains-quiet",
+			"detector": "e-mail",
+			"text": "user@example.com x@sub.example.org a@test b@x.invalid\n",
+			"expect": []
+		},
+		{
+			"id": "email-localhost-quiet",
+			"detector": "e-mail",
+			"text": "foo@localhost user@host\n",
+			"expect": []
+		},
+		{
+			"id": "email-url-quiet",
+			"detector": "e-mail",
+			"text": "https://example.org/path https://example.com/a/b\n",
+			"expect": []
+		},
+		{
+			"id": "phone-intl-spaced",
+			"detector": "phone",
+			"text": "+7 (900) 000-00-01\n",
+			"expect": ["line 1: phone"]
+		},
+		{
+			"id": "phone-eight-spaced",
+			"detector": "phone",
+			"text": "8 900 000 00 02\n",
+			"expect": ["line 1: phone"]
+		},
+		{
+			"id": "phone-compact",
+			"detector": "phone",
+			"text": "+79000000003\n",
+			"expect": ["line 1: phone"]
+		},
+		{
+			"id": "phone-eight-parens",
+			"detector": "phone",
+			"text": "8(900)000-00-04\n",
+			"expect": ["line 1: phone"]
+		},
+		{
+			"id": "phone-dashes",
+			"detector": "phone",
+			"text": "+7-900-000-00-05\n",
+			"expect": ["line 1: phone"]
+		},
+		{
+			"id": "phone-timestamp-quiet",
+			"detector": "phone",
+			"text": "2026-12-28 18:16:18\n",
+			"expect": []
+		},
+		{
+			"id": "phone-bare-seven-quiet",
+			"detector": "phone",
+			"text": "ts = 79000000003\n",
+			"expect": []
+		},
+		{
+			"id": "phone-bare-eight-quiet",
+			"detector": "phone",
+			"text": "order 89000000002\n",
+			"expect": []
+		},
+		{
+			"id": "phone-short-quiet",
+			"detector": "phone",
+			"text": "+7 (900) 000-00\n",
+			"expect": []
+		},
+		{
+			"id": "passport-labeled",
+			"detector": "passport",
+			"text": "паспорт: 45 01 123456\n",
+			"expect": ["line 1: passport"]
+		},
+		{
+			"id": "passport-leading-zero",
+			"detector": "passport",
+			"text": "00 00 000001\n",
+			"expect": ["line 1: passport"]
+		},
+		{
+			"id": "passport-no-spaces-quiet",
+			"detector": "passport",
+			"text": "4501 123456\n",
+			"expect": []
+		},
+		{
+			"id": "passport-long-quiet",
+			"detector": "passport",
+			"text": "45 01 1234567\n",
+			"expect": []
+		},
+		{
+			"id": "passport-wrong-groups-quiet",
+			"detector": "passport",
+			"text": "45 011 23456\n",
+			"expect": []
+		},
+		{
+			"id": "snils-space",
+			"detector": "snils",
+			"text": "112-233-445 95\n",
+			"expect": ["line 1: snils"]
+		},
+		{
+			"id": "snils-dash",
+			"detector": "snils",
+			"text": "112-233-445-95\n",
+			"expect": ["line 1: snils"]
+		},
+		{
+			"id": "snils-zero",
+			"detector": "snils",
+			"text": "000-000-000 00\n",
+			"expect": ["line 1: snils"]
+		},
+		{
+			"id": "snils-spaces-quiet",
+			"detector": "snils",
+			"text": "112 233 445 95\n",
+			"expect": []
+		},
+		{
+			"id": "snils-compact-quiet",
+			"detector": "snils",
+			"text": "11223344595\n",
+			"expect": []
+		},
+		{
+			"id": "snils-short-quiet",
+			"detector": "snils",
+			"text": "112-233-445 9\n",
+			"expect": []
+		},
+		{
+			"id": "card-spaces",
+			"detector": "bank card",
+			"text": "4111 1111 1111 1111\n",
+			"expect": ["line 1: bank card"]
+		},
+		{
+			"id": "card-compact",
+			"detector": "bank card",
+			"text": "4111111111111111\n",
+			"expect": ["line 1: bank card"]
+		},
+		{
+			"id": "card-dashes",
+			"detector": "bank card",
+			"text": "4111-1111-1111-1111\n",
+			"expect": ["line 1: bank card"]
+		},
+		{
+			"id": "card-mastercard",
+			"detector": "bank card",
+			"text": "5555 5555 5555 4444\n",
+			"expect": ["line 1: bank card"]
+		},
+		{
+			"id": "card-bad-luhn-quiet",
+			"detector": "bank card",
+			"text": "4111 1111 1111 1112\n",
+			"expect": []
+		},
+		{
+			"id": "card-short-quiet",
+			"detector": "bank card",
+			"text": "4111 1111 1111 111\n",
+			"expect": []
+		},
+		{
+			"id": "card-order-id-quiet",
+			"detector": "bank card",
+			"text": "order 1796199225371004400\n",
+			"expect": []
+		},
+		{
+			"id": "mixed-line-email-and-phone",
+			"detector": "mixed",
+			"text": "ivan.petrov@work.example +7 (900) 000-00-01\n",
+			"expect": ["line 1: e-mail", "line 1: phone"]
+		},
+		{
+			"id": "mixed-lines",
+			"detector": "mixed",
+			"text": "subject: x\ncontact: ivan.petrov@work.example\nnote\nphone +7 (900) 000-00-01\n",
+			"expect": ["line 2: e-mail", "line 4: phone"]
+		},
+		{
+			"id": "mixed-documents",
+			"detector": "mixed",
+			"text": "паспорт: 45 01 123456; СНИЛС 112-233-445 95\n",
+			"expect": ["line 1: passport", "line 1: snils"]
+		},
+		{
+			"id": "clean-code",
+			"detector": "clean",
+			"text": "def total(u):\n    return u.get('input_tokens', 0) * 1_000_000 + 1796199225371004400\n",
+			"expect": []
+		},
+		{
+			"id": "clean-numbers-and-url",
+			"detector": "clean",
+			"text": "PRICES = {'opus-5-5': (4, 20, 0.2)}  # see https://example.com/x\n",
+			"expect": []
+		}
+	]
+}

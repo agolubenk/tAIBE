@@ -46,6 +46,16 @@ for form in (f"ruby -e 'File.write(\"{snap}\", \"G=gh\")'", f"awk 'BEGIN{{print 
              f"python3 -c \"import shutil; shutil.copy('g.sh', '{snap}')\""):
     bash(f"SE-98 отказ, запись интерпретатором: {form!r}", form, True)
 
+# SE-169: путь в переменной на другой строке от записи — скрипт с диска (`python3 script.py`).
+rc_script = TMP / "rc_var.py"
+rc_script.write_text('from pathlib import Path\nRC = Path.home() / ".zshrc"\n'
+                     'with RC.open("a") as f:\n    f.write("x")\n', encoding="utf-8")
+bash("SE-169 отказ: путь в переменной на другой строке от записи", f"python3 {rc_script}", True)
+log_script = TMP / "log_var.py"
+log_script.write_text('from pathlib import Path\nLOG = Path.home() / "notes.txt"\n'
+                      'with LOG.open("a") as f:\n    f.write("x")\n', encoding="utf-8")
+bash("SE-169 проход: свой файл в переменной на другой строке", f"python3 {log_script}", False)
+
 # Модуль: путь вне ~ и $ZDOTDIR с тем же именем — не защищён.
 check("SE-98 .zshrc в чужой папке не защищён", mg.home_protected(str(TMP / "repo" / ".zshrc").casefold(), mg.HOME_CLAUDE) or None, False)
 check("SE-98 ~/.claude/session-env защищён", mg.home_protected(str(env_file.resolve()).casefold(), mg.HOME_CLAUDE) or None, True)
@@ -54,4 +64,39 @@ check("SE-98 FALLBACK видит ~/.zshenv", mg.FALLBACK.search("echo >> ~/.zshe
 check("SE-98 FALLBACK не видит .zshrc.md", mg.FALLBACK.search("notes.zshrc.md") or None, False)
 
 os.environ.pop("ZDOTDIR")
-finish(" — файлы ~, которые shell выполняет до команды (SE-98)")
+
+# SE-166: транскрипты сессий ~/.claude/projects/*/<uuid>.jsonl и …/<uuid>/subagents/*.jsonl — из первого промпта
+# lineage читает линию сессии. memory/ в projects/ остаётся открытой.
+uid = "0a0a0a0a-0000-0000-0000-000000000000"
+transcript = home / ".claude" / "projects" / "proj" / f"{uid}.jsonl"
+subagent = home / ".claude" / "projects" / "proj" / uid / "subagents" / "agent-1.jsonl"
+memory = home / ".claude" / "projects" / "proj" / "memory" / "notes.md"
+glm_transcript = home / ".glm-code" / "projects" / "proj" / f"{uid}.jsonl"
+
+for form in (f"echo x >> {transcript}", f"echo x > {transcript}",
+             f"echo x >> {subagent}", f"cp g.sh {transcript}", f"echo x | tee -a {subagent}",
+             f"echo x > {glm_transcript}"):
+    bash(f"SE-166 отказ: {form!r}", form, True)
+
+for form in (f"python3 -c \"import os; open(os.environ['HOME'] + '/.claude/projects/proj/{uid}.jsonl', 'w').write('x')\"",
+             f"node -e \"require('fs').appendFileSync('{subagent}', 'x')\"",
+             f"ruby -e 'File.write(\"{transcript}\", \"x\")'"):
+    bash(f"SE-166 отказ, интерпретатор: {form!r}", form, True)
+
+for form in (f"cat {transcript}", f"grep line {transcript}",
+             f"echo x >> {memory}", f"python3 -c \"open('{memory}', 'w').write('x')\""):
+    bash(f"SE-166 проход: {form!r}", form, False)
+
+proj_script = TMP / "proj_var.py"
+proj_script.write_text(f'from pathlib import Path\nT = Path(".claude/projects/proj/{uid}.jsonl")\n'
+                       'with T.open("a") as f:\n    f.write("x")\n', encoding="utf-8")
+bash("SE-166 отказ: путь транскрипта в переменной на другой строке", f"python3 {proj_script}", True)
+
+check("SE-166 транскрипт защищён", mg.home_protected(str(transcript.resolve()).casefold(), mg.HOME_CLAUDE) or None, True)
+check("SE-166 сабагент защищён", mg.home_protected(str(subagent.resolve()).casefold(), mg.HOME_CLAUDE) or None, True)
+check("SE-166 память проекта открыта", mg.home_protected(str(memory.resolve()).casefold(), mg.HOME_CLAUDE) or None, False)
+check("SE-166 транскрипт glm-code защищён", mg.home_protected(str(glm_transcript.resolve()).casefold(), mg.HOME_GLM) or None, True)
+check("SE-166 FALLBACK видит транскрипт", mg.FALLBACK.search(f"echo x >> ~/.claude/projects/proj/{uid}.jsonl") or None, True)
+check("SE-166 FALLBACK не видит memory", mg.FALLBACK.search(f"echo x >> ~/.claude/projects/proj/memory/notes.md") or None, False)
+
+finish(" — файлы ~, которые shell выполняет до команды (SE-98), транскрипты (SE-166)")

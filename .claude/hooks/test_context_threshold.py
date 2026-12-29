@@ -12,6 +12,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -43,10 +44,26 @@ def bash(cmd):
     return {"tool_name": "Bash", "tool_input": {"command": cmd}}
 
 
+def load_shared_env():
+    """Общий clean_env тестов eval и слоя (SE-132): в инстансе HR — из TAIBE_ROOT, если eval/tools не рядом."""
+    for root in (REPO, Path(os.environ.get("TAIBE_ROOT") or Path.home() / "Desktop/Development/tAIBE")):
+        f = root / "eval/tools/clean_env.py"
+        if f.is_file():
+            spec = importlib.util.spec_from_file_location("clean_env", f)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+    return None
+
+
+SHARED = load_shared_env()
+
+
 def clean_env(**extra):
-    env = {k: v for k, v in os.environ.items() if k not in KNOBS}  # ручки из оболочки не меняют ожидания
-    env.update(extra)
-    return env
+    # ручки из оболочки не меняют ожидания; продукт и линию живой сессии снимает общий помощник (SE-130, SE-132)
+    if SHARED is None:
+        return {**{k: v for k, v in os.environ.items() if k not in KNOBS}, **extra}
+    return SHARED.clean_env(*KNOBS, **extra)
 
 
 class BoundaryTest(unittest.TestCase):
@@ -150,6 +167,28 @@ class HookRunTest(unittest.TestCase):
                                timeout=20)[0] for pr in procs]
         self.assertEqual(sum("successor-threshold" in o for o in outs), 1)
 
+    def test_budget_warn_label_for_busy_role(self):
+        self.budget.mkdir()
+        (self.budget / "warn.json").write_text(json.dumps({
+            "at": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime()), "roles": ["backend"],
+            "text": "окно 5 ч израсходовано на 80%",
+        }), encoding="utf-8")
+        small = self.root / "small.jsonl"
+        small.write_text(line("assistant", 1000), encoding="utf-8")
+        env = dict(self.env, T3_ROLE_KEY="backend")
+
+        def run(sid):
+            proc = subprocess.run([sys.executable, "-I", str(HOOK)], input=json.dumps(
+                {"session_id": sid, "transcript_path": str(small)}), capture_output=True, text=True,
+                timeout=20, env=env)
+            self.assertEqual(proc.returncode, 0)
+            return proc.stdout
+
+        first = run("test-ct-warn")
+        self.assertIn("<budget-warn>", first)
+        self.assertIn("окно 5 ч", first)
+        self.assertNotIn("<budget-warn>", run("test-ct-warn"))
+
 
 def spawn_script():
     """В доме слоя — свой eval/tools; в инстансе HR — checkout tAIBE ($TAIBE_ROOT): ссылок на слой там нет с 05.11."""
@@ -175,6 +214,7 @@ class SpawnTest(unittest.TestCase):
         (self.tmp / "eval/pipeline/genome/release.json").write_text("{}", encoding="utf-8")
         (self.tmp / "roles").mkdir()
         (self.tmp / "roles/5-release.md").write_text("x", encoding="utf-8")
+        self.env = clean_env(HOME=str(self.tmp / "home"))  # без продукта и линии живой сессии (SE-130, SE-132)
 
     def tearDown(self):
         self.tmpd.cleanup()
@@ -182,7 +222,7 @@ class SpawnTest(unittest.TestCase):
     def sh(self, *args, env=None, cwd_arg=True, cwd=None):
         pre = ["--cwd", str(self.tmp)] if cwd_arg else []
         return subprocess.run(["/bin/bash", str(self.spawn), *pre, "--dry-run", *args], capture_output=True,
-                              text=True, timeout=10, env=env, cwd=cwd)
+                              text=True, timeout=10, env=env if env is not None else self.env, cwd=cwd)
 
     def test_successor(self):
         r = self.sh("--handoff", str(self.handoff))
@@ -191,7 +231,7 @@ class SpawnTest(unittest.TestCase):
         r = self.sh("--handoff", str(self.handoff), "--role", "release")
         self.assertEqual((r.returncode, "ключ реестра release, роль 5, наследник" in r.stdout,
                           "genome/release.json" in r.stdout), (0, True, True))
-        no_tmpdir = {k: v for k, v in os.environ.items() if k != "TMPDIR"}
+        no_tmpdir = {k: v for k, v in clean_env().items() if k != "TMPDIR"}
         self.assertEqual(self.sh("--handoff", str(self.handoff), env=no_tmpdir).returncode, 0)
         r = self.sh("--handoff", str(self.handoff), cwd_arg=False, cwd=self.tmp)
         self.assertTrue("cd '%s'" % self.tmp.resolve() in r.stdout or "cd '%s'" % self.tmp in r.stdout)
@@ -205,9 +245,10 @@ class SpawnTest(unittest.TestCase):
         odd = self.tmp / "a\\b"
         odd.mkdir()
         r = subprocess.run(["/bin/bash", str(self.spawn), "--cwd", str(odd), "--dry-run", "--handoff",
-                            str(self.handoff)], capture_output=True, text=True, timeout=10)
+                            str(self.handoff)], capture_output=True, text=True, timeout=10, env=self.env)
         self.assertEqual(r.returncode, 2)  # обратный слэш в пути — отказ
-        r = subprocess.run(["/bin/bash", str(self.spawn), "--help"], capture_output=True, text=True, timeout=10)
+        r = subprocess.run(["/bin/bash", str(self.spawn), "--help"], capture_output=True, text=True, timeout=10,
+                           env=self.env)
         self.assertEqual((r.returncode, "set -euo" in r.stdout), (0, False))
 
 

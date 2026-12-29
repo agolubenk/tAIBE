@@ -1,0 +1,24 @@
+{
+  "roles": {
+    "executor": {
+      "username": "forge-bot-executor",
+      "projects": ["taibe/forge"],
+      "actions": ["api", "write_repository", "create_mr", "comment"]
+    },
+    "reviewer": {
+      "username": "forge-bot-reviewer",
+      "projects": ["taibe/forge"],
+      "actions": ["api", "comment"]
+    },
+    "triage": {
+      "username": "forge-bot-triage",
+      "projects": ["taibe/forge"],
+      "actions": ["api", "comment", "manage_issue"]
+    },
+    "ci-watcher": {
+      "username": "forge-bot-ci",
+      "projects": ["taibe/forge"],
+      "actions": ["api", "read_pipeline"]
+    }
+  }
+}

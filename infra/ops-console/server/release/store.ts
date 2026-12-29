@@ -22,6 +22,7 @@ const entrySchema = z.object({
   /** Почта автора: до 320 знаков по RFC 5321. */
   setBy: z.string().max(320),
   note: z.string().max(RELEASE_NOTE_MAX),
+  runKey: z.string().max(40).optional(),
 })
 
 const stateSchema = z.object({

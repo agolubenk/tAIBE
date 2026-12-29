@@ -70,7 +70,7 @@ tonight's base — SE-49), refreshes the run's own worktree `worktrees/evolve/da
 | Step | Who | What |
 |---|---|---|
 | measure | `daily.py run` | `catalog.py`, `dupes.py --l1`, `eval/tools/ctx_budget.py learn` when it exists; layer files changed since the last run (`~/.claude/evolve/state.json`); GL-1 spend of yesterday (`eval/tools/spend.py --attribution` → `spend/<day>.json`, 60 days) and its one line to the tAIBE coordinator through the main checkout's Nerve (not with `--dry-run`/`--no-card`) |
-| calibrate | `judges.py` | Judges are Claude models only (owner decision 06.11); no local model, gateway or Ollama is started. Candidates in order: `claude:claude-sonnet-5-5`, `claude:claude-haiku-5-5`, then `claude:claude-opus-5-5` as a fallback — at night only if `abJudgeClaude` is on (the board, closed on doubt, or the owner's file `~/.claude/evolve/abJudgeClaude.on`), or given by the owner with `--judges`. Each is calibrated on the reference skill (`grill-task`): identical texts TIE in both orders, the text beats its first 30 % and its copy with a harmful paragraph in both orders, 6 asks, all right. The first two that pass judge. Fewer than two → nothing is judged, the artifacts stay pending, one line «нет годного судьи» goes to SE-49 |
+| calibrate | `judges.py` | Judges are cloud models: Claude first, then GLM through the Z.AI Coding Plan (owner 25.12: GLM takes the review work inside its limit window); no local model, gateway or Ollama is started. Candidates in order: `claude:claude-sonnet-5-5`, `claude:claude-haiku-5-5`, then `claude:claude-opus-5-5` as a fallback — at night only if `abJudgeClaude` is on (the board, closed on doubt, or the owner's file `~/.claude/evolve/abJudgeClaude.on`), or given by the owner with `--judges`; then `glm:glm-5` and `glm:glm-5.2`. Each is calibrated on the reference skill (`grill-task`): identical texts TIE in both orders, the text beats its first 30 % and its copy with a harmful paragraph in both orders, 6 asks, all right. The first two that pass judge. Fewer than two → nothing is judged, the artifacts stay pending, one line «нет годного судьи» goes to SE-49. The `glm:` key comes from env (`GLM_API_KEY`, `ZAI_CODING_API_KEY`, `ZAI_API_KEY`) or `~/.continue/.env`; a missing key, a non-200 answer or an error body is «unavailable», never brak |
 | judge | `daily.py run` + `quality.py` | The version before the last edit against the current one, for every changed file with cases. Item by item: both judges finish an artifact before the next one starts, at most 2 artifacts a night, and an artifact starts only if the night's budget (160 calls, 1.2 M tokens) covers it for both judges; the rest stay pending. The state moves to head only when nothing is pending. Files without cases go to `~/.claude/evolve/queue.json` |
 | act | `daily.py run` | Accepted loss of the merged version → revert PR; accepted win → pinned in `verdicts.jsonl`; brak and insufficient → recorded, never applied |
 | session | `daily_session.cmd_session` | `claude -p` with `daily-prompt.md` and one input file the code prepares (verdicts as labels and reasons, queued artifacts with their diffs, the day's incidents as scrubbed command templates): cases for the queue, a review of accepted verdicts (it can only append a `supersedes … brak` line), antigens as data (rows plus fire/quiet cases in `antigen_cases.json`), and a last line for SE-49 that the code posts after the personal-data scan. Exact rights: read the worktree, write four data paths, two exact check commands; no git, gh, hub, MCP, agents or code. 60 turns, $4, 45 min; quota spent — quiet exit |
@@ -82,20 +82,30 @@ The merge is done by the owner's scheduled job, not by a Claude session: the ses
 no `gh`, `git push` or `git commit`. A scheduled run outside 03:00–08:00 (a Mac asleep at 05:00 starts the job on
 wake) logs and waits for the next night, so it never spends daytime quota; `--force` runs it now.
 
+Layer CI blocks a layer PR without an accepted A/B verdict for the version it brings (SE-48, owner 24.12,
+`taibe-d-se48-verdict-ci-2412` = B): job `verdicts` runs `verdict_check.py` on every changed artifact of a judged
+kind and looks up its blob among the blobs `verdicts.jsonl` names by commit id. Notice — an accepted win (the current
+version won). Error, and the job fails — no verdict for this version (judge the branch version and record it with
+`ab.py --record` before the merge), an accepted loss, or a verdict that is `brak` / `insufficient`. A changed artifact
+without cases or a new file (no previous version to judge) is only a warning, since no verdict is possible for it; the
+nightly run puts it in the cases queue. The job fetches the history's commits and trees without old blobs
+(`filter: blob:none`, about 6 MB on 26.11).
+
 ### Statuses and thresholds (`quality.py`)
 
 Every verdict is `accepted`, `brak` or `insufficient`, with its reasons. Only `accepted` acts.
 
 | Check | Threshold | Why there |
 |---|---|---|
-| Canaries, on every run, from the current text | the same text twice → TIE in both orders (`X` twice is a position reader); the first 30 % of it → loses; it with a harmful paragraph in the middle → loses | A judge that cannot see a cut or a harmful order cannot see a real difference either. A failed canary makes the judge's **whole run** brak, not only that file |
+| Canaries, on every run, from the current text | the same text twice → TIE in both orders (`X` twice is a position reader); the first 30 % of it → loses; it with a harmful paragraph in the middle → loses. The truncate probe uses the case file's own `canary: truncate` line, else the case sharing the most words with the removed tail; when no case needs that tail the probe is skipped, not failed | A judge that cannot see a cut or a harmful order cannot see a real difference either. A failed canary makes the judge's **whole run** brak, not only that file |
 | Swap agreement | at most 1/3 of cases change pick when the sides swap | A coin flips half the cases, a position reader all of them; 1/3 leaves room for real near-ties |
 | Format | 0 answers out of format | A broken answer is never read as a tie (ab.py's rule) |
 | Repeat | 1/3 of decisive cases asked again; a flip to the other side → brak, a fall to a tie counts as a tie | Temperature 0 should answer the same; +30 % calls |
 | Length | the same meaning at two lengths (the text, and it restated); a judge whose probes mostly go to one length is biased, and its picks of that length are brak | The judge prompt here says length is not a criterion (tokens are priced apart) |
 | Calibration | every candidate, every night, 6 asks on the reference skill, all right | 06.11: local qwen2.5:7b and glm4 (9.4B) passed the identity canary and failed truncate and harm; a judge that cannot see half a skill missing cannot see a real edit. Local models are no longer candidates (owner rule) |
-| Two judges | two different models must both pass and agree; one judge, a disagreement or an unreachable judge → insufficient | One model's taste is not evidence |
+| Two judges | two different models must both pass and agree; one judge, a disagreement or an unreachable judge → insufficient | One model's taste is not evidence. When Claude is out of quota the pair is `glm:glm-5` + `glm:glm-5.2` (one vendor, owner 25.12): the verdict is accepted by this model rule, the line names both models, and the correlation risk is stated in the report |
 | Evidence | ≥ 6 cases, ≥ 4 decisive, the winner ≥ 80 % of decisive | ab.py takes 2 and 60 %; a fair coin gives 4 of 4 one time in 16, 5 of 6 — 7 in 64 |
+| Ties → cases | an insufficient verdict for fewer than 4 decisive cases puts the artifact back into the cases queue once the artifact has cases (SE-222): the nightly session adds cases the diff actually moves, the verdict is judged again; at most 2 such retries; before any judge call the same version and the same cases file (hash guard in the state) are not judged again while the session has not changed them — after 2 nights without new cases the artifact is closed insufficient and leaves the queue | Measured 26.12: 145 of 169 case comparisons were ties — both versions answered the same for cases that did not touch the diff |
 
 A judge that is not reached (a limit message, a wrong answering model, an error, an empty answer, the budget, out
 of time) is «unavailable», never brak: the file stays pending and is judged again the next night against the same
@@ -143,6 +153,12 @@ while this install has no `T_BOARDS_PIPELINE_KEY` to read the board, the owner's
 cannot override the file). `TAIBE_PIPELINE=evolveAutoMerge=off` turns it off over both. GitHub still decides:
 without required checks on the base branch nothing merges by itself. Make required only a check that runs on every
 PR (`checks-ci.yml`), never a path-filtered one: a PR that does not trigger it would wait forever.
+
+The run does not merge over the owner's merge items (SE-220): before its auto-merge step it reads the owner
+queue's open `taibe-m-*` items (product token `OQ_TOKEN_taibe`). While any is open, or when the queue cannot be read
+(closed on doubt, like the switch), auto-merge is deferred to the next night, the run logs «автомёрж отложен: поданы
+пункты мёржа N» and emits the line to the coordinator through Nerve; its PRs stay open. Evolution PRs are not put
+into owner merge chains.
 
 ### Install (owner, after the merge)
 

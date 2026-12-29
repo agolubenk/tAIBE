@@ -65,6 +65,38 @@ describe("API integration: a category write tells open boards (rule 4, #597 N1)"
     expect(updatedEventsOf(task.id)).toHaveLength(1);
   });
 
+  it("publishes task.updated on the owner's «да» for set_permanence, set and remove", async () => {
+    const forest = await createForest();
+    const task = await addTask(forest.project.id, "Решено не делать");
+    const request = (permanence: string | null, permanenceParams: unknown) =>
+      forest.agent("/approvals", {
+        action: "set_permanence",
+        targetId: task.id,
+        permanence: { permanence, permanenceParams },
+        reason: "правило 2: решение владельца",
+      });
+    const decide = (approvalId: string) =>
+      forest.owner(`/approvals/${approvalId}/decide`, {
+        decision: "approved",
+      });
+
+    const requested = await request("accepted", {
+      reason: "Апстрим не принимает правку",
+      decidedBy: "владелец",
+      reviewAt: "2027-06-01",
+    });
+    expect(requested.status).toBe(200);
+    const applied = await decide(requested.body.id);
+    expect(applied.body.status).toBe("consumed");
+    expect(updatedEventsOf(task.id)).toHaveLength(1);
+
+    publish.mockClear();
+    const removed = await request(null, null);
+    const appliedRemoval = await decide(removed.body.id);
+    expect(appliedRemoval.body.status).toBe("consumed");
+    expect(updatedEventsOf(task.id)).toHaveLength(1);
+  });
+
   it("publishes nothing for a write that leaves the category alone", async () => {
     const forest = await createForest();
     const task = await addTask(forest.project.id, "Только заметка");

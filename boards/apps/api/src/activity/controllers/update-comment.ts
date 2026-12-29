@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import db from "../../database";
 import { activityTable, taskTable } from "../../database/schema";
 import { publishEvent } from "../../events";
+import { trackHandler } from "../../events/in-flight";
 import { type AuthorKind, markEdit } from "../../forest/author-kind";
 import { deleteOrphanedAssets } from "../../storage/cleanup-assets";
 
@@ -16,23 +17,24 @@ async function updateComment(
   const [existing] = await db
     .select({
       id: activityTable.id,
+      userId: activityTable.userId,
       content: activityTable.content,
       taskId: activityTable.taskId,
       eventData: activityTable.eventData,
     })
     .from(activityTable)
-    .where(
-      and(
-        eq(activityTable.id, id),
-        eq(activityTable.userId, userId),
-        eq(activityTable.type, "comment"),
-      ),
-    )
+    .where(and(eq(activityTable.id, id), eq(activityTable.type, "comment")))
     .limit(1);
 
   if (!existing) {
     throw new HTTPException(404, {
-      message: "Comment not found or you are not the author",
+      message: "Comment not found",
+    });
+  }
+
+  if (existing.userId !== userId) {
+    throw new HTTPException(403, {
+      message: "Not the author of this comment",
     });
   }
 
@@ -50,7 +52,7 @@ async function updateComment(
 
   if (!updated) {
     throw new HTTPException(404, {
-      message: "Comment not found or you are not the author",
+      message: "Comment not found",
     });
   }
 
@@ -68,9 +70,11 @@ async function updateComment(
     });
   }
 
-  deleteOrphanedAssets(existing.content, content, {
-    taskId: existing.taskId,
-  }).catch(() => {});
+  void trackHandler(
+    deleteOrphanedAssets(existing.content, content, {
+      taskId: existing.taskId,
+    }).catch(() => {}),
+  );
 
   return updated;
 }

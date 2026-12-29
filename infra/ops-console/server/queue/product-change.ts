@@ -51,3 +51,23 @@ function withoutAgent(json: string): string {
   for (const k of AGENT_FIELDS) delete d[k]
   return JSON.stringify(d)
 }
+
+
+/**
+ * Смена продукта строки «Хода работ» (TB-28, §5.4): перекос `w-taibe-*` с продуктом hr-helper чинится до копии.
+ * Только владелец; строка и событие одной транзакцией, событие — в обоих продуктах, как у пункта.
+ */
+export async function changeWorkProduct(actor: Actor, id: string, to: string, reason: string): Promise<ProductChange> {
+  if (!actor.scopes.includes('owner')) throw apiError(403, 'Продукт строки меняет только владелец')
+  if (!(await listProducts()).some((p) => p.slug === to)) throw apiError(422, `Нет продукта «${to}»`)
+  return oqWrite(async (w) => {
+    const doc = await w.doc('work', id)
+    if (!doc) throw apiError(404, 'Нет такой строки')
+    if (doc.product === to) return { id, from: to, to, changed: false }
+    await w.updateDoc('work', id, { product: to, version: doc.version + 1, updatedBy: actor.name })
+    const after = JSON.stringify({ from: doc.product, to, reason: reason.slice(0, 500) })
+    const event = (product: string) => ({ actor: actor.name, collection: 'work', docId: id, action: 'product', afterJson: after, product })
+    await w.event(event(doc.product), event(to))
+    return { id, from: doc.product, to, changed: true }
+  })
+}

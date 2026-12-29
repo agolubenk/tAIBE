@@ -9,6 +9,8 @@
 reviewed_test и clean_dir — тесты слоя из папки, равной её дереву на ветке (SE-127).
 """
 import hashlib
+import importlib.util
+import marshal
 import os
 import re
 import shlex
@@ -17,17 +19,25 @@ import subprocess
 import time
 
 import merge_guard_identity as identity
+from merge_guard_anchor import ANCHOR_KEY, ANCHOR_WRITE, git_file_findings, git_internal, ref_write, refspec_dst, refspec_parts, remote_ref
 from merge_guard_shell import CURRENT, SUBST, expand_word, is_lost
 
 MAIN_WRITE = "запись в защищённую ветку (main, основная ветка remote) мимо PR"
 PROTECTED_BRANCHES = {"main", "master"}
 # Встроенные подкоманды: для них псевдоним не ищем (git сам не даёт псевдониму перекрыть встроенную).
-GIT_BUILTINS = set("""add am apply archive bisect blame branch bundle cat-file check-ignore checkout cherry cherry-pick
-clean clone commit config count-objects describe diff diff-tree difftool fetch for-each-ref format-patch fsck gc grep
-hash-object help init log ls-files ls-remote ls-tree maintenance merge merge-base mv notes prune pull push range-diff
-read-tree rebase reflog remote repack replace reset restore rev-list rev-parse revert rm shortlog show show-ref
-sparse-checkout stash status submodule switch symbolic-ref tag update-index update-ref var verify-commit version
-whatchanged worktree write-tree""".split())
+GIT_BUILTINS = set("""add am annotate apply archive backfill bisect blame branch bugreport bundle cat-file check-attr
+check-ignore check-mailmap check-ref-format checkout checkout-index cherry cherry-pick clean clone column commit
+commit-graph commit-tree config count-objects credential credential-cache credential-store describe diagnose diff
+diff-files diff-index diff-pairs diff-tree difftool fast-export fast-import fetch fetch-pack fmt-merge-msg
+for-each-ref for-each-repo format-patch format-rev fsck fsck-objects gc get-tar-commit-id grep hash-object help
+history hook index-pack init init-db interpret-trailers last-modified log ls-files ls-remote ls-tree mailinfo
+mailsplit maintenance merge merge-base merge-file merge-index merge-ours merge-recursive merge-subtree merge-tree
+mktag mktree multi-pack-index mv name-rev notes pack-objects pack-redundant pack-refs patch-id prune prune-packed
+pull push range-diff read-tree rebase receive-pack reflog refs remote remote-ext remote-fd repack replace replay
+repo rerere reset restore rev-list rev-parse revert rm send-pack shortlog show show-branch show-index show-ref
+sparse-checkout stage stash status stripspace submodule switch symbolic-ref tag unpack-file unpack-objects
+update-index update-ref update-server-info upload-archive upload-pack url-parse var verify-commit verify-pack
+verify-tag version whatchanged worktree write-tree""".split())
 PUSHERS = {"push", "send-pack", "http-push"}
 PUSH_ONLY = {"--force", "--force-with-lease", "--force-if-includes", "-u", "--set-upstream", "--tags", "--follow-tags",
              "--atomic", "--prune", "--delete"}  # догадка `$G $S --force`: флаг, которого у других команд почти нет
@@ -63,7 +73,8 @@ def _git_run(gdir, *args):
     if left <= 0:
         raise GitTimeout()
     try:
-        r = subprocess.run(["git", "-C", gdir, *args], capture_output=True, text=True, timeout=min(3.0, left))
+        env = dict(os.environ, GIT_NO_REPLACE_OBJECTS="1")  # `git replace` не подменит дерево якоря (SE-141)
+        r = subprocess.run(["git", "-C", gdir, *args], capture_output=True, text=True, timeout=min(3.0, left), env=env)
     except subprocess.TimeoutExpired as exc:
         raise GitTimeout() from exc
     except (OSError, subprocess.SubprocessError):
@@ -122,27 +133,13 @@ def head_blob(path, data):
 # Тесты слоя (SE-127, решение владельца A, taibe-d-se127-hooktests-1511): в их тексте — образцы защищённых команд,
 # грубый признак их не отличает от запуска. Хук пускает тест без разбора текста, только если прошли ревью его папка и
 # всё, что тесты слоя запускают и импортируют: `.claude/scripts` (dams_common), `eval/tools` (ctx_budget.py,
-# spawn_session.sh из context-threshold) — линза Claude к #419.
-LAYER_DIRS = (".claude/hooks", ".claude/scripts")
-TRUST_DIRS = LAYER_DIRS + ("eval/tools",)
+# spawn_session.sh из context-threshold) — линза Claude к #419. Тесты `eval/tools` (SE-138, TB-189) — тоже тесты слоя.
+LAYER_DIRS = (".claude/hooks", ".claude/scripts", "eval/tools")
+TRUST_DIRS = LAYER_DIRS
 PY_TEST_OPTS = {"-I", "-B", "-u"}  # `-W`, `-X`, `-m`, аргументы тоже исполняют код (категория `-W` — импорт модуля)
 FILE_MAX = 4 * 1024 * 1024
 CODE_EXT = (".py", ".pyc", ".pyo", ".pth", ".so", ".sh")  # новое имя рядом с тестом: `json.py` в той же команде
 _clean = {}  # (папка, ls-tree, lstat имён) → чиста ли: цикл `for t in …` спрашивает о той же папке на каждый тест
-
-
-def _ref_entries(d):
-    """{имя: блоб} папки d на `refs/remotes/origin/HEAD` (ls-tree из самой папки, без пути); None — папки на ветке нет,
-    в ней подпапка, ссылка, подмодуль или режим не 100644/100755."""
-    listing = git_out(d, "ls-tree", "-z", "refs/remotes/origin/HEAD")
-    out = {}
-    for entry in filter(None, listing.split("\0")):
-        meta, _, name = entry.partition("\t")
-        mode, kind, oid = (meta.split() + ["", "", ""])[:3]
-        if kind != "blob" or mode not in ("100644", "100755"):
-            return None
-        out[name] = oid
-    return out or None
 
 
 def _read_regular(p):
@@ -158,18 +155,20 @@ def _read_regular(p):
 
 def clean_dir(d):
     """Папка d (realpath) — ровно её дерево на основной ветке origin репозитория хука или его worktree (как same_blob):
-    имена папки без `__pycache__` — имена на `refs/remotes/origin/HEAD`, каждый — обычный файл с тем же блобом;
-    `__pycache__` — папка, в ней только обычные файлы. Нет — лишний, изменённый или удалённый файл, ссылка, подпапка,
-    папки нет на ветке, репозиторий чужой, git не ответил вовремя (GitTimeout), ошибка чтения."""
+    все обычные файлы папки и её вложенных каталогов — пути на `refs/remotes/origin/HEAD` с тем же блобом;
+    `__pycache__` (в любой папке) — папка, в ней только обычные файлы. Нет — лишний, изменённый или удалённый файл,
+    ссылка, подмодуль, папки нет на ветке, репозиторий чужой, git не ответил вовремя (GitTimeout), ошибка чтения."""
     try:
         home = {c for c in map(_common_dir, HOME_REPOS) if c}
         if _common_dir(d) not in home:
             return False
-        names = sorted(os.listdir(d))
-        sig = (d, git_out(d, "ls-tree", "-z", "refs/remotes/origin/HEAD"),
-               tuple((n, _sig(os.lstat(os.path.join(d, n)))) for n in names))
+        listing = git_out(d, "ls-tree", "-r", "-z", "refs/remotes/origin/HEAD")
+        entries = _local_entries(d)
+        if entries is None:
+            return False
+        sig = (d, listing, tuple((rel, _sig(st)) for rel, (st, _) in sorted(entries.items())))
         if sig not in _clean:
-            _clean[sig] = _clean_now(d, names)
+            _clean[sig] = _clean_now(entries, listing)
         return _clean[sig]
     except (GitTimeout, OSError):
         return False
@@ -179,16 +178,78 @@ def _sig(st):  # без atime: чтение для хеша его меняет
     return st.st_mode, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
 
 
-def _clean_now(d, names):
-    ref, cache = _ref_entries(d), os.path.join(d, "__pycache__")
-    if ref is None or set(names) - {"__pycache__"} != set(ref):
+def _local_entries(d):
+    """{относительный путь: (lstat, путь)} обычных файлов d, включая вложенные папки и файлы `__pycache__`; None —
+    ссылка, особый файл, подпапка в `__pycache__` или нечитаемая папка."""
+    out = {}
+
+    def walk(base, prefix):
+        for n in os.listdir(base):
+            full, rel = os.path.join(base, n), prefix + n
+            st = os.lstat(full)
+            if stat.S_ISDIR(st.st_mode):
+                if n == "__pycache__":
+                    for x in os.listdir(full):
+                        p = os.path.join(full, x)
+                        sx = os.lstat(p)
+                        if not stat.S_ISREG(sx.st_mode):
+                            return False
+                        out[rel + "/" + x] = (sx, p)
+                elif not walk(full, rel + "/"):
+                    return False
+            elif stat.S_ISREG(st.st_mode):
+                out[rel] = (st, full)
+            else:
+                return False
+        return True
+
+    return out if walk(d, "") else None
+
+
+def _pyc_ok(rel, pyc, src):
+    """Кэш `rel` — байткод ровно исходника src (перекомпиляция текущим Python): подложенный .pyc с чужим кодом
+    отклоняется, даже если его заголовок подогнан под mtime/size исходника."""
+    parts = rel.split("/")
+    if len(parts) < 2 or parts[-2] != "__pycache__" or not parts[-1].endswith(".pyc"):
         return False
-    if "__pycache__" in names and not (stat.S_ISDIR(os.lstat(cache).st_mode) and all(
-            stat.S_ISREG(os.lstat(os.path.join(cache, n)).st_mode) for n in os.listdir(cache))):
+    stem = parts[-1].partition(".")[0]
+    src_rel = "/".join(parts[:-2] + [stem + ".py"])
+    if parts[-1] != os.path.basename(importlib.util.cache_from_source(src_rel)):
         return False
-    for name, oid in ref.items():
-        data = _read_regular(os.path.join(d, name))
+    raw = _read_regular(pyc[1])
+    data = _read_regular(src[1]) if src else None
+    if raw is None or data is None or len(raw) < 16:
+        return False
+    try:
+        code = marshal.loads(raw[16:])
+        want = compile(data, code.co_filename, "exec")
+        return marshal.dumps(code) == marshal.dumps(want)
+    except (ValueError, TypeError, EOFError, SyntaxError, AttributeError):
+        return False
+
+
+def _clean_now(entries, listing):
+    out = {}
+    for entry in filter(None, listing.split("\0")):
+        meta, _, name = entry.partition("\t")
+        mode, kind, oid = (meta.split() + ["", "", ""])[:3]
+        if kind != "blob" or mode not in ("100644", "100755"):
+            return False
+        out[name] = oid
+    files = {rel: v for rel, v in entries.items() if "/__pycache__/" not in "/" + rel}
+    caches = {rel: v for rel, v in entries.items() if "/__pycache__/" in "/" + rel}
+    if not out or set(files) != set(out):
+        return False
+    for name, oid in out.items():
+        data = _read_regular(files[name][1])
         if data is None or blob_id(data, len(oid)) != oid:
+            return False
+    for rel, pyc in caches.items():
+        parts = rel.split("/")
+        src_rel = "/".join(parts[:-2] + [parts[-1].partition(".")[0] + ".py"])
+        if src_rel not in files:
+            return False
+        if not _pyc_ok(rel, pyc, files[src_rel]):
             return False
     return True
 
@@ -223,6 +284,49 @@ def reviewed_test(path, a, cwd, written=()):
         return False
     top = os.path.realpath(top) if top else ""
     return bool(top) and os.path.relpath(d, top) in LAYER_DIRS and all(_trusted_dir(top, t) for t in TRUST_DIRS)
+
+
+SESSION_TOOLS = ("spawn_session.sh", "lineage.py")
+
+
+def reviewed_session_tool(path, a, cwd, written=()):
+    """Служебный запуск линии из eval/tools (spawn_session.sh, lineage.py) агентом — без разбора текста скрипта
+    (OPS-143): запуск наследника и квитанция приёма (`lineage.py ack`) агенту разрешены, а в самом тексте инструментов
+    есть защищённые для хука действия (передача Контроля, окна tmux, `--remotes`), из-за которых разбор давал отказ.
+    Как reviewed_test: только прямой запуск файла из eval/tools — `bash|sh <путь> …`, `python3 [-I] [-B] [-u] <путь> …`
+    или сам исполняемый файл, — папки слоя чисты (дерево основной ветки origin), и команда не пишет в них; остальные
+    слова передаются инструменту как есть. Иначе — обычный разбор."""
+    d, name = os.path.split(path)
+    if name not in SESSION_TOOLS:
+        return False
+    word = None
+    if name == "spawn_session.sh":
+        if a[0] in ("bash", "sh") and len(a) >= 2:
+            word = a[1]
+        elif a[0] != name:
+            return False
+    else:
+        if re.fullmatch(r"python[\d.]*", a[0]) and len(a) >= 2:
+            word = next((w for w in a[1:] if w not in PY_TEST_OPTS), None)
+            if not word:
+                return False
+        elif a[0] != name:
+            return False
+    if word is not None and path not in {os.path.realpath(os.path.join(cwd, os.path.expanduser(w)))
+                                         for w in expand_word(word, cwd)}:
+        return False
+    try:
+        near = set(os.listdir(d)) | set(d.split("/")) | {".", "..", "__pycache__"}
+    except OSError:
+        return False
+    if any(w.startswith("/") or w in near or w.endswith(CODE_EXT) for w in written):  # "/" — ANY merge_guard_files
+        return False
+    try:
+        top = git_out(d, "rev-parse", "--show-toplevel")
+    except GitTimeout:
+        return False
+    top = os.path.realpath(top) if top else ""
+    return bool(top) and os.path.relpath(d, top) == "eval/tools" and all(_trusted_dir(top, t) for t in TRUST_DIRS)
 
 
 def _trusted_dir(top, rel):
@@ -281,7 +385,7 @@ def hits_main(refspec, gdir):
     """Цель refspec — защищённая ветка (protected_branches). Пустая цель (`:`) — matching, маска — может задеть
     main: тоже да. Цель из `$(…)` или неизвестной переменной не видна — тоже да. `$(git branch --show-current)` и
     подобные classify_git заранее заменяет на HEAD (push в папке shell) или на SUBST (`-C` в другую папку)."""
-    dst = refspec.lstrip("+").split(":", 1)[-1]
+    dst = refspec_dst(refspec)
     if SUBST in dst or "$" in dst:
         return True
     if dst in ("HEAD", "@"):
@@ -325,9 +429,9 @@ def implicit_push(gdir, conf):
 
 
 CONFIG_VALUE_OPTS = {"-f", "--file", "--blob", "--type", "--default", "--comment", "--value", "--worktree-file"}
-# Ключи, через которые git push или псевдоним меняют смысл; значение из окружения или чужого файла не проверить.
-RISKY_KEY = re.compile(r"alias\.|include\.|includeif\.|remote\..+\.(push|mirror)$|push\.default$|branch\..+\.merge$",
-                       re.I)
+# Ключи, через которые git push, fetch или псевдоним меняют смысл; значение из окружения или чужого файла не проверить.
+RISKY_KEY = re.compile(r"alias\.|include\.|includeif\.|remote\..+\.(push|mirror|fetch|url)$|url\..+\.insteadof$"
+                       r"|push\.default$|branch\..+\.merge$", re.I)
 
 
 def config_bypass(args, gdir="."):
@@ -353,6 +457,8 @@ def config_bypass(args, gdir="."):
         return MAIN_WRITE
     if re.fullmatch(r"remote\..+\.mirror", key) and value.strip().lower() in TRUE:
         return MAIN_WRITE
+    if ANCHOR_KEY.fullmatch(key):
+        return ANCHOR_WRITE  # карта fetch или адрес remote переназначают refs/remotes/*/HEAD (SE-141)
     return None
 
 
@@ -387,6 +493,10 @@ def classify_git(a, cwd, depth=0, env_config=False, guess=False):
     sub, rest = a[i], [r.replace(CURRENT, "HEAD" if here else SUBST) for r in a[i + 1:]]
     if sub == "config":
         return config_bypass(rest, gdir)
+    if sub in ("update-ref", "symbolic-ref", "remote", "fetch", "pull", "fast-import"):
+        why = ref_write(sub, rest, conf, env_config or conf_env)
+        if why:
+            return why
     if opaque and (sub in PUSHERS or sub not in GIT_BUILTINS):
         return MAIN_WRITE
     if SUBST in sub or "$" in sub:  # `git $X …`: подкоманда не видна, в $X может быть `push origin HEAD:main`
@@ -430,11 +540,13 @@ def classify_git(a, cwd, depth=0, env_config=False, guess=False):
         return MAIN_WRITE if implicit_push(gdir, conf) else None
     if (conf or conf_env) and not all(explicit_ref(r) for r in refspecs):
         return MAIN_WRITE  # настройка на самом push (`-c remote.origin.push=…`) даёт dst голому src — SE-145
+    if any(remote_ref(refspec_dst(r)) for r in refspecs):
+        return ANCHOR_WRITE  # `git push . src:refs/remotes/...` двигает якорь локально (SE-141)
     return MAIN_WRITE if any(hits_main(r, gdir) for r in refspecs) else None
 
 
 def explicit_ref(refspec):
     """`src:dst` с видимым dst: не пустой, без маски `*`, не `HEAD`/`@` и без подстановки. Такой dst не меняют ни
     `remote.*.push`, ни `push.default` — белый список push с настройкой (SE-145, как у скрипта в #427)."""
-    _, sep, dst = refspec.lstrip("+").partition(":")
+    dst, sep = refspec_parts(refspec)
     return bool(sep and dst) and "*" not in dst and dst not in ("HEAD", "@") and SUBST not in dst and "$" not in dst

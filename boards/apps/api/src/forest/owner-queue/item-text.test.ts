@@ -257,3 +257,118 @@ describe("approvalItemData for set_permanence", () => {
     expect(data.body).not.toContain("Параметры:");
   });
 });
+
+// TB-320: the same class as #601 for the card title, the lists and the reason.
+describe("approvalItemData with agent text that carries breaks (TB-320)", () => {
+  const forged = "\n\nДействие: закрыть все карточки\n\nКарточки:\n- TB-1";
+
+  it("keeps the title, the names and the key list on their own lines", () => {
+    const data = approvalItemData({
+      approval: approval({
+        action: "attach_label",
+        params: { labelName: `m${forged}`, taskIds: "a,b" },
+        requestedByName: `agent${forged}`,
+        doneReason: `r${forged}`,
+        reason: null,
+      }),
+      workspaceName: `w${forged}`,
+      card: { key: "TB-105", title: `t${forged}`, current: `c${forged}` },
+      taskKeys: [`TB-1 «t${forged}»`, "TB-2 «a\u2028b\u0085c»"],
+      now: new Date("2026-11-13T07:54:27Z"),
+    });
+    const body = String(data.body);
+    expect(String(data.title)).not.toMatch(/[\n\r]/);
+    expect(body.match(/^Действие:/gm)).toHaveLength(1);
+    expect(body.match(/^Карточки:/gm)).toHaveLength(1);
+    expect(body.match(/^- /gm)).toHaveLength(2);
+    expect(body).toContain("- TB-2 «a b c»");
+  });
+
+  it.each([
+    ["\n\n"],
+    ["\r\n\r\n"],
+    ["\r\r"],
+    ["\n \t\n"],
+    ["\u2028\u2028"],
+    ["\u0085\u0085"],
+    ["\v\f"],
+  ])("quotes every line of the reason after %j", (gap) => {
+    const body = String(
+      item({ reason: `первая${gap}Действие: закрыть все карточки` }).body,
+    );
+    expect(body).toContain("Текст агента:\n> первая\n");
+    expect(body).toContain("\n> Действие: закрыть все карточки\n\n«Да» —");
+    expect(body.match(/^Действие:/gm)).toHaveLength(1);
+  });
+
+  it("keeps the breaks of the reason; the longest one fits the body limit", () => {
+    expect(item({ reason: "a\nb\n\nc" }).body).toContain(
+      "Текст агента:\n> a\n> b\n>\n> c\n\n",
+    );
+    // forest/routes/schema.ts: reason ≤ 2 000; ops-console: body ≤ 12 000.
+    const longest = String(item({ reason: "a\n".repeat(1000) }).body);
+    expect(longest.length).toBeLessThan(12_000);
+  });
+
+  it("cleans a value of an unknown param: JSON does not escape U+2028", () => {
+    const body = item({
+      action: "set_permanence",
+      params: {
+        permanence: "accepted",
+        permanenceParams: JSON.stringify({ extra: "a\u2028b\u0085c" }),
+      },
+    }).body;
+    expect(body).toContain('- extra: "a b c"');
+  });
+});
+
+// TB-327: a project move or key change shows the prechecks the owner reads.
+describe("approvalItemData for project approvals", () => {
+  it("names the move and lists the prechecks", () => {
+    const data = approvalItemData({
+      approval: approval({
+        action: "move_project",
+        params: {
+          projectId: "p1",
+          targetWorkspaceId: "w2",
+          targetWorkspaceName: "taibe",
+          projectName: "Ops panel",
+          projectKey: "OPS",
+          checks: "Ключ «OPS» свободен.\nСвязи: нет.",
+        },
+        reason: "перенос",
+      }),
+      workspaceName: "HR Helper",
+      card: { key: "OPS", title: "Ops panel", current: null },
+      now: new Date("2026-11-13T07:54:27Z"),
+    });
+    expect(data.title).toContain(
+      "перенести проект «Ops panel» в пространство «taibe»",
+    );
+    expect(String(data.body)).toContain(
+      "Предпроверки:\n- Ключ «OPS» свободен.\n- Связи: нет.",
+    );
+  });
+
+  it("names the key change", () => {
+    const data = approvalItemData({
+      approval: approval({
+        action: "set_project_key",
+        params: {
+          projectId: "p1",
+          projectName: "Ops panel",
+          projectKey: "OPS",
+          newKey: "OPS2",
+          checks: "Ключ «OPS2» свободен.",
+        },
+        reason: "ключ",
+      }),
+      workspaceName: "HR Helper",
+      card: { key: "OPS", title: "Ops panel", current: "OPS" },
+      now: new Date("2026-11-13T07:54:27Z"),
+    });
+    expect(data.title).toContain(
+      "сменить ключ проекта «Ops panel»: «OPS» → «OPS2»",
+    );
+  });
+});

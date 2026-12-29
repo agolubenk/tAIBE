@@ -75,6 +75,72 @@ describe("API integration: card context pack (R-031)", () => {
     expect(res.body.history[0]).not.toHaveProperty("changes");
   });
 
+  it("names the card's column next to the status", async () => {
+    const forest = await createForest();
+    const card = await addTask(forest.project.id, "Own column");
+    const planned = await addTask(forest.project.id, "Planned");
+    if (!card || !planned) throw new Error("fixture");
+    const [custom] = await db
+      .insert(schema.columnTable)
+      .values({
+        projectId: forest.project.id,
+        name: "QA Check",
+        slug: "qa-check",
+        position: 9,
+      })
+      .returning();
+    if (!custom) throw new Error("fixture");
+    await db
+      .update(schema.taskTable)
+      .set({ status: "qa-check", columnId: custom.id })
+      .where(eq(schema.taskTable.id, card.id));
+    await db
+      .update(schema.taskTable)
+      .set({ status: "planned" })
+      .where(eq(schema.taskTable.id, planned.id));
+
+    const own = await forest.owner(context(card.id));
+    expect(own.status).toBe(200);
+    expect(own.body).toMatchObject({
+      status: "qa-check",
+      statusName: "QA Check",
+    });
+
+    const outside = await forest.owner(context(planned.id));
+    expect(outside.status).toBe(200);
+    expect(outside.body).toHaveProperty("statusName", null);
+  });
+
+  it("shows sessions whose t-boards work state names this card (TB-113)", async () => {
+    const forest = await createForest();
+    const card = await addTask(forest.project.id, "Working on me");
+    if (!card) throw new Error("fixture");
+    const put = await forest.agentApi(
+      "PUT",
+      `/forest/${forest.workspace.id}/work-state`,
+      {
+        step: "Пишу сводку памяти",
+        taskId: card.id,
+        branch: "feat/tb113-memory-summary",
+        waiting: "ревью",
+      },
+      {},
+      "dev #1",
+    );
+    expect(put.status).toBe(200);
+
+    const res = await forest.owner(context(card.id));
+    expect(res.status).toBe(200);
+    expect(res.body.workState).toMatchObject([
+      {
+        actorName: "dev #1",
+        step: "Пишу сводку памяти",
+        branch: "feat/tb113-memory-summary",
+        waiting: "ревью",
+      },
+    ]);
+  });
+
   it("masks secrets in every free-text field for a token caller; the web session reads them as stored (TB-141, TB-143)", async () => {
     const forest = await createForest();
     const card = await addTask(forest.project.id, `Rotate ${SECRET}`);

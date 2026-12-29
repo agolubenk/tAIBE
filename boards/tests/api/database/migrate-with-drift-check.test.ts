@@ -15,6 +15,16 @@ const recordSteps = () => {
       expect(seen).toBe(db);
       events.push(`migrate ${config.migrationsFolder}`);
     },
+    checkSkipped: async (
+      seen: unknown,
+      migrationsFolder: string,
+      options: { production: boolean },
+    ) => {
+      expect(seen).toBe(db);
+      events.push(`skipped ${migrationsFolder}`);
+      production.push(options.production);
+      return [];
+    },
     checkDrift: async (
       seen: unknown,
       migrationsFolder: string,
@@ -35,7 +45,11 @@ describe("migrate-with-drift-check", () => {
 
     await migrateWithDriftCheck(db, folder, { ...steps, env: {} });
 
-    expect(events).toEqual(["migrate /drizzle", "drift /drizzle"]);
+    expect(events).toEqual([
+      "migrate /drizzle",
+      "skipped /drizzle",
+      "drift /drizzle",
+    ]);
   });
 
   it("passes production only for NODE_ENV=production", async () => {
@@ -45,7 +59,16 @@ describe("migrate-with-drift-check", () => {
       await migrateWithDriftCheck(db, folder, { ...steps, env: { NODE_ENV } });
     }
 
-    expect(production).toEqual([true, false, false, false]);
+    expect(production).toEqual([
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+    ]);
   });
 
   it("does not check the drift when migrate fails", async () => {

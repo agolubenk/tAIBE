@@ -288,14 +288,20 @@ it("names the reason when a permanent question refuses the drop", async () => {
   mocks.project = moved;
   mocks.setQueryData.mockClear();
   mocks.setProject.mockClear();
-  const conflict = async (message: string) =>
+  const conflict = async (message: string, reason?: string) =>
     HttpError.fromResponse({
       status: 409,
-      text: async () => JSON.stringify({ message, code: "CONFLICT" }),
+      text: async () =>
+        JSON.stringify({
+          message,
+          code: "CONFLICT",
+          ...(reason ? { reason } : {}),
+        }),
     });
   mocks.failure?.(
     await conflict(
       "permanent: a permanent question does not change status: remove its category first",
+      "permanent",
     ),
     variables,
     { previousBoard: project },

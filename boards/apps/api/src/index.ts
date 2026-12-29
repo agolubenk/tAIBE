@@ -93,6 +93,7 @@ import {
   agentProjectDeleteGuard,
   agentWorkspaceDeleteGuard,
 } from "./forest/agent-guard/delete-guards";
+import { agentProjectApprovalGuard } from "./forest/agent-guard/project-approval-guard";
 import { agentTaskGuard } from "./forest/agent-guard/task-guard";
 import telegramIntegration from "./telegram-integration";
 import timeEntry from "./time-entry";
@@ -139,6 +140,7 @@ import workspace from "./workspace";
 import {
   addConnection,
   addUserConnection,
+  closeIfSessionRevoked,
   initializeWebSocketAdapter,
   removeConnection,
   removeUserConnection,
@@ -908,6 +910,7 @@ export function createApp() {
   const billingApi = api.route("/billing", billing);
   // t-boards: agent rights before the upstream routes (R-022, N-004, AC-010).
   api.use("/project/*", agentProjectDeleteGuard);
+  api.use("/project/*", agentProjectApprovalGuard);
   api.use("/task/*", agentTaskGuard);
   const projectApi = api.route("/project", project);
   const calendarFeedApi = api.route("/calendar-feed", calendarFeed);
@@ -994,7 +997,18 @@ export function createApp() {
         onOpen(_evt, ws) {
           if (userId) {
             conn = addUserConnection(userId, ws, sessionId);
-            void syncWorkspaceAccess(userId, ws);
+            void closeIfSessionRevoked(ws, userId, sessionId, true).then(
+              (closed) => {
+                if (!closed) void syncWorkspaceAccess(userId, ws);
+              },
+              () => {
+                try {
+                  ws.close(1011, "Session check failed");
+                } catch {
+                  /* Already closed. */
+                }
+              },
+            );
           }
         },
         onMessage: handleWebSocketMessage,
@@ -1049,6 +1063,17 @@ export function createApp() {
               initiatorId,
               workspaceId,
               sessionId,
+            );
+            // Registered first, checked after: a revocation in between closes
+            // it here (TB-281, TB-274).
+            void closeIfSessionRevoked(ws, userId, sessionId, false).catch(
+              () => {
+                try {
+                  ws.close(1011, "Session check failed");
+                } catch {
+                  /* Already closed. */
+                }
+              },
             );
           }
         },

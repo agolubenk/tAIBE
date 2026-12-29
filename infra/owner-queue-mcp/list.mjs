@@ -35,7 +35,7 @@ export const QUIET_ANSWERS = new Set(['d-team-split']);
  * консоли: ownerAt — сохранение ответа (у старых документов — at), agentAt — последняя запись агента.
  */
 export function ownerAnswerUnread(c, id) {
-  if (!c || !(c.done || c.choice) || QUIET_ANSWERS.has(id)) return false;
+  if (!c || !(c.done || c.choice || c.clarify === true) || QUIET_ANSWERS.has(id)) return false;
   const agentAt = typeof c.agentAt === 'string' ? Date.parse(c.agentAt) : NaN;
   if (Number.isNaN(agentAt)) return true;
   const answeredAt = Date.parse(typeof c.ownerAt === 'string' ? c.ownerAt : c.at);
@@ -222,12 +222,28 @@ export function replyText(out, max = 100_000) {
 }
 
 /**
- * Ответ oq_put и oq_patch (OPS-18, AC-1): только то, что нужно для следующей правки, — {id, version, updatedAt}.
- * Документ целиком (у s-пункта с командами — до 12 КБ) агент перечитывает oq_get, если он ему нужен.
+ * Ответ oq_put и oq_patch (OPS-18, AC-1): только то, что нужно для следующей правки, — {id, version, updatedAt}
+ * и итоговый status строки работ, если он есть (SE-164). Документ целиком (у s-пункта с командами — до 12 КБ)
+ * агент перечитывает oq_get, если он ему нужен.
  */
 export function writeAck(doc) {
   if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return doc;
-  return { id: doc.id, version: doc.version, updatedAt: doc.updatedAt };
+  const status = doc.data && typeof doc.data === 'object' ? doc.data.status : undefined;
+  return { id: doc.id, version: doc.version, updatedAt: doc.updatedAt, ...(status !== undefined ? { status } : {}) };
+}
+
+/**
+ * Ответ oq_agent_status (SE-164): своя отметка коротко — {id, version, updatedAt, agentStatus, agentBy}, без ответа
+ * владельца и заметок; документ checks целиком — oq_get checks/<id>.
+ */
+export function statusAck(doc) {
+  if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return doc;
+  const d = doc.data && typeof doc.data === 'object' ? doc.data : {};
+  return {
+    ...writeAck(doc),
+    ...(d.agentStatus !== undefined ? { agentStatus: d.agentStatus } : {}),
+    ...(d.agentBy !== undefined ? { agentBy: d.agentBy } : {}),
+  };
 }
 
 // Поля data в кратком oq_get: что это за документ, чей он и в каком он состоянии. body, cmd, cmd2, after, options,

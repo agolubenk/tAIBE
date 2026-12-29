@@ -29,6 +29,9 @@ cp "$vps/compose.yml" "$vps/tls.conf.template" "$vps/backup.sh" \
   "$stage/$name/"
 mkdir "$stage/$name/seed"
 cp "$vps/seed/products.json" "$stage/$name/seed/"
+# TB-207: the product registry the app derives env from.
+mkdir "$stage/$name/instances"
+cp "$app"/../instances/*.json "$stage/$name/instances/"
 commit="$(git -C "$app" rev-parse --short HEAD)"
 git -C "$app" diff --quiet HEAD -- || commit="$commit+dirty"
 migrations="$(node -e "process.stdout.write(String(require(process.argv[1]).entries.length))" \

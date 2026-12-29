@@ -72,6 +72,16 @@ describe('изоляция: токен продукта A × документ B'
     expect(((await call(taibe, 'GET', '/history/items/taibe-d-1')).json?.events as unknown[]).length).toBe(1)
   })
 
+  // TB-335: клиент очереди отличает 404 консоли на неизвестный путь от 404 чужого документа.
+  it('неизвестный путь — 404 с code not_found, 404 чужого документа — без него', async () => {
+    const unknown = await app.request('/no-such-path')
+    expect(unknown.status).toBe(404)
+    expect(await unknown.json()).toEqual({ error: 'Не найдено', code: 'not_found' })
+    const foreign = await call(hr, 'GET', '/db/items/taibe-d-1')
+    expect(foreign.status).toBe(404)
+    expect(foreign.json?.code).toBeUndefined()
+  })
+
   it('запись в чужой документ — 404 до проверок версии и прав; ответ на чужой пункт — 404', async () => {
     expect((await call(hr, 'PATCH', '/db/items/taibe-d-1', { data: { title: 'чужое' }, ifVersion: 99 })).status).toBe(404)
     expect((await call(taibe, 'PATCH', '/db/checks/d-hr-1', { data: { agentStatus: 'doing' } })).status).toBe(404)
@@ -142,6 +152,25 @@ describe('продукт нового документа и id', () => {
     expect((await call(both, 'PUT', '/db/work/due-hr-helper', { data: due('d-hr-helper-due-20261115') })).json).toMatchObject({ product: 'hr-helper' })
     // Прежний id решения taibe — пространство HR: токен одного taibe его не пишет.
     expect((await call(taibe, 'PUT', '/db/items/d-taibe-due-20261115', { data: decision('x') })).status).toBe(404)
+  })
+
+  // TB-211: строки плана и фокус продукта называет сам id, а не только начало.
+  it('строка плана w-<slug>-… и work/focus-<slug> лежат в полосе slug, а не HR', async () => {
+    expect((await call(both, 'PUT', '/db/work/w-taibe-x', { data: { title: 'x', status: 'planned', cards: [] } })).json).toMatchObject({ product: 'taibe' })
+    expect((await call(both, 'PUT', '/db/work/focus-taibe', { data: { kind: 'focus', rows: [] } })).json).toMatchObject({ product: 'taibe' })
+    expect((await call(both, 'PUT', '/db/work/w-taibe-unplanned', { data: { status: 'doing', cards: [] } })).json).toMatchObject({ product: 'taibe' })
+    // Q-47: старые направления track-<slug>-… — тоже полоса slug.
+    expect((await call(both, 'PUT', '/db/work/track-taibe-goals', { data: { kind: 'track', name: 'Цели', order: 1 } })).json).toMatchObject({ product: 'taibe' })
+    expect((await call(both, 'PUT', '/db/work/track-taibe', { data: { kind: 'track', name: 'tAIBE', order: 1 } })).json).toMatchObject({ product: 'taibe' })
+    expect((await call(both, 'PUT', '/db/work/track-core', { data: { kind: 'track', name: 'Ядро', order: 2 } })).json).toMatchObject({ product: 'hr-helper' })
+    // HR остаётся прежним: w-… без префикса и focus-hr-helper.
+    expect((await call(both, 'PUT', '/db/work/w-n-a', { data: { title: 'A', status: 'planned', cards: [] } })).json).toMatchObject({ product: 'hr-helper' })
+    expect((await call(both, 'PUT', '/db/work/focus-hr-helper', { data: { kind: 'focus', rows: [] } })).json).toMatchObject({ product: 'hr-helper' })
+    // Токен одного taibe пишет свою строку и не видит HR-строку.
+    expect((await call(taibe, 'PUT', '/db/work/w-taibe-y', { data: { title: 'y', status: 'planned', cards: [] } })).status).toBe(200)
+    expect((await call(taibe, 'PUT', '/db/work/w-n-b', { data: { title: 'B', status: 'planned', cards: [] } })).status).toBe(404)
+    // Ответ по строке наследует её продукт.
+    expect((await call(both, 'PATCH', '/db/checks/w-taibe-x', { data: { agentStatus: 'doing' } })).json).toMatchObject({ product: 'taibe' })
   })
 })
 

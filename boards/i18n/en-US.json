@@ -1,6 +1,6 @@
 {
 	"common": {
-		"appName": "Kaneo",
+		"appName": "tAI-Boards",
 		"actions": {
 			"cancel": "Cancel",
 			"close": "Close",
@@ -96,7 +96,7 @@
 				"errorToast": "Failed to create project"
 			},
 			"createWorkspace": {
-				"breadcrumbKaneo": "KANEO",
+				"breadcrumbKaneo": "TAI-BOARDS",
 				"title": "Create a new workspace",
 				"description": "Create a new workspace by providing a name for your workspace.",
 				"namePlaceholder": "Workspace name",
@@ -182,7 +182,7 @@
 				"use_a_permanent_email_address_disposable_addresses_cannot_create_accounts_": "Use a permanent email address. Disposable addresses cannot create accounts."
 			},
 			"instanceStatusError": "Couldn't reach the server. Please retry in a moment.",
-			"heading": "Sign in to Kaneo",
+			"heading": "Sign in to tAI-Boards",
 			"submitPassword": "Sign in",
 			"invitation": {
 				"title": "{{inviterName}} invited you to {{workspaceName}}",
@@ -190,7 +190,7 @@
 				"description": "Sign in with the email that received the invitation. You'll join the workspace right after."
 			},
 			"footer": {
-				"newHere": "New to Kaneo?",
+				"newHere": "New to tAI-Boards?",
 				"createAccount": "Create an account",
 				"inviteOnly": "Accounts here are invite-only. Ask an admin for an invitation.",
 				"providerSignUp": "New here? Sign in with a provider above to create an account.",
@@ -248,7 +248,7 @@
 			"toggleMessage": "Already have an account?",
 			"toggleLink": "Sign in",
 			"instanceStatusError": "Couldn't reach the server. Please retry in a moment.",
-			"instanceAdminTitle": "Set up your Kaneo instance",
+			"instanceAdminTitle": "Set up your tAI-Boards instance",
 			"instanceAdminSubtitle": "This account becomes the instance administrator with full access.",
 			"heading": "Create your account",
 			"submitPassword": "Create account",
@@ -304,7 +304,7 @@
 				"acceptFailed": "Failed to accept invitation",
 				"acceptSuccess": "Invitation accepted! Welcome to the team."
 			},
-			"description": "{{inviterName}} invited you to this workspace on Kaneo.",
+			"description": "{{inviterName}} invited you to this workspace on tAI-Boards.",
 			"invitedBy": "Invited by",
 			"sentTo": "Sent to",
 			"signedInAs": "Signed in as",
@@ -312,7 +312,7 @@
 			"notNow": "Not now",
 			"join": "Join workspace",
 			"switchAccount": "Switch account",
-			"goToKaneo": "Go to Kaneo",
+			"goToKaneo": "Go to tAI-Boards",
 			"mismatch": {
 				"title": "Signed in with a different email",
 				"description": "This invitation was sent to {{invitedEmail}}. You're signed in as {{email}}."
@@ -331,7 +331,7 @@
 			}
 		},
 		"onboarding": {
-			"pageTitle": "Welcome to Kaneo",
+			"pageTitle": "Welcome to tAI-Boards",
 			"workspaceName": "Workspace name",
 			"workspaceNamePlaceholder": "e.g. Acme Inc, My Team",
 			"restrictedTitle": "You need an invitation",
@@ -379,7 +379,7 @@
 				},
 				"invite": {
 					"title": "Invite your team",
-					"description": "Kaneo works best with everyone in it. Open **Members** in the sidebar to invite people by email."
+					"description": "tAI-Boards works best with everyone in it. Open **Members** in the sidebar to invite people by email."
 				},
 				"integrations": {
 					"title": "Connect GitHub, GitLab or Gitea",
@@ -509,7 +509,7 @@
 		"device": {
 			"connect": {
 				"title": "Connect a device",
-				"description": "Enter the code shown in your terminal or app to link it to your Kaneo account.",
+				"description": "Enter the code shown in your terminal or app to link it to your tAI-Boards account.",
 				"label": "Device code",
 				"submit": "Continue",
 				"noCode": "No code yet? Start signing in from your app first.",
@@ -596,6 +596,7 @@
 				"offline": "No connection to the server. Check your network and try again.",
 				"rateLimited": "Too many tries. Wait a minute and try again.",
 				"rateLimitedFor": "Too many tries. Try again in {{seconds}} s.",
+				"rateLimitedForMinutes": "Too many tries. Try again in {{minutes}} min.",
 				"signedOut": "Your session has ended. Sign in again.",
 				"failed": "Couldn't confirm. Try again.",
 				"stillNotFresh": "The confirmation didn't apply. Try the action again.",
@@ -651,10 +652,10 @@
 		"syncRules": {
 			"title": "What syncs",
 			"sharedHint": "These rules apply to everyone using this project. Hiding advanced settings does not disable them.",
-			"outgoing": "Kaneo → repository",
-			"incoming": "Repository → Kaneo",
-			"outgoingHint": "Choose which Kaneo tasks can sync. Losing a matching label pauses both directions for an existing task.",
-			"incomingHint": "Choose which issues can be imported or create tasks. Use exact repository label names. Existing links follow the Kaneo task rule.",
+			"outgoing": "tAI-Boards → repository",
+			"incoming": "Repository → tAI-Boards",
+			"outgoingHint": "Choose which tAI-Boards tasks can sync. Losing a matching label pauses both directions for an existing task.",
+			"incomingHint": "Choose which issues can be imported or create tasks. Use exact repository label names. Existing links follow the tAI-Boards task rule.",
 			"all": "All tasks and issues",
 			"filtered": "Only matching labels",
 			"any": "Any selected label",
@@ -697,7 +698,7 @@
 			"closed": "Closed",
 			"noDescription": "No description",
 			"useRepository": "Keep repository values",
-			"useKaneo": "Keep Kaneo values",
+			"useKaneo": "Keep tAI-Boards values",
 			"exportPending": "Export matching tasks",
 			"inactiveHint": "This integration is paused. No tasks will be exported until it is reactivated.",
 			"allIssues": "All issues",
@@ -707,10 +708,10 @@
 			"issuesLabelled": "Issues labelled",
 			"joinAnd": "and",
 			"joinOr": "or",
-			"kaneoToProvider": "Kaneo to {{provider}}",
+			"kaneoToProvider": "tAI-Boards to {{provider}}",
 			"pausedSummary_one": "{{count}} task stopped syncing because it no longer matched the sync rules.",
 			"pausedSummary_other": "{{count}} tasks stopped syncing because they no longer matched the sync rules.",
-			"providerToKaneo": "{{provider}} to Kaneo",
+			"providerToKaneo": "{{provider}} to tAI-Boards",
 			"reviewPaused": "Review",
 			"tasksLabelled": "Tasks labelled"
 		},
@@ -723,7 +724,7 @@
 		"apiKeys": "API keys",
 		"adminUsers": {
 			"title": "Users",
-			"subtitle": "Everyone with an account on this Kaneo instance.",
+			"subtitle": "Everyone with an account on this tAI-Boards instance.",
 			"directoryTitle": "All users",
 			"searchCount_one": "{{count}} matching user",
 			"searchCount_other": "{{count}} matching users",
@@ -801,7 +802,7 @@
 		},
 		"adminWorkspaces": {
 			"title": "Workspaces",
-			"subtitle": "Every workspace on this Kaneo instance, including ones you don't belong to.",
+			"subtitle": "Every workspace on this tAI-Boards instance, including ones you don't belong to.",
 			"directoryTitle": "All workspaces",
 			"searchCount_one": "{{count}} matching workspace",
 			"searchCount_other": "{{count}} matching workspaces",
@@ -880,7 +881,7 @@
 		},
 		"adminNotebookModel": {
 			"title": "Notebook model",
-			"subtitle": "One model, key and daily limit for every workspace on this instance.",
+			"subtitle": "The models, keys and daily limit for every workspace on this instance.",
 			"loadError": "Could not load the model settings.",
 			"retry": "Try again",
 			"fields": {
@@ -894,6 +895,10 @@
 				"model": {
 					"label": "Answer model",
 					"hint": "For example openai/gpt-4o-mini. Without a model, answers come as sources only."
+				},
+				"models": {
+					"label": "OpenRouter fallback models",
+					"hint": "Up to 3 names, separated by commas. OpenRouter tries them itself, in this order, when the answer model does not reply."
 				},
 				"embedModel": {
 					"label": "Embedding model",
@@ -921,6 +926,58 @@
 				"noEncryptionKey": "The server has no settings encryption key, so a key cannot be saved here. The server's operator creates secrets/settings_key with 32 or more random characters (for example from openssl rand -base64 32) and restarts the app.",
 				"fileWithheld": "The server's key file is meant for the server's own API address and is not sent to the address set above. Save a key for this address here."
 			},
+			"chain": {
+				"title": "Order of models",
+				"description": "If a model does not reply, the next one is tried. The daily limit is shared by all of them.",
+				"main": "Main model, set above · {{host}}",
+				"noModel": "No model",
+				"fallbacks": "OpenRouter fallbacks: {{models}}",
+				"calls_one": "{{count}} request today",
+				"calls_other": "{{count}} requests today",
+				"countedAt": "Same model as in place {{position}}: its requests are counted there",
+				"fails": "failed since the server started: {{fails}}",
+				"skipped": "Not in use: a model and a key are needed.",
+				"empty": "There are no other models yet. If the main one does not reply, answers come as sources only.",
+				"add": "Add model",
+				"full": "The list is full: up to {{max}} models after the main one.",
+				"moveUp": "Move up: {{model}}",
+				"moveDown": "Move down: {{model}}",
+				"moved": "{{model}} is now in place {{position}} of {{total}}",
+				"actions": "Actions for {{model}}",
+				"edit": "Edit",
+				"removeTitle": "Remove {{model}}?",
+				"removeDescription": "The model leaves the list. If it has a saved key, the key is deleted and has to be entered again to bring the model back.",
+				"form": {
+					"addTitle": "Add model",
+					"editTitle": "Edit model",
+					"addDescription": "A new model goes to the end of the list.",
+					"editDescription": "The change applies to the next request.",
+					"baseUrl": {
+						"label": "API address",
+						"hint": "An https address of an OpenAI-compatible API, for example https://openrouter.ai/api/v1."
+					},
+					"model": {
+						"label": "Model",
+						"hint": "The name this API knows, for example openai/gpt-4o-mini."
+					},
+					"models": {
+						"label": "OpenRouter fallback models",
+						"hint": "Up to 3 names, separated by commas."
+					},
+					"key": {
+						"label": "Key",
+						"hint": "Stored encrypted and never shown again. Without a key the model is skipped, unless the server's key file fits this address.",
+						"keepHint": "A key is saved. Leave the field empty to keep it."
+					},
+					"removeKey": "Remove the saved key"
+				},
+				"keyStatus": {
+					"settings": "Key saved",
+					"file": "Key from the server's file",
+					"missing": "No key",
+					"unreadable": "The key cannot be opened, enter it again"
+				}
+			},
 			"usage": {
 				"title": "Today",
 				"total": "{{count}} of {{max}} model requests today",
@@ -934,13 +991,17 @@
 			},
 			"validation": {
 				"baseUrl": "Enter a full https address, for example https://openrouter.ai/api/v1.",
-				"dailyMax": "Enter a whole number from 0 to {{max}}."
+				"dailyMax": "Enter a whole number from 0 to {{max}}.",
+				"model": "Enter the model name.",
+				"models": "Enter up to {{max}} model names, separated by commas.",
+				"keyForNewAddress": "The saved key is tied to the previous address. Enter a key for the new one or remove the saved key."
 			},
 			"toast": {
 				"saved": "Model settings saved",
 				"saveError": "Could not save the model settings",
 				"noEncryptionKey": "The key was not saved: the server has no settings encryption key.",
-				"keyForOldAddress": "The saved key is tied to the previous API address. Remove the key, change the address, then save the key again."
+				"keyForOldAddress": "The saved key is tied to the previous API address. Remove the key, change the address, then save the key again.",
+				"chainChanged": "Nothing was saved: the list was changed in another window. Check the new list and try again."
 			}
 		},
 		"informationPage": {
@@ -1001,7 +1062,7 @@
 		"notificationsPage": {
 			"pageTitle": "Notifications",
 			"title": "Notifications",
-			"subtitle": "What Kaneo tells you about, and where it reaches you.",
+			"subtitle": "What tAI-Boards tells you about, and where it reaches you.",
 			"statusConnected": "Connected",
 			"statusPaused": "Paused",
 			"emailTitle": "Email",
@@ -1034,7 +1095,7 @@
 			"webhookUrlPlaceholder": "https://example.com/webhooks/kaneo",
 			"webhookSecretPlaceholder": "Optional shared secret",
 			"webhookSecretHintConfigured": "A signing secret is already configured ({{masked}}). Enter a new one to replace it.",
-			"webhookSecretHintOptional": "Kaneo signs the request body when a secret is set.",
+			"webhookSecretHintOptional": "tAI-Boards signs the request body when a secret is set.",
 			"connectWebhook": "Connect webhook",
 			"eventPreferencesTitle": "Notify me about",
 			"eventPreferencesDescription": "Your own comments, mentions, and status changes never notify you.",
@@ -1080,7 +1141,7 @@
 			"reminderLeadTimeUnitDaysBefore_one": "day before",
 			"reminderLeadTimeUnitDaysBefore_other": "days before",
 			"channelsTitle": "Channels",
-			"channelsDescription": "Notifications always show in Kaneo. Connect a channel to get them somewhere else too.",
+			"channelsDescription": "Notifications always show in tAI-Boards. Connect a channel to get them somewhere else too.",
 			"statusOn": "On",
 			"emailToggleLabel": "Send notifications by email",
 			"connect": "Connect",
@@ -1097,7 +1158,7 @@
 			"workspacesTitle": "Workspaces",
 			"workspacesDescription": "Choose which workspaces and projects can use your channels.",
 			"statusSending": "Sending",
-			"onlyInKaneo": "Only in Kaneo",
+			"onlyInKaneo": "Only in tAI-Boards",
 			"projectCount_one": "{{count}} project",
 			"projectCount_other": "{{count}} projects",
 			"ruleSummary": "{{channels}} · {{projects}}",
@@ -1116,12 +1177,12 @@
 			"save": "Save",
 			"stopSending": "Stop sending",
 			"stopSendingTitle": "Stop sending from {{workspaceName}}?",
-			"stopSendingDescription": "Notifications from this workspace will only show in Kaneo.",
+			"stopSendingDescription": "Notifications from this workspace will only show in tAI-Boards.",
 			"stopping": "Stopping..."
 		},
 		"preferencesPage": {
 			"title": "Preferences",
-			"subtitle": "How Kaneo looks and works for you.",
+			"subtitle": "How tAI-Boards looks and works for you.",
 			"appearanceTitle": "General",
 			"theme": "Theme",
 			"selectTheme": "Select a theme",
@@ -1158,7 +1219,7 @@
 		"developerPage": {
 			"pageTitle": "API keys",
 			"title": "API keys",
-			"subtitle": "Let scripts, the CLI, and MCP clients use Kaneo as you.",
+			"subtitle": "Let scripts, the CLI, and MCP clients use tAI-Boards as you.",
 			"unnamedKey": "Unnamed",
 			"newKey": "New key",
 			"keysTitle": "Keys",
@@ -1508,7 +1569,7 @@
 		"workspaceImport": {
 			"pageTitle": "Import",
 			"title": "Import",
-			"subtitle": "Bring your projects from another tool into {{workspace}}. Kaneo only reads from the source.",
+			"subtitle": "Bring your projects from another tool into {{workspace}}. tAI-Boards only reads from the source.",
 			"opensInNewTab": "(opens in a new tab)",
 			"retry": "Try again",
 			"notAllowed": {
@@ -1541,8 +1602,8 @@
 					"intro": "Each PLANKA board becomes a project, with its lists as columns."
 				},
 				"kaneo": {
-					"pickerName": "Another Kaneo",
-					"description": "Move projects between Kaneo Cloud and a self-hosted instance.",
+					"pickerName": "Another tAI-Boards",
+					"description": "Move projects between tAI-Boards Cloud and a self-hosted instance.",
 					"intro": "Projects from every workspace the key can see. Each one you pick is copied here."
 				},
 				"notion": {
@@ -1579,7 +1640,7 @@
 			"connect": {
 				"title": "Import from {{source}}",
 				"sectionTitle": "Connect",
-				"sectionDescription": "Kaneo only reads from {{source}}. The key is used for this import and never stored.",
+				"sectionDescription": "tAI-Boards only reads from {{source}}. The key is used for this import and never stored.",
 				"cancel": "Cancel",
 				"continue": "Continue",
 				"whereToFind": "Where to find it",
@@ -1613,7 +1674,7 @@
 				"apiKeyLabel": "API key",
 				"apiKeyDescription": "In a Power-Up you own, open the Trello Auth tab and generate an API key (not the OAuth 2.0 tab) at",
 				"apiKeyPlaceholder": "Paste API key",
-				"authorizeLabel": "Authorize Kaneo",
+				"authorizeLabel": "Authorize tAI-Boards",
 				"authorizeDescription": "Opens Trello in a new tab. Read only, expires after a day.",
 				"authorizeNeedsKey": "Enter the API key first. Read only, expires after a day.",
 				"authorizeButton": "Authorize on Trello",
@@ -1645,10 +1706,10 @@
 				"adminTip": "Use a PLANKA admin account. PLANKA only shows email addresses to admins, and card members are matched to people here by email."
 			},
 			"kaneo": {
-				"urlLabel": "Kaneo URL",
+				"urlLabel": "tAI-Boards URL",
 				"urlDescription": "The instance you are moving from.",
 				"apiKeyLabel": "API key",
-				"apiKeyDescription": "In that Kaneo, open Settings, then API Keys.",
+				"apiKeyDescription": "In that tAI-Boards, open Settings, then API Keys.",
 				"apiKeyPlaceholder": "Paste API key"
 			},
 			"select": {
@@ -2007,11 +2068,11 @@
 				"removeError": "Failed to remove GitHub integration",
 				"issuesImported": "Issues imported successfully",
 				"importError": "Failed to import issues",
-				"commentOnEnabled": "Kaneo will comment with a task link on new issues",
+				"commentOnEnabled": "tAI-Boards will comment with a task link on new issues",
 				"commentOnDisabled": "Task link comments on new issues are turned off",
 				"settingsUpdateError": "Failed to update GitHub integration"
 			},
-			"commentTaskLinkTitle": "Comment a Kaneo link on new issues",
+			"commentTaskLinkTitle": "Comment a tAI-Boards link on new issues",
 			"commentTaskLinkHint": "So people on GitHub can jump to the task.",
 			"updatePermissions": "Update permissions",
 			"installGithubApp": "Install GitHub App",
@@ -2028,9 +2089,9 @@
 			"linkAccountTitle": "Link your GitHub account",
 			"linkGithub": "Link GitHub",
 			"linked": "Linked",
-			"verifyMissingPermissions": "The Kaneo GitHub App is missing permissions: {{list}}.",
-			"verifyNotInstalled": "The Kaneo GitHub App isn't installed on this repository.",
-			"verifyReady": "The Kaneo GitHub App is installed with the permissions it needs.",
+			"verifyMissingPermissions": "The tAI-Boards GitHub App is missing permissions: {{list}}.",
+			"verifyNotInstalled": "The tAI-Boards GitHub App isn't installed on this repository.",
+			"verifyReady": "The tAI-Boards GitHub App is installed with the permissions it needs.",
 			"workflowHint": "Move tasks when pull requests open or merge in",
 			"workflowLink": "Workflow"
 		},
@@ -2048,13 +2109,13 @@
 				"removeError": "Failed to remove Gitea integration",
 				"issuesImported": "Issues imported successfully",
 				"importError": "Failed to import issues",
-				"commentOnEnabled": "Kaneo will comment with a task link on new issues",
+				"commentOnEnabled": "tAI-Boards will comment with a task link on new issues",
 				"commentOnDisabled": "Task link comments on new issues are turned off",
 				"settingsUpdateError": "Failed to update Gitea integration"
 			},
-			"commentTaskLinkTitle": "Comment a Kaneo link on new issues",
+			"commentTaskLinkTitle": "Comment a tAI-Boards link on new issues",
 			"commentTaskLinkHint": "So people on Gitea can jump to the task.",
-			"webhookHint": "Add this webhook in the repository settings so changes come back to Kaneo.",
+			"webhookHint": "Add this webhook in the repository settings so changes come back to tAI-Boards.",
 			"baseUrlLabel": "Gitea URL",
 			"tokenLabel": "Personal access token",
 			"tokenPlaceholder": "Paste token",
@@ -2082,13 +2143,13 @@
 				"removeError": "Failed to remove GitLab integration",
 				"issuesImported": "Issues imported successfully",
 				"importError": "Failed to import issues",
-				"commentOnEnabled": "Kaneo will comment with a task link on issues opened in GitLab",
+				"commentOnEnabled": "tAI-Boards will comment with a task link on issues opened in GitLab",
 				"commentOnDisabled": "Task link comments on issues opened in GitLab are turned off",
 				"settingsUpdateError": "Failed to update GitLab integration"
 			},
-			"commentTaskLinkTitle": "Comment a Kaneo link on issues opened in GitLab",
+			"commentTaskLinkTitle": "Comment a tAI-Boards link on issues opened in GitLab",
 			"commentTaskLinkHint": "So people on GitLab can jump to the task.",
-			"webhookHint": "Add this webhook in the project settings so changes come back to Kaneo.",
+			"webhookHint": "Add this webhook in the project settings so changes come back to tAI-Boards.",
 			"baseUrlLabel": "GitLab URL",
 			"tokenTypeLabel": "Token type",
 			"tokenTypePrivate": "Personal, project or group access token",
@@ -2180,10 +2241,10 @@
 			},
 			"webhookLabel": "Endpoint URL",
 			"webhookPlaceholder": "https://example.com/webhooks/kaneo",
-			"webhookHint": "Kaneo sends POST requests with a JSON payload for each enabled event.",
+			"webhookHint": "tAI-Boards sends POST requests with a JSON payload for each enabled event.",
 			"secretLabel": "Signing secret",
 			"secretPlaceholder": "Shared secret",
-			"secretHint": "Kaneo signs each request with it and sends the digest in the X-Kaneo-Signature header.",
+			"secretHint": "tAI-Boards signs each request with it and sends the digest in the X-Kaneo-Signature header.",
 			"secretHintConfigured": "Current secret: {{secret}}. Paste a new one to replace it.",
 			"eventsTitle": "Send when",
 			"events": {
@@ -2206,7 +2267,7 @@
 			"reminderLeadTimeBefore": "Send reminders",
 			"reminderLeadTimeAfter": "hours before a task is due",
 			"disconnectTitle": "Disconnect webhook?",
-			"disconnectDescription": "Kaneo stops sending events and removes the saved endpoint and secret."
+			"disconnectDescription": "tAI-Boards stops sending events and removes the saved endpoint and secret."
 		},
 		"telegramIntegration": {
 			"validation": {
@@ -2239,7 +2300,7 @@
 		},
 		"repositoryBrowser": {
 			"title": "Choose a repository",
-			"description": "Repositories the Kaneo GitHub App can see.",
+			"description": "Repositories the tAI-Boards GitHub App can see.",
 			"searchPlaceholder": "Search repositories",
 			"loadError": "Couldn't load repositories.",
 			"tryAgain": "Retry",
@@ -2308,13 +2369,30 @@
 			"adding": "Adding...",
 			"empty": "No resources linked to this task.",
 			"remove": "Remove {{title}}",
-			"removeError": "Failed to remove the resource link."
+			"removeError": "Failed to remove the resource link.",
+			"review": {
+				"request": "Request an AI review of {{title}}",
+				"requestHint": "Request an AI review",
+				"retryHint": "Request the AI review again",
+				"running": "AI review running",
+				"done": "AI run ended {{time}} — see the PR",
+				"forkOnly": "Only PRs from the repository",
+				"errorRunning": "An AI review is already running.",
+				"errorFork": "AI reviews run only for PRs from the repository.",
+				"errorClosed": "This pull request is closed.",
+				"errorNotFound": "The connected repository has no such pull request.",
+				"errorNotPullRequest": "This link is not a pull request.",
+				"errorAppMissing": "The GitHub App is not installed for this repository.",
+				"errorUnavailable": "GitHub did not answer. Try again in a minute.",
+				"errorOwnerOnly": "Only the instance owner can ask for an AI review.",
+				"errorGeneric": "Failed to request an AI review."
+			}
 		},
 		"security": "Security",
 		"securityPage": {
 			"pageTitle": "Security",
 			"title": "Security",
-			"subtitle": "How you sign in to Kaneo.",
+			"subtitle": "How you sign in to tAI-Boards.",
 			"sectionTitle": "Sign-in",
 			"currentPassword": "Current password",
 			"newPassword": "New password",
@@ -2383,14 +2461,14 @@
 		"billing": {
 			"pageTitle": "Billing",
 			"subtitle": "Your plan for {{workspace}}.",
-			"disabled": "Billing isn't enabled on this instance. Self-hosted Kaneo includes every feature, free forever.",
+			"disabled": "Billing isn't enabled on this instance. Self-hosted tAI-Boards includes every feature, free forever.",
 			"currentPlan": {
 				"title": "Current plan"
 			},
 			"foundingFree": {
 				"title": "Founding Free",
 				"badge": "Free",
-				"description": "This workspace has free access to Kaneo Cloud as an early supporter. Thank you for being here from the start."
+				"description": "This workspace has free access to tAI-Boards Cloud as an early supporter. Thank you for being here from the start."
 			},
 			"seats_one": "{{count}} seat",
 			"seats_other": "{{count}} seats",
@@ -2503,7 +2581,7 @@
 			"disconnect": "Disconnect",
 			"disconnecting": "Disconnecting…",
 			"disconnectTitle": "Disconnect {{provider}}?",
-			"disconnectDescription": "Kaneo stops posting to {{provider}} and removes the saved settings.",
+			"disconnectDescription": "tAI-Boards stops posting to {{provider}} and removes the saved settings.",
 			"retry": "Retry"
 		},
 		"codeHosting": {
@@ -3666,11 +3744,17 @@
 			"lease": {
 				"free": "Nobody is working on it now",
 				"holder": "Held by",
-				"until": "Until"
+				"step": "Doing",
+				"until": "Until",
+				"release": "Release for a minute",
+				"releaseRequested": "Lease ends in at most a minute",
+				"releaseFree": "Nobody holds the card now",
+				"releaseError": "Could not ask to release the lease"
 			},
 			"worker": {
 				"label": "Who works on the card",
 				"holding": "{{name}} is on it",
+				"holdingStep": "{{name}}: {{step}}",
 				"holdingUntil": "Holds the card until {{time}}",
 				"session": "{{name}}: {{step}}",
 				"sessionAt": "Last update {{time}}",
@@ -3738,7 +3822,8 @@
 				"matched": {
 					"id": "card id",
 					"key": "card key",
-					"queue": "queue item"
+					"queue": "queue item",
+					"backlog": "Backlog ID"
 				}
 			},
 			"historyField": {
@@ -3877,14 +3962,14 @@
 	},
 	"invitations": {
 		"email": {
-			"subject": "{{inviterName}} invited you to join {{workspaceName}} on Kaneo",
-			"preview": "You're invited to {{workspaceName}} on Kaneo",
+			"subject": "{{inviterName}} invited you to join {{workspaceName}} on tAI-Boards",
+			"preview": "You're invited to {{workspaceName}} on tAI-Boards",
 			"title": "Join {{workspaceName}}",
-			"subtitle": "{{inviterName}} ({{inviterEmail}}) invited you to collaborate in Kaneo.",
+			"subtitle": "{{inviterName}} ({{inviterEmail}}) invited you to collaborate in tAI-Boards.",
 			"cta": "Accept invitation",
 			"sameEmail": "You can accept with the same email that received this message.",
 			"ignore": "If this wasn't expected, you can safely ignore this email.",
-			"footer": "Kaneo workspace invitation",
+			"footer": "tAI-Boards workspace invitation",
 			"details": {
 				"title": "Invitation details",
 				"sentTo": "Sent to",
@@ -4079,7 +4164,25 @@
 				"toApprovals": "All requests",
 				"denied": "Refused in the last day",
 				"deniedEmpty": "Nothing was refused in the last day.",
-				"toJournal": "Open the feed"
+				"toJournal": "Open the feed",
+				"bugBalance": {
+					"title": "Bug balance",
+					"open_one": "{{count}} open bug",
+					"open_other": "{{count}} open bugs",
+					"week": "{{growth}} in 7 days ({{created}} new, {{closed}} closed)",
+					"limit": "limit {{limit}}",
+					"noLimit": "no limit",
+					"over": "Limit reached",
+					"overHint": "Take bugs before new features.",
+					"edit": "Change limits",
+					"openLabel": "Open bugs",
+					"growthLabel": "Growth in 7 days",
+					"hint": "An empty field means no limit. New features are not blocked.",
+					"invalid": "Enter a whole number from 1 to {{max}}, or leave the field empty.",
+					"save": "Save",
+					"saved": "Bug limits saved",
+					"saveError": "Could not save the bug limits"
+				}
 			},
 			"permanent": {
 				"lanes": {
@@ -4251,6 +4354,30 @@
 					"applied": "Applied",
 					"failed": "Not applied: {{reason}}"
 				},
+				"failCode": {
+					"queue_item_changed": "the queue item changed, the answer was not accepted",
+					"target_gone": "the card is gone or in another space",
+					"target_felled": "the card is felled",
+					"card_is_closed": "the card is already in the logs, there is no way back",
+					"card_not_closed": "the card is already in work",
+					"status_gone": "that status is gone from the project, a new request is needed",
+					"status_not_closing": "the status no longer closes the card, a new request is needed",
+					"status_closes": "the status now closes the card, a new request is needed",
+					"params_mismatch": "the request parameters did not match what you saw",
+					"params_missing": "the request is missing parameters",
+					"label_gone": "the label is gone",
+					"label_deleting": "the label is being deleted",
+					"unknown_action": "unknown action",
+					"http_400": "the card rejected the parameters",
+					"http_403": "the space owner has no rights for this action",
+					"http_404": "the card, label or assignee is gone",
+					"http_409": "the card did not take the change (status or label conflict)",
+					"http_410": "the card is felled",
+					"reverted": "the change was reverted by a migration",
+					"apply_deferred": "the change could not be applied after several tries",
+					"unknown": "the card did not take the change",
+					"details": "Details"
+				},
 				"failReason": "Not applied: {{reason}}",
 				"doneReason": "No done entry: {{reason}}"
 			},
@@ -4376,6 +4503,59 @@
 					"notFound": "This document is no longer in the queue.",
 					"unavailable": "The ops console did not answer. Try again later."
 				}
+			},
+			"actorRollback": {
+				"open": "Roll back the edits of {{name}}",
+				"title": "Edits of {{name}}",
+				"description": "Puts back what this actor changed in the workspace in the chosen period, card by card. A change someone else made since stays.",
+				"workspace": "Workspace: {{name}}",
+				"cardGone": "a card that is gone or closed to you",
+				"period": {
+					"label": "Period",
+					"hour": "1 hour",
+					"day": "24 hours",
+					"week": "7 days",
+					"all": "All time",
+					"confirmAll": "All time also rolls back the actor's honest work before the leak. Show the plan for all time?",
+					"confirmAllYes": "Show all time",
+					"confirmAllNo": "Cancel"
+				},
+				"plan": {
+					"empty": "The actor did nothing here in this period.",
+					"tooLarge": "Over 2,000 edits in this period: pick a shorter one.",
+					"ownerOnly": "Only the owner rolls back an actor's edits.",
+					"unchecked": "A bearer session is not checked: sign it out before the rollback, or the edits it makes meanwhile stay.",
+					"toRevert_one": "{{count}} edit to roll back",
+					"toRevert_other": "{{count}} edits to roll back",
+					"cards_one": "on {{count}} card",
+					"cards_other": "on {{count}} cards",
+					"already": "Already rolled back: {{n}}",
+					"conflict": "Changed by someone else since, these stay: {{n}}",
+					"fixed": "Cannot be rolled back (project, Notion): {{n}}",
+					"approvals": "Open requests for «yes», the rollback rejects them: {{n}}",
+					"comments": "Comments, they stay: {{n}}",
+					"elsewhere": "Edits in other workspaces, they stay: {{n}}",
+					"truncated": "The plan shows the first 500 edits. Pick a shorter period to see them all.",
+					"conflictsTitle": "Changed by someone else since",
+					"created": "Cards the actor created (listed, not deleted): {{n}}",
+					"more": "and {{n}} more"
+				},
+				"run": {
+					"start_one": "Roll back {{count}} edit",
+					"start_other": "Roll back {{count}} edits",
+					"running": "Rolling back…",
+					"progressLabel": "Rollback progress",
+					"progress": "Rolled back {{done}} of {{total}}",
+					"continue": "Continue",
+					"done": "Done. Rolled back: {{reverted}}, kept as changed by others: {{conflict}}, failed: {{failed}}.",
+					"stopped": "The rollback stopped: {{error}}. What went back stays; «Continue» goes on from here.",
+					"changed": "The plan changed: the actor made another edit. Here is the new plan; check it and start again.",
+					"refused": "The actor is on again, the rollback is refused. Turn it off and start again.",
+					"stuck": "The last portion rolled nothing back. The cards below did not go back; fix them by hand.",
+					"active": "The actor is on: during a rollback it would go on writing.",
+					"disable": "Turn it off",
+					"failedTitle": "Cards not rolled back"
+				}
 			}
 		},
 		"notebook": {
@@ -4456,7 +4636,7 @@
 					"label": "Link or GitHub pull request",
 					"placeholder": "https://… or https://github.com/owner/repo/pull/12",
 					"submit": "Add",
-					"hint": "A web page (HTML, Markdown or plain text, up to 2 MB) is read once; a pull request comes through the GitHub App with its discussion. Adding the same link again refreshes it. PDF is not supported yet."
+					"hint": "A web page (HTML, Markdown or plain text, up to 2 MB) or a PDF (up to 10 MB) is read once; a pull request comes through the GitHub App with its discussion. Adding the same link again refreshes it."
 				},
 				"refresh": "Refresh {{title}}",
 				"remove": "Remove {{title}}",
@@ -4478,10 +4658,12 @@
 					"LINK_TOO_MANY_REDIRECTS": "The link redirects too many times.",
 					"LINK_TIMEOUT": "The page did not answer within 10 seconds.",
 					"LINK_UPSTREAM_STATUS": "The page answered with an error.",
-					"LINK_TOO_LARGE": "The page is too large for the notebook (2 MB, 500 000 characters of text).",
-					"LINK_CONTENT_TYPE": "Only HTML, Markdown and plain text pages can be added.",
-					"LINK_PDF_UNSUPPORTED": "PDF links are not supported yet.",
-					"LINK_EMPTY": "The page has no text to add; it may need JavaScript to show it.",
+					"LINK_TOO_LARGE": "The page is too large for the notebook (2 MB; PDF up to 10 MB; 500 000 characters of text).",
+					"LINK_CONTENT_TYPE": "Only HTML, Markdown, plain text and PDF pages can be added.",
+					"LINK_PDF_ENCRYPTED": "This PDF is password-protected. Remove the password and add it again.",
+					"LINK_PDF_INVALID": "The PDF is damaged and its text could not be read.",
+					"LINK_PDF_TIMEOUT": "The PDF took too long to read.",
+					"LINK_EMPTY": "The page has no text to add; it may need JavaScript to show it or be an image-only PDF.",
 					"LINK_BUSY": "Too many links are loading right now. Try again in a few seconds.",
 					"PR_INVALID_URL": "Enter a GitHub pull request link, such as https://github.com/owner/repo/pull/12.",
 					"PR_REPO_NOT_LINKED": "This repository is not linked to a project every member of the workspace can open.",
@@ -4546,7 +4728,10 @@
 				"left_other": "Left for per-item review: {{count}} drafts",
 				"changed": "Nothing was approved: since the list loaded, some drafts changed, were decided, or no longer match a version you approved. The list is refreshed; check it and try again.",
 				"error": "Could not approve the matching drafts."
-			}
+			},
+			"rollbackPushedFailed": "The version was rolled back, but the push to the repository failed: the repository still has the newer version.",
+			"rollbackPushReason": "Reason: {{reason}}",
+			"rollbackFailed": "The rollback did not run."
 		}
 	},
 	"team": {
@@ -4669,42 +4854,42 @@
 	},
 	"press": {
 		"title": "Press kit",
-		"headline": "Kaneo press kit",
-		"intro": "Kaneo logos and product screenshots for articles, videos, and other media.",
-		"description": "Kaneo press resources: product information, logos, screenshots, and contact details for journalists and creators.",
+		"headline": "tAI-Boards press kit",
+		"intro": "tAI-Boards logos and product screenshots for articles, videos, and other media.",
+		"description": "tAI-Boards press resources: product information, logos, screenshots, and contact details for journalists and creators.",
 		"downloadKit": "Download all assets",
-		"boilerplateTitle": "About Kaneo",
-		"boilerplate": "Kaneo is an open-source project management platform created by Andrej Acevski. Teams can organize tasks in board and list views, assign work, set priorities and due dates, and connect GitHub. Kaneo is available under the MIT license for self-hosting, or as a managed service through Kaneo Cloud.",
+		"boilerplateTitle": "About tAI-Boards",
+		"boilerplate": "tAI-Boards is an open-source project management platform created by Andrej Acevski. Teams can organize tasks in board and list views, assign work, set priorities and due dates, and connect GitHub. tAI-Boards is available under the MIT license for self-hosting, or as a managed service through tAI-Boards Cloud.",
 		"logosTitle": "Logos",
 		"darkLogo": "Dark wordmark",
-		"darkLogoAlt": "Dark Kaneo logo on a light background",
+		"darkLogoAlt": "Dark tAI-Boards logo on a light background",
 		"darkLogoDetail": "SVG",
 		"lightLogo": "Light wordmark",
-		"lightLogoAlt": "Light Kaneo logo on a dark background",
+		"lightLogoAlt": "Light tAI-Boards logo on a dark background",
 		"lightLogoDetail": "SVG",
 		"icon": "App icon",
-		"iconAlt": "Kaneo app icon",
+		"iconAlt": "tAI-Boards app icon",
 		"iconDetail": "PNG, 512 × 512",
 		"download": "Download",
 		"screenshotsTitle": "Screenshots",
 		"lightScreenshot": "Board (light)",
-		"lightScreenshotAlt": "Kaneo board in light theme, with task cards arranged by status",
+		"lightScreenshotAlt": "tAI-Boards board in light theme, with task cards arranged by status",
 		"darkScreenshot": "Board (dark)",
-		"darkScreenshotAlt": "Kaneo board in dark theme, with task cards arranged by status",
+		"darkScreenshotAlt": "tAI-Boards board in dark theme, with task cards arranged by status",
 		"lightListScreenshot": "List (light)",
-		"lightListScreenshotAlt": "Kaneo task list in light theme, grouped by status with assignees, priorities, labels, and due dates",
+		"lightListScreenshotAlt": "tAI-Boards task list in light theme, grouped by status with assignees, priorities, labels, and due dates",
 		"darkListScreenshot": "List (dark)",
-		"darkListScreenshotAlt": "Kaneo task list in dark theme, grouped by status with assignees, priorities, labels, and due dates",
+		"darkListScreenshotAlt": "tAI-Boards task list in dark theme, grouped by status with assignees, priorities, labels, and due dates",
 		"lightTimelineScreenshot": "Timeline (light)",
-		"lightTimelineScreenshotAlt": "Kaneo Gantt timeline in light theme, showing scheduled tasks and their durations",
+		"lightTimelineScreenshotAlt": "tAI-Boards Gantt timeline in light theme, showing scheduled tasks and their durations",
 		"darkTimelineScreenshot": "Timeline (dark)",
-		"darkTimelineScreenshotAlt": "Kaneo Gantt timeline in dark theme, showing scheduled tasks and their durations",
+		"darkTimelineScreenshotAlt": "tAI-Boards Gantt timeline in dark theme, showing scheduled tasks and their durations",
 		"lightTaskScreenshot": "Task details (light)",
-		"lightTaskScreenshotAlt": "Kaneo task details in light theme, with a description, checklist, team comment, and task properties",
+		"lightTaskScreenshotAlt": "tAI-Boards task details in light theme, with a description, checklist, team comment, and task properties",
 		"darkTaskScreenshot": "Task details (dark)",
-		"darkTaskScreenshotAlt": "Kaneo task details in dark theme, with a description, checklist, team comment, and task properties",
+		"darkTaskScreenshotAlt": "tAI-Boards task details in dark theme, with a description, checklist, team comment, and task properties",
 		"contactTitle": "Press enquiries",
-		"contactBody": "Contact the Kaneo team for product questions, interviews, or additional materials.",
+		"contactBody": "Contact the tAI-Boards team for product questions, interviews, or additional materials.",
 		"usageContrast": "Choose the light wordmark for dark backgrounds and the dark wordmark for light backgrounds.",
 		"usageProportions": "Keep the original proportions and colours, without stretching or adding effects.",
 		"usageSpace": "Leave enough space around the logo to keep it clear and readable."
@@ -4714,20 +4899,20 @@
 			"ciSponsor": "Partners"
 		},
 		"founder": {
-			"title": "Why Kaneo exists",
-			"intro": "I'm Andrej, and I created Kaneo because I was tired of project management tools that got in the way more than they helped. After years of using bloated, overcomplicated platforms that distracted from actual work, I knew there had to be a better way.",
+			"title": "Why tAI-Boards exists",
+			"intro": "I'm Andrej, and I created tAI-Boards because I was tired of project management tools that got in the way more than they helped. After years of using bloated, overcomplicated platforms that distracted from actual work, I knew there had to be a better way.",
 			"problem": "The problem wasn't that these tools lacked features - it was that they had too many. Every notification, every unnecessary button, every complex workflow was pulling my team away from what mattered: building great products.",
-			"principle": "I believe the best tools are invisible. They should amplify your team's natural workflow, not force you to adapt to theirs. Kaneo is built on the principle that less is more - every feature exists because it solves a real problem, not because it looks impressive in a demo."
+			"principle": "I believe the best tools are invisible. They should amplify your team's natural workflow, not force you to adapt to theirs. tAI-Boards is built on the principle that less is more - every feature exists because it solves a real problem, not because it looks impressive in a demo."
 		},
 		"hero": {
-			"cloudCta": "Try Kaneo Cloud",
-			"selfHostCta": "Self-host Kaneo",
+			"cloudCta": "Try tAI-Boards Cloud",
+			"selfHostCta": "Self-host tAI-Boards",
 			"trialNote": "14-day cloud trial. No credit card required.",
 			"github": "GitHub",
 			"productHunt": "Product Hunt",
 			"title": "Project management",
 			"titleAccent": "that doesn't become the project.",
-			"description": "Open-source project management with boards, Gantt charts, and GitHub integration. Self-host for free with SSO included, or let Kaneo Cloud handle the hosting."
+			"description": "Open-source project management with boards, Gantt charts, and GitHub integration. Self-host for free with SSO included, or let tAI-Boards Cloud handle the hosting."
 		},
 		"navigation": {
 			"product": "Product",
@@ -4741,12 +4926,12 @@
 			"community": "Community",
 			"menu": "Menu",
 			"closeMenu": "Close menu",
-			"home": "Kaneo home",
+			"home": "tAI-Boards home",
 			"signIn": "Sign In",
 			"getStarted": "Get Started"
 		},
 		"showcase": {
-			"label": "Kaneo product views",
+			"label": "tAI-Boards product views",
 			"controls": "Choose a product view",
 			"play": "Play product views",
 			"pause": "Pause product views",
@@ -4769,7 +4954,7 @@
 			"hosting": {
 				"title": "Run it on your own server.",
 				"description": "Deploy with Docker and keep your workspace on infrastructure you control.",
-				"link": "Self-host Kaneo"
+				"link": "Self-host tAI-Boards"
 			},
 			"source": {
 				"title": "The code is open, too.",
@@ -4777,8 +4962,8 @@
 				"link": "View the source"
 			},
 			"preview": {
-				"taskAlt": "Interactive Kaneo task and subtask preview.",
-				"githubAlt": "Interactive preview of a GitHub merge updating a Kaneo task.",
+				"taskAlt": "Interactive tAI-Boards task and subtask preview.",
+				"githubAlt": "Interactive preview of a GitHub merge updating a tAI-Boards task.",
 				"taskTitle": "Publish the new homepage",
 				"taskDescription": "Update the copy and check the layout before the next release.",
 				"checklistDone": "Review the copy",
@@ -4788,7 +4973,7 @@
 				"date": "Oct 12",
 				"design": "design",
 				"done": "Done",
-				"relationsAlt": "Interactive Kaneo task dependencies preview.",
+				"relationsAlt": "Interactive tAI-Boards task dependencies preview.",
 				"inReview": "In Review",
 				"trySubtasks": "Try checking off a subtask.",
 				"tryGithub": "Preview a merge to see the task update.",
@@ -4810,13 +4995,13 @@
 			}
 		},
 		"seo": {
-			"title": "Kaneo — Open-source, self-hosted project management",
-			"description": "Open-source project management with boards, Gantt charts, and GitHub integration. Self-host for free with SSO included, or use Kaneo Cloud."
+			"title": "tAI-Boards — Open-source, self-hosted project management",
+			"description": "Open-source project management with boards, Gantt charts, and GitHub integration. Self-host for free with SSO included, or use tAI-Boards Cloud."
 		},
 		"resources": {
 			"eyebrow": "Make it your own",
 			"title": "A clear path from trying it to using it.",
-			"description": "Set up your server, connect your tools, or compare Kaneo with your current tracker.",
+			"description": "Set up your server, connect your tools, or compare tAI-Boards with your current tracker.",
 			"docker": {
 				"title": "Self-host with Docker",
 				"description": "Installation, backups, and updates for a setup you control."
@@ -4830,32 +5015,32 @@
 				"description": "Use MCP to work with tasks and projects through an AI client."
 			},
 			"linear": {
-				"title": "Compare Kaneo and Linear",
+				"title": "Compare tAI-Boards and Linear",
 				"description": "See the differences in hosting, licensing, and workflow."
 			}
 		},
 		"product": {
 			"title": "Before you get started",
 			"description": "The practical details about hosting, planning, and connecting your team.",
-			"overview": "Kaneo is an open-source, MIT-licensed project management platform with boards, backlog, Gantt and calendar views, custom fields, time tracking, and GitHub integration. Self-host it on your own infrastructure or use Kaneo Cloud.",
+			"overview": "tAI-Boards is an open-source, MIT-licensed project management platform with boards, backlog, Gantt and calendar views, custom fields, time tracking, and GitHub integration. Self-host it on your own infrastructure or use tAI-Boards Cloud.",
 			"hosting": {
-				"question": "Is Kaneo free to self-host?",
-				"answer": "Yes. Kaneo is MIT licensed and free to self-host, with single sign-on included. Run the application alongside PostgreSQL using Docker Compose, or deploy with the official Helm chart. You manage infrastructure, updates, and backups.",
+				"question": "Is tAI-Boards free to self-host?",
+				"answer": "Yes. tAI-Boards is MIT licensed and free to self-host, with single sign-on included. Run the application alongside PostgreSQL using Docker Compose, or deploy with the official Helm chart. You manage infrastructure, updates, and backups.",
 				"link": "Read the installation guide"
 			},
 			"planning": {
-				"question": "Does Kaneo have Gantt charts?",
-				"answer": "Yes. Kaneo includes Gantt and calendar views alongside boards, lists, and backlog planning. Use task start dates and due dates to plan work on a timeline. Budgeting, baseline comparisons, and sprint burndown reports are outside its current scope.",
+				"question": "Does tAI-Boards have Gantt charts?",
+				"answer": "Yes. tAI-Boards includes Gantt and calendar views alongside boards, lists, and backlog planning. Use task start dates and due dates to plan work on a timeline. Budgeting, baseline comparisons, and sprint burndown reports are outside its current scope.",
 				"link": "Compare planning features"
 			},
 			"sso": {
 				"question": "Is single sign-on included?",
-				"answer": "Yes. The free self-hosted build supports Google, GitHub, Discord, and custom OAuth/OIDC providers. Configure your provider on your instance without purchasing a separate Kaneo edition.",
+				"answer": "Yes. The free self-hosted build supports Google, GitHub, Discord, and custom OAuth/OIDC providers. Configure your provider on your instance without purchasing a separate tAI-Boards edition.",
 				"link": "Configure OIDC"
 			},
 			"agents": {
-				"question": "Can AI clients work with Kaneo?",
-				"answer": "Yes. Kaneo provides an MCP server through the @kaneo/mcp package and an HTTP endpoint. Compatible AI clients can read and update tasks using an API key tied to a user, subject to workspace permissions.",
+				"question": "Can AI clients work with tAI-Boards?",
+				"answer": "Yes. tAI-Boards provides an MCP server through the @kaneo/mcp package and an HTTP endpoint. Compatible AI clients can read and update tasks using an API key tied to a user, subject to workspace permissions.",
 				"link": "Read the MCP guide"
 			}
 		},
@@ -4866,9 +5051,9 @@
 		},
 		"selfHostingGuide": {
 			"summary": "What self-hosting involves, with links to the maintained Docker Compose configuration and installation steps.",
-			"answer": "To self-host Kaneo, run the application and PostgreSQL with Docker Compose, configure your public URL and secrets, and put a TLS reverse proxy in front. The installation guide specifies at least 2 GB of RAM and 10 GB of disk space. Plan for ongoing updates, database backups, and storage for uploaded files.",
+			"answer": "To self-host tAI-Boards, run the application and PostgreSQL with Docker Compose, configure your public URL and secrets, and put a TLS reverse proxy in front. The installation guide specifies at least 2 GB of RAM and 10 GB of disk space. Plan for ongoing updates, database backups, and storage for uploaded files.",
 			"requirements": "The documented minimum is 2 GB of RAM and 10 GB of disk space, with Docker 20.10 or newer and Docker Compose V2. Allow more capacity for your workload, database growth, and uploaded files.",
-			"compose": "Use the maintained compose.yml in the Docker Compose guide. It defines PostgreSQL, a persistent database volume, the Kaneo application, and health checks. Configure the environment file before starting the services; for production, pin an image version so updates are deliberate.",
+			"compose": "Use the maintained compose.yml in the Docker Compose guide. It defines PostgreSQL, a persistent database volume, the tAI-Boards application, and health checks. Configure the environment file before starting the services; for production, pin an image version so updates are deliberate.",
 			"backups": "Back up both PostgreSQL and any object storage used for uploads. Choose a schedule based on how much work your team can afford to lose, store copies off the application server, and test restoring them before you need them.",
 			"worth": "Self-hosting makes sense when you need control over infrastructure and data, and someone can own maintenance. Include server capacity, storage, backups, and that maintenance time when comparing costs with a managed service.",
 			"minimum": "The installation guide specifies Docker 20.10 or newer, Docker Compose V2, at least 2 GB of RAM, and 10 GB of disk space. The Compose setup includes PostgreSQL. Redis is optional for a single API instance.",

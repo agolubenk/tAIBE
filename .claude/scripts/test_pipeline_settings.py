@@ -194,6 +194,20 @@ class PipelineSettingsTest(unittest.TestCase):
             self.assertIn('limited to one product', error)
         self.assertEqual([p for p, _ in Board.seen], ['/api/workspace'] * 3)  # no settings read with such a key
 
+    def test_a_key_for_several_products_reads_the_pinned_workspace(self):
+        # Owner's decision 27.12: the shared key is used for this install, which pins its workspace in the config.
+        self.connect()
+        Board.workspaces = [{'id': 'ws 1', 'name': 'tAIBE', 'slug': 'taibe'},
+                            {'id': 'ws-b', 'name': 'HR Helper', 'slug': 'hr'}]
+        settings, error = ps.fetch(self.root)
+        self.assertIsNotNone(settings, error)
+        self.assertFalse(settings['toggles']['councilReview'])
+        self.assertEqual(Board.seen[-1], ('/api/pipeline-settings/workspace/ws%201', 'k-1'))
+        # Several products, none of them the pinned workspace — refused.
+        Board.workspaces = [{'id': 'ws-b', 'name': 'HR Helper', 'slug': 'hr'},
+                            {'id': 'ws-c', 'name': 'Other', 'slug': 'other'}]
+        self.assertIn("does not reach the workspace 'ws 1'", ps.fetch(self.root)[1])
+
     def test_the_config_only_checks_the_keys_product(self):
         self.connect()
         os.environ['T_BOARDS_PRODUCT'] = 'TAIBE'  # by name or slug, case does not matter

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { decodeWire } from "../../view/wire-format.js";
+import { sessionMetaHeaders } from "../../kaneo/session-meta.js";
 import { registerTools } from "../register.js";
 
 type Handler = (args: Record<string, unknown>) => Promise<{
@@ -23,7 +24,10 @@ function setup(answer: unknown = { ok: true }) {
     ),
   };
   const client = { json: vi.fn().mockResolvedValue(answer) };
-  registerTools(server as never, { client: client as never });
+  registerTools(server as never, {
+    client: client as never,
+    sessionMeta: true,
+  });
   const call = (name: string, args: Record<string, unknown>) => {
     const tool = tools.get(name);
     if (!tool) throw new Error(`no tool ${name}`);
@@ -52,6 +56,64 @@ describe("forest tools", () => {
       headers: { "x-t-boards-session": "dev-2" },
       body: JSON.stringify({ taskId: "t1", groupKey: "pair-1" }),
     });
+  });
+
+  it("asks the lease holder to release the card", async () => {
+    const { client, call } = setup({ expiresAt: "2026-10-27T10:01:00.000Z" });
+
+    const result = await call("forest_request_lease_release", {
+      workspaceId: "ws 1",
+      taskId: "t1",
+      session: "dev-2",
+    });
+
+    expect(result.isError).toBe(false);
+    expect(client.json).toHaveBeenCalledWith(
+      "/api/forest/ws%201/leases/request-release",
+      {
+        method: "POST",
+        headers: { "x-t-boards-session": "dev-2" },
+        body: JSON.stringify({ taskId: "t1" }),
+      },
+    );
+  });
+
+  it("registers a session's launch line values for its later journal rows", async () => {
+    const { call } = setup();
+
+    const result = await call("forest_register_session", {
+      session: "journal-3",
+      genome: "0123456789ab",
+      prompt: "ba9876543210",
+      wake: "timer",
+      parent: "-",
+    });
+
+    expect(result.isError).toBe(false);
+    expect(JSON.parse(result.content[0]?.text ?? "")).toEqual({
+      session: "journal-3",
+      genome: "0123456789ab",
+      prompt: "ba9876543210",
+      wake: "timer",
+      parent: null,
+    });
+    expect(sessionMetaHeaders("journal-3")).toEqual({
+      "x-t-boards-genome": "0123456789ab",
+      "x-t-boards-prompt": "ba9876543210",
+      "x-t-boards-wake": "timer",
+    });
+  });
+
+  it("refuses a register call with a malformed hash", async () => {
+    const { call } = setup();
+
+    const result = await call("forest_register_session", {
+      session: "journal-4",
+      genome: "not-a-hash",
+    });
+
+    expect(result.isError).toBe(true);
+    expect(sessionMetaHeaders("journal-4")).toEqual({});
   });
 
   it("requires a session label for leases", async () => {
@@ -215,6 +277,47 @@ describe("agent task writes", () => {
         reason: "Shipped",
       }),
     });
+  });
+
+  it("ask for a «да» to move a project or change its key (TB-327)", async () => {
+    const { client, call } = setup();
+    const schema = setup().tools.get("forest_request_approval")?.schema;
+
+    await call("forest_request_approval", {
+      workspaceId: "w",
+      action: "move_project",
+      targetId: "p1",
+      targetWorkspaceId: "w2",
+      reason: "move Ops panel",
+    });
+    expect(client.json).toHaveBeenCalledWith("/api/forest/w/approvals", {
+      method: "POST",
+      headers: {},
+      body: JSON.stringify({
+        action: "move_project",
+        targetId: "p1",
+        targetWorkspaceId: "w2",
+        reason: "move Ops panel",
+      }),
+    });
+
+    await call("forest_request_approval", {
+      workspaceId: "w",
+      action: "set_project_key",
+      targetId: "p1",
+      newKey: "OPS2",
+      reason: "key",
+    });
+
+    expect(
+      schema?.safeParse({
+        workspaceId: "w",
+        action: "set_project_key",
+        targetId: "p1",
+        newKey: "OPS2",
+        reason: "key",
+      }).success,
+    ).toBe(true);
   });
 });
 

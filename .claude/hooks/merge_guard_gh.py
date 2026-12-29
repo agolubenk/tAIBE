@@ -9,6 +9,7 @@ import re
 import shlex
 
 from merge_guard_files import GH_MOVED, GH_WRITTEN, open_regular, rewritten
+from merge_guard_anchor import ANCHOR_WRITE, interp_anchor
 from merge_guard_git import MAIN_WRITE, is_protected, mentions_protected
 from merge_guard_mcp import DEPLOY, MERGE
 from merge_guard_shell import SUBST, device
@@ -27,6 +28,20 @@ GH_UNKNOWN = ("подкоманда gh не встроенная и не про�
               "меняет та же команда, shell-псевдоним, расширение, опечатка) — что выполнит gh, не видно")
 GH_KEY = r"[A-Za-z0-9_][\w.-]*"
 UNSEEN_BODY = "запрос GraphQL, тело которого не видно (stdin, файла ещё нет или он больше 1 МБ)"
+# OPSP-17: ловим `gh pr merge --squash` без явного тела (легенда инцидента — MERGE_UNSAFE_WHY, она же в сообщении
+# отказа). Консоль (github.ts unskip) тело пишет явно, терминал — нет; явное -b/--body/-F/--body-file делает состав
+# тела решением вызывающего. `--body ""` gh отправляет как явное пустое тело (cli/cli pkg/cmd/pr/merge/merge.go:
+# Changed("body") → BodySet → setCommitBody) — состав из коммитов не собирается.
+MERGE_UNSAFE = "squash-мёрж без --body"
+MERGE_UNSAFE_WHY = ("GitHub соберёт тело коммита из сообщений коммитов PR, «[skip ci]» из них выключит workflows "
+                    "пуша в main, и прод не выкатится (OPSP-17, случай #688)")
+PR_BODY = ("-b", "--body", "-F", "--body-file")
+PR_BOOL_TRUE = frozenset(("1", "t", "T", "true", "TRUE", "True"))  # pflag ParseBool: только эти — истина
+PR_SHORT_VALUE = "btFR"  # короткие флаги gh pr merge со значением: body, subject, body-file, repo — снимок на момент
+                         # правки; новый такой флаг у gh — добавить, иначе связка с ним даст ложный отказ
+PR_SHORT_BODY = frozenset(t[1] for t in PR_BODY if len(t) == 2 and t[0] == "-")  # «b», «F» — из PR_BODY, не третьей копией
+PR_VALUED_LONG = ("--body", "--body-file", "--subject", "--match-head-commit", "--repo")  # те же со значением, длинные
+UNSEEN_MERGE = "gh pr merge с невидимыми флагами ($ или подстановка) — состав тела неизвестен"
 VISIBILITY = "смена видимости репозитория (код, история и docs открываются разом и необратимо)"  # IS-124
 VIS_KEYS = ("visibility", "private")
 # Сам репозиторий, не его ресурсы: `repos/<o>/<r>` или `repositories/<id>` (GitHub отвечает на него 200, не редиректом).
@@ -141,6 +156,79 @@ def http_write(a):
     return False
 
 
+GQL_MERGE = r"\bmergePullRequest\b"
+GQL_SQUASH = re.compile(r"mergeMethod\s*[:=]\s*[\"']?squash\b", re.I)
+GQL_BODY = re.compile(r"commitBody\s*[:=]")
+GQL_UNSEEN = re.compile(r"mergePullRequest\s*\(\s*(?:input\s*:\s*)?\$|mergeMethod\s*[:=]\s*\$|variable")
+REST_SQUASH = re.compile(r"merge[_-]?method[\"']?\s*[:=]\s*[\"']?squash\b", re.I)
+REST_BODY = re.compile(r"commit[_-]?body[\"']?\s*[:=]", re.I)
+REST_UNSEEN = re.compile(r"merge[_-]?method[\"']?\s*[:=]\s*[\"']?(?:\$|%|\{)")
+
+
+def merge_blind_message(found):
+    """Отказ OPSP-17 (squash-мёрж без явного тела) — текст с причиной и подсказкой, и Контролю тоже."""
+    blind = [(k, d) for k, d in found if k in (MERGE_UNSAFE, UNSEEN_MERGE)]
+    if not blind:
+        return None
+    return (f"merge-guard: {blind[0][0]} — {MERGE_UNSAFE_WHY}. Задайте тело явно: --body \"\" (gh шлёт его как "
+            "явное пустое — состав не собирается) или непустое; команду с $/подстановкой перепишите литералом — "
+            "и `$` внутри текста тела (напр. «cost $5») уберите или передайте файл через -F; "
+            "сознательный пропуск деплоя опишите в теле сами. И Контролю тоже. Команда: "
+            f"{blind[0][1]}")
+
+
+def graphql_merge_verdict(blob):
+    """GraphQL mergePullRequest: squash без commitBody — MERGE_UNSAFE (тело соберётся из коммитов PR, [skip ci]
+    выключит push-workflow); поле из переменной — UNSEEN_MERGE (fail-closed). OPSP-17."""
+    if not re.search(GQL_MERGE, blob):
+        return None
+    if GQL_SQUASH.search(blob):
+        return MERGE if GQL_BODY.search(blob) else MERGE_UNSAFE
+    if GQL_UNSEEN.search(blob) and not GQL_BODY.search(blob):
+        return UNSEEN_MERGE
+    return MERGE
+
+
+def api_merge_verdict(fields, unseen):
+    """`gh api …/pulls/N/merge`: squash без commit_body — MERGE_UNSAFE; тело запроса не видно — UNSEEN_MERGE."""
+    method, body = None, False
+    for flag, raw, text in fields:
+        if flag == "--input":
+            if text is None:
+                return UNSEEN_MERGE
+            try:
+                doc = json.loads(text)
+            except ValueError:
+                return UNSEEN_MERGE
+            if isinstance(doc, dict):
+                if "commit_body" in doc:
+                    body = True
+                if "merge_method" in doc:
+                    method = doc["merge_method"]
+            continue
+        key, _, value = raw.partition("=")
+        if key == "commit_body":
+            body = True
+        elif key == "merge_method":
+            if value.startswith("@") or "$" in value or re.search(SUBST, value) or "{" in value:
+                return UNSEEN_MERGE
+            method = value
+    if method is None:
+        return MERGE
+    if str(method).lower() == "squash":
+        return MERGE if body else MERGE_UNSAFE
+    return MERGE
+
+
+def text_rest_merge_verdict(blob):
+    """REST merge в тексте команды (curl/wget/python/…): squash без commit_body — MERGE_UNSAFE."""
+    if REST_SQUASH.search(blob):
+        return MERGE if REST_BODY.search(blob) else MERGE_UNSAFE
+    if REST_UNSEEN.search(blob) and not REST_BODY.search(blob):
+        return UNSEEN_MERGE
+    return MERGE
+
+
 def classify_gh_api(a, cwd=".", written=()):
     a = a[:2] + api_args(a[2:])
     method, path, fields, unseen = None, None, [], False
@@ -173,7 +261,9 @@ def classify_gh_api(a, cwd=".", written=()):
         # Контроля 14.11, SE-91) — правило не срабатывает, но и не мешает.
         if re.search(r"\bupdateRepository\b", blob) and re.search(r"\bvisibility\b", blob):
             return VISIBILITY
-        if re.search(r"\b(mergePullRequest|enablePullRequestAutoMerge|mergeBranch)\b", blob):
+        if re.search(GQL_MERGE, blob):
+            return graphql_merge_verdict(blob)
+        if re.search(r"\b(enablePullRequestAutoMerge|mergeBranch)\b", blob):
             return MERGE
         if re.search(r"\b(createCommitOnBranch|updateRefs?|deleteRef)\b", blob) and mentions_protected(blob, cwd):
             return MAIN_WRITE
@@ -184,7 +274,9 @@ def classify_gh_api(a, cwd=".", written=()):
         return None
     if re.search(REPO_PATH, p) and repo_visibility(fields):
         return VISIBILITY
-    if re.search(r"/pulls/\d+/merge$", p) or p.endswith("/merges"):
+    if re.search(r"/pulls/\d+/merge$", p):
+        return api_merge_verdict(fields, unseen)
+    if p.endswith("/merges"):
         return MERGE
     if re.search(r"/dispatches$|/actions/runs/\d+/rerun(-failed-jobs)?$|/actions/jobs/\d+/rerun$", p):
         return DEPLOY
@@ -315,6 +407,61 @@ def alias_risky(rest):
     return words[0] in ("pr", "workflow", "run") and (len(words) < 2 or words[:2] in GH_PROTECTED)
 
 
+def _short_parse(body):
+    """Разобрать остаток токена после `-` как pflag (spf13) — линзы «продукт и простота», прогон 26.12:
+    флаг со значением (PR_SHORT_VALUE) поглощает остаток, съев ведущий `=` (только если после него есть ещё символы,
+    как в pflag); bool-флаг с `=знач` получает явное значение. Вернуть [(буква, значение|None)]."""
+    out = []
+    i, n = 0, len(body)  # по индексу, без срезов на каждую букву (линза «ресурсы», прогон 26.12)
+    while i < n:
+        ch = body[i]
+        i += 1
+        if n - i > 1 and body[i] == "=":
+            out.append((ch, body[i + 1:]))
+            return out
+        if ch in PR_SHORT_VALUE:
+            out.append((ch, body[i:] or None))
+            return out
+        out.append((ch, None))
+    return out
+
+
+def squash_blind(args):
+    """`gh pr merge --squash` без тела — почему это отказ, см. MERGE_UNSAFE_WHY. Тело: точные -b/--body/-F/--body-file,
+    префиксы --body=/--body-file=, короткие b/F с присоединённым значением (`-b=fix`, `-Ffile`) или в связке (`-dsb`).
+    Squash: -s/--squash или `--squash=<истинное bool>`; `--squash=false`/`-s=false` — не squash; повтор флага —
+    присваивание, последний выигрывает (pflag): `--squash --squash=false` — не squash. Связки — по pflag:
+    `-ts` = subject «s» (без squash), `-stb` = squash + subject «b» (без тела) — буква после флага-со-значением
+    флагом не является. Флаг со значением без приклеенного значения поглощает следующий argv-элемент, даже с `-`
+    (pflag, как api_args): `--squash -t -b` — `-b` тут значение subject, тела нет; `-t -s` — squash нет. `--repo`/`-R`
+    тоже со значением: буквы `agolubenk/tAIBE` после `-R` — не флаги. После `--` флагов нет."""
+    body = squash_ = False
+    hungry = False  # следующий argv-элемент — значение предыдущего флага (pflag), не флаг
+    for x in args:
+        if hungry:
+            hungry = False
+            continue
+        if x == "--":
+            break
+        if x.startswith("--"):
+            name, eq, val = x.partition("=")
+            if name in PR_VALUED_LONG:
+                hungry = not eq
+                body = body or name in PR_BODY
+            elif name == "--squash":
+                squash_ = not eq or val in PR_BOOL_TRUE  # присваивание: последний --squash=… выигрывает
+        elif x.startswith("-") and len(x) >= 2 and x[1].isalpha():
+            letters = _short_parse(x[1:])
+            for ch, val in letters:
+                if ch in PR_SHORT_BODY:
+                    body = True
+                elif ch == "s":
+                    squash_ = val is None or val in PR_BOOL_TRUE  # присваивание: последний -s=… выигрывает
+            if letters and letters[-1][1] is None and letters[-1][0] in PR_SHORT_VALUE:
+                hungry = True  # связка кончилась флагом-со-значением без значения — следующий элемент его значение
+    return squash_ and not body
+
+
 def classify_gh(a, cwd=".", written=(), depth=0, guess=False):
     """Защищённое действие gh. guess — имя команды не видно (`$X co 1`): слово, которого точно нет среди псевдонимов
     (gh_alias — False), — не gh, пропуск; псевдоним не узнать (None: конфиг не в простом виде, расширение) — отказ и
@@ -336,7 +483,11 @@ def classify_gh(a, cwd=".", written=(), depth=0, guess=False):
                                              for x in args):
         return VISIBILITY
     if words[:2] == ["pr", "merge"]:
-        return MERGE
+        tail = args[found[0][0] + 1:]  # от «pr», не от «merge»: cobra парсит и флаги до слова подкоманды
+        # (`gh pr --body x merge 412 --squash` — тело задано; само слово «merge» — позиционный, парсер его минует)
+        if any(re.search(rf"\$|{SUBST}", x) for x in tail):
+            return UNSEEN_MERGE  # `--squash --body "$b"`: флаги не видны — тело могло собраться из коммитов (OPSP-17)
+        return MERGE_UNSAFE if squash_blind(tail) else MERGE
     if words[:1] in (["pr"], ["workflow"], ["run"], ["alias"]) and re.search(rf"\$|{SUBST}", words[1] if words[1:] else ""):
         return GH_UNKNOWN  # `gh pr $X 1`: слово действия не видно — в группе, где есть merge, run, rerun, import
     if words[:2] in (["workflow", "run"], ["run", "rerun"]):
@@ -362,15 +513,179 @@ GIT_OPT = (rf"(?:{INTERP_SEP}(?:{GIT_VALUE_OPT})(?:[\"']?[,\s\[\]]+|=)(?:{GIT_VA
 # с каждого `git` заново (10 000 повторов — 7,9 с). Цепочка длиннее — push (лишний отказ дешевле пропуска).
 GIT_OPTS_MAX = 32
 GIT_PUSH = re.compile(rf"\bgit{GIT_OPT}{{0,{GIT_OPTS_MAX}}}{INTERP_SEP}push\b|\bgit{GIT_OPT}{{{GIT_OPTS_MAX}}}", re.I)
+# `git config alias.<имя> …` из кода (SE-146): значение с push или `!` — псевдоним-заготовка обхода, как у
+# classify_git. Ключ и значение ищутся в окне после `config`: дальше по скрипту — уже другая команда.
+GIT_CONFIG = re.compile(rf"\bgit{GIT_OPT}{{0,{GIT_OPTS_MAX}}}{INTERP_SEP}config\b", re.I)
+GIT_ALIAS_KEY = re.compile(r"\balias\.[^\s\"',;)\]\[=]+", re.I)
+GIT_ALIAS_VALUE = re.compile(r"[^\"'\n)\]\[;]+")
+
+
+def interp_alias_config(blob):
+    """Псевдоним git с push или `!` заводится из кода (`git config alias.*`, в том числе `--add`, `--replace-all`,
+    `set`): как `config_bypass` для shell, это заготовка обхода — отказ."""
+    if "alias." not in blob.lower():
+        return None
+    for m in GIT_CONFIG.finditer(blob):
+        tail = blob[m.end():m.end() + 300]
+        k = GIT_ALIAS_KEY.search(tail)
+        if not k:
+            continue
+        rest = re.sub(rf"^{INTERP_SEP}+", "", tail[k.end():])
+        if rest.startswith("!"):
+            return MAIN_WRITE
+        v = GIT_ALIAS_VALUE.match(rest)
+        if v and re.search(r"\bpush\b", v.group(0), re.I):
+            return MAIN_WRITE
+    return None
+
+# Код python/node: имя защищённой ветки в assert, тесте или списке констант — не цель push (SE-147). Целью считается
+# имя в операторе push и в том, что связано с ним именами и настройками git (`branch = "main"`, `cmd.append("main")`).
+CODE_LITERAL = re.compile(r"'''[\s\S]*?'''|\"\"\"[\s\S]*?\"\"\"|'(?:\\.|[^'\\\n])*'|\"(?:\\.|[^\"\\\n])*\"|`(?:\\.|[^`\\])*`")
+CODE_ID = re.compile(r"[A-Za-z_]\w*")
+CODE_SKIP = frozenset("""and as assert async await break class continue def del elif else except finally for from global if import
+in is lambda nonlocal not or pass raise return try while with yield True False None self cls open print len str int list dict set
+tuple subprocess os sys re json shutil pathlib Path run shell check_output Popen bash sh echo exit input range sorted enumerate map
+format execute call""".split())
+# Аргументы вызова (kwarg) после команды — не назначение push: `subprocess.run(["git", "push"], capture_output=True)`.
+CODE_KWARG = re.compile(r",\s*(?:shell|cwd|capture_output|text|check|env|input|stdout|stderr|encoding|errors|timeout|"
+                        r"universal_newlines|executable|close_fds)\s*=")
+CODE_CONF = re.compile(r"\b(?:config|remote|refs?/|symbolic-ref|symref|mirror|environ|putenv|GIT_CONFIG\w*)\b|push", re.I)
+# Интерпретатор или обёртка в тексте — какие бы ни были флаги: строку кода он получает из данных (K8, 67c2df832).
+CODE_INTERP = re.compile(r"\b(?:sh|bash|zsh|dash|python3?|node|deno|php|perl|ruby|env|nice|xargs|timeit)\b"
+                         r"|sys\.executable|process\.execPath")
+
+
+def code_unescape(text):
+    """Строковые escape-последовательности (`ma\\x69n`, `ma\\151n`, `\\uXXXX`) — git получит раскодированное имя."""
+    return re.sub(r"\\x([0-9a-fA-F]{2})|\\([0-7]{1,3})|\\u([0-9a-fA-F]{4})",
+                  lambda m: chr(int(m.group(1), 16) if m.group(1) else int(m.group(2), 8) if m.group(2)
+                                else int(m.group(3), 16)), text)
+
+
+def code_identifiers(text):
+    """Имена кода в операторе: вне литералов и в выражениях `{…}` f-строк/шаблонов."""
+    ids = set()
+    for m in re.finditer(r"\{([^{}]*)\}", text):
+        ids.update(CODE_ID.findall(m.group(1)))
+    bare = CODE_LITERAL.sub(" ", text)
+    ids.update(CODE_ID.findall(bare))
+    return {i for i in ids if i not in CODE_SKIP}
+
+
+def code_statements(text):
+    """Операторы кода: перевод строки и `;` вне кавычек и скобок. Нужны, чтобы имя защищённой ветки из теста или
+    списка констант не принималось за цель push (SE-147)."""
+    out, start, i, n, depth = [], 0, 0, len(text), 0
+    while i < n:
+        m = CODE_LITERAL.match(text, i)
+        if m:
+            i = m.end()
+            continue
+        ch = text[i]
+        if ch == "#":
+            i = text.find("\n", i)
+            i = n if i < 0 else i
+            continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth = max(0, depth - 1)
+        elif depth == 0 and ch in "\n;":
+            out.append(text[start:i])
+            start = i + 1
+        i += 1
+    out.append(text[start:])
+    return [s for s in out if s.strip()]
+
+
+def code_push_targets(text, cwd):
+    """`git push` в коде python/node пишет в защищённую ветку: имя — в назначении push или связано с ним именами и
+    настройками git; `--all`/`--mirror`, маска `*`, пустая цель `:` и `HEAD` — тоже цель. Push без назначения —
+    правило по всему тексту, как раньше (SE-147)."""
+    stmts = code_statements(text)
+    pushes = [(i, m) for i, s in enumerate(stmts) for m in GIT_PUSH.finditer(s)]
+    if not pushes:
+        return False
+    if CODE_INTERP.search(text) and mentions_protected(text, cwd):
+        return True
+    names, refs, bare = set(), set(), False
+    for i, m in pushes:
+        s = stmts[i]
+        if re.search(r"(?:[\"']-c[\"']|--config-env|(?:^|\s)-c\s)", s) and re.search(r"\binclude(?:if)?\.", s, re.I):
+            return True  # конфиг git из include не проверить — цель push неизвестна (как classify_git, opaque)
+        tail = CODE_KWARG.split(s[m.end():], 1)[0]
+        toks = [t for t in re.findall(r"[^\s\"',\[\](){}]+", tail) if t and not t.startswith("-")]
+        if len(toks) < 2:
+            bare = True
+            continue
+        names |= code_identifiers(s)
+        for t in toks[1:]:
+            u = code_unescape(t)
+            if mentions_protected(u, cwd) or "*" in t or t in (":", "+:") or t.split(":", 1)[-1] in ("HEAD", "@", ":"):
+                return True
+            refs.add(t)
+            if t.startswith("$"):
+                names |= set(CODE_ID.findall(t))  # `$B` — имя переменной окружения
+    if bare and mentions_protected(text, cwd):
+        return True
+    seen = set()
+    todo = set(names)
+    while todo:
+        name = todo.pop()
+        if name in seen:
+            continue
+        seen.add(name)
+        for j, s in enumerate(stmts):
+            if not re.search(rf"(?<![\w]){re.escape(name)}(?![\w])", s):
+                continue
+            if mentions_protected(code_unescape(s), cwd):
+                return True
+            todo |= code_identifiers(s) - seen
+            if re.match(rf"\s*(?:def|class)\s+{re.escape(name)}\b", s):
+                ind = len(s) - len(s.lstrip())
+                k = j + 1
+                while k < len(stmts) and len(stmts[k]) - len(stmts[k].lstrip()) > ind:
+                    if mentions_protected(code_unescape(stmts[k]), cwd):
+                        return True
+                    todo |= code_identifiers(stmts[k]) - seen
+                    k += 1
+    rx = re.compile("|".join(sorted(map(re.escape, refs), key=len, reverse=True))) if refs else None
+    for s in stmts:
+        if rx and rx.search(s) and CODE_CONF.search(s) and mentions_protected(code_unescape(s), cwd):
+            return True
+    return False
+
+
+REPO_IN_CODE = re.compile(r"[\"'`/](?:repos/[^/\s\"'`]+/[^/\s\"'`]+|repositories/\d+)(?=[\"'`?#\s),;]|$)")
+# Путь к части репозитория (`/git/refs/heads/……`, `/contents/…`, `/issues`): PATCH с ним — запись ресурса, а не смена
+# видимости. В коде URL репозитория собирается отдельно, а суффикс идёт следом — `+ "/git/refs"` или f-строкой в том же
+# выражении (SE-208). Между путём и суффиксом не должно быть конца аргумента или вызова (`,` и `)`): иначе `/issues` —
+# уже другой запрос к репозиторию, и путь остаётся путём репозитория.
+RESOURCE_PATH = re.compile(r"/\s*(?:git/[a-z]+|contents|issues|pulls|merges|dispatches|actions|branches|rulesets|labels|"
+                           r"releases|tags|compare|commits|hooks|keys|topics|pages|collaborators|vulnerability-alerts)\b")
+GAP_BREAK = re.compile(r"[,)]")
+
+
+def repo_hits(blob):
+    """Совпадения пути репозитория в коде, за которыми в том же выражении не идёт путь его ресурса (SE-208)."""
+    hits = []
+    for m in REPO_IN_CODE.finditer(blob):
+        tail = blob[m.end():m.end() + 120]
+        j = RESOURCE_PATH.search(tail)
+        if j and not GAP_BREAK.search(tail[:j.start()]):
+            continue
+        hits.append(m)
+    return hits
 
 
 def code_visibility(blob, q):
     """Код меняет сам репозиторий (SE-91): путь `repos/<o>/<r>` или `repositories/<id>` и метод PATCH (единственный, что
     правит репозиторий: urllib `method='PATCH'`, fetch `method:'PATCH'`, requests.patch, http.client с хостом отдельно)
     или подмена метода заголовком — при упоминании api.github.com; `gh api` из кода — PATCH или поле visibility/private.
-    Чтение (`urlopen(…)['private']`) проходит."""
+    Чтение (`urlopen(…)['private']`) проходит. Путь репозитория, продолженный путём ресурса (`+ "/git/refs/…"`), — запись
+    этого ресурса, не видимость (SE-208)."""
     low = blob.lower()
-    if not re.search(r"[\"'`/](?:repos/[^/\s\"'`]+/[^/\s\"'`]+|repositories/\d+)(?=[\"'`?#\s),;]|$)", blob):
+    if not repo_hits(blob):
         return False
     write = re.search(r"\bpatch\b|x-http-method-override", low)
     if "api.github.com" in low and write:
@@ -387,13 +702,50 @@ def classify_interp(a, cwd="."):
         return VISIBILITY
     if code_visibility(blob, q):
         return VISIBILITY
-    if re.search(rf"\bgh{q}pr{q}merge\b|mergePullRequest|/pulls/\d+/merge\b", blob):
+    # OPSP-17: «gh pr … merge» ищем линейным проходом по токенам, а не regex с повторением gap-элементов:
+    # у элемента «флаг [значение]» значение опционально, и на неудачном совпадении бэктрекинг удваивался
+    # на каждый элемент (линза «безопасность», прогон 4: 24 gap-токена ≈ 11 с чистого CPU, 28 — минуты,
+    # ReDoS в синхронном PreToolUse), а кап повтора открывал обход «17+ флагов до merge» (прогон 3).
+    # Проход O(n) без капа: между pr и merge — только флаги `--?[\w./@=-]+` и их значения `[\w./@=]+`
+    # (значением не бывает следующий флаг и слово «merge» — оно терминатор), иначе «gh pr view 412 …
+    # git merge» ложно совпало бы. Пустой кавыченный элемент — реальный argv-токен: в `-t ''` пустое —
+    # значение subject; кавычки — разделители, поэтому для разбора argv на место ''/"" ставим непустой
+    # не-флаг (проход видит разделитель, squash_blind — токен). Хвост обрезан по «])» — концу списка
+    # аргументов вызова: без границы поздний «--body» в blob (print, комментарий) гасил отказ (прогон 2);
+    # литеральный «])» в значении обрежет раньше, строчная форма без «])» не обрезается — OPSP-38.
+    # Судится первое совпавшее вхождение pr…merge (как у прежнего re.search); второе — OPSP-38.
+    m = False
+    for primer in re.finditer(rf"\bgh{q}pr{q}", blob):
+        seg = blob[primer.end():]
+        cut = seg.find("])")
+        if cut != -1:
+            seg = seg[:cut]
+        walk = re.split(q, seg)
+        j = 0
+        while j < len(walk) and re.fullmatch(r"--?[\w./@=-]+", walk[j]):
+            j += 1
+            if j < len(walk) and walk[j] != "merge" and re.fullmatch(r"[\w./@=]+", walk[j]):
+                j += 1
+        if j < len(walk) and walk[j] == "merge":
+            m = True
+            if squash_blind(re.split(q, re.sub(r"''|\"\"", "·", seg))):
+                return MERGE_UNSAFE
+            break
+    if m:
         return MERGE
+    if "mergePullRequest" in blob:
+        return graphql_merge_verdict(blob)
+    if re.search(r"/pulls/\d+/merge\b", blob):
+        return text_rest_merge_verdict(blob)
     if re.search(rf"\bgh{q}(workflow{q}run|run{q}rerun)\b|/dispatches\b", blob):
         return DEPLOY
     if GIT_PUSH.search(blob) and (re.search(r"(?<![\w-])--(all|mirror)\b", blob) or
-                                  mentions_protected(blob, cwd)):
+                                  code_push_targets(blob, cwd)):
         return MAIN_WRITE
+    if interp_alias_config(blob):
+        return MAIN_WRITE
+    if interp_anchor(blob):
+        return ANCHOR_WRITE
     return None
 
 
@@ -415,7 +767,13 @@ def classify_http(a, cwd="."):
         return VISIBILITY  # любой не-GET к самому репозиторию: тело может быть в файле или stdin, его не видно (SE-91)
     if re.search(r"\bupdateRepository\b", blob) and re.search(r"\bvisibility\b", blob):
         return VISIBILITY
-    if re.search(r"/pulls/\d+/merge\b|/merges\b|mergePullRequest", blob):
+    if "mergePullRequest" in blob:
+        return graphql_merge_verdict(blob)
+    if re.search(r"/pulls/\d+/merge\b", blob):
+        if re.search(r"(?:^|\s)(?:-d|--data[\w-]*|--json|-F|--form(?:-string)?)(?:=|\s+)@|(?:^|\s)(?:-d|--data[\w-]*|--json|-F|--form(?:-string)?)@", blob):
+            return UNSEEN_MERGE  # тело merge-запроса из файла/stdin — squash и commit_body не видны
+        return text_rest_merge_verdict(blob)
+    if re.search(r"/merges\b", blob):
         return MERGE
     if re.search(r"/dispatches\b|/rerun", blob):
         return DEPLOY

@@ -2,6 +2,9 @@
   "claudeMdExcludes": [
     "**/worktrees/**/.claude/rules/00-agent-comms.md"
   ],
+  "env": {
+    "CLAUDE_MEM_CONTEXT_OBSERVATIONS": "15"
+  },
   "hooks": {
     "PreToolUse": [
       {
@@ -69,7 +72,7 @@
           },
           {
             "type": "command",
-            "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/pre-tool-use-heavy-gate.py\"",
+            "command": "/bin/sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/hook-python.sh\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/pre-tool-use-heavy-gate.py\"",
             "timeout": 10
           }
         ]
@@ -79,7 +82,27 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 -I \"$CLAUDE_PROJECT_DIR/.claude/hooks/merge_guard_entry.py\" || true",
+            "command": "/bin/sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/hook-python.sh\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/merge_guard_entry.py\" || true",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/hook-python.sh\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/pre-tool-use-main-checkout.py\" || true",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "mcp__.*context[-_]mode.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/hook-python.sh\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/pre-tool-use-glm-sandbox.py\" || true",
             "timeout": 10
           }
         ]
@@ -90,7 +113,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/user-prompt-submit.py\"",
+            "command": "/bin/sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/hook-python.sh\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/user-prompt-submit.py\"",
             "timeout": 15
           }
         ]
@@ -101,7 +124,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/context-threshold.py\"",
+            "command": "/bin/sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/hook-python.sh\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/context-threshold.py\"",
             "timeout": 5
           }
         ]
@@ -111,12 +134,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/post-tool-use.py\"",
+            "command": "/bin/sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/hook-python.sh\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/post-tool-use.py\"",
             "timeout": 10
           },
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/post-tool-use-lint.py\"",
+            "command": "/bin/sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/hook-python.sh\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/post-tool-use-lint.py\"",
             "timeout": 30
           }
         ]
@@ -127,17 +150,17 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/post-session.py\"",
+            "command": "/bin/sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/hook-python.sh\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/post-session.py\"",
             "timeout": 20
           },
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/stop-dams-reindex.py\"",
+            "command": "/bin/sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/hook-python.sh\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/stop-dams-reindex.py\"",
             "timeout": 60
           },
           {
             "type": "command",
-            "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/stop-typecheck-gate.py\"",
+            "command": "/bin/sh \"$CLAUDE_PROJECT_DIR/.claude/hooks/hook-python.sh\" \"$CLAUDE_PROJECT_DIR/.claude/hooks/stop-typecheck-gate.py\"",
             "timeout": 95
           }
         ]

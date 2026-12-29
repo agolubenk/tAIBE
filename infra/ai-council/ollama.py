@@ -31,8 +31,9 @@ DOWN_TTL = 120  # сек: после сетевого сбоя не долбим
 # Один локальный инференс консилиума на машину: генерацию и эмбеддинги всех процессов консилиума (воркер,
 # облачные полосы воркера, контекст, планировщик) пропускает один файловый лок. Тот же машинный файл берут шлюз
 # моделей (`infra/llm-gateway/src/machine-lock.mjs`, OPS-27), с ним — chat, edit и apply Continue, и прогрев
-# (`infra/scripts/dev-ai/ollama-locked.py`, OPS-33). Мимо замка ходят только клиенты, названные в README шлюза
-# («Мимо замка»: автокомплит и эмбеддинги, backend продукта в docker — OPS-28). Модельный лок
+# (`infra/scripts/dev-ai/ollama-locked.py`, OPS-33) и хост-прокси для backend продукта в docker
+# (`infra/llm-gateway/src/ollama-proxy.mjs`, OPS-28). Мимо замка ходят только клиенты, названные в README шлюза
+# («Мимо замка»: автокомплит и эмбеддинги). Модельный лок
 # (`large_model`, машинный — OPS-29) держит только резидентность L-моделей, S-модели и эмбеддинги идут мимо него.
 # Лок — у машины, а не у хоста и не у копии кода: консилиумы всех продуктов-хостов на одном Mac делят
 # один файл, иначе два хоста дадут два инференса параллельно. Путь — в домашней папке пользователя вне
@@ -478,8 +479,11 @@ class OllamaClient:
                 "num_ctx": self.num_ctx,
                 **(options or {}),
             },
-            **(extra or {}),
         }
+        for k, v in (extra or {}).items():
+            # OPS-144: keep_alive — политика выгрузки из конфига, extra агента её не переопределяет.
+            if k != "keep_alive":
+                body[k] = v
         if schema is not None:
             body["format"] = schema
 
@@ -545,12 +549,23 @@ class OllamaClient:
         return data.get("embeddings")
 
 
+KEEP_ALIVE_HOST_ENV = "AICOUNCIL_KEEP_ALIVE_ACTIVE"  # OPS-145: переопределение политики выгрузки на хосте
+KEEP_ALIVE_RE = re.compile(r"^(0|-1|\d+(?:\.\d+)?(?:ns|us|µs|ms|s|m|h))$")
+
+
+def keep_alive_value(raw, default: str = "10m") -> str:
+    """keep_alive_active из конфига или окружения (OPS-145). Опечатка вроде «O» или «0min» — дефолт, а не 5m Ollama."""
+    text = str(raw or "").strip()
+    return text if KEEP_ALIVE_RE.fullmatch(text) else default
+
+
 def build(cfg, store=None, holder: str = "council") -> OllamaClient:
     """Собрать клиент из config.Config. https:// — модели ai.hrhrm-v2.com (owui_transport.py, решение 02.12)."""
     client = OllamaClient(
         base_url=cfg.get("models.ollama_url", "http://127.0.0.1:11434"),
         request_timeout=cfg.get("models.request_timeout_seconds", 300),
-        keep_alive_active=cfg.get("models.keep_alive_active", "10m"),
+        keep_alive_active=keep_alive_value(os.environ.get(KEEP_ALIVE_HOST_ENV)
+                                        or cfg.get("models.keep_alive_active"), "10m"),
         store=store,
         holder=holder,
         large=cfg.large_models(),

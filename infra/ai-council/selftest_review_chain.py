@@ -192,18 +192,86 @@ def _fair_queue(check, tmp: Path) -> None:
     queue.mkdir()
     alive = queue / f"{1:020d}-{os.getpid()}"
     alive.touch()
-    ticks, poll = iter([0, 0, oc.YIELD_MAX + 1]), oc.LOCK_POLL
-    oc.LOCK_POLL = 0.001
+    seen = []
+    client = oc.OpencodeClient(binary=sys.executable, timeout=5, lock_path=tmp / "stale.lock",
+                               runner=_runner(_Proc(0, "{}"), seen), killer=lambda _p: None)
+    res = client.chat("pr-1", "r", "m", [{"role": "user", "content": "p"}])
+    check("opencode: метка старше 2 × timeout с живым pid не держит очередь и убирается (OPS-66)",
+          res.ok and len(seen) == 1 and not alive.exists(), res.error)
+
+    queue = tmp / "fresh.waiters"
+    queue.mkdir()
+    fresh = queue / f"{time.monotonic_ns():020d}-{os.getpid()}"
+    fresh.touch()
+    poll, ymax = oc.LOCK_POLL, oc.YIELD_MAX
+    oc.LOCK_POLL, oc.YIELD_MAX = 0.005, 0.05
     try:
-        seen: list = []
-        client = oc.OpencodeClient(binary=sys.executable, timeout=oc.YIELD_MAX * 3, lock_path=tmp / "stale.lock",
-                                   clock=lambda: next(ticks), runner=_runner(_Proc(0, "{}"), seen),
-                                   killer=lambda _p: None)
+        started = time.monotonic()
+        client = oc.OpencodeClient(binary=sys.executable, timeout=30, lock_path=tmp / "fresh.lock",
+                                   runner=_runner(_Proc(0, "{}"), []), killer=lambda _p: None)
         res = client.chat("pr-1", "r", "m", [{"role": "user", "content": "p"}])
+        elapsed = time.monotonic() - started
     finally:
-        oc.LOCK_POLL = poll
-    check("opencode: живая чужая метка (переиспользованный pid) задерживает не дольше YIELD_MAX",
-          res.ok and len(seen) == 1 and alive.exists(), res.error)
+        oc.LOCK_POLL, oc.YIELD_MAX = poll, ymax
+    check("opencode: свежая живая чужая метка задерживает не дольше YIELD_MAX (OPS-66)",
+          res.ok and elapsed >= 0.04 and elapsed < 2.0, f"{elapsed:.2f} {res.error}")
+
+
+_CHAIN_FIFO = """
+import os, sys, time
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import opencode_client as oc
+lock, log, go, name, mg, delay = Path(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5], Path(sys.argv[6]), float(sys.argv[7])
+oc.MEMGUARD_STATE, oc.LOCK_POLL, oc.YIELD_MAX = mg, 0.01, 0.05
+class Held:
+    returncode, pid = 0, 0
+    def communicate(self, timeout=None):
+        time.sleep(0.15)
+        return '{"verdict": "accept"}', ""
+def runner(argv, **kw):
+    with open(log, "a") as f:
+        f.write(name + "\\n")
+    return Held()
+client = oc.OpencodeClient(binary=sys.executable, timeout=30, lock_path=lock, runner=runner, killer=lambda _p: None)
+while not os.path.exists(go):
+    time.sleep(0.005)
+time.sleep(delay)
+for _ in range(4):
+    assert client.chat("pr-" + name, "r", "m", [{"role": "user", "content": "p"}]).ok
+"""
+
+
+def _fifo_three(check, tmp: Path) -> None:
+    import os
+    import time
+    import opencode_client as oc
+    here = Path(__file__).resolve().parent
+    lock, log, go = tmp / "fifo.lock", tmp / "fifo.log", tmp / "fifo.go"
+    script, mg = tmp / "fifo_chain.py", tmp / "fifo-memguard.json"
+    script.write_text(_CHAIN_FIFO)
+    mg.write_text(json.dumps({"level": "ok"}))
+    procs = []
+    for name, delay in (("A", "0"), ("B", "0.03"), ("C", "0.06")):
+        procs.append(subprocess.Popen([sys.executable, "-I", str(script), str(here), str(lock), str(log), str(go),
+                                       name, str(mg), delay]))
+    time.sleep(0.2)
+    go.touch()
+    codes = [p.wait(timeout=60) for p in procs]
+    order = log.read_text().split() if log.exists() else []
+    check("OPS-66: три цепочки × 4 вызова при удержании дольше YIELD_MAX — строгий FIFO (ABCABCABCABC)",
+          codes == [0, 0, 0] and "".join(order) == "ABCABCABCABC", f"{codes} {''.join(order)}")
+    check("OPS-66: после захватов очередь ждущих пуста", not any(lock.with_suffix(".waiters").iterdir()))
+
+    fresh = tmp / "fifo-now.waiters"
+    fresh.mkdir()
+    old = fresh / f"{time.monotonic_ns() - 11 * 10**9:020d}-{os.getpid()}"
+    old.touch()
+    mine = fresh / f"{time.monotonic_ns():020d}-{os.getpid()}"
+    mine.touch()
+    check("OPS-66: метка старше 2 × timeout не считается ждущей",
+          not oc.OpencodeClient(timeout=5)._older_waiters(mine) and not old.exists())
+    mine.unlink(missing_ok=True)
 
 
 def _host(check, tmp: Path) -> None:
@@ -302,5 +370,6 @@ def run(tmp: Path, check) -> None:
     _resume(check, gr)
     _lock_and_mismatch(check, gr, tmp)
     _fair_queue(check, tmp)
+    _fifo_three(check, tmp)
     _host(check, tmp)
     _timeouts(check, gr)

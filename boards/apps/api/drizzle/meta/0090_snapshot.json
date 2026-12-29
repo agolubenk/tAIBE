@@ -1,5 +1,5 @@
 {
-  "id": "b377e55d-ca18-4037-bf4c-ab94051bc01a",
+  "id": "5e7ea8ac-0ddb-4879-8b1e-8077f09f8893",
   "prevId": "fb028534-c60a-4c75-a952-4506bd44787e",
   "version": "7",
   "dialect": "postgresql",
@@ -5978,6 +5978,30 @@
           "primaryKey": false,
           "notNull": false
         },
+        "genome_hash": {
+          "name": "genome_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "prompt_hash": {
+          "name": "prompt_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "wake": {
+          "name": "wake",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "parent_id": {
+          "name": "parent_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp",
@@ -6025,6 +6049,22 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "agent_journal_parent_idx": {
+          "name": "agent_journal_parent_idx",
+          "columns": [
+            {
+              "expression": "parent_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"agent_journal\".\"parent_id\" is not null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -6392,18 +6432,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "fingerprint": {
-          "name": "fingerprint",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "finding_source": {
-          "name": "finding_source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "updated_by": {
           "name": "updated_by",
           "type": "text",
@@ -6472,28 +6500,6 @@
             }
           ],
           "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "card_meta_workspace_fingerprint_idx": {
-          "name": "card_meta_workspace_fingerprint_idx",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "fingerprint",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"card_meta\".\"fingerprint\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}

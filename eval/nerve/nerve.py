@@ -109,9 +109,10 @@ class Ctx:
         """R-5: событие аккаунта — в журнал каждого активного продукта с тем же ключом. Роли продукта по умолчанию —
         как раньше (плюс сессии в worktree, R-9); у другого продукта `limit.resume` — его живые роли, остальное —
         только coord (будилка стоит денег). Сбой продукта не мешает ни продукту по умолчанию, ни остальным."""
+        import wake  # OPS-119: на limit.resume у другого продукта — тоже только роли с открытым назначением
         ok = self.emit(key, kind, cls, to, text, src)
         for peer in (self.peers or {}).values():
-            peer_emit(peer, lambda p: p.emit(key, kind, cls, (sources.active_roles(p) or ["coord"])
+            peer_emit(peer, lambda p: p.emit(key, kind, cls, wake.resume_roles(p)
                                              if kind == "limit.resume" else ["coord"], text, src))
         return ok
 
@@ -128,7 +129,7 @@ class Ctx:
             self._token = self._secret(self.token_name)
             if not self._token and self.token_name != "OQ_TOKEN":
                 print(f"нет {self.token_name} — работаю с OQ_TOKEN", file=sys.stderr, flush=True)
-                self._token = self._secret("OQ_TOKEN")
+                self._token, self.token_name = self._secret("OQ_TOKEN"), "OQ_TOKEN"  # видно, чей ключ (SE-240)
             if not self._token:
                 raise RuntimeError(f"нет {self.token_name} (mcp-secret.sh)")
         return self._token
@@ -220,7 +221,11 @@ def _unseed(pdir):
     path = os.path.join(pdir, "state.json")
     if os.path.exists(path):
         st = load_json(path, {})
-        if st.pop("seeded", None):
+        changed = bool(st.pop("seeded", None))
+        queue = st.get("queue")
+        if isinstance(queue, dict) and queue.pop("seeded", None) is not None:
+            changed = True
+        if changed:
             save_json(path, st)
 
 

@@ -26,6 +26,7 @@
 | `limits.py` | предел ответа автора по размеру файлов листа; снятие меток `# noqa: F401 — leaf` у используемых импортов при приёме (OPS-114, спека v0.9) | лист OPS-114-4 L1, правка Claude |
 | `owui.py` | клиент сервиса: ключ из Keychain только в stdin `curl -K -`, в выводе — хэш; `serial_call` — общий слот диспетчера, ревью PR и консилиума, чат сайта главнее | Claude |
 | `egress.py` | секреты (`infra/checks/secrets_scan.py`) и PII до любой отправки | Claude |
+| `measure_egress.py` | замер `egress.scan` до enforce: оверхед на типовом пакете и ложные срабатывания по тексту репозитория (IDEA-69, [`docs/ai/local-leaves-egress-measure-2026-12-28.md`](../../docs/ai/local-leaves-egress-measure-2026-12-28.md)) | Claude |
 | `sandbox.py` | экспорт `base_sha`, сверка файлов, гейт и пробы линз в docker без сети (образ с git, снятие по таймауту) | Claude |
 | `review.py` | две линзы (correctness, tests) на `gpt-oss:20b`, разбор вердикта, решение по подтверждённым пробам | Claude |
 | `treestate.py` | состояние дерева на диске: блокировка, стадии попытки, коммит листа | Claude |
@@ -48,3 +49,8 @@
 ```bash
 for t in infra/local-leaves/test_*.py; do python3 -I "$t" || exit 1; done
 ```
+
+The lens scripts `eval/lens_recall.py` and `eval/lens_swap.py` save each case result as it completes and return exit
+code 2 if a model call fails or a response has no valid verdict; do not score an incomplete run. `eval/ab_exact.py`
+and `eval/probe_recall.py` do not gate their exit code: check their rows for `run_error` steps and probe outputs
+before scoring.

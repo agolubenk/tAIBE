@@ -252,7 +252,7 @@ describe("focusPlan (TB-107)", () => {
     );
   });
 
-  it("writes nothing when the order and the inputs row are unchanged", () => {
+  it("refreshes only the date when the order and the inputs row are unchanged (TB-335)", () => {
     const rows = ROWS.map((one) =>
       one.id === "w-n-inputs"
         ? { ...one, data: { ...one.data, cards: [entry("APP-9")] } }
@@ -266,6 +266,42 @@ describe("focusPlan (TB-107)", () => {
         ["APP-9", T1],
       ]),
       doc: { kind: "focus", rows: ["w-n-inputs", "w-n-a"], at: "" },
+    });
+    expect(result).toMatchObject({
+      product: "hr-helper",
+      inputs: null,
+      item: null,
+      archive: null,
+      focus: {
+        id: "focus-hr-helper",
+        version: 3,
+        data: {
+          kind: "focus",
+          rows: ["w-n-inputs", "w-n-a"],
+          at: NOW.toISOString(),
+        },
+      },
+    });
+  });
+
+  it("writes nothing when the order holds and the date is already today (TB-335)", () => {
+    const rows = ROWS.map((one) =>
+      one.id === "w-n-inputs"
+        ? { ...one, data: { ...one.data, cards: [entry("APP-9")] } }
+        : one,
+    );
+    const result = plan({
+      rows,
+      cards: [card("APP-1"), card("APP-9")],
+      named: named([
+        ["APP-1", T1],
+        ["APP-9", T1],
+      ]),
+      doc: {
+        kind: "focus",
+        rows: ["w-n-inputs", "w-n-a"],
+        at: NOW.toISOString(),
+      },
     });
     expect(result).toEqual({
       product: "hr-helper",
@@ -398,7 +434,13 @@ describe("after «вернуть» (TB-107)", () => {
       revertAt,
     });
     if ("missing" in result) throw new Error("no inputs row");
-    expect(result.focus).toBeNull();
+    // TB-335: no move on the same order, but the date of the pass refreshes.
+    expect(result.focus?.data).toMatchObject({
+      kind: "focus",
+      rows: back.rows,
+      at: NOW.toISOString(),
+    });
+    expect(result.focus?.data.day?.applied).toBe(true);
     expect(result.item).toBeNull();
     expect(keysOf(result.inputs?.cards)).toEqual(["APP-9"]);
   });

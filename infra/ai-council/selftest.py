@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+os.environ.setdefault("AI_COUNCIL_LEDGER", "0")   # самопроверка не трогает общий журнал Mac
 import re
 import subprocess
 import sys
@@ -1680,6 +1681,9 @@ def test_learning(tmp: Path) -> None:
 
         cfg = config_mod.load(HERE / "config.toml", strict=False)
         cfg.data.setdefault("learning", {})["min_observations"] = 0
+        # OPS-142: сетка — по текущим ростерам; у теста свои модели, поэтому они в ростере профиля fast.
+        cfg.data.setdefault("models", {}).setdefault("roles", {})["fast"] = {
+            "proposer.code": "model-a", "proposer.arch": "model-b", "proposer.skeptic": "model-z", "arbiter": "model-c"}
         weight_bad = learning_mod.reviewer_weight(store, cfg, "model-a", "proposer.code", "*")
         weight_good = learning_mod.reviewer_weight(store, cfg, "model-b", "proposer.arch", "*")
         check("обучение: ненадёжный рецензент весит меньше надёжного",
@@ -1906,7 +1910,7 @@ def test_role_board(tmp: Path) -> None:
     cfg = _Cfg()
     with Store(tmp / "role-board.db") as store:
         for model, role, a, b in (("glm4:latest", "proposer.arch", 2, 9), ("glm-5", "proposer.arch", 7, 2),
-                                  ("qwen2.5:7b", "proposer.code", 6, 3)):
+                                  ("qwen2.5:7b", "proposer.code", 6, 3), ("qwen-old:7b", "proposer.code", 9, 1)):
             store.x("INSERT INTO model_stats (model, role, module, alpha, beta, updated_at) VALUES (?, ?, '*', ?, ?, 0)",
                     (model, role, a, b))
         board = learning_mod.role_board(cfg, store)
@@ -1930,6 +1934,12 @@ def test_role_board(tmp: Path) -> None:
             == learning_mod.backoff_posterior(store, m, r, "*", 3)
             for m in ("glm4:latest", "glm-5", "qwen2.5:7b", "glm-5.2") for r in learning_mod.BOARD_ROLES)
         check("роли: оценка в памяти совпадает с backoff_posterior (без запроса на каждую пару)", same)
+        # OPS-142: модель со строками model_stats, снятая с ростеров, в сетку не попадает — совет её не выбирает.
+        listed = {c["model"] for cands in board["roles"].values() for c in cands}
+        grid = learning_mod.reliability_grid(cfg, store, board)
+        check("роли: снятая с ростеров модель не попадает в доску и в сетку надёжности (OPS-142)",
+              "qwen-old:7b" not in listed and all(r["model"] != "qwen-old:7b" for r in grid),
+              str(sorted(m for m in listed if "old" in m)))
 
 
 def test_model_reliability(tmp: Path) -> None:
@@ -2876,8 +2886,14 @@ def main() -> int:
         selftest_pr_review.run(tmp, check)
         import selftest_tboards              # источник карточек t-boards по запросу (OPS-26)
         selftest_tboards.run(tmp, check)
-        import selftest_cards_stats          # сводка карточек для очереди владельца (OPS-38)
+        import selftest_cards_stats          # сводка карточек для очереди задач (OPS-38)
         selftest_cards_stats.run(tmp, check)
+        import selftest_task_queue          # очередь задач и номер версии a.b.c.d (OPS-77)
+        selftest_task_queue.run(tmp, check)
+        import selftest_keep_alive          # политика выгрузки: пер-хост override (OPS-145)
+        selftest_keep_alive.run(tmp, check)
+        import selftest_fence_corpus         # корпус замера nonce-фенса (SE-103), без вызовов модели
+        selftest_fence_corpus.run(tmp, check)
 
     failed = [name for name, ok, _ in results if not ok]
     print(f"\n{len(results) - len(failed)}/{len(results)} проверок пройдено")

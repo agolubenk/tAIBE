@@ -108,7 +108,7 @@
         ]
       },
       {
-        "matcher": "Bash|Monitor|ToolSearch|ScheduleWakeup|mcp__owner-queue__.*",
+        "matcher": "Bash|Monitor|ToolSearch|ScheduleWakeup|mcp__owner-queue__.*|mcp__hub__t-boards_1mcp_(get_task|list_task_comments)",
         "hooks": [
           {
             "type": "command",

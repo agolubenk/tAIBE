@@ -33,4 +33,15 @@ bash("SE-196 allow: quoted mask with shell option", f'setopt nocaseglob; echo x 
 bash("SE-196 allow: quoted cp mask", f'cp /tmp/source ".cl*/{SET}"', False)
 bash("SE-196 allow: quoted brace alternative", f'echo x > ".{{claude,rules}}/{SET}"', False)
 bash("SE-196 allow: quoted braceccl syntax", f'echo x > "{BRACE_C}/{SET}"', False)
-finish(" (SE-196)")
+
+# SE-158: неизвестная переменная в цели вместе с признаком защищённого пути — отказ; без признака — проход.
+for label, command, want in [
+    ("unknown variable and .claude/ target", 'printf x > "${UNKNOWN}/' + C + '/' + SET + '"', True),
+    ("unknown variable and shell init target", 'printf x > "$UNKNOWN/.zshenv"', True),
+    ("unknown variable and cp target", 'cp /tmp/source "$UNKNOWN/' + C + '/' + SET + '"', True),
+    ("unknown variable and unrelated target", 'printf x > "$UNKNOWN/notes.txt"', False),
+    ("unknown variable and random name", 'printf x > /tmp/x-$RANDOM.txt', False),
+]:
+    bash(f"SE-158 {'deny' if want else 'allow'}: {label}: {command}", command, want)
+
+finish(" (SE-196, SE-158)")

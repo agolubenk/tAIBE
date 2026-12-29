@@ -17,6 +17,10 @@ export const cardContextSchema = z
     number: z.number().nullable(),
     title: z.string(),
     status: z.string(),
+    statusName: z.string().nullable().openapi({
+      description:
+        "The column's display name. Null for tasks outside a column, such as planned ones, or a deleted column.",
+    }),
     isCompleted: z.boolean(),
     priority: z.string(),
     assigneeName: z.string().nullable(),
@@ -34,6 +38,7 @@ export const cardContextSchema = z
       .object({
         holderName: z.string(),
         holderKind: z.string(),
+        step: z.string().nullable(),
         expiresAt: responseTimestamp,
       })
       .nullable()
@@ -109,6 +114,20 @@ export const cardContextSchema = z
       .openapi({
         description: `Known issues, do not fix (R-104): accepted cards of this card's tree first, then of the other trees in its active sectors, at most ${CONTEXT_LIMITS.knownIssues} and 4 KB in all; long texts are cut with «…». Read the card for the full reason.`,
       }),
+    workState: z
+      .array(
+        z.object({
+          actorName: z.string(),
+          actorKind: z.string(),
+          step: z.string(),
+          branch: z.string().nullable(),
+          waiting: z.string().nullable(),
+          updatedAt: responseTimestamp,
+        }),
+      )
+      .openapi({
+        description: `Sessions whose t-boards work state names this card, newest first, at most ${CONTEXT_LIMITS.workState}.`,
+      }),
     truncated: z
       .array(
         z.enum([
@@ -117,6 +136,7 @@ export const cardContextSchema = z
           "comments",
           "history",
           "knownIssues",
+          "workState",
         ]),
       )
       .openapi({

@@ -22,7 +22,7 @@ Kaneo в `t-boards/app`, локально) и функциональный сл�
 | `infra/{ai-council,owner-queue-mcp,owner-queue-bot,ops-console,mcp-hub,llm-gateway,headroom}` | те же пути | перенесены 2026-11-01, только файлы под git |
 | `infra/scripts/dev-ai/`, `dev/wt-deps.sh`, `misc/done-index.py`, `prod/ops-deploy-event.py` | те же пути | перенесены 2026-11-01 |
 | `docs/specs/{owner-queue,ai-council}.md`, `docs/ai/*` (консилиум, Ollama, TOON), `docs/plans/notion-board.md`, `docs/ops/owner-queue-cutover.md` | те же пути | перенесены 2026-11-01 |
-| записи закрытого о консилиуме, DAMS, MCP, ops-консоли и очереди владельца | `docs/plans/done/{dev-tooling,ops-control}.md` | 43 записи дословно; SHA — коммиты инкубатора |
+| записи закрытого о консилиуме, DAMS, MCP, ops-консоли и очереди задач | `docs/plans/done/{dev-tooling,ops-control}.md` | 43 записи дословно; SHA — коммиты инкубатора |
 | команды `npm run mcp-hub:* / llm-gateway:* / ai-council:* / ai-pipeline:* / done:index`, `make wt-*` | корневой `package.json`, `Makefile` | перенесены; `wt-*` — под pnpm досок |
 
 Ссылки в документах (`eval/`, `boards/docs/`, `docs/`, `infra/`) переписаны на новые пути; относительные ссылки
@@ -35,7 +35,7 @@ supertick-eval/…`), строки про инстанс, измерения в 
 | Дефект | Исправление |
 |---|---|
 | Нет документов реализации досок (`impl-*`, `migration/`, `kimi-*`, `archive/`, пробы) — ссылки спеки и handoff вели в пустоту | перенесены в `boards/docs/`, `boards/tools/`; архив и пробы исключены из `vp check` |
-| Слой ссылался на сервисы, которых нет в репозитории: консилиум (линзы GLM для адверсариальной проверки), очередь владельца (`oq_*`), MCP-хаб, шлюз моделей роя, headroom | сервисы перенесены в `infra/`, тесты дают тот же результат, что в инкубаторе; CI — `infra-ci.yml` |
+| Слой ссылался на сервисы, которых нет в репозитории: консилиум (линзы GLM для адверсариальной проверки), очередь задач (`oq_*`), MCP-хаб, шлюз моделей роя, headroom | сервисы перенесены в `infra/`, тесты дают тот же результат, что в инкубаторе; CI — `infra-ci.yml` |
 | Хук `PreToolUse` звал `infra/scripts/dev/wt-deps.sh`, которого не было, — гейт worktree молча выключен | скрипт перенесён и понимает pnpm-workspace досок (`boards/` в доме, `t-boards/app/` в инкубаторе, `BOARDS_TREE`); хук ловит и `pnpm …`/`vp …`/`pnpm -C|--dir`/`make check-boards` |
 | Stop-хук typecheck видел только `apps/*`/`packages/*` — правки досок не проверял | добавлен pnpm-путь для `boards/apps/*`, `boards/packages/*`; тест `test_typecheck_gate.py` |
 | `genome/build.py` жёстко держал `supertick-eval`, `roles.json` — абсолютные пути Mac; тест геномов падал вне инстанса | пути инстанса — `repo_root` и `product_tree` в `eval/nerve/config.json`; `build.py --check` воспроизводит геномы байт-в-байт; тесты геномов и рефлексов — в `eval-ci.yml` |

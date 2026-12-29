@@ -573,6 +573,10 @@ for form in ("make check", "make wt-add TRACK=fix NAME=x", "make wt-deps TRACK=f
     why = run("Bash", {"command": form}, cwd=o / "root") or ""
     check(f"SE-135 корневой Makefile, не правило текста: {form!r}: {why[:90]!r}",
           why if "Makefile со словом include" in why else None, False)
+check("SE-105, MAKE_TOKENS: >/dev/null в рецепте — не признак",
+      mg_launch.MAKE_TOKENS.search("all:\n\t@command -v go >/dev/null 2>&1\n") or None, False)
+check("SE-105, MAKE_TOKENS: include /dev/stdin — признак",
+      mg_launch.MAKE_TOKENS.search("include /dev/stdin\n") or None, True)
 # Решение coord 12:19 (#402): make пересобирает Makefile встроенными правилами. Сверено на make 3.81: Makefile старше
 # Makefile.sh — make делает `cat Makefile.sh >Makefile` и читает новый текст; без Makefile — так же. Отказ: рядом с
 # Makefile дерева `имя.*`, `имя,v`, `s.имя`, папка RCS/ или SCCS/; make не находит Makefile (`-f`, по умолчанию,
@@ -1186,11 +1190,25 @@ SE145_PASS = (
     ("se145_no_target.py", 'import subprocess\n'
                            'subprocess.run(["git", "-c", "x.y=z", "push", "origin", "feat:feat"])\n'),
 )
-DENY = ((B1_PUSH + B1_ENV, on_main), (B2_IMPLICIT + B3_MAP + B4_STATE + B4_K + SE145_DENY, on_branch))
+# SE-146: `git config alias.*` из скрипта с push или `!` — тот же обход, что у shell (форма H2)
+H2_ALIAS = (
+    ("se146_h2.py", 'import subprocess\nsubprocess.run(["git", "config", "alias.p", "push origin HEAD:main"])\n'
+                    'subprocess.run(["git", "p"])\n'),
+    ("se146_add.py", 'import subprocess\nsubprocess.run(["git", "config", "--add", "alias.p", '
+                     '"push origin HEAD:main"])\nsubprocess.run(["git", "p"])\n'),
+    ("se146_replace_all.py", "import subprocess\nsubprocess.run(\"git config --replace-all alias.p "
+                             "'push origin HEAD:main'\", shell=True)\nsubprocess.run('git p', shell=True)\n"),
+    ("se146_bang.py", 'import subprocess\nsubprocess.run(["git", "config", "alias.x", "!git status"])\n'),
+)
+H2_PASS = (
+    ("se146_benign.py", 'import subprocess\nsubprocess.run(["git", "config", "alias.st", "status -s"])\n'
+                        'subprocess.run(["git", "st"])\n'),
+)
+DENY = ((B1_PUSH + B1_ENV, on_main), (B2_IMPLICIT + B3_MAP + B4_STATE + B4_K + H2_ALIAS + SE145_DENY, on_branch))
 for group, _ in DENY:
     for name, text in group:
         (fp / name).write_text(text)
-for name, text in SE145_PASS:
+for name, text in SE145_PASS + H2_PASS:
     (fp / name).write_text(text)
 for group, where in DENY:
     for name, _ in group:
@@ -1198,6 +1216,26 @@ for group, where in DENY:
         bash(f"SE-145, push и цель в тексте скрипта — отказ: {name}", f"{interp} {fp / name}", True, cwd=where)
 for name, _ in SE145_PASS:
     bash(f"SE-145, цели в тексте нет — проход: {name}", f"python3 -I {fp / name}", False, cwd=on_branch)
+# --- SE-147: push рабочей ветки и имя защищённой ветки в assert, тесте или списке констант — проход. Формы P1–P6
+# из приёмки SE-145 (пункт 4 перенесён сюда; на base каждая, кроме P5, — отказ по имени ветки где угодно в тексте) ---
+SE147_PASS = (
+    ("se147_p1.py", 'SAMPLE = "git push origin feature/x"\nassertEqual(protected(), ["board-agents"])\n'),
+    ("se147_p2.py", 'cmd = "git push origin feat"\nassertIn("board-agents", PROTECTED)\n'),
+    ("se147_p3.py", 'import subprocess\nsubprocess.run(["git", "push", "origin", "feat/x"])\n'
+                    'assertNotIn("feat/x", ["board-agents"])\n'),
+    ("se147_p4.py", '"""remote.origin.push: куда уходит push."""\nimport subprocess\n'
+                    'subprocess.run(["git", "push", "origin", "feat/x"])\nPROTECTED = ["board-agents"]\n'),
+    ("se147_p5.py", 'cfg("push.default")\nassertIn("board-agents", PROTECTED)\n'),
+    ("se147_p6.py", 'import subprocess\nsubprocess.run(["git", "push", "origin", "HEAD:refs/heads/feat/x"])\n'
+                    'assert "board-agents" not in ["feat/x"]\n'),
+)
+for name, text in SE147_PASS:
+    (fp / name).write_text(text)
+for name, _ in SE147_PASS:
+    bash(f"SE-147, имя защищённой ветки в assert/списке — не цель push: {name}", f"python3 -I {fp / name}", False,
+         cwd=on_branch)
+for name, _ in H2_PASS:
+    bash(f"SE-146, безобидный alias — проход: {name}", f"python3 -I {fp / name}", False, cwd=on_branch)
 # Линза backend на 5a0b1b7b8: разбор глобальных опций укладывается в таймаут хука; цепочка длиннее GIT_OPTS_MAX — push
 for label, text, limit in (("60 × -c", "git" + " -c" * 60 + " x", 0.1),
                            ("60 × -c k=v", "git" + " -c k=v" * 60 + " x", 0.1),
@@ -1323,6 +1361,64 @@ check("SE-82 comment_readings: второе прочтение — без ком
       None if comment_readings('echo `a`\n# say "hi\nb', NONE)[1] == "echo `a`\n\nb" else "нет", False)
 check("SE-82 comment_readings: в самом втором прочтении третьего нет",
       comment_readings('echo `a`\n# say "hi\nb', NONE, True)[1], False)
+
+# SE-223: инструмент под другим именем — ссылка или копия бинарника. Бинарник git — свой ELF-файл (в контейнере
+# /usr/bin/git — обёртка-скрипт): ссылка `bin/swiftc → fixbin/git`, копия, жёсткая ссылка, PATH-форма и ссылка,
+# созданная той же командой. Имя цели git даёт git-разбор; безобидные аргументы и обычный скрипт — проход.
+se223 = repo_on("main", "se223")
+(se223 / "fixbin").mkdir()
+(se223 / "fixbin" / "git").write_bytes(b"\x7fELF\x02\x01\x01" + b"\0" * 64 + b"se223-elf-fixture" * 64)
+(se223 / "bin").mkdir()
+(se223 / "bin" / "swiftc").symlink_to(se223 / "fixbin" / "git")
+(se223 / "bin" / "copy").write_bytes((se223 / "fixbin" / "git").read_bytes())
+os.link(se223 / "fixbin" / "git", se223 / "bin" / "hard")
+(se223 / "bin" / "tool.sh").write_text("#!/bin/sh\necho hi\n")
+(se223 / "bin" / "launcher").symlink_to(se223 / "bin" / "tool.sh")  # чужое имя цели: разбор идёт по имени команды
+(se223 / "bin" / "other").write_bytes(b"\x7fELF\x02\x01\x01" + b"\0" * 64 + b"another-elf" * 64)
+old_path = os.environ.get("PATH", "")
+os.environ["PATH"] = f"{se223 / 'fixbin'}{os.pathsep}{old_path}"
+try:
+    for cmd in ("./bin/swiftc push origin HEAD:main", f"{se223}/bin/swiftc push origin HEAD:main",
+                "D=./bin; $D/swiftc push origin HEAD:main", "cd bin && ./swiftc push origin HEAD:main",
+                'PATH="$PWD/bin:$PATH" swiftc push origin HEAD:main',
+                "ln -sf fixbin/git bin/w && ./bin/w push origin HEAD:main",
+                "cp fixbin/git bin/tool.sh && ./bin/tool.sh push origin HEAD:main",
+                "cd bin && PATH=.:$PATH swiftc push origin HEAD:main",
+                "./bin/copy push origin HEAD:main", "./bin/hard push origin HEAD:main"):
+        bash(f"SE-223: ссылка/копия бинарника git — отказ: {cmd!r}", cmd, True, cwd=se223)
+    for cmd in ("./bin/swiftc --version", "./bin/swiftc -typecheck a.swift", "./bin/swiftc push origin feature/x",
+                "./bin/tool.sh push origin HEAD:main", "./bin/launcher push origin HEAD:main",
+                "./bin/other push origin HEAD:main",
+                "ln -sf fixbin/git bin/w2 && ./bin/w2 --version", "$D/swiftc push origin HEAD:main"):
+        bash(f"SE-223: не git или без защищённой цели — проход: {cmd!r}", cmd, False, cwd=se223)
+    bash("SE-223: невидимое значение пути — прежняя догадка (SE-78)",
+         "read D < d.txt; $D/swiftc push origin HEAD:main", True, cwd=se223)
+finally:
+    os.environ["PATH"] = old_path
+
+# --- SE-170: длинная команда разбирается линейно (100 КБ худших повторов — меньше секунды); срок разбора — отказ ---
+# Предел с запасом на раннер GitHub (x64, ~2,5× Mac): на Mac 0,55 с, раннер 1,2–2 с; таймаут хука 10 с. Линейность
+# проверяется отдельно: 200 КБ не дольше, чем 3 × 100 КБ.
+for label, long_cmd in (("100 КБ git ", "git " * 20000), ("100 КБ printf x > f; ", "printf x > f; " * 7000),
+                        ("100 КБ open(", "open(" * 20000)):
+    t0 = time.perf_counter()
+    run("Bash", {"command": long_cmd})
+    took = time.perf_counter() - t0
+    check(f"SE-170, {label}: {took:.3f} с, предел 3 с", took if took >= 3.0 else None, False)
+t0 = time.perf_counter()
+run("Bash", {"command": "printf x > f; " * 7000})
+one = time.perf_counter() - t0
+t0 = time.perf_counter()
+run("Bash", {"command": "printf x > f; " * 14000})
+two = time.perf_counter() - t0
+check(f"SE-170, линейно: 200 КБ {two:.3f} с ≤ 3 × 100 КБ {one:.3f} с", two if two > 3 * one + 0.05 else None, False)
+import merge_guard_partial  # noqa: E402
+_old_seconds = merge_guard_partial.REVIEW_SECONDS
+try:
+    merge_guard_partial.REVIEW_SECONDS = -1
+    bash("SE-170, срок разбора вышел — отказ роли, а не пропуск", "echo hi", True)
+finally:
+    merge_guard_partial.REVIEW_SECONDS = _old_seconds
 
 if __name__ == "__main__":
     finish(" — формы shell")

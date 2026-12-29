@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../lib/api'
@@ -6,6 +6,9 @@ import { useSession } from '../lib/session'
 import { useAction } from '../lib/hooks'
 import { dateTime, duration } from '../lib/format'
 import type { Alert, Delivery } from '../lib/types'
+import { pageRows, pollEvery, slowPoll, type PageInfo } from '../../shared/paging'
+import { useFitPage, usePaging } from '../lib/paging'
+import { Pager } from '../ui/Pager'
 import { SeverityBadge, StatusBadge } from '../ui/Badge'
 import { Button, Dialog, Field, Input, Tabs } from '../ui/Controls'
 import { Empty, LoadError, PageHero, Panel, Skeleton } from '../ui/Glass'
@@ -14,7 +17,7 @@ import s from './pages.module.css'
 import { AlertRulesPanel } from './AlertRules'
 import { AlertNotesDialog } from './alerts/AlertNotes'
 import { SilencesPanel } from './alerts/Silences'
-import { AlertFilters, filterAlerts, type AlertFilterValue } from './alerts/AlertFilters'
+import { AlertFilters, alertListParams, type AlertFilterValue } from './alerts/AlertFilters'
 import { ChannelsPanel } from './Channels'
 
 type Tab = 'active' | 'history' | 'silences' | 'rules' | 'channels' | 'deliveries'
@@ -88,12 +91,15 @@ function AlertsTable({
   alerts,
   focus,
   history,
+  busy,
   onSilence,
   onNotes,
 }: {
   alerts: Alert[]
   focus: number | null
   history?: boolean
+  /** Грузится соседняя страница — видна прежняя, приглушённой. */
+  busy?: boolean
   onSilence: (a: Alert) => void
   onNotes: (a: Alert) => void
 }) {
@@ -108,7 +114,7 @@ function AlertsTable({
   })
   return (
     <div className={ui.tableWrap}>
-      <table className={ui.table}>
+      <table className={ui.table} aria-busy={busy || undefined}>
         <thead>
           <tr>
             <th>Важность</th>
@@ -260,8 +266,11 @@ function DeliveriesPanel() {
   )
 }
 
+type AlertsPageResponse = { alerts: Alert[] } & PageInfo
+const ALERTS_POLL_MS = 15_000
+
 export function AlertsPage() {
-  const { can, user } = useSession()
+  const { can } = useSession()
   const [filters, setFilters] = useState<AlertFilterValue>({ severity: '', owner: '' })
   const [params, setParams] = useSearchParams()
   const [silencing, setSilencing] = useState<Alert | null>(null)
@@ -279,12 +288,48 @@ export function AlertsPage() {
   const raw = params.get('tab') as Tab | null
   const tab: Tab = raw && tabs.some((t) => t.id === raw) ? raw : 'active'
   const focus = Number(params.get('focus')) || null
+  const paged = tab === 'active' || tab === 'history'
+  const filterKey = `${tab}|${filters.severity}|${filters.owner}`
+  const paging = usePaging('alerts', filterKey)
+  // Алерт из ссылки открывает свою страницу один раз; дальше пользователь листает сам.
+  const [focusShown, setFocusShown] = useState<number | null>(null)
+  const sendFocus = paged && focus && focusShown !== focus ? focus : null
   const listQuery = useQuery({
-    queryKey: ['alerts', tab],
-    queryFn: () => api.get<{ alerts: Alert[] }>(`/alerts?status=${tab === 'history' ? 'all' : 'firing'}&days=14`),
-    enabled: tab === 'active' || tab === 'history' || tab === 'silences',
+    queryKey: ['alerts', filterKey, paging.page, paging.pageSize, sendFocus],
+    queryFn: () =>
+      api.get<AlertsPageResponse>(
+        `/alerts?${alertListParams(tab === 'history' ? 'all' : 'firing', filters, { page: paging.page, pageSize: paging.pageSize, focus: sendFocus })}`,
+      ),
+    enabled: paged,
+    // Прошлая страница — только тех же вкладки и фильтров: иначе на миг видны чужие строки.
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] === filterKey ? prev : undefined),
+    refetchInterval: (query) => pollEvery(ALERTS_POLL_MS, pageRows(query.state.data, paging.pageSize)),
+  })
+  // Ответственные для фильтра — по всему окну вкладки, раз в 5 минут; «Взять в работу» обновляет их сразу (invalidate
+  // ['alerts']). С каждым опросом списка они больше не считаются (линза ресурсов #952).
+  const listStatus = tab === 'history' ? 'all' : 'firing'
+  const owners = useQuery({
+    queryKey: ['alerts', 'owners', listStatus],
+    queryFn: () => api.get<{ owners: string[] }>(`/alerts/owners?status=${listStatus}&days=14`),
+    enabled: paged,
+    staleTime: 300_000,
+    refetchInterval: 300_000,
+  })
+  const silenced = useQuery({
+    queryKey: ['alerts', 'silences'],
+    queryFn: () => api.get<{ alerts: Alert[] }>('/alerts?status=firing&days=14'),
+    enabled: tab === 'silences',
     refetchInterval: 15_000,
   })
+  useFitPage(paging, listQuery.data?.total)
+  const focusPage = sendFocus && listQuery.data && !listQuery.isPlaceholderData ? listQuery.data.page : null
+  const { setPage } = paging
+  useEffect(() => {
+    if (focusPage === null || !sendFocus) return
+    setFocusShown(sendFocus)
+    setPage(focusPage)
+  }, [focusPage, sendFocus, setPage])
+  const filtered = Boolean(filters.severity || filters.owner)
 
   return (
     <>
@@ -301,7 +346,7 @@ export function AlertsPage() {
       ) : tab === 'deliveries' ? (
         <DeliveriesPanel />
       ) : tab === 'silences' ? (
-        <SilencesPanel alerts={listQuery.data?.alerts} />
+        <SilencesPanel alerts={silenced.data?.alerts} />
       ) : listQuery.isError ? (
         <LoadError error={listQuery.error} onRetry={() => void listQuery.refetch()} />
       ) : (
@@ -310,18 +355,26 @@ export function AlertsPage() {
             <div style={{ padding: 20 }}>
               <Skeleton height={120} />
             </div>
-          ) : listQuery.data.alerts.length === 0 ? (
+          ) : listQuery.data.total === 0 && !filtered ? (
             <Empty title={tab === 'active' ? 'Активных алертов нет' : 'За 14 дней алертов не было'} />
           ) : (
             <>
-              <AlertFilters value={filters} onChange={setFilters} alerts={listQuery.data.alerts} />
-              <AlertsTable
-                alerts={filterAlerts(listQuery.data.alerts, filters, user?.email ?? null)}
-                focus={focus}
-                history={tab === 'history'}
-                onSilence={setSilencing}
-                onNotes={setNoting}
-              />
+              <AlertFilters value={filters} onChange={setFilters} owners={owners.data?.owners ?? []} />
+              {listQuery.data.alerts.length === 0 ? (
+                <Empty title="Под фильтры ничего не попало" icon="search">
+                  Выберите «Все уровни» и «Все ответственные».
+                </Empty>
+              ) : (
+                <AlertsTable
+                  alerts={listQuery.data.alerts}
+                  focus={focus}
+                  history={tab === 'history'}
+                  busy={listQuery.isPlaceholderData}
+                  onSilence={setSilencing}
+                  onNotes={setNoting}
+                />
+              )}
+              <Pager paging={paging} total={listQuery.data.total} label="алерты" refreshMs={slowPoll(ALERTS_POLL_MS, listQuery.data, paging.pageSize)} />
             </>
           )}
         </Panel>

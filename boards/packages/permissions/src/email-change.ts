@@ -44,6 +44,9 @@ export const EMAIL_CHANGE_ERRORS = {
   // 400 on /admin/update-user (R-9): an administrator changes the own email
   // in the profile, with the confirmations, not in the users panel.
   ownViaProfile: "EMAIL_CHANGE_OWN_VIA_PROFILE",
+  // 400 on /admin/update-user (R-9, TB-293): the address is reserved by
+  // another user's live email-change request (R-4).
+  reserved: "EMAIL_CHANGE_EMAIL_RESERVED",
 } as const;
 export type EmailChangeError =
   (typeof EMAIL_CHANGE_ERRORS)[keyof typeof EMAIL_CHANGE_ERRORS];

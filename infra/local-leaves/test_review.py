@@ -48,6 +48,11 @@ class ReviewTest(unittest.TestCase):
                               "only these files: `pkg/x.py`. Do not change other files.\n2. Keep A.\n\nACCEPTANCE: The "
                               "command `true` runs from the repository root and exits with code 0.\n1. X is 1.")
 
+    def test_return_requires_a_probe_that_separates_the_diff_from_the_base(self):
+        """OPS-149: a probe with a wrong fixture prints DEFECT on both trees and confirms nothing."""
+        self.assertIn("OK before the diff", review.RETURN)
+        self.assertIn("wrong fixture", review.RETURN)
+
     def test_parse_approve_and_changes(self):
         self.assertEqual(review.parse(APPROVE), {"verdict": "approve", "findings": []})
         v = review.parse(MAJOR)
@@ -59,6 +64,28 @@ class ReviewTest(unittest.TestCase):
                     '```json\n{"verdict": "changes", "findings": [{"severity": "minor", "what": "x"}]}\n```'):
             with self.assertRaises(review.BadVerdict):
                 review.parse(bad)
+
+    def test_parse_rejects_malformed_findings_in_approve(self):
+        for findings in ('null', '[null]', '[{"severity":"minor","what":"x"}]',
+                         '[{"severity":"major","where":"a.py:1","what":""}]'):
+            with self.subTest(findings=findings), self.assertRaises(review.BadVerdict):
+                review.parse(f'{{"verdict":"approve","findings":{findings}}}')
+
+    def test_parse_accepts_approve_without_findings_key(self):
+        self.assertEqual(review.parse('{"verdict": "approve"}'),
+                         {"verdict": "approve", "findings": []})
+
+    def test_parse_rejects_scalar_findings(self):
+        for findings in ('5', '"none"', '{}'):
+            with self.subTest(findings=findings), self.assertRaises(review.BadVerdict):
+                review.parse(f'{{"verdict":"approve","findings":{findings}}}')
+
+    def test_parse_rejects_more_than_eight_findings_and_non_string_fields(self):
+        many = "[" + ",".join('{"severity":"minor","where":"a.py:1","what":"x"}' for _ in range(9)) + "]"
+        for findings in (many, '[{"severity":"minor","where":5,"what":"x"}]',
+                         '[{"severity":"minor","where":"a.py:1","what":7}]'):
+            with self.subTest(findings=findings[:40]), self.assertRaises(review.BadVerdict):
+                review.parse(f'{{"verdict":"approve","findings":{findings}}}')
 
     def test_parse_approve_with_major_becomes_changes(self):
         text = MAJOR.replace('"changes"', '"approve"')

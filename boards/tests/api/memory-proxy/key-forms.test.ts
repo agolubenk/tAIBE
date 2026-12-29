@@ -74,7 +74,7 @@ const KEYS = [...boundaryKeys(), ...fuzzKeys(2000)];
 describe("memory key forms stay equal", () => {
   it("covers every form and a refusal", () => {
     const forms = new Set(KEYS.map((key) => memoryKeyForm(key)));
-    expect(forms).toEqual(new Set(["id", "key", "queue", null]));
+    expect(forms).toEqual(new Set(["id", "key", "queue", "backlog", null]));
   });
 
   it("gives the proxy on the Mac the same form as the package", () => {

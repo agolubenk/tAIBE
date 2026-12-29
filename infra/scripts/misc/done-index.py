@@ -24,7 +24,7 @@ BEGIN, END = "<!-- done-index:begin -->", "<!-- done-index:end -->"
 DATE = re.compile(r"\b(20\d\d-\d\d-\d\d)\b")
 TITLE = re.compile(r"^- \*\*(.+?)\*\*")
 ID = re.compile(r"(?<![A-Za-z0-9-])([A-Z][A-Z0-9]*(?:-[A-Z][A-Z0-9]*)*)-\d+[a-z]?\b")
-TAG = re.compile(r"\[([A-Z][A-Z0-9]*(?:-[A-Z][A-Z0-9]*)*)\]")  # [FAB], [ONB-WS]; [X-1] — это ID, его берёт ID
+TAG = re.compile(r"(?<![A-Za-z0-9])\[([A-Z][A-Z0-9]*(?:-[A-Z][A-Z0-9]*)*)\]")  # [FAB], [ONB-WS]; [X-1] — это ID, его берёт ID
 LEAD = re.compile(r"^([A-Z][A-Z0-9]*(?:-[A-Z][A-Z0-9]*)*)\s+—")  # ID без номера в начале: «WFC — …»
 # `- **<ID> — <заголовок>** (YYYY-MM-DD · `sha` · [Notion](url)) — что сделано` — скобки ссылки внутри допустимы
 JOURNAL_ENTRY = re.compile(r"^- \*\*.+?\*\* \(20\d\d-\d\d-\d\d(?:[^()]|\([^()]*\))*\) — \S")

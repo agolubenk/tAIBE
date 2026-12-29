@@ -303,7 +303,7 @@ def main(argv=None):
         if a.attach and not a.no_team:
             team_bg()
         elif not a.no_team:
-            TP.up(log=print)  # роли по продуктам: 12 (доли — из очереди владельца), при нехватке памяти — 10
+            TP.up(log=print)  # роли по продуктам: 12 (доли — из очереди задач), при нехватке памяти — 10
     rc = summary()
     return attach(rc == 0) if a.attach and not a.status else rc
 
