@@ -1,0 +1,112 @@
+# Forge — слой поверх GitLab CE (P1/P2): gate + вебхук-шина, identity, GitLab-адаптер, MCP-фасад, политика, экраны.
+# Стенд GitLab CE — forge/compose.yml; здесь тот же .env и та же сеть (`forge_default`).
+#
+#   mkdir -p forge/state forge/config
+#   cp forge/identity/roles.example.json       forge/config/roles.json
+#   cp forge/quota/quotas.example.json         forge/config/quotas.json
+#   cp forge/policy/policy.example.json        forge/config/policy.json
+#   cp forge/bus/subscribers.example.json      forge/config/subscribers.json
+#   cp forge/mcp/tool_actions.example.json     forge/config/tool-actions.json
+#   docker compose -f forge/compose.layer.yml --env-file forge/.env up -d
+#
+# Секреты — только из forge/.env (переменные в шаблоне ниже); порты — на 127.0.0.1 хоста.
+name: forge-layer
+
+x-forge-common: &forge-common
+  image: python:3.13-slim
+  working_dir: /forge
+  restart: unless-stopped
+  networks:
+    - forge
+  volumes:
+    - ./:/forge:ro
+    - ./state:/state
+    - ./config:/config:ro
+
+x-forge-env: &forge-env
+  FORGE_STATE_DIR: /state
+  FORGE_ROLES: /config/roles.json
+  FORGE_QUOTA_RULES: /config/quotas.json
+  FORGE_POLICY_RULES: /config/policy.json
+  FORGE_TOOL_ACTIONS: /config/tool-actions.json
+  FORGE_BUS_SUBSCRIBERS: /config/subscribers.json
+  FORGE_WEBHOOK_SECRET: ${FORGE_WEBHOOK_SECRET:?FORGE_WEBHOOK_SECRET is required}
+  FORGE_IDENTITY_ADMIN_TOKEN: ${FORGE_IDENTITY_ADMIN_TOKEN:?FORGE_IDENTITY_ADMIN_TOKEN is required}
+  FORGE_POLICY_ADMIN_TOKEN: ${FORGE_POLICY_ADMIN_TOKEN:?FORGE_POLICY_ADMIN_TOKEN is required}
+  FORGE_GITLAB_URL: http://gitlab:8929
+  FORGE_GITLAB_ADMIN_TOKEN: ${FORGE_GITLAB_ADMIN_TOKEN:?FORGE_GITLAB_ADMIN_TOKEN is required}
+  FORGE_GITLAB_TOKEN: ${FORGE_GITLAB_TOKEN:-}
+  FORGE_GATE_WEBHOOK_URL: http://gate:8088/webhook
+  FORGE_UPSTREAM_URL: ${FORGE_UPSTREAM_URL:-}
+  FORGE_UPSTREAM_TOKEN: ${FORGE_UPSTREAM_TOKEN:-}
+
+services:
+  gate:
+    <<: *forge-common
+    container_name: forge-gate
+    environment:
+      <<: *forge-env
+      FORGE_JOURNAL: /state/events.jsonl
+    command: ["python3", "gate/gate.py", "--host", "0.0.0.0", "--port", "8088", "--journal", "/state/events.jsonl"]
+    ports:
+      - "127.0.0.1:${FORGE_GATE_PORT:-8088}:8088"
+
+  bus:
+    <<: *forge-common
+    container_name: forge-bus
+    environment: *forge-env
+    command: ["python3", "bus/bus.py", "--state", "/state", "--subscribers", "/config/subscribers.json",
+              "run", "--interval", "5"]
+    depends_on: [gate]
+
+  identity:
+    <<: *forge-common
+    container_name: forge-identity
+    environment: *forge-env
+    command: ["python3", "identity/identity.py", "--host", "0.0.0.0", "--port", "8089",
+              "--state", "/state", "--roles", "/config/roles.json"]
+    ports:
+      - "127.0.0.1:${FORGE_IDENTITY_PORT:-8089}:8089"
+
+  adapter:
+    <<: *forge-common
+    container_name: forge-adapter
+    environment: *forge-env
+    command: ["python3", "identity/gitlab_adapter.py", "--host", "0.0.0.0", "--port", "8087",
+              "--state", "/state", "--roles", "/config/roles.json", "serve"]
+    ports:
+      - "127.0.0.1:${FORGE_ADAPTER_PORT:-8087}:8087"
+    depends_on: [gate, identity]
+
+  mcp:
+    <<: *forge-common
+    container_name: forge-mcp
+    environment: *forge-env
+    command: ["python3", "mcp/facade.py", "--host", "0.0.0.0", "--port", "8090",
+              "--state", "/state", "--roles", "/config/roles.json", "--rules", "/config/quotas.json",
+              "--tool-actions", "/config/tool-actions.json"]
+    ports:
+      - "127.0.0.1:${FORGE_MCP_PORT:-8090}:8090"
+
+  policy:
+    <<: *forge-common
+    container_name: forge-policy
+    environment: *forge-env
+    command: ["python3", "policy/server.py", "--host", "0.0.0.0", "--port", "8092",
+              "--state", "/state", "--config", "/config/policy.json"]
+    ports:
+      - "127.0.0.1:${FORGE_POLICY_PORT:-8092}:8092"
+
+  ux:
+    <<: *forge-common
+    container_name: forge-ux
+    environment: *forge-env
+    command: ["python3", "ux/ux.py", "--host", "0.0.0.0", "--port", "8093",
+              "--state", "/state", "--config", "/config/policy.json"]
+    ports:
+      - "127.0.0.1:${FORGE_UX_PORT:-8093}:8093"
+
+networks:
+  forge:
+    name: ${FORGE_NETWORK:-forge_default}
+    external: true
