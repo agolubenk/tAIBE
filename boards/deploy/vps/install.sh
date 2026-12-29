@@ -116,10 +116,16 @@ ensure_secrets() {
     chmod 0400 "$ROOT/secrets/$name"
   done
   ensure_notification_key
-  for optional in notion_token notebook_llm_key oq_token claude_mem_proxy_token notification_secret_key ssr_push_github_token smtp_password; do
+  for optional in notion_token notebook_llm_key oq_token claude_mem_proxy_token notification_secret_key ssr_push_github_token smtp_password postgres_owner_password postgres_app_password; do
     if [ -f "$ROOT/secrets/$optional" ]; then
-      chown 1001:1001 "$ROOT/secrets/$optional"
-      chmod 0400 "$ROOT/secrets/$optional"
+      case "$optional" in
+        postgres_*)
+          chown 70:1001 "$ROOT/secrets/$optional"
+          chmod 0440 "$ROOT/secrets/$optional" ;;
+        *)
+          chown 1001:1001 "$ROOT/secrets/$optional"
+          chmod 0400 "$ROOT/secrets/$optional" ;;
+      esac
     fi
   done
   # The Mac owns the memory proxy token (OPS-19): it is delivered, never made here.
