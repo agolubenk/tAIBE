@@ -54,6 +54,12 @@ export ANTHROPIC_DEFAULT_OPUS_MODEL="$OPUS"
 export API_TIMEOUT_MS="${GLM_CODE_TIMEOUT_MS:-3000000}"
 # Реальное окно модели (glm-4.7/4.6 = 200K; glm-5.x = 1M — переопредели в secrets.env)
 export CLAUDE_CODE_MAX_CONTEXT_TOKENS="${GLM_CODE_MAX_CONTEXT_TOKENS:-200000}"
+# SE-232: один ответ hub MCP — до 25k токенов, сжатие в потолке окна трэшило. Предел выдачи и окно сжатия 4/5 окна.
+export MAX_MCP_OUTPUT_TOKENS="${MAX_MCP_OUTPUT_TOKENS:-12000}"
+case "${CLAUDE_CODE_AUTO_COMPACT_WINDOW:-}" in
+  ''|*[!0-9]*) CLAUDE_CODE_AUTO_COMPACT_WINDOW=$(( ${CLAUDE_CODE_MAX_CONTEXT_TOKENS:-200000} * 4 / 5 )) ;;
+esac
+export CLAUDE_CODE_AUTO_COMPACT_WINDOW
 export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
 export DISABLE_TELEMETRY=1
 unset ANTHROPIC_API_KEY  # детерминизм: один путь аутентификации — Bearer-токен
