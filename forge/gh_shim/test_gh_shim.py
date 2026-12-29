@@ -1,0 +1,337 @@
+#!/usr/bin/env python3
+"""Тесты forge gh-shim: чтение gh-команд поверх фейкового GitLab REST."""
+import contextlib
+import io
+import json
+import os
+import threading
+import unittest
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest import mock
+
+import gh_shim
+
+MR = {
+    "id": 7001, "iid": 7, "title": "feat: demo", "description": "body text",
+    "state": "opened", "draft": False, "author": {"username": "alice"},
+    "source_branch": "feat/demo", "target_branch": "board-agents",
+    "sha": "abc123def456", "labels": ["infra", "bug"],
+    "web_url": "http://gitlab/forge/taibe/-/merge_requests/7",
+    "created_at": "2026-12-29T10:00:00.123Z", "updated_at": "2026-12-29T11:30:00.000Z",
+    "merged_at": None, "closed_at": None,
+    "changes_count": "2", "detailed_merge_status": "mergeable", "has_conflicts": False,
+}
+MERGED_MR = {
+    **MR, "iid": 8, "title": "fix: old", "state": "merged",
+    "merged_at": "2026-12-28T09:00:00.000Z", "closed_at": None,
+    "source_branch": "fix/old", "sha": "def456abc789", "changes_count": "1",
+}
+ISSUE = {
+    "id": 9001, "iid": 12, "title": "issue title", "description": "issue body",
+    "state": "opened", "author": {"username": "bob"}, "labels": ["infra"],
+    "web_url": "http://gitlab/forge/taibe/-/issues/12",
+    "created_at": "2026-12-27T10:00:00.000Z", "updated_at": "2026-12-28T10:00:00.000Z",
+    "closed_at": None,
+}
+
+
+class FakeGitLab:
+    def __init__(self, token="fake-token"):
+        self.token = token
+        self.requests: list[str] = []
+        fake = self
+
+        class Handler(BaseHTTPRequestHandler):
+            timeout = 10
+
+            def log_message(self, *args):
+                pass
+
+            def _send(self, code, body):
+                data = json.dumps(body).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
+            def do_GET(self):  # noqa: N802
+                if self.headers.get("PRIVATE-TOKEN") != fake.token:
+                    return self._send(401, {"message": "401 Unauthorized"})
+                parsed = urllib.parse.urlsplit(self.path)
+                fake.requests.append(parsed.path)
+                parts = [urllib.parse.unquote(p) for p in parsed.path.split("/") if p]
+                query = urllib.parse.parse_qs(parsed.query)
+                if parts[:2] != ["api", "v4"]:
+                    return self._send(404, {"message": "404 Not found"})
+                rest = parts[2:]
+                if rest == ["user"]:
+                    return self._send(200, {"username": "bot"})
+                if len(rest) == 2 and rest[0] == "projects":
+                    if rest[1] in ("forge/taibe", "101"):
+                        return self._send(200, {"id": 101, "path_with_namespace": "forge/taibe",
+                                                "name": "taibe", "web_url": "http://gitlab/forge/taibe",
+                                                "default_branch": "main", "description": "demo"})
+                    return self._send(404, {"message": "404 Project Not Found"})
+                if len(rest) == 3 and rest[0] == "projects" and rest[2] == "merge_requests":
+                    state = (query.get("state") or ["opened"])[0]
+                    items = [MR, MERGED_MR] if state in ("all", "merged") else [MR]
+                    source = (query.get("source_branch") or [""])[0]
+                    if source:
+                        items = [m for m in items if m["source_branch"] == source]
+                    return self._send(200, items)
+                if len(rest) == 4 and rest[0] == "projects" and rest[2] == "merge_requests":
+                    iid = int(rest[3])
+                    for mr in (MR, MERGED_MR):
+                        if mr["iid"] == iid:
+                            return self._send(200, mr)
+                    return self._send(404, {"message": "404 Not found"})
+                if len(rest) == 5 and rest[0] == "projects" and rest[2] == "merge_requests" \
+                        and rest[4] == "changes":
+                    return self._send(200, {"changes": [
+                        {"old_path": "a.txt", "new_path": "a.txt", "diff": "@@ -1 +1 @@\n-old\n+new\n"},
+                        {"old_path": "new.txt", "new_path": "new.txt", "diff": "+hello\n", "new_file": True},
+                    ]})
+                if len(rest) == 4 and rest[0] == "projects" and rest[2] == "pipelines":
+                    if int(rest[3]) == 55:
+                        return self._send(200, {"id": 55, "status": "success", "ref": "feat/demo",
+                                                "sha": MR["sha"], "source": "push", "name": "pipeline",
+                                                "web_url": "http://gitlab/forge/taibe/-/pipelines/55",
+                                                "created_at": "2026-12-29T10:05:00.000Z",
+                                                "updated_at": "2026-12-29T10:10:00.000Z"})
+                    return self._send(404, {"message": "404 Not found"})
+                if len(rest) == 3 and rest[0] == "projects" and rest[2] == "pipelines":
+                    sha = (query.get("sha") or [""])[0]
+                    items = []
+                    if sha in ("", MR["sha"], MERGED_MR["sha"]):
+                        items.append({"id": 55, "status": "success", "ref": "feat/demo", "sha": sha or MR["sha"],
+                                      "source": "push", "name": "pipeline",
+                                      "web_url": "http://gitlab/forge/taibe/-/pipelines/55",
+                                      "created_at": "2026-12-29T10:05:00.000Z",
+                                      "updated_at": "2026-12-29T10:10:00.000Z"})
+                    return self._send(200, items)
+                if len(rest) == 5 and rest[0] == "projects" and rest[2] == "pipelines" and rest[4] == "jobs":
+                    return self._send(200, [
+                        {"id": 1, "name": "unittest", "status": "success",
+                         "started_at": "2026-12-29T10:05:10.000Z", "finished_at": "2026-12-29T10:09:00.000Z",
+                         "web_url": "http://gitlab/forge/taibe/-/jobs/1"},
+                        {"id": 2, "name": "lint", "status": "failed",
+                         "started_at": "2026-12-29T10:05:10.000Z", "finished_at": "2026-12-29T10:06:00.000Z",
+                         "web_url": "http://gitlab/forge/taibe/-/jobs/2"},
+                    ])
+                if len(rest) == 3 and rest[0] == "projects" and rest[2] == "issues":
+                    return self._send(200, [ISSUE])
+                if len(rest) == 4 and rest[0] == "projects" and rest[2] == "issues":
+                    if int(rest[3]) == ISSUE["iid"]:
+                        return self._send(200, ISSUE)
+                    return self._send(404, {"message": "404 Not found"})
+                if len(rest) == 5 and rest[0] == "projects" and rest[2] == "issues" and rest[4] == "notes":
+                    return self._send(200, [
+                        {"id": 5, "body": "first", "author": {"username": "alice"},
+                         "created_at": "2026-12-27T11:00:00.000Z", "updated_at": "2026-12-27T11:00:00.000Z",
+                         "web_url": "http://gitlab/forge/taibe/-/issues/12#note_5"},
+                    ])
+                return self._send(404, {"message": "404 Not found"})
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    @property
+    def url(self):
+        return f"http://127.0.0.1:{self.port}"
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class ShimTest(unittest.TestCase):
+    def setUp(self):
+        self.gitlab = FakeGitLab()
+        self.env = {
+            "FORGE_GITLAB_URL": self.gitlab.url,
+            "FORGE_TOKEN": self.gitlab.token,
+            "GH_REPO": "forge/taibe",
+        }
+        self._env = mock.patch.dict(os.environ, self.env, clear=False)
+        self._env.start()
+        os.environ.pop("FORGE_REPO_MAP", None)
+        os.environ.pop("FORGE_TARGET_NAMESPACE", None)
+        os.environ.pop("GITLAB_TOKEN", None)
+        os.environ.pop("GH_TOKEN", None)
+
+    def tearDown(self):
+        self._env.stop()
+        self.gitlab.close()
+
+    def run_gh(self, argv):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                code = gh_shim.main(argv)
+            except SystemExit as e:  # argparse
+                code = e.code if isinstance(e.code, int) else 1
+        return code, out.getvalue(), err.getvalue()
+
+    def test_pr_list_maps_fields(self):
+        code, out, err = self.run_gh(["pr", "list", "--state", "open", "--json",
+                                      "number,headRefOid,headRefName,baseRefName,labels,updatedAt,"
+                                      "headRepositoryOwner,isCrossRepository"])
+        self.assertEqual(code, 0, err)
+        items = json.loads(out)
+        self.assertEqual(len(items), 1)
+        item = items[0]
+        self.assertEqual(item["number"], 7)
+        self.assertEqual(item["headRefOid"], "abc123def456")
+        self.assertEqual(item["headRefName"], "feat/demo")
+        self.assertEqual(item["baseRefName"], "board-agents")
+        self.assertEqual(item["labels"], [{"name": "infra"}, {"name": "bug"}])
+        self.assertEqual(item["updatedAt"], "2026-12-29T11:30:00Z")
+        self.assertEqual(item["headRepositoryOwner"], {"login": "forge"})
+        self.assertFalse(item["isCrossRepository"])
+
+    def test_pr_list_jq_simple(self):
+        code, out, _ = self.run_gh(["pr", "list", "--json", "number", "-q", ".[0].number"])
+        self.assertEqual(code, 0)
+        self.assertEqual(out.strip(), "7")
+
+    def test_pr_view_checks_files_mergeable(self):
+        code, out, err = self.run_gh(["pr", "view", "7", "--json",
+                                      "state,statusCheckRollup,files,mergeable,mergeStateStatus,"
+                                      "changedFiles,body"])
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertEqual(data["state"], "OPEN")
+        self.assertEqual(data["body"], "body text")
+        self.assertEqual(data["changedFiles"], 2)
+        self.assertEqual([f["path"] for f in data["files"]], ["a.txt", "new.txt"])
+        rollup = data["statusCheckRollup"]
+        self.assertEqual(len(rollup), 2)
+        self.assertEqual(rollup[0]["name"], "unittest")
+        self.assertEqual(rollup[0]["conclusion"], "SUCCESS")
+        self.assertEqual(rollup[0]["startedAt"], "2026-12-29T10:05:10Z")
+        self.assertEqual(rollup[1]["conclusion"], "FAILURE")
+        self.assertEqual(data["mergeable"], "MERGEABLE")
+        self.assertEqual(data["mergeStateStatus"], "CLEAN")
+
+    def test_pr_view_merged_state_timestamps(self):
+        code, out, _ = self.run_gh(["pr", "view", "8", "--json", "state,mergedAt,closedAt"])
+        self.assertEqual(code, 0)
+        data = json.loads(out)
+        self.assertEqual(data["state"], "MERGED")
+        self.assertEqual(data["mergedAt"], "2026-12-28T09:00:00Z")
+        self.assertIsNone(data["closedAt"])
+
+    def test_pr_checks_json_and_exit(self):
+        code, out, err = self.run_gh(["pr", "checks", "7", "--json", "name,state,bucket,link"])
+        self.assertEqual(code, 1, err)
+        items = json.loads(out)
+        buckets = {i["name"]: i["bucket"] for i in items}
+        self.assertEqual(buckets, {"unittest": "pass", "lint": "fail"})
+
+    def test_pr_checks_json_with_jq(self):
+        code, out, err = self.run_gh(["pr", "checks", "7", "--json", "name,bucket",
+                                      "-q", ".[0].name"])
+        self.assertEqual(code, 1, err)
+        self.assertEqual(out.strip(), "unittest")
+
+    def test_pr_diff(self):
+        code, out, err = self.run_gh(["pr", "diff", "7"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@", out)
+        self.assertIn("--- /dev/null\n+++ b/new.txt", out)
+        self.assertIn("+hello", out)
+
+    def test_issue_list_and_view(self):
+        code, out, _ = self.run_gh(["issue", "list", "--json", "number,title,state,labels"])
+        self.assertEqual(code, 0)
+        items = json.loads(out)
+        self.assertEqual(items[0]["number"], 12)
+        self.assertEqual(items[0]["state"], "OPEN")
+        code, out, _ = self.run_gh(["issue", "view", "12", "--json", "number,comments,author"])
+        self.assertEqual(code, 0)
+        data = json.loads(out)
+        self.assertEqual(data["number"], 12)
+        self.assertEqual(data["author"], {"login": "bob"})
+        self.assertEqual(data["comments"][0]["body"], "first")
+
+    def test_run_list_and_view(self):
+        code, out, _ = self.run_gh(["run", "list", "--json", "databaseId,status,conclusion,headSha"])
+        self.assertEqual(code, 0)
+        items = json.loads(out)
+        self.assertEqual(items[0]["databaseId"], 55)
+        self.assertEqual(items[0]["status"], "completed")
+        self.assertEqual(items[0]["conclusion"], "success")
+        code, out, _ = self.run_gh(["run", "view", "55", "--json", "databaseId,jobs"])
+        self.assertEqual(code, 0)
+        data = json.loads(out)
+        self.assertEqual([j["name"] for j in data["jobs"]], ["unittest", "lint"])
+
+    def test_repo_view_with_jq(self):
+        code, out, _ = self.run_gh(["repo", "view", "--json", "nameWithOwner,defaultBranchRef",
+                                    "-q", ".nameWithOwner"])
+        self.assertEqual(code, 0)
+        self.assertEqual(out.strip(), "forge/taibe")
+        code, out, _ = self.run_gh(["repo", "view", "--json", "defaultBranchRef", "-q", ".defaultBranchRef.name"])
+        self.assertEqual(code, 0)
+        self.assertEqual(out.strip(), "main")
+
+    def test_api_comments_and_pulls(self):
+        code, out, _ = self.run_gh(["api", "repos/forge/taibe/issues/12/comments?per_page=100"])
+        self.assertEqual(code, 0)
+        comments = json.loads(out)
+        self.assertEqual(comments[0]["body"], "first")
+        self.assertEqual(comments[0]["user"], {"login": "alice"})
+        code, out, _ = self.run_gh(["api", "repos/forge/taibe/pulls?state=open&per_page=50"])
+        self.assertEqual(code, 0)
+        pulls = json.loads(out)
+        self.assertEqual(pulls[0]["number"], 7)
+        self.assertEqual(pulls[0]["head"]["sha"], "abc123def456")
+        self.assertEqual(pulls[0]["head"]["ref"], "feat/demo")
+
+    def test_auth_status(self):
+        code, out, _ = self.run_gh(["auth", "status"])
+        self.assertEqual(code, 0)
+        self.assertIn("bot", out)
+
+    def test_unknown_json_field_refused(self):
+        code, _, err = self.run_gh(["pr", "view", "7", "--json", "nonsense"])
+        self.assertEqual(code, 2)
+        self.assertIn("Unknown JSON field", err)
+
+    def test_api_write_refused(self):
+        code, _, err = self.run_gh(["api", "-X", "POST", "repos/forge/taibe/issues"])
+        self.assertEqual(code, 2)
+        self.assertIn("read-only", err)
+
+    def test_pr_merge_not_in_read_only_slice(self):
+        code, _, _ = self.run_gh(["pr", "merge", "7"])
+        self.assertEqual(code, 2)
+
+    def test_repo_map_and_namespace_fallback(self):
+        os.environ["FORGE_REPO_MAP"] = "agolubenk/taibe=forge/taibe"
+        os.environ["GH_REPO"] = "agolubenk/tAIBE"
+        code, out, err = self.run_gh(["pr", "view", "7", "--json", "number"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["number"], 7)
+
+    def test_project_not_found(self):
+        os.environ["GH_REPO"] = "missing/repo"
+        code, _, err = self.run_gh(["repo", "view", "--json", "nameWithOwner"])
+        self.assertEqual(code, 1)
+        self.assertIn("not found", err)
+
+    def test_jq_each(self):
+        value = [{"name": "a"}, {"name": "b"}]
+        self.assertEqual(gh_shim._jq(value, ".[].name"), ["a", "b"])
+        self.assertEqual(gh_shim._jq({"body": "x"}, ".body"), "x")
+        self.assertIsNone(gh_shim._jq({}, ".missing"))
+        self.assertEqual(gh_shim._jq({"a": [{"b": 1}]}, ".a[0].b"), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
