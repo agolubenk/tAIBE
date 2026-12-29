@@ -254,10 +254,7 @@ test("install.sh keeps every VPS compose variable across an update", () => {
 });
 
 test("bundle.sh ships every VPS file install.sh copies or runs", () => {
-  const bundle = readFileSync(
-    path.join(root, "deploy/vps/bundle.sh"),
-    "utf8",
-  );
+  const bundle = readFileSync(path.join(root, "deploy/vps/bundle.sh"), "utf8");
   const install = readFileSync(
     path.join(root, "deploy/vps/install.sh"),
     "utf8",
@@ -371,17 +368,11 @@ test("check-dist-esm.mjs accepts a loadable entry and rejects an extensionless i
         exports: "./dist/index.js",
       }),
     );
-    write(
-      "bad/dist/index.js",
-      'import { x } from "./other";\nexport { x };\n',
-    );
+    write("bad/dist/index.js", 'import { x } from "./other";\nexport { x };\n');
     write("bad/dist/other.js", "export const x = 1;\n");
     const bad = spawnSync("node", [script, dir], { encoding: "utf8" });
     assert.equal(bad.status, 1);
-    assert.match(
-      bad.stderr,
-      /bad\/dist\/index\.js: "\.\/other" names no file/,
-    );
+    assert.match(bad.stderr, /bad\/dist\/index\.js: "\.\/other" names no file/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
