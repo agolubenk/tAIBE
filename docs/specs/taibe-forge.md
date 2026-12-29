@@ -1,6 +1,6 @@
 # tAIBE Forge — свой GitHub-аналог на GitLab CE
 
-> **Статус (2026-12-30):** ✅ спека v1, фазы P0–P3 влиты. Продукт создаёт сессия TAIB-55; продуктовые развилки решены
+> **Статус (2026-12-30):** ✅ спека v1, фазы P0–P3 влиты; раздел «Связь с t-boards» (29.12, TAIB-55/boards). Продукт создаёт сессия TAIB-55; продуктовые развилки решены
 > здесь и владельцем (27.12, `taibe-d-forge-shared-2612`). Роли команды не привлекаются — у них свои процессы.
 > Карточки — проект FORGE в t-boards (taibe → aiboards-eval, id `c3cjitjh800zx4ewad0gf26y`): FORGE-1…FORGE-7.
 > P0/P1 — [`taibe-forge-p1.md`](taibe-forge-p1.md), P2 — [`taibe-forge-p2.md`](taibe-forge-p2.md),
@@ -75,6 +75,45 @@
 - **P3 (FORGE-6) — миграция:** импорт с GitHub, зеркало чтения, отключение GitHub.
 - Вне фаз: **FORGE-2** — матрица паритета GitHub → GitLab CE; **FORGE-7** — идея gh-шима.
 
+## Связь с t-boards (решения владельца 29.12, TAIB-55/boards)
+
+Источник: карточка TAIB-55, часть boards (линия r.j24r); прожарка `taibe-d-tb55-boards-2912`, ответ владельца
+29.12: canon a, integration b, dispatch a, roadmap a. Перед ответом — адверсариальная воронка (вердикт changes:
+6 находок, 5 приняты, арбитр frontend r.7gv6). Код в boards: `gitlab-integration` (подключение, импорт) и
+`plugins/gitlab` (синхронизация карточка↔issue). Политики:
+
+1. **Канон работы — карточка t-boards; issue Forge — внешний вход и контекст репозитория.** Два однонаправленных
+   потока, цикла нет: внешний issue → авто-карточка (`webhooks/issue-opened.ts:142`); статус карточки → отражение
+   в issue (`events/task-status-changed.ts:92`, close/reopen при переходе в/из финальной колонки). Правило: issue
+   для внутренней работы команды не создаётся.
+   - Отражение может отставать: ретрая и аутбокса нет (`task-status-changed.ts:106-108`); истина — карточка.
+     `lastOutboundStateSyncAt` — подавление эха (`issue-closed.ts:98`, `issue-reopened.ts:97`), не ретрай.
+   - Активная пара потоков названа (issue-opened внутрь, task-status-changed наружу); остальные потоки плагина
+     (~10: events/ 6 + webhooks/ 5) для проектов Forge выключены (`readSyncRules` outgoing label-rule /
+     `canSyncTask`), кроме отражения леса (п. 2); дефолт outgoing "all" (`plugins/sync/rules.ts:33`) не
+     используется.
+   - Внешняя issue → карточка идёт в intake-колонку с триажем до «к выполнению», не прямо в пул раздачи
+     (сейчас `issue-opened.ts:121-124`).
+2. **Интеграция (решение владельца, вариант b): расширить плагин до полной синхронизации леса в issue-поля.**
+   За основу берётся существующий код `gitlab-integration` + `plugins/gitlab`; плагин расширяется отражением
+   состояния леса (аренды, линзы) в поля issue. Направление записи — наружу (лес → issue-поля); карточка
+   остаётся истиной (п. 1), второе направление записи (issue → поля карточки) не заводится. PAT —
+   fine-grained `api_write` или классический `api`: read-only PAT роняет исходящие записи молча. Поверхность
+   записи перечисляется в карточке реализации: `updateIssue` (`task-status-changed.ts:91`),
+   `addLabelsToIssueGitlab` (`issue-opened.ts:239`), `createIssueNote` (`issue-opened.ts:248-255`),
+   `createIssue` (`task-created.ts:52`), плюс новые записи полей леса.
+3. **Диспетчер заданий — реле в существующий контур, не второй диспетчер.** «issue назначен боту» → шина S2 →
+   Нерв (новый источник) → координатор назначает линию. Статусы задания — те же пять, что в `oq_agent_status`
+   (`taken/doing/blocked/done/planned`, `infra/owner-queue-mcp/protocol.mjs`); назначение незарегистрированному
+   боту — парковка `blocked` с заметкой и видимым таймаутом. Таймаут и бюджет — поля объекта задания Forge
+   (слот `admit_session` уже в P1). Мёрж — m-пунктом владельцу. Автоспавн сессий диспетчером — только после
+   решения OPS-143 (сейчас запрещён merge-guard намеренно).
+4. **«Ход работ» — строки по карточкам t-boards.** Forge-объекты входят в строку только через карточку
+   (issue → карточка → строка); статусы MR/CI в строки не дублируются — их видно в дашборде Forge (P2) и в
+   Нерве.
+
+Расширение плагина (п. 2) — карточкой в проекте FORGE, не в этой спеке; здесь — политика.
+
 ## Факты и ограничения (сводка реестров 26.12)
 
 - CE (MIT) даёт репозитории, MR и ревью, issues/доски, wiki, snippets, releases, CI/CD, registry, Pages, protected
@@ -101,5 +140,5 @@
 - Карточки: t-boards, проект FORGE (id `c3cjitjh800zx4ewad0gf26y`), FORGE-1…FORGE-7.
 - Матрица паритета GitHub → GitLab CE — [`taibe-forge-parity.md`](taibe-forge-parity.md) (FORGE-2).
 - Очередь задач: реестры в архиве; развилки — `taibe-d-forge-shared-2612`, `taibe-c-forge-project-2612` (решены 27.12).
-- t-boards: интеграция GitLab — `boards/apps/api/src/gitlab-integration`.
+- t-boards: интеграция GitLab — `boards/apps/api/src/gitlab-integration`; политики связи — раздел «Связь с t-boards» этой спеки (TAIB-55, 29.12).
 - Строка закрытия — журнал закрытого (раздел forge) при закрытии пунктов FORGE.
