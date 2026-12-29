@@ -93,6 +93,7 @@ check-eval:
 	python3 -I -m unittest discover -s eval/pipeline/reflex -p 'test_*.py'
 	python3 -I -m unittest discover -s eval/pipeline/genome -p 'test_*.py'
 	python3 -I -m unittest discover -s eval/swarm -p 'test_*.py'
+	python3 -I -m unittest discover -s eval/conveyor -p 'test_*.py'
 	python3 -I -m unittest discover -s eval/evolve -p 'test_*.py'
 	python3 -I -m unittest discover -s eval/router -p 'test_*.py'
 

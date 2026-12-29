@@ -1,0 +1,158 @@
+{
+  "schema": 1,
+  "product": "taibe",
+  "repo": "agolubenk/taibe",
+  "base_branch": "board-agents",
+  "capy": {
+    "api_base": "https://api.capy.ai/api/v1",
+    "project_code": "TAIB",
+    "key_env": "CAPY_API_KEY",
+    "keychain_service": "hr-helper-mcp"
+  },
+  "device": {
+    "id": "device_01MAM2F92Z1Q60J6Q01SDX626H",
+    "name": "MacBook Pro — Андрей",
+    "machine_id": "machine_01MAM2F95AHBJP8QMB3B71EKWK"
+  },
+  "limits": {
+    "local": 12,
+    "cloud": 36,
+    "spawn_per_tick": 12,
+    "cloud_machine_size": "medium"
+  },
+  "cycle": {
+    "interval_seconds": 60,
+    "max_attempts": 3,
+    "attempt_timeout_min": 150,
+    "sync_every_ticks": 10,
+    "cloud_pause_min": 10,
+    "infra_fail_max_sec": 300
+  },
+  "gates": {
+    "local_min_mem_free_pct": 12,
+    "local_max_load_per_core": 1.2,
+    "glm_min_mem_free_pct": 25,
+    "glm_max_load_per_core": 1.5
+  },
+  "boards": {
+    "key_name": "T_BOARDS_API_KEY",
+    "keychain_service": "hr-helper-mcp",
+    "page_limit": 100
+  },
+  "review": {
+    "glm": {
+      "enabled": true,
+      "backend": "glm",
+      "max_rounds_per_cycle": 1,
+      "max_parallel": 2,
+      "max_diff_chars": 150000
+    }
+  },
+  "leaves": {
+    "available": false,
+    "why": "сервер листьев ai.hrherm-v2.com выключен (28.12.2026)"
+  },
+  "state_dir": "~/.local/state/taibe/conveyor",
+  "modules": [
+    {
+      "key": "boards-api",
+      "title": "tAI-Boards API",
+      "paths": [
+        "boards/apps/api"
+      ],
+      "hint": "cd boards && pnpm typecheck && pnpm test; общий гейт досок: make check-boards"
+    },
+    {
+      "key": "boards-web",
+      "title": "tAI-Boards web",
+      "paths": [
+        "boards/apps/web"
+      ],
+      "hint": "cd boards && pnpm typecheck && pnpm test; i18n: pnpm i18n:check"
+    },
+    {
+      "key": "boards-packages",
+      "title": "tAI-Boards packages",
+      "paths": [
+        "boards/packages"
+      ],
+      "hint": "cd boards && pnpm test && pnpm lint"
+    },
+    {
+      "key": "boards-deploy",
+      "title": "Деплой досок",
+      "paths": [
+        "boards/deploy"
+      ],
+      "hint": "bash -n по скриптам, тесты деплоя, сверка конфигурации"
+    },
+    {
+      "key": "eval",
+      "title": "eval (Нерв, рой, пайплайн, эволюция)",
+      "paths": [
+        "eval"
+      ],
+      "hint": "make check-eval"
+    },
+    {
+      "key": "infra",
+      "title": "infra (консилиум, очередь, шлюз, хаб, ops-console)",
+      "paths": [
+        "infra"
+      ],
+      "hint": "make check-infra"
+    },
+    {
+      "key": "forge",
+      "title": "forge (GitLab-стенд и агентский слой)",
+      "paths": [
+        "forge"
+      ],
+      "hint": "python3 -I -m unittest discover -s forge -p 'test_*.py' — и по подпроектам; офлайн, без стенда"
+    },
+    {
+      "key": "layer",
+      "title": "слой процесса (.claude, хуки, скрипты, скиллы)",
+      "paths": [
+        ".claude",
+        ".github"
+      ],
+      "hint": "make check-layer"
+    },
+    {
+      "key": "conveyor",
+      "title": "конвейер (сам сервис: eval/conveyor)",
+      "paths": [
+        "eval/conveyor"
+      ],
+      "hint": "python3 -I -m unittest discover -s eval/conveyor -p 'test_*.py'"
+    },
+    {
+      "key": "docs",
+      "title": "документы и процесс",
+      "paths": [
+        "docs",
+        "process"
+      ],
+      "hint": "python3 infra/scripts/misc/done-index.py --check; python3 .claude/scripts/docs_linkcheck.py; make check-repo"
+    }
+  ],
+  "controller": {
+    "enabled": true,
+    "every_min": 20,
+    "max_threads": 30,
+    "max_age_hours": 6,
+    "batch": 40,
+    "worktree_root": "~/.capy/worktrees",
+    "max_worktrees": 10
+  },
+  "merge_train": {
+    "health_every": 5,
+    "check_every": 20,
+    "merge_method": "merge",
+    "queue_token": "OQ_TOKEN_taibe",
+    "queue_base": "https://ops.admin.hrhelper.space/api/oq/v1",
+    "boards_check_url": "https://d4dev.admin.hrhelper.space/api/project?workspaceId=lth89qy6f8j1greiy4c5cn23",
+    "queue_check_url": "https://ops.admin.hrhelper.space/api/oq/v1/db/work"
+  }
+}
