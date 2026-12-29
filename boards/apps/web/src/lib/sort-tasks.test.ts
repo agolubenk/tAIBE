@@ -55,7 +55,7 @@ describe("sortTasks", () => {
     ).toEqual(["none", "low", "medium", "high", "urgent"]);
   });
 
-  it("orders by due date and keeps tasks without a due date last when ascending", () => {
+  it("orders by due date and keeps tasks without a due date last in both directions", () => {
     const tasks = [
       task({ id: "none", dueDate: null }),
       task({ id: "late", dueDate: "2026-03-02T00:00:00.000Z" }),
@@ -66,13 +66,8 @@ describe("sortTasks", () => {
       titles(sortTasks(tasks, { field: "dueDate", direction: "asc" })),
     ).toEqual(["early", "late", "none"]);
     expect(
-      titles(
-        sortTasks(
-          tasks.filter((item) => item.dueDate),
-          { field: "dueDate", direction: "desc" },
-        ),
-      ),
-    ).toEqual(["late", "early"]);
+      titles(sortTasks(tasks, { field: "dueDate", direction: "desc" })),
+    ).toEqual(["late", "early", "none"]);
   });
 
   it("orders by title, number and creation time in both directions", () => {

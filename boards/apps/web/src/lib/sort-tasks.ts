@@ -42,12 +42,11 @@ export function sortTasks(tasks: Task[], config: SortConfig): Task[] {
         break;
       }
       case "dueDate": {
-        const aDate = a.dueDate ? new Date(a.dueDate).getTime() : 0;
-        const bDate = b.dueDate ? new Date(b.dueDate).getTime() : 0;
-        if (!a.dueDate && !b.dueDate) comparison = 0;
-        else if (!a.dueDate) comparison = 1;
-        else if (!b.dueDate) comparison = -1;
-        else comparison = aDate - bDate;
+        if (!a.dueDate && !b.dueDate) break;
+        if (!a.dueDate) return 1;
+        if (!b.dueDate) return -1;
+        comparison =
+          new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime();
         break;
       }
       case "createdAt": {
