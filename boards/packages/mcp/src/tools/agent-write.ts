@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { encodeSessionLabel } from "../kaneo/agent-identity.js";
 import { sessionField } from "./forest/request.js";
 import type { ToolClient } from "./register.js";
 
@@ -21,7 +22,7 @@ export const APPROVAL_HEADER = HEADERS.approvalId;
 
 // Header values are Latin-1, so the note travels percent-encoded.
 const ENCODE: Partial<Record<keyof typeof HEADERS, (value: string) => string>> =
-  { note: encodeURIComponent };
+  { note: encodeURIComponent, session: encodeSessionLabel };
 
 const AGENT_WRITE_TOOLS = new Set([
   "create_task",

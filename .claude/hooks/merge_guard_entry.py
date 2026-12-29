@@ -21,16 +21,44 @@ from pathlib import Path
 
 HOOK = Path(__file__).resolve().with_name("pre-tool-use-merge-guard.py")
 sys.path.insert(0, str(HOOK.parent))  # python3 -I не кладёт папку скрипта в sys.path — как в хуке
-CORE = (r"gh\s+pr\s+merge|gh\s+workflow\s+run|gh\s+run\s+rerun|\bgit\b[^\n;|&]*\bpush\b|/merge\b|mergePullRequest"
+CORE = (r"gh\s+pr\s+merge|gh\s+workflow\s+run|gh\s+run\s+rerun|/merge\b|mergePullRequest"
         r"|/dispatches|\.claude\b"  # `.claude` — любой путь и `cd .claude`: шире списка хука
         r"|/merges\b|/rerun|enablePullRequestAutoMerge|mergeBranch|createCommitOnBranch|updateRefs?\b|/git/refs/")
 # Модуль файлов ~ сломан — любое имя rc/profile/env/login/logout-файла в точке (шире SHELL_INIT хука)
 HOME_SPARE = r"(?<![\w.])\.\w*(rc|profile|env|login|logout)(?![\w.])"
-SPARE = re.compile(CORE + "|" + HOME_SPARE, re.I)  # re.I: APFS не различает регистр — `.CLAUDE/rules` (SE-94)
+SEGMENT = re.compile(r"[^\n;|&]+")
+GIT = re.compile(r"\bgit\b", re.I)
+PUSH = re.compile(r"\bpush\b", re.I)
+
+
+def git_push(text):
+    """`git` и позже `push` в одной простой команде — одним проходом (SE-170): `\bgit\b[^\n;|&]*\bpush\b` на 100 КБ
+    повторов `git ` возвращался к каждому `git` до конца строки (8 с у таймаута хука 10 с)."""
+    for seg in SEGMENT.finditer(text):
+        body = seg.group(0)
+        m = GIT.search(body)
+        if m and PUSH.search(body, m.end()):
+            return True
+    return False
+
+
+class Coarse:
+    """Грубый признак входа: шаблон плюс линейный `git … push`; search — совпадение, True или None."""
+    def __init__(self, pattern):
+        self.pattern = pattern if isinstance(pattern, re.Pattern) else re.compile(pattern, re.I)
+
+    def search(self, text):
+        found = self.pattern.search(text)
+        if found is not None:
+            return found
+        return True if git_push(text) else None
+
+
+SPARE = Coarse(re.compile(CORE + "|" + HOME_SPARE, re.I))  # re.I: APFS не различает регистр — `.CLAUDE/rules` (SE-94)
 FALLBACK = SPARE
 try:  # файлы ~ из модуля хука (SE-98) — только добавкой: сломанный или чужой шаблон не роняет вход
     from merge_guard_home import HOME_WRITE
-    FALLBACK = re.compile(SPARE.pattern + "|" + HOME_WRITE.pattern, re.I)
+    FALLBACK = Coarse(re.compile(CORE + "|" + HOME_SPARE + "|" + HOME_WRITE.pattern, re.I))
 except BaseException:  # noqa: BLE001 — вход не падает из-за модуля хука
     pass
 TOOL = re.compile(r"merge_pull_request|auto_merge|github.*(run_workflow|rerun|dispatch|actions_run_trigger|push_files"
