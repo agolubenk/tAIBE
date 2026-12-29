@@ -421,6 +421,32 @@ python3 -m unittest discover -s forge/acceptance -p 'test_*.py'
 `--allow-http` — примерка без HTTPS (в отчёте warn); без него http-стенд — fail. `--json` — машинный отчёт,
 код возврата 0 — нет fail-проверок, 1 — есть, 2 — не заданы адрес или токен.
 
+## GitLab CI и раннер (перенос с GitHub Actions)
+
+Корневой `.gitlab-ci.yml` — зеркало `.github/workflows/*` для переезда репозитория на Forge: те же 19 джобов
+(checks, eval, forge, layer, boards, infra, ops-console) с закреплёнными образами и версиями инструментов,
+правила по изменённым путям и ручной джоб `forge:acceptance` (появляется, когда заданы `FORGE_GITLAB_URL` и
+`FORGE_GITLAB_ADMIN_TOKEN` в CI/CD-переменных). GitLab-раннер — docker-исполнитель.
+
+Не перенесено (нужен особый раннер, остаётся в `.github/workflows`): `mcp-hub-ci` (macOS), `agent-bridge`
+(go + node + uv в одном джобе) и публикация образов `ops-console-image` / `queue-rust-image` (свой registry и
+дайджест для HR-деплоя).
+
+```powershell
+# раннер на Windows-машине рядом со стендом (Docker Desktop)
+docker run -d --name forge-runner --restart always `
+  -v //var/run/docker.sock:/var/run/docker.sock `
+  -v D:\forge-runner\config:/etc/gitlab-runner `
+  gitlab/gitlab-runner:latest
+# токен: GitLab → Admin → CI/CD → Runners → New instance runner
+docker exec forge-runner gitlab-runner register --non-interactive `
+  --executor docker --docker-image python:3.13-slim --docker-volumes /cache `
+  --url http://<gitlab-url> --token <runner-token>
+```
+
+Джобы `checks:repo`, `layer:verdicts` и `boards:lint` просят полную историю (`GIT_DEPTH: 0`); джоб
+`boards:api-integration` поднимает `postgres:16` сервисом и форвардит 55432 → 5432 (гард тестов не пускает 5432).
+
 ## Ограничения и известные риски
 
 - **8 ГБ — режим экономии.** Отключены встроенные Prometheus/monitoring, registry и Pages; Puma 2 воркера,

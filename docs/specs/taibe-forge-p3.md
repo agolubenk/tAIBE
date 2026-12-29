@@ -71,5 +71,6 @@ GitLab по умолчанию — `http://localhost:8929` (`FORGE_GITLAB_URL`/`
 ## Вне объёма P3
 
 - Удаление GitHub-репозиториев и отзыв токенов через API (делает владелец по чек-листу).
-- Перенос Actions → CI/CD GitLab и GitHub Apps (в CE их нет — см. родительскую спеку).
+- Перенос Actions → CI/CD GitLab (заготовка — корневой `.gitlab-ci.yml`: 19 джобов, кроме macOS/agent-bridge и
+  публикации образов; см. `forge/README.md`) и GitHub Apps (в CE их нет — см. родительскую спеку).
 - Непрерывная синхронизация GitHub → GitLab (`continuous_sync` — Premium).

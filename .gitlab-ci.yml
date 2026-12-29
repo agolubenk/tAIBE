@@ -1,0 +1,400 @@
+# tAIBE — пайплайн GitLab CI (tAIBE Forge): перенос гейтов из .github/workflows/* на GitLab CE.
+#
+# Зеркало GitHub-воркфлоу: те же проверки, образы и версии инструментов. Пока GitHub остаётся источником CI,
+# файл готовит переезд (docs/specs/taibe-forge-p3.md, «Вне объёма P3» — перенос Actions → CI/CD GitLab).
+# Нужен раннер с docker-исполнителем (forge/README.md, «GitLab Runner»); секретов в файле нет.
+#
+# Не перенесено (нужен особый раннер, остаётся в .github/workflows): mcp-hub (macOS), agent-bridge (go/node/uv),
+# сборка и публикация образов ops-console и queue-rust (свой registry и дайджест для HR-деплоя).
+
+stages:
+  - check
+  - test
+
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_COMMIT_BRANCH =~ /^(board-agents|main)$/
+  auto_cancel:
+    on_new_commit: interruptible
+
+default:
+  interruptible: true
+  timeout: 20m
+
+variables:
+  PNPM_VERSION: "10.32.1"
+  PYTHONUNBUFFERED: "1"
+
+# --- правила по изменённым путям (как paths: в .github/workflows) ---
+
+.rules:
+  checks: &checks_rules
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+    - if: $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH =~ /^(board-agents|main)$/
+  eval: &eval_rules
+    - if: $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - "eval/**/*"
+        - "instances/**/*"
+        - ".github/workflows/eval-ci.yml"
+        - ".gitlab-ci.yml"
+    - if: $CI_COMMIT_BRANCH =~ /^(board-agents|main)$/
+      changes:
+        - "eval/**/*"
+        - "instances/**/*"
+        - ".github/workflows/eval-ci.yml"
+        - ".gitlab-ci.yml"
+  forge: &forge_rules
+    - if: $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - "forge/**/*"
+        - ".github/workflows/forge-ci.yml"
+        - ".gitlab-ci.yml"
+    - if: $CI_COMMIT_BRANCH =~ /^(board-agents|main)$/
+      changes:
+        - "forge/**/*"
+        - ".github/workflows/forge-ci.yml"
+        - ".gitlab-ci.yml"
+  layer: &layer_rules
+    - if: $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - ".claude/**/*"
+        - "eval/tools/**/*"
+        - "eval/nerve/quorum.py"
+        - "eval/evolve/**/*"
+        - "eval/prompts/**/*"
+        - "eval/pipeline/genome/roles.json"
+        - "process/prompts/**/*"
+        - "**/CLAUDE.md"
+        - ".github/workflows/layer-ci.yml"
+        - ".gitlab-ci.yml"
+    - if: $CI_COMMIT_BRANCH =~ /^(board-agents|main)$/
+      changes:
+        - ".claude/**/*"
+        - "eval/tools/**/*"
+        - "eval/nerve/quorum.py"
+        - "eval/evolve/**/*"
+        - "eval/prompts/**/*"
+        - "eval/pipeline/genome/roles.json"
+        - "process/prompts/**/*"
+        - "**/CLAUDE.md"
+        - ".github/workflows/layer-ci.yml"
+        - ".gitlab-ci.yml"
+  infra: &infra_rules
+    - if: $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - "infra/**/*"
+        - "docs/**/*"
+        - ".claude/**/*"
+        - "**/*.md"
+        - "instances/**/*"
+        - "eval/nerve/products.py"
+        - ".github/workflows/infra-ci.yml"
+        - ".gitlab-ci.yml"
+    - if: $CI_COMMIT_BRANCH =~ /^(board-agents|main)$/
+      changes:
+        - "infra/**/*"
+        - "docs/**/*"
+        - ".claude/**/*"
+        - "**/*.md"
+        - "instances/**/*"
+        - "eval/nerve/products.py"
+        - ".github/workflows/infra-ci.yml"
+        - ".gitlab-ci.yml"
+  boards: &boards_rules
+    - if: $CI_PIPELINE_SOURCE == "web"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        - "boards/**/*"
+        - ".github/workflows/boards-ci.yml"
+        - ".gitlab-ci.yml"
+    - if: $CI_COMMIT_BRANCH =~ /^(board-agents|main)$/
+      changes:
+        - "boards/**/*"
+        - ".github/workflows/boards-ci.yml"
+        - ".gitlab-ci.yml"
+
+# --- шаблоны ---
+
+.python:
+  stage: check
+  image: python:3.13-slim
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends git >/dev/null
+
+.boards:
+  stage: test
+  image: node:24.19.0-bookworm
+  cache:
+    key:
+      files:
+        - boards/pnpm-lock.yaml
+    paths:
+      - boards/.pnpm-store
+  before_script:
+    - npm install -g pnpm@$PNPM_VERSION
+    - cd boards
+    - pnpm config set store-dir .pnpm-store
+    - pnpm install --frozen-lockfile
+
+# --- check ---
+
+checks:repo:
+  extends: .python
+  rules: *checks_rules
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - python3 -I infra/checks/test_checks.py
+    - python3 -I infra/checks/test_pii_canary.py
+    - python3 -I infra/checks/pii_canary.py
+    - |
+      BASE=""
+      if [ -n "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" ]; then
+        git fetch --quiet origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+        BASE="origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+      fi
+      if [ -n "$BASE" ]; then python3 -I infra/checks/run.py --base "$BASE"; else python3 -I infra/checks/run.py; fi
+
+checks:shellcheck:
+  stage: check
+  image: debian:bookworm-slim
+  rules: *checks_rules
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends git shellcheck findutils >/dev/null
+  script:
+    - |
+      git ls-files '*.sh' | grep -v '^claude-plugins-official/' | while read -r f; do
+        head -1 "$f" | grep -q zsh || echo "$f"
+      done > /tmp/sh.txt
+      xargs shellcheck --severity=warning -f gcc < /tmp/sh.txt || true
+      xargs shellcheck --severity=error < /tmp/sh.txt
+
+checks:actionlint:
+  stage: check
+  image: rhysd/actionlint:1.7.7
+  rules: *checks_rules
+  script:
+    - actionlint -color
+
+checks:dependencies:
+  stage: check
+  image: node:24.19.0-bookworm
+  rules: *checks_rules
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends python3 >/dev/null
+    - npm install -g pnpm@$PNPM_VERSION
+  script:
+    - python3 -I infra/checks/audit.py
+
+eval:unittest:
+  extends: .python
+  rules: *eval_rules
+  script:
+    - python3 -I -m unittest discover -s eval/nerve -p 'test_*.py'
+    - python3 -I -m unittest discover -s eval/pipeline -p 'test_*.py'
+    - python3 -I -m unittest discover -s eval/pipeline/reflex -p 'test_*.py'
+    - python3 -I eval/nerve/products.py render --check
+    - |
+      python3 -I -m unittest discover -s eval/pipeline/genome -p 'test_*.py'
+      python3 -I eval/pipeline/genome/build.py --check
+    - python3 -I -m unittest discover -s eval/swarm -p 'test_*.py'
+    - python3 -I -m unittest discover -s eval/evolve -p 'test_*.py'
+    - python3 -I -m unittest discover -s eval/router -p 'test_*.py'
+    - python3 -I -m unittest discover -s eval/conveyor -p 'test_*.py'
+
+forge:unittest:
+  extends: .python
+  rules: *forge_rules
+  script:
+    - |
+      set -e
+      for dir in forge/*/; do
+        ls "${dir}"test_*.py >/dev/null 2>&1 || continue
+        echo "== $dir"
+        python3 -I -m unittest discover -s "$dir" -p 'test_*.py'
+      done
+
+layer:kit-tests:
+  extends: .python
+  rules: *layer_rules
+  script:
+    - |
+      set -e
+      for t in .claude/hooks/test_*.py .claude/scripts/test_*.py eval/tools/test_*.py; do
+        echo "== $t"
+        python3 "$t"
+      done
+      bash .claude/hooks/test_wt_deps_hook.sh
+      bash .claude/scripts/test_heavy_gate.sh
+      bash .claude/scripts/sync-agent-skills.sh --check
+    - python3 -I eval/evolve/catalog.py --check
+
+layer:verdicts:
+  extends: .python
+  rules: *layer_rules
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - python3 -I eval/evolve/verdict_check.py
+
+# --- test: boards ---
+
+boards:lint:
+  extends: .boards
+  rules: *boards_rules
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - pnpm lint
+    - |
+      if [ -n "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" ]; then
+        git fetch --quiet origin "$CI_MERGE_REQUEST_TARGET_BRANCH_NAME"
+        if git diff --name-only "origin/$CI_MERGE_REQUEST_TARGET_BRANCH_NAME" HEAD -- \
+            apps/web scripts/react-doctor.mjs package.json vite.config.ts | grep -q .; then
+          OUT="$CI_PROJECT_DIR/boards/.react-doctor"; RAW="$CI_PROJECT_DIR/boards/.react-doctor-raw"
+          mkdir -p "$OUT" "$RAW"
+          node scripts/react-doctor.mjs config "$OUT/oxlintrc.json"
+          pnpm exec oxlint -c "$OUT/oxlintrc.json" --format json apps/web > "$RAW/oxlint.json" 2> "$OUT/oxlint.stderr" || true
+          node scripts/react-doctor.mjs report "$RAW/oxlint.json" "$OUT/react-doctor.json" "$OUT/oxlintrc.json" || true
+        fi
+      fi
+  artifacts:
+    when: always
+    expire_in: 14 days
+    paths:
+      - boards/.react-doctor/
+
+boards:typecheck:
+  extends: .boards
+  rules: *boards_rules
+  script:
+    - pnpm typecheck
+
+boards:unit:
+  extends: .boards
+  rules: *boards_rules
+  script:
+    - pnpm test
+    - node --test scripts/security/deployment.test.mjs scripts/security/file-secrets.test.mjs
+
+boards:build:
+  extends: .boards
+  rules: *boards_rules
+  script:
+    - |
+      rc=0
+      for f in Dockerfile.kaneo apps/api/Dockerfile apps/web/Dockerfile; do
+        node deploy/check-dockerfile-deps.mjs . "$f" || rc=1
+      done
+      exit "$rc"
+    - pnpm build
+    - node deploy/check-dist-esm.mjs
+
+boards:i18n:
+  extends: .boards
+  rules: *boards_rules
+  script:
+    - pnpm i18n:check
+
+boards:openapi:
+  extends: .boards
+  rules: *boards_rules
+  script:
+    - pnpm openapi:check
+
+boards:api-integration:
+  stage: test
+  image: node:24.19.0-bookworm
+  rules: *boards_rules
+  services:
+    - name: postgres:16
+      alias: postgres
+  variables:
+    POSTGRES_USER: kaneo
+    POSTGRES_PASSWORD: kaneo-ci-only
+    POSTGRES_DB: kaneo_test
+    # Гард тестов (TB-145) не пускает порт 5432: форвардим postgres:5432 на 55432, как в GitHub-сервисе.
+    DATABASE_URL: postgresql://kaneo:kaneo-ci-only@127.0.0.1:55432/kaneo_test
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq --no-install-recommends socat >/dev/null
+    - socat TCP-LISTEN:55432,fork,reuseaddr TCP:postgres:5432 &
+    - sleep 2
+    - npm install -g pnpm@$PNPM_VERSION
+    - cd boards
+    - pnpm install --frozen-lockfile
+  script:
+    - pnpm --filter @kaneo/api test:integration
+
+# --- test: infra ---
+
+infra:node:
+  stage: test
+  image: node:22-bookworm
+  rules: *infra_rules
+  script:
+    - node --test infra/owner-queue-mcp/test/*.test.mjs
+    - (cd infra/owner-queue-bot && node --test test/*.test.mjs)
+    - node --test infra/llm-gateway/test/*.test.mjs
+    - node --test infra/glm-proxy/test/*.test.mjs
+
+infra:python:
+  extends: .python
+  stage: test
+  rules: *infra_rules
+  script:
+    - |
+      (cd infra/ai-council && python3 -m pip install --quiet -r requirements.txt && \
+        for t in selftest*.py test_*.py; do python3 "$t" || exit 1; done)
+    - python3 -I -m unittest discover -s infra/mcp-hub -p 'test_*.py'
+    - 'for t in infra/local-leaves/test_*.py; do python3 -I "$t" || exit 1; done'
+    - python3 -I infra/sandbox-pool/test_sandbox_tool.py
+    - |
+      python3 -I infra/headroom/developer/test_headroom_launchd.py
+      python3 -I infra/headroom/zai_window/test_zai_window.py
+    - |
+      python3 infra/scripts/misc/done-index.py --check
+      python3 .claude/scripts/docs_linkcheck.py
+    - 'for f in infra/scripts/dev-ai/*.sh infra/scripts/dev-ai/lib/*.sh infra/scripts/dev/*.sh; do bash -n "$f"; done'
+    - 'for t in infra/ops-console/agent/test_*.py; do python3 "$t"; done'
+
+infra:ops-console:
+  stage: test
+  image: node:22-bookworm
+  rules: *infra_rules
+  services:
+    - name: postgres:16-alpine
+      alias: postgres
+  variables:
+    POSTGRES_PASSWORD: oq_test
+    POSTGRES_DB: oq_test
+    OQ_TEST_PG_URL: postgres://postgres:oq_test@postgres:5432/oq_test
+  before_script:
+    - cd infra/ops-console
+    - npm ci --no-audit --no-fund
+  script:
+    - npm run typecheck
+    - npm test
+
+# --- приёмка MVP Forge на стенде (FORGE-1) — руками, если заданы переменные стенда ---
+
+forge:acceptance:
+  stage: test
+  image: python:3.13-slim
+  rules:
+    - if: $FORGE_GITLAB_URL && $FORGE_GITLAB_ADMIN_TOKEN
+      when: manual
+    - when: never
+  environment:
+    name: forge-stand
+  script:
+    - python3 forge/acceptance/mvp.py --json

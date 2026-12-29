@@ -58,7 +58,7 @@
 
 | # | Возможность GitHub | GitLab CE сразу | Наш слой / где | Статус |
 |---|---|---|---|---|
-| 15 | GitHub Actions: 9 workflow (push/PR/schedule/dispatch, concurrency, permissions), 11 разных actions | CI/CD `.gitlab-ci.yml`, runners, artifacts, environments | Сценарии переносим по мере миграции (P3, [`taibe-forge-p3.md`](taibe-forge-p3.md), FORGE-6); совместимость Actions 1:1 и marketplace — не пишем (FORGE-7: [`taibe-forge-gh-shim.md`](taibe-forge-gh-shim.md)) | **есть в GitLab** |
+| 15 | GitHub Actions: 9 workflow (push/PR/schedule/dispatch, concurrency, permissions), 11 разных actions | CI/CD `.gitlab-ci.yml`, runners, artifacts, environments | Перенос готов в корневом `.gitlab-ci.yml` (19 джобов: checks, eval, forge, layer, boards, infra, ops-console, ручная приёмка Forge; [`forge/README.md`](../../forge/README.md) — раннер); не перенесены macOS/agent-bridge и публикация образов; совместимость Actions 1:1 и marketplace — не пишем (FORGE-7: [`taibe-forge-gh-shim.md`](taibe-forge-gh-shim.md)) | **есть в GitLab** |
 | 16 | Secrets и переменные (`secrets.GITHUB_TOKEN`), environments | CI/CD variables (masked/protected), environments, project/group access tokens | Выдача агентских токенов — [`forge/identity/identity.py`](../../forge/identity/identity.py) + [`gitlab_adapter.py`](../../forge/identity/gitlab_adapter.py) (FORGE-4) | **есть в GitLab** |
 | 17 | Cache, artifacts, ручной запуск, расписание, матрица джоб | cache, artifacts, `workflow_dispatch` → manual job, schedule, matrix | Не нужен | **есть в GitLab** |
 | 18 | Релизы, container registry (ghcr-образы `ops-console-image`, `queue-rust-image`), Pages, snippets, wiki | releases, container registry, Pages, snippets, wiki | Не нужен | **есть в GitLab** |
