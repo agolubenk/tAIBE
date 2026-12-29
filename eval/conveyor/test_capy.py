@@ -2,6 +2,7 @@
 import os
 import sys
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -47,7 +48,7 @@ class ClientTest(unittest.TestCase):
         with self.assertRaises(capy.CapyError):
             capy.CapyClient("")
 
-    def test_request_builds_auth_header_and_retries_429(self):
+    def test_request_builds_auth_header(self):
         calls = []
 
         class FakeResp:
@@ -65,13 +66,63 @@ class ClientTest(unittest.TestCase):
             return FakeResp()
 
         client = capy.CapyClient("k", "https://example.test/api/v1", retries=0)
-        with unittest.mock.patch("urllib.request.urlopen", fake_urlopen):
+        with mock.patch("urllib.request.urlopen", fake_urlopen):
             out = client.request("POST", "/threads", {"a": 1})
         self.assertEqual(out, {"id": "t1"})
         self.assertEqual(calls[0][0], "https://example.test/api/v1/threads")
         self.assertEqual(calls[0][1], "POST")
         self.assertEqual(calls[0][2], "Bearer k")
         self.assertEqual(calls[0][3], b'{"a": 1}')
+
+    def test_request_retries_429_then_succeeds(self):
+        import io
+        import urllib.error
+
+        calls = []
+
+        class FakeResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return b'{"id": "t2"}'
+
+        def fake_urlopen(req, timeout=None, context=None):
+            calls.append(req.full_url)
+            if len(calls) == 1:
+                raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {},
+                                             io.BytesIO(b'{"error": "rate limit"}'))
+            return FakeResp()
+
+        client = capy.CapyClient("k", "https://example.test/api/v1", retries=1)
+        with mock.patch("urllib.request.urlopen", fake_urlopen), \
+                mock.patch("time.sleep") as sleep:
+            out = client.request("GET", "/threads/t1")
+        self.assertEqual(out, {"id": "t2"})
+        self.assertEqual(len(calls), 2)
+        sleep.assert_called_once_with(2)
+
+    def test_request_does_not_retry_non_429_http_error(self):
+        import io
+        import urllib.error
+
+        calls = []
+
+        def fake_urlopen(req, timeout=None, context=None):
+            calls.append(req.full_url)
+            raise urllib.error.HTTPError(req.full_url, 404, "Not Found", {}, io.BytesIO(b"missing"))
+
+        client = capy.CapyClient("k", "https://example.test/api/v1", retries=3)
+        with mock.patch("urllib.request.urlopen", fake_urlopen), \
+                mock.patch("time.sleep") as sleep:
+            with self.assertRaises(capy.CapyError) as ctx:
+                client.request("GET", "/threads/nope")
+        self.assertEqual(len(calls), 1)
+        sleep.assert_not_called()
+        self.assertIn("HTTP 404", str(ctx.exception))
 
 
 if __name__ == "__main__":

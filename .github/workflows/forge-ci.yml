@@ -24,10 +24,11 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: "3.13"
-      - name: forge tests (identity, audit, quota, gate, bus, mcp, model)
+      - name: forge tests (every forge/* suite with test_*.py)
         run: |
           set -e
-          for suite in identity audit quota gate bus mcp model; do
-            echo "== forge/$suite"
-            python3 -I -m unittest discover -s "forge/$suite" -p 'test_*.py'
+          for dir in forge/*/; do
+            ls "${dir}"test_*.py >/dev/null 2>&1 || continue
+            echo "== $dir"
+            python3 -I -m unittest discover -s "$dir" -p 'test_*.py'
           done

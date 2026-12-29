@@ -474,6 +474,88 @@ describe("migrate (write)", () => {
     expect(descriptions.join(" ")).not.toContain("Blocked by card 2");
   });
 
+  it("skips a checklist item linked to its own card", async () => {
+    const calls: Call[] = [];
+    const bundle = bundleWith({
+      taskLists: [{ id: "tl1", cardId: "card1", name: "Depends on" }],
+      tasks: [
+        {
+          id: "t1",
+          taskListId: "tl1",
+          name: "Points at itself",
+          isCompleted: false,
+          position: 1,
+          linkedCardId: "card1",
+        },
+      ],
+    });
+
+    const [report] = await migrate({
+      planka: fakePlanka(bundle),
+      kaneo: fakeKaneo(calls),
+      workspaceId: "ws_1",
+      targets: [target],
+      dryRun: false,
+      skipComments: false,
+    });
+
+    expect(calls.some((call) => call.method === "createTaskRelation")).toBe(
+      false,
+    );
+    expect(report?.relations).toBe(0);
+  });
+
+  it("warns instead of failing the board when a relation is refused", async () => {
+    const calls: Call[] = [];
+    const bundle = bundleWith({
+      taskLists: [{ id: "tl1", cardId: "card1", name: "Depends on" }],
+      tasks: [
+        {
+          id: "t1",
+          taskListId: "tl1",
+          name: "Blocked by card 2",
+          isCompleted: false,
+          position: 1,
+          linkedCardId: "card2",
+        },
+      ],
+    });
+    bundle.included.cards?.push({
+      id: "card2",
+      boardId: "b1",
+      listId: "l1",
+      name: "The dependency",
+      description: null,
+      position: 2,
+      dueDate: null,
+      isDueCompleted: null,
+      isClosed: null,
+      commentsTotal: 0,
+    });
+    const kaneo = {
+      ...fakeKaneo(calls),
+      async createTaskRelation(input: unknown) {
+        calls.push({ method: "createTaskRelation", args: [input] });
+        throw new Error("relation refused");
+      },
+    } as unknown as KaneoClient;
+
+    const [report] = await migrate({
+      planka: fakePlanka(bundle),
+      kaneo,
+      workspaceId: "ws_1",
+      targets: [target],
+      dryRun: false,
+      skipComments: false,
+    });
+
+    expect(report?.relations).toBe(0);
+    expect(report?.tasks).toBe(2);
+    expect(report?.warnings.join(" ")).toContain(
+      'Could not link "Blocked by card 2" as a subtask: relation refused',
+    );
+  });
+
   it("attributes imported comments to the original PLANKA author", async () => {
     const calls: Call[] = [];
     const bundle = bundleWith({

@@ -187,6 +187,17 @@ class DispatchTest(TickerBase):
         self.assertEqual(self.store.item("card:TB-1")["pr_url"], "https://github.com/agolubenk/taibe/pull/31")
         self.assertTrue(any(d.get("item") == "card:TB-1" for d in out["reaped"]))
 
+    def test_adoption_does_not_consume_a_slot(self):
+        self.cfg["limits"] = {"local": 1, "cloud": 1, "spawn_per_tick": 5}
+        self.pr_list = [{"number": 31, "title": "fix: TB-1 — правка", "headRefName": "fix/tb1",
+                         "url": "https://github.com/agolubenk/taibe/pull/31", "body": ""}]
+        out = self.tick()
+        self.assertEqual(self.store.item("card:TB-2")["status"], "running")
+        self.assertEqual(self.store.item("card:TB-2")["machine"], "local")
+        self.assertEqual(self.store.item("module:eval")["status"], "running")
+        self.assertEqual(self.store.item("module:eval")["machine"], "cloud")
+        self.assertEqual(out["dispatched"], [d for d in out["dispatched"] if d.get("thread")])
+
 
 class ReapTest(TickerBase):
     def _finish(self, tid, status, text=None):
