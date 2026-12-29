@@ -59,6 +59,7 @@ class Base(unittest.TestCase):
         self.free, self.live, self.panes, self.choice, self.note = 60, set(), {}, None, ""
         self.limit, self.hub, self.failing, self.queue_down = None, True, set(), False
         self.publish_fails, self.spawn_override, self.item_hidden = False, False, False
+        self.cloud = 0
 
     def tearDown(self):
         self.env.stop()
@@ -77,6 +78,8 @@ class Base(unittest.TestCase):
                     raise OSError("HTTP 503")
                 self.published.append(data)
                 return {}
+            if path == "/team/cloud" and method == "GET":
+                return {"limit": self.cloud} if self.cloud is not None else None
             self.notes.append((path, data))
             return {}
 
@@ -281,6 +284,18 @@ class QueuePauseTest(Base):
         self.run_up()
         self.assertEqual(len(self.live), 12)
         self.assertEqual(self.published[-1]["hold"], "")
+
+    def test_cloud_limit_read_from_console_and_published(self):
+        self.cloud = 5
+        self.run_up()
+        self.assertEqual(self.published[-1]["cloud"], 5)  # лимит облачных ролей (GET /team/cloud)
+        self.cloud = 9  # выше потолка 8 — не принимаем
+        self.run_up()
+        self.assertIsNone(self.published[-1]["cloud"])
+        self.cloud = None  # старый сервер без /team/cloud — проход не падает
+        self.run_up()
+        self.assertIsNone(self.published[-1]["cloud"])
+        self.assertEqual(len(self.live), 12)
 
     def test_state_published_each_run_without_checks_write(self):
         self.free = 37
