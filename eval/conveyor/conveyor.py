@@ -497,6 +497,9 @@ class Ticker:
                         if moved.get("moved"):
                             self.store.event("card_moved", it["key"], moved)
                             out.setdefault("cards_moved", []).append(it["key"])
+                        elif moved.get("approval"):
+                            self.store.event("card_approval", it["key"], moved)
+                            out.setdefault("card_approvals", []).append(it["key"])
                     except Exception as err:  # noqa: BLE001 — a boards outage must not break the tick
                         out["errors"].append("карточка %s: %s" % (it["key"], err))
             elif value == "CLOSED":
