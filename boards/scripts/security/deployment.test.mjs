@@ -141,6 +141,34 @@ test("install.sh normalizes the mode and owner of every optional secret file", (
       `${name} is not normalized by install.sh`,
     );
   }
+  for (const name of optional) {
+    assert.ok(
+      documented.includes(name),
+      `install.sh normalizes ${name} but the README does not list it`,
+    );
+  }
+  // A new file mount in compose.yml without a README row and an install.sh
+  // normalization leaves the app (uid 1001) unable to read that secret.
+  const compose = readFileSync(
+    path.join(root, "deploy/vps/compose.yml"),
+    "utf8",
+  );
+  const mounted = new Set(
+    [...compose.matchAll(/\/run\/tb-secrets\/([a-z_]+)/g)].map(
+      (match) => match[1],
+    ),
+  );
+  assert.ok(mounted.size >= 10, `parsed ${mounted.size} compose secret files`);
+  for (const name of mounted) {
+    assert.ok(
+      created.has(name) || documented.includes(name),
+      `${name} is mounted from /run/tb-secrets but the README does not list it`,
+    );
+    assert.ok(
+      created.has(name) || optional.includes(name),
+      `${name} is mounted from /run/tb-secrets but install.sh does not normalize it`,
+    );
+  }
 });
 
 test("render-tls.sh replaces every placeholder and rejects a leftover", () => {
