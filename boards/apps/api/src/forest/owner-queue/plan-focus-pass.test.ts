@@ -505,6 +505,37 @@ describe("focus pass budget and 409 (TB-174)", () => {
     });
   });
 
+  it("archives the day's unanswered item after 2 days, without a new move", async () => {
+    const queue = setup();
+    inbox(queue, "i-1", "сделайте APP-9 и APP-1", "2026-11-13T10:00:00Z");
+    await run(queue, DAY1, true);
+    expect(queue.data("items", "d-hr-focus-20261114").archived).toBeUndefined();
+    // The window of the day 2026-11-14 ends at 2026-11-16 00:00 UTC.
+    await run(queue, new Date("2026-11-16T06:00:00Z"), false);
+    expect(queue.data("items", "d-hr-focus-20261114").archived).toBe(true);
+    expect(queue.data("work", "focus-hr-helper").day).toMatchObject({
+      item: "d-hr-focus-20261114",
+      applied: true,
+    });
+  });
+
+  it("does not apply a «Вернуть» answered after the 2-day window", async () => {
+    const queue = setup();
+    inbox(queue, "i-1", "сделайте APP-9 и APP-1", "2026-11-13T10:00:00Z");
+    await run(queue, DAY1, true);
+    const rows = queue.data("work", "focus-hr-helper").rows;
+    queue.set("checks", "d-hr-focus-20261114", {
+      choice: "revert",
+      ownerAt: "2026-11-17T10:00:00.000Z",
+    });
+    await run(queue, new Date("2026-11-17T10:05:00Z"), false);
+    expect(queue.data("work", "focus-hr-helper")).toMatchObject({
+      rows,
+      day: { applied: true },
+    });
+    expect(queue.data("items", "d-hr-focus-20261114").archived).toBe(true);
+  });
+
   it("asks the queue for the owner's inputs with the 7-day since window", async () => {
     const queue = setup();
     inbox(queue, "i-1", "APP-1", "2026-11-13T10:00:00Z");

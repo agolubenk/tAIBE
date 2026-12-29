@@ -243,7 +243,7 @@ export async function planPass(
     products,
     now,
   });
-  const back = await applyReverts(writer, list.docs, planned, products);
+  const back = await applyReverts(writer, list.docs, planned, products, now);
   if (answers.changed || back) {
     list = await listAll(deps.client, "work", readBy);
   }
