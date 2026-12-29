@@ -48,7 +48,7 @@ export async function pultPage(c: Context) {
   const { html, themeHash } = pultPageBuild()
   const host = (c.req.header('host') ?? '').trim().toLowerCase()
   const cspHost = /^([a-z0-9-]+(\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])(:\d{1,5})?$/.test(host) ? host : "'self'"
-  c.header('Content-Security-Policy', queueCsp(cspHost, themeHash, []))
+  c.header('Content-Security-Policy', queueCsp(cspHost, themeHash, [], ['https://api.github.com']))
   c.header('Cache-Control', 'no-store')
   c.header('Referrer-Policy', 'no-referrer')
   c.header('X-Frame-Options', 'DENY')

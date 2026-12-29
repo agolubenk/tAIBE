@@ -108,7 +108,7 @@
   function startMelt(){ if (!meltTimer) meltTimer = setInterval(tickMelt, 500); }
   function done(it){ return !!(state.done[it.id] && state.done[it.id].done); }
   function matches(it){
-    if (it.state === 'done' && !state.showDone && !MELT[it.id] && !HELD[it.id]) return false;
+    if (it.state === 'done' && !state.showDone && !MELT[it.id] && !(HELD[it.id] && it.id === currentId)) return false;
     if (it.state !== 'done' && done(it)) return false;
     if (state.products.indexOf(it.product) === -1) return false;
     if (!state.showWaiting && it.scheduled && it.state !== 'done') return false;
@@ -493,13 +493,16 @@
 
   function renderWorkspace(){
     var vis = visible();
-    if (currentId && !vis.some(function(it){ return it.id === currentId; })) currentId = null;
-    try { if (currentId) localStorage.setItem('pult-current-id', currentId); else localStorage.removeItem('pult-current-id'); } catch (e) {}
+    if (LIVE.loaded && currentId && !vis.some(function(it){ return it.id === currentId; })) currentId = null;
+    if (LIVE.loaded) try { if (currentId) localStorage.setItem('pult-current-id', currentId); else localStorage.removeItem('pult-current-id'); } catch (e) {}
     if (drawerOpen && (!isMobile() || state.view !== 'split' || !currentId)) closeDrawerState();
     if (isMobile() && state.view === 'split'){
       if (!currentId && vis.length) currentId = vis[0].id;
+      var keepList = wsEl.querySelector(':scope > .col.list');
+      keepList = keepList ? keepList.scrollTop : 0;
       wsEl.style.gridTemplateColumns = 'minmax(0,1fr)';
       wsEl.innerHTML = '<section class="col list" aria-label="Список пунктов">' + listHtml(vis) + '</section>' + (drawerOpen ? drawerHtml(vis) : '');
+      var nl = wsEl.querySelector(':scope > .col.list'); if (nl) nl.scrollTop = keepList;
       bindWorkspace();
       if (drawerOpen) bindDrawer();
       return;
@@ -1033,8 +1036,7 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
   function stepTask(dir){
     var vis = orderedVisible(visible()); if (!vis.length) return;
     var i = vis.findIndex(function(x){ return x.id === currentId; });
-    if (i < 0) i = 0;
-    var n = Math.max(0, Math.min(vis.length - 1, i + dir));
+    var n = i < 0 ? (dir > 0 ? 0 : vis.length - 1) : Math.max(0, Math.min(vis.length - 1, i + dir));
     if (vis[n].id === currentId) return;
     currentId = vis[n].id;
     if (MELT[currentId]) stopMelt(currentId);
@@ -1056,14 +1058,14 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     var t = e.target;
     var tag = t && t.tagName;
     var typing = tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT' || (t && t.isContentEditable);
+    if (typing) return;
+    if (e.key === '?' || (e.code === 'Slash' && e.shiftKey)){ e.preventDefault(); showHotkeys(); return; }
     var vis = visible(); if (!vis.length) return;
     if (e.key === 'ArrowUp' || e.key === 'ArrowDown'){
-      if (typing) return;
       e.preventDefault();
       stepTask(e.key === 'ArrowDown' ? 1 : -1);
       return;
     }
-    if (typing) return;
     if (e.key === 'j'){ e.preventDefault(); stepTask(1); }
     else if (e.key === 'k'){ e.preventDefault(); stepTask(-1); }
     else if (e.key === 'Enter'){
@@ -1084,7 +1086,6 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     else if (e.code === 'KeyE'){ e.preventDefault(); hotkeyClick('[data-reopen]'); }
     else if (e.code === 'KeyC'){ e.preventDefault(); hotkeyClick('.copy'); }
     else if (e.code === 'KeyU'){ e.preventDefault(); hotkeyClick('[data-clarify]'); }
-    else if (e.key === '?' || (e.code === 'Slash' && e.shiftKey)){ e.preventDefault(); showHotkeys(); }
   });
 
   /* ── страницы «Пульта»: входящие, дашборд, метрики, приоритеты, роудмап, настройки ── */
@@ -4091,6 +4092,7 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
       delete state.done[it.id];
       LIVE.checks[it.id] = Object.assign({}, LIVE.checks[it.id] || {}, data);
       it.state = 'done';
+      delete HELD[it.id];
       MELT[it.id] = Date.now();
       startMelt();
       toast(it.kindLabel + ' · отмечено', { kind: 'success', desc: it.title, action: { label: 'Отменить', fn: function () { undoQueueAnswer(it, data.at); } } });
@@ -4349,7 +4351,7 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
       toast(msg || 'Скопировано', { kind: 'success', duration: 2000 });
     }, function () { toast('Скопируйте вручную: ' + text, { kind: 'warn' }); });
   }
-  var SVERKA = {}, sverkaBusy = false;
+  var SVERKA = {}, sverkaBusy = false, PR_REPOS = { taibe: 'agolubenk/tAIBE' };
   function prRefOf(it) {
     var found = [];
     (it.prototypes || []).forEach(function (p) {
@@ -4362,7 +4364,8 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
       if (m2) found.push({ owner: m2[1], repo: m2[2], n: +m2[3] });
       else {
         var m3 = /(?:PR|tAIBE)\s*#(\d+)/.exec(t);
-        if (m3) found.push({ owner: 'agolubenk', repo: 'tAIBE', n: +m3[1] });
+        var rp = it.repo || PR_REPOS[it.product] || (it.product === 'hr-helper' && LIVE.prs && LIVE.prs.repo) || '';
+        if (m3 && /^[^/\s]+\/[^/\s]+$/.test(String(rp))) { var q = String(rp).split('/'); found.push({ owner: q[0], repo: q[1], n: +m3[1] }); }
       }
     }
     return found[0] || null;
@@ -4384,9 +4387,10 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     });
     if (!jobs.length) { toast('Сверка: пунктов с PR в очереди нет', { kind: 'info' }); return; }
     sverkaBusy = true;
-    var left = jobs.length, counts = { merged: 0, open: 0, closed: 0, none: 0, err: 0 };
+    var queue = jobs.slice(), left = jobs.length, counts = { merged: 0, open: 0, closed: 0, none: 0, err: 0 };
     toast('Сверка: проверяю PR на GitHub', { kind: 'info', desc: jobs.length + ' пунктов' });
-    jobs.forEach(function (job) {
+    function next() {
+      var job = queue.shift(); if (!job) return;
       sverkaOne(job.ref, function (st) {
         SVERKA[job.id] = st; counts[st] = (counts[st] || 0) + 1;
         if (--left === 0) {
@@ -4394,9 +4398,10 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
           renderWorkspace();
           toast('Сверка готова: влито ' + counts.merged + ', ещё нет ' + (counts.open + counts.closed + counts.none) +
             (counts.err ? ', ошибок ' + counts.err : ''), { kind: 'success' });
-        } else if (left % 10 === 0) renderWorkspace();
+        } else { if (left % 10 === 0) renderWorkspace(); next(); }
       });
-    });
+    }
+    for (var w = 0; w < 4 && queue.length; w++) next();
   }
 
   function showHotkeys() {

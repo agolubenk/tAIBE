@@ -875,6 +875,7 @@ describe('grilling-карточки: прототипы в iframe и поле в
     expect(html).toContain('class="proto-btn"')
     expect(queueCsp("'self'", 'hash')).toContain("frame-src 'none'")
     expect(queueCsp("'self'", 'hash', ['https://proto.example'])).toContain('frame-src https://proto.example')
+    expect(queueCsp("'self'", 'hash', [], ['https://api.github.com'])).toContain("connect-src 'self' https://api.github.com")
     expect(html).toContain("protoDlg.setAttribute('open', '')")
   })
 
