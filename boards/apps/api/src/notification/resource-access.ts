@@ -88,6 +88,13 @@ export async function canReceiveResourceNotification(
       WHERE recipient_task.id = ${resourceId ?? null}
     )
   END`;
+  // Match only the member's own stored-role rows, mirroring splitRoles.
+  const memberRoleNames = sql`(
+    SELECT trim(role_token)
+    FROM unnest(string_to_array(${workspaceUserTable.role}, ',')) AS role_token
+    WHERE trim(role_token) <> ''
+      AND NOT (trim(role_token) = 'owner' AND role_token <> 'owner')
+  )`;
   const rows = await database
     .select({
       id: userTable.id,
@@ -106,7 +113,10 @@ export async function canReceiveResourceNotification(
     )
     .leftJoin(
       workspaceRoleTable,
-      eq(workspaceRoleTable.workspaceId, workspaceUserTable.workspaceId),
+      and(
+        eq(workspaceRoleTable.workspaceId, workspaceUserTable.workspaceId),
+        sql`${workspaceRoleTable.role} IN ${memberRoleNames}`,
+      ),
     )
     .where(
       and(

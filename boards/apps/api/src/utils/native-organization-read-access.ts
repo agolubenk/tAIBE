@@ -6,6 +6,32 @@ import { splitRoles } from "./split-roles";
 
 type AuthContext = Parameters<typeof getSessionFromCtx>[0];
 
+export type NativeOrganizationViewer = {
+  user: { id: string; role?: string | null; isAnonymous?: boolean | null };
+  session: {
+    id?: string;
+    activeOrganizationId?: unknown;
+    activeTeamId?: unknown;
+  };
+};
+
+type BoundaryContext = AuthContext["context"] & {
+  nativeOrganizationViewer?: NativeOrganizationViewer;
+};
+
+// The provider shares context between its hooks: resolve the viewer once per
+// request and reuse it in the matching after hooks.
+export function rememberNativeOrganizationViewer(
+  ctx: AuthContext,
+  viewer: NativeOrganizationViewer,
+) {
+  (ctx.context as BoundaryContext).nativeOrganizationViewer = viewer;
+}
+
+export function nativeOrganizationViewer(ctx: AuthContext) {
+  return (ctx.context as BoundaryContext).nativeOrganizationViewer;
+}
+
 export async function readableNativeOrganizations(
   userId: string,
   workspaceIds: string[],
@@ -69,14 +95,7 @@ export async function readableNativeOrganizations(
 
 export async function assertNativeOrganizationReadAllowed(
   ctx: AuthContext,
-  viewer: {
-    user: { id: string };
-    session: {
-      id?: string;
-      activeOrganizationId?: unknown;
-      activeTeamId?: unknown;
-    };
-  } | null,
+  viewer: NativeOrganizationViewer | null,
 ) {
   const needsRead =
     [

@@ -50,33 +50,60 @@ export function authDatabaseAdapter(config: DrizzleAdapterConfig) {
       adapter: DBAdapter;
       where: Parameters<DBAdapter["deleteMany"]>[0]["where"];
     }>();
-    async function deleteSessions<T>(
-      data: Parameters<DBAdapter["delete"]>[0],
-      remove: (transactionAdapter: DBAdapter) => Promise<T>,
-    ): Promise<T> {
+    const sessionDeleteBatch = 500;
+    const userLockBatch = 500;
+    async function deleteMatchingSessions(
+      data: Parameters<DBAdapter["deleteMany"]>[0],
+    ): Promise<number> {
       return db.transaction(async (tx) => {
         const transactionAdapter = drizzleAdapter(tx, config)(options);
-        const sessions = await transactionAdapter.findMany<{ userId: string }>({
-          model: "session",
-          where: data.where,
-          select: ["userId"],
-          // The adapter otherwise defaults to 100 rows. Every affected user
-          // must participate in the lock, including bulk session revocations.
-          limit: Number.MAX_SAFE_INTEGER,
-        });
-        const userIds = [...new Set(sessions.map((session) => session.userId))];
-        if (userIds.length) {
-          // MCP redemption takes the same user-before-session lock order.
-          // Run DELETE after this lock: a DELETE started before waiting could
-          // miss a newly redeemed session in its statement snapshot.
-          await tx
-            .select({ id: schema.userTable.id })
-            .from(schema.userTable)
-            .where(inArray(schema.userTable.id, userIds))
-            .orderBy(asc(schema.userTable.id))
-            .for("update");
+        let deleted = 0;
+        for (;;) {
+          // Page instead of materializing every matching session at once.
+          // Ordered by user so consecutive batches keep the same lock order.
+          const batch = await transactionAdapter.findMany<{
+            id: string;
+            userId: string;
+          }>({
+            model: "session",
+            where: data.where,
+            select: ["id", "userId"],
+            sortBy: { field: "userId", direction: "asc" },
+            limit: sessionDeleteBatch,
+          });
+          if (batch.length === 0) break;
+          const userIds = [
+            ...new Set(batch.map((session) => session.userId)),
+          ].sort();
+          for (let index = 0; index < userIds.length; index += userLockBatch) {
+            // MCP redemption takes the same user-before-session lock order.
+            // Run DELETE after this lock: a DELETE started before waiting could
+            // miss a newly redeemed session in its statement snapshot.
+            await tx
+              .select({ id: schema.userTable.id })
+              .from(schema.userTable)
+              .where(
+                inArray(
+                  schema.userTable.id,
+                  userIds.slice(index, index + userLockBatch),
+                ),
+              )
+              .orderBy(asc(schema.userTable.id))
+              .for("update");
+          }
+          deleted += await transactionAdapter.deleteMany({
+            model: "session",
+            where: [
+              {
+                field: "id",
+                value: batch.map((session) => session.id),
+                operator: "in",
+              },
+            ],
+          });
+          if (batch.length < sessionDeleteBatch) break;
         }
-        return remove(transactionAdapter);
+        return deleted;
       });
     }
     const locked: OtherSessionRevocationAdapter = {
@@ -128,9 +155,9 @@ export function authDatabaseAdapter(config: DrizzleAdapterConfig) {
         if (data.model !== "session") return adapter.delete<T>(data);
         const scope = otherSessionRevocation.getStore();
         if (scope) return scope.adapter.delete<T>(data);
-        return deleteSessions(data, (transactionAdapter) =>
-          transactionAdapter.delete<T>(data),
-        );
+        // A single session delete serializes with MCP code redemption through
+        // the session row lock itself; no user lock or transaction is needed.
+        return adapter.delete<T>(data);
       },
       async deleteMany(data: Parameters<DBAdapter["deleteMany"]>[0]) {
         if (data.model !== "session") return adapter.deleteMany(data);
@@ -138,9 +165,7 @@ export function authDatabaseAdapter(config: DrizzleAdapterConfig) {
         if (scope) {
           return scope.adapter.deleteMany({ ...data, where: scope.where });
         }
-        return deleteSessions(data, (transactionAdapter) =>
-          transactionAdapter.deleteMany(data),
-        );
+        return deleteMatchingSessions(data);
       },
       async update<T>(data: Parameters<DBAdapter["update"]>[0]) {
         if (

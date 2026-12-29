@@ -88,7 +88,10 @@ import {
 } from "./utils/native-auth-api-key";
 import {
   assertNativeOrganizationReadAllowed,
+  nativeOrganizationViewer,
   readableNativeOrganizations,
+  rememberNativeOrganizationViewer,
+  type NativeOrganizationViewer,
 } from "./utils/native-organization-read-access";
 import { satisfies } from "./utils/role-permissions";
 import deleteAccountData from "./user/controllers/delete-account-data";
@@ -927,21 +930,19 @@ export const auth = betterAuth({
       await assertUsernameRequest(ctx, sessionForGuard);
       // Runs before provider hooks can turn a key into its owner's session.
       await assertNativeAuthApiKeyAllowed(ctx);
-      let organizationViewer: {
-        user: { id: string };
-        session: {
-          id?: string;
-          activeOrganizationId?: unknown;
-          activeTeamId?: unknown;
-        };
-      } | null = null;
+      let organizationViewer: NativeOrganizationViewer | null = null;
       if (ctx.path.startsWith("/organization/")) {
         const key = nativeAuthApiKey(ctx);
         // Resolve real bearer sessions through the provider's bearer hook as
-        // well as cookies. The nested /get-session call does not enter here.
-        organizationViewer = key
-          ? { user: { id: key.userId }, session: {} }
-          : await auth.api.getSession({ headers: new Headers(ctx.headers) });
+        // well as cookies, and share the result with the after hooks.
+        if (key) {
+          organizationViewer = { user: { id: key.userId }, session: {} };
+        } else {
+          organizationViewer = await getSessionFromCtx(ctx);
+          if (organizationViewer) {
+            rememberNativeOrganizationViewer(ctx, organizationViewer);
+          }
+        }
         await assertNativeOrganizationReadAllowed(ctx, organizationViewer);
       }
       if (ctx.path === "/admin/remove-user") {
@@ -1056,9 +1057,11 @@ export const auth = betterAuth({
         // `before` hooks don't auto-populate ctx.context.session; load it
         // explicitly. `disableRefresh` keeps this gate cheap: we only need
         // the user record, not a session refresh side-effect.
-        const session = await getSessionFromCtx(ctx, {
-          disableRefresh: true,
-        }).catch(() => null);
+        const session =
+          nativeOrganizationViewer(ctx) ??
+          (await getSessionFromCtx(ctx, { disableRefresh: true }).catch(
+            () => null,
+          ));
         const sessionUser = session?.user as
           | { isAnonymous?: boolean | null }
           | undefined;
@@ -1140,7 +1143,8 @@ export const auth = betterAuth({
           ctx.path === "/organization/list-user-teams") &&
         Array.isArray(ctx.context.returned)
       ) {
-        const viewer = await getSessionFromCtx(ctx);
+        const viewer =
+          nativeOrganizationViewer(ctx) ?? (await getSessionFromCtx(ctx));
         if (viewer) {
           const organizations = ctx.context.returned as {
             id: string;
@@ -1167,7 +1171,8 @@ export const auth = betterAuth({
         ctx.path === "/organization/invite-member"
       ) {
         const single = ctx.path === "/organization/invite-member";
-        const viewer = await getSessionFromCtx(ctx);
+        const viewer =
+          nativeOrganizationViewer(ctx) ?? (await getSessionFromCtx(ctx));
         const returned = ctx.context.returned as
           | { invitations?: unknown }
           | unknown[]
