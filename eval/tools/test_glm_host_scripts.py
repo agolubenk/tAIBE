@@ -78,6 +78,18 @@ class GlmCodeTest(Base):
         self.assertIn(f"BASE={DIRECT}", r.stdout)
         self.assertNotIn(":8787", r.stdout)
 
+    def test_mcp_output_and_compact_window_are_bounded(self):
+        """SE-232: an unlimited hub answer refilled the window; compact at the window ceiling thrashed."""
+        self.stub("claude", 'echo "MCP=$MAX_MCP_OUTPUT_TOKENS COMPACT=$CLAUDE_CODE_AUTO_COMPACT_WINDOW"')
+        self.stub("curl", 'echo \'{"type":"message"}\'')
+        r = self.run_script({"ANTHROPIC_AUTH_TOKEN": "test-token"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("MCP=12000 COMPACT=160000", r.stdout)
+        r = self.run_script({"ANTHROPIC_AUTH_TOKEN": "test-token", "MAX_MCP_OUTPUT_TOKENS": "8000",
+                             "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "200000"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("MCP=8000 COMPACT=200000", r.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()

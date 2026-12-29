@@ -31,6 +31,8 @@ MODEL, FAST_MODEL = "glm-5.3", "glm-5.3-flash"
 # 3 compacts, 1.5MB of attachments). 200k compact + 256k cap: overhead + a work unit + one large tool result fit.
 COMPACT_WINDOW = 200000
 MAX_CONTEXT_TOKENS = 256000
+# SE-232: an unlimited hub MCP answer (oq_*/forest_*) is ~25k tokens; 6 calls in one turn refilled the window.
+MCP_OUTPUT_TOKENS = "12000"
 GLM_DIR = Path(os.environ.get("GLM_CLAUDE_DIR", "~/.claude-glm")).expanduser()
 MAIN_DIR = Path("~/.claude").expanduser()
 CARD = LAYER / "process/prompts/GLM-HELPER.md"
@@ -125,6 +127,7 @@ def child_env(key: str, base=os.environ, glm_dir: Path = GLM_DIR) -> dict:
                ANTHROPIC_MODEL=MODEL, ANTHROPIC_DEFAULT_OPUS_MODEL=MODEL, ANTHROPIC_DEFAULT_SONNET_MODEL=MODEL,
                ANTHROPIC_DEFAULT_HAIKU_MODEL=FAST_MODEL, API_TIMEOUT_MS="3000000",
                CLAUDE_CODE_AUTO_COMPACT_WINDOW=str(COMPACT_WINDOW), GLM_CODE_MAX_CONTEXT_TOKENS=str(MAX_CONTEXT_TOKENS),
+               MAX_MCP_OUTPUT_TOKENS=MCP_OUTPUT_TOKENS,
                CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", GLM_HELPER="1")
     return env
 
