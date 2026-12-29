@@ -94,6 +94,7 @@ import {
   agentProjectDeleteGuard,
   agentWorkspaceDeleteGuard,
 } from "./forest/agent-guard/delete-guards";
+import { agentProjectApprovalGuard } from "./forest/agent-guard/project-approval-guard";
 import { agentTaskGuard } from "./forest/agent-guard/task-guard";
 import telegramIntegration from "./telegram-integration";
 import timeEntry from "./time-entry";
@@ -915,6 +916,7 @@ export function createApp() {
   const billingApi = api.route("/billing", billing);
   // t-boards: agent rights before the upstream routes (R-022, N-004, AC-010).
   api.use("/project/*", agentProjectDeleteGuard);
+  api.use("/project/*", agentProjectApprovalGuard);
   api.use("/task/*", agentTaskGuard);
   const projectApi = api.route("/project", project);
   const calendarFeedApi = api.route("/calendar-feed", calendarFeed);

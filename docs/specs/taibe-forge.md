@@ -1,8 +1,9 @@
 # tAIBE Forge — свой GitHub-аналог на GitLab CE
 
-> **Статус (2026-12-27):** 🔶 спека v1. Продукт создаёт сессия TAIB-55; продуктовые развилки решены здесь и владельцем
+> **Статус (2026-12-28):** 🔶 спека v1. Продукт создаёт сессия TAIB-55; продуктовые развилки решены здесь и владельцем
 > (27.12, `taibe-d-forge-shared-2612`). Роли команды не привлекаются — у них свои процессы. Карточки — проект FORGE
-> в t-boards (taibe → aiboards-eval, id `c3cjitjh800zx4ewad0gf26y`): FORGE-1…FORGE-7. Кода ещё нет.
+> в t-boards (taibe → aiboards-eval, id `c3cjitjh800zx4ewad0gf26y`): FORGE-1…FORGE-7. P0/P1 влиты — контракт и
+> срезы в [`taibe-forge-p1.md`](taibe-forge-p1.md); P2 — политика и UX в [`taibe-forge-p2.md`](taibe-forge-p2.md).
 
 ## Проблема
 
@@ -92,6 +93,7 @@
 ## Связи
 
 - Карточки: t-boards, проект FORGE (id `c3cjitjh800zx4ewad0gf26y`), FORGE-1…FORGE-7.
+- Матрица паритета GitHub → GitLab CE — [`taibe-forge-parity.md`](taibe-forge-parity.md) (FORGE-2).
 - Очередь задач: реестры в архиве; развилки — `taibe-d-forge-shared-2612`, `taibe-c-forge-project-2612` (решены 27.12).
 - t-boards: интеграция GitLab — `boards/apps/api/src/gitlab-integration`.
 - Строка закрытия — журнал закрытого (раздел forge) при закрытии пунктов FORGE.

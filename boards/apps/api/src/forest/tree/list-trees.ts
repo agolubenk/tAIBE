@@ -1,8 +1,10 @@
 import { and, desc, eq, gt, inArray, notExists, sql } from "drizzle-orm";
+import { taskStatusName } from "../../task/task-status-name";
 import db from "../../database";
 import {
   sectorTable,
   sectorTreeTable,
+  sessionWorkStateTable,
   taskLeaseTable,
 } from "../../database/forest-schema";
 import {
@@ -50,13 +52,7 @@ export async function listTrees(
       number: taskTable.number,
       title: taskTable.title,
       status: taskTable.status,
-      statusName: sql<string | null>`(
-        SELECT c.name FROM "column" c
-        WHERE c.project_id = ${taskTable.projectId} AND c.slug = ${taskTable.status}
-        ORDER BY CASE WHEN c.id = ${taskTable.columnId} THEN 0 ELSE 1 END,
-          c.position, c.created_at, c.id
-        LIMIT 1
-      )`,
+      statusName: taskStatusName,
       isCompleted: taskIsCompleted,
       priority: taskTable.priority,
       projectId: taskTable.projectId,
@@ -96,9 +92,17 @@ export async function listTrees(
             taskId: taskLeaseTable.taskId,
             holderName: taskLeaseTable.holderName,
             holderKind: taskLeaseTable.holderKind,
+            step: sessionWorkStateTable.step,
             expiresAt: taskLeaseTable.expiresAt,
           })
           .from(taskLeaseTable)
+          .leftJoin(
+            sessionWorkStateTable,
+            and(
+              eq(sessionWorkStateTable.workspaceId, workspaceId),
+              eq(sessionWorkStateTable.actorId, taskLeaseTable.holderId),
+            ),
+          )
           .where(
             and(
               inArray(taskLeaseTable.taskId, ids),
@@ -132,6 +136,7 @@ export async function listTrees(
           ? {
               holderName: lease.holderName,
               holderKind: lease.holderKind,
+              step: lease.step,
               expiresAt: lease.expiresAt,
             }
           : null,

@@ -44,7 +44,8 @@ Claude Code кладёт эти блоки в историю после кажд
 подписку Anthropic последним увиденным Bearer-токеном (OPS-126: инстанс `:8788` так 40 раз отправил ключ Z.AI в
 Anthropic). Токены с префиксом `sk-ant-api` headroom для опроса не берёт. Тело в режиме passthrough headroom не меняет
 (16.12: байты те же, что у прежнего `:8788 --no-optimize`, на трёх телах). Прокси поднимает `~/.local/bin/glm-headroom`
-(копию `~/.local/bin/glm-proxy.mjs` ставит `dev_power.py install`); панель квоты z.ai и защита запросов с
+(источник — `infra/glm-proxy/glm-headroom.sh`, копию `~/.local/bin/glm-proxy.mjs` ставит `dev_power.py install`,
+как и `~/.local/bin/glm-code` из `eval/tools/glm_code.sh`); панель квоты z.ai и защита запросов с
 заменителем на стороне headroom — `infra/headroom/zai_window/`. `GLM_CODE_BASE_URL` на `:8787` не берётся: настоящий
 ключ в headroom — это OPS-126.
 

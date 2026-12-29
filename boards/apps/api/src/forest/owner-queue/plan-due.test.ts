@@ -10,6 +10,7 @@ import {
   dueStateId,
   needsDecision,
   readItemDue,
+  withBacklogs,
 } from "./plan-due";
 import type { OpenCard, RowForecast } from "./plan-eta";
 
@@ -246,6 +247,20 @@ describe("backlogRow (TB-269)", () => {
     expect(pick([{ ...all, data: { ...all.data, track: "ops" } }])).toBe(
       undefined,
     );
+  });
+
+  it("a late row past the item's twelve is not a backlog row", () => {
+    const rows = [
+      ...Array.from({ length: 12 }, (_, i) => row(`w-p${i}`, `Строка ${i}`)),
+      row("w-ats-backlog", "ATS: бэклог"),
+    ];
+    const allLate = new Set(rows.map((one) => one.id));
+    const due = withBacklogs(
+      rows.slice(0, 12).map((one) => late(one.id, 3, ["TB-1"])),
+      rows,
+      allLate,
+    );
+    expect(due.every((one) => one.to === undefined)).toBe(true);
   });
 });
 

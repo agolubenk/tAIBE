@@ -57,7 +57,7 @@ const createTaskCommentRoute = createRoute({
   tags: ["Comments"],
   summary: "Create task comment",
   description:
-    "Add a comment to a task. Mentions in the content notify the mentioned users, and the assignee is notified too. Returns the stored activity row, which carries no author object -- read the list route for that.",
+    "Add a comment to a task. Mentions in the content notify the mentioned users, and the assignee is notified too. Returns the stored activity row, which carries no author object -- read the list route for that. Send Idempotency-Key to make a retry safe: the same key returns the first comment instead of a second one.",
   middleware: [
     workspaceAccess.fromTaskId(),
     requireWorkspacePermission({ task: ["update"] }),
@@ -76,6 +76,9 @@ const createTaskCommentRoute = createRoute({
       "No access to the project, missing task:update permission, or external attribution without workspace:manage_settings",
     ),
     404: errorResponse("Task not found"),
+    409: errorResponse(
+      "Idempotency-Key was already used with a different comment",
+    ),
   },
 });
 
@@ -164,6 +167,7 @@ const comment = apiRouter()
           external,
           writerKind(c),
           dialog,
+          c.req.header("idempotency-key"),
         ),
       ),
       200,

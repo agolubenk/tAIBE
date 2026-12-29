@@ -6,7 +6,11 @@
 проверке). Наблюдений 21.11 — 39, 22.11 — 0; трое суток этого никто не видел.
 
 Источник — `~/.claude-mem/observer-health.json` (путь — `$NERVE_MEM_HEALTH`, для тестов). Читаются только ключи KEYS:
-в файле есть ещё текст ошибки, URL и id запроса — в журнал они не идут. `settings.json` claude-mem не читается.
+в файле есть ещё текст ошибки, URL и id запроса — в журнал они не идут (из `lastErrorMessage` для `quota_guard`
+берётся только доля недели). `settings.json` claude-mem не читается.
+
+`quota_guard` — пауза claude-mem по недельной квоте Claude, а не сбой входа (SE-224): событие с долей недели
+и без совета про пункт владельцу.
 
 Наблюдатель общий для Mac, поэтому событие идёт через `emit_account`: координатору продукта по умолчанию и каждого
 активного продукта, с одним ключом. Ключ тревоги — начало сбоя (`mem:down:<начало>`), строки восстановления —
@@ -27,9 +31,10 @@ from datetime import datetime, timedelta, timezone
 from journal import DIGEST, NERVOUS
 
 ENV = "NERVE_MEM_HEALTH"
-KEYS = ("consecutiveFailures", "failingSinceAt", "lastSuccessAt", "lastErrorKind")
+KEYS = ("consecutiveFailures", "failingSinceAt", "lastSuccessAt", "lastErrorKind", "lastErrorMessage")
 ALERT_AFTER = timedelta(minutes=45)
 KIND_RE = re.compile(r"[A-Za-z0-9_.-]{1,40}")
+WEEK_SHARE_RE = re.compile(r"weekly Claude usage is (\d+(?:\.\d+)?)\s*%", re.I)
 KIND = "sys.mem"
 
 
@@ -101,9 +106,16 @@ def poll_mem_health(ctx):
         return
     key = since.isoformat(timespec="seconds")
     kind = h["lastErrorKind"] if isinstance(h["lastErrorKind"], str) and KIND_RE.fullmatch(h["lastErrorKind"]) else "?"
-    ctx.emit_account(f"mem:down:{key}", KIND, NERVOUS, ["coord"],
-                     f"claude-mem: наблюдатель не пишет память с {_local(ctx, since)} ({fails} сбоев подряд, {kind}) — "
-                     "память сессий не копится; поставь пункт владельцу (вход claude-mem)", "system")
+    if kind == "quota_guard":
+        err = h["lastErrorMessage"] if isinstance(h["lastErrorMessage"], str) else ""
+        m = WEEK_SHARE_RE.search(err)
+        share = f"недельная квота Claude {m.group(1)} %" if m else "пауза недельной квоты Claude"
+        text = (f"claude-mem: наблюдатель на паузе с {_local(ctx, since)} ({fails} сбоев подряд, quota_guard) — "
+                f"{share}; claude-mem сам бережёт остаток")
+    else:
+        text = (f"claude-mem: наблюдатель не пишет память с {_local(ctx, since)} ({fails} сбоев подряд, {kind}) — "
+                "память сессий не копится; поставь пункт владельцу (вход claude-mem)")
+    ctx.emit_account(f"mem:down:{key}", KIND, NERVOUS, ["coord"], text, "system")
     st["down"] = key
 
 

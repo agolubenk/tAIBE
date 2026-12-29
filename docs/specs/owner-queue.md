@@ -81,7 +81,7 @@
 
 | Таблица | Поля | Заметки |
 |---|---|---|
-| `oq_items` | `id` (PK, `^[A-Za-z0-9_.~:@+-]{1,80}$`), `kind` (decision · merge · server · check · inbox · prompt), `title` ≤300, `body` ≤12000 (простой текст, формат артефакта: абзацы, «- », «1. »), `cmd`/`cmd2` ≤8000, `after`, `field`, `placeholder`, `options` (json `[{id,label,hint}]`, только decision с одним выбором; обязателен рекомендуемый вариант первым, в его `hint` — «рекомендую — …» и короткое пояснение), `grilling` (`{questions: [{id, title, hint?, options: [{id, label, hint?}]}], conflicts?: [...]}` — decision с несколькими вопросами вместо `options`: страница показывает серию вопросов, «Свой вариант» и серверную оценку `assessment`), `chips`, `links` (только https), `prototypes` (только https; grilling-карточка открывает прототип в модальном окне с iframe), `dates` (`{mode: range|until|on, label}` — поле выбора дат у пункта: интервал, «до» или конкретная дата), `added`, `source`, `archived`, `version` | Для мёржа: `pr` (номер), `repo` (`owner/name`, необязательно), `mergeMethod`, `subject` — снимают неоднозначность команды, `deploy` (`deploy` · `skip` · `separate`), `after` (зависимость от другого пункта), `sha` + `base` (вердикт «Контроля»: полный SHA головы PR и база, для которой он дан, — без обоих «Влить» неактивна) |
+| `oq_items` | `id` (PK, `^[A-Za-z0-9_.~:@+-]{1,80}$`), `kind` (decision · merge · server · check · inbox · prompt), `title` ≤300, `body` ≤12000 (простой текст, формат артефакта: абзацы, «- », «1. »), `cmd`/`cmd2` ≤8000, `after`, `field`, `placeholder`, `options` (json `[{id,label,hint}]`, только decision с одним выбором; обязателен рекомендуемый вариант первым, в его `hint` — «рекомендую — …» и короткое пояснение), `grilling` (`{questions: [{id, title, hint?, options: [{id, label, hint?}]}], conflicts?: [...]}` — decision с несколькими вопросами вместо `options`: страница показывает серию вопросов, «Свой вариант» и серверную оценку `assessment`), `chips`, `links` (только https), `prototypes` (только https; grilling-карточка открывает прототип в модальном окне с iframe), `dates` (`{mode: range|until|on, label}` — поле выбора дат у пункта: интервал, «до» или конкретная дата), `added`, `source`, `archived`, `version` | Для мёржа: `pr` (номер), `repo` (`owner/name`, необязательно), `mergeMethod`, `subject` — снимают неоднозначность команды, `executor` (`agent` · `owner` — кто вливает; при `agent` кнопки «Влить» нет, `POST /merge` отказывает), `deploy` (`deploy` · `skip` · `separate`), `after` (зависимость от другого пункта), `sha` + `base` (вердикт «Контроля»: полный SHA головы PR и база, для которой он дан, — без обоих «Влить» неактивна) |
 | `oq_answers` | `itemId` (PK), `done`, `choice`, `note` ≤20000, `dates` (`{from, to}` — выбранные владельцем даты), `at`, `answeredBy` · `agentStatus` (taken · doing · blocked · done · planned), `agentNote`, `agentAt`, `agentBy` | Поля владельца пишет только владелец; поля агента — только агент |
 | `oq_work` | `id`, `title`, `track`, `status`, `who`, `session`, `planStart`, `planEnd`, `basePlanEnd`, `start`, `end`, `milestone`, `note`, `link`, `linkText`, `order`, `archived`, `version` | Сдвиг `planEnd` назад без `basePlanEnd` — отказ API |
 | `oq_tracks` | `id`, `name`, `color`, `order` | Направления «Хода работ» данными, а не кодом страницы |
@@ -253,8 +253,10 @@
 
   Короткие ответы (с 2026-11-15, OPS-18, AC-1). Правило действует в локальном MCP, консоль отвечает как раньше: TB-28
   оставляет её единственным путём записи.
-  - `oq_put` и `oq_patch` отвечают `{id, version, updatedAt}` — 73–75 байт вместо документа целиком (2,3–2,7 КБ у
-    пунктов taibe, до ~12 КБ у s-пункта с командами).
+  - `oq_put` и `oq_patch` отвечают `{id, version, updatedAt}` (и `status` строки работ, если он есть) — 73–75 байт
+    вместо документа целиком (2,3–2,7 КБ у пунктов taibe, до ~12 КБ у s-пункта с командами).
+  - `oq_agent_status` отвечает `{id, version, updatedAt, agentStatus, agentBy}` — без ответа владельца и заметок;
+    документ checks целиком — `oq_get checks <id>` (SE-164).
   - `oq_get` с `brief: true` отвечает за 345–409 байт вместо 2,3–2,7 КБ. В ответе `id`, `version`, `updatedAt`,
     `product`, а также `kind`, `title`, `source`, `status`, `session`, `track` из `data` (строки длиннее 200 символов —
     начало и `<поле>Len`).
@@ -364,8 +366,10 @@ Cf, теги U+E0000–E007F, селекторы вариантов U+FE00–FE0
 - Входящее создаёт и меняет только владелец, то есть бот с токеном владельца; агенту 403. Иначе сессия могла бы
   выдать свой текст за слова владельца, а другая — выполнить его.
 - Сессия ведёт входящее статусом `oq_agent_status` с `session`, это поле `agentBy` в `checks`. В `session` — своя линия
-  `r.<…>` из первого сообщения (иначе наследник по линии не перехватит и не отпустит захват) или своё имя; чужое имя и
-  чужую линию merge-guard не пропускает (`.claude/hooks/merge_guard_mcp.py`, `oq_identity`, OPS-88). Пока входящее не
+  `r.<…>` из первого сообщения (иначе наследник по линии не перехватит и не отпустит захват); у сессии без линии
+  (запуск не через `spawn_session.sh`) — своё имя из реестра или его хвост. Когда линия есть, merge-guard пропускает
+  только её (OPS-132); чужое имя и чужую линию не пропускает (`.claude/hooks/merge_guard_mcp.py`, `oq_identity`,
+  OPS-88). Пока входящее не
   «сделано», его статус и заметку меняет только взявшая сессия: чужая запись — 409 (в том числе planned, blocked,
   done и одна заметка), запись без `session` — 409 с подсказкой «если это вы — передайте session». Взять входящее без
   `session` нельзя — 422: у сессий со старым MCP (до переподключения `/mcp`) поля `session` нет, им нужно переподключиться.

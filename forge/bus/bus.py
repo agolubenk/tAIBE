@@ -337,7 +337,9 @@ class Bus:
                         (now, row["did"]),
                     ).rowcount
                     if updated == 1:
-                        claimed.append(dict(row))
+                        entry = dict(row)
+                        entry["claimed_at"] = now
+                        claimed.append(entry)
             by_name = {s.name: s for s in self.subscribers}
             if not claimed:
                 return result
@@ -351,9 +353,10 @@ class Bus:
     def _deliver_one(self, row: dict, by_name: dict) -> str:
         now = int(self.clock())
         attempt = row["attempts"] + 1
+        claim = (row["claimed_at"], attempt)
         sub = by_name.get(row["subscriber"])
         if sub is None:
-            self._finish(row["did"], "dead", now, "subscriber removed")
+            self._finish(row["did"], claim, "dead", now, "subscriber removed")
             return "dead"
         event = {"id": row["eid"], "delivery_id": row["delivery_id"], "at": iso(row["event_at"]),
                  "kind": row["kind"], "action": row["action"], "project": row["project"],
@@ -361,7 +364,7 @@ class Bus:
         try:
             payload = json.loads(row["payload"])
         except (TypeError, ValueError):
-            self._finish(row["did"], "dead", now, "bad stored payload")
+            self._finish(row["did"], claim, "dead", now, "bad stored payload")
             return "dead"
         body = json.dumps({"delivery_id": row["delivery_id"], "event": event, "payload": payload},
                           ensure_ascii=False, separators=(",", ":")).encode("utf-8")
@@ -373,13 +376,13 @@ class Bus:
             headers["X-Forge-Signature"] = f"sha256={sig}"
         ok, error = self._post(sub.url, body, headers)
         if ok:
-            self._finish(row["did"], "delivered", now, None)
+            self._finish(row["did"], claim, "delivered", now, None)
             return "delivered"
         if attempt >= self.max_attempts:
-            self._finish(row["did"], "dead", now, error)
+            self._finish(row["did"], claim, "dead", now, error)
             return "dead"
         delay = min(self.retry_base * (2 ** (attempt - 1)), self.max_retry_delay)
-        self._finish(row["did"], "pending", now + delay, error)
+        self._finish(row["did"], claim, "pending", now + delay, error)
         return "retried"
 
     def _post(self, url: str, body: bytes, headers: dict) -> tuple[bool, str | None]:
@@ -396,14 +399,17 @@ class Bus:
         except Exception as e:  # noqa: BLE001 — любой сбой подписчика = попытка не удалась
             return False, f"{type(e).__name__}: {e}"[:200]
 
-    def _finish(self, delivery_id: int, status: str, next_attempt_at: int, last_error: str | None) -> None:
+    def _finish(self, delivery_id: int, claim: tuple[int, int], status: str, next_attempt_at: int,
+                last_error: str | None) -> None:
+        claimed_at, attempts = claim
         with self._lock:
             with self._write() as conn:
                 conn.execute(
                     "UPDATE bus_deliveries SET status = ?, next_attempt_at = ?, last_error = ?,"
-                    " delivered_at = ? WHERE id = ? AND status = 'inflight'",
+                    " delivered_at = ? WHERE id = ? AND status = 'inflight'"
+                    " AND claimed_at = ? AND attempts = ?",
                     (status, next_attempt_at, last_error,
-                     next_attempt_at if status == "delivered" else None, delivery_id),
+                     next_attempt_at if status == "delivered" else None, delivery_id, claimed_at, attempts),
                 )
 
     def stats(self) -> dict:
@@ -417,16 +423,16 @@ class Bus:
     def prune(self, older_than_epoch: int) -> dict:
         if not isinstance(older_than_epoch, int) or isinstance(older_than_epoch, bool):
             raise ValueError("older_than_epoch must be an integer")
+        eligible = ("at < ? AND NOT EXISTS (SELECT 1 FROM bus_deliveries d"
+                    " WHERE d.event_id = bus_events.id AND d.status NOT IN ('delivered', 'dead'))")
         with self._lock:
             with self._write() as conn:
-                old = [row["id"] for row in conn.execute(
-                    "SELECT id FROM bus_events WHERE at < ?", (older_than_epoch,))]
-                if not old:
-                    return {"events": 0, "deliveries": 0}
-                marks = ",".join("?" * len(old))
-                deliveries = conn.execute(f"DELETE FROM bus_deliveries WHERE event_id IN ({marks})",
-                                          old).rowcount
-                events = conn.execute(f"DELETE FROM bus_events WHERE id IN ({marks})", old).rowcount
+                deliveries = conn.execute(
+                    "DELETE FROM bus_deliveries WHERE event_id IN"
+                    " (SELECT id FROM bus_events WHERE " + eligible + ")",
+                    (older_than_epoch,)).rowcount
+                events = conn.execute("DELETE FROM bus_events WHERE " + eligible,
+                                      (older_than_epoch,)).rowcount
         return {"events": events, "deliveries": deliveries}
 
     def retry_dead(self) -> int:

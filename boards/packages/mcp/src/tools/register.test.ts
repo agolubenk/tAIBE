@@ -282,6 +282,40 @@ describe("registerTools", () => {
     expect(result?.isError).toBe(false);
   });
 
+  it("sends the approval id as a header when update_project or move_project carries one", async () => {
+    const { server, tools } = createServerMock();
+    const client = {
+      json: vi
+        .fn()
+        .mockResolvedValueOnce({ name: "Roadmap", slug: "ROADMAP" })
+        .mockResolvedValueOnce({ id: "project-1" })
+        .mockResolvedValueOnce({ id: "project-1" }),
+    };
+
+    registerTools(server as never, { client: client as never });
+
+    await tools.get("update_project")?.handler({
+      id: "project-1",
+      slug: "NEW",
+      approvalId: "ap-1",
+    });
+    await tools.get("move_project")?.handler({
+      id: "project-1",
+      workspaceId: "w2",
+      approvalId: "ap-1",
+    });
+
+    expect(client.json.mock.calls[1]?.[1]).toMatchObject({
+      method: "PUT",
+      headers: { "x-t-boards-approval": "ap-1" },
+    });
+    expect(client.json).toHaveBeenCalledWith("/api/project/project-1/move", {
+      method: "PUT",
+      headers: { "x-t-boards-approval": "ap-1" },
+      body: JSON.stringify({ workspaceId: "w2" }),
+    });
+  });
+
   it("returns an MCP error result when the client request fails", async () => {
     const { server, tools } = createServerMock();
     const client = {
@@ -334,6 +368,73 @@ describe("registerTools", () => {
         dueBefore: "2026-04-04",
       }),
     ).toThrow();
+  });
+
+  it("answers create_task with a short ack; echo full returns the whole task", async () => {
+    const { server, tools } = createServerMock();
+    const task = {
+      id: "task-1",
+      number: 7,
+      title: "Draft spec",
+      description: "д".repeat(2_000),
+      status: "to-do",
+      priority: "medium",
+      projectId: "project-1",
+      position: 4,
+    };
+    const client = { json: vi.fn().mockResolvedValue(task) };
+
+    registerTools(server as never, { client: client as never });
+
+    const short = await tools.get("create_task")?.handler({
+      projectId: "project-1",
+      title: "Draft spec",
+      description: "д".repeat(2_000),
+      priority: "medium",
+      status: "to-do",
+    });
+    expect(JSON.parse(short?.content[0]?.text ?? "null")).toEqual({
+      id: "task-1",
+      number: 7,
+      title: "Draft spec",
+      status: "to-do",
+      priority: "medium",
+    });
+
+    const full = await tools.get("create_task")?.handler({
+      projectId: "project-1",
+      title: "Draft spec",
+      description: "д".repeat(2_000),
+      priority: "medium",
+      status: "to-do",
+      echo: "full",
+    });
+    expect(JSON.parse(full?.content[0]?.text ?? "null")).toEqual(task);
+  });
+
+  it("answers create_task_comment with the comment id, not its text", async () => {
+    const { server, tools } = createServerMock();
+    const comment = {
+      id: "comment-1",
+      taskId: "task-1",
+      type: "comment",
+      content: "к".repeat(2_000),
+      userId: "user-1",
+      eventData: null,
+    };
+    const client = { json: vi.fn().mockResolvedValue(comment) };
+
+    registerTools(server as never, { client: client as never });
+
+    const result = await tools.get("create_task_comment")?.handler({
+      taskId: "task-1",
+      content: "к".repeat(2_000),
+    });
+    expect(JSON.parse(result?.content[0]?.text ?? "null")).toEqual({
+      id: "comment-1",
+      taskId: "task-1",
+      type: "comment",
+    });
   });
 
   it("creates a task relation with the expected body", async () => {

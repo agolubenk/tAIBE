@@ -15,6 +15,9 @@
 | `identity/identity.py` | Боты-роли и сессионные ключи: выдача, ротация, отзыв, аудит выдачи | P1 (FORGE-4) |
 | `identity/test_identity.py` | Тесты identity (stdlib unittest) | — |
 | `identity/roles.example.json` | Образец реестра ролей-ботов (без секретов) | — |
+| `identity/gitlab_adapter.py` | GitLab-адаптер: провижининг ботов, fine-grained PAT на сессию, credential-эндпоинт, вебхуки, CI-минуты | P1 (FORGE-4) |
+| `identity/test_gitlab_adapter.py` | Тесты адаптера против фейкового GitLab (stdlib unittest) | — |
+| `identity/gitlab_permissions.example.json` | Образец таблицы «действие ключа → fine-grained permissions GitLab» | — |
 | `audit/audit.py` | Журнал аудита агентских действий: запись, запрос, экспорт, retention, зеркало JSONL | P1 (FORGE-4) |
 | `audit/test_audit.py` | Тесты журнала аудита (stdlib unittest) | — |
 | `bus/bus.py` | Вебхук-шина: нормализация, дедуп, доставка подписчикам, ретраи, DLQ | P1 (FORGE-4) |
@@ -29,6 +32,17 @@
 | `model/budget.py` | Бюджеты моделей: прокси перед llm-gateway (ключ → бюджет → аудит → шлюз) | P1 (FORGE-4) |
 | `model/test_budget.py` | Тесты прокси и бюджетов (stdlib unittest, фейковый шлюз) | — |
 | `model/budget.example.json` | Образец правил бюджетов | — |
+| `policy/policy.py` | Политика апрувов и проверок: MR, апрувы по SHA, check runs, допуск к мёржу | P2 (FORGE-5) |
+| `policy/merge_queue.py` | Очередь слияния: FIFO, повторная проверка допуска, адаптер GitLab API | P2 (FORGE-5) |
+| `policy/server.py` | HTTP API политики, проверок и очереди (loopback; мутации — админ-токен) | P2 (FORGE-5) |
+| `policy/policy.example.json` | Образец правил апрувов и проверок (без секретов) | — |
+| `policy/test_policy.py` | Тесты политики, очереди, адаптера и HTTP (stdlib unittest) | — |
+| `ux/ux.py` | Экраны: дашборд агентской активности, ревью, проверки (read-only HTML) | P2 (FORGE-5) |
+| `ux/static/tokens.css` | Дизайн-система: токены и компоненты | — |
+| `ux/static/forge-mark.svg` | Знак бренда tAIBE Forge | — |
+| `ux/test_ux.py` | Тесты экранов, статики и экранирования (stdlib unittest) | — |
+| `migration/migrate.py` | Миграция с GitHub: импорт GitLab, зеркало чтения, сверка, ворота отключения | P3 (FORGE-6) |
+| `migration/test_migrate.py` | Тесты миграции (stdlib unittest, фейковые GitHub/GitLab) | — |
 
 ## Стенд (P0) — GitLab CE
 
@@ -203,6 +217,31 @@ curl -sS -X POST -H "Authorization: Bearer $FORGE_IDENTITY_ADMIN_TOKEN" http://1
 по команде брокера и сессия получает его один раз для git push. Без `FORGE_IDENTITY_ADMIN_TOKEN` сервер только
 читает (`/validate`, `/tokens/{id}`, `/health`). Бинд по умолчанию — `127.0.0.1`.
 
+## GitLab-адаптер (P1, срез S7)
+
+`forge/identity/gitlab_adapter.py` связывает контрольный пункт с GitLab CE: провижинит бот-пользователей по ролям
+(`roles.json`), выдаёт и отзывает fine-grained PAT на сессионный ключ `frg_`, регистрирует project-вебхуки в
+`forge/gate` и переносит длительности джобов в квоту CI-минут (S5). Сам PAT в базе не хранится — только
+`gitlab_token_id` у записи ключа; сессия получает PAT один раз через credential-эндпоинт. Любое обращение к
+боевому GitLab — только по «да» владельца; тесты идут против фейкового HTTP-апстрима.
+
+```bash
+FORGE_STATE_DIR=/var/lib/forge FORGE_ROLES=forge/identity/roles.json \
+  FORGE_GITLAB_URL=http://localhost:8929 FORGE_GITLAB_ADMIN_TOKEN=... \
+  python3 forge/identity/gitlab_adapter.py bots
+FORGE_GATE_WEBHOOK_URL=http://127.0.0.1:8088/webhook FORGE_WEBHOOK_SECRET=... \
+  python3 forge/identity/gitlab_adapter.py webhooks
+FORGE_QUOTA_RULES=forge/quota/quotas.json python3 forge/identity/gitlab_adapter.py ci-sync
+python3 forge/identity/gitlab_adapter.py pat-issue --token-id <id>     # PAT отдаётся брокеру один раз
+python3 forge/identity/gitlab_adapter.py pat-revoke --token-id <id>
+FORGE_IDENTITY_ADMIN_TOKEN=... python3 forge/identity/gitlab_adapter.py serve --port 8087
+python3 -m unittest discover -s forge/identity -p 'test_*.py'
+```
+
+Credential-эндпоинт (`POST /credentials` с `Authorization: Bearer $FORGE_TOKEN`) выдаёт PAT сессии один раз;
+повтор — 409. Отзыв — `POST /tokens/{id}/revoke-pat` с админ-токеном. Таблица «действие ключа → permissions»
+настраивается через `FORGE_GITLAB_PERMISSIONS` (образец — `identity/gitlab_permissions.example.json`).
+
 ## Журнал аудита (P1, срез S3)
 
 `forge/audit` пишет действия агента в ту же sqlite контрольного пункта (`FORGE_STATE_DIR/forge.db`, таблица
@@ -291,6 +330,75 @@ python3 -m unittest discover -s forge/bus -p 'test_*.py'
 проект из `subscribers.json`), подпись `X-Forge-Signature: sha256=<hmac(secret, "<X-Forge-Timestamp>." + body)>`,
 ретраи с backoff, после 5 попыток — DLQ (`bus.py retry-dead`), чистка старых событий — `bus.py prune --days 90`.
 Секрет подписчика задаётся именем переменной (`secret_env`), само значение — только в окружении.
+
+## Политика апрувов и проверок (P2, FORGE-5)
+
+`forge/policy/policy.py` закрывает то, чего нет в GitLab CE: обязательные апрувы, привязку апрува к
+head SHA, свой журнал проверок (Checks API) и допуск MR к мёржу. Агент не вливает сам: MR бота требует
+апрува человека (бот-апрувер и автор отклоняются). Правила — `policy.json` (образец
+`policy/policy.example.json`): `defaults`, `agents` (бот-аккаунты), `projects` с наложением полей.
+Состояние — в общей sqlite (`mr_state`, `approvals`, `checks`).
+
+```bash
+FORGE_STATE_DIR=/var/lib/forge FORGE_POLICY_RULES=forge/policy/policy.json \\
+  FORGE_POLICY_ADMIN_TOKEN=... python3 forge/policy/server.py --port 8092
+python3 -m unittest discover -s forge/policy -p 'test_*.py'
+```
+
+API (loopback; мутации — `Authorization: Bearer $FORGE_POLICY_ADMIN_TOKEN`, без него только чтение):
+`GET /merge-status?project=&mr=`, `POST /events` (вебхук или доставка шины), `POST /approvals` и
+`/approvals/revoke`, `POST /checks` и `PATCH /checks/{id}`, `POST /queue`, `POST /queue/process`,
+`POST /queue/{id}/cancel`, `GET /queue`, `GET /checks`, `GET /health`.
+
+## Очередь слияния (P2, FORGE-5)
+
+`forge/policy/merge_queue.py` — своя очередь слияния (merge trains в CE нет): FIFO по проекту, один
+активный слот, повторная проверка допуска и head SHA перед мёржем, мёрж через `GitLabAdapter`
+(`PUT /api/v4/projects/.../merge_requests/<iid>/merge`, токен — `FORGE_GITLAB_TOKEN`). Ошибка или
+устаревший SHA переводят запись в `failed` без вызова адаптера.
+
+```bash
+python3 forge/policy/merge_queue.py --state /var/lib/forge --config forge/policy/policy.json \\
+  queue list --project taibe/forge
+FORGE_GITLAB_URL=https://gitlab.example FORGE_GITLAB_TOKEN=... \\
+  python3 forge/policy/merge_queue.py --state /var/lib/forge --config forge/policy/policy.json \\
+  queue process --project taibe/forge
+```
+
+## Экраны и бренд (P2, FORGE-5)
+
+`forge/ux/ux.py` — read-only экраны из той же sqlite: дашборд агентской активности (`/`), ревью MR с
+апрувами, проверками, допуском и местом в очереди (`/review?project=&mr=`), проверки (`/checks`).
+Бренд — **tAIBE Forge** (коротко **Forge**), знак — `ux/static/forge-mark.svg`, дизайн-система —
+`ux/static/tokens.css` (токены цветов/отступов/типографики и компоненты без сборки).
+
+```bash
+FORGE_STATE_DIR=/var/lib/forge FORGE_POLICY_RULES=forge/policy/policy.json \\
+  python3 forge/ux/ux.py --port 8093
+python3 -m unittest discover -s forge/ux -p 'test_*.py'
+```
+## Миграция с GitHub (P3, FORGE-6)
+
+План и контракт — [`docs/specs/taibe-forge-p3.md`](../docs/specs/taibe-forge-p3.md). `forge/migration/migrate.py`
+ведёт перенос репозиториев и issues штатным GitHub-импортёром GitLab (`POST /api/v4/import/github`): GitHub на
+время перехода становится зеркалом чтения (репозитории архивируются), отключение — воротами после сверки
+числа issues и статуса импорта. Состояние — общая sqlite `FORGE_STATE_DIR/forge.db` (`migration_repos`,
+`migration_meta`), действия — в аудит; токены только из окружения (`GITHUB_TOKEN`, `GITLAB_TOKEN`).
+
+```bash
+GITHUB_TOKEN=... GITLAB_TOKEN=... python3 forge/migration/migrate.py --state /var/lib/forge \
+  plan --owner acme --target-namespace forge
+python3 forge/migration/migrate.py --state /var/lib/forge import --wait
+python3 forge/migration/migrate.py --state /var/lib/forge verify
+python3 forge/migration/migrate.py --state /var/lib/forge mirror
+python3 forge/migration/migrate.py --state /var/lib/forge decommission --confirm
+python3 -m unittest discover -s forge/migration -p 'test_*.py'
+```
+
+Порядок: `plan` → `import` → `verify` → `mirror` → `decommission`. `import` повторно не запускает уже
+импортированные проекты; `mirror` архивирует только завершённые импорты; `decommission` без `--confirm`
+показывает готовность и чек-лист (перевести remote на Forge, отозвать GitHub-токены и вебхуки), а с `--confirm`
+ставит отметку отключения.
 
 ## Ограничения и известные риски
 

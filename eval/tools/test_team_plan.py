@@ -56,7 +56,7 @@ class Base(unittest.TestCase):
         self.env = mock.patch.dict(os.environ, {"TAIBE_TMUX_CONF_DIR": self.tmp.name})
         self.env.start()
         self.spawned, self.notes, self.log, self.published = [], [], [], []
-        self.free, self.live, self.choice, self.note = 60, set(), None, ""
+        self.free, self.live, self.panes, self.choice, self.note = 60, set(), {}, None, ""
         self.limit, self.hub, self.failing, self.queue_down = None, True, set(), False
         self.publish_fails, self.spawn_override, self.item_hidden = False, False, False
 
@@ -92,6 +92,7 @@ class Base(unittest.TestCase):
                 mock.patch.object(TP.Q, "oq_request", oq), \
                 mock.patch.object(TP, "spawn", TP.spawn if self.spawn_override else spawn), \
                 mock.patch.object(TP, "live_set", lambda roots, log=None: (set(self.live), set())), \
+                mock.patch.object(TP.TS, "role_panes", lambda root: self.panes.get(root, {})), \
                 mock.patch.object(TP, "nerve_limit", lambda slugs: self.limit), \
                 mock.patch.object(TP, "hub_up", lambda: self.hub), \
                 mock.patch.object(TP.TS, "Sys", lambda: sysm), \
@@ -198,6 +199,12 @@ class UpTest(Base):
         self.run_up()
         self.assertNotIn(("hr-helper", "coord"), self.spawned)
         self.assertEqual(len(self.live), 12)
+
+    def test_pane_without_claude_does_not_open_a_second_pane(self):  # SE-228
+        self.panes = {"/h": {"frontend": ("r.f1", "%7")}}
+        self.run_up()
+        self.assertNotIn(("hr-helper", "frontend"), self.spawned)
+        self.assertEqual(len(self.spawned), 11)
 
     def test_low_memory_floor_notice_once_then_back(self):
         self.free = 15

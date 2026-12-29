@@ -154,6 +154,12 @@ cannot override the file). `TAIBE_PIPELINE=evolveAutoMerge=off` turns it off ove
 without required checks on the base branch nothing merges by itself. Make required only a check that runs on every
 PR (`checks-ci.yml`), never a path-filtered one: a PR that does not trigger it would wait forever.
 
+The run does not merge over the owner's merge items (SE-220): before its auto-merge step it reads the owner
+queue's open `taibe-m-*` items (product token `OQ_TOKEN_taibe`). While any is open, or when the queue cannot be read
+(closed on doubt, like the switch), auto-merge is deferred to the next night, the run logs «автомёрж отложен: поданы
+пункты мёржа N» and emits the line to the coordinator through Nerve; its PRs stay open. Evolution PRs are not put
+into owner merge chains.
+
 ### Install (owner, after the merge)
 
 ```bash

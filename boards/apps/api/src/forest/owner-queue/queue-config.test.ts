@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import { isOffPlanRow, rowProduct } from "./plan-types";
 import {
@@ -13,6 +15,37 @@ const base = {
   OQ_TOKEN_NAME: "t-boards",
   OQ_WORKSPACE_PRODUCTS: "lav=hr-helper,eval=hr-helper",
 };
+
+describe("WORKSPACE_PRODUCTS (TB-207)", () => {
+  it("reads one map: queue and plan products are the workspace's product", () => {
+    const config = readOwnerQueueConfig({
+      ...base,
+      OQ_WORKSPACE_PRODUCTS: "",
+      WORKSPACE_PRODUCTS: "lav=hr-helper, eval=taibe",
+    });
+    expect([...(config?.products ?? [])]).toEqual([
+      ["lav", "hr-helper"],
+      ["eval", "taibe"],
+    ]);
+    expect([...(config?.plan.products ?? [])]).toEqual([
+      ["lav", "hr-helper"],
+      ["eval", "taibe"],
+    ]);
+  });
+
+  it("keeps OQ_PLAN_PRODUCTS as an override of the derived plan product", () => {
+    const config = readOwnerQueueConfig({
+      ...base,
+      OQ_WORKSPACE_PRODUCTS: "",
+      WORKSPACE_PRODUCTS: "lav=hr-helper, eval=taibe",
+      OQ_PLAN_PRODUCTS: "eval=hr-helper",
+    });
+    expect([...(config?.plan.products ?? [])]).toEqual([
+      ["lav", "hr-helper"],
+      ["eval", "hr-helper"],
+    ]);
+  });
+});
 
 describe("OQ_PLAN_PRODUCTS (TB-106)", () => {
   it("plans a mapped workspace under its queue product without the variable", () => {
@@ -127,6 +160,27 @@ describe("isOffPlanRow (F8)", () => {
     expect(isOffPlanRow("taibe-w-unplanned")).toBe(true);
     expect(isOffPlanRow("w-taibe-focus")).toBe(false);
     expect(isOffPlanRow("w-taibe-unplanned-extra")).toBe(false);
+  });
+});
+
+// The queue's public address lives in /opt/t-boards/.env; compose passes each
+// variable the app reads explicitly, and install.sh keeps the OQ_* lines.
+describe("owner queue deploy wiring", () => {
+  const vps = path.resolve(__dirname, "../../../../../deploy/vps");
+  const compose = readFileSync(path.join(vps, "compose.yml"), "utf8");
+  const install = readFileSync(path.join(vps, "install.sh"), "utf8");
+  const app = compose.match(
+    /\n {2}app:\n([\s\S]*?)(?=\n {2}[a-z][\w-]*:\n)/,
+  )?.[1];
+
+  it("hands OQ_PUBLIC_URL to the app and keeps it in .env", () => {
+    expect(app).toBeDefined();
+    expect(app).toContain(`OQ_PUBLIC_URL: $\{OQ_PUBLIC_URL:-}`);
+    const kept = install.match(/grep -E '([^']+)' "\$ROOT\/\.env\.prev"/)?.[1];
+    expect(kept).toBeDefined();
+    expect(new RegExp(kept ?? "$^").test("OQ_PUBLIC_URL=https://q.test")).toBe(
+      true,
+    );
   });
 });
 

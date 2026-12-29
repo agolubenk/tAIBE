@@ -4,4 +4,4 @@
 
 ## How did you check it?
 
-<!-- List tests or manual checks (boards CI / eval CI cover both products by path). Add screenshots for visual changes when useful. -->
+<!-- List the exact commands you ran and their result (boards CI / eval CI cover both products by path). Reviewers check their own lens and do not re-run your green commands (SE-34). Add screenshots for visual changes when useful. -->

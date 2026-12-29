@@ -7,6 +7,7 @@
  *  - [skip ci] — из пункта (deploy: 'skip', команда мёржа или subject с [skip ci], [ci skip], [no ci], [skip actions],
  *    [actions skip]); иначе мёрж в main запускает деплой прода, и заголовок с текстом коммита уходят явно, без этих меток;
  *  - способ (merge|squash) и заголовок коммита — из пункта (mergeMethod, subject) или его команды (--squash, --subject);
+ *  - исполнитель (executor): при 'agent' кнопку «Влить» не показывают, а POST /merge отказывает — двойного мёржа нет;
  *  - PR другого репозитория (поле repo, -R, URL PR или GH_REPO в команде) вливается в свой репозиторий тем же токеном;
  *    не хватило прав — 404/409 с готовой командой `cd <папка репо> && gh pr merge …` (без «влейте сами в терминале»);
  *    команду, которую консоль не повторит как терминал (cd, $(…), rebase, флаг без значения), — 409 с этой командой;
@@ -88,6 +89,8 @@ export interface MergePlan {
   method: 'merge' | 'squash'
   /** Заголовок коммита: поле `subject` или `--subject` команды; null — заголовок GitHub по способу. */
   subject: string | null
+  /** Кто вливает пункт: поле `executor`; нет поля — владелец. При agent кнопки нет, POST /merge отказывает. */
+  executor: 'agent' | 'owner'
   /** Почему консоль не повторит команду пункта (cd, $(…), rebase, флаг без значения, два репозитория); null — повторит. */
   problem: string | null
 }
@@ -171,7 +174,8 @@ export function mergePlan(item: Record<string, unknown>): MergePlan {
   const chips = Array.isArray(item.chips) ? (item.chips as unknown[][]) : []
   const saysNoDeploy = chips.some((c) => Array.isArray(c) && typeof c[0] === 'string' && /без деплоя/i.test(c[0]))
   const deploys = item.deploy ? item.deploy === 'deploy' : !skipCi && !saysNoDeploy
-  return { pr, skipCi, deploys, approvedSha, approvedBase, repo, method, subject, problem: problems.length ? problems.join('; ') : null }
+  const executor = item.executor === 'agent' ? 'agent' : 'owner'
+  return { pr, skipCi, deploys, approvedSha, approvedBase, repo, method, subject, executor, problem: problems.length ? problems.join('; ') : null }
 }
 
 /**
@@ -330,6 +334,9 @@ export async function mergeItem(actor: Actor, itemId: string, sha: string, versi
 async function mergeChecked(actor: Actor, itemId: string, sha: string, version: number): Promise<{ sha: string; message: string }> {
   const info = await mergeInfo(itemId, version)
   if (info.state !== 'open') throw apiError(409, info.state === 'merged' ? `PR #${info.pr} уже влит` : `PR #${info.pr} закрыт`)
+  if (info.executor === 'agent') {
+    throw apiError(409, `PR #${info.pr} вливает агент (executor: agent) — кнопка владельцу скрыта; если вливает владелец, смените executor пункта на owner`)
+  }
   if (info.approval === 'missing') {
     throw apiError(409, `В пункте нет вердикта «Контроля» по PR #${info.pr} (поля sha и base) — вливать нельзя до вердикта`)
   }

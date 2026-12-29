@@ -1,4 +1,14 @@
-export type CardHolder = { name: string; kind: string; until: Date };
+export type CardHolder = {
+  name: string;
+  kind: string;
+  until: Date;
+  step: string | null;
+};
+
+type CardHolderRow = Omit<CardHolder, "step"> & {
+  taskId: string;
+  step?: string | null;
+};
 export type CardSession = {
   name: string;
   kind: string;
@@ -16,7 +26,7 @@ export type CardWorker = {
 // One entry per card that has anyone on it. Sessions come newest first, so the
 // first session naming a card is the one the board shows.
 export function mergeCardWorkers(
-  holders: (CardHolder & { taskId: string })[],
+  holders: CardHolderRow[],
   sessions: (CardSession & { taskId: string | null })[],
   executors: { taskId: string; executor: string | null }[],
 ): CardWorker[] {
@@ -29,7 +39,9 @@ export function mergeCardWorkers(
     }
     return worker;
   };
-  for (const { taskId, ...holder } of holders) entry(taskId).holder = holder;
+  for (const { taskId, step, ...holder } of holders) {
+    entry(taskId).holder = { ...holder, step: step ?? null };
+  }
   for (const { taskId, ...session } of sessions) {
     if (!taskId) continue;
     const worker = entry(taskId);

@@ -218,6 +218,29 @@ class PassTest(unittest.TestCase):
                 actions.poll_budget(ctx)
             return modes[0]
 
+    def test_week_counter_survives_the_5h_window_reset(self):
+        """SE-224: сброс окна 5 ч не обнуляет счётчик недели — неделя идёт от наблюдённого недельного сброса."""
+        with tempfile.TemporaryDirectory() as d:
+            ctx = FakeCtx(d)
+            ctx.tz = MSK
+            ctx.now = at(20, day=24).astimezone(timezone.utc)
+            modes = []
+            ctx.write_mode = modes.append
+            m = meter((at(10, day=23), 30.0), (at(12, day=24), 20.0), (at(19, 30, day=24), 2.0))
+            ctx.state["budget"] = {"meter": m.st, "waves": [], "calibrated": "x", "checked": "",
+                                   "warned": at(20, day=24).isoformat(),
+                                   "week_reset_at": at(8, day=30).isoformat(),
+                                   "limit": {"kind": "session", "hit": at(14, day=24).isoformat(),
+                                             "reset": at(19, day=24).isoformat(),
+                                             "resume": at(19, day=24).isoformat()}}
+            with mock.patch.dict(os.environ, {account.ENV: login(d, **TEAM)}), \
+                    mock.patch.object(actions.wake, "step"), mock.patch.object(actions.wake, "due"), \
+                    mock.patch.object(actions.wake, "resume_roles", return_value=["coord"]), \
+                    mock.patch.object(actions, "product_shares", return_value={}):
+                actions.poll_budget(ctx)
+            self.assertIsNone(ctx.state["budget"]["limit"], "сброс окна 5 ч прошёл")
+            self.assertEqual(modes[0]["week_usd"], 52.0, "недельная сумма с 23.12 08:00 цела после сброса окна 5 ч")
+
     def test_unknown_quota_does_not_open_the_task_limit(self):
         for tier in (TEAM, {}):
             mode = self.poll(tier)

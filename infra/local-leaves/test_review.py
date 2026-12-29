@@ -48,6 +48,11 @@ class ReviewTest(unittest.TestCase):
                               "only these files: `pkg/x.py`. Do not change other files.\n2. Keep A.\n\nACCEPTANCE: The "
                               "command `true` runs from the repository root and exits with code 0.\n1. X is 1.")
 
+    def test_return_requires_a_probe_that_separates_the_diff_from_the_base(self):
+        """OPS-149: a probe with a wrong fixture prints DEFECT on both trees and confirms nothing."""
+        self.assertIn("OK before the diff", review.RETURN)
+        self.assertIn("wrong fixture", review.RETURN)
+
     def test_parse_approve_and_changes(self):
         self.assertEqual(review.parse(APPROVE), {"verdict": "approve", "findings": []})
         v = review.parse(MAJOR)

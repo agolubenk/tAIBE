@@ -166,8 +166,9 @@ ROLE_LIST="coord plan frontend backend release boards backend-2 frontend-2 backe
 . "$TOOLS/spawn_lib.sh"  # функции пуска роли — spawn_lib.sh (SE-190)
 
 spawn_one() {
-  local role="$1" msg tmpl line genome="" dir launcher cmd lineage out="" wid tty osa name args pane ppid server att
+  local role="$1" msg tmpl line genome="" dir launcher cmd lineage out="" wid tty osa name args pane ppid server att pred
   lineage="$(child_lineage)"
+  pred="$(predecessor_line "$role")"
   SPAWNED_LINE="$lineage"
   SPAWNED_TTY=""
   name="$(session_name "$role" "$lineage")"
@@ -179,9 +180,9 @@ spawn_one() {
   fi
   # Шаблон — первое сообщение с линией «-» (поколение 0) и именем <name>: без линии, хвоста линии в имени и строки
   # запуска; нет пускового файла — стоп здесь.
-  tmpl="$(first_message "$role" "-" "<name>")"
+  tmpl="$(first_message "$role" "-" "<name>" "" "$pred")"
   line="$(launch_line "$genome" "$lineage" "$role" "$tmpl")" || die "строка запуска не собрана (launch_line.py)"
-  msg="$(first_message "$role" "$lineage" "$name" "$line")"
+  msg="$(first_message "$role" "$lineage" "$name" "$line" "$pred")"
   # Сервер tmux не отвечает (нет tmux, LaunchAgent не поднялся) — окно Terminal, как до OPS-82 (README, PR 2 п. 4).
   if [ "$TERMINAL" = tmux ] && [ "$DRY" = 0 ] && ! python3 -I "$TOOLS/tmux_host.py" ensure >&2; then
     TERMINAL=terminal
@@ -326,7 +327,7 @@ launcher_started() {
 # Сбой — предупреждение: окно уже открыто.
 record() {
   python3 -I "$TOOLS/lineage.py" record --line "$1" --terminal "$2" --window-id "$3" --tty "$4" --role "$5" \
-    ${6:+--pane "$6"} ${7:+--pane-pid "$7"} ${8:+--server "$8"} \
+    ${PRODUCT:+--product "$PRODUCT"} ${6:+--pane "$6"} ${7:+--pane-pid "$7"} ${8:+--server "$8"} \
     || echo "# spawn_session: запись линии $1 не сохранена — окно закроется только по tty" >&2
 }
 
@@ -400,6 +401,12 @@ elif [ -n "$HANDOFF" ]; then
   elif [ -f "$TOOLS/../evolve/dupes.py" ] && command -v python3 >/dev/null 2>&1; then
     python3 -I "$TOOLS/../evolve/dupes.py" --against-l1 "$HANDOFF" --max-waste "${SPAWN_MAX_WASTE:-300}" --top 5 >&2 \
       || echo "# spawn_session: handoff повторяет постоянный контекст — в следующий раз пиши только дельту" >&2
+  fi
+  # Норма handoff — ≤150 строк (SE-14, SE-34): прошлые снимки в archive/ рядом, преемнику только дельта.
+  if handoff_lines="$(wc -l < "$HANDOFF" 2>/dev/null | tr -d ' ')"; then
+    if [ "${handoff_lines:-0}" -gt 150 ] 2>/dev/null; then
+      echo "# spawn_session: handoff $handoff_lines строк — норма 150 (SE-14, SE-34): прошлые снимки перенеси в archive/ рядом, преемнику — дельту" >&2
+    fi
   fi
   # Роль сверх доли владельца (кнопка «Роли» в /queue сменила долю) наследника не открывает: доделывает сессию, метка
   # lineage.py surplus — сторож команды больше не считает её ролью и отдаёт место новой доле, автоуборка снимает её

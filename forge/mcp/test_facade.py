@@ -281,6 +281,29 @@ class FacadeTest(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertNotIn("private-token", {k.lower() for k in self.upstream.requests[0]["headers"]})
 
+    def test_audit_failure_is_503_without_upstream_call(self):
+        token, _ = self._issue()
+
+        def boom(*args, **kwargs):
+            raise RuntimeError("disk full")
+
+        self.facade.audit.record = boom
+        code, _, payload = self._call("POST", "/mcp", self._list(),
+                                      {"Authorization": f"Bearer {token}"})
+        self.assertEqual(code, 503)
+        self.assertEqual(payload, {"ok": False, "error": "audit unavailable"})
+        self.assertEqual(len(self.upstream.requests), 0)
+
+    def test_denied_request_does_not_consume_quota(self):
+        self._write(self.rules_path, {**RULES, "defaults": {**RULES["defaults"], "requests_per_minute": 1}})
+        self.facade.quota.rules = self.facade.quota_mod.load_rules(self.rules_path)
+        token, _ = self._issue()
+        auth = {"Authorization": f"Bearer {token}"}
+        denied = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                  "params": {"name": "push_files", "arguments": {}}}
+        self.assertEqual(self._call("POST", "/mcp", denied, auth)[0], 403)
+        self.assertEqual(self._call("POST", "/mcp", self._list(), auth)[0], 200)
+
 
 if __name__ == "__main__":
     unittest.main()

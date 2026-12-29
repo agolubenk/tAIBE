@@ -14,7 +14,9 @@ home="$HOME/.t-boards-memory"
 label="space.hrhelper.t-boards-memory-proxy"
 plist="$HOME/Library/LaunchAgents/$label.plist"
 log="$HOME/Library/Logs/t-boards-memory-proxy.log"
-url="http://${CMEM_PROXY_LISTEN:-10.77.0.2}:${CMEM_PROXY_PORT:-37702}"
+# The Mac never routes its own tunnel address: the WireGuard network extension leaves that traffic unanswered
+# (TB-259). The proxy listens on loopback too, so the check goes there.
+url="http://127.0.0.1:${CMEM_PROXY_PORT:-37702}"
 token_file="${CMEM_PROXY_TOKEN_FILE:-$home/proxy_token}"
 
 code() { curl -s -o /dev/null -w '%{http_code}' -m 5 "$@" || true; }

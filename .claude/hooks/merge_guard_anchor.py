@@ -33,7 +33,7 @@ def _fetch_anchor(rest):
             val = x.partition("=")[2] if "=" in x else (rest[k + 1] if k + 1 < len(rest) else "")
             if val:
                 return True
-        src, sep, dst = x.lstrip("+").partition(":")
+        dst, sep = refspec_parts(x)
         if x.startswith("-"):
             continue
         if (sep and remote_ref(dst)) or "MGSUBST" in x or "$" in x:
@@ -111,10 +111,24 @@ def git_internal(p):
             or "/refs/remotes/" in "/" + rel or rel.endswith(("/packed-refs", "/packed-refs.lock")))
 
 
+def refspec_parts(refspec):
+    """(цель, было ли двоеточие) из refspec `src:dst`; двоеточие внутри `${…}` — часть подстановки, не разделитель
+    (IDEA-45: `${X:-main}` раньше давало цель `-main}` и пропускало защищённую ветку)."""
+    x = refspec.lstrip("+")
+    depth = 0
+    for i, c in enumerate(x):
+        if c == "{":
+            depth += 1
+        elif c == "}" and depth:
+            depth -= 1
+        elif c == ":" and not depth:
+            return x[i + 1:], True
+    return x, False
+
+
 def refspec_dst(refspec):
     """Цель refspec: после `:` или само слово (push `<ref>` без двоеточия)."""
-    x = refspec.lstrip("+")
-    return x.partition(":")[2] if ":" in x else x
+    return refspec_parts(refspec)[0]
 
 
 def _flat(blob):
@@ -130,7 +144,8 @@ def interp_anchor(blob):
     flat = _flat(blob)
     if re.search(r"\b(update-ref|symbolic-ref|fast-import|fetch|pull|push)\b", blob) and "refs/remotes" in flat:
         return True
-    if re.search(r"\bremote\b", blob) and re.search(r"\b(add|rename|remove|rm|set-url|set-head|set-branches)\b", blob):
+    if re.search(r"\bgit\b[^\n]{0,160}\bremote\b[^\n]{0,80}\b(add|rename|remove|rm|set-url|set-head|set-branches)\b",
+                 blob):
         return True
     if re.search(r"\bconfig\b", blob) and not re.search(r"--(get|get-all|get-regexp|list)\b", flat):
         return bool(re.search(r"remote\.[^'\",;\s]+\.(fetch|url)|url\.[^'\",;\s]+\.insteadof", blob, re.I))

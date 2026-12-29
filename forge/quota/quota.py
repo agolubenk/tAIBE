@@ -29,7 +29,7 @@ INT_KEYS = {"requests_per_minute", "requests_per_day", "parallel_sessions"}
 RULE_KEYS = INT_KEYS | {"ci_minutes_per_day"}
 PROJECT_KEYS = {"ci_minutes_per_day"}
 ROLE_KEYS = INT_KEYS
-PROJECT_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+PROJECT_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 DAY = 86400
 MINUTE = 60
 
@@ -321,6 +321,22 @@ class QuotaService:
                          (project, day, new_used))
         return {"ok": True, "project": project, "day": day, "used": new_used, "limit": limit,
                 "remaining": max(0.0, limit - new_used)}
+
+    def ci_set(self, project: str, minutes, now: int | None = None) -> dict:
+        if not isinstance(project, str) or not PROJECT_RE.match(project):
+            raise ValueError("project must be 'group/project'")
+        if isinstance(minutes, bool) or not isinstance(minutes, (int, float)) \
+                or not math.isfinite(minutes) or minutes < 0:
+            raise ValueError("minutes must be a non-negative finite number")
+        now = int(self.clock()) if now is None else int(now)
+        day = _day(now)
+        limit = self._ci_limit(project)
+        with self._lock, self._write() as conn:
+            conn.execute("INSERT INTO quota_ci (project, day, minutes) VALUES (?, ?, ?)"
+                         " ON CONFLICT(project, day) DO UPDATE SET minutes = excluded.minutes",
+                         (project, day, float(minutes)))
+        return {"ok": True, "project": project, "day": day, "used": float(minutes), "limit": limit,
+                "remaining": max(0.0, limit - float(minutes))}
 
     def prune(self, now: int | None = None, keep_days: int = 7) -> dict:
         if not isinstance(keep_days, int) or isinstance(keep_days, bool) or not 1 <= keep_days <= 36500:

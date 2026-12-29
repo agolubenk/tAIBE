@@ -4,8 +4,12 @@ import { HTTPException } from "hono/http-exception";
 import db, { schema } from "../database";
 import { assertProjectAccess } from "../project-access/assert-project-access";
 import { isProjectAccessRestricted } from "../project-access/is-project-access-restricted";
-import { assertKeyReachesWorkspace } from "./api-key-workspace-scope";
+import {
+  assertKeyReachesWorkspace,
+  requestWorkspaceScope,
+} from "./api-key-workspace-scope";
 import { validateWorkspaceAccess } from "./validate-workspace-access";
+import { accessibleWorkspaces, workspaceHintsMessage } from "./workspace-hints";
 
 type LookupResource =
   | "project"
@@ -151,8 +155,12 @@ export function workspaceAccessMiddleware(
     }
 
     if (!workspaceId) {
+      const hints = await accessibleWorkspaces(
+        userId,
+        requestWorkspaceScope(c),
+      );
       throw new HTTPException(400, {
-        message: "Workspace ID could not be determined",
+        message: `Workspace ID could not be determined.${workspaceHintsMessage(hints)}`,
       });
     }
 

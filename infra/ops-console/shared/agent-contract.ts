@@ -207,7 +207,7 @@ export type AgentVpn = z.infer<typeof agentVpnSchema>
 
 export interface AgentCommand {
   id: number
-  type: 'restart'
+  type: 'restart' | 'vpn_issue_internal' | 'vpn_issue_internet' | 'vpn_revoke'
   target: string
 }
 

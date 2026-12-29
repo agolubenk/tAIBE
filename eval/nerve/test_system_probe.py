@@ -15,6 +15,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import hub_probe  # noqa: E402
 import sources  # noqa: E402
 from journal import DIGEST, NERVOUS, read_from  # noqa: E402
 from test_nerve import CFG, FakeCtx  # noqa: E402
@@ -47,7 +48,8 @@ class SystemProbeTest(unittest.TestCase):
         self.ctx.cfg = copy.deepcopy(CFG)
         self.ctx.cfg["system"].update(hub_health=HUB, serena_mcp=[SERENA], launch_agents=[AGENT])
         self.offset = 0
-        patches = [mock.patch.object(sources.shutil, "which", lambda name: "/bin/" + name if name == "launchctl" else None)]
+        patches = [mock.patch.object(sources.shutil, "which", lambda name: "/bin/" + name if name == "launchctl" else None),
+                   mock.patch.object(hub_probe, "initialize", return_value=(True, ""))]
         for p in patches:
             p.start()
             self.addCleanup(p.stop)

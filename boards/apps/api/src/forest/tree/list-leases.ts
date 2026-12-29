@@ -1,6 +1,9 @@
 import { and, asc, eq, gt } from "drizzle-orm";
 import db from "../../database";
-import { taskLeaseTable } from "../../database/forest-schema";
+import {
+  sessionWorkStateTable,
+  taskLeaseTable,
+} from "../../database/forest-schema";
 import { projectTable, taskTable } from "../../database/schema";
 import { projectAccessCondition } from "../../project-access/project-access-condition";
 import { PAGE_MAX } from "../read/page-cursor";
@@ -17,6 +20,7 @@ export function listLiveLeases(workspaceId: string, userId: string) {
       projectName: projectTable.name,
       holderName: taskLeaseTable.holderName,
       holderKind: taskLeaseTable.holderKind,
+      step: sessionWorkStateTable.step,
       groupKey: taskLeaseTable.groupKey,
       acquiredAt: taskLeaseTable.acquiredAt,
       expiresAt: taskLeaseTable.expiresAt,
@@ -24,6 +28,13 @@ export function listLiveLeases(workspaceId: string, userId: string) {
     .from(taskLeaseTable)
     .innerJoin(taskTable, eq(taskLeaseTable.taskId, taskTable.id))
     .innerJoin(projectTable, eq(taskTable.projectId, projectTable.id))
+    .leftJoin(
+      sessionWorkStateTable,
+      and(
+        eq(sessionWorkStateTable.workspaceId, workspaceId),
+        eq(sessionWorkStateTable.actorId, taskLeaseTable.holderId),
+      ),
+    )
     .where(
       and(
         eq(projectTable.workspaceId, workspaceId),
