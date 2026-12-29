@@ -93,7 +93,9 @@ ensure_secrets() {
   local name file
   # settings_key seals the model key an admin saves (TB-67); replacing it
   # later makes that key unreadable until it is entered again.
-  for name in postgres_password auth_secret settings_key; do
+  # postgres_owner_password runs migrations, postgres_app_password is the app's
+  # login (TB-150); both are applied by db-roles.sql.
+  for name in postgres_password postgres_owner_password postgres_app_password auth_secret settings_key; do
     file="$ROOT/secrets/$name"
     if [ ! -s "$file" ]; then
       (
@@ -103,9 +105,12 @@ ensure_secrets() {
       log "создан секрет $name"
     fi
   done
-  # Postgres (uid 70) and the app (uid 1001) both read the database password.
-  chown 70:1001 "$ROOT/secrets/postgres_password"
-  chmod 0440 "$ROOT/secrets/postgres_password"
+  # Postgres (uid 70) and the app/migrator (uid 1001) both read the database
+  # passwords; db-roles.sql reads them inside the postgres container.
+  for name in postgres_password postgres_owner_password postgres_app_password; do
+    chown 70:1001 "$ROOT/secrets/$name"
+    chmod 0440 "$ROOT/secrets/$name"
+  done
   for name in auth_secret settings_key; do
     chown 1001:1001 "$ROOT/secrets/$name"
     chmod 0400 "$ROOT/secrets/$name"
@@ -134,6 +139,7 @@ write_files() {
     install -m 0444 "$here"/instances/*.json "$ROOT/instances/"
   fi
   install -m 0644 "$here/backup.sh" "$ROOT/backup.sh"
+  install -m 0644 "$here/db-roles.sql" "$ROOT/db-roles.sql"
   install -m 0700 "$here/backup-key.sh" "$ROOT/backup-key.sh"
   install -m 0700 "$here/wg-setup.sh" "$ROOT/wg-setup.sh"
   install -m 0700 "$here/wg-issue.sh" "$ROOT/wg-issue.sh"
@@ -200,7 +206,29 @@ backup_before_update() {
   log "бэкап перед обновлением: $file ($(wc -c <"$file") байт)"
 }
 
+wait_postgres() {
+  local pg status _
+  pg="$("${compose[@]}" ps -q postgres)"
+  for _ in $(seq 1 60); do
+    status="$(docker inspect -f '{{.State.Health.Status}}' "$pg" 2>/dev/null || echo missing)"
+    [ "$status" = healthy ] && return 0
+    sleep 2
+  done
+  die "postgres не стал healthy за 2 минуты (статус $status)"
+}
+
+# TB-150: roles and grants before the migrator and the app come up. Re-running
+# is safe; the bootstrap superuser is the only one that changes roles.
+ensure_db_roles() {
+  "${compose[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -q -U t_boards -d t_boards <"$ROOT/db-roles.sql"
+  log "роли БД готовы: t_boards_owner (миграции), t_boards_app (приложение)"
+}
+
 start_and_wait() {
+  # Postgres first: the roles must exist before the migrate service connects.
+  "${compose[@]}" up -d postgres >/dev/null
+  wait_postgres
+  ensure_db_roles
   # up waits for app health (backup depends on it) and fails if the app never
   # gets there; the loop below then prints the logs and the reason.
   "${compose[@]}" up -d --remove-orphans 2>&1 | tail -8 || true
@@ -212,6 +240,7 @@ start_and_wait() {
     sleep 5
   done
   if [ "$status" != healthy ]; then
+    "${compose[@]}" logs --tail 40 migrate 2>&1 || true
     "${compose[@]}" logs --tail 40 app 2>&1
     die "app не стал healthy за 5 минут (статус $status)"
   fi

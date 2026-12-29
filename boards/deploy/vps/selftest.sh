@@ -39,8 +39,8 @@ log "bash -n: ok"
 # Same layout install.sh builds in /opt/t-boards.
 mkdir -p "$root/secrets" "$root/backups"
 chmod 777 "$root/backups"
-cp "$vps/compose.yml" "$vps/backup.sh" "$root/"
-for name in postgres_password auth_secret settings_key; do
+cp "$vps/compose.yml" "$vps/backup.sh" "$vps/db-roles.sql" "$root/"
+for name in postgres_password postgres_owner_password postgres_app_password auth_secret settings_key; do
   od -An -N32 -tx1 /dev/urandom | tr -d ' \n' >"$root/secrets/$name"
 done
 printf 'TB_IMAGE=t-boards:%s\nTB_DOMAIN=%s\nTB_LE_VOLUME=%s\nNOTION_MIRROR_WORKSPACE_ID=\nNOTION_MIRROR_DATABASES=\n' \
@@ -57,7 +57,24 @@ docker run --rm -v "$le_volume:/le" -v "$root/cert:/src:ro" --entrypoint sh ngin
 "${compose[@]}" config --quiet || fail "compose config"
 log "compose config: ok"
 # backup starts after the seeds, so its first dump carries the seeded data.
-"${compose[@]}" up -d postgres app 2>&1 | tail -3 || true
+# TB-150: roles first, then the migrator, then the app.
+"${compose[@]}" up -d postgres >/dev/null
+pg_id="$("${compose[@]}" ps -q postgres)"
+pg_status=starting
+for _ in $(seq 1 60); do
+  pg_status="$(docker inspect -f '{{.State.Health.Status}}' "$pg_id")"
+  [ "$pg_status" = healthy ] && break
+  sleep 2
+done
+[ "$pg_status" = healthy ] || fail "postgres is $pg_status"
+"${compose[@]}" exec -T postgres psql -v ON_ERROR_STOP=1 -q -U t_boards -d t_boards <"$vps/db-roles.sql"
+for role in t_boards_owner t_boards_app; do
+  sup="$("${compose[@]}" exec -T postgres psql -U t_boards -d t_boards -Atc \
+    "select rolsuper from pg_roles where rolname = '$role'")"
+  [ "$sup" = f ] || fail "role $role is superuser"
+done
+log "roles: owner and app are not superusers"
+"${compose[@]}" up -d app 2>&1 | tail -3 || true
 
 app_id="$("${compose[@]}" ps -q app)"
 status=starting
@@ -83,6 +100,17 @@ applied="$("${compose[@]}" exec -T postgres psql -U t_boards -d t_boards -Atc \
   'select count(*) from drizzle.__drizzle_migrations')"
 [ "$applied" = "$journal" ] || fail "migrations: applied $applied, journal $journal"
 log "migrations from scratch: $applied = journal $journal"
+owner="$("${compose[@]}" exec -T postgres psql -U t_boards -d t_boards -Atc \
+  "select tableowner from pg_tables where schemaname = 'public' and tablename = 'task'")"
+[ "$owner" = t_boards_owner ] || fail "task table owner: $owner"
+if "${compose[@]}" exec -T postgres sh -c \
+  'PGPASSWORD="$(cat /run/tb-secrets/postgres_app_password)" psql -U t_boards_app -d t_boards -v ON_ERROR_STOP=1 -q -c "CREATE TABLE tb150_probe (id int)"' \
+  >/dev/null 2>&1; then
+  fail "t_boards_app can create a table (DDL is allowed)"
+fi
+app_role="$("${compose[@]}" exec -T app node -e 'console.log(process.env.POSTGRES_USER)')"
+[ "$app_role" = t_boards_app ] || fail "app connects as: $app_role"
+log "roles: app runs as t_boards_app, DDL refused"
 
 "${compose[@]}" exec -T app node /app/apps/api/dist/seed-local-admin.js 2>&1 | tail -2
 "${compose[@]}" exec -T app node /app/apps/api/dist/seed-local-admin.js 2>&1 | tail -1
