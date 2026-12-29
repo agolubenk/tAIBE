@@ -18,6 +18,7 @@ import { HTTPException } from "hono/http-exception";
 import activity from "./activity";
 import admin from "./admin";
 import { auth } from "./auth";
+import { forwardAuthRequest } from "./utils/forward-auth-request";
 import { organizationRoutes } from "./auth-openapi";
 import billing from "./billing";
 import calendarFeed, { publicCalendarFeed } from "./calendar-feed";
@@ -133,6 +134,8 @@ import {
 import { seedDefaultWorkspaceRoles } from "./utils/seed-default-workspace-roles";
 import { drainSignInEmails } from "./utils/sign-in-email-tasks";
 import { validateWorkspaceAccess } from "./utils/validate-workspace-access";
+import { requireWorkspacePermission } from "./utils/require-workspace-permission";
+import { PROJECT_READ_PERMISSIONS } from "./ws/project-read-permissions";
 import { apiKeyResponseHeaders } from "./utils/rate-limit-headers";
 import { readApiKeyCheck, verifyApiKey } from "./utils/verify-api-key";
 import workflowRule from "./workflow-rule";
@@ -179,6 +182,7 @@ type ApiVariables = {
     userEmail: string;
     apiKey?: ApiKey;
     apiKeyHeaders?: Record<string, string>;
+    workspaceId?: string;
   };
 };
 
@@ -541,7 +545,7 @@ export function createApp() {
         429: apiKeyRateLimited.ref,
       },
     }),
-    async (c) => withJsonRateLimit(await auth.handler(c.req.raw)),
+    forwardAuthRequest,
   );
 
   api.openapi(
@@ -817,6 +821,7 @@ export function createApp() {
   });
 
   api.on(["POST", "GET", "PUT", "PATCH", "DELETE"], "/auth/*", async (c) => {
+    c.header("Cache-Control", "no-store");
     const authHeader = c.req.header("Authorization");
     const apiKeyHeader = c.req.header("x-api-key")?.trim();
     const bearerToken = authHeader?.match(/^Bearer\s+(\S+)$/i)?.[1];
@@ -845,6 +850,7 @@ export function createApp() {
 
       // Better Auth API key plugin validates from x-api-key by default.
       headers.set("x-api-key", bearerToken);
+      headers.delete("authorization");
 
       const response = await limitAuthResponseToScope(
         scope,
@@ -1046,6 +1052,11 @@ export function createApp() {
         });
         await assertProjectAccess(userId, projectId);
         workspaceId = project.workspaceId;
+        c.set("workspaceId", workspaceId);
+        await requireWorkspacePermission(PROJECT_READ_PERMISSIONS)(
+          c,
+          async () => {},
+        );
       }
 
       const windowId = c.req.query("windowId");
@@ -1063,6 +1074,7 @@ export function createApp() {
               initiatorId,
               workspaceId,
               sessionId,
+              c.get("apiKey")?.id,
             );
             // Registered first, checked after: a revocation in between closes
             // it here (TB-281, TB-274).

@@ -46,6 +46,7 @@ import {
 } from "./billing/controllers/find-billable-workspaces";
 import db, { schema } from "./database";
 import { authDatabaseAdapter } from "./database/auth-adapter";
+import { lockedSessionRevocation } from "./utils/locked-session-revocation";
 import { publishEvent } from "./events";
 import {
   keepBugBalance,
@@ -74,7 +75,25 @@ import {
   removeOwnerAgents,
 } from "./agent-identity/owner-agents";
 import { handleOwnerPromoted } from "./workspace-members/handle-owner-promoted";
+import { assertInvitationOwnerAllowed } from "./workspace-members/assert-invitation-owner-allowed";
+import { assertStoredOwnerRoleSafe } from "./workspace-members/assert-stored-owner-role-safe";
+import { assertNativeOwnerRoleSafe } from "./workspace-members/assert-native-owner-role-safe";
+import { normalizeInvitationRole } from "./workspace-members/normalize-invitation-role";
 import { hideInaccessibleInvitationProjects } from "./project-access/hide-inaccessible-invitation-projects";
+import { hideInvitationsFromNonInviters } from "./utils/hide-invitations-from-non-inviters";
+import { assertOwnerInvitationResendAllowed } from "./utils/assert-owner-invitation-resend-allowed";
+import {
+  assertNativeAuthApiKeyAllowed,
+  nativeAuthApiKey,
+} from "./utils/native-auth-api-key";
+import {
+  assertNativeOrganizationReadAllowed,
+  nativeOrganizationViewer,
+  readableNativeOrganizations,
+  rememberNativeOrganizationViewer,
+  type NativeOrganizationViewer,
+} from "./utils/native-organization-read-access";
+import { satisfies } from "./utils/role-permissions";
 import deleteAccountData from "./user/controllers/delete-account-data";
 import prepareAdminUserRemoval from "./user/controllers/prepare-admin-user-removal";
 import { resolveAuthSecret } from "./utils/auth-secret";
@@ -352,6 +371,7 @@ export const auth = betterAuth({
     },
   },
   plugins: [
+    lockedSessionRevocation,
     ...(process.env.DISABLE_GUEST_ACCESS !== "true"
       ? [
           anonymous({
@@ -571,7 +591,10 @@ export const auth = betterAuth({
               updatedAt: now,
             }));
             if (rows.length > 0) {
-              await db.insert(schema.workspaceRoleTable).values(rows);
+              await db
+                .insert(schema.workspaceRoleTable)
+                .values(rows)
+                .onConflictDoNothing();
             }
           } catch (error) {
             console.error(
@@ -630,12 +653,19 @@ export const auth = betterAuth({
           );
         },
         beforeCreateInvitation: async ({ invitation }) => {
-          assertPlainRoleNames(invitation.role);
-          assertNotAgentRole(invitation.role);
-          const access = await resolveInvitationProjectAccess(invitation);
-          return { data: access };
+          const role =
+            normalizeInvitationRole(invitation.role) ?? invitation.role;
+          assertPlainRoleNames(role);
+          assertNotAgentRole(role);
+          await assertInvitationOwnerAllowed({ ...invitation, role });
+          const access = await resolveInvitationProjectAccess({
+            ...invitation,
+            role,
+          });
+          return { data: { ...access, role } };
         },
         beforeAcceptInvitation: async ({ invitation, user }) => {
+          assertStoredOwnerRoleSafe(invitation.role);
           await applyInvitationProjectAccess(invitation, user.id);
         },
         afterAcceptInvitation: async ({ member }) => {
@@ -894,11 +924,27 @@ export const auth = betterAuth({
     },
   },
   hooks: {
-    before: createAuthMiddleware(async (ctx) => {
+    before: createAuthMiddleware(async (ctx): Promise<void> => {
       // TB-31 R-5: protected actions need a fresh session first.
       await assertFreshSession(ctx, sessionForGuard);
       await assertUsernameRequest(ctx, sessionForGuard);
-
+      // Runs before provider hooks can turn a key into its owner's session.
+      await assertNativeAuthApiKeyAllowed(ctx);
+      let organizationViewer: NativeOrganizationViewer | null = null;
+      if (ctx.path.startsWith("/organization/")) {
+        const key = nativeAuthApiKey(ctx);
+        // Resolve real bearer sessions through the provider's bearer hook as
+        // well as cookies, and share the result with the after hooks.
+        if (key) {
+          organizationViewer = { user: { id: key.userId }, session: {} };
+        } else {
+          organizationViewer = await getSessionFromCtx(ctx);
+          if (organizationViewer) {
+            rememberNativeOrganizationViewer(ctx, organizationViewer);
+          }
+        }
+        await assertNativeOrganizationReadAllowed(ctx, organizationViewer);
+      }
       if (ctx.path === "/admin/remove-user") {
         await prepareAdminUserRemoval(ctx);
       }
@@ -915,7 +961,41 @@ export const auth = betterAuth({
         assertNotAgentRole(ctx.body?.role);
       }
 
+      if (
+        ctx.path === "/organization/invite-member" ||
+        ctx.path === "/organization/remove-member"
+      ) {
+        const workspaceId =
+          ctx.body?.organizationId ||
+          organizationViewer?.session.activeOrganizationId;
+        if (organizationViewer && typeof workspaceId === "string") {
+          await assertNativeOwnerRoleSafe(
+            organizationViewer.user.id,
+            workspaceId,
+          );
+        }
+      }
+
       if (ctx.path === "/organization/invite-member") {
+        // This hook runs before validation. Normalize only valid role shapes,
+        // including arrays; the provider still validates role names and auth.
+        // Resends bypass beforeCreateInvitation and must pass this check too.
+        const role = normalizeInvitationRole(ctx.body?.role);
+        if (role !== undefined && ctx.body) {
+          ctx.body.role = role;
+        }
+        if (ctx.body?.resend === true && typeof ctx.body.email === "string") {
+          const viewer = organizationViewer;
+          const workspaceId =
+            ctx.body.organizationId || viewer?.session.activeOrganizationId;
+          if (viewer && typeof workspaceId === "string") {
+            await assertOwnerInvitationResendAllowed(
+              viewer.user.id,
+              workspaceId,
+              ctx.body.email,
+            );
+          }
+        }
         // Better Auth swallows email failures in runInBackgroundOrAwait.
         // Invitation callers need the delivery result, including on resend.
         ctx.context.runInBackgroundOrAwait = async (promise) => {
@@ -977,9 +1057,11 @@ export const auth = betterAuth({
         // `before` hooks don't auto-populate ctx.context.session; load it
         // explicitly. `disableRefresh` keeps this gate cheap: we only need
         // the user record, not a session refresh side-effect.
-        const session = await getSessionFromCtx(ctx, {
-          disableRefresh: true,
-        }).catch(() => null);
+        const session =
+          nativeOrganizationViewer(ctx) ??
+          (await getSessionFromCtx(ctx, { disableRefresh: true }).catch(
+            () => null,
+          ));
         const sessionUser = session?.user as
           | { isAnonymous?: boolean | null }
           | undefined;
@@ -1057,19 +1139,82 @@ export const auth = betterAuth({
     }),
     after: createAuthMiddleware(async (ctx) => {
       if (
-        ctx.path === "/organization/list-invitations" ||
-        ctx.path === "/organization/get-full-organization"
+        (ctx.path === "/organization/list" ||
+          ctx.path === "/organization/list-user-teams") &&
+        Array.isArray(ctx.context.returned)
       ) {
-        const viewer = await getSessionFromCtx(ctx);
+        const viewer =
+          nativeOrganizationViewer(ctx) ?? (await getSessionFromCtx(ctx));
+        if (viewer) {
+          const organizations = ctx.context.returned as {
+            id: string;
+            organizationId?: string;
+          }[];
+          const visible = await readableNativeOrganizations(
+            viewer.user.id,
+            organizations.map(
+              (workspace) => workspace.organizationId ?? workspace.id,
+            ),
+          );
+          organizations.splice(
+            0,
+            organizations.length,
+            ...organizations.filter((workspace) =>
+              visible.has(workspace.organizationId ?? workspace.id),
+            ),
+          );
+        }
+      }
+      if (
+        ctx.path === "/organization/list-invitations" ||
+        ctx.path === "/organization/get-full-organization" ||
+        ctx.path === "/organization/invite-member"
+      ) {
+        const single = ctx.path === "/organization/invite-member";
+        const viewer =
+          nativeOrganizationViewer(ctx) ?? (await getSessionFromCtx(ctx));
         const returned = ctx.context.returned as
           | { invitations?: unknown }
           | unknown[]
           | null;
-        if (viewer)
-          await hideInaccessibleInvitationProjects(
-            viewer.user.id,
-            Array.isArray(returned) ? returned : returned?.invitations,
-          );
+        const created = returned as {
+          id?: unknown;
+          organizationId?: unknown;
+          role?: unknown;
+        } | null;
+        const invitations = single
+          ? typeof created?.id === "string" &&
+            typeof created.organizationId === "string" &&
+            typeof created.role === "string"
+            ? [created]
+            : undefined
+          : Array.isArray(returned)
+            ? returned
+            : returned?.invitations;
+        if (viewer) {
+          const scope = nativeAuthApiKey(ctx)?.permissions;
+          if (
+            scope &&
+            !satisfies(scope, { invitation: ["create"] }) &&
+            Array.isArray(invitations)
+          ) {
+            invitations.splice(0, invitations.length);
+          }
+          await hideInvitationsFromNonInviters(viewer.user, invitations);
+          // Resending returns the existing invitation's role, which may
+          // differ from the role Better Auth authorized in the request.
+          if (
+            single &&
+            Array.isArray(invitations) &&
+            invitations.length === 0
+          ) {
+            throw new APIError("FORBIDDEN", {
+              code: "YOU_ARE_NOT_ALLOWED_TO_INVITE_USER_WITH_THIS_ROLE",
+              message: "You are not allowed to invite a user with this role",
+            });
+          }
+          await hideInaccessibleInvitationProjects(viewer.user.id, invitations);
+        }
       }
 
       if (ctx.path === "/change-password") {

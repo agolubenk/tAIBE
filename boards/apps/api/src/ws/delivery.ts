@@ -306,7 +306,7 @@ export async function deliverToLocalConnections(
     authorizationBatch,
   );
   if (!access) return;
-  const { workspaceId, members, restricted } = access;
+  const { workspaceId, members, restricted, readers, apiKeys } = access;
   const payload = JSON.stringify(message);
   for (const conn of recipients) {
     // A move may have closed these connections while the lookup was in flight.
@@ -318,7 +318,10 @@ export async function deliverToLocalConnections(
           ? "Workspace access revoked"
           : restricted.has(conn.userId)
             ? "Project access revoked"
-            : null;
+            : !readers.has(conn.userId) ||
+                (conn.apiKeyId && apiKeys.get(conn.apiKeyId) !== conn.userId)
+              ? "Read permission revoked"
+              : null;
     if (revoked) {
       removeConnection(projectId, conn);
       try {
