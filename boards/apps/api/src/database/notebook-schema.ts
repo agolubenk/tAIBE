@@ -99,8 +99,8 @@ export const notebookChunkTable = pgTable(
       .notNull()
       .generatedAlwaysAs(sql`to_tsvector('russian', heading || ' ' || text)`),
     // TB-206: the same text with secrets masked, as a token caller reads it
-    // (heading and body masked apart, TB-203). Null until the row is
-    // written or backfilled; for a chunk with no secret it equals `search`.
+    // (heading and body masked apart, TB-203). Null for a chunk with no
+    // secret: its `search` already holds the text a token caller reads.
     searchMasked: tsvector("search_masked"),
   },
   (table) => [
@@ -114,6 +114,10 @@ export const notebookChunkTable = pgTable(
       .on(table.workspaceId, table.embedModel)
       .where(sql`${table.embedding} IS NOT NULL`),
     index("notebook_chunk_search_idx").using("gin", table.search),
+    index("notebook_chunk_search_masked_idx")
+      .using("gin", table.searchMasked)
+      .where(sql`${table.searchMasked} IS NOT NULL`),
+    index("notebook_chunk_workspace_idx").on(table.workspaceId),
   ],
 );
 

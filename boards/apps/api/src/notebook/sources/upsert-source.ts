@@ -118,14 +118,22 @@ export async function upsertSource(
       .where(eq(notebookChunkTable.sourceId, source.id));
     for (let start = 0; start < chunks.length; start += INSERT_BATCH) {
       await tx.insert(notebookChunkTable).values(
-        chunks.slice(start, start + INSERT_BATCH).map((chunk, index) => ({
-          sourceId: source.id,
-          workspaceId: input.workspaceId,
-          ordinal: start + index,
-          heading: chunk.heading,
-          text: chunk.text,
-          searchMasked: sql`to_tsvector('russian', ${masked[start + index] ?? `${chunk.heading} ${chunk.text}`})`,
-        })),
+        chunks.slice(start, start + INSERT_BATCH).map((chunk, index) => {
+          const maskedText = masked[start + index];
+          return {
+            sourceId: source.id,
+            workspaceId: input.workspaceId,
+            ordinal: start + index,
+            heading: chunk.heading,
+            text: chunk.text,
+            // TB-206: a chunk with no secret keeps NULL: its generated
+            // `search` already holds the text a token caller reads.
+            searchMasked:
+              maskedText == null
+                ? null
+                : sql`to_tsvector('russian', ${maskedText})`,
+          };
+        }),
       );
     }
     return source.id;

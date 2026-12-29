@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import {
   afterEach,
   beforeEach,
@@ -507,12 +507,22 @@ describe("API integration: logs and notebook for callers with a token (TB-196)",
       .update(schema.notebookChunkTable)
       .set({ searchMasked: null })
       .where(workspace);
+    // The marker is written when the backfill finishes, as in the start.
+    await db.delete(schema.dataMigrationTable);
     await migrateNotebookMaskedSearch();
+    const rows = await db
+      .select({
+        id: schema.notebookChunkTable.id,
+        masked: schema.notebookChunkTable.searchMasked,
+      })
+      .from(schema.notebookChunkTable)
+      .where(and(workspace, isNotNull(schema.notebookChunkTable.searchMasked)));
+    expect(rows).toHaveLength(1);
     const left = await db
       .select({ id: schema.notebookChunkTable.id })
       .from(schema.notebookChunkTable)
       .where(and(workspace, isNull(schema.notebookChunkTable.searchMasked)));
-    expect(left).toEqual([]);
+    expect(left).toHaveLength(1);
 
     const bySecret = await nb.agent("POST", "/search", { query: SECRET });
     expect(bySecret.body.results).toEqual([]);

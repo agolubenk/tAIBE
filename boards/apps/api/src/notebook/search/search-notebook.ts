@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import db from "../../database";
 import {
   type NotebookSourceKind,
@@ -89,15 +89,17 @@ export async function searchNotebook(input: {
 async function visibleKeywordCandidates(workspaceId: string, query: string) {
   const seen = sql`coalesce(${notebookChunkTable.searchMasked}, ${notebookChunkTable.search})`;
   const tsquery = sql`websearch_to_tsquery('russian', ${query})`;
+  const matches = or(
+    sql`${notebookChunkTable.searchMasked} @@ ${tsquery}`,
+    and(
+      isNull(notebookChunkTable.searchMasked),
+      sql`${notebookChunkTable.search} @@ ${tsquery}`,
+    ),
+  );
   const rows = await db
     .select({ id: notebookChunkTable.id })
     .from(notebookChunkTable)
-    .where(
-      and(
-        eq(notebookChunkTable.workspaceId, workspaceId),
-        sql`${seen} @@ ${tsquery}`,
-      ),
-    )
+    .where(and(eq(notebookChunkTable.workspaceId, workspaceId), matches))
     .orderBy(sql`ts_rank(${seen}, ${tsquery}) desc`, notebookChunkTable.id)
     .limit(KEYWORD_SCAN_MAX + 1);
   if (rows.length > KEYWORD_SCAN_MAX) {
