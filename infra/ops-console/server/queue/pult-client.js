@@ -95,7 +95,8 @@
   function saveSeen(){ try { localStorage.setItem(SEEN_KEY, JSON.stringify(itemSeen)); } catch(e){} }
   function markSeen(it){ if (!it.updated) return; itemSeen[it.id] = { v: it.version || 0, at: it.updatedAt || 0 }; saveSeen(); delete it.updated; }
   var ST_LABEL = { taken: 'взял', doing: 'в работе', done: 'сделано', blocked: 'ждёт', planned: 'в плане' };
-  var MELT = {}, meltTimer = null;
+  var MELT = {}, HELD = {}, meltTimer = null;
+  function stopMelt(id){ if (!MELT[id]) return; delete MELT[id]; HELD[id] = true; }
   function meltLeftOf(id){ var t0 = MELT[id]; if (!t0) return ''; var sec = Math.ceil((10000 - (Date.now() - t0)) / 1000); return sec > 0 ? 'исчезнет через ' + sec + ' с' : ''; }
   function tickMelt(){
     var ids = Object.keys(MELT); if (!ids.length) { if (meltTimer) { clearInterval(meltTimer); meltTimer = null; } return; }
@@ -107,7 +108,7 @@
   function startMelt(){ if (!meltTimer) meltTimer = setInterval(tickMelt, 500); }
   function done(it){ return !!(state.done[it.id] && state.done[it.id].done); }
   function matches(it){
-    if (it.state === 'done' && !state.showDone && !MELT[it.id]) return false;
+    if (it.state === 'done' && !state.showDone && !MELT[it.id] && !HELD[it.id]) return false;
     if (it.state !== 'done' && done(it)) return false;
     if (state.products.indexOf(it.product) === -1) return false;
     if (!state.showWaiting && it.scheduled && it.state !== 'done') return false;
@@ -502,6 +503,13 @@
     }
     var cols = colsSpec();
     resetCharts();
+    // Перерисовка пересоздаёт колонки: прежний scrollTop списка сохраняем, иначе очередь прыгает наверх при каждом
+    // обновлении/отметке, а выбранная карточка уезжает из поля зрения.
+    var keepScroll = {};
+    wsEl.querySelectorAll(':scope > .col').forEach(function(c){
+      var t = c.classList.contains('list') ? 'list' : c.classList.contains('feed') ? 'feed' : '';
+      if (t) keepScroll[t] = c.scrollTop;
+    });
     wsEl.style.gridTemplateColumns = cols.map(function(c){ return c.size; }).join(' ');
     var single = state.view === 'split' && state.layout === 'single';
     if (!currentId && vis.length && !single) currentId = vis[0].id;
@@ -513,6 +521,10 @@
       if (c.type === 'single') return '<section class="col detail" aria-label="Один столбец"><div class="in">' + singleHtml(vis) + '</div></section>';
       return '<section class="col reports" aria-label="Ход работ">' + reportsHtml() + '</section>';
     }).join('');
+    wsEl.querySelectorAll(':scope > .col').forEach(function(c){
+      var t = c.classList.contains('list') ? 'list' : c.classList.contains('feed') ? 'feed' : '';
+      if (t && keepScroll[t] !== undefined) c.scrollTop = keepScroll[t];
+    });
 
     bindWorkspace();
     mountCharts(wsEl);
@@ -989,16 +1001,42 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     if (rail.classList.contains('open') && !e.target.closest('.rail') && !e.target.closest('#hamb')) rail.classList.remove('open');
   });
 
+  function scrollRowIntoView(block){
+    var sel = wsEl.querySelector('.row[aria-current="true"]') || wsEl.querySelector('.feed-item[aria-current="true"]');
+    if (!sel) return;
+    if (block === 'center'){
+      var col = sel.closest ? sel.closest('.col') : null;
+      if (col){
+        var cr = col.getBoundingClientRect(), er = sel.getBoundingClientRect();
+        col.scrollTop = Math.max(0, col.scrollTop + (er.top - cr.top) - (col.clientHeight - er.height) / 2);
+        return;
+      }
+    }
+    if (sel.scrollIntoView){ try { sel.scrollIntoView({ block: block || 'nearest' }); } catch(er){} }
+  }
+  function hotkeyClick(sel){
+    var card = activeCard(); if (!card) return false;
+    var b = card.querySelector(sel); if (!b) return false;
+    b.click();
+    return true;
+  }
+  function hotkeySnooze(){
+    var card = activeCard(); if (!card) return;
+    var d = card.querySelector('details.pult-snooze-d');
+    if (!d) return;
+    if (!d.open){ d.open = true; var f = d.querySelector('[data-snooze-set]'); if (f && f.focus) try { f.focus(); } catch(er){} }
+    else d.open = false;
+  }
   function stepTask(dir){
-    var vis = visible(); if (!vis.length) return;
+    var vis = orderedVisible(visible()); if (!vis.length) return;
     var i = vis.findIndex(function(x){ return x.id === currentId; });
     if (i < 0) i = 0;
     var n = Math.max(0, Math.min(vis.length - 1, i + dir));
     if (vis[n].id === currentId) return;
     currentId = vis[n].id;
+    if (MELT[currentId]) stopMelt(currentId);
     renderWorkspace();
-    var sel = wsEl.querySelector('.row[aria-current="true"]');
-    if (sel && sel.scrollIntoView){ try { sel.scrollIntoView({ block: 'nearest' }); } catch(er){} }
+    scrollRowIntoView('nearest');
   }
   function activeCard(){
     var vis = visible();
@@ -1036,6 +1074,10 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
       var opts = host ? host.querySelectorAll('.opts .opt') : wsEl.querySelectorAll('.opts .opt');
       var opt = opts[+e.key - 1]; if (opt) opt.click();
     }
+    else if (e.code === 'KeyH'){ e.preventDefault(); hotkeyClick('[data-hist]'); }
+    else if (e.code === 'KeyI'){ e.preventDefault(); hotkeyClick('[data-copy-id]'); }
+    else if (e.code === 'KeyL'){ e.preventDefault(); hotkeyClick('[data-copy-link]'); }
+    else if (e.code === 'KeyQ'){ e.preventDefault(); hotkeySnooze(); }
   });
 
   /* ── страницы «Пульта»: входящие, дашборд, метрики, приоритеты, роудмап, настройки ── */
@@ -4047,6 +4089,7 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
       toast(it.kindLabel + ' · отмечено', { kind: 'success', desc: it.title });
       nextQueueItem(it);
       renderAll();
+      scrollRowIntoView('center');
       loadLive();
     }).catch(function (err) {
       btn.disabled = false;
@@ -4056,9 +4099,14 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
   }, true);
 
   function nextQueueItem(it) {
-    var vis = visible();
-    var idx = vis.findIndex(function (x) { return x.id === it.id; });
-    if (vis.length > 1) currentId = vis[(idx + 1) % vis.length].id;
+    var order = orderedVisible(visible());
+    var idx = order.findIndex(function (x) { return x.id === it.id; });
+    var target = null;
+    if (order.length > 1) {
+      if (idx >= 0 && idx < order.length - 1) target = order[idx + 1];
+      else if (idx > 0) target = order[idx - 1];
+    }
+    if (target && target.id !== it.id) currentId = target.id;
     renderWorkspace();
   }
 
@@ -4218,7 +4266,8 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
         '<div class="pult-snooze-opts" role="group" aria-label="На сколько отложить">' +
         SNOOZE_PERIODS.map(function (p) { return '<button type="button" class="btn" data-snooze-set="' + p[1] + '">' + p[0] + '</button>'; }).join('') + '</div></details>';
     }
-    html += '<span class="hints">' + (pickOne ? '<kbd>1</kbd>–<kbd>3</kbd> выбрать · ' : '') + '<kbd>↑</kbd><kbd>↓</kbd> задачи · <kbd>↵</kbd> подтвердить</span></div>';
+    html += '<span class="hints">' + (pickOne ? '<kbd>1</kbd>–<kbd>3</kbd> выбрать · ' : '') + '<kbd>↑</kbd><kbd>↓</kbd> задачи · <kbd>↵</kbd> подтвердить · ' +
+      '<kbd>h</kbd> история · <kbd>i</kbd> id · <kbd>l</kbd> ссылка · <kbd>q</kbd> отложить</span></div>';
     return html;
   }
 
