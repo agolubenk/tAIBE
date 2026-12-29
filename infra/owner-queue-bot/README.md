@@ -1,6 +1,6 @@
 # Бот «Очередь задач» (@hrhelper_owner_queue_bot)
 
-Telegram-бот очереди задач. С 18.10.2026 очередь живёт в ops-консоли (`/queue`, спека
+Telegram-бот очереди задач. С 18.10.2026 очередь живёт в ops-консоли (полная страница `/queue/classic`, «Пульт» — на `/queue`; спека
 [`docs/specs/owner-queue.md`](../../docs/specs/owner-queue.md)), а не в артефакте claude.ai.
 
 Бот умеет всё, что страница очереди:
@@ -32,12 +32,12 @@ Telegram-бот очереди задач. С 18.10.2026 очередь живё
 ## Как устроено
 
 ```
-Telegram ⇄ bot.mjs ⇄ mirror.mjs ⇄ headless Chromium ⇄ ops-консоль /queue ⇄ /api/oq/v1 ⇄ oq_docs (SQLite)
+Telegram ⇄ bot.mjs ⇄ mirror.mjs ⇄ headless Chromium ⇄ ops-консоль /queue/classic ⇄ /api/oq/v1 ⇄ oq_docs (SQLite)
                    ⇅ rpc-mirror.mjs (OQB_CHANNEL=rpc) ⇄ /api/oq/v1 (db, rpc, ws) ⇄ Rust-ядро очереди
                    ⇄ api.mjs (мёрж, деплой) ──────────────────────────────┘
 ```
 
-- Бот не дублирует логику страницы. Он держит открытой `/queue` и нажимает её же элементы, а ответ сохраняет
+- Бот не дублирует логику страницы. Он держит открытой `/queue/classic` и нажимает её же элементы, а ответ сохраняет
   код страницы через API консоли. Новые поля и пункты бот подхватывает без правок.
 - Токен очереди (`queueToken`, область `owner`) уходит заголовком `Authorization` **только в запросы к
   консоли**. Шрифтам Google он не передаётся.
@@ -55,7 +55,7 @@ Telegram ⇄ bot.mjs ⇄ mirror.mjs ⇄ headless Chromium ⇄ ops-консоль
 | Файл | Что делает |
 |---|---|
 | `bot.mjs` | вход: long polling, команды и кнопки, мёрж и деплой, фоновые уведомления |
-| `mirror.mjs` | Chromium под Playwright: страница `/queue`, снимок, действия с подтверждением, скриншоты, перезапуск зависшего браузера |
+| `mirror.mjs` | Chromium под Playwright: страница `/queue/classic`, снимок, действия с подтверждением, скриншоты, перезапуск зависшего браузера |
 | `mirror-shots.mjs` | скриншоты «Хода работ»: только видимые карточки, потолок времени и пропуск сбойной карточки |
 | `rpc-mirror.mjs` | Зеркало без браузера (`OQB_CHANNEL=rpc`): снимок из `db/items?open=1`, `db/checks`, `db/work`, ответы через JSON-RPC `queue.patch`, подписка на `/ws` (`queue.changed`) |
 | `save-confirm.mjs` | подтверждение ответа по ответу консоли на запись `checks/<id>` |
@@ -74,9 +74,9 @@ Telegram ⇄ bot.mjs ⇄ mirror.mjs ⇄ headless Chromium ⇄ ops-консоль
 ## Конфиг (`config.json`)
 
 `token` — токен Telegram; `queueToken` — токен очереди консоли с областью `owner` (`npm run oq -- token-create
-queue-bot owner` на сервере консоли); `owners` — Telegram id владельца; `artifactUrl` — адрес очереди, по умолчанию
-короткий `https://queue.hrhelper.space/queue` (`QUEUE_DOMAIN`, по умолчанию `queue.hrhelper.space`; пустой
-`QUEUE_DOMAIN` — запасной `OPS_DOMAIN`; прежнее значение `OPS_DOMAIN/queue` в `config.json` заменяется само).
+queue-bot owner` на сервере консоли); `owners` — Telegram id владельца; `artifactUrl` — адрес полной страницы очереди, по умолчанию
+короткий `https://queue.hrhelper.space/queue/classic` (`QUEUE_DOMAIN`, по умолчанию `queue.hrhelper.space`; пустой
+`QUEUE_DOMAIN` — запасной `OPS_DOMAIN`; прежние значения `OPS_DOMAIN/queue` и `/queue` в `config.json` заменяются само).
 Переменные окружения: `OQB_TOKEN`, `OQB_QUEUE_TOKEN`, `OQB_QUEUE_URL`, `OQB_HOME`, `OQB_HEADLESS=1`, `OQB_CHANNEL`
 (`chromium` в контейнере, `chrome` на Mac; `rpc` — без Chromium: JSON-RPC/WebSocket через Rust-ядро очереди)
 (`chromium` в контейнере, `chrome` на Mac), `OQB_WATCH_SEC`.
