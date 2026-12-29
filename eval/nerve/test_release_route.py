@@ -13,6 +13,7 @@ import sources  # noqa: E402
 
 REPO = "o/r"
 HEAD = "a" * 40
+INSTANCES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "instances", "_shared.json")
 OWNER = [".claude/", "boards/deploy/vps/install.sh", "boards/apps/api/drizzle/", "instances/"]
 
 
@@ -66,6 +67,7 @@ class RouteTest(unittest.TestCase):
         release_route.route(ctx(merge), 7, p)
         return p["route"], gh
 
+    @unittest.skipUnless(os.path.exists(INSTANCES), "нет instances/ — выгрузка только eval")
     def test_live_taibe_classes_a_and_b(self):
         """SE-38 (владелец 25.12, вариант B): по конфигу tAIBE PR, меняющий одни .md, вливает Контроль; с файлом не
         .md — m-пункт."""
