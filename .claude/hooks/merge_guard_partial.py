@@ -7,7 +7,8 @@
 import time
 from functools import lru_cache
 
-from merge_guard_crash import crash
+from merge_guard_crash import crash, crash_text
+from merge_guard_identity import control_verdict, live_sessions, load_control
 from merge_guard_shell import _lexer, split_ops
 
 PARTIAL = "\0partial"  # находка-метка: текст разобран только до ошибки (tokens_before_error)
@@ -46,3 +47,19 @@ def settled(run, where=""):
     if time.monotonic() - start > REVIEW_SECONDS:
         return out[0] + [(f"разбор дольше {REVIEW_SECONDS:.0f} с — разбейте вызов на простые команды", where)], True, "срок разбора"
     return (*out, "кавычки не сошлись")
+
+
+def late_reason(started, data, get_sessions=live_sessions, get_control=load_control):
+    """Решение целиком дольше REVIEW_SECONDS — отказ роли (SE-170): таймаут PreToolUse-хука в харнессе (10 с) —
+    пропуск вызова, поэтому хук отказывает сам, пока не вышло время. None — не опоздали или это Контроль."""
+    if time.monotonic() - started <= REVIEW_SECONDS:
+        return None
+    try:
+        control, err = get_control()
+        why = err or control_verdict(str((data or {}).get("session_id", "")), get_sessions(), control)
+    except Exception as exc:  # noqa: BLE001 — проверка Контроля не удалась: личность не подтверждена
+        why = f"проверка Контроля тоже упала ({crash_text(exc)})"
+    if why is None:
+        return None
+    return (f"merge-guard: разбор дольше {REVIEW_SECONDS:.0f} с — только сессия «Контроля» (d-merge-guard-3010). "
+            f"{why}. Разбейте вызов на простые команды.")

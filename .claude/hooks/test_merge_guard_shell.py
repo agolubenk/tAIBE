@@ -1412,6 +1412,15 @@ t0 = time.perf_counter()
 run("Bash", {"command": "printf x > f; " * 14000})
 two = time.perf_counter() - t0
 check(f"SE-170, линейно: 200 КБ {two:.3f} с ≤ 3 × 100 КБ {one:.3f} с", two if two > 3 * one + 0.05 else None, False)
+# До правки эти два повтора шли до конца строки от каждого `git`/`open(`: `FALLBACK` — 5,7 с (кавычка не сошлась),
+# `INTERP_WRITE` — 5,6 с (код из heredoc), у предела таймаута хука 10 с.
+for label, slow_cmd in (("100 КБ git  — грубый признак", 'echo "' + "git " * 20480),
+                        ("100 КБ open( — запись интерпретатора", "python3 - <<'EOF'\n" + "open(" * 20480 + "\nEOF\n")):
+    t0 = time.perf_counter()
+    got = run("Bash", {"command": slow_cmd})
+    took = time.perf_counter() - t0
+    check(f"SE-170, {label}: проход", got, False)
+    check(f"SE-170, {label}: {took:.3f} с, предел 3 с", took if took >= 3.0 else None, False)
 import merge_guard_partial  # noqa: E402
 _old_seconds = merge_guard_partial.REVIEW_SECONDS
 try:
@@ -1419,6 +1428,11 @@ try:
     bash("SE-170, срок разбора вышел — отказ роли, а не пропуск", "echo hi", True)
 finally:
     merge_guard_partial.REVIEW_SECONDS = _old_seconds
+# Решение целиком дольше срока (не только разбор): роль — отказ, Контроль — своим путём; таймаут хука — пропуск.
+check("SE-170, срок решения вышел — роль отказ", merge_guard_partial.late_reason(
+    0.0, {"session_id": C4["sessionId"]}, lambda: SESSIONS, lambda: CONTROL), True)
+check("SE-170, срок решения вышел — Контроль проходит", merge_guard_partial.late_reason(
+    0.0, {"session_id": D9["sessionId"]}, lambda: SESSIONS, lambda: CONTROL), False)
 
 # --- SE-135: stdin в /dev/null (крон, launchd, CI) — /dev/stdin и ссылка на него остаются потоком: realpath у них
 # тоже /dev/null, но Makefile из потока, а не пустой файл ---

@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-import { isDisallowedAddress } from "../../../apps/api/src/utils/assert-public-destination";
+import {
+  assertPublicDestination,
+  isDisallowedAddress,
+} from "../../../apps/api/src/utils/assert-public-destination";
 
 describe("isDisallowedAddress", () => {
   it("blocks the ranges a webhook must never reach", () => {
@@ -17,6 +20,11 @@ describe("isDisallowedAddress", () => {
     expect(isDisallowedAddress("[::ffff:0:7f00:1]")).toBe(true);
     expect(isDisallowedAddress("[64:ff9b::7f00:1]")).toBe(true);
     expect(isDisallowedAddress("[2002:7f00:1::]")).toBe(true);
+    // Teredo carries the client IPv4 XORed with 0xffff: 0x3f57:feff is
+    // 192.168.1.0.
+    expect(isDisallowedAddress("[2001:0:4136:e378:8000:63bf:3f57:feff]")).toBe(
+      true,
+    );
     expect(isDisallowedAddress("[fc00::1]")).toBe(true);
     expect(isDisallowedAddress("[fe80::1]")).toBe(true);
     expect(isDisallowedAddress("[feff::1]")).toBe(true);
@@ -32,6 +40,11 @@ describe("isDisallowedAddress", () => {
     );
     expect(isDisallowedAddress("[::808:808]")).toBe(false);
     expect(isDisallowedAddress("[64:ff9b::808:808]")).toBe(false);
+    // The same server and port with the client IPv4 8.8.8.8 (0xf7f7:0xf7f7
+    // after XOR).
+    expect(isDisallowedAddress("[2001:0:4136:e378:8000:63bf:f7f7:f7f7]")).toBe(
+      false,
+    );
     expect(isDisallowedAddress("198.19.255.255")).toBe(true);
     expect(isDisallowedAddress("198.20.0.1")).toBe(false);
   });
@@ -56,5 +69,30 @@ describe("isDisallowedAddress", () => {
     expect(isDisallowedAddress("8.8.8.8")).toBe(false);
     expect(isDisallowedAddress("93.184.216.34")).toBe(false);
     expect(isDisallowedAddress("example.com")).toBe(false);
+  });
+});
+
+describe("assertPublicDestination", () => {
+  it("refuses anything but http and https", async () => {
+    await expect(
+      assertPublicDestination("ftp://example.com/file", "Webhook"),
+    ).rejects.toThrow("Webhook URL must use http or https");
+  });
+
+  it("refuses a non-routable literal without a DNS lookup", async () => {
+    await expect(
+      assertPublicDestination(
+        "http://169.254.169.254/latest/meta-data",
+        "Webhook",
+        {
+          alwaysPublic: true,
+        },
+      ),
+    ).rejects.toThrow("non-routable");
+    await expect(
+      assertPublicDestination("http://[::ffff:7f00:1]/", "Webhook", {
+        alwaysPublic: true,
+      }),
+    ).rejects.toThrow("non-routable");
   });
 });

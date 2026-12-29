@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { encodeSessionLabel } from "../../kaneo/agent-identity.js";
 import type { ToolClient } from "../register.js";
 
 export const id = z.string().trim().min(1);
@@ -30,7 +31,8 @@ export function forestCall(
   }
   const suffix = qs.toString();
   const headers: Record<string, string> = {};
-  if (opts.session) headers["x-t-boards-session"] = opts.session;
+  if (opts.session)
+    headers["x-t-boards-session"] = encodeSessionLabel(opts.session);
   return client.json(
     `/api/forest/${encodeURIComponent(workspaceId)}${path}${suffix ? `?${suffix}` : ""}`,
     opts.body === undefined

@@ -20,6 +20,18 @@ describe("splitAgentWrite", () => {
     });
   });
 
+  it("percent-encodes a non-Latin-1 session label", () => {
+    const { headers } = splitAgentWrite({
+      taskId: "t1",
+      session: "наследник 1",
+    });
+
+    expect(headers["x-t-boards-session"]).toBe(
+      encodeURIComponent("наследник 1"),
+    );
+    expect(() => new Headers(headers)).not.toThrow();
+  });
+
   it("sends the note percent-encoded and the link as is", () => {
     const { headers, rest } = splitAgentWrite({
       status: "in-review",

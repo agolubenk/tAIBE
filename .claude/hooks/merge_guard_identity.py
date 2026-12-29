@@ -5,14 +5,32 @@
 """
 import json
 import os
+import subprocess
 from pathlib import Path
 
 SESSIONS_DIR = Path.home() / ".claude" / "sessions"
 # Дом GLM Code — жёстко, не из окружения: путь реестра в хуке защиты не должен задаваться вызывающим. Запись в оба
 # реестра агентам закрыта одинаково (merge_guard_home, HOME_DIRS хука).
 SESSIONS_DIRS = (SESSIONS_DIR, Path.home() / ".glm-code" / "sessions")
+
+
+def main_root(first):
+    """Основная папка checkout по папке, где лежит хук. У worktree (в том числе ворктри Capy под
+    ~/.capy/worktrees/<jam>/<repo>, где путь до /worktrees/ — не основная папка) — первый checkout из
+    `git worktree list`; иначе — путь до /worktrees/ (ворктри репозитория `worktrees/<track>/<topic>`)."""
+    try:
+        r = subprocess.run(["git", "-C", str(first), "worktree", "list", "--porcelain"],
+                           capture_output=True, text=True, timeout=5)
+        for line in r.stdout.splitlines():
+            if line.startswith("worktree "):
+                return Path(line[len("worktree "):])
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return Path(str(first).split("/worktrees/", 1)[0])
+
+
 # Список Контроля — всегда из основной папки: сессия, запущенная в worktree, свою папку править может.
-MAIN_ROOT = Path(str(Path(__file__).resolve().parents[2]).split("/worktrees/", 1)[0])
+MAIN_ROOT = main_root(Path(__file__).resolve().parents[2])
 
 
 def live_sessions(sessions_dir=None):
