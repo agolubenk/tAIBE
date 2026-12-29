@@ -162,7 +162,10 @@ test("render-tls.sh replaces every placeholder and rejects a leftover", () => {
     assert.doesNotMatch(conf, /\$\{TLS_[A-Z0-9_]+\}/);
 
     const template = path.join(dir, "stale.template");
-    writeFileSync(template, "listen ${TLS_LISTEN} ssl;\n# ${TLS_STALE}\n");
+    writeFileSync(
+      template,
+      ["listen $", "{TLS_LISTEN} ssl;\n# $", "{TLS_STALE}\n"].join(""),
+    );
     const stale = spawnSync(
       "bash",
       [script, template, path.join(dir, "stale.conf"), "a", "b", "c"],
