@@ -376,7 +376,9 @@ class ChecksTest(unittest.TestCase):
         # TB-198: from the start of every rejected value a run of `A_TOKEN:=` nested one inner value per name (64 000
         # characters: 20 s). The CI runner is up to 10 times slower than a laptop, so the test compares 64 000
         # characters with 16 000: a linear scan takes about 4 times longer (3.6-4.0 measured), a quadratic one 16
-        # times. A time below 10 ms counts as 10 ms (timer noise); 5 s is the guard against a hang.
+        # times. CPU time, not wall-clock: on a shared runner a context switch in the long measurement alone made the
+        # ratio 17 (8 failures in one run). A time below 10 ms counts as 10 ms (timer noise); 5 s is the guard
+        # against a hang.
         units = ['A_SECRET=A_SECRET=', 'A_TOKEN=test/', 'A_TOKEN:=', 'api_key=api_key=', 'secret=secret=secret=',
                  'A_SECRET=fooB_SECRET: ', 'A_TOKEN=>(', 'A_TOKEN:=' * 27 + ' ', 'secret=' * 35 + ' ',
                  'pwd=' * 63 + ' ',
@@ -388,9 +390,9 @@ class ChecksTest(unittest.TestCase):
         def best(line):
             times = []
             for _ in range(2):
-                started = time.perf_counter()
+                started = time.process_time()
                 secrets_scan.scan_line(line)
-                times.append(time.perf_counter() - started)
+                times.append(time.process_time() - started)
             return min(times)
 
         for unit in units:
@@ -452,9 +454,9 @@ class ChecksTest(unittest.TestCase):
         def best(line):
             times = []
             for _ in range(2):
-                started = time.perf_counter()
+                started = time.process_time()
                 secrets_scan.scan_line(line)
-                times.append(time.perf_counter() - started)
+                times.append(time.process_time() - started)
             return min(times)
 
         for unit in units:
