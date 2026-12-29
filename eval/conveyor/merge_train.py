@@ -35,7 +35,7 @@ def run_gh(args, timeout=120):
 def open_prs(repo, runner=run_gh):
     rc, out = runner([
         "pr", "list", "--repo", repo, "--state", "open", "--limit", "200",
-        "--json", "number,title,headRefName,url,body,draft,head,mergeable,mergeStateStatus",
+        "--json", "number,title,headRefName,url,body,isDraft,headRefOid,mergeable,mergeStateStatus",
     ])
     if rc != 0:
         raise RuntimeError("gh pr list: " + out[:300])
@@ -75,11 +75,11 @@ def merge_pr(repo, number, sha, method="merge", runner=run_gh):
 
 
 def _pr_candidate(pr):
-    if pr.get("draft"):
+    if pr.get("isDraft") or pr.get("draft"):
         return "draft"
     if pr.get("mergeable") == "CONFLICTING" or pr.get("mergeStateStatus") == "DIRTY":
         return "конфликт с базой"
-    if not (pr.get("head") or {}).get("sha"):
+    if not ((pr.get("head") or {}).get("sha") or pr.get("headRefOid")):
         return "нет head.sha"
     return None
 
@@ -102,7 +102,7 @@ def merge_train(cfg, runner=run_gh, record=None, health=None, local_check=None,
         if why:
             result["skipped"].append({"pr": number, "why": why})
             continue
-        sha = pr["head"]["sha"]
+        sha = (pr.get("head") or {}).get("sha") or pr["headRefOid"]
         ok, bad = pr_checks(repo, sha, runner=runner)
         if not ok:
             result["skipped"].append({"pr": number, "why": "проверки не зелёные", "bad": bad[:5]})
