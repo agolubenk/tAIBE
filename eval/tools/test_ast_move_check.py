@@ -32,6 +32,12 @@ class AstMoveCheckTest(unittest.TestCase):
         self.assertIn("изменено: C (", lines[-1])
         self.assertIn("совпало: 1", lines[0])
 
+    def test_no_shared_definitions_is_not_a_move(self):
+        ok, lines = M.compare("def a():\n    return 1\n", "def b():\n    return 2\n")
+        self.assertFalse(ok)
+        self.assertIn("совпало: 0", lines[0])
+        self.assertIn("переноса нет", lines[-1])
+
     def test_cli_exit_codes(self):
         import io
         import tempfile
@@ -46,6 +52,10 @@ class AstMoveCheckTest(unittest.TestCase):
                 self.assertEqual(M.main(["ast-move-check.py", a, b]), 0)
             with open(b, "w") as f:
                 f.write("def x():\n    return 2\n")
+            with redirect_stdout(io.StringIO()):
+                self.assertEqual(M.main(["ast-move-check.py", a, b]), 1)
+            with open(b, "w") as f:
+                f.write("def y():\n    return 1\n")
             with redirect_stdout(io.StringIO()):
                 self.assertEqual(M.main(["ast-move-check.py", a, b]), 1)
 

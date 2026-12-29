@@ -11,6 +11,7 @@ import io
 import json
 import os
 import re
+import shutil
 import tempfile
 import unittest
 from argparse import Namespace
@@ -476,6 +477,7 @@ class QueueTokenTest(unittest.TestCase):
 
     def ctx(self, secrets, token_name=None):
         d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
         c = nerve.Ctx(CFG, d)
         if token_name:
             c.token_name = token_name
@@ -514,6 +516,7 @@ class QueueTokenTest(unittest.TestCase):
 
     def test_peer_contexts_name_the_product_token(self):
         d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d, ignore_errors=True)
         tb = dict(CFG, active=True, slug="taibe")
         with mock.patch.object(nerve, "product_state", return_value=d):
             peers = nerve.peer_contexts(False, ("hr-helper", {"hr-helper": CFG, "taibe": tb}))

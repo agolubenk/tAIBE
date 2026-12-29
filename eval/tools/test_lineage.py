@@ -808,14 +808,18 @@ class RealProcessTest(Base):
         return st[:1] not in ("", "Z")
 
     def wait_log(self, needle, secs=40):
+        return self.wait_log_all((needle,), secs)
+
+    def wait_log_all(self, needles, secs=40):
         log = L.ldir() / f"{CHILD}.retire.log"
         until = time.time() + secs
         while time.time() < until:
             text = log.read_text(encoding="utf-8") if log.exists() else ""
-            if needle in text:
+            if all(needle in text for needle in needles):
                 return text
             time.sleep(0.2)
-        self.fail(f"нет «{needle}» в журнале: {log.read_text(encoding='utf-8') if log.exists() else '—'}")
+        self.fail(f"нет «{'», «'.join(needles)}» в журнале: "
+                  f"{log.read_text(encoding='utf-8') if log.exists() else '—'}")
 
     def group_and_kids(self, pid):
         out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pgid="], capture_output=True, text=True, errors="replace").stdout
@@ -849,10 +853,9 @@ class RealProcessTest(Base):
             self._doomed = doomed
             self.assertEqual(len(doomed), 4, doomed)  # claude, sleep в группе, сирота в группе, потомок в своей группе
             succ = self.spawn(CHILD, "succ")
-            self.wait_log("TERM")
-            time.sleep(0.5)
             # Журнал после TERM может дописаться позже (гонка 1 из 26); хост под tmux — «панель», не «окно».
-            text = self.wait_log("не трогаю")
+            text = self.wait_log_all(("TERM", "не трогаю"))
+            time.sleep(0.5)
             self.assertEqual([p for p in doomed if self.alive(p)], [], text)
             self.assertTrue(self.alive(succ.pid), text)
             self.assertTrue(any(self.alive(p) for p in self.group_and_kids(succ.pid)), text)
