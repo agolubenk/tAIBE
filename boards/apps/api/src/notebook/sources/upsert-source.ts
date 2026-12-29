@@ -8,6 +8,7 @@ import {
 } from "../../database/notebook-schema";
 import { ApiError } from "../../errors/api-error";
 import { chunkMarkdown } from "../chunk/chunk-markdown";
+import { maskedSearchTexts } from "../chunk/masked-search";
 import { notifyEmbedWork } from "../embed/embed-queue";
 import type { SourceAuthor } from "./source-author";
 
@@ -83,6 +84,7 @@ export async function upsertSource(
       message: `The text cuts into ${chunks.length} chunks; the notebook takes at most ${input.maxChunks} from one source.`,
     });
   }
+  const masked = maskedSearchTexts(chunks);
   const sourceId = await db.transaction(async (tx) => {
     const [source] = await tx
       .insert(notebookSourceTable)
@@ -116,13 +118,22 @@ export async function upsertSource(
       .where(eq(notebookChunkTable.sourceId, source.id));
     for (let start = 0; start < chunks.length; start += INSERT_BATCH) {
       await tx.insert(notebookChunkTable).values(
-        chunks.slice(start, start + INSERT_BATCH).map((chunk, index) => ({
-          sourceId: source.id,
-          workspaceId: input.workspaceId,
-          ordinal: start + index,
-          heading: chunk.heading,
-          text: chunk.text,
-        })),
+        chunks.slice(start, start + INSERT_BATCH).map((chunk, index) => {
+          const maskedText = masked[start + index];
+          return {
+            sourceId: source.id,
+            workspaceId: input.workspaceId,
+            ordinal: start + index,
+            heading: chunk.heading,
+            text: chunk.text,
+            // TB-206: a chunk with no secret keeps NULL: its generated
+            // `search` already holds the text a token caller reads.
+            searchMasked:
+              maskedText == null
+                ? null
+                : sql`to_tsvector('russian', ${maskedText})`,
+          };
+        }),
       );
     }
     return source.id;

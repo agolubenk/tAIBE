@@ -124,6 +124,7 @@ import { migrateApiKeyReferenceId } from "./utils/migrate-apikey-reference-id";
 import { migrateNotificationPreferencesSchema } from "./utils/migrate-notification-preferences-schema";
 import { migrateSessionColumn } from "./utils/migrate-session-column";
 import { migrateBrevnaColumns } from "./utils/migrate-brevna-columns";
+import { migrateNotebookMaskedSearch } from "./utils/migrate-notebook-masked-search";
 import { migrateWorkspaceUserEmail } from "./utils/migrate-workspace-user-email";
 import { normalizeApiServerUrl } from "./utils/openapi-spec";
 import {
@@ -1172,6 +1173,7 @@ export async function runStartupTasks() {
       // Renames rows of "column", so it runs after the migrations that create
       // the table: before them a fresh database has no "column" and startup fails.
       await migrateBrevnaColumns();
+      await migrateNotebookMaskedSearch();
     },
   });
 

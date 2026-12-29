@@ -1,4 +1,4 @@
-import { inArray } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import {
   afterEach,
   beforeEach,
@@ -8,6 +8,7 @@ import {
   vi,
 } from "vite-plus/test";
 import db, { schema } from "../../apps/api/src/database";
+import { migrateNotebookMaskedSearch } from "../../apps/api/src/utils/migrate-notebook-masked-search";
 import { resetEmbedQueueForTests } from "../../apps/api/src/notebook/embed/embed-queue";
 import { encodeEmbedding } from "../../apps/api/src/notebook/embed/embedding-codec";
 import { clearVectorCacheForTests } from "../../apps/api/src/notebook/search/vector-index";
@@ -447,6 +448,90 @@ describe("API integration: logs and notebook for callers with a token (TB-196)",
     warn.mockRestore();
   });
 
+  it("gives the same answer at the scan cap for a right and a wrong guess", async () => {
+    const nb = await notebookFixture();
+    // 200 visible chunks hold a word of the query, so the scan stands at its
+    // cap. The hidden chunk holds no visible word, only the secret: with the
+    // stored tsvector a right guess put it into the window and logged the
+    // cap, a wrong guess did not (boards lens #388, TB-206).
+    const visible = Array.from({ length: 200 }, (_, index) => [
+      `## Отчёт ${index + 1}`,
+      "",
+      `Отчёт redacted за месяц ${index + 1}.`,
+      "",
+    ]).flat();
+    const stored = await nb.owner("PUT", "/sources", {
+      kind: "repo-doc",
+      ref: "docs/redacted.md",
+      title: "Отчёты",
+      text: [
+        "# Отчёты",
+        "",
+        ...visible,
+        "## Секрет",
+        "",
+        `Ключ ${SECRET} лежит здесь.`,
+      ].join("\n"),
+    });
+    expect(stored.status).toBe(200);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const answer = async (guess: string) => {
+      const found = await nb.agent("POST", "/search", {
+        query: `redacted or ${guess}`,
+        limit: 20,
+        mode: "keyword",
+      });
+      expect(found.status).toBe(200);
+      expect(text(found.body)).not.toContain(SECRET);
+      return (found.body.results as Hit[]).map((hit) => [
+        hit.heading,
+        hit.score,
+      ]);
+    };
+    const right = await answer(SECRET);
+    expect(right).toHaveLength(20);
+    expect(right.map(([heading]) => heading)).not.toContain("Отчёты › Секрет");
+    expect(right).toEqual(await answer("другое"));
+    expect(right).toEqual(await answer(SECRET.slice(0, 12)));
+    expect(warn).not.toHaveBeenCalled();
+    warn.mockRestore();
+  });
+
+  it("fills the masked search of chunks written before the column", async () => {
+    const nb = await notebookFixture();
+    const workspace = eq(
+      schema.notebookChunkTable.workspaceId,
+      nb.workspace.id,
+    );
+    await db
+      .update(schema.notebookChunkTable)
+      .set({ searchMasked: null })
+      .where(workspace);
+    // The marker is written when the backfill finishes, as in the start.
+    await db.delete(schema.dataMigrationTable);
+    await migrateNotebookMaskedSearch();
+    const rows = await db
+      .select({
+        id: schema.notebookChunkTable.id,
+        masked: schema.notebookChunkTable.searchMasked,
+      })
+      .from(schema.notebookChunkTable)
+      .where(and(workspace, isNotNull(schema.notebookChunkTable.searchMasked)));
+    expect(rows).toHaveLength(1);
+    const left = await db
+      .select({ id: schema.notebookChunkTable.id })
+      .from(schema.notebookChunkTable)
+      .where(and(workspace, isNull(schema.notebookChunkTable.searchMasked)));
+    expect(left).toHaveLength(1);
+
+    const bySecret = await nb.agent("POST", "/search", { query: SECRET });
+    expect(bySecret.body.results).toEqual([]);
+    const byWord = await nb.agent("POST", "/search", { query: "ротация" });
+    expect(
+      byWord.body.results.map((hit: { heading: string }) => hit.heading),
+    ).toEqual(["Ключи › Ротация"]);
+  });
+
   it("masks notebook search and sources for an API key", async () => {
     const nb = await notebookFixture();
 
@@ -498,9 +583,11 @@ describe("API integration: logs and notebook for callers with a token (TB-196)",
     // text, so a secret word and another word give the same answer.
     expect(await headings(`ротация -${SECRET}`)).toEqual(["Ключи › Ротация"]);
     expect(await headings("ротация -другое")).toEqual(["Ключи › Ротация"]);
-    // Only negations: a chunk with a secret cannot be judged and leaves.
-    expect(await headings(`-${SECRET}`)).toEqual(["Ключи › Аренда"]);
-    expect(await headings("-другое")).toEqual(["Ключи › Аренда"]);
+    // Only negations: on the masked text a guess at a secret is as absent
+    // as any other word, so the chunk with a secret stays (TB-206).
+    const negated = await headings(`-${SECRET}`);
+    expect(negated).toEqual(await headings("-другое"));
+    expect([...negated].sort()).toEqual(["Ключи › Аренда", "Ключи › Ротация"]);
   });
 
   it("answers a guess at a part of a secret as any other word", async () => {
