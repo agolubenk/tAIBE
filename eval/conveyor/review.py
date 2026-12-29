@@ -56,9 +56,14 @@ def start_review(cfg, root, pr, out_path, chars, log_path=None, env=None):
         sys.executable, "-I", str(review), str(pr), str(out_path),
         "--repo", cfg.get("repo", "agolubenk/taibe"), "--backend", "glm",
     ]
-    log = open(log_path, "ab") if log_path else subprocess.DEVNULL
-    return subprocess.Popen(cmd, cwd=str(root), env=env, stdout=log, stderr=subprocess.STDOUT,
-                            stdin=subprocess.DEVNULL, start_new_session=True)
+    log = open(log_path, "ab") if log_path else None
+    try:
+        return subprocess.Popen(cmd, cwd=str(root), env=env,
+                                stdout=log if log else subprocess.DEVNULL, stderr=subprocess.STDOUT,
+                                stdin=subprocess.DEVNULL, start_new_session=True)
+    finally:
+        if log:
+            log.close()
 
 
 def _brief(finding):
