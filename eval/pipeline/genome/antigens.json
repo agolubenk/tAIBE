@@ -135,7 +135,7 @@
     "tool": "Bash",
     "field": "command",
     "pattern": "{CMD}(?:curl|cu\\'\\'rl|c\\'\\'url|cu\"\"rl|c\"\"url)\\s",
-    "lesson": "curl в Bash хук context-mode может завернуть в ctx_execute, а обход `cu''rl` классификатор auto-режима отклоняет как [Auto-Mode Bypass]. HTTP-пробу делай через ctx_execute (fetch), очередь — через MCP oq_*. Токены — через stdin (`-H @-`).",
+    "lesson": "curl в Bash хук context-mode может завернуть в ctx_execute, а обход `cu''rl` классификатор auto-режима отклоняет как [Auto-Mode Bypass]. HTTP-пробу делай через ctx_execute (fetch), очередь — через MCP oq_*. Токены — через stdin (`-H @-`). «no verdict» классификатора — не отказ: повтори тот же вызов один раз, прежде чем считать шаг заблокированным.",
     "memory": ""
   },
   {
@@ -143,7 +143,7 @@
     "tool": "Bash",
     "field": "command",
     "pattern": "{CMD}git\\s+(?:-C\\s+\\S{1,300}\\s+)?(?:commit\\b[^\\n;&|]{0,300}\\s--amend\\b|push\\b[^\\n;&|]{0,300}(?:\\s-f\\b|\\s--force))",
-    "lesson": "`git commit --amend` и force-push классификатор auto-режима отклоняет как [Git Destructive], и шаг встаёт. WIP снимай новым коммитом, базу вливай merge'ем в ветку и пушь обычным push; историю чистит squash при мёрже.",
+    "lesson": "`git commit --amend` и force-push классификатор auto-режима отклоняет как [Git Destructive], и шаг встаёт. WIP снимай новым коммитом, базу вливай merge'ем в ветку и пушь обычным push; историю чистит squash при мёрже. «no verdict» классификатора — не отказ: повтори тот же вызов один раз, прежде чем считать шаг заблокированным.",
     "memory": ""
   },
   {
