@@ -214,6 +214,7 @@
 
   function renderAll(){
     document.body.classList.toggle('compact', state.density === 'compact');
+    if (state.page !== 'queue') closeDrawerState();
     document.getElementById('page-title').textContent = PAGE_TITLES[state.page] || 'Очередь задач';
     var queuePage = state.page === 'queue';
     document.getElementById('counters').style.display = queuePage ? '' : 'none';
@@ -250,10 +251,19 @@
   }
 
   function renderWorkspace(){
-    var cols = colsSpec();
-    wsEl.style.gridTemplateColumns = cols.map(function(c){ return c.size; }).join(' ');
     var vis = visible();
     if (currentId && !vis.some(function(it){ return it.id === currentId; })) currentId = null;
+    if (drawerOpen && (!isMobile() || state.view !== 'split' || !currentId)) closeDrawerState();
+    if (isMobile() && state.view === 'split'){
+      if (!currentId && vis.length) currentId = vis[0].id;
+      wsEl.style.gridTemplateColumns = 'minmax(0,1fr)';
+      wsEl.innerHTML = '<section class="col list" aria-label="Список пунктов">' + listHtml(vis) + '</section>' + (drawerOpen ? drawerHtml(vis) : '');
+      bindWorkspace();
+      if (drawerOpen) bindDrawer();
+      return;
+    }
+    var cols = colsSpec();
+    wsEl.style.gridTemplateColumns = cols.map(function(c){ return c.size; }).join(' ');
     var single = state.view === 'split' && state.layout === 'single';
     if (!currentId && vis.length && !single) currentId = vis[0].id;
 
@@ -393,6 +403,7 @@
       b.addEventListener('click', function(e){
         if (e.target && e.target.closest && e.target.closest('[data-row-acts]')) return;
         currentId = b.dataset.id;
+        if (isMobile() && state.view === 'split'){ openDrawer(); return; }
         renderWorkspace();
         if (window.innerWidth <= 860 && state.view === 'split'){
           var d = wsEl.querySelector('.col.detail');
@@ -3590,4 +3601,139 @@
   window.addEventListener('hashchange', function () { setTimeout(function () { if (/[#&]item=/.test(location.hash)) { applyHash(); renderAll(); } }, 30); });
 
 
+  /* ── мобильный drawer деталей: выезжает справа на весь экран ───── */
+  var MOBILE_BP = 860;
+  var drawerOpen = false;
+  var drawerAnimate = false;
+  var drawerPushed = false;
+  var savedListScroll = 0;
+  var swipeStart = null;
+
+  function isMobile(){ return window.innerWidth <= MOBILE_BP; }
+
+  function orderedVisible(vis){
+    if (state.order === 'sections'){
+      var out = [];
+      KINDS.forEach(function(k){
+        vis.forEach(function(it){ if (it.kind === k.id) out.push(it); });
+      });
+      return out;
+    }
+    return vis.slice().sort(function(a, b){
+      var pa = PRIO_ORDER.indexOf(prioOf(a)), pb = PRIO_ORDER.indexOf(prioOf(b));
+      if (pa !== pb) return pa - pb;
+      return (a.ord || 99) - (b.ord || 99);
+    });
+  }
+
+  function drawerHtml(vis){
+    var order = orderedVisible(vis);
+    var idx = order.findIndex(function(x){ return x.id === currentId; });
+    var it = idx >= 0 ? order[idx] : null;
+    var canPrev = idx > 0, canNext = idx >= 0 && idx < order.length - 1;
+    return '<div class="pult-drawer-backdrop open" data-drawer-backdrop></div>' +
+      '<aside class="pult-drawer open' + (drawerAnimate ? ' enter' : '') + '" role="dialog" aria-modal="true" aria-label="Детали задачи" tabindex="-1">' +
+        '<div class="pult-drawer-head">' +
+          '<button class="pult-drawer-btn icon" type="button" data-drawer-menu aria-label="Меню очереди" title="Меню">☰</button>' +
+          '<div class="ttl">' + esc(it ? it.title : 'Детали') + '</div>' +
+          '<button class="pult-drawer-btn close" type="button" data-drawer-close aria-label="Закрыть детали">✕ Закрыть</button>' +
+        '</div>' +
+        '<div class="pult-drawer-body"><div class="in">' + detailHtml(vis) + '</div></div>' +
+        '<div class="pult-drawer-foot">' +
+          '<button class="pult-drawer-btn" type="button" data-drawer-prev' + (canPrev ? '' : ' disabled') + ' aria-label="Предыдущая задача">← Предыдущая</button>' +
+          '<span class="pult-drawer-pos">' + (idx >= 0 ? (idx + 1) : 0) + ' / ' + order.length + '</span>' +
+          '<button class="pult-drawer-btn" type="button" data-drawer-next' + (canNext ? '' : ' disabled') + ' aria-label="Следующая задача">Следующая →</button>' +
+        '</div>' +
+      '</aside>';
+  }
+
+  function bindDrawer(){
+    var back = wsEl.querySelector('[data-drawer-backdrop]');
+    if (back) back.addEventListener('click', function(){ closeDrawer(); });
+    wsEl.querySelectorAll('[data-drawer-close]').forEach(function(b){ b.addEventListener('click', function(){ closeDrawer(); }); });
+    wsEl.querySelectorAll('[data-drawer-menu]').forEach(function(b){
+      b.addEventListener('click', function(e){ e.stopPropagation(); document.getElementById('rail').classList.add('open'); });
+    });
+    wsEl.querySelectorAll('[data-drawer-prev]').forEach(function(b){ b.addEventListener('click', function(){ stepDrawer(-1); }); });
+    wsEl.querySelectorAll('[data-drawer-next]').forEach(function(b){ b.addEventListener('click', function(){ stepDrawer(1); }); });
+    drawerAnimate = false;
+  }
+
+  function openDrawer(){
+    if (!isMobile() || state.view !== 'split') return;
+    savedListScroll = window.pageYOffset || document.documentElement.scrollTop || 0;
+    if (!drawerOpen){
+      drawerOpen = true;
+      drawerAnimate = true;
+      if (!drawerPushed){
+        try { history.pushState({ pultDrawer: currentId || true }, '', location.href); drawerPushed = true; } catch(e){}
+      }
+      document.body.classList.add('pult-drawer-open');
+    }
+    renderWorkspace();
+    var d = wsEl.querySelector('.pult-drawer');
+    if (d){ try { d.focus({ preventScroll: true }); } catch(e){} }
+  }
+
+  function closeDrawerState(){
+    drawerOpen = false;
+    drawerAnimate = false;
+    drawerPushed = false;
+    document.body.classList.remove('pult-drawer-open');
+  }
+
+  function closeDrawer(fromHistory){
+    if (!drawerOpen) return;
+    var pushed = drawerPushed;
+    closeDrawerState();
+    if (!fromHistory && pushed){ try { history.back(); } catch(e){} }
+    if (state.page === 'queue' && state.view === 'split') renderWorkspace();
+    var y = savedListScroll;
+    requestAnimationFrame(function(){ try { window.scrollTo(0, y); } catch(e){} });
+  }
+
+  function stepDrawer(dir){
+    var order = orderedVisible(visible());
+    var idx = order.findIndex(function(x){ return x.id === currentId; });
+    var to = idx + dir;
+    if (idx < 0 || to < 0 || to >= order.length) return;
+    currentId = order[to].id;
+    drawerAnimate = false;
+    renderWorkspace();
+    var body = wsEl.querySelector('.pult-drawer-body');
+    if (body) body.scrollTop = 0;
+  }
+
+  document.addEventListener('keydown', function(e){
+    if (e.key === 'Escape' && drawerOpen && !dlg.classList.contains('open')) closeDrawer();
+  });
+
+  window.addEventListener('popstate', function(){
+    if (drawerOpen){ drawerPushed = false; closeDrawer(true); }
+  });
+
+  window.addEventListener('resize', function(){
+    if (!isMobile() && drawerOpen){ drawerPushed = false; closeDrawer(true); }
+  });
+
+  document.addEventListener('touchstart', function(e){
+    if (!drawerOpen || !e.touches || e.touches.length !== 1) return;
+    var t = e.target;
+    if (t && t.closest && t.closest('input, textarea, select')) return;
+    if (!t || !t.closest || !t.closest('.pult-drawer')) return;
+    swipeStart = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+  }, { passive: true });
+
+  document.addEventListener('touchend', function(e){
+    if (!swipeStart || !drawerOpen) return;
+    var t = e.changedTouches && e.changedTouches[0];
+    var st = swipeStart; swipeStart = null;
+    if (!t) return;
+    var dx = t.clientX - st.x, dy = t.clientY - st.y;
+    if (Math.abs(dx) < 70 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    if (dx > 0) closeDrawer();
+    else stepDrawer(1);
+  }, { passive: true });
+
+  document.addEventListener('touchcancel', function(){ swipeStart = null; }, { passive: true });
 })();

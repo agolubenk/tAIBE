@@ -618,6 +618,36 @@ textarea.field{resize:vertical}
 .pult-snooze-opts{position:absolute;left:0;top:calc(100% + 6px);z-index:25;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:8px;display:flex;flex-wrap:wrap;gap:6px;min-width:220px;max-width:min(320px,90vw);box-shadow:0 14px 30px -16px rgba(24,33,44,.45)}
 .pult-snooze-opts .btn{padding:5px 10px;font-size:12px}
 .ib-card-tools{display:flex;justify-content:flex-end}
+/* ── мобильный drawer деталей (п.3): выезжает справа на весь экран ── */
+.pult-drawer-backdrop,.pult-drawer{display:none}
+@media (max-width:860px){
+  .pult-drawer-backdrop{display:block;position:fixed;inset:0;z-index:48;background:rgba(15,19,25,.42);opacity:0;pointer-events:none;transition:opacity .2s ease}
+  .pult-drawer-backdrop.open{opacity:1;pointer-events:auto}
+  .pult-drawer{display:flex;position:fixed;inset:0;z-index:50;width:100%;height:100dvh;background:var(--surface);flex-direction:column;transform:translateX(100%);visibility:hidden;transition:transform .24s cubic-bezier(.22,.8,.26,1),visibility 0s linear .24s}
+  .pult-drawer.open{transform:translateX(0);visibility:visible;transition:transform .24s cubic-bezier(.22,.8,.26,1),visibility 0s}
+  .pult-drawer.enter{animation:pult-drawer-in .24s cubic-bezier(.22,.8,.26,1)}
+  @keyframes pult-drawer-in{from{transform:translateX(100%)}to{transform:translateX(0)}}
+  .pult-drawer-head{display:flex;align-items:center;gap:8px;padding:10px 12px;padding-top:calc(10px + env(safe-area-inset-top));border-bottom:1px solid var(--line);background:var(--surface);flex:none}
+  .pult-drawer-head .ttl{flex:1;min-width:0;font-family:var(--font-display);font-weight:600;font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pult-drawer-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:38px;padding:6px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--ink);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+  .pult-drawer-btn:active{background:var(--surface-2)}
+  .pult-drawer-btn.icon{width:38px;padding:0;font-size:17px;flex:none}
+  .pult-drawer-btn.close{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 35%,var(--line));flex:none}
+  .pult-drawer-body{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;padding:16px 16px 24px}
+  .pult-drawer-body h2{font-family:var(--font-display);font-weight:600;font-size:22px;line-height:1.25;letter-spacing:-.01em;margin:0 0 10px;text-wrap:balance}
+  .pult-drawer-body .txt{font-size:15px;line-height:1.6;margin:0 0 16px;max-width:60ch}
+  .pult-drawer-body .pult-nav{display:none}
+  .pult-drawer-foot{display:flex;align-items:center;gap:8px;flex:none;padding:10px 12px;padding-bottom:calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--line);background:var(--surface)}
+  .pult-drawer-foot .pult-drawer-btn{flex:1;min-width:0}
+  .pult-drawer-pos{flex:none;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums;min-width:44px;text-align:center}
+  .pult-drawer-btn[disabled]{opacity:.42;cursor:default}
+  body.pult-drawer-open{overflow:hidden}
+  .pult-drawer-open .rail{z-index:60}
+  .pult-drawer-open .rail.open .rail-in{box-shadow:24px 0 60px -20px rgba(15,19,25,.6)}
+}
+@media (prefers-reduced-motion:reduce){
+  .pult-drawer,.pult-drawer-backdrop{transition:none !important;animation:none !important}
+}
 </style>
 <script>(function(){try{var t=localStorage.getItem('pult-live');var th='auto';if(t){var s=JSON.parse(t);if(s&&s.theme)th=s.theme}document.documentElement.setAttribute('data-theme',th)}catch(e){}})()</script>
 </head>
