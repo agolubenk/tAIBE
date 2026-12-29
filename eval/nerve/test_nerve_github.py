@@ -9,6 +9,7 @@ if HERE not in sys.path:
 
 import json
 import os
+import shutil
 import tempfile
 import unittest
 
@@ -25,6 +26,7 @@ class GithubPollTest(unittest.TestCase):
 
     def setUp(self):
         self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d, ignore_errors=True)
         self.ctx = FakeCtx(self.d)
         self._run = sources.run
         self.addCleanup(setattr, sources, "run", self._run)
