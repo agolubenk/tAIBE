@@ -293,10 +293,11 @@
     return '<div class="sec-h">по порядку выполнения <span class="n">' + ordered.length + '</span></div>' + ordered.map(rowHtml).join('');
   }
   function rowHtml(it){
-    return '<button class="row k-' + it.kind + '" type="button" data-id="' + it.id + '" aria-current="' + (it.id === currentId) + '">' +
+    return '<div class="row k-' + it.kind + '" role="button" tabindex="0" data-id="' + esc(it.id) + '" aria-current="' + (it.id === currentId) + '">' +
       '<span class="ic" aria-hidden="true">' + it.icon + '</span>' +
       '<span class="tx"><span class="ttl">' + esc(it.title) + '</span><span class="sub">' + esc(it.kindLabel) + ' · от: ' + esc(it.from) + (it.scheduled ? ' · ⏳ ждёт' : '') + '</span></span>' +
-      '<span class="age">' + esc(it.age) + '</span></button>';
+      '<span class="age">' + esc(it.age) + '</span>' +
+      '<span class="row-acts" data-row-acts>' + pultMiniHtml(it.id, false, true) + '</span></div>';
   }
 
   function bodyHtml(it, optsCls){
@@ -352,8 +353,9 @@
         var cls = /✓/.test(m) ? ' ok' : /ждёт/.test(m) ? ' wait' : '';
         return '<span class="chip' + cls + '">' + esc(m) + '</span>';
       }).join('');
-      return '<article class="feed-item" data-id="' + it.id + '">' +
-        '<div class="fk"><span class="badge ' + it.kind + '">' + it.kindLabel + '</span>' + meta + '<span style="margin-left:auto">' + esc(it.age) + '</span></div>' +
+      return '<article class="feed-item" data-id="' + esc(it.id) + '" aria-current="' + (it.id === currentId) + '">' +
+        '<div class="fk"><span class="badge ' + it.kind + '">' + it.kindLabel + '</span>' + meta +
+        '<span class="fk-tools">' + esc(it.age) + pultMiniHtml(it.id, false, true) + '</span></div>' +
         '<h3>' + esc(it.title) + '</h3><p>' + esc(it.text) + '</p>' + bodyHtml(it) + '</article>';
     }).join('');
   }
@@ -396,7 +398,8 @@
   /* ── привязка действий в области ────────────────────────────────── */
   function bindWorkspace(){
     wsEl.querySelectorAll('.row').forEach(function(b){
-      b.addEventListener('click', function(){
+      b.addEventListener('click', function(e){
+        if (e.target && e.target.closest && e.target.closest('[data-row-acts]')) return;
         currentId = b.dataset.id;
         if (isMobile() && state.view === 'split'){ openDrawer(); return; }
         renderWorkspace();
@@ -405,6 +408,35 @@
           if (d) d.scrollIntoView({behavior:'smooth', block:'start'});
         }
       });
+      b.addEventListener('keydown', function(e){
+        if (e.key === 'Enter' || e.key === ' '){
+          e.preventDefault(); e.stopPropagation();
+          var rid = b.dataset.id;
+          currentId = rid;
+          renderWorkspace();
+          var again = wsEl.querySelector('.row[aria-current="true"]');
+          if (again) try { again.focus(); } catch (er) {}
+        }
+      });
+    });
+    wsEl.querySelectorAll('.feed-item').forEach(function(card){
+      var act = function(e){
+        if (e.target && e.target.closest && e.target.closest('button, a, summary')) return;
+        var cid = card.dataset.id;
+        if (!cid || currentId === cid) return;
+        currentId = cid;
+        wsEl.querySelectorAll('.row[data-id], .feed-item[data-id]').forEach(function(el){
+          el.setAttribute('aria-current', String(el.dataset.id === currentId));
+        });
+      };
+      card.addEventListener('click', act);
+      card.addEventListener('focusin', act);
+    });
+    wsEl.querySelectorAll('[data-prev-task]').forEach(function(b){
+      b.addEventListener('click', function(){ stepTask(-1); });
+    });
+    wsEl.querySelectorAll('[data-next-task]').forEach(function(b){
+      b.addEventListener('click', function(){ stepTask(1); });
     });
     var back = wsEl.querySelector('[data-back]');
     if (back) back.addEventListener('click', function(){ currentId = null; renderWorkspace(); });
@@ -621,17 +653,53 @@
     if (rail.classList.contains('open') && !e.target.closest('.rail') && !e.target.closest('#hamb')) rail.classList.remove('open');
   });
 
+  function stepTask(dir){
+    var vis = visible(); if (!vis.length) return;
+    var i = vis.findIndex(function(x){ return x.id === currentId; });
+    if (i < 0) i = 0;
+    var n = Math.max(0, Math.min(vis.length - 1, i + dir));
+    if (vis[n].id === currentId) return;
+    currentId = vis[n].id;
+    renderWorkspace();
+    var sel = wsEl.querySelector('.row[aria-current="true"]');
+    if (sel && sel.scrollIntoView){ try { sel.scrollIntoView({ block: 'nearest' }); } catch(er){} }
+  }
+  function activeCard(){
+    var vis = visible();
+    if (!vis.length) return null;
+    if (!currentId || !vis.some(function(x){ return x.id === currentId; })) currentId = vis[0].id;
+    var nodes = wsEl.querySelectorAll('.dwrap[data-id], .feed-item[data-id]');
+    for (var i = 0; i < nodes.length; i++) if (nodes[i].dataset.id === currentId) return nodes[i];
+    return null;
+  }
   document.addEventListener('keydown', function(e){
     if (dlg.classList.contains('open')) return;
     if (state.page !== 'queue') return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     var t = e.target;
-    if (t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT')) return;
+    var tag = t && t.tagName;
+    var typing = tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT' || (t && t.isContentEditable);
     var vis = visible(); if (!vis.length) return;
-    var i = vis.findIndex(function(x){ return x.id === currentId; });
-    if (e.key === 'j'){ currentId = vis[Math.min(i + 1, vis.length - 1)].id; renderWorkspace(); }
-    else if (e.key === 'k'){ currentId = vis[Math.max(i - 1, 0)].id; renderWorkspace(); }
-    else if (e.key === 'Enter'){ var c = wsEl.querySelector('[data-confirm]'); if (c && !c.disabled){ e.preventDefault(); c.click(); } }
-    else if (e.key >= '1' && e.key <= '3'){ var opt = wsEl.querySelectorAll('.details .opt, .opts .opt')[+e.key - 1]; if (opt) opt.click(); }
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown'){
+      if (typing) return;
+      e.preventDefault();
+      stepTask(e.key === 'ArrowDown' ? 1 : -1);
+      return;
+    }
+    if (typing) return;
+    if (e.key === 'j'){ e.preventDefault(); stepTask(1); }
+    else if (e.key === 'k'){ e.preventDefault(); stepTask(-1); }
+    else if (e.key === 'Enter'){
+      if (t && t.closest && t.closest('button, a, summary, [role="button"]')) return;
+      var card = activeCard(); if (!card) return;
+      var c = card.querySelector('[data-confirm]');
+      if (c && !c.disabled){ e.preventDefault(); c.click(); }
+    }
+    else if (e.key >= '1' && e.key <= '3'){
+      var host = activeCard();
+      var opts = host ? host.querySelectorAll('.opts .opt') : wsEl.querySelectorAll('.opts .opt');
+      var opt = opts[+e.key - 1]; if (opt) opt.click();
+    }
   });
 
   /* ── страницы «Пульта»: входящие, дашборд, метрики, приоритеты, роудмап, настройки ── */
@@ -2050,6 +2118,7 @@
         '<span class="ib-status">' + esc(IB_STATUS[s] || s) + ' · ' + esc(x.at) + '</span></div>' +
         '<h3>' + esc(x.title) + '</h3><p>' + esc(x.text) + '</p>' +
         '<div style="font-size:11.5px;color:var(--muted)">от: ' + esc(x.from) + ' · ' + esc(SEV_LABEL[x.sev] || x.sev) + ' · ' + esc(URG_LABEL[x.urg] || x.urg) + '</div>' +
+        '<div class="ib-card-tools">' + pultMiniHtml(x.id, false, true) + '</div>' +
         '<div class="ib-actions">' + actions + '</div></article>';
     }).join('') + '</div>' : '<div class="pcard"><div class="empty">Под этот фильтр ничего не попало.</div></div>';
     return '<div class="page-hero"><div><h2>Входящие задачи и идеи</h2>' +
@@ -2350,6 +2419,8 @@
       }).join('') + '</div>';
     }
     if (it.command) html += '<div class="codewrap"><pre>' + esc(it.command) + '</pre><button class="copy" type="button">Копировать</button></div>';
+    if (it.after) html += '<p class="txt">' + esc(it.after) + '</p>';
+    if (it.command2) html += '<div class="codewrap"><pre>' + esc(it.command2) + '</pre><button class="copy" type="button">Копировать</button></div>';
     if (it.prototypes) html += '<div class="actions" style="margin-bottom:14px">' + it.prototypes.map(function (p) {
       return '<button class="btn ghost" data-proto="' + esc(p.text) + '" type="button">🔗 ' + esc(p.text) + '</button>';
     }).join('') + '</div>';
@@ -2360,13 +2431,11 @@
     var flabel = clarifyOn ? 'Уточнение агенту (задача не закроется)' : fm.label;
     var fph = clarifyOn ? 'Что уточнить — сообщение уйдёт агенту, задача останется открытой' : fm.ph;
     html += '<label class="pult-lbl" for="note-' + esc(it.id) + '">' + esc(flabel) + '</label>';
-    if (it.kind === 'server') html += '<textarea class="field" id="note-' + esc(it.id) + '" data-note rows="3" placeholder="' + esc(fph) + '"></textarea>';
-    else html += '<input class="field" id="note-' + esc(it.id) + '" data-note placeholder="' + esc(fph) + '">';
+    html += '<textarea class="field" id="note-' + esc(it.id) + '" data-note rows="' + (it.kind === 'server' || it.kind === 'check' ? 3 : 2) + '" placeholder="' + esc(fph) + '"></textarea>';
     if (!pickOne) {
       var cAns = clarifyAnswered(c);
       var cLog = Array.isArray(c.clarifyLog) && c.clarifyLog.length;
-      html += '<div class="pult-done"><label class="pult-cb"><input type="checkbox" data-done' + (c.done === true ? ' checked' : '') + '> ' + esc(it.confirm) + '</label>' +
-        '<button type="button" class="btn ghost pult-clarify" data-clarify' + (clarifyOn ? ' aria-pressed="true"' : '') + '>' + (cAns ? 'Ознакомился' : 'Уточнить') + '</button>' +
+      html += '<div class="pult-clarify-row"><button type="button" class="btn ghost pult-clarify" data-clarify title="Уточнение агенту без закрытия задачи"' + (clarifyOn ? ' aria-pressed="true"' : '') + '>' + (cAns ? 'Ознакомился' : 'Уточнить') + '</button>' +
         '<span class="clarify-status' + (clarifyOn ? ' on' : '') + '">' + esc(clarifyStatusText(c)) + '</span></div>' +
         '<div class="clarify-thread">' + ((clarifyOn || cLog) ? clarifyThreadHtml(c) : '') + '</div>';
     }
@@ -2384,20 +2453,32 @@
       html += '<fieldset class="dates"><legend>' + esc(ds.label || 'Даты') + '</legend>' + dFields +
         '<div class="date-presets">' + dPresets + '<button type="button" class="date-preset" data-date-preset="clear">Сбросить</button></div><span class="date-err" aria-live="polite"></span></fieldset>';
     }
-    html += '<div class="pult-snooze">';
+    var ready = !(it.blocked && it.blocked.length) && (!pickOne || (it.grilling ? it.grilling.every(function (q, gi) { return gAns && typeof gAns[gi] === 'number'; }) : !!selOpt));
+    html += '<div class="actions pult-actions">' +
+      '<button class="btn primary pult-confirm" data-confirm type="button" ' + (ready ? '' : 'disabled') + '>' + esc(it.confirm) + '</button>';
     if (it.scheduled) {
       html += '<span class="pult-wait">⏳ отложено до ' + esc(fmtWhen((LIVE.items.filter(function (x) { return x.id === it.id; })[0] || {}).data && (LIVE.items.filter(function (x) { return x.id === it.id; })[0] || {}).data.scheduledAt)) + '</span>' +
-        '<button class="btn ghost" type="button" data-unsnooze>↩ Вернуть в очередь</button>';
+        '<button class="btn later" type="button" data-unsnooze>↩ Вернуть в очередь</button>';
     } else {
-      html += '<details class="pult-snooze-d"><summary title="Временно скрыть пункт из открытых">⏳ Отложить</summary><div class="pult-snooze-opts">' +
-        SNOOZE_PERIODS.map(function (p) { return '<button type="button" class="btn ghost" data-snooze-set="' + p[1] + '">' + p[0] + '</button>'; }).join('') + '</div></details>';
+      html += '<details class="pult-snooze-d"><summary class="btn later" title="Временно скрыть пункт из открытых">⏳ Отложить</summary>' +
+        '<div class="pult-snooze-opts" role="group" aria-label="На сколько отложить">' +
+        SNOOZE_PERIODS.map(function (p) { return '<button type="button" class="btn" data-snooze-set="' + p[1] + '">' + p[0] + '</button>'; }).join('') + '</div></details>';
     }
-    html += '</div>';
-    var ready = !(it.blocked && it.blocked.length) && (!pickOne || (it.grilling ? it.grilling.every(function (q, gi) { return gAns && typeof gAns[gi] === 'number'; }) : !!selOpt));
-    html += '<div class="actions"><button class="btn primary" data-confirm type="button" ' + (ready ? '' : 'disabled') + '>' + esc(it.confirm) + '</button>' +
-      '<button class="btn ghost" data-later type="button">Позже</button>' +
-      '<span class="hints">' + (pickOne ? '<kbd>1</kbd>–<kbd>3</kbd> выбрать · ' : '') + '<kbd>↵</kbd> подтвердить</span></div>';
+    html += '<span class="hints">' + (pickOne ? '<kbd>1</kbd>–<kbd>3</kbd> выбрать · ' : '') + '<kbd>↑</kbd><kbd>↓</kbd> задачи · <kbd>↵</kbd> подтвердить</span></div>';
     return html;
+  }
+
+  function pultMiniHtml(id, withCode, compact) {
+    var e = esc(id);
+    var btn = function (attr, title, full, short) {
+      return '<button type="button" ' + attr + '="' + e + '" title="' + title + '" aria-label="' + title + '">' + (compact ? short : full) + '</button>';
+    };
+    return '<span class="pult-mini' + (compact ? ' compact' : '') + '" role="group" aria-label="id, ссылка и история карточки">' +
+      (withCode ? '<code title="id пункта">' + e + '</code>' : '') +
+      btn('data-copy-id', 'Скопировать id пункта', 'копировать id', '⧉') +
+      btn('data-copy-link', 'Скопировать ссылку на карточку', 'ссылка', '🔗') +
+      btn('data-hist', 'История карточки', 'история', '↺') +
+      '</span>';
   }
 
   function pultDetailHtml(vis) {
@@ -2407,19 +2488,21 @@
       var cls = /✓/.test(m) ? ' ok' : /ждёт/.test(m) ? ' wait' : '';
       return '<span class="chip' + cls + '">' + esc(m) + '</span>';
     }).join('');
-    var mini = '<span class="pult-mini" role="group" aria-label="id, ссылка и история карточки"><code title="id пункта">' + esc(it.id) + '</code>' +
-      '<button type="button" data-copy-id="' + esc(it.id) + '" title="Скопировать id пункта">id</button>' +
-      '<button type="button" data-copy-link="' + esc(it.id) + '" title="Скопировать ссылку на карточку">ссылка</button>' +
-      '<button type="button" data-hist="' + esc(it.id) + '" title="Прежние версии карточки">история</button></span>';
+    var idx = vis.findIndex(function (x) { return x.id === it.id; });
+    var nav = '<span class="pult-nav" role="group" aria-label="Переход между задачами">' +
+      '<button type="button" data-prev-task title="Предыдущая задача (↑)" aria-label="Предыдущая задача"' + (idx <= 0 ? ' disabled' : '') + '>↑</button>' +
+      '<button type="button" data-next-task title="Следующая задача (↓)" aria-label="Следующая задача"' + (idx >= vis.length - 1 ? ' disabled' : '') + '>↓</button></span>';
+    var mini = pultMiniHtml(it.id, true, false);
     var prodOpts = PRODUCTS.map(function (p) { return '<option value="' + esc(p.id) + '"' + (p.id === it.product ? ' selected' : '') + '>' + esc(p.name) + '</option>'; }).join('');
     var prodSel = '<label class="pult-prod"><span>Продукт:</span><select data-product="' + esc(it.id) + '">' + prodOpts + '</select></label>';
-    var memoSave = (it.kind === 'server' || it.kind === 'check') ? ' <button type="button" class="btn ghost pult-memo-save" data-save-memo="' + esc(it.kind) + '">Сохранить в памятки</button>' : '';
+    var memoSave = (it.kind === 'server' || it.kind === 'check') ? '<button type="button" class="btn ghost pult-memo-save" data-save-memo="' + esc(it.kind) + '">Сохранить в памятки</button>' : '';
+    var subRow = '<div class="pult-subrow">' + prodSel + memoSave + '</div>';
     var updChip = it.updated ? '<span class="chip ok" title="Карточку обновили с прошлого просмотра">обновлено</span>' : '';
     if (it.updated) markSeen(it);
-    return '<div class="dwrap' + (MELT[it.id] ? ' is-melting' : '') + '" data-id="' + esc(it.id) + '"><div class="dk"><span class="badge ' + esc(it.kind) + '">' + esc(it.kindLabel) + '</span>' + updChip + meta + '<span style="margin-left:auto">' + mini + '</span></div>' +
-      prodSel + memoSave + '<h2>' + esc(it.title) + '</h2>' +
+    return '<div class="dwrap' + (MELT[it.id] ? ' is-melting' : '') + '" data-id="' + esc(it.id) + '"><div class="dk"><span class="badge ' + esc(it.kind) + '">' + esc(it.kindLabel) + '</span>' + updChip +
+      '<span class="dk-meta">' + meta + '</span><span class="dk-tools">' + nav + mini + '</span></div>' +
+      subRow + '<h2>' + esc(it.title) + '</h2>' +
       '<p class="txt">' + esc(it.text) + '</p>' +
-      (it.after ? '<p class="txt">' + esc(it.after) + '</p>' : '') +
       (it.files && it.files.length ? '<div class="pult-files">' + it.files.map(function (f) {
         return '<a href="/api/oq/v1/files/' + encodeURIComponent(f.id) + '" target="_blank" rel="noopener">📎 ' + esc(f.name || f.id) + '</a>';
       }).join(' ') + '</div>' : '') +

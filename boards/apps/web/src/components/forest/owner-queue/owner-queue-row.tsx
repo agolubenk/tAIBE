@@ -4,8 +4,8 @@ import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import type { OwnerQueueCollection } from "@/fetchers/forest/list-owner-queue";
 import { cn } from "@/lib/cn";
-import { formatDateTime, formatRelativeTime } from "@/lib/format";
 import type { OwnerQueueRow } from "../forest-types";
+import { RelativeTime } from "../relative-time";
 import { OwnerQueueDoc } from "./owner-queue-doc";
 
 type OwnerQueueRowItemProps = {
@@ -63,12 +63,11 @@ export function OwnerQueueRowItem({
             {t("workspace:forest.queue.choice", { choice: row.choice })}
           </span>
         ) : null}
-        <span
+        <RelativeTime
+          value={row.updatedAt}
           className="text-muted-foreground text-xs"
-          title={formatDateTime(row.updatedAt)}
-        >
-          {formatRelativeTime(row.updatedAt)}
-        </span>
+          nested
+        />
       </button>
       {open ? (
         <div className="border-t px-4 py-2.5">

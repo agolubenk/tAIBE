@@ -71,7 +71,9 @@ describe("JournalRow — the actor's edits", () => {
     ]) {
       const onRollback = vi.fn();
       show(entry({ actorId, actorName: "dev" }), onRollback);
-      fireEvent.click(screen.getByRole("button"));
+      fireEvent.click(
+        screen.getByRole("button", { name: /actorRollback\.open/ }),
+      );
       expect(onRollback).toHaveBeenCalledWith({ actor: actorId, name: "dev" });
       cleanup();
     }
@@ -89,13 +91,17 @@ describe("JournalRow — the actor's edits", () => {
       "key: k1",
     ]) {
       show(entry({ actorId, actorKind: "owner-ui" }), vi.fn());
-      expect(screen.queryByRole("button")).toBeNull();
+      expect(
+        screen.queryByRole("button", { name: /actorRollback\.open/ }),
+      ).toBeNull();
       cleanup();
     }
   });
 
   it("offers nothing when the reader is not the owner", () => {
     show(entry({}));
-    expect(screen.queryByRole("button")).toBeNull();
+    expect(
+      screen.queryByRole("button", { name: /actorRollback\.open/ }),
+    ).toBeNull();
   });
 });

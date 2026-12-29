@@ -9,6 +9,7 @@ import { getStatusDisplayLabel } from "@/lib/i18n/domain";
 import { FellDialog } from "./fell-dialog";
 import { ForestTaskLink } from "./forest-task-link";
 import type { ForestTree } from "./forest-types";
+import { RelativeTime } from "./relative-time";
 import { TreeBranches } from "./tree-branches";
 
 type TreeRowProps = {
@@ -71,10 +72,12 @@ export function TreeRow({ workspaceId, tree, sectorNames }: TreeRowProps) {
               }
             >
               <Lock aria-hidden="true" />
-              {t("workspace:forest.trees.leasedBy", {
-                name: tree.lease.holderName,
-                time: formatRelativeTime(tree.lease.expiresAt),
-              })}
+              <RelativeTime value={tree.lease.expiresAt}>
+                {t("workspace:forest.trees.leasedBy", {
+                  name: tree.lease.holderName,
+                  time: formatRelativeTime(tree.lease.expiresAt),
+                })}
+              </RelativeTime>
             </Badge>
           ) : null}
           {tree.sectorIds.map((sectorId) => {
