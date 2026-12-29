@@ -117,7 +117,7 @@ async function main(): Promise<void> {
 }
 
 main().then(
-  () => process.exit(0),
+  () => process.exit(process.exitCode ?? 0),
   (e) => {
     console.error(`Ошибка: ${e instanceof Error ? e.message : String(e)}`)
     process.exit(1)

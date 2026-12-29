@@ -12,8 +12,9 @@ const RENEW_BEFORE_MS = 5 * 60 * 1000;
 type Issue = (identity: AgentIdentity) => Promise<Response>;
 
 // R-010: one key per session, asked of the API with the owner's credential and
-// kept for the process. null means the server predates agent identities: calls
-// then go out under the owner's credential as before.
+// kept for the process. null means the server predates agent identities or the
+// owner's key is read-only (TB-161): calls then go out under the owner's
+// credential as before.
 export class AgentKeys {
   private readonly keys = new Map<string, Promise<AgentKey | null>>();
   private unsupported = false;
@@ -56,6 +57,16 @@ export class AgentKeys {
       message?: string;
       code?: string;
     } | null;
+    // TB-161: a read-only key cannot mint agent keys. The process works
+    // without them: reads go out under the key, a write answers
+    // API_KEY_READ_ONLY itself. Any other 403 stays a loud error.
+    if (res.status === 403 && body?.code === "API_KEY_READ_ONLY") {
+      this.unsupported = true;
+      console.error(
+        "kaneo-mcp: this API key is read-only, so calls go out without agent keys",
+      );
+      return null;
+    }
     if (!res.ok || !body?.key || !body.agent) {
       // TB-31 R-5: the client already signed in on the device once more for
       // this refusal (KaneoClient.issueAgentKey); the server log says why the

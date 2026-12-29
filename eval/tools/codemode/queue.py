@@ -34,13 +34,13 @@ MAIL_RX = re.compile(r"\S+@\S+\.\S+")
 TITLE = 80
 
 
-def config(product=None):
-    """(slug, default, {slug: match}, queue url) продукта: --product, иначе $TAIBE_PRODUCT, иначе продукт по
-    умолчанию. `queue.match` — регулярное выражение инстанса продукта (SE-109), битое сравнивается как подстрока,
-    как у Нерва. Нет queue.url — ProductError: это ошибка конфигурации, не отказ источника."""
+def config(product=None, env=None):
+    """(slug, default, {slug: match}, queue url) продукта: --product, иначе $TAIBE_PRODUCT (из env, по умолчанию
+    os.environ), иначе продукт по умолчанию. `queue.match` — регулярное выражение инстанса продукта (SE-109), битое
+    сравнивается как подстрока, как у Нерва. Нет queue.url — ProductError: это ошибка конфигурации, не отказ источника."""
     shared, prods = products.load()
     default = shared["default_product"]
-    slug = product or os.environ.get("TAIBE_PRODUCT") or default
+    slug = product or (os.environ if env is None else env).get("TAIBE_PRODUCT") or default
     cfg = products.config_for(slug, shared, prods)
     matches = {}
     for other in prods:
@@ -196,7 +196,7 @@ def render(s):
 def recipe(product=None, get=net.get, deadline=DEADLINE, now=None, env=None):
     """Итог `summarize` с живым транспортом. Схема ответа изменилась (docs не те) — отказ источника одной строкой
     (R-7), не traceback; нет токена — тоже отказ источника («нет OQ_TOKEN…»)."""
-    slug, default, matches, base = config(product)
+    slug, default, matches, base = config(product, env)
     value, name, fell_back = queue_token(slug, default, env=env)
     if not value:
         raise SourceDown("queue", f"нет {name} (env или secret_cmd)")
@@ -312,7 +312,7 @@ def plan(product=None, *, get=net.get, timeout=net.TIMEOUT, env=None, root=ROOT,
     `plan_rows` для продукта. Токен — `OQ_TOKEN_<slug>` продукта, а основной `OQ_TOKEN` только запасной (TB-211:
     строки `w-<slug>-…` и фокус лежат в полосе своего продукта, и токен одного slug их теперь видит). Нет токена,
     `truncated` или схема не та — отказ источника (R-7). `docs` — готовые документы (тесты и повторное чтение)."""
-    slug, default, _, base = config(product)
+    slug, default, _, base = config(product, env)
     value, name, _ = queue_token(slug, default, root=root, env=env, runner=runner)
     if not value:
         value, name, _ = queue_token(default, default, root=root, env=env, runner=runner)

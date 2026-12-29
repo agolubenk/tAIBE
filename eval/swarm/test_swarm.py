@@ -38,6 +38,7 @@ class EgressTest(unittest.TestCase):
             f"token={FAKE_JWT}",
             "ghp_" + "a" * 36,
             "Контакт: ivan.petrov@example.com, +375 (29) 123-45-67",
+            "Карта: 4111 1111 1111 1111",
             "password: hunter2hunter2",
             "  password: string;",
             "db_password=s3cr3t",
@@ -46,11 +47,12 @@ class EgressTest(unittest.TestCase):
         self.assertIn("process.env.OPENAI_API_KEY", out)
         self.assertIn("apiKey: string", out)
         for leak in ("sk-ant-abc", "abcdefghijklmnop123456", "Sup3rS3cret", "eyJhbGci", "ghp_aaaa", "ivan.petrov",
-                     "123-45-67", "hunter2", "s3cr3t"):
+                     "123-45-67", "4111 1111", "hunter2", "s3cr3t"):
             self.assertNotIn(leak, out, leak)
         self.assertIn("password: string;", out)
         self.assertIn("postgresql://app:<пароль>@postgres:5432/hr", out)
-        self.assertGreaterEqual(sum(n.values()), 8)
+        self.assertIn("Карта: <карта>", out)
+        self.assertGreaterEqual(sum(n.values()), 9)
 
     def test_private_key_block(self):
         out, n = egress.mask("x\n-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\nBBBB\n-----END OPENSSH PRIVATE KEY-----\ny")
@@ -93,6 +95,39 @@ class SwarmTest(unittest.TestCase):
         ans = "- падает в `apps/backend/src/x.ts:12`\n- и в x.ts:49-50\n- лог stdin:3\n- выдумка y.ts:5\n- x.ts:99"
         self.assertEqual(swarm.check_refs(ans, blocks), (5, 2))
         self.assertEqual(swarm.check_refs("ECONNREFUSED 127.0.0.1:5433", blocks), (0, 0), "IP:порт — не ссылка")
+
+
+class LevelTest(unittest.TestCase):
+    def test_confidential_defaults_to_local(self):
+        self.assertEqual(swarm.effective_model("free", "public", False), "free")
+        self.assertEqual(swarm.effective_model("free", "confidential", False), "local")
+        self.assertEqual(swarm.effective_model("local/code", "confidential", False), "local/code")
+        self.assertEqual(swarm.effective_model("free", "confidential", True), "free")
+        with self.assertRaises(ValueError):
+            swarm.effective_model("glm", "confidential", False)
+        self.assertEqual(swarm.effective_model("glm", "confidential", True), "glm")
+
+    def test_level_headers(self):
+        self.assertEqual(swarm.level_headers("public", False), {})
+        self.assertEqual(swarm.level_headers("confidential", False), {"X-Task-Level": "confidential"})
+        self.assertEqual(swarm.level_headers("confidential", True),
+                         {"X-Task-Level": "confidential", "X-Allow-Cloud": "1"})
+
+    def test_confidential_keeps_direct_providers_off(self):
+        called = {}
+
+        def fake(model, m, t, headers=None):
+            called["args"] = (model, headers)
+            return "local", "local", 0.1
+
+        orig_call = swarm.call
+        swarm.call = fake
+        try:
+            self.assertEqual(swarm.call_free([{"role": "user", "content": "x"}], 5,
+                                             headers={"X-Task-Level": "confidential"})[0], "local")
+        finally:
+            swarm.call = orig_call
+        self.assertEqual(called["args"], ("free", {"X-Task-Level": "confidential"}))
 
 
 class _Handler(BaseHTTPRequestHandler):

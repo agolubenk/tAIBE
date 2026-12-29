@@ -123,9 +123,12 @@ async function listResponse(c: Context<QueueEnv>, key: string, tag: string, buil
 
 queueRoutes.get('/db/:col', requireScope('read', 'agent'), async (c) => {
   const col = collectionOf(c.req.param('col'))
+  const rawSince = c.req.query('since')
+  const since = rawSince === undefined ? undefined : Number(rawSince)
+  if (since !== undefined && (!Number.isInteger(since) || since < 0)) throw apiError(400, 'since — время в миллисекундах')
   // Постепенный перевод на Rust: чтение по токену, если OQ_RUST_PROXY=read|all (?open=1 остаётся в Node).
   const rustToken = bearerToken(c.req.header('authorization'))
-  if (rustToken && rustReadEnabled() && c.req.query('open') !== '1') {
+  if (rustToken && rustReadEnabled() && c.req.query('open') !== '1' && since === undefined) {
     const result = (await rustRpc(rustToken, 'queue.list', { collection: col })) as { docs?: Array<{ product?: string }> } | null
     const product = c.req.query('product')
     const docs = (result?.docs ?? []).filter((d) => !product || d.product === product)
@@ -140,7 +143,11 @@ queueRoutes.get('/db/:col', requireScope('read', 'agent'), async (c) => {
   if (col === 'items' && c.req.query('open') === '1') {
     return listResponse(c, `items?open=1|${vis}`, await openItemsTag(products), async () => ({ ...listBody(await listOpenItems(products)), open: true }))
   }
-  return listResponse(c, `${col}|${vis}`, await collectionTag(col, products), async () => listBody(await listDocs(col, products)))
+  // ?since=<мс> — только документы, обновлённые не раньше этого времени: окно владельца (7 дней) вместо всей коллекции.
+  const fullTag = await collectionTag(col, products)
+  const tag = since === undefined ? fullTag : fullTag.replace(/"$/, `|since=${since}"`)
+  const key = since === undefined ? `${col}|${vis}` : `${col}|${vis}|since=${since}`
+  return listResponse(c, key, tag, async () => listBody(await listDocs(col, products, since)))
 })
 
 /** ?col=items,checks — коллекции дельты; без параметра — все. Порядок — как в COLLECTIONS (ключ кэша один). */

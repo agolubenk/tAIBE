@@ -187,6 +187,20 @@ test('local: запрос openrouter-copilot (reasoning_effort max) — у мо�
   assert.equal((await r2.json()).echo.reasoning_effort, 'max')
 })
 
+test('уровень confidential: по умолчанию локальная модель, облако — только с X-Allow-Cloud: 1', async () => {
+  calls.length = 0
+  const body = { model: 'good', messages: [{ role: 'user', content: 'секрет клиента' }] }
+  const r = await post(body, { 'X-Task-Level': 'confidential' })
+  assert.equal(r.status, 200)
+  assert.equal(r.headers.get('x-gateway-provider'), 'local')
+  assert.equal(r.headers.get('x-gateway-level'), 'confidential')
+  assert.equal(calls.length, 0, 'запрос confidential не ушёл в облако')
+  const allowed = await post(body, { 'X-Task-Level': 'confidential', 'X-Allow-Cloud': '1' })
+  assert.equal(allowed.status, 200)
+  assert.equal(allowed.headers.get('x-gateway-provider'), 'openrouter')
+  assert.ok(calls.length > 0, 'с явным разрешением облако снова доступно')
+})
+
 test('/v1/models: пулы, локальные модели (без эмбеддингов в чатовых), local/auto', async () => {
   const r = await fetch(`${base}/v1/models`, { headers: { Authorization: `Bearer ${TOKEN}` } })
   const ids = (await r.json()).data.map((m) => m.id)

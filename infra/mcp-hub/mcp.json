@@ -85,7 +85,7 @@
     },
     "t-boards": {
       "command": "bash",
-      "args": ["infra/scripts/dev-ai/mcp-t-boards.sh"],
+      "args": ["${HR_HELPER_ROOT}/infra/scripts/dev-ai/mcp-t-boards.sh"],
       "cwd": "${HR_HELPER_ROOT}",
       "restartOnExit": true,
       "tags": ["remote", "boards"]

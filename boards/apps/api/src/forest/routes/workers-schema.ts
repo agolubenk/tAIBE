@@ -14,6 +14,7 @@ export const workersSchema = z
         .object({
           name: z.string(),
           kind: z.string(),
+          step: z.string().nullable(),
           until: responseTimestamp,
         })
         .nullable()

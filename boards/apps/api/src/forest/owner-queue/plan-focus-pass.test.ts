@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
+import { type FocusPlan } from "./plan-focus";
 import { focusItemId, isFocusItem } from "./plan-focus-item";
-import { ownerReverts } from "./plan-focus-run";
+import { ownerReverts, readOwnerInputs, writeFocus } from "./plan-focus-run";
 import { type PlanStore, planPass } from "./plan-pass";
+import { PLAN_WRITES_PER_RUN, PlanWriter } from "./plan-writer";
 import { cardUid, type RecentCard } from "./plan-types";
 import {
   type QueueClient,
@@ -430,6 +432,92 @@ describe("TB-107 in the plan pass", () => {
     );
     expect(queue.data("work", "focus-hr-helper")).toEqual({});
     expect(queue.data("items", "d-hr-focus-20261114")).toEqual({});
+  });
+});
+
+// TB-174: a day step never starts when the budget cannot finish it, and an
+// item that already exists (409) still lets the order be written.
+describe("focus pass budget and 409 (TB-174)", () => {
+  const focusPlan = (): FocusPlan => ({
+    product: "hr-helper",
+    inputs: null,
+    focus: {
+      id: "focus-hr-helper",
+      version: 0,
+      data: {
+        kind: "focus",
+        rows: ["w-n-inputs"],
+        at: DAY1.toISOString(),
+      },
+    },
+    item: { id: "d-hr-focus-20261114", data: { kind: "decision", title: "x" } },
+    archive: "d-hr-focus-20261113",
+  });
+
+  it("does not start a day step the write budget cannot finish", async () => {
+    const queue = setup();
+    queue.set("items", "d-hr-focus-20261113", { kind: "decision" });
+    const spend = async (writer: PlanWriter, count: number) => {
+      for (let i = 0; i < count; i += 1) {
+        await writer.write(async () => ({
+          id: "dummy",
+          data: {},
+          version: 1,
+          updatedAt: 0,
+        }));
+      }
+    };
+    // Room for two writes only, the step needs three (item, archive, doc).
+    const writer = new PlanWriter(queue.client(), Date.now() + 60_000);
+    await spend(writer, PLAN_WRITES_PER_RUN - 2);
+    await writeFocus(writer, [focusPlan()]);
+    expect(queue.writes).toEqual([]);
+    expect(writer.left).toBe(0);
+    expect(writer.written).toBe(PLAN_WRITES_PER_RUN - 2);
+  });
+
+  it("writes the item, the archive and the doc when the budget covers them", async () => {
+    const queue = setup();
+    queue.set("items", "d-hr-focus-20261113", { kind: "decision" });
+    const writer = new PlanWriter(queue.client(), Date.now() + 60_000);
+    await writeFocus(writer, [focusPlan()]);
+    expect(queue.writes).toEqual([
+      "items/d-hr-focus-20261114",
+      "items/d-hr-focus-20261113",
+      "work/focus-hr-helper",
+    ]);
+    expect(writer.left).toBe(0);
+  });
+
+  it("writes the order when the day's item already exists (409)", async () => {
+    const queue = setup();
+    queue.set("items", "d-hr-focus-20261114", {
+      kind: "decision",
+      title: "уже есть",
+    });
+    inbox(queue, "i-1", "сделайте APP-9 и APP-1", "2026-11-13T10:00:00Z");
+    const outcome = await run(queue, DAY1, true);
+    expect(outcome).toMatchObject({ skipped: 1, left: 0, dailyDone: true });
+    expect(queue.data("items", "d-hr-focus-20261114").title).toBe("уже есть");
+    expect(queue.data("work", "focus-hr-helper")).toMatchObject({
+      kind: "focus",
+      day: { item: "d-hr-focus-20261114" },
+    });
+  });
+
+  it("asks the queue for the owner's inputs with the 7-day since window", async () => {
+    const queue = setup();
+    inbox(queue, "i-1", "APP-1", "2026-11-13T10:00:00Z");
+    const client = queue.client();
+    const seen: Record<string, number | undefined> = {};
+    const list = client.list;
+    client.list = async (collection, offset, options) => {
+      seen[collection] = options?.since;
+      return list(collection, offset, options);
+    };
+    await readOwnerInputs(client, ["hr-helper"], DAY1, Date.now() + 60_000);
+    expect(seen.items).toBe(DAY1.getTime() - 7 * 24 * 60 * 60 * 1000);
+    expect(seen.checks).toBe(DAY1.getTime() - 7 * 24 * 60 * 60 * 1000);
   });
 });
 

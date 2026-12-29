@@ -1,5 +1,9 @@
 # Документы предметной области host-проекта, на которые ссылаются его законы (.claude/rules/02–16, скиллы
-# hr-domain/nestjs-service/react-feature, эталон process/model/). В доме слоя их нет — см. process/TRANSFER.md.
+# hr-domain/nestjs-service/react-feature, эталон process/model/ и исторические пусковые промпты process/prompts/).
+# В доме слоя их нет — см. process/TRANSFER.md.
+docs/plans/2026-10-12-product-backlog.md
+docs/specs/ai-providers-catalog.md
+docs/specs/meeting-media-large-upload.md
 docs/plans/BACKLOG.md
 docs/plans/archive/
 docs/plans/roadmap/

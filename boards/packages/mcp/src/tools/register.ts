@@ -2,7 +2,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { buildFullTaskUpdateBody } from "../kaneo/task-helpers.js";
 import { excerptSearchResults } from "../view/excerpt.js";
-import { GROUP_HEADER, withHeaders } from "./agent-write.js";
+import { APPROVAL_HEADER, GROUP_HEADER, withHeaders } from "./agent-write.js";
 import { PERMANENCE } from "./forest/card-tools.js";
 import { registerForestTools } from "./forest/register-forest.js";
 import { registerFormTools } from "./form-tools.js";
@@ -32,7 +32,11 @@ export type ToolClient = {
 export type ToolRegistrar = {
   registerTool(
     name: string,
-    config: { description: string; inputSchema: z.ZodObject },
+    config: {
+      description: string;
+      inputSchema: z.ZodObject;
+      _meta?: Record<string, unknown>;
+    },
     callback: (args: unknown) => Promise<CallToolResult>,
   ): unknown;
 };
@@ -151,7 +155,7 @@ export function registerTools(
     "update_project",
     {
       description:
-        "Update project metadata (PATCH-style: only provided fields are changed).",
+        "Update project metadata (PATCH-style: only provided fields are changed). An agent has no right to change a project: for a new key ask the owner with forest_request_approval set_project_key and the server writes it on «да». With the approvalId of an applied request the call answers «already applied» and changes nothing; a pending one answers 409.",
       inputSchema: z.object({
         id: nonEmptyString,
         name: optionalNonEmptyString,
@@ -159,10 +163,11 @@ export function registerTools(
         slug: optionalNonEmptyString,
         description: z.string().optional(),
         isPublic: z.boolean().optional(),
+        approvalId: z.string().trim().min(1).max(200).optional(),
       }),
     },
     async (args) => {
-      const { id, ...patch } = args;
+      const { id, approvalId, ...patch } = args;
       return run(async () => {
         const existing = (await client.json(
           `/api/project/${encodeURIComponent(id)}`,
@@ -201,12 +206,38 @@ export function registerTools(
 
         const body = { name, icon, slug, description, isPublic };
 
-        return client.json(`/api/project/${encodeURIComponent(id)}`, {
+        return withHeaders(
+          client,
+          approvalId ? { [APPROVAL_HEADER]: approvalId } : {},
+        ).json(`/api/project/${encodeURIComponent(id)}`, {
           method: "PUT",
           body: JSON.stringify(body),
         });
       });
     },
+  );
+
+  registerTool(
+    "move_project",
+    {
+      description:
+        "Move a project to another workspace. An agent has no right to move a project: ask the owner with forest_request_approval move_project and the server moves it on «да». With the approvalId of an applied request the call answers «already applied» and changes nothing; a pending one answers 409.",
+      inputSchema: z.object({
+        id: nonEmptyString,
+        workspaceId: nonEmptyString,
+        approvalId: z.string().trim().min(1).max(200).optional(),
+      }),
+    },
+    async (args) =>
+      run(() =>
+        withHeaders(
+          client,
+          args.approvalId ? { [APPROVAL_HEADER]: args.approvalId } : {},
+        ).json(`/api/project/${encodeURIComponent(args.id)}/move`, {
+          method: "PUT",
+          body: JSON.stringify({ workspaceId: args.workspaceId }),
+        }),
+      ),
   );
 
   const listTasksSchema = z.object({
@@ -228,6 +259,13 @@ export function registerTools(
       .optional()
       .describe(
         "Permanent questions: none — cards without a category, any — with one, or one category.",
+      ),
+    fingerprint: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional()
+      .describe(
+        "The cards of one CI or review finding: its sha256 fingerprint, closed cards included.",
       ),
   });
 
@@ -295,7 +333,8 @@ export function registerTools(
   registerTool(
     "create_task",
     {
-      description: "Create a task in a project.",
+      description:
+        'Create a task in a project. The status is a project column slug; list_project_columns returns them, and an invalid status error lists the slugs valid for the project. Answers with the short ack {id, number, title, status, priority}; echo: "full" returns the whole task.',
       inputSchema: z.object({
         projectId: nonEmptyString,
         title: nonEmptyString,
@@ -373,7 +412,7 @@ export function registerTools(
     "update_task",
     {
       description:
-        "Update a task (fetches current task, merges fields, then full update).",
+        'Update a task (fetches current task, merges fields, then full update). Answers with the short ack; echo: "full" returns the whole task.',
       inputSchema: updateTaskSchema,
     },
     async (args, client) => {
@@ -396,7 +435,7 @@ export function registerTools(
     "move_task",
     {
       description:
-        "Move a task to another project (and optional column status).",
+        'Move a task to another project (and optional column status). Answers with the short ack; echo: "full" returns the whole task.',
       inputSchema: z.object({
         taskId: nonEmptyString,
         destinationProjectId: nonEmptyString,
@@ -420,7 +459,8 @@ export function registerTools(
   registerTool(
     "update_task_status",
     {
-      description: "Update only the status (column) of a task.",
+      description:
+        'Update only the status (column) of a task. Answers with the short ack; echo: "full" returns the whole task.',
       inputSchema: z.object({
         taskId: nonEmptyString,
         status: nonEmptyString,
@@ -454,7 +494,7 @@ export function registerTools(
     "create_task_comment",
     {
       description:
-        "Add a comment to a task. A linked session sends the groupKey of the card's shared lease: its comment joins the group's dialog on the card (R-026); the lease holder joins it without one.",
+        "Add a comment to a task. A linked session sends the groupKey of the card's shared lease: its comment joins the group's dialog on the card (R-026); the lease holder joins it without one. Pass idempotencyKey on the first attempt and reuse it when retrying an unknown outcome: the repeat returns the first comment and adds no duplicate. Answers with the short ack {id, taskId, type, createdAt}; echo: \"full\" returns the whole comment.",
       inputSchema: z.object({
         taskId: nonEmptyString,
         content: nonEmptyString,
@@ -465,24 +505,40 @@ export function registerTools(
           .max(120)
           .optional()
           .describe("The groupKey of a lease shared by linked sessions."),
+        idempotencyKey: z
+          .string()
+          .trim()
+          .min(1)
+          .max(200)
+          .optional()
+          .describe(
+            "A key for this write. Repeating the call with the same key returns the first comment instead of adding a duplicate; send a new key for each new comment.",
+          ),
       }),
     },
-    async (args) =>
-      run(() =>
-        withHeaders(
-          client,
-          args.groupKey ? { [GROUP_HEADER]: args.groupKey } : {},
-        ).json(`/api/comment/${encodeURIComponent(args.taskId)}`, {
-          method: "POST",
-          body: JSON.stringify({ content: args.content }),
-        }),
-      ),
+    async (args) => {
+      const headers: Record<string, string> = {};
+      if (args.groupKey) headers[GROUP_HEADER] = args.groupKey;
+      if (args.idempotencyKey) {
+        headers["Idempotency-Key"] = args.idempotencyKey;
+      }
+      return run(() =>
+        withHeaders(client, headers).json(
+          `/api/comment/${encodeURIComponent(args.taskId)}`,
+          {
+            method: "POST",
+            body: JSON.stringify({ content: args.content }),
+          },
+        ),
+      );
+    },
   );
 
   registerTool(
     "update_task_comment",
     {
-      description: "Update one of your comments on a task.",
+      description:
+        'Update one of your comments on a task. Answers with the short ack; echo: "full" returns the whole comment.',
       inputSchema: z.object({
         commentId: nonEmptyString,
         content: nonEmptyString,
@@ -766,7 +822,7 @@ export function registerTools(
     "update_task_assignee",
     {
       description:
-        "Assign a task to a workspace member, or pass a null userId to unassign it.",
+        'Assign a task to a workspace member, or pass a null userId to unassign it. Answers with the short ack; echo: "full" returns the whole task.',
       inputSchema: z.object({
         taskId: nonEmptyString,
         userId: nonEmptyString
@@ -786,7 +842,8 @@ export function registerTools(
   registerTool(
     "update_task_due_date",
     {
-      description: "Set a task's due date. Omit dueDate to clear it.",
+      description:
+        'Set the due date of a task. Omit dueDate to clear it. Answers with the short ack; echo: "full" returns the whole task.',
       inputSchema: z.object({
         taskId: nonEmptyString,
         dueDate: optionalIsoDateTimeSchema,

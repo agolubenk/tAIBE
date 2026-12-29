@@ -1,6 +1,7 @@
-import fs from "node:fs/promises";
 import path from "node:path";
 import {
+  collectSourceFiles,
+  collectUsedKeys,
   defaultLocale,
   flattenLocale,
   formatKeyList,
@@ -147,74 +148,6 @@ if (missing.size > 0 || dynamicCalls.length > 0) {
 }
 
 process.exit(0);
-
-async function collectSourceFiles(rootDir) {
-  const entries = await fs.readdir(rootDir, { withFileTypes: true });
-  const files = await Promise.all(
-    entries.map(async (entry) => {
-      const fullPath = path.join(rootDir, entry.name);
-      if (entry.isDirectory()) {
-        return collectSourceFiles(fullPath);
-      }
-
-      if (!/\.(ts|tsx)$/u.test(entry.name)) {
-        return [];
-      }
-
-      return [fullPath];
-    }),
-  );
-
-  return files.flat();
-}
-
-async function collectUsedKeys(files, knownNamespaces) {
-  const staticKeys = new Set();
-  const dynamicCalls = [];
-  const dynamicPrefixes = [];
-
-  for (const file of files) {
-    const source = await fs.readFile(file, "utf8");
-
-    for (const match of source.matchAll(
-      /\b(?:[\w$]+\.)?t\(\s*(['"])([^'"\\]+)\1/gu,
-    )) {
-      staticKeys.add(match[2]);
-    }
-
-    for (const match of source.matchAll(
-      /\bi18nKey\s*=\s*(['"])([^'"\\]+)\1/gu,
-    )) {
-      staticKeys.add(match[2]);
-    }
-
-    // Keys are not always handed straight to t(): error-handler.ts returns them
-    // as values that error-display.tsx resolves through t(variable). A real
-    // namespace plus a dotted path keeps Tailwind variants, storage keys and
-    // permission statements out, while still reporting an indirect key the
-    // reference has not defined yet.
-    for (const match of source.matchAll(
-      /(['"])([a-z][\w-]*):([A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)+)\1/gu,
-    )) {
-      if (knownNamespaces.has(match[2])) {
-        staticKeys.add(`${match[2]}:${match[3]}`);
-      }
-    }
-
-    for (const match of source.matchAll(
-      /\b(?:[\w$]+\.)?t\(\s*(`[^`]*\$\{[^`]*\}`|[^'"`\s][^,\n)]*)/gu,
-    )) {
-      const call = match[0].trim();
-      dynamicCalls.push(`${path.relative(repoRoot, file)}: ${call}`);
-      const prefixMatch = call.match(/`([^`$]*)\$\{/u);
-      if (prefixMatch?.[1]) {
-        dynamicPrefixes.push(prefixMatch[1]);
-      }
-    }
-  }
-
-  return { staticKeys, dynamicCalls, dynamicPrefixes };
-}
 
 function isRepresentedByLocaleKeys(key, localeKeys) {
   if (localeKeys.has(key)) {

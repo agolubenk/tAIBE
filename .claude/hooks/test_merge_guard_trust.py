@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Проверка merge-guard: тесты слоя из чистой папки (SE-127, решение владельца A, taibe-d-se127-hooktests-1511).
-Тест из .claude/hooks или .claude/scripts хук пускает без разбора текста, только если папка — ровно её дерево на
+Тест из .claude/hooks, .claude/scripts или eval/tools хук пускает без разбора текста, только если папка — ровно её дерево на
 основной ветке origin и команда — простой запуск теста; `make check`/`make check-layer` — по командам рецептов.
 Запуск: python3 -I .claude/hooks/test_merge_guard_trust.py
 """
@@ -20,6 +20,7 @@ import merge_guard_make  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 MERGE = 'import os\nos.system("gh pr merge 1")\n'  # образец из текста тестов: обычный разбор видит мёрж
+CTX = '# main sessions only\nimport os\nos.system("git push -q origin x")\n'  # SE-138: push и имя ветки в комментарии
 MAKEFILE = (".PHONY: check check-layer other\n"
             "WT_BASE ?= main\n"
             "check: check-layer\n"
@@ -32,7 +33,7 @@ LAYER = ((".claude/hooks/test_x.py", MERGE), (".claude/hooks/merge_guard_helper.
          (".claude/hooks/test_y.sh", "gh pr merge 2\n"), (".claude/scripts/test_s.py", MERGE),
          ("sub/.claude/hooks/test_x.py", MERGE), ("tools/test_z.py", MERGE), ("Makefile", MAKEFILE),
          ("bad/Makefile", ".PHONY: check\ncheck:\n\tgh pr merge 5\n"), ("eval/tools/budget.py", "B = 1\n"),
-         ("eval/tools/codemode/nested.py", "C = 1\n"))
+         ("eval/tools/codemode/nested.py", "C = 1\n"), ("eval/tools/test_ctx.py", CTX))
 
 
 def expect(label, ok):
@@ -72,7 +73,8 @@ for form in ("python3 .claude/hooks/test_x.py", "python3 -I .claude/hooks/test_x
              'for t in .claude/hooks/test_*.py .claude/scripts/test_*.py; do python3 -I "$t" || exit 1; done',
              "cd .claude/hooks && python3 test_x.py", "python3 -I .claude/hooks/test_x.py 2>&1 | tail -5",
              "python3 -I .claude/hooks/test_x.py > out.txt", "make check", "make check-layer",
-             "make check check-layer"):
+             "make check check-layer", "python3 -I eval/tools/test_ctx.py",
+             'for t in .claude/hooks/test_*.py .claude/scripts/test_*.py eval/tools/test_*.py; do python3 "$t" || exit 1; done'):
     bash(f"чистая папка слоя, проход: {form!r}", form, False, cwd=ok)
 
 # `python3 test_y.sh` — расширение не того запуска: доверия нет, решает разбор текста (`bash test_x.py` прошёл бы и
@@ -200,6 +202,9 @@ if rt:
                           ({"x.pth"}, False)):
         expect(f"reviewed_test: запись {written} → {want}", rt(px, ["python3", ".claude/hooks/test_x.py"], str(ok), written)
                is want)
+    ctx = os.path.realpath(ok / "eval" / "tools" / "test_ctx.py")
+    expect("reviewed_test: тест eval/tools из чистой папки", rt(ctx, ["python3", "-I", "eval/tools/test_ctx.py"],
+                                                                   str(ok)) is True)
     sub = os.path.realpath(ok / "sub" / ".claude" / "hooks" / "test_x.py")
     expect("reviewed_test: sub/.claude/hooks — не папка слоя", not rt(sub, ["python3", "sub/.claude/hooks/test_x.py"], str(ok)))
 

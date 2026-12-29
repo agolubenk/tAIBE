@@ -208,6 +208,25 @@ export interface VpnWindow {
   total: [number, number, number]
 }
 
+/** VPN-профиль устройства (OPS-85): internal — доступ к ops/admin/queue/d4dev, internet — без доступа. */
+export type VpnProfileKind = 'internal' | 'internet'
+export type VpnProfileStatus = 'pending' | 'active' | 'failed' | 'revoking' | 'revoked'
+
+export interface VpnProfile {
+  id: number
+  agentId: string
+  label: string
+  kind: VpnProfileKind
+  status: VpnProfileStatus
+  tunnelIp: string | null
+  error: string
+  requestedBy: string
+  createdAt: number
+  updatedAt: number
+  revokedAt: number | null
+  hasConfig: boolean
+}
+
 /** GET /infra/agents/:id/vpn — только владелец. */
 export interface VpnOwnerData {
   endpoints: Array<{ ip: string; name: string; endpoint: string }>
@@ -452,4 +471,42 @@ export interface MaintenanceWindow {
   endedBy: string | null
   /** Только в списке /maintenance. */
   targetName?: string
+}
+
+/** Сигнал составного монитора «всё или ноль» (/api/emergency). */
+export interface CompositeSignal {
+  id: string
+  group: 'monitors' | 'containers' | 'agents' | 'relay'
+  label: string
+  ok: boolean
+  detail: string
+}
+
+export interface CompositeStatus {
+  ok: boolean
+  at: number
+  total: number
+  signals: CompositeSignal[]
+  down: CompositeSignal[]
+}
+
+export interface EmergencyCandidate {
+  agentId: string
+  agentName: string
+  container: string
+  state: string
+  health: string
+  stateful: boolean
+  down: boolean
+  order: number
+}
+
+export interface EmergencyJournalEntry extends Command {
+  agentName: string
+}
+
+export interface EmergencyResponse {
+  composite: CompositeStatus
+  candidates: EmergencyCandidate[]
+  journal: EmergencyJournalEntry[]
 }

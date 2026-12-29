@@ -25,3 +25,24 @@ export const columnSchema = z
   .openapi("Column");
 
 export const columnListSchema = z.array(columnSchema);
+
+export const workspaceColumnSchema = z
+  .object({
+    slug: z.string(),
+    name: z.string(),
+    isFinal: z.boolean(),
+  })
+  .openapi("WorkspaceColumn");
+
+export const workspaceColumnsSchema = z
+  .object({
+    projects: z.array(
+      z.object({
+        id: z.string(),
+        slug: z.string(),
+        name: z.string(),
+        columns: z.array(workspaceColumnSchema),
+      }),
+    ),
+  })
+  .openapi("WorkspaceColumns");

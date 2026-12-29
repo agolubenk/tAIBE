@@ -60,6 +60,27 @@ describe("getSmtpTransportOptions", () => {
     expect(options.port).toBeUndefined();
   });
 
+  it.each(["abc", "0", "-1", "65536", "587.5"])(
+    "ignores an invalid SMTP_PORT %j instead of passing it on",
+    (port) => {
+      const options = getSmtpTransportOptions({
+        SMTP_HOST: "relay.internal",
+        SMTP_PORT: port,
+      });
+
+      expect(options.port).toBeUndefined();
+    },
+  );
+
+  it("keeps a valid SMTP_PORT", () => {
+    expect(
+      getSmtpTransportOptions({
+        SMTP_HOST: "relay.internal",
+        SMTP_PORT: "65535",
+      }).port,
+    ).toBe(65535);
+  });
+
   it("defaults to encrypted delivery and keeps certificate validation enabled", () => {
     expect(getSmtpTransportOptions({ SMTP_HOST: "h" }).secure).toBe(true);
     const options = getSmtpTransportOptions({ SMTP_SECURE: "false" });

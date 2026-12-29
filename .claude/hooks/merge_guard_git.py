@@ -19,18 +19,25 @@ import subprocess
 import time
 
 import merge_guard_identity as identity
-from merge_guard_anchor import ANCHOR_KEY, ANCHOR_WRITE, git_file_findings, git_internal, ref_write, refspec_dst, remote_ref
+from merge_guard_anchor import ANCHOR_KEY, ANCHOR_WRITE, git_file_findings, git_internal, ref_write, refspec_dst, refspec_parts, remote_ref
 from merge_guard_shell import CURRENT, SUBST, expand_word, is_lost
 
 MAIN_WRITE = "запись в защищённую ветку (main, основная ветка remote) мимо PR"
 PROTECTED_BRANCHES = {"main", "master"}
 # Встроенные подкоманды: для них псевдоним не ищем (git сам не даёт псевдониму перекрыть встроенную).
-GIT_BUILTINS = set("""add am apply archive bisect blame branch bundle cat-file check-ignore checkout cherry cherry-pick
-clean clone commit config count-objects describe diff diff-tree difftool fetch for-each-ref format-patch fsck gc grep
-hash-object help init log ls-files ls-remote ls-tree maintenance merge merge-base mv notes prune pull push range-diff
-read-tree rebase reflog remote repack replace reset restore rev-list rev-parse revert rm shortlog show show-ref
-sparse-checkout stash status submodule switch symbolic-ref tag update-index update-ref var verify-commit version
-whatchanged worktree write-tree""".split())
+GIT_BUILTINS = set("""add am annotate apply archive backfill bisect blame branch bugreport bundle cat-file check-attr
+check-ignore check-mailmap check-ref-format checkout checkout-index cherry cherry-pick clean clone column commit
+commit-graph commit-tree config count-objects credential credential-cache credential-store describe diagnose diff
+diff-files diff-index diff-pairs diff-tree difftool fast-export fast-import fetch fetch-pack fmt-merge-msg
+for-each-ref for-each-repo format-patch format-rev fsck fsck-objects gc get-tar-commit-id grep hash-object help
+history hook index-pack init init-db interpret-trailers last-modified log ls-files ls-remote ls-tree mailinfo
+mailsplit maintenance merge merge-base merge-file merge-index merge-ours merge-recursive merge-subtree merge-tree
+mktag mktree multi-pack-index mv name-rev notes pack-objects pack-redundant pack-refs patch-id prune prune-packed
+pull push range-diff read-tree rebase receive-pack reflog refs remote remote-ext remote-fd repack replace replay
+repo rerere reset restore rev-list rev-parse revert rm send-pack shortlog show show-branch show-index show-ref
+sparse-checkout stage stash status stripspace submodule switch symbolic-ref tag unpack-file unpack-objects
+update-index update-ref update-server-info upload-archive upload-pack url-parse var verify-commit verify-pack
+verify-tag version whatchanged worktree write-tree""".split())
 PUSHERS = {"push", "send-pack", "http-push"}
 PUSH_ONLY = {"--force", "--force-with-lease", "--force-if-includes", "-u", "--set-upstream", "--tags", "--follow-tags",
              "--atomic", "--prune", "--delete"}  # догадка `$G $S --force`: флаг, которого у других команд почти нет
@@ -126,9 +133,9 @@ def head_blob(path, data):
 # Тесты слоя (SE-127, решение владельца A, taibe-d-se127-hooktests-1511): в их тексте — образцы защищённых команд,
 # грубый признак их не отличает от запуска. Хук пускает тест без разбора текста, только если прошли ревью его папка и
 # всё, что тесты слоя запускают и импортируют: `.claude/scripts` (dams_common), `eval/tools` (ctx_budget.py,
-# spawn_session.sh из context-threshold) — линза Claude к #419.
-LAYER_DIRS = (".claude/hooks", ".claude/scripts")
-TRUST_DIRS = LAYER_DIRS + ("eval/tools",)
+# spawn_session.sh из context-threshold) — линза Claude к #419. Тесты `eval/tools` (SE-138, TB-189) — тоже тесты слоя.
+LAYER_DIRS = (".claude/hooks", ".claude/scripts", "eval/tools")
+TRUST_DIRS = LAYER_DIRS
 PY_TEST_OPTS = {"-I", "-B", "-u"}  # `-W`, `-X`, `-m`, аргументы тоже исполняют код (категория `-W` — импорт модуля)
 FILE_MAX = 4 * 1024 * 1024
 CODE_EXT = (".py", ".pyc", ".pyo", ".pth", ".so", ".sh")  # новое имя рядом с тестом: `json.py` в той же команде
@@ -279,6 +286,49 @@ def reviewed_test(path, a, cwd, written=()):
     return bool(top) and os.path.relpath(d, top) in LAYER_DIRS and all(_trusted_dir(top, t) for t in TRUST_DIRS)
 
 
+SESSION_TOOLS = ("spawn_session.sh", "lineage.py")
+
+
+def reviewed_session_tool(path, a, cwd, written=()):
+    """Служебный запуск линии из eval/tools (spawn_session.sh, lineage.py) агентом — без разбора текста скрипта
+    (OPS-143): запуск наследника и квитанция приёма (`lineage.py ack`) агенту разрешены, а в самом тексте инструментов
+    есть защищённые для хука действия (передача Контроля, окна tmux, `--remotes`), из-за которых разбор давал отказ.
+    Как reviewed_test: только прямой запуск файла из eval/tools — `bash|sh <путь> …`, `python3 [-I] [-B] [-u] <путь> …`
+    или сам исполняемый файл, — папки слоя чисты (дерево основной ветки origin), и команда не пишет в них; остальные
+    слова передаются инструменту как есть. Иначе — обычный разбор."""
+    d, name = os.path.split(path)
+    if name not in SESSION_TOOLS:
+        return False
+    word = None
+    if name == "spawn_session.sh":
+        if a[0] in ("bash", "sh") and len(a) >= 2:
+            word = a[1]
+        elif a[0] != name:
+            return False
+    else:
+        if re.fullmatch(r"python[\d.]*", a[0]) and len(a) >= 2:
+            word = next((w for w in a[1:] if w not in PY_TEST_OPTS), None)
+            if not word:
+                return False
+        elif a[0] != name:
+            return False
+    if word is not None and path not in {os.path.realpath(os.path.join(cwd, os.path.expanduser(w)))
+                                         for w in expand_word(word, cwd)}:
+        return False
+    try:
+        near = set(os.listdir(d)) | set(d.split("/")) | {".", "..", "__pycache__"}
+    except OSError:
+        return False
+    if any(w.startswith("/") or w in near or w.endswith(CODE_EXT) for w in written):  # "/" — ANY merge_guard_files
+        return False
+    try:
+        top = git_out(d, "rev-parse", "--show-toplevel")
+    except GitTimeout:
+        return False
+    top = os.path.realpath(top) if top else ""
+    return bool(top) and os.path.relpath(d, top) == "eval/tools" and all(_trusted_dir(top, t) for t in TRUST_DIRS)
+
+
 def _trusted_dir(top, rel):
     """Папка rel репозитория top (realpath) есть, без ссылок в пути и чиста (clean_dir). Папки нет — нет доверия: тест
     взял бы её код вне репозитория (`$TAIBE_ROOT`, `$HOME/…` — инстанс HR без eval/tools, линза Claude #419, B1)."""
@@ -335,7 +385,7 @@ def hits_main(refspec, gdir):
     """Цель refspec — защищённая ветка (protected_branches). Пустая цель (`:`) — matching, маска — может задеть
     main: тоже да. Цель из `$(…)` или неизвестной переменной не видна — тоже да. `$(git branch --show-current)` и
     подобные classify_git заранее заменяет на HEAD (push в папке shell) или на SUBST (`-C` в другую папку)."""
-    dst = refspec.lstrip("+").split(":", 1)[-1]
+    dst = refspec_dst(refspec)
     if SUBST in dst or "$" in dst:
         return True
     if dst in ("HEAD", "@"):
@@ -498,5 +548,5 @@ def classify_git(a, cwd, depth=0, env_config=False, guess=False):
 def explicit_ref(refspec):
     """`src:dst` с видимым dst: не пустой, без маски `*`, не `HEAD`/`@` и без подстановки. Такой dst не меняют ни
     `remote.*.push`, ни `push.default` — белый список push с настройкой (SE-145, как у скрипта в #427)."""
-    _, sep, dst = refspec.lstrip("+").partition(":")
+    dst, sep = refspec_parts(refspec)
     return bool(sep and dst) and "*" not in dst and dst not in ("HEAD", "@") and SUBST not in dst and "$" not in dst

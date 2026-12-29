@@ -66,6 +66,7 @@ class Journal:
         self.path = path
         self.lock = threading.Lock()
         self._count = self._scan()
+        self._touch()
 
     def _scan(self) -> int:
         try:
@@ -74,9 +75,18 @@ class Journal:
         except FileNotFoundError:
             return 0
 
+    def _touch(self) -> None:
+        fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        os.close(fd)
+        try:
+            os.chmod(self.path, 0o600)
+        except OSError:
+            pass
+
     def append(self, record: dict) -> int:
         with self.lock:
-            with open(self.path, "a", encoding="utf-8") as f:
+            fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            with os.fdopen(fd, "a", encoding="utf-8") as f:
                 f.write(json.dumps(record, ensure_ascii=False) + "\n")
             self._count += 1
             return self._count

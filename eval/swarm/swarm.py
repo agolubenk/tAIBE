@@ -5,6 +5,8 @@
   python3 -I swarm.py ask "<задача>" файл1 [файл2 …]      файлы — с номерами строк
   some-cmd 2>&1 | python3 -I swarm.py ask "<задача>" -    stdin (лог, дифф)
     --model free        бесплатные провайдеры из окружения (IDEA-7), затем пул шлюза free (OpenRouter, Ollama)
+    --level confidential  задача уровня confidential: по умолчанию локальная модель, облако — с --allow-cloud
+    --allow-cloud       явное разрешение на облако для задачи уровня confidential
     --dry-run           показать, что уйдёт наружу после фильтра, без отправки
     --max-chars 60000   потолок контекста (голова + хвост)
 
@@ -95,14 +97,31 @@ def build(task, blocks, max_chars):
     return msgs, masks, cut
 
 
-def call(model, msgs, timeout, audit=None):
+def effective_model(requested, level, allow_cloud):
+    """Модель для задачи с уровнем: confidential без разрешения → только локальная (по умолчанию)."""
+    if level != "confidential" or allow_cloud:
+        return requested
+    if requested == "local" or requested.startswith("local/"):
+        return requested
+    if requested == "free":
+        return "local"
+    raise ValueError(f"облачная модель «{requested}» для confidential — только с --allow-cloud")
+
+
+def level_headers(level, allow_cloud):
+    """Заголовки шлюза, чтобы уровень задачи соблюдался и на его стороне."""
+    if level != "confidential":
+        return {}
+    return {"X-Task-Level": "confidential", **({"X-Allow-Cloud": "1"} if allow_cloud else {})}
+
+
+def call(model, msgs, timeout, headers=None, audit=None):
     with open(TOKEN_FILE, encoding="utf-8") as f:
         token = f.read().strip()
     data = json.dumps({"model": model, "messages": msgs, "temperature": 0.1, "stream": False}).encode()
-    headers = {"Content-Type": "application/json", "Authorization": f"Bearer {token}"}
-    if audit:
-        headers.update(audit)
-    req = urllib.request.Request(GW_URL, data=data, headers=headers)
+    req = urllib.request.Request(GW_URL, data=data, headers={
+        "Content-Type": "application/json", "Authorization": f"Bearer {token}",
+        **(headers or {}), **(audit or {})})
     os.makedirs(os.path.dirname(LOCK), exist_ok=True)
     with open(LOCK, "w") as lk:
         fcntl.flock(lk, fcntl.LOCK_EX)  # по одному: локальные модели не параллелим
@@ -116,8 +135,12 @@ def call(model, msgs, timeout, audit=None):
     return strip_think(msg.get("content") or ""), out.get("model", model), time.time() - t0
 
 
-def call_free(msgs, timeout, audit=None):
+def call_free(msgs, timeout, headers=None, audit=None):
     """Сначала настроенные бесплатные провайдеры (IDEA-7), затем пул шлюза free."""
+    if headers and headers.get("X-Allow-Cloud") != "1":
+        if audit is None:
+            return call("free", msgs, timeout, headers=headers)
+        return call("free", msgs, timeout, headers=headers, audit=audit)
     for p in providers.configured():
         try:
             text, model, sec = providers.call(p, msgs, timeout)
@@ -127,7 +150,9 @@ def call_free(msgs, timeout, audit=None):
             return clean, f"{p['id']}:{model}", sec
         except Exception:  # noqa: BLE001 — провайдер недоступен: идём к следующему
             continue
-    return call("free", msgs, timeout, audit) if audit else call("free", msgs, timeout)
+    if audit is None:
+        return call("free", msgs, timeout, headers=headers) if headers else call("free", msgs, timeout)
+    return call("free", msgs, timeout, headers=headers, audit=audit)
 
 
 THINK_RE = re.compile(r"(<think>|◁think▷).*?(</think>|◁/think▷)\s*", re.S)
@@ -155,6 +180,8 @@ def main():
     a.add_argument("task")
     a.add_argument("inputs", nargs="+")
     a.add_argument("--model", default="free")
+    a.add_argument("--level", choices=("public", "confidential"), default="public")
+    a.add_argument("--allow-cloud", action="store_true")
     a.add_argument("--max-chars", type=int, default=60000)
     a.add_argument("--timeout", type=int, default=300)
     a.add_argument("--dry-run", action="store_true")
@@ -176,15 +203,21 @@ def main():
         print("рой: выключен в настройках продукта (tAI-Boards → «Pipeline & evolution», swarm) — "
               "задачу делает сама сессия", file=sys.stderr)
         return 3
+    try:
+        model_in = effective_model(args.model, args.level, args.allow_cloud)
+    except ValueError as e:
+        print(f"рой: {e}", file=sys.stderr)
+        return 2
+    headers = level_headers(args.level, args.allow_cloud)
     # Журнал шлюза (IDEA-71): задача и факт маскирования — без значений ПДн.
     audit = {
         "X-Task-Id": " ".join(egress.mask(args.task)[0].split())[:120],
         "X-Masked": "1" if masks else "0",
     }
-    if args.model == "free":
-        answer, model, sec = call_free(msgs, args.timeout, audit)
+    if model_in == "free":
+        answer, model, sec = call_free(msgs, args.timeout, headers=headers, audit=audit)
     else:
-        answer, model, sec = call(args.model, msgs, args.timeout, audit)
+        answer, model, sec = call(model_in, msgs, args.timeout, headers=headers, audit=audit)
     total, bad = check_refs(answer, blocks)
     print(answer, flush=True)
     print(f"рой: {model}, {sec:.0f} с, ушло {sent} символов, маски {masks or '—'}{', обрезано' if cut else ''}; "

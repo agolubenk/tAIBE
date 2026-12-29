@@ -394,6 +394,7 @@ describe('P0: правила по бизнес-метрикам', () => {
     expect(bizSubsystem('biz_stt_stuck')).toBe('STT')
     expect(bizSubsystem('biz_tg_api_5xx_pct')).toBe('Telegram')
     expect(bizSubsystem('biz_hf_refresh_rejected')).toBe('Huntflow')
+    expect(bizSubsystem('biz_pii_mask_enforce_silent')).toBe('PII-маскер')
     expect(bizSubsystem('biz_failed')).toBeNull()
     expect(bizSubsystem('cpu_pct')).toBeNull()
     expect(isMeasuredBizMetric('biz_stt_failed_1h')).toBe(true)
@@ -420,11 +421,16 @@ describe('P0: правила по бизнес-метрикам', () => {
     const keys = new Set([...script.matchAll(/^ {2}([a-z0-9_]+(?: \| [a-z0-9_]+)*)\)/gm)].flatMap((m) => m[1]!.split(' | ')))
     expect(keys.has('hf_refresh_rejected') && keys.has('hf_refresh_errors_6h')).toBe(true)
     const p0 = BUILTIN_RULES.filter((r) => r.metric?.startsWith('biz_'))
-    expect(p0).toHaveLength(15)
-    const since: Record<string, number> = { biz_redis_queue_mem_pct: 4, biz_stt_diarization_failed_1h: 6 }
+    expect(p0).toHaveLength(17)
+    const since: Record<string, number> = {
+      biz_redis_queue_mem_pct: 4,
+      biz_stt_diarization_failed_1h: 6,
+      biz_pii_mask_enforce_silent: 7,
+      biz_pii_mask_spike: 7,
+    }
     for (const r of p0) {
       const metric = r.metric ?? ''
-      // v3 — P0 (STT, Telegram, Huntflow); v4 — Redis очередей; v6 — разметка говорящих.
+      // v3 — P0 (STT, Telegram, Huntflow); v4 — Redis очередей; v6 — разметка говорящих; v7 — PII-маскер.
       expect(r.since).toBe(since[metric] ?? 3)
       if (metric !== 'biz_failed') expect(keys.has(metric.slice('biz_'.length))).toBe(true)
       expect(metricLabel(metric)).not.toBe(metric)
