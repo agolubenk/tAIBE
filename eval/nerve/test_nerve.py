@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
+import tools_guard  # noqa: F401 — без eval/tools (выгрузка только eval/nerve) модуль пропускается
 sys.path.append(os.path.join(HERE, os.pardir, "tools"))
 
 import quorum  # noqa: E402

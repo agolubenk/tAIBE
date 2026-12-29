@@ -14,6 +14,7 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import tools_guard  # noqa: F401 — без eval/tools (выгрузка только eval/nerve) модуль пропускается
 import state_io  # noqa: E402
 
 SESSION_ENV = ("TAIBE_PRODUCT", "TAIBE_LINEAGE", "NERVE_STATE_DIR")

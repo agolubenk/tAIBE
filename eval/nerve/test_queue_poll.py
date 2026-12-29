@@ -10,6 +10,7 @@ from datetime import timedelta
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import tools_guard  # noqa: F401 — без eval/tools (выгрузка только eval/nerve) модуль пропускается
 
 import sources  # noqa: E402
 from journal import DIGEST, NERVOUS, read_from  # noqa: E402

@@ -15,6 +15,7 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import tools_guard  # noqa: F401 — без eval/tools (выгрузка только eval/nerve) модуль пропускается
 import role_watch  # noqa: E402
 import sources  # noqa: E402
 import wake  # noqa: E402

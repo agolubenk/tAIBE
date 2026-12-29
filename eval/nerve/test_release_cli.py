@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import tools_guard  # noqa: F401 — без eval/tools (выгрузка только eval/nerve) модуль пропускается
 import release_cli  # noqa: E402
 import release_doc  # noqa: E402
 import release_inbox  # noqa: E402
