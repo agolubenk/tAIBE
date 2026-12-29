@@ -845,9 +845,11 @@ class Ticker:
 
     def cycle_boundary(self, out):
         items = self.store.items()
-        if not items or self.store.items(list(OPEN_STATUSES)):
+        if not items or self.store.items(["queued", "running"]):
             return None
         cycle = self.ensure_cycle()
+        if not self.store.attempts(cycle=cycle):
+            return None
         summary = self.cycle_summary(cycle)
         cycles_dir = self.state_path("cycles")
         cycles_dir.mkdir(parents=True, exist_ok=True)
@@ -860,6 +862,10 @@ class Ticker:
         self.store.event("cycle_start", data={"cycle": new_cycle})
         for it in items:
             if it.get("note") == "закрыта на доске":
+                continue
+            if it.get("status") == "pr_open" and it.get("pr_url"):
+                # A PR waiting for its merge does not hold the round: keep it waiting in the new cycle.
+                self.store.update_item(it["key"], cycle=new_cycle)
                 continue
             self.store.update_item(it["key"], status="queued", attempts=0, cycle=new_cycle, note=None,
                                    pr_url=None, pr_state=None, pr_checked_at=None, thread_id=None, machine=None,
