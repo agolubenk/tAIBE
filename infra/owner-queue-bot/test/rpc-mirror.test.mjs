@@ -326,3 +326,23 @@ test('Q-51: RpcMirror.act snooze пишет scheduledAt в items/<id>, unsnooze 
   assert.deepEqual(back, { ok: true, confirmed: true });
   assert.equal(patches[1].params.data.scheduledAt, null);
 });
+
+test('RpcMirror: screenshots и detailedSnapshot поднимают страницу на один вызов и закрывают её', async () => {
+  const events = [];
+  const fakePage = {
+    async start() { events.push('start'); },
+    async stop() { events.push('stop'); },
+    async screenshots() { events.push('screenshots'); return [{ caption: 'График', buf: Buffer.from('x') }]; },
+    async snapshot() { events.push('snapshot'); return { dash: { kpis: [{ value: '1', label: 'x' }] } }; },
+  };
+  let profile = '';
+  const { mirror } = makeMirror(baseRoutes(), {
+    loadPage: async ({ profileDir }) => { profile = profileDir; return fakePage; },
+  });
+  const shots = await mirror.screenshots();
+  const snap = await mirror.detailedSnapshot();
+  assert.equal(shots[0].caption, 'График');
+  assert.equal(snap.dash.kpis[0].value, '1');
+  assert.deepEqual(events, ['start', 'screenshots', 'stop', 'start', 'snapshot', 'stop']);
+  assert.ok(profile.includes('oq-page-'));
+});
