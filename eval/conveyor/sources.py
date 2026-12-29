@@ -210,7 +210,8 @@ def _workspace(cfg, root):
 
 
 def move_card_to_final(cfg, root, item):
-    """Move the board card of an item to the final column (after its PR merged); idempotent."""
+    """Ask the owner's «да» to close the board card after its PR merged (a token caller is an agent on t-boards,
+    so a closing status is applied by the server on the owner's answer, not by this call)."""
     payload = item.get("payload") or {}
     task_id = payload.get("task_id")
     project = payload.get("project")
@@ -218,13 +219,13 @@ def move_card_to_final(cfg, root, item):
         return {"moved": False, "why": "в payload нет task_id/project"}
     url, workspace, key = _boards_conn(cfg, root)
     slug = final_column_slug(cfg, root, project)
-    session = {"x-t-boards-session": "conveyor"}
-    lease = _request_json("%s/api/forest/%s/leases" % (url, urllib.parse.quote(workspace)), key,
-                          method="POST", body={"taskId": task_id, "ttlSeconds": 120}, headers=session)
-    token = (lease or {}).get("fencingToken")
-    if token is None:
-        raise SourceError("t-boards: аренда карточки не выдала fencingToken")
-    _request_json("%s/api/task/status/%s" % (url, urllib.parse.quote(str(task_id))), key,
-                  method="PUT", body={"status": slug},
-                  headers={**session, "x-t-boards-fence": str(token)})
-    return {"moved": True, "column": slug}
+    pr_url = item.get("pr_url") or ""
+    body = {"action": "close_task", "targetId": task_id, "value": slug,
+            "reason": "PR влит: %s" % (pr_url or item.get("key"))}
+    if pr_url.startswith("https://github.com/agolubenk/") and ("/pull/" in pr_url or "/commit/" in pr_url):
+        body["doneRef"] = pr_url
+    else:
+        body["doneReason"] = "import"
+    approval = _request_json("%s/api/forest/%s/approvals" % (url, urllib.parse.quote(workspace)), key,
+                             method="POST", body=body, headers={"x-t-boards-session": "conveyor"})
+    return {"moved": False, "approval": (approval or {}).get("id"), "column": slug}

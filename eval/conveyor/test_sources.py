@@ -105,8 +105,9 @@ class SyncTest(unittest.TestCase):
 
 
 class MoveCardTest(unittest.TestCase):
-    def test_move_card_to_final_finds_final_column_and_puts_status(self):
-        item = {"key": "card:TB-1", "payload": {"task_id": "t1", "project": "TB"}}
+    def test_move_card_to_final_requests_owner_approval(self):
+        item = {"key": "card:TB-1", "pr_url": "https://github.com/agolubenk/tAIBE/pull/77",
+                "payload": {"task_id": "t1", "project": "TB"}}
         with mock.patch.object(sources, "secret", return_value="k"), \
                 mock.patch.object(sources, "instance_info", return_value={"boards_url": "https://b", "workspace": "w",
                                                                            "repo_root": "", "product": ""}), \
@@ -114,18 +115,16 @@ class MoveCardTest(unittest.TestCase):
                     [{"id": "p1", "slug": "TB"}],
                     {"data": {"columns": [{"id": "todo", "slug": "todo", "isFinal": False},
                                           {"id": "done", "slug": "done", "isFinal": True}]}}]), \
-                mock.patch.object(sources, "_request_json", side_effect=[{"fencingToken": 3}, {"ok": True}]) as req:
+                mock.patch.object(sources, "_request_json", return_value={"id": "ap1"}) as req:
             res = sources.move_card_to_final({}, ".", item)
-        self.assertEqual(res, {"moved": True, "column": "done"})
-        lease_args, lease_kwargs = req.call_args_list[0]
-        self.assertEqual(lease_args[0], "https://b/api/forest/w/leases")
-        self.assertEqual(lease_kwargs["method"], "POST")
-        self.assertEqual(lease_kwargs["headers"], {"x-t-boards-session": "conveyor"})
-        args, kwargs = req.call_args_list[1]
-        self.assertEqual(args[0], "https://b/api/task/status/t1")
-        self.assertEqual(kwargs["method"], "PUT")
-        self.assertEqual(kwargs["body"], {"status": "done"})
-        self.assertEqual(kwargs["headers"]["x-t-boards-fence"], "3")
+        self.assertEqual(res, {"moved": False, "approval": "ap1", "column": "done"})
+        args, kwargs = req.call_args
+        self.assertEqual(args[0], "https://b/api/forest/w/approvals")
+        self.assertEqual(kwargs["method"], "POST")
+        self.assertEqual(kwargs["body"]["action"], "close_task")
+        self.assertEqual(kwargs["body"]["targetId"], "t1")
+        self.assertEqual(kwargs["body"]["value"], "done")
+        self.assertEqual(kwargs["body"]["doneRef"], "https://github.com/agolubenk/tAIBE/pull/77")
 
     def test_move_card_without_task_id_is_noop(self):
         self.assertEqual(sources.move_card_to_final({}, ".", {"payload": {}})["moved"], False)
