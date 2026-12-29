@@ -263,6 +263,7 @@
       return;
     }
     var cols = colsSpec();
+    resetCharts();
     wsEl.style.gridTemplateColumns = cols.map(function(c){ return c.size; }).join(' ');
     var single = state.view === 'split' && state.layout === 'single';
     if (!currentId && vis.length && !single) currentId = vis[0].id;
@@ -276,6 +277,7 @@
     }).join('');
 
     bindWorkspace();
+    mountCharts(wsEl);
   }
 
   function listHtml(vis){
@@ -1178,6 +1180,17 @@
         toast('Настройки сброшены', { kind:'info' });
       });
     });
+    pageEl.querySelectorAll('[data-split-status]').forEach(function (sel) {
+      sel.addEventListener('change', function () { state.splitStatus = sel.value; save(); renderAll(); });
+    });
+    pageEl.querySelectorAll('[data-split-cards]').forEach(function (sel) {
+      sel.addEventListener('change', function () { state.splitCards = sel.value; save(); renderAll(); });
+    });
+    var sessBox = pageEl.querySelector('#pult-sess');
+    if (sessBox) {
+      sessBox.addEventListener('toggle', function () { pultSessSaveOpen(sessBox.open); if (sessBox.open) loadSessions(); });
+      if (sessBox.open) loadSessions();
+    }
     mountCharts(pageEl);
   }
 
@@ -1428,7 +1441,7 @@
 
   applyTheme(); renderPickers(); renderNotifs(); renderAll();
   /* ── живой слой «Пульта»: данные очереди вместо примеров прототипа ── */
-  var LIVE = { items: [], checks: {}, work: [], products: [], files: {}, prs: null, loaded: false, loading: false, again: false, err: false, hashDone: false };
+  var LIVE = { items: [], checks: {}, work: [], products: [], files: {}, prs: null, loaded: false, loading: false, again: false, err: false, hashDone: false, sessions: null, sessAt: 0, sessTag: '', sessErr: false, sessSeq: 0, defaultProduct: 'hr-helper', wsProduct: {} };
   var DAY = 86400000;
 
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -1626,7 +1639,11 @@
   }
   function workTracks() {
     var map = {};
-    LIVE.work.forEach(function (w) { if (w && w.data && w.data.kind === 'track') map[w.id] = w.data.name || w.id; });
+    LIVE.work.forEach(function (w) {
+      if (!w || !w.data || w.data.kind !== 'track') return;
+      var m = /^track-([a-z][a-z0-9-]{0,29})$/.exec(w.id);
+      map[m ? m[1] : w.id] = w.data.name || w.id;
+    });
     return map;
   }
   function answersInfo() {
@@ -2335,7 +2352,10 @@
       ((res[1] && res[1].docs) || []).forEach(function (c) { LIVE.checks[c.id] = c.data || {}; });
       LIVE.work = (res[2] && res[2].docs) || [];
       var prods = (res[3] && Array.isArray(res[3].products) ? res[3].products : []);
-      PRODUCTS = prods.map(function (p) { return { id: p.slug, name: p.name || p.slug }; });
+      LIVE.defaultProduct = res[3] && typeof res[3].default === 'string' ? res[3].default : 'hr-helper';
+      PRODUCTS = prods.map(function (p) { return { id: p.slug, name: p.name || p.slug, boards: Array.isArray(p.boards) ? p.boards : [] }; });
+      LIVE.wsProduct = {};
+      PRODUCTS.forEach(function (p) { (p.boards || []).forEach(function (ws) { LIVE.wsProduct[ws] = p.id; }); });
       var ids = PRODUCTS.map(function (p) { return p.id; });
       if (!Array.isArray(state.products) || !state.products.length) state.products = ids.slice();
       state.products = state.products.filter(function (id) { return ids.indexOf(id) !== -1; });
@@ -2642,18 +2662,454 @@
     });
   }
 
+  /* ── «Ход работ»: строки, карточки t-boards, разрезы, сессии — паритет с классикой ── */
+  var PULT_TB_URL = 'https://d4dev.admin.hrhelper.space';
+  var PULT_CARD_KEY = /^([A-Z][A-Z0-9]{0,15})-\d{1,7}$/;
+  var PULT_CARD_WS = /^[a-z0-9][a-z0-9-]{0,59}$/;
+  var PULT_CARD_DONE = /^(закрыто|выполненные|завершённые|done|closed)$/i;
+  var PULT_CARD_REVIEW = /^(на ревью|in-review)$/i;
+  function pPlural(n, one, few, many) {
+    var a = n % 10, b = n % 100;
+    return a === 1 && b !== 11 ? one : a >= 2 && a <= 4 && (b < 12 || b > 14) ? few : many;
+  }
+  function pultCleanCards(list) {
+    if (!Array.isArray(list)) return [];
+    var seen = {};
+    return list.slice(0, 150).map(function (c) {
+      if (!c || typeof c !== 'object') return null;
+      var board = typeof c.key === 'string' && PULT_CARD_KEY.test(c.key) && typeof c.ws === 'string' && PULT_CARD_WS.test(c.ws);
+      var old = !board && typeof c.id === 'string' && /^[0-9a-f]{32}$/.test(c.id);
+      var uid = board ? c.ws + '/' + c.key : old ? c.id : '';
+      if (!uid || seen[uid]) return null;
+      seen[uid] = 1;
+      var st = typeof c.st === 'string' ? c.st : '';
+      return {
+        key: board ? c.key : '', ws: board ? c.ws : '', archived: old,
+        t: typeof c.t === 'string' ? c.t : '', k: c.k === 'bug' ? 'bug' : 'task',
+        s: typeof c.s === 'string' ? c.s : '', st: st,
+        c: typeof c.c === 'string' ? c.c : '', mark: typeof c.mark === 'string' ? c.mark : '',
+        closed: c.closed === true || PULT_CARD_DONE.test(st),
+        review: c.review === true || PULT_CARD_REVIEW.test(st)
+      };
+    }).filter(Boolean);
+  }
+  function pultRow(w) {
+    var d = w.data || {};
+    return {
+      id: w.id, product: w.product || '', title: String(d.title || w.id), track: d.track || '',
+      status: d.status || 'planned', who: d.who || '', ver: d.ver || '',
+      planStart: d.planStart || '', planEnd: d.planEnd || '', basePlanEnd: d.basePlanEnd || '',
+      start: d.start || '', end: d.end || '', note: d.note || '', eta: d.eta || '',
+      milestone: d.milestone === true, cards: pultCleanCards(d.cards)
+    };
+  }
+  function pultRows() { return workRows().map(pultRow); }
+  function pDiffD(a, b) { return Math.round((a - b) / DAY); }
+  function pPlanEndOf(w) { return parseYmd(w.basePlanEnd || w.planEnd) || null; }
+  function pLagOf(w, today) {
+    var pe = pPlanEndOf(w); if (!pe) return null;
+    var e = parseYmd(w.end);
+    if (e) return pDiffD(e, pe);
+    if (w.status === 'done') return today > pe ? null : 0;
+    return today > pe ? pDiffD(today, pe) : 0;
+  }
+  function pEtaLate(w) {
+    var pe = parseYmd(w.planEnd), eta = parseYmd(w.eta);
+    return w.status !== 'done' && pe && eta && eta > pe ? pDiffD(eta, pe) : 0;
+  }
+  function pStateOf(w) { return w.status === 'done' ? 'done' : (w.status === 'doing' || w.status === 'taken') ? 'doing' : w.status === 'blocked' ? 'blocked' : 'planned'; }
+  function pFmtD(ts) { return ts ? fmtDayShort(ts) : '—'; }
+  function pRangeText(a, b) {
+    var x = parseYmd(a), y = parseYmd(b);
+    if (!x && !y) return '—';
+    if (!y || (x && x === y)) return pFmtD(x || y);
+    if (!x) return 'до ' + pFmtD(y);
+    return pFmtD(x) + ' – ' + pFmtD(y);
+  }
+  function pultTrackName(id) { var t = workTracks(); return t[id] || id || '—'; }
+  function pultBoards() {
+    var out = {};
+    LIVE.work.forEach(function (w) {
+      var d = w && w.data;
+      if (!d || d.kind !== 'boards' || typeof d.ws !== 'string') return;
+      if (!out[d.ws] || String(d.at || '') > String(out[d.ws].at || '')) out[d.ws] = d;
+    });
+    return out;
+  }
+  function pultHasSectors(boards) {
+    return Object.keys(boards).some(function (ws) { return Array.isArray(boards[ws].sectors) && boards[ws].sectors.length > 0; });
+  }
+  function pultSectors(boards) {
+    var at = {};
+    Object.keys(boards).forEach(function (ws) {
+      (boards[ws].sectors || []).forEach(function (s, i) {
+        if (!s || typeof s.id !== 'string') return;
+        (Array.isArray(s.keys) ? s.keys : []).forEach(function (k) {
+          var id = ws + '/' + k;
+          if (!at[id]) at[id] = { id: ws + '#' + s.id, name: String(s.name || s.id), order: i };
+        });
+      });
+    });
+    return at;
+  }
+  function pultProjectName(boards, ws, slug) {
+    var b = boards[ws], list = b && Array.isArray(b.projects) ? b.projects : [];
+    for (var i = 0; i < list.length; i++) if (list[i] && list[i].slug === slug && list[i].name) return slug + ' · ' + list[i].name;
+    return slug;
+  }
+  function pultRowProduct(w) {
+    var def = LIVE.defaultProduct || 'hr-helper', boards = LIVE.wsProduct || {};
+    var prefix = '';
+    PRODUCTS.forEach(function (p) {
+      if (p.id === def || typeof w.id !== 'string') return;
+      if (w.id.indexOf('w-' + p.id + '-') === 0 || w.id.indexOf(p.id + '-w-') === 0) prefix = p.id;
+    });
+    if (prefix) return prefix;
+    var p = '';
+    (w.cards || []).forEach(function (c) {
+      var q = c.ws ? boards[c.ws] : '';
+      if (!q) return;
+      if (p && q !== p) { p = '~'; return; }
+      if (p !== '~') p = q;
+    });
+    return p && p !== '~' ? p : (w.product || def);
+  }
+  function pultCardStats() {
+    var d = null;
+    LIVE.work.forEach(function (w) {
+      var x = w && w.data;
+      if (!x || x.kind !== 'stats') return;
+      if (!d || w.id === 'cards-stats') d = x;
+    });
+    if (!d) return null;
+    function n(v) { v = Number(v); return isFinite(v) && v >= 0 ? Math.min(Math.round(v), 1e6) : 0; }
+    function pick(o, keys) { var r = {}; keys.forEach(function (k) { r[k] = n(o && o[k]); }); return r; }
+    var hist = Array.isArray(d.history) ? d.history.filter(function (h) { return h && typeof h.d === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(h.d); })
+      .slice(-400).map(function (h) { return { d: h.d, bugs: n(h.bugs), tasks: n(h.tasks), inPlan: n(h.inPlan) }; }) : [];
+    return {
+      at: typeof d.at === 'string' ? d.at.slice(0, 30) : '',
+      bugs: pick(d.bugs, ['critical', 'high', 'medium', 'low', 'none']),
+      tasks: pick(d.tasks, ['P0', 'P1', 'P2', 'P3', 'none']),
+      inPlan: n(d.inPlan), notInPlan: n(d.notInPlan), halfBaked: n(d.halfBaked), history: hist
+    };
+  }
+  /* Карточки t-boards по продуктам, внутри продукта — по разрезу project/sector/track (как cardsBy классики). */
+  function pultCardsBy(rows, how, boards, today) {
+    var seen = {}, list = [], sectorOf = how === 'sector' ? pultSectors(boards) : null, ymdToday = ymd(today);
+    function tally() { return { c: { closed: 0, review: 0, open: 0 }, total: 0, due: 0 }; }
+    function bump(t, x) { t.total++; t.c[x.closed ? 'closed' : x.review ? 'review' : 'open']++; if (x.due) t.due++; }
+    function byTotal(a, b) { return (a.id === '~') - (b.id === '~') || b.total - a.total || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0); }
+    rows.forEach(function (w) {
+      var home = pultRowProduct(w), pe = w.basePlanEnd || w.planEnd;
+      var due = typeof pe === 'string' && !!pe && pe.slice(0, 10) <= ymdToday;
+      (w.cards || []).forEach(function (c) {
+        if (c.archived || !c.ws || !c.key) return;
+        var uid = c.ws + '/' + c.key, x = seen[uid];
+        if (x) { x.due = x.due || due; return; }
+        var g = null;
+        if (how === 'project') {
+          var m = PULT_CARD_KEY.exec(c.key), slug = m ? m[1] : c.key;
+          g = { id: c.ws + '/' + slug, name: pultProjectName(boards, c.ws, slug) };
+        } else if (how === 'sector') {
+          var s = sectorOf[c.ws + '/' + c.key];
+          g = s ? { id: s.id, name: s.name } : { id: '~', name: 'Вне секторов' };
+        } else if (how === 'track') {
+          g = { id: w.track || '~', name: pultTrackName(w.track) };
+        }
+        var p = c.ws && LIVE.wsProduct && LIVE.wsProduct[c.ws] ? LIVE.wsProduct[c.ws] : home;
+        x = seen[uid] = { p: p, g: g, due: due, closed: !!c.closed, review: !!c.review };
+        list.push(x);
+      });
+    });
+    var prods = {}, out = [];
+    list.forEach(function (x) {
+      var p = prods[x.p];
+      if (!p) { p = prods[x.p] = Object.assign(tally(), { id: x.p, name: prodName(x.p), groups: [], at: {} }); out.push(p); }
+      bump(p, x);
+      if (!x.g) return;
+      var g = p.at[x.g.id];
+      if (!g) { g = p.at[x.g.id] = Object.assign(tally(), { id: x.g.id, name: x.g.name }); p.groups.push(g); }
+      bump(g, x);
+    });
+    out.forEach(function (p) { delete p.at; p.groups.sort(byTotal); });
+    return out.sort(byTotal);
+  }
+  function pultWorkData() {
+    var rows = pultRows(), now = Date.now(), today = startOfDay(now);
+    var states = { done: 0, doing: 0, blocked: 0, planned: 0 };
+    rows.forEach(function (w) { states[pStateOf(w)]++; });
+    var lag = { late: 0, days: 0, closedLate: 0, onTime: 0 };
+    rows.forEach(function (w) {
+      var l = pLagOf(w, today);
+      if (l === 0) { lag.onTime++; return; }
+      if (l == null) return;
+      if (pStateOf(w) === 'done' || parseYmd(w.end)) { if (l > 0) lag.closedLate++; }
+      else if (l > 0) { lag.late++; lag.days += l; }
+    });
+    var ms = rows.filter(function (w) { return w.milestone; });
+    var pr = null;
+    if (LIVE.prs && !LIVE.prs.none && !LIVE.prs.error) pr = pPrPoints(Array.isArray(LIVE.prs.prs) ? LIVE.prs.prs : [], now);
+    var cp = { dated: 0, undated: 0, owner: 0 };
+    rows.forEach(function (w) {
+      (w.cards || []).forEach(function (c) {
+        if (c.closed || c.archived) return;
+        if (w.who === 'owner') cp.owner++;
+        else if (w.planEnd) cp.dated++;
+        else cp.undated++;
+      });
+    });
+    var owner = ownerChartData(periodRange()).summary;
+    return {
+      rows: rows, now: now, today: today, cards: pultCardStats(), boards: pultBoards(),
+      owner: owner, states: states, lag: lag, ms: ms,
+      msDone: ms.filter(function (w) { return w.status === 'done'; }).length,
+      pr: pr, cp: cp
+    };
+  }
+  function pultKpiTiles(d) {
+    var tiles = [];
+    tiles.push({ k: 'Ваша очередь', v: d.owner.done + '<small>из ' + d.owner.total + '</small>', d: 'закрыто · ждут вас ' + Math.max(0, d.owner.total - d.owner.done) });
+    tiles.push({ k: 'Задачи агентов', v: d.states.done + '<small>из ' + d.rows.length + '</small>', d: 'сделано · в работе ' + d.states.doing + ' · ждут ' + d.states.blocked + ' · в плане ' + d.states.planned });
+    tiles.push({ k: 'Просрочено сейчас', v: d.lag.late + '<small>строк</small>', d: 'в сумме +' + d.lag.days + ' дн. · ещё ' + d.lag.closedLate + ' закрыто с опозданием' });
+    tiles.push({ k: 'Медиана ожидания мёржа', v: (d.pr && d.pr.median ? pFmt(d.pr.median, 1) : '—') + '<small>ч</small>', d: d.pr ? 'PR за 7 дней: ' + d.pr.merged7 : 'нет данных GitHub' });
+    tiles.push({ k: 'Вехи', v: d.msDone + '<small>из ' + d.ms.length + '</small>', d: 'вех достигнуто' });
+    if (d.cards) {
+      var b = d.cards.bugs, t = d.cards.tasks;
+      tiles.push({ k: 'Ошибок открыто на досках', v: String(b.critical + b.high + b.medium + b.low + b.none), d: 'critical ' + b.critical + ' · high ' + b.high + ' · medium ' + b.medium + ' · low ' + b.low });
+      tiles.push({ k: 'Задач открыто на досках', v: String(t.P0 + t.P1 + t.P2 + t.P3 + t.none), d: 'P0 ' + t.P0 + ' · P1 ' + t.P1 + ' · P2 ' + t.P2 + ' · P3 ' + t.P3 });
+    }
+    if (d.cp.dated + d.cp.undated + d.cp.owner) {
+      tiles.push({ k: 'Открытых карточек со сроком', v: d.cp.dated + '<small>из ' + (d.cp.dated + d.cp.undated + d.cp.owner) + '</small>', d: 'без срока ' + d.cp.undated + ' · ждут вашего решения ' + d.cp.owner + (d.cards ? ' · вне плана ' + d.cards.notInPlan : '') });
+    }
+    return tiles;
+  }
+  function pultKpiHtml(tiles) {
+    return '<div class="kpis">' + tiles.map(function (t) {
+      return '<div class="kpi"><div class="k">' + esc(t.k) + '</div><div class="v">' + t.v + '</div><div class="d">' + esc(t.d) + '</div></div>';
+    }).join('') + '</div>';
+  }
+  function pultSplitSelect(attr, val, hasSectors) {
+    var opts = [['project', 'по проектам t-boards'], ['sector', 'по секторам t-boards' + (hasSectors ? '' : ' — карты ещё нет')], ['track', 'по блокам (направлениям)'], ['product', 'только продукты']];
+    return '<label class="pick">Разрез <select class="pult-pick" ' + attr + '>' + opts.map(function (o) {
+      return '<option value="' + o[0] + '"' + (val === o[0] ? ' selected' : '') + (o[0] === 'sector' && !hasSectors ? ' disabled' : '') + '>' + esc(o[1]) + '</option>';
+    }).join('') + '</select></label>';
+  }
+  function pultStatusHtml(d, how) {
+    var r = pultCardsBy(d.rows, how, d.boards, d.today);
+    var total = 0, closed = 0, due = 0;
+    r.forEach(function (p) { total += p.total; closed += p.c.closed; due += p.due; });
+    var legend = '<div class="chart-legend"><span><i style="background:var(--done)"></i>закрыто</span><span><i style="background:var(--deploy)"></i>на ревью — ждёт вашего «да»</span><span><i style="background:var(--line)"></i>открыто</span><span><i class="tick"></i>по плану закрыто к сегодня</span></div>';
+    if (!total) return { html: legend + '<div class="empty">К задачам агентов карточки t-boards ещё не прикреплены.</div>', total: total, closed: closed, due: due };
+    function rowHtml(x, sub) {
+      var c = x.c, late = c.closed < x.due;
+      function pct(v) { return (v * 100 / Math.max(1, x.total)).toFixed(1) + '%'; }
+      var tip = x.name + ' · закрыто ' + c.closed + ' из ' + x.total + (c.review ? ' · на ревью ' + c.review : '') + ' · открыто ' + c.open + ' · по плану к сегодня ' + x.due + (late ? ' — отстаём на ' + (x.due - c.closed) : '');
+      return '<div class="hb ' + (sub ? 'hb-sub' : 'hb-prod') + '" title="' + esc(tip) + '">' +
+        '<span class="hb-name">' + esc(x.name) + '</span>' +
+        '<div class="hb-bar rd">' + (c.closed ? '<span style="width:' + pct(c.closed) + ';background:var(--done)"></span>' : '') +
+        (c.review ? '<span style="width:' + pct(c.review) + ';background:var(--deploy)"></span>' : '') +
+        (x.due ? '<i class="rd-plan" style="left:' + pct(x.due) + '"></i>' : '') + '</div>' +
+        '<span class="hb-val' + (late ? ' is-late' : '') + '">' + c.closed + ' из ' + x.total + ' · план ' + x.due + '</span></div>';
+    }
+    var html = legend + '<div class="hbars">' + r.map(function (p) {
+      return rowHtml(p, false) + (how === 'product' ? '' : (p.groups || []).map(function (g) { return rowHtml(g, true); }).join(''));
+    }).join('') + '</div>';
+    var bare = d.rows.filter(function (w) { return !(w.cards || []).some(function (c) { return c.ws && !c.archived; }); }).length;
+    if (bare) html += '<p class="empty">Без карточек t-boards: ' + bare + ' ' + pPlural(bare, 'задача', 'задачи', 'задач') + ' — в готовность не входят.</p>';
+    return { html: html, total: total, closed: closed, due: due };
+  }
+  function pultCardsChartHtml(d, how) {
+    var r = pultCardsBy(d.rows, how, d.boards, d.today);
+    var KS = [['closed', 'закрыто', 'var(--done)'], ['review', 'на ревью — ждёт вашего «да»', 'var(--deploy)'], ['open', 'открыто', 'var(--line)']];
+    var legend = '<div class="chart-legend">' + KS.map(function (k) { return '<span><i style="background:' + k[2] + '"></i>' + esc(k[1]) + '</span>'; }).join('') + '</div>';
+    if (!r.length) return legend + '<div class="empty">К строкам плана карточки ещё не прикреплены.</div>';
+    var max = 1;
+    r.forEach(function (p) { if (p.total > max) max = p.total; });
+    function rowHtml(x, sub) {
+      var segs = KS.filter(function (k) { return x.c[k[0]] > 0; }).map(function (k) {
+        return '<span style="flex:' + x.c[k[0]] + ' 1 0;background:' + k[2] + '" title="' + esc(x.name + ': ' + k[1] + ' — ' + x.c[k[0]] + ' из ' + x.total) + '"></span>';
+      }).join('');
+      var tip = x.name + ' · закрыто ' + x.c.closed + ' из ' + x.total + (x.c.review ? ' · на ревью ' + x.c.review : '') + ' · открыто ' + x.c.open;
+      return '<div class="hb ' + (sub ? 'hb-sub' : 'hb-prod') + '" title="' + esc(tip) + '">' +
+        '<span class="hb-name">' + esc(x.name) + '</span>' +
+        '<div class="hb-bar"><div class="hb-stack" style="width:' + Math.max(4, x.total * 100 / max).toFixed(1) + '%">' + segs + '</div></div>' +
+        '<span class="hb-val">' + x.c.closed + ' из ' + x.total + '</span></div>';
+    }
+    return legend + '<div class="hbars">' + r.map(function (p) {
+      return rowHtml(p, false) + (how === 'product' ? '' : (p.groups || []).map(function (g) { return rowHtml(g, true); }).join(''));
+    }).join('') + '</div>';
+  }
+  function pultCardsTrend(d) {
+    var st = d.cards;
+    if (!st || !Array.isArray(st.history) || st.history.length < 2) return '';
+    var h = st.history.slice().sort(function (a, b) { return a.d < b.d ? -1 : 1; });
+    var spec = {
+      kind: 'line', label: 'Открытые карточки t-boards по дням сверок', days: h.map(function (x) { return parseYmd(x.d); }),
+      todayIdx: -1, height: 200, series: [
+        { name: 'Ошибки', color: 'var(--deploy)', vals: h.map(function (x) { return x.bugs; }) },
+        { name: 'Задачи', color: 'var(--done)', vals: h.map(function (x) { return x.tasks; }) }
+      ],
+      extra: function (j) { return h[j].inPlan ? 'в плане: ' + h[j].inPlan : ''; }
+    };
+    return '<div class="cards-trend"><p class="sub">Незакрытые карточки t-boards (включая «на ревью») в дни сверок — из сводки, которую агенты обновляют при каждой сверке с досками.</p>' +
+      chartHost(spec) + chartLegend([{ t: 'Ошибки открыты', c: 'var(--deploy)' }, { t: 'Задачи открыты', c: 'var(--done)' }]) + '</div>';
+  }
+  function pultPrBlock(d) {
+    var prSrc = LIVE.prs;
+    if (!prSrc) return { html: '<div class="empty">Загружаю PR из GitHub…</div>', median: '—', merged7: 0 };
+    if (prSrc.none) return { html: '<div class="empty">PR другого продукта — источник только у HR.</div>', median: '—', merged7: 0 };
+    if (prSrc.error) return { html: '<div class="empty">Нет данных GitHub: ' + esc(prSrc.error) + '</div>', median: '—', merged7: 0 };
+    var pr = pPrPoints(Array.isArray(prSrc.prs) ? prSrc.prs : [], d.now);
+    var median = pr.median ? pFmt(pr.median, 1) : '—';
+    if (!pr.pts.length) return { html: '<div class="empty">За 7 дней PR не было.</div>', median: median, merged7: pr.merged7, pr: pr };
+    var sc = pPrCap(pr.pts);
+    var x0 = Math.min.apply(null, pr.pts.map(function (p) { return pDayOf(p.c.getTime()); }));
+    var spec = {
+      kind: 'scatter', label: 'Время от открытия PR до мёржа, часы; шкала до 36 ч, дольше — на верхней линии',
+      points: pr.pts, yMax: sc.ymax, over: sc.over, height: 240, x0: x0, x1: d.today + DAY
+    };
+    var html = chartHost(spec) + chartLegend([
+      { t: 'PR из этой очереди', c: 'var(--done)' },
+      { t: 'PR других сессий', c: 'var(--accent)' },
+      sc.over ? { t: '▲ дольше 36 ч — на верхней линии' } : null
+    ]);
+    return { html: html, median: median, merged7: pr.merged7, pr: pr };
+  }
+  function pultTqBlock() {
+    var tqDoc = LIVE.work.filter(function (w) { return w.id === 'task-queue' && w.data && w.data.kind === 'taskqueue'; })[0];
+    if (!tqDoc) return '<div class="empty">Очередь задач ещё не пересчитана — документ work/task-queue.</div>';
+    var v = tqDoc.data.version, items = Array.isArray(tqDoc.data.items) ? tqDoc.data.items.slice(0, 8) : [];
+    var head = v && v.number
+      ? '<div class="set-row2"><span>Номер версии Lavaeon</span><span class="ver-badge g">' + esc(v.number) + '</span></div>'
+      : '<div class="empty">Версионирование не задано.</div>';
+    var list = items.length ? '<table class="tbl"><thead><tr><th class="num">#</th><th>Карточка</th><th class="num">Вес</th><th>Срок</th></tr></thead><tbody>' +
+      items.map(function (c, i) { return '<tr><td class="num">' + (i + 1) + '</td><td>' + esc((c.key || '') + ' ' + (c.t || '')) + '</td><td class="num">' + esc(String(c.w == null ? '—' : c.w)) + '</td><td class="num">' + (c.due ? esc(fmtDayShort(parseYmd(c.due))) : '—') + '</td></tr>'; }).join('') +
+      '</tbody></table>' : '<div class="empty">Открытых карточек в очереди нет.</div>';
+    return head + list;
+  }
+  /* «Сессии» — снимок сессий Mac (GET /sessions), та же разметка, что в классике (sessions-pure.ts). */
+  var PULT_SESS_URL = '/api/oq/v1/sessions', PULT_SESS_OPEN = 'pult-sess-open';
+  var PULT_SESS_STATUS = { busy: 'работает', idle: 'простаивает', waiting: 'ждёт ввода', shell: 'оболочка' };
+  var PULT_SESS_ACK = { ack: 'наследник принял', wait: 'ждёт приёма', gone: 'предшественник закрыт' };
+  function pultSessOpen() { try { return localStorage.getItem(PULT_SESS_OPEN) === '1'; } catch (e) { return false; } }
+  function pultSessSaveOpen(on) { try { if (on) localStorage.setItem(PULT_SESS_OPEN, '1'); else localStorage.removeItem(PULT_SESS_OPEN); } catch (e) { /* хранилище недоступно */ } }
+  function pultSessNum(v) { return typeof v === 'number' && isFinite(v) ? v : null; }
+  function pultSessHM(sec, offMin) {
+    sec = pultSessNum(sec);
+    if (sec === null) return '';
+    var m = Math.floor(sec / 60 + (offMin || 0)), h = ((Math.floor(m / 60) % 24) + 24) % 24, mm = ((m % 60) + 60) % 60;
+    return (h < 10 ? '0' : '') + h + ':' + (mm < 10 ? '0' : '') + mm;
+  }
+  function pultSessBar(ctx) {
+    ctx = pultSessNum(ctx);
+    if (ctx === null || ctx < 0) return null;
+    return { pct: Math.round(Math.min(ctx, 1) * 100), label: Math.round(ctx * 100) + ' %', warn: ctx >= 0.85 };
+  }
+  function pultSessFresh(view, nowMs) {
+    var at = view && typeof view.at === 'string' ? Date.parse(view.at) : NaN;
+    if (!isFinite(at)) return { state: 'none', at: null };
+    return { state: nowMs - at > 600000 ? 'stale' : 'ok', at: Math.floor(at / 1000) };
+  }
+  function pultSessCount(view) {
+    var n = 0;
+    ((view && view.products) || []).forEach(function (p) {
+      (p.roles || []).forEach(function (r) { (r.chain || []).forEach(function (s) { if (!s.end) n++; }); });
+      n += (p.other || []).length;
+    });
+    return n;
+  }
+  function pultSessSessionHtml(s, offMin) {
+    var bar = pultSessBar(s.ctx), who = s.name || s.line || 'сессия', meta = [];
+    if (s.end) meta.push('закрыта ' + pultSessHM(s.end, offMin));
+    else if (PULT_SESS_STATUS[s.status]) meta.push(PULT_SESS_STATUS[s.status] + (s.t1 ? ' с ' + pultSessHM(s.t1, offMin) : ''));
+    if (s.t0 && !s.end) meta.push('с ' + pultSessHM(s.t0, offMin));
+    if (s.sub > 0) meta.push(s.sub + ' ' + pPlural(s.sub, 'субагент', 'субагента', 'субагентов'));
+    return '<div class="sess-s' + (s.end ? ' is-end' : '') + (s.status === 'busy' && !s.end ? ' is-busy' : '') + '">' +
+      '<div class="sess-sh"><span class="sess-who" title="' + esc(s.line || '') + '">' + esc(who) + '</span>' +
+      '<span class="sess-meta">' + esc(meta.join(' · ')) + '</span></div>' +
+      (bar
+        ? '<div class="sess-bar' + (bar.warn ? ' is-warn' : '') + '" role="img" aria-label="Контекст ' + bar.label + ' от точки сжатия"><span style="width:' + bar.pct + '%"></span><i></i></div>' +
+          '<span class="sess-pct">' + bar.label + '</span>'
+        : '<span class="sess-pct sess-none">контекст: нет данных</span>') +
+      '</div>';
+  }
+  function pultSessHealth(p, nowMs) {
+    var at = p && typeof p.at === 'string' ? Date.parse(p.at) : NaN;
+    if (!isFinite(at) || nowMs - at > 7200000) return '<p class="sess-health is-none">сессии: нет данных</p>';
+    var counts = {}, n = 0;
+    (p.roles || []).forEach(function (r) {
+      var live = (r.chain || []).filter(function (s) { return !s.end; }).length;
+      if (live) { counts[r.role] = (counts[r.role] || 0) + live; n += live; }
+    });
+    var other = (p.other || []).length, keys = Object.keys(counts).sort(), parts = [];
+    keys.forEach(function (k) { parts.push('<span class="' + (counts[k] > 2 ? 'is-over' : '') + '">' + esc(k) + ' → ' + counts[k] + '</span>'); });
+    if (other) parts.push('<span class="is-unknown">без роли → ' + other + '</span>');
+    return '<p class="sess-health">сессии: ' + (parts.length ? parts.join(' · ') : 'нет живых') + '</p>';
+  }
+  function pultSessHand(h, offMin) {
+    var t = ['передача ' + pultSessHM(h.at, offMin)];
+    if (h.why === 'ctx') t.push('порог контекста');
+    if (PULT_SESS_ACK[h.ack]) t.push(PULT_SESS_ACK[h.ack]);
+    return '<div class="sess-hand' + (h.ack === 'wait' ? ' is-wait' : '') + '">↓ ' + esc(t.join(' · ')) + '</div>';
+  }
+  function pultSessRoleHtml(r, offMin) {
+    var chain = r.chain || [], hand = r.hand || [], out = '';
+    chain.forEach(function (s, i) { if (i) out += hand[i - 1] ? pultSessHand(hand[i - 1], offMin) : ''; out += pultSessSessionHtml(s, offMin); });
+    var card = r.card ? '<span class="sess-card"' + (r.cardAt ? ' title="задание ' + esc(pultSessHM(r.cardAt, offMin)) + '"' : '') + '>' + esc(r.card) + '</span>' : '';
+    return '<li class="sess-role"><div class="sess-rh"><b>' + esc(r.role) + '</b>' + card + '</div>' + out + '</li>';
+  }
+  function pultSessionsHtml(view, nowMs, offMin) {
+    if (pultSessFresh(view, nowMs).state === 'none') return '<p class="sec-note">Нет данных: Mac ещё не прислал снимок сессий.</p>';
+    var html = '';
+    (view.products || []).forEach(function (p) {
+      var fresh = pultSessFresh(p, nowMs), roles = p.roles || [], other = p.other || [];
+      var coord = roles.filter(function (r) { return r.role === 'coord'; })[0];
+      var rest = roles.filter(function (r) { return r !== coord; }).map(function (r) { return pultSessRoleHtml(r, offMin); }).join('');
+      html += '<div class="sess-prod' + (fresh.state === 'ok' ? '' : ' is-stale') + '"><h3>' + esc(p.slug) +
+        ' <span class="sess-asof">снимок ' + pultSessHM(fresh.at, offMin) + '</span></h3>';
+      if (fresh.state !== 'ok') html += '<p class="sess-stale">Нет данных с ' + (pultSessHM(fresh.at, offMin) || '—') + ' — Mac не на связи, ниже последний снимок.</p>';
+      html += pultSessHealth(p, nowMs);
+      if (coord) html += '<ul class="sess-tree">' + pultSessRoleHtml(coord, offMin).replace(/<\/li>$/, rest ? '<ul class="sess-tree">' + rest + '</ul></li>' : '</li>') + '</ul>';
+      else if (rest) html += '<ul class="sess-tree">' + rest + '</ul>';
+      if (other.length) html += '<h4>Сессии без роли</h4><div class="sess-other">' + other.map(function (s) { return pultSessSessionHtml(s, offMin); }).join('') + '</div>';
+      if (!roles.length && !other.length) html += '<p class="sec-note">Сессий нет.</p>';
+      html += '</div>';
+    });
+    return html;
+  }
+  function pultSessBodyHtml() {
+    if (LIVE.sessions) return pultSessionsHtml(LIVE.sessions, Date.now(), -new Date().getTimezoneOffset());
+    return '<p class="sec-note">' + (LIVE.sessErr ? 'Не удалось загрузить сессии — повтор через минуту.' : 'Загрузка…') + '</p>';
+  }
+  function paintSessions() {
+    var body = document.getElementById('pult-sess-body'), cnt = document.getElementById('pult-sess-count');
+    if (!body) return;
+    body.innerHTML = pultSessBodyHtml();
+    if (cnt) cnt.textContent = LIVE.sessions && LIVE.sessions.at ? String(pultSessCount(LIVE.sessions)) : '';
+  }
+  function loadSessions() {
+    if (Date.now() - LIVE.sessAt < 20000) return;
+    LIVE.sessAt = Date.now();
+    var h = { Accept: 'application/json' };
+    if (LIVE.sessTag) h['If-None-Match'] = LIVE.sessTag;
+    var s = ++LIVE.sessSeq;
+    fetch(PULT_SESS_URL, { credentials: 'same-origin', cache: 'no-store', headers: h }).then(function (r) {
+      if (s !== LIVE.sessSeq) return null;
+      if (r.status === 304) { LIVE.sessErr = false; return null; }
+      LIVE.sessErr = !r.ok;
+      if (!r.ok) return null;
+      LIVE.sessTag = r.headers.get('ETag') || '';
+      return r.json().then(function (v) { if (s === LIVE.sessSeq && v && typeof v === 'object') LIVE.sessions = v; });
+    }).then(function () { paintSessions(); }, function () { if (s === LIVE.sessSeq) { LIVE.sessErr = true; paintSessions(); } });
+  }
+
   function liveWorkHtml() {
-    var rows = workRows();
-    var now = Date.now(), today = startOfDay(now);
-    var open = rows.filter(function (w) { return w.data.status !== 'done'; });
-    var overdue = open.filter(function (w) { var d = parseYmd(w.data.planEnd); return d && d < today; });
+    var d = pultWorkData();
+    var rows = d.rows, now = d.now, today = d.today;
     var weeks = weeksBack(8);
     var weekLabels = weeks.map(fmtDayShort);
-    var weeklyDone = weeks.map(function (w0) { return rows.filter(function (w) { var e = parseYmd(w.data.end); return w.data.status === 'done' && e >= w0 && e < w0 + 7 * DAY; }).length; });
-    var doneWeek = rows.filter(function (w) { var e = parseYmd(w.data.end); return w.data.status === 'done' && e >= now - 7 * DAY; }).length;
     var versions = liveVersions();
     var vOrder = versionOrder(versions);
-    var lastDone = vOrder.filter(function (k) { return k !== 'outside' && versions[k].done > 0; }).slice(-1)[0] || 'v0';
     var range = periodRange();
 
     var ownerBlock = ownerChartHtml(range);
@@ -2680,87 +3136,63 @@
       }
     };
 
-    var prSrc = LIVE.prs;
-    var prBlock, prKpi = '—';
-    if (!prSrc) {
-      prBlock = '<div class="empty">Загружаю PR из GitHub…</div>';
-    } else if (prSrc.none) {
-      prBlock = '<div class="empty">PR другого продукта — источник только у HR.</div>';
-    } else if (prSrc.error) {
-      prBlock = '<div class="empty">Нет данных GitHub: ' + esc(prSrc.error) + '</div>';
-    } else {
-      var pr = pPrPoints(Array.isArray(prSrc.prs) ? prSrc.prs : [], now);
-      prKpi = pr.median ? pFmt(pr.median, 1) : '—';
-      if (!pr.pts.length) {
-        prBlock = '<div class="empty">За 7 дней PR не было.</div>';
-      } else {
-        var sc = pPrCap(pr.pts);
-        var x0 = Math.min.apply(null, pr.pts.map(function (p) { return pDayOf(p.c.getTime()); }));
-        var scatterSpec = {
-          kind: 'scatter', label: 'Время от открытия PR до мёржа, часы; шкала до 36 ч, дольше — на верхней линии',
-          points: pr.pts, yMax: sc.ymax, over: sc.over, height: 240, x0: x0, x1: today + DAY
-        };
-        prBlock = chartHost(scatterSpec) + chartLegend([
-          { t: 'PR из этой очереди', c: 'var(--done)' },
-          { t: 'PR других сессий', c: 'var(--accent)' },
-          sc.over ? { t: '▲ дольше 36 ч — на верхней линии' } : null
-        ]);
-      }
-    }
+    var prBlock = pultPrBlock(d).html;
 
-    var lateRows = overdue.map(function (w) {
-      var pe = parseYmd(w.data.planEnd);
-      return { title: String(w.data.title || w.id), days: Math.max(1, Math.round((today - pe) / DAY)) };
-    }).sort(function (a, b) { return b.days - a.days; });
+    var lateRows = rows.map(function (w) {
+      var lag = pLagOf(w, today);
+      return lag > 0 && pStateOf(w) !== 'done' && !parseYmd(w.end) ? { title: w.title, days: lag } : null;
+    }).filter(Boolean).sort(function (a, b) { return b.days - a.days; });
     var maxLate = Math.max.apply(null, lateRows.map(function (x) { return x.days; }).concat([1]));
     var lagBlock = lateRows.length
       ? hbars(lateRows.slice(0, 10).map(function (x) { return { label: x.title, value: x.days, max: maxLate, cls: 'r' }; }))
       : '<div class="empty">Открытых задач позже плана нет.</div>';
 
-    var tqDoc = LIVE.work.filter(function (w) { return w.id === 'task-queue' && w.data && w.data.kind === 'taskqueue'; })[0];
-    var tqBlock = tqDoc
-      ? (function () {
-          var v = tqDoc.data.version, items = Array.isArray(tqDoc.data.items) ? tqDoc.data.items.slice(0, 8) : [];
-          var head = v && v.number
-            ? '<div class="set-row2"><span>Номер версии Lavaeon</span><span class="ver-badge g">' + esc(v.number) + '</span></div>'
-            : '<div class="empty">Версионирование не задано.</div>';
-          var list = items.length ? '<table class="tbl"><thead><tr><th class="num">#</th><th>Карточка</th><th class="num">Вес</th><th>Срок</th></tr></thead><tbody>' +
-            items.map(function (c, i) { return '<tr><td class="num">' + (i + 1) + '</td><td>' + esc((c.key || '') + ' ' + (c.t || '')) + '</td><td class="num">' + esc(String(c.w == null ? '—' : c.w)) + '</td><td class="num">' + (c.due ? esc(fmtDayShort(parseYmd(c.due))) : '—') + '</td></tr>'; }).join('') +
-            '</tbody></table>' : '<div class="empty">Открытых карточек в очереди нет.</div>';
-          return head + list;
-        })()
-      : '<div class="empty">Очередь задач ещё не пересчитана — документ work/task-queue.</div>';
+    var tqBlock = pultTqBlock();
 
-    var cardTotals = { closed: 0, review: 0, open: 0 };
-    rows.forEach(function (w) {
-      var cs = (w.data && w.data.cards) || w.cards || [];
-      cs.forEach(function (c) {
-        if (!c) return;
-        if (c.closed || /^(закрыто|выполненные|завершённые|done|closed)$/i.test(String(c.st || ''))) cardTotals.closed++;
-        else if (/^(на ревью|in-review)$/i.test(String(c.st || ''))) cardTotals.review++;
-        else cardTotals.open++;
-      });
-    });
-    var totalCards = cardTotals.closed + cardTotals.review + cardTotals.open;
-    var cardsBlock = totalCards
-      ? chartLegend([{ t: 'закрыто', c: 'var(--done)' }, { t: 'на ревью', c: 'var(--deploy)' }, { t: 'открыто', c: 'var(--muted)' }]) +
-        hbars([
-          { label: 'закрыто', value: cardTotals.closed, max: totalCards, cls: 'g' },
-          { label: 'на ревью', value: cardTotals.review, max: totalCards, cls: 'o' },
-          { label: 'открыто', value: cardTotals.open, max: totalCards, cls: '' }
-        ])
-      : '<div class="empty">К задачам агентов карточки t-boards ещё не прикреплены.</div>';
+    var hasSectors = pultHasSectors(d.boards);
+    var statusHow = state.splitStatus === 'sector' && !hasSectors ? 'track' : (state.splitStatus || 'project');
+    var cardsHow = state.splitCards === 'sector' && !hasSectors ? 'track' : (state.splitCards || 'project');
+    var status = pultStatusHtml(d, statusHow);
+
+    var statusCard = '<div class="pcard"><h3>Готовность по разделам</h3>' +
+      '<p class="sub">Карточки t-boards задач агентов — по продуктам, внутри продукта — по выбранному разрезу. Полоса — все карточки раздела: закрытые, на ревью и открытые; чёрточка — сколько из них по плану закрыто к сегодня (карточки задач со сроком не позже сегодня). Выделенное число «план» — раздел отстаёт.</p>' +
+      pultSplitSelect('data-split-status', statusHow, hasSectors) + status.html + '</div>';
+    var cardsCard = '<div class="pcard"><h3>Карточки t-boards в плане</h3>' +
+      '<p class="sub">Сколько карточек «Задач» и «Ошибок» прикреплено к задачам агентов — по продуктам, внутри продукта — по выбранному разрезу, и сколько из них уже закрыто («закрыто», «выполненные», «завершённые»).</p>' +
+      pultSplitSelect('data-split-cards', cardsHow, hasSectors) + pultCardsChartHtml(d, cardsHow) + pultCardsTrend(d) + '</div>';
+
+    var sessionsCard = '<details class="pcard sess-pult" id="pult-sess"' + (pultSessOpen() ? ' open' : '') + '>' +
+      '<summary><h3>Сессии</h3><span class="sec-count" id="pult-sess-count">' + (LIVE.sessions && LIVE.sessions.at ? pultSessCount(LIVE.sessions) : '') + '</span></summary>' +
+      '<div class="sess-body" id="pult-sess-body">' + pultSessBodyHtml() + '</div></details>';
+
+    var reportRows = rows.map(function (w) {
+      var st = w.status || 'planned', lag = pLagOf(w, today), eta = pEtaLate(w);
+      var fact = w.start || w.end ? (w.end ? pRangeText(w.start || w.end, w.end) : 'с ' + pFmtD(parseYmd(w.start))) : '—';
+      var cards = (w.cards || []).filter(function (c) { return c.key; });
+      var cardLinks = cards.slice(0, 4).map(function (c) {
+        return '<a href="' + esc(PULT_TB_URL + '/' + c.ws + '/task/' + c.key) + '" target="_blank" rel="noopener">' + esc(c.key) + '</a>';
+      }).join(' ') + (cards.length > 4 ? ' +' + (cards.length - 4) : '');
+      return '<tr><td>' + esc(w.title) + (w.milestone ? ' ◆' : '') + (eta > 0 ? ' <span class="eta-late">не успевает на ' + eta + ' дн.</span>' : '') + '</td>' +
+        '<td>' + esc(pultTrackName(w.track)) + '</td>' +
+        '<td>' + (w.who === 'owner' ? 'вы' : 'агент') + '</td>' +
+        '<td><span class="st">' + esc(ST_LABEL[st] || st) + '</span></td>' +
+        '<td class="when">' + esc(pRangeText(w.planStart, w.planEnd)) + '</td>' +
+        '<td class="when">' + esc(fact) + '</td>' +
+        '<td class="num' + (lag > 0 ? ' is-late' : '') + '">' + (lag == null ? '—' : lag > 0 ? '+' + lag : lag < 0 ? '−' + (-lag) : '0') + '</td>' +
+        '<td>' + esc(String(w.note || '')) + (cardLinks ? ' ' + cardLinks : '') + '</td></tr>';
+    }).join('');
+    var etaCount = rows.filter(function (w) { return pEtaLate(w) > 0; }).length;
+    var reportCount = rows.length + ' ' + pPlural(rows.length, 'задача', 'задачи', 'задач') + (etaCount ? ' · не успевают: ' + etaCount : '');
+    var reportCard = '<div class="pcard"><h3>Отчёт по строкам плана <span class="sec-count">' + esc(reportCount) + '</span></h3>' +
+      '<p class="sub">Все строки плана: направление, статус, срок, факт и отклонение в днях. Прокрутка внутри таблицы.</p>' +
+      '<div class="tbl-scroll"><table class="tbl"><thead><tr><th>Задача</th><th>Направление</th><th>Кто</th><th>Статус</th><th>План</th><th>Факт</th><th class="num">Откл., дн.</th><th>Заметка</th></tr></thead><tbody>' +
+      (reportRows || '<tr><td colspan="8" class="empty">Строк плана нет.</td></tr>') + '</tbody></table></div></div>';
 
     return '<div class="page-hero"><div><h2>Ход работ</h2>' +
       '<p>Разрез по вашей очереди и плану: очередь по дням, план и факт, версии, фазы, PR и отставание. Все графики интерактивны — наведите на них, чтобы увидеть все серии в точке.</p></div>' +
       '<div class="sp">' + periodBarHtml() + '</div></div>' +
-      '<div class="kpis">' +
-        '<div class="kpi"><div class="k">Открыто строк плана</div><div class="v">' + open.length + '<small>строк</small></div><div class="d">из ' + rows.length + ' в плане</div></div>' +
-        '<div class="kpi"><div class="k">Закрыто за неделю</div><div class="v">' + doneWeek + '<small>строк</small></div><div class="d">по дате закрытия</div></div>' +
-        '<div class="kpi"><div class="k">Просрочено</div><div class="v">' + overdue.length + '<small>строк</small></div><div class="d">срок прошёл, работа идёт</div></div>' +
-        '<div class="kpi"><div class="k">Медиана ожидания мёржа</div><div class="v">' + prKpi + '<small>ч</small></div><div class="d">за 7 дней</div></div>' +
-        '<div class="kpi"><div class="k">Версий в плане</div><div class="v">' + (vOrder.filter(function (k) { return k !== 'outside'; }).length) + '<small>версий</small></div><div class="d">последняя с работой: ' + esc(lastDone) + '</div></div>' +
-      '</div>' +
+      sessionsCard +
+      pultKpiHtml(pultKpiTiles(d)) +
       '<div class="dgrid">' +
         '<div class="pcard"><h3>Ваша очередь по дням</h3><p class="sub">Нарастающим итогом: поставлено вам и закрыто вами; справа — сколько пришло за день, медиана и прогноз.</p>' + ownerBlock + ownerLegend + '</div>' +
         '<div class="pcard"><h3>Задачи агентов: план и факт</h3><p class="sub">Нарастающим итогом: пунктир — план, сплошная — факт; от сегодня — пересчитанный план по темпу за 14 дней.</p>' + planBlock + '</div>' +
@@ -2774,24 +3206,11 @@
         '<div class="pcard"><h3>План и факт по версиям</h3><p class="sub">Сделано, открыто и просрочено по номерам версий.</p>' + stackHtml(liveStackVersions(), VER_LEGEND) + '</div>' +
         '<div class="pcard"><h3>Отставание от плана</h3><p class="sub">Открытые строки позже плана, дней.</p>' + lagBlock + '</div>' +
       '</div>' +
-      '<div class="dgrid">' +
-        '<div class="pcard"><h3>Карточки t-boards в плане</h3><p class="sub">Сколько карточек прикреплено к строкам плана и сколько из них закрыто.</p>' + cardsBlock + '</div>' +
+      '<div class="dgrid">' + cardsCard +
         '<div class="pcard"><h3>Очередь задач и номер версии</h3><p class="sub">a — глобальная версия, b — фичи плана, c — вне плана, d — баги. Пересчёт в 00:00 и 12:00 без ИИ.</p>' + tqBlock + '</div>' +
       '</div>' +
-      (function () {
-        var repRows = rows.slice(0, 40).map(function (w) {
-          var d = w.data, st = d.status || 'planned';
-          var pe = parseYmd(d.planEnd), ee = parseYmd(d.end);
-          var lag = pe && st !== 'done' && today > pe ? Math.round((today - pe) / DAY) : (pe && ee ? Math.round((ee - pe) / DAY) : null);
-          return '<tr><td>' + esc(String(d.title || w.id)) + (d.milestone ? ' ◆' : '') + '</td><td><span class="st">' + esc(ST_LABEL[st] || st) + '</span></td>' +
-            '<td class="num">' + (pe ? esc(fmtDayShort(pe)) : '—') + '</td><td class="num">' + (ee ? esc(fmtDayShort(ee)) : '—') + '</td>' +
-            '<td class="num' + (lag > 0 ? ' is-late' : '') + '">' + (lag == null ? '—' : (lag > 0 ? '+' : lag < 0 ? '−' : '') + Math.abs(lag)) + '</td>' +
-            '<td>' + esc(String(d.note || '').slice(0, 120)) + '</td></tr>';
-        }).join('');
-        return '<div class="pcard"><h3>Отчёт по строкам плана</h3><p class="sub">Статус, план, факт и отклонение в днях.</p>' +
-          '<table class="tbl"><thead><tr><th>Задача</th><th>Статус</th><th class="num">План</th><th class="num">Факт</th><th class="num">Откл., дн.</th><th>Заметка</th></tr></thead><tbody>' +
-          (repRows || '<tr><td colspan="6" class="empty">Строк плана нет.</td></tr>') + '</tbody></table></div>';
-      })();
+      statusCard +
+      reportCard;
   }
 
   function liveRoadmapHtml() {
@@ -3001,30 +3420,91 @@
   }
 
   function liveReportsHtml() {
-    var tabs = [['kpi', 'Показатели'], ['versions', 'Версии'], ['pr', 'PR'], ['gantt', 'Гант']];
-    var answered = answersInfo();
+    var tabs = [['kpi', 'Показатели'], ['owner', 'Очередь'], ['plan', 'План'], ['versions', 'Версии'], ['pr', 'PR'], ['gantt', 'Гант']];
+    var kind = state.reportKind || 'kpi';
+    if (!tabs.some(function (t) { return t[0] === kind; })) kind = 'kpi';
+    var d = pultWorkData();
     var body = '';
-    if (state.reportKind === 'versions') {
+    if (kind === 'owner') {
+      var range = periodRange();
+      body = '<div class="rblock"><h4>Ваша очередь по дням</h4><p class="sub">Нарастающим итогом: поставлено вам и закрыто вами; справа — сколько пришло за день, медиана и прогноз.</p>' +
+        ownerChartHtml(range) + ownerChartLegend(range) + '</div>';
+    } else if (kind === 'plan') {
+      var pl = planChartData();
+      body = '<div class="rblock"><h4>Задачи агентов: план и факт</h4><p class="sub">Нарастающим итогом: пунктир — план, сплошная — факт; от сегодня — пересчитанный план по темпу за 14 дней.</p>' +
+        (pl ? '<p class="sub">' + esc(pl.note) + '</p>' + chartHost(pl.spec) + pl.legend : '<div class="empty">Нет задач с планом.</div>') + '</div>';
+    } else if (kind === 'versions') {
       var versions = liveVersions();
-      body = versionOrder(versions).slice(0, 5).map(function (k) { var g = versions[k]; return '<div class="vcard"><span class="chip">' + esc(k === 'outside' ? 'вне версий' : k) + '</span><div class="vn">' + g.done + '/' + g.total + '</div><div style="font-size:11.5px;color:var(--muted);margin-top:4px">закрыто строк · просрочено ' + g.late + '</div></div>'; }).join('');
-    } else if (state.reportKind === 'pr') {
+      body = versionOrder(versions).map(function (k) {
+        var g = versions[k];
+        return '<div class="vcard"><span class="chip">' + esc(k === 'outside' ? 'вне версий' : k) + '</span>' +
+          '<div class="vn">' + g.done + '/' + g.total + '</div>' +
+          '<div class="rd">по плану к сегодня ' + g.due + ' · просрочено ' + g.late + '</div></div>';
+      }).join('');
+      var wk = closureWeeksData(d.rows, d.now, 8);
+      var weeks = weeksBack(8);
+      var labels = weeks.map(fmtDayShort);
+      for (var f = 1; f <= wk.ahead.length; f++) labels.push(fmtDayShort(weeks[weeks.length - 1] + f * 7 * DAY));
+      body += '<div class="wcard"><h4>Темп за 8 недель</h4><div class="big">' + pFmt(wk.mean, 1) + ' <small>строк/нед</small></div>' +
+        '<div class="rd">закрыто ' + wk.total + ' · прогноз по среднему темпу</div></div>' +
+        '<div class="rblock">' + chartHost({
+          kind: 'bars', label: 'Закрытые строки плана по неделям за 8 недель и прогноз по среднему темпу', labels: labels, height: 200,
+          series: [
+            { name: 'Закрыто строк', color: 'var(--done)', vals: wk.counts.concat(wk.ahead.map(function () { return null; })) },
+            { name: 'Прогноз', color: 'var(--deploy)', forecast: true, vals: wk.counts.map(function () { return null; }).concat(wk.ahead) }
+          ]
+        }) + chartLegend([{ t: 'закрыто строк', c: 'var(--done)' }, { t: 'прогноз: средний темп за 8 недель', c: 'var(--deploy)', dash: true }]) + '</div>';
+      var tqDoc = LIVE.work.filter(function (w) { return w.id === 'task-queue' && w.data && w.data.kind === 'taskqueue'; })[0];
+      if (tqDoc) {
+        var v = tqDoc.data.version, items = Array.isArray(tqDoc.data.items) ? tqDoc.data.items.slice(0, 8) : [];
+        body += '<div class="wcard"><h4>Очередь задач и номер версии</h4>' +
+          (v && v.number ? '<div class="vn">' + esc(v.number) + '</div>' : '<div class="rd">версионирование не задано</div>') +
+          (items.length ? '<ul class="rlist">' + items.map(function (c) { return '<li>' + esc((c.key || '') + ' ' + (c.t || '')) + '</li>'; }).join('') + '</ul>' : '') + '</div>';
+      }
+    } else if (kind === 'pr') {
+      var pb = pultPrBlock(d);
       var merges = openQueue().filter(function (it) { return it.kind === 'merge'; });
-      body = '<div class="wcard"><h4>Открытых PR ждут мёржа</h4><div class="big">' + merges.length + ' <small>в очереди</small></div></div>' +
-        merges.slice(0, 3).map(function (it) { return '<div class="wcard"><h4>' + esc(it.title) + '</h4><div style="font-size:12px;color:var(--muted)">' + esc(it.from) + ' · ' + esc(it.age) + '</div></div>'; }).join('');
-    } else if (state.reportKind === 'gantt') {
-      var rows = workRows().filter(function (w) { return w.data.planStart && w.data.planEnd; }).slice(0, 6);
-      var t0 = startOfDay(Date.now()) - 14 * DAY, span = 56 * DAY;
-      body = '<div class="gantt"><h4>Строки плана</h4><div class="g">' + rows.map(function (w) {
-        var l = Math.max(0, (parseYmd(w.data.planStart) - t0) / span * 100), r = Math.min(100, (parseYmd(w.data.planEnd) - t0) / span * 100);
-        return '<div class="gr"><span>' + esc(String(w.data.title).slice(0, 18)) + '</span><div class="bar"><i style="left:' + l.toFixed(1) + '%;width:' + Math.max(4, r - l).toFixed(1) + '%;opacity:.4"></i>' + (w.data.status === 'done' ? '<i class="done" style="left:' + l.toFixed(1) + '%;width:' + Math.max(4, (r - l) * 0.8).toFixed(1) + '%"></i>' : '') + '</div></div>';
-      }).join('') + '</div></div>';
+      body = '<div class="wcard"><h4>Медиана ожидания мёржа</h4><div class="big">' + (d.pr && d.pr.median ? pFmt(d.pr.median, 1) : '—') + ' <small>ч · PR за 7 дней: ' + (d.pr ? d.pr.merged7 : 0) + '</small></div></div>' +
+        '<div class="rblock"><h4>Сколько PR ждали мёржа</h4><p class="sub">Каждая точка — PR: когда открыт и сколько часов прошло до мёржа. Пустой кружок — ещё открыт. Шкала до 36 ч.</p>' + pb.html + '</div>' +
+        '<div class="wcard"><h4>Открытых PR ждут мёржа</h4><div class="big">' + merges.length + ' <small>в очереди</small></div></div>' +
+        merges.slice(0, 5).map(function (it) { return '<div class="wcard"><h4>' + esc(it.title) + '</h4><div class="rd">' + esc(it.from) + ' · ' + esc(it.age) + '</div></div>'; }).join('');
+    } else if (kind === 'gantt') {
+      var dated = d.rows.filter(function (w) { return parseYmd(w.planStart) || parseYmd(w.planEnd); });
+      if (!dated.length) {
+        body = '<div class="empty">Нет задач с датами.</div>';
+      } else {
+        var t0 = startOfDay(d.now) - 14 * DAY, maxE = t0 + 56 * DAY;
+        dated.forEach(function (w) { var e = parseYmd(w.planEnd) || parseYmd(w.start) || 0; if (e > maxE) maxE = e; });
+        var span = Math.max(56 * DAY, Math.ceil((maxE - t0) / (7 * DAY)) * 7 * DAY);
+        var todayPos = (d.today - t0) / span * 100;
+        body = '<div class="rblock"><h4>Диаграмма Ганта</h4><p class="sub">Рамка — план, заливка — факт, красный хвост — отставание, красная вертикаль — сегодня.</p>' +
+          '<div class="gantt-wrap"><div class="g2" style="min-width:620px">' +
+          dated.map(function (w) {
+            var ps = parseYmd(w.planStart) || parseYmd(w.planEnd), pe = parseYmd(w.planEnd) || ps;
+            var l = Math.max(0, (ps - t0) / span * 100), r = Math.max(0, Math.min(100, (pe - t0) / span * 100));
+            var width = Math.max(2, r - l);
+            var done = w.status === 'done';
+            var lag = pLagOf(w, d.today);
+            return '<div class="g2-row"><div class="name">' + esc(w.title) + '<small>' + esc(pultTrackName(w.track)) + ' · ' + esc(ST_LABEL[w.status] || w.status) + (lag > 0 ? ' · +' + lag + ' дн.' : '') + '</small></div>' +
+              '<div class="g2-track"><div class="g2-bar ' + (done ? 'g' : lag > 0 ? 'r' : '') + '" style="left:' + l.toFixed(2) + '%;width:' + width.toFixed(2) + '%"><span class="prog" style="width:' + (done ? 100 : 0) + '%"></span></div>' +
+              '<div class="g2-today" style="left:' + todayPos.toFixed(1) + '%"></div></div></div>';
+          }).join('') + '</div></div></div>';
+      }
     } else {
-      var open = openQueue();
-      body = '<div class="wcard"><h4>Открыто в очереди</h4><div class="big">' + open.length + ' <small>пунктов</small></div></div>' +
-        '<div class="wcard"><h4>Закрыто за неделю</h4><div class="big">' + answered.filter(function (a) { return a.at >= Date.now() - 7 * DAY; }).length + ' <small>пунктов</small></div></div>' +
-        '<div class="wcard"><h4>Ждут ответа владельца</h4><div class="big">' + open.filter(function (it) { return it.kind === 'decision' || it.kind === 'permit' || it.kind === 'inbox'; }).length + ' <small>пунктов</small></div></div>';
+      body = pultKpiTiles(d).map(function (t) {
+        return '<div class="wcard"><h4>' + esc(t.k) + '</h4><div class="big">' + t.v + '</div><div class="rd">' + esc(t.d) + '</div></div>';
+      }).join('');
+      var groups = pultCardsBy(d.rows, 'product', d.boards, d.today);
+      if (groups.length) {
+        var gt = 0, gc = 0, gd = 0;
+        groups.forEach(function (g) { gt += g.total; gc += g.c.closed; gd += g.due; });
+        body += '<div class="wcard"><h4>Готовность по разделам</h4><div class="big">' + gc + ' <small>из ' + gt + '</small></div><div class="rd">карточек закрыто · по плану к сегодня ' + gd + '</div></div>';
+      }
     }
-    return '<div class="rtabs">' + tabs.map(function (t) { return '<button type="button" data-r="' + t[0] + '" aria-pressed="' + (state.reportKind === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</div>' + body;
+    return '<div class="rhead"><h3>Ход работ</h3><button type="button" data-close-reports>скрыть</button></div>' +
+      '<div class="rtabs">' + tabs.map(function (t) { return '<button type="button" data-r="' + t[0] + '" aria-pressed="' + (kind === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</div>' +
+      body +
+      '<div class="rasof">на ' + esc(fmtDayShort(d.now)) + ' · полный «Ход работ» — в разделе слева</div>';
   }
 
   /* подменяем страницы на живые */
@@ -3595,6 +4075,7 @@
       wsTimer = setTimeout(wsConnect, delay);
     };
   }
+  setInterval(function () { var b = document.getElementById('pult-sess'); if (b && b.open && !document.hidden) loadSessions(); }, 60000);
   setInterval(function () { if (!document.hidden && !wsOpen) loadLive(); }, 12000);
   setInterval(function () { if (!document.hidden && wsOpen) loadLive(); }, 60000);
   wsConnect();
