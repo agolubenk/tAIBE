@@ -393,7 +393,11 @@ def main(argv=None) -> int:
     p.add_argument("--state", default=os.environ.get("FORGE_STATE_DIR", "state"))
     p.add_argument("--config", default=os.environ.get("FORGE_POLICY_RULES", "policy.json"))
     args = p.parse_args(argv)
-    svc = policy.PolicyService(args.state, policy.load_rules(args.config))
+    try:
+        svc = policy.PolicyService(args.state, policy.load_rules(args.config))
+    except (ValueError, OSError, sqlite3.Error) as e:
+        print(f"forge ux: {e}", file=sys.stderr)
+        return 2
     server = make_server(args.host, args.port, svc)
     print(f"forge ux: http://{args.host}:{args.port} (state {args.state})", file=sys.stderr)
     server.serve_forever()

@@ -5,6 +5,7 @@ import os
 import tempfile
 import threading
 import unittest
+import unittest.mock
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -301,6 +302,30 @@ class AdapterTest(unittest.TestCase):
             adapter.merge(PROJECT, 12, SHA1, "board-agents")
         with self.assertRaises(ValueError):
             merge_queue.GitLabAdapter("ftp://x", "tok")
+
+
+class CliTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.state = os.path.join(self.tmp.name, "state")
+        self.config = os.path.join(self.tmp.name, "policy.json")
+        with open(self.config, "w", encoding="utf-8") as f:
+            json.dump(base_config(), f)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_cli_reports_bad_config_without_traceback(self):
+        missing = os.path.join(self.tmp.name, "missing.json")
+        self.assertEqual(server.main(["--state", self.state, "--config", missing]), 2)
+        self.assertEqual(merge_queue.main(["--state", self.state, "--config", missing, "queue", "list"]), 2)
+
+    def test_cli_process_without_gitlab_token_is_clean_error(self):
+        with unittest.mock.patch.dict(os.environ, {"FORGE_GITLAB_TOKEN": ""}):
+            code = merge_queue.main(["--state", self.state, "--config", self.config,
+                                     "queue", "process", "--project", PROJECT,
+                                     "--gitlab-url", "http://127.0.0.1:1"])
+        self.assertEqual(code, 2)
 
 
 class HttpTest(unittest.TestCase):

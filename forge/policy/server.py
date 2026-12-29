@@ -221,11 +221,15 @@ def main(argv=None) -> int:
     p.add_argument("--state", default=os.environ.get("FORGE_STATE_DIR", "state"))
     p.add_argument("--config", default=os.environ.get("FORGE_POLICY_RULES", "policy.json"))
     args = p.parse_args(argv)
-    svc = policy.PolicyService(args.state, policy.load_rules(args.config))
+    try:
+        svc = policy.PolicyService(args.state, policy.load_rules(args.config))
+        adapter = build_adapter()
+    except (ValueError, OSError, sqlite3.Error) as e:
+        print(f"forge policy: {e}", file=sys.stderr)
+        return 2
     admin_token = os.environ.get("FORGE_POLICY_ADMIN_TOKEN", "")
     if not admin_token:
         print("forge policy: FORGE_POLICY_ADMIN_TOKEN is unset — read-only mode", file=sys.stderr)
-    adapter = build_adapter()
     server = make_server(args.host, args.port, svc, admin_token, adapter)
     print(f"forge policy: http://{args.host}:{args.port} (state {args.state})", file=sys.stderr)
     server.serve_forever()
