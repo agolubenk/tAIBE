@@ -219,6 +219,42 @@ pub fn list_open_items(store: &Store, vis: &Vis) -> Result<DocList, WriteError> 
     Ok(DocList { docs, capped: list.capped })
 }
 
+/// Список для страницы /queue: архивные не отдаются, а у закрытых пунктов сняты тяжёлые поля тела
+/// (body, cmd, after, ссылки, grilling) — на странице тело закрытого пункта не показывается. Полный документ
+/// по-прежнему отдаёт GET /db/items/:id (страница догружает его при переоткрытии пункта).
+pub fn list_items_lean(store: &Store, vis: &Vis) -> Result<DocList, WriteError> {
+    let list = list_docs(store, "items", vis)?;
+    let checks = list_docs(store, "checks", vis)?;
+    let mut answers: std::collections::HashMap<String, Value> = std::collections::HashMap::new();
+    for c in &checks.docs {
+        if let Some(id) = c.get("id").and_then(Value::as_str) {
+            if let Some(data) = c.get("data") {
+                answers.insert(id.to_string(), data.clone());
+            }
+        }
+    }
+    const HEAVY: [&str; 7] = ["body", "cmd", "cmd2", "after", "after2", "links", "prototypes"];
+    let docs: Vec<Value> = list
+        .docs
+        .into_iter()
+        .filter(|d| d.get("data").and_then(|x| x.get("archived")).and_then(Value::as_bool) != Some(true))
+        .map(|mut d| {
+            let id = d.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+            let kind = d.get("data").and_then(|x| x.get("kind")).and_then(Value::as_str).map(str::to_string);
+            if oq_item_state(kind.as_deref(), answers.get(&id)) == ItemState::Done {
+                if let Some(obj) = d.get_mut("data").and_then(Value::as_object_mut) {
+                    for k in HEAVY {
+                        obj.remove(k);
+                    }
+                    obj.insert("lean".to_string(), Value::Bool(true));
+                }
+            }
+            d
+        })
+        .collect();
+    Ok(DocList { docs, capped: list.capped })
+}
+
 /// Поколение базы для курсора: хэш применённых миграций SQLite (+ колонок схемы oq в Postgres).
 pub fn cursor_epoch(store: &Store) -> Result<String, WriteError> {
     let mut h = String::new();

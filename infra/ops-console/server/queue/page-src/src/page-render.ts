@@ -377,7 +377,7 @@
     if (re) {
       var rid = itemOf(re); if (!rid) return;
       var r = entry(rid); r.choice = null; r.done = false; markOwnAnswer(r);
-      persist(rid); render(); return;
+      persist(rid); if (window.__oqRefresh) window.__oqRefresh('items'); render(); return;
     }
     var snz = t.closest && t.closest('.snooze-set, .snooze-clear');
     if (snz) {

@@ -1556,7 +1556,7 @@ describe('таяние ответа и якорь прокрутки (прось
     // persist до render (Claude-линза #337): до записи строка «Сохранено» показывает «Сохраняю…», а не время.
     expect(html).toContain('markMelt(id); persist(id); render(); return;')
     expect(html).toContain('markMelt(id); persist(id); render();\n')
-    expect(html).toContain('persist(rid); render(); return;')
+    expect(html).toContain("persist(rid); if (window.__oqRefresh) window.__oqRefresh('items'); render(); return;")
     expect(html).not.toContain('render(); persist(')
     expect(html).toContain("if (!/^oq-melt/.test(ev.animationName) || !id || !MELT[id]) return;")
     expect(html).toContain('var doneOf = function (it) { return isDone(it, state[it.id]) && !MELT[it.id]; };')
