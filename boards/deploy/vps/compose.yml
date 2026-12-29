@@ -14,6 +14,10 @@ services:
     volumes:
       - pg:/var/lib/postgresql/data
       - ./secrets/postgres_password:/run/tb-secrets/postgres_password:ro
+      # Read by db-roles.sql (TB-150); the app and the migrator never see them
+      # in their environment, only as files.
+      - ./secrets/postgres_owner_password:/run/tb-secrets/postgres_owner_password:ro
+      - ./secrets/postgres_app_password:/run/tb-secrets/postgres_app_password:ro
     mem_limit: 256m
     networks: [tb]
     restart: unless-stopped
@@ -23,19 +27,44 @@ services:
       timeout: 5s
       retries: 5
 
-  app:
+  # TB-150: migrations run as the schema owner in their own step; the app role
+  # has DML only, so a SQL injection in the API cannot reach DDL or the
+  # cluster. The bootstrap superuser t_boards stays for db-roles.sql and backup.
+  migrate:
     image: ${TB_IMAGE:?TB_IMAGE is not set}
     depends_on:
       postgres:
         condition: service_healthy
     environment:
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_DB: t_boards
+      POSTGRES_USER: t_boards_owner
+      POSTGRES_PASSWORD_FILE: /run/tb-secrets/postgres_owner_password
+    command: ["node", "--enable-source-maps", "dist/migrate-database.js"]
+    volumes:
+      - ./secrets/postgres_owner_password:/run/tb-secrets/postgres_owner_password:ro
+    mem_limit: 256m
+    networks: [tb]
+    restart: "no"
+
+  app:
+    image: ${TB_IMAGE:?TB_IMAGE is not set}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
       KANEO_CLIENT_URL: https://${TB_DOMAIN:?TB_DOMAIN is not set}
       POSTGRES_HOST: postgres
       POSTGRES_PORT: "5432"
       POSTGRES_DB: t_boards
-      POSTGRES_USER: t_boards
+      POSTGRES_USER: t_boards_app
+      # Migrations are the migrate service's step (TB-150).
+      SKIP_DB_MIGRATIONS: "true"
       # Secrets come from files only (N-007).
-      POSTGRES_PASSWORD_FILE: /run/tb-secrets/postgres_password
+      POSTGRES_PASSWORD_FILE: /run/tb-secrets/postgres_app_password
       AUTH_SECRET_FILE: /run/tb-secrets/auth_secret
       # TB-31 R-8: the sign-in limiter counts per client IP. The API's peer is
       # the image's own nginx (127.0.0.1), which appends its peer, the tb bridge

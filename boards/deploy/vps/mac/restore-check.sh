@@ -26,12 +26,15 @@ done
 # The server may report ready before the init scripts finish; wait them out.
 sleep 3
 # Roles are cluster-wide and a dump does not carry them. Since migration 0085
-# (TB-28, owner-queue schema) a dump grants to oq_console, so the roles come
-# first, as in that migration; the production restore does the same.
+# (TB-28, owner-queue schema) a dump grants to oq_console, and since TB-150 the
+# tables also grant to t_boards_app, so the roles come first, as in that
+# migration; the production restore runs db-roles.sql instead.
 docker exec "$name" psql -U t_boards -d t_boards -v ON_ERROR_STOP=1 -q -c "
   DO \$\$ BEGIN
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'oq_owner') THEN CREATE ROLE oq_owner NOLOGIN; END IF;
     IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'oq_console') THEN CREATE ROLE oq_console NOLOGIN; END IF;
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 't_boards_owner') THEN CREATE ROLE t_boards_owner NOLOGIN; END IF;
+    IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 't_boards_app') THEN CREATE ROLE t_boards_app NOLOGIN; END IF;
   END \$\$"
 docker exec -i "$name" pg_restore --no-owner -U t_boards -d t_boards <"$dump"
 # write guards: 3 owner-queue triggers came back (0 for a dump older than 0085).

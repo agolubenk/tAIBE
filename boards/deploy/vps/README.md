@@ -74,9 +74,10 @@ the tunnel:
 | `wg-psk.sh` | VPS | Sets or removes the PresharedKey of one peer by its tunnel address. The address is required. The key never goes into argv or shell history: `ssh -t root@VPS 'bash /opt/t-boards/wg-psk.sh 10.77.0.2'` asks for it with hidden input, or `wg genpsk \| tee >(pbcopy) \| ssh root@VPS 'bash /opt/t-boards/wg-psk.sh 10.77.0.2'`; clear the clipboard after pasting it on the device. Rollback `bash wg-psk.sh --remove 10.77.0.2`. Not through `base64 -d \| bash`: there stdin is the script itself, and wg-psk.sh would read its tail as the key. A failed run leaves `wg0.conf.bak-psk` and prints the rollback, which clears that peer's live key first (an older `wg syncconf` keeps it); the next run stops and prints it again until it is used |
 | `wg-selftest.sh` | Mac | Runs the three scripts above in a privileged container with real iptables. Covers split, full, a re-run, PresharedKey and MTU, the shared lock in all three, wg-psk.sh on the live interface and its refusals, backup retention (idle re-runs, several edits in one second, a clock set back, the stop at the 99th) and file modes, live packets to the memory proxy (only the app gets through, also after a Docker restart and when wg0 starts before Docker), the `install.sh` check of those rules, the first-kit upgrade and stop |
 | `bundle.sh` | Mac | Packs the amd64 image and these files into `t-boards-<tag>.tar` and writes its sha256 |
-| `install.sh` | VPS | Preflight, certificate, secrets, `docker load`, a dump before the update, `up`, health, migrations = journal, admin seed, products seed, a smoke check through TLS |
+| `install.sh` | VPS | Preflight, certificate, secrets, `docker load`, a dump before the update, postgres, DB roles (`db-roles.sql`), `up` (the migrator runs before the app), health, migrations = journal, admin seed, products seed, a smoke check through TLS |
 | `seed/products.json` | VPS, app container | The products (workspaces), their projects and the starting cards. Re-running adds only what is missing and never changes an existing card |
-| `compose.yml` | VPS | postgres, app, tls, backup |
+| `compose.yml` | VPS | postgres, migrate (schema owner, one-shot), app (`t_boards_app`, no DDL), tls, backup |
+| `db-roles.sql` | VPS | TB-150: creates `t_boards_owner` (migrations) and `t_boards_app` (DML only), moves existing objects to the owner and grants the app. Run by `install.sh` as the bootstrap superuser; safe to re-run |
 | `tls.conf.template` | VPS | `install.sh` renders it into `/opt/t-boards/tls.conf` |
 | `backup.sh` | VPS, backup container | Dumps every 2 h and checks each dump with `pg_restore --list`. Keeps 3 days; `latest.dump` points at the newest |
 | `mem-stats.sh` | VPS | TB-124: `sample [minutes] [step_s]` writes `docker stats` of the project's containers (used and limit, MiB) into `mem-stats/mem-<UTC>.tsv`, default 24 h every 60 s; `report` prints samples, p95, peak, the current limit and a suggested one (peak × 1.5, a multiple of 32 MiB, at least 64), then restarts and OOM kills. Reads only names and memory numbers |
@@ -98,7 +99,9 @@ environment variables (N-007).
 
 | File | Mode and owner |
 |---|---|
-| `postgres_password` | 0440, owner 70:1001. Postgres reads it as uid 70, the app as gid 1001 |
+| `postgres_password` | 0440, owner 70:1001. The bootstrap superuser `t_boards`: postgres reads it as uid 70, `db-roles.sql` and the backup use it. The app never does |
+| `postgres_owner_password` | 0440, owner 70:1001. `t_boards_owner`: the migrate service owns the schema and runs DDL; `db-roles.sql` applies it |
+| `postgres_app_password` | 0440, owner 70:1001. `t_boards_app`: the app's login with DML only; `db-roles.sql` applies it |
 | `auth_secret` | 0400, owner 1001 |
 | `settings_key` | 0400, owner 1001. Seals the notebook model key an instance admin saves in the settings |
 | `notification_secret_key` | 0400, owner 1001. Seals the ntfy / Gotify tokens and webhook signing secrets a user saves (TB-19). `install.sh` makes it once and never replaces it; a `NOTIFICATION_SECRET_ENCRYPTION_KEY` still in `.env` goes into the file as it is. A new key leaves the saved ones unreadable: users enter them again. The app reads it on first use and keeps it until a restart; a file it could not read is tried again on the next use |
@@ -109,10 +112,28 @@ environment variables (N-007).
 | `smtp_password` | 0400, owner 1001. Optional: the SMTP password («Sign-in limits and mail» below). `install.sh` never makes it |
 | `claude_mem_proxy_token` | 0400, owner 1001. The Mac memory proxy token (OPS-19). The Mac owns it: `mac/memory-agent.sh token` makes it, `mac/memory-token-push.sh` delivers it. `install.sh` never makes it and warns while it is missing. The app reads it on every request |
 
-`install.sh` generates the first four once and never overwrites them. The database password only takes effect when the
-volume is first initialised. A replaced `settings_key` leaves the saved model key unreadable: the admin enters it again.
+`install.sh` generates the database passwords and the two keys once and never overwrites them. The database passwords
+are applied by `db-roles.sql` on every run, so all three roles work on an existing volume too. A replaced `settings_key` leaves the saved model key unreadable: the admin enters it again.
 The app reads `settings_key` once at start, so a new one needs `docker compose -p t-boards up -d app`; anything shorter
 than 32 characters counts as no key.
+
+## Database roles (TB-150)
+
+The app does not connect as a superuser:
+
+- `t_boards` — the bootstrap superuser (`POSTGRES_USER`) for `db-roles.sql`, the pre-update dump and the every-2-h
+  `pg_dump`. It never serves the API.
+- `t_boards_owner` — owns the database, schema `public`, `drizzle` and every object migration 0085 left outside `oq`.
+  `install.sh` runs `db-roles.sql` as `t_boards` (safe to re-run), then the one-shot `migrate` service starts as
+  `t_boards_owner` and runs `dist/migrate-database.js` (Drizzle, drift check, the startup fixes and role seeds) before
+  the app. The app starts with `SKIP_DB_MIGRATIONS=true` and only runs `initializePlugins`/scheduler.
+- `t_boards_app` — the app's login: `SELECT, INSERT, UPDATE, DELETE` on tables, sequences and functions of `public`
+  (and `SELECT` on `drizzle`), with default privileges for objects the owner creates later. It has no `CREATE` on the
+  schema, so a SQL injection in the API ends at the row, not in `COPY … TO PROGRAM`.
+
+The owner queue's roles (`oq_owner`, `oq_console`) are separate: the app role has no grant on schema `oq`. To move an
+existing cluster to these roles, run `install.sh`; the roles step runs before the app and the old app image keeps
+working until then.
 
 ## Card memory route (TB-113)
 
@@ -313,7 +334,8 @@ edited to the plan (journaled under `seed:products`, undone from the card's hist
   `mac/restore-check.sh` does on a throwaway container) they become `t_boards`'; the write guards still hold, since
   they check `session_user`. A full restore loads data before it creates the triggers. A data-only restore of the
   schema `oq` needs `--disable-triggers`: its triggers refuse every writer but `oq_console`. Then the runbook step of
-  card (c) gives `oq_console` its `LOGIN` and password again.
+  card (c) gives `oq_console` its `LOGIN` and password again. After any restore run `db-roles.sql` as `t_boards`
+  (TB-150) so the restored objects belong to `t_boards_owner` and `t_boards_app` gets its grants again.
 - **The owner queue in the backups** (from phase 2, TB-28): the boards dump carries `oq.*` — the owner's items, notes
   and answers. The Mac keeps the pulled dumps for 14 days (`mac/pull-backup.sh`), the same Mac and owner as the
   console's `ops.db` (assumed acceptable, coordinator 14.11). A rehearsal uses a synthetic base, never a copy of a prod
