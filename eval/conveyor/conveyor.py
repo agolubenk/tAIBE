@@ -224,6 +224,9 @@ def thread_body(cfg, project_id, item, prompt, cycle, attempt, machine, spawn=0)
     return body
 
 
+NUDGED_NOTE = "напоминание о CONVEYOR_RESULT"
+
+
 class Ticker:
     """One conveyor step engine: reconciliation, GLM review, sync, dispatch, round boundary."""
 
@@ -336,8 +339,19 @@ class Ticker:
             self._settle(it, status, parse_result(messages), out, msg_count=len(messages), elapsed=elapsed)
 
     def _settle(self, it, status, result, out, msg_count=0, elapsed=None):
-        self._archive_thread(it)
         outcome = (result or {}).get("outcome")
+        if outcome is None and status == "idle" and msg_count > 0 and (it.get("note") or "") != NUDGED_NOTE:
+            try:
+                self.client.send(it.get("thread_id"),
+                                 "Ты завершил ход без строки CONVEYOR_RESULT. Ответь последним сообщением "
+                                 "строкой CONVEYOR_RESULT: {\"item\":\"%s\",\"outcome\":\"pr|done|blocked\","
+                                 "\"pr\":null,\"note\":\"...\"}." % it["key"])
+                self.store.update_item(it["key"], note=NUDGED_NOTE)
+                out.setdefault("nudged", []).append(it["key"])
+                return
+            except CapyError:
+                pass
+        self._archive_thread(it)
         pr = (result or {}).get("pr")
         note = str((result or {}).get("note") or "").strip()[:1000]
         attempt = int(it.get("attempts") or 0)
