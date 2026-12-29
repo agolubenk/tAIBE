@@ -383,6 +383,7 @@ async fn api_db_list(
     };
     let vis = with_product_filter(&actor, qs.get("product").map(|s| s.as_str()));
     let open = col == "items" && qs.get("open").map(|s| s.as_str()) == Some("1");
+    let lean = col == "items" && qs.get("lean").map(|s| s.as_str()) == Some("1");
     let tag = if open {
         match query::open_items_tag(&state.store, &vis) {
             Ok(t) => t,
@@ -394,6 +395,7 @@ async fn api_db_list(
             Err(e) => return write_err_response(&e),
         }
     };
+    let tag = if lean { format!("W/\"lean-{}\"", &tag[3..tag.len().saturating_sub(1)]) } else { tag };
     if etag_matches(headers.get("if-none-match").and_then(|v| v.to_str().ok()), &tag) {
         return (
             StatusCode::NOT_MODIFIED,
@@ -410,6 +412,11 @@ async fn api_db_list(
                 }
                 b
             }
+            Err(e) => return write_err_response(&e),
+        }
+    } else if lean {
+        match query::list_items_lean(&state.store, &vis) {
+            Ok(list) => list.body(),
             Err(e) => return write_err_response(&e),
         }
     } else {
@@ -1113,5 +1120,31 @@ mod tests {
         assert!(can_see(&owner, "any-product"));
         let reader = Actor { name: "reader".into(), scopes: vec!["read".into()], products: vec!["*".into()] };
         assert!(!can_see(&reader, "any-product"));
+    }
+
+    #[test]
+    fn lean_items_drops_bodies_of_done_and_archived() {
+        let path = temp_db();
+        let store = store_of(&path);
+        let conn = Connection::open(&path).unwrap();
+        let insert = |collection: &str, id: &str, data: serde_json::Value| {
+            conn.execute(
+                "insert into oq_docs(collection,id,data_json,version,created_at,updated_at,product) values (?1,?2,?3,1,100,100,'hr-helper')",
+                rusqlite::params![collection, id, data.to_string()],
+            ).unwrap();
+        };
+        insert("items", "d-open", json!({"kind":"server","title":"Открытый","body":"тело","cmd":"echo 1"}));
+        insert("items", "d-done", json!({"kind":"server","title":"Закрытый","body":"тело","cmd":"echo 2","after":"после"}));
+        insert("items", "d-arch", json!({"kind":"server","title":"Архив","body":"тело","archived":true}));
+        insert("checks", "d-done", json!({"done":true,"at":"2026-12-01T00:00:00Z"}));
+        let list = query::list_items_lean(&store, &store::Vis::All).unwrap();
+        assert_eq!(list.docs.len(), 2);
+        let open = list.docs.iter().find(|d| d["id"] == "d-open").unwrap();
+        assert_eq!(open["data"]["body"], "тело");
+        let done = list.docs.iter().find(|d| d["id"] == "d-done").unwrap();
+        assert!(done["data"].get("body").is_none());
+        assert!(done["data"].get("cmd").is_none());
+        assert_eq!(done["data"]["lean"], true);
+        let _ = fs::remove_file(path);
     }
 }

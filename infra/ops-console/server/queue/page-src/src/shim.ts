@@ -94,7 +94,7 @@
     if (s.inflight) { s.again = true; return; }
     s.inflight = true;
     clearTimeout(s.timer);
-    fetch(BASE + col, { credentials: 'same-origin', headers: s.etag ? { 'If-None-Match': s.etag } : {} })
+    fetch(BASE + col + (col === 'items' ? '?lean=1' : ''), { credentials: 'same-origin', headers: s.etag ? { 'If-None-Match': s.etag } : {} })
       .then(function (res) {
         if (res.status === 304) return null;
         if (!res.ok) { var err = new Error('HTTP ' + res.status); err.status = res.status; throw err; }
