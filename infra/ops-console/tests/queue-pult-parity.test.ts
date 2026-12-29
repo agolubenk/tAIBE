@@ -380,6 +380,10 @@ describe('«Пульт»: клавиатура карточки и цвета', 
     expect(clientJs).toContain('keepScroll')
   })
 
+  it('выбранная карточка помнится между перезагрузками', () => {
+    expect(clientJs).toContain('pult-current-id')
+  })
+
   it('цвета: «на сервере» пурпурный, «сделано» зелёный', () => {
     expect(pultHtml).toContain('--ssh:#7b3fa0')
     expect(pultHtml).toMatch(/\.pult-summary\{[^}]*color:var\(--done\)/)

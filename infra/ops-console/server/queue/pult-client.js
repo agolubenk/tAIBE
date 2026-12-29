@@ -22,7 +22,7 @@
   var PAGE_KEYS = ['queue','inbox','dashboard','metrics','work','priorities','roadmap','epochs','settings'];
   try { var h = (location.hash || '').replace('#',''); if (PAGE_KEYS.indexOf(h) !== -1) state.page = h; } catch(e){}
   var chosen = null;
-  var currentId = null;
+  var currentId = (function () { try { return localStorage.getItem('pult-current-id') || null; } catch (e) { return null; } })();
 
   var wsEl = document.getElementById('workspace');
   var toastsEl = document.getElementById('toasts');
@@ -492,6 +492,7 @@
   function renderWorkspace(){
     var vis = visible();
     if (currentId && !vis.some(function(it){ return it.id === currentId; })) currentId = null;
+    try { if (currentId) localStorage.setItem('pult-current-id', currentId); else localStorage.removeItem('pult-current-id'); } catch (e) {}
     if (drawerOpen && (!isMobile() || state.view !== 'split' || !currentId)) closeDrawerState();
     if (isMobile() && state.view === 'split'){
       if (!currentId && vis.length) currentId = vis[0].id;
