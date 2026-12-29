@@ -765,12 +765,21 @@ class Ticker:
                 break
             attempts = int(it.get("attempts") or 0)
             if attempts >= max_attempts:
-                self.store.update_item(it["key"], status="blocked", note="исчерпан лимит попыток (%d)" % max_attempts)
+                if dry:
+                    out.setdefault("notes", []).append(
+                        "%s: исчерпан лимит попыток (%d) — будет blocked" % (it["key"], max_attempts))
+                else:
+                    self.store.update_item(it["key"], status="blocked",
+                                           note="исчерпан лимит попыток (%d)" % max_attempts)
                 continue
             if it.get("review_state") != "fail":
                 existing = match_pr(self._open_pr_list(), it["key"])
                 if existing:
-                    self._adopt_pr(it, existing, out)
+                    if dry:
+                        out["dispatched"].append({"item": it["key"], "machine": None, "dry": True,
+                                                  "adopt_pr": existing.get("url")})
+                    else:
+                        self._adopt_pr(it, existing, out)
                     continue
             if local_free > 0:
                 machine = "local"
