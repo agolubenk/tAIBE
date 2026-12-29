@@ -29,3 +29,9 @@
   feat, fix, perf, refactor, revert, style, test), header ≤ 100 characters, no full stop at the end of the subject.
 - `.githooks/commit-msg` checks it before the commit exists: `make wt-add` installs the hook (`core.hooksPath`),
   once per clone — or `make hooks`; a long or malformed header is fixed with `git commit --amend`, not after push.
+
+## Конвейер (conveyor)
+
+- Конвейер — модуль `conveyor` общего обхода модулей (`eval/conveyor`, конфиг — `eval/conveyor/config.json`).
+- Отчёт цикла конвейера несёт строку «что улучшено в самом конвейере: …»; поток, заметивший улучшение в
+  `eval/conveyor`, пишет её в отчёт — конвейер тоже объект эволюции.
