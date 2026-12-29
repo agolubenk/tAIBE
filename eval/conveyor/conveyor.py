@@ -767,6 +767,11 @@ class Ticker:
             if attempts >= max_attempts:
                 self.store.update_item(it["key"], status="blocked", note="исчерпан лимит попыток (%d)" % max_attempts)
                 continue
+            if it.get("review_state") != "fail":
+                existing = match_pr(self._open_pr_list(), it["key"])
+                if existing:
+                    self._adopt_pr(it, existing, out)
+                    continue
             if local_free > 0:
                 machine = "local"
                 local_free -= 1
@@ -775,11 +780,6 @@ class Ticker:
                 cloud_free -= 1
             else:
                 break
-            if it.get("review_state") != "fail":
-                existing = match_pr(self._open_pr_list(), it["key"])
-                if existing:
-                    self._adopt_pr(it, existing, out)
-                    continue
             attempt = attempts + 1
             spawn = int(it.get("spawns") or 0) + 1
             prompt = prompts.build_prompt(it, self.cfg, cycle, attempt, last_note=it.get("note"),

@@ -4,6 +4,7 @@ import os
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -47,6 +48,30 @@ class VerdictTest(unittest.TestCase):
         with open(path, "w", encoding="utf-8") as f:
             f.write("not json")
         self.assertEqual(review.read_verdict(path)[0], "unknown")
+
+
+class StartReviewTest(unittest.TestCase):
+    def test_start_review_uses_glm_backend_under_quota_and_closes_log(self):
+        root = tempfile.mkdtemp(prefix="conveyor-start-")
+        out_path = os.path.join(root, "out.json")
+        log_path = os.path.join(root, "pr.log")
+        fake_proc = mock.Mock(pid=777)
+        with mock.patch.object(review.subprocess, "Popen", return_value=fake_proc) as popen:
+            proc = review.start_review({"repo": "agolubenk/taibe"}, root, 7, out_path, 1234,
+                                       log_path=log_path, env={"PATH": "/usr/bin"})
+        self.assertIs(proc, fake_proc)
+        cmd = popen.call_args[0][0]
+        self.assertIn("run", cmd)
+        self.assertIn("--backend", cmd)
+        self.assertEqual(cmd[cmd.index("--backend") + 1], "glm")
+        self.assertNotIn("owui", cmd)
+        self.assertIn("glm_quota.py", " ".join(cmd))
+        self.assertIn("glm_pr_review.py", " ".join(cmd))
+        self.assertEqual(cmd[cmd.index("--label") + 1], "conveyor-pr-7")
+        self.assertEqual(cmd[cmd.index("--repo") + 1], "agolubenk/taibe")
+        kwargs = popen.call_args[1]
+        self.assertTrue(kwargs["stdout"].closed)
+        self.assertEqual(kwargs["env"]["TAIBE_HOST_ROOT"], root)
 
 
 class QuotaTest(unittest.TestCase):
