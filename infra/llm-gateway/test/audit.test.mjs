@@ -2,7 +2,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -26,6 +26,38 @@ test('auditFields читает заголовки задачи, компании
   assert.equal(auditFields({ 'x-masked': 'может быть' }).masked, null)
   assert.equal(auditFields({ 'x-task-id': 'x'.repeat(500) }).task.length, 200)
   assert.equal(auditFields({ 'x-task-id': '   ' }).task, null)
+  // Заголовок из HTTP приходит в latin-1: нелатинский текст клиент шлёт percent-кодированным.
+  const cyr = encodeURIComponent('Проверить выжимку «файл.py»')
+  assert.equal(auditFields({ 'x-task-id': cyr }).task, 'Проверить выжимку «файл.py»')
+  assert.equal(auditFields({ 'x-task-id': '100% готово' }).task, '100% готово')
+})
+
+test('auditLogger переживает сбой записи и один раз предупреждает о нём', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gw-audit-warn-'))
+  const file = join(dir, 'audit.jsonl')
+  mkdirSync(file) // журнал на месте каталога: appendFileSync падает EISDIR
+  const warnings = []
+  const log = auditLogger(file, { pruneEveryMs: 0, warn: (m) => warnings.push(m) })
+  log.write({ task: 't1' })
+  log.write({ task: 't2' })
+  log.close()
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0], /сбой журнала аудита \(write\)/)
+})
+
+test('auditLogger предупреждает о сбое чистки, не роняя запись', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gw-audit-warn-prune-'))
+  const file = join(dir, 'audit.jsonl')
+  const now = 1_800_000_000_000
+  writeFileSync(file, `${JSON.stringify({ ts: new Date(now - 40 * DAY_MS).toISOString(), task: 'old' })}\n`)
+  mkdirSync(`${file}.tmp`) // временный файл не создать: чистка падает
+  const warnings = []
+  const log = auditLogger(file, { retentionDays: 30, now: () => now, pruneEveryMs: 0, warn: (m) => warnings.push(m) })
+  assert.equal(warnings.length, 1)
+  assert.match(warnings[0], /сбой журнала аудита \(prune\)/)
+  log.write({ task: 'fresh' })
+  log.close()
+  assert.equal(readFileSync(file, 'utf8').trim().split('\n').length, 2, 'запись журнала не потеряна')
 })
 
 test('pruneAudit удаляет строки старше срока и битые строки, свежие оставляет', () => {

@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import unittest
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -203,6 +204,17 @@ class AuditHeadersTest(unittest.TestCase):
         self.assertEqual(text, "ок")
         self.assertEqual(model, "m")
         self.assertEqual(seen, {"task": "IDEA-71", "masked": "1"})
+
+    def test_audit_headers_are_ascii_for_russian_task(self):
+        task = "Проверить выжимку «файл.py» — ключ sk-" + "a" * 20
+        headers = swarm.audit_headers(task, ["token"])
+        for value in headers.values():
+            # http.client передаёт заголовки только в latin-1: кириллица в заголовке роняет вызов
+            value.encode("latin-1")
+        self.assertEqual(headers["X-Masked"], "1")
+        decoded = urllib.parse.unquote(headers["X-Task-Id"])
+        self.assertEqual(decoded, "Проверить выжимку «файл.py» — ключ <токен>")
+        self.assertEqual(swarm.audit_headers("задача", {})["X-Masked"], "0")
 
 
 class ProvidersTest(unittest.TestCase):

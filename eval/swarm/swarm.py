@@ -21,6 +21,7 @@ import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -113,6 +114,13 @@ def level_headers(level, allow_cloud):
     if level != "confidential":
         return {}
     return {"X-Task-Level": "confidential", **({"X-Allow-Cloud": "1"} if allow_cloud else {})}
+
+
+def audit_headers(task, masks):
+    """Заголовки журнала шлюза (IDEA-71): маскированная задача и факт маскирования, без ПДн.
+    Значения заголовков — только latin-1, поэтому задача в percent-кодировке (шлюз её раскодирует)."""
+    masked = " ".join(egress.mask(task)[0].split())[:120]
+    return {"X-Task-Id": urllib.parse.quote(masked, safe=""), "X-Masked": "1" if masks else "0"}
 
 
 def call(model, msgs, timeout, headers=None, audit=None):
@@ -210,10 +218,7 @@ def main():
         return 2
     headers = level_headers(args.level, args.allow_cloud)
     # Журнал шлюза (IDEA-71): задача и факт маскирования — без значений ПДн.
-    audit = {
-        "X-Task-Id": " ".join(egress.mask(args.task)[0].split())[:120],
-        "X-Masked": "1" if masks else "0",
-    }
+    audit = audit_headers(args.task, masks)
     if model_in == "free":
         answer, model, sec = call_free(msgs, args.timeout, headers=headers, audit=audit)
     else:
