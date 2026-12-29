@@ -35,6 +35,7 @@ class FakeClient:
         self.messages_by = {}
         self.interrupted = []
         self.archived = []
+        self.sent = []
         self.thread_list = []
         self.n = 0
 
@@ -53,6 +54,10 @@ class FakeClient:
 
     def interrupt(self, tid):
         self.interrupted.append(tid)
+        return {}
+
+    def send(self, tid, text, delivery="queue"):
+        self.sent.append((tid, text))
         return {}
 
     def archive(self, tid):
@@ -568,6 +573,21 @@ class CycleTest(TickerBase):
         self.assertEqual(report["attempts"], 3)
         statuses = {it["status"] for it in self.store.items()}
         self.assertTrue(statuses & {"queued", "running"})
+
+    def test_idle_without_result_nudges_before_requeue(self):
+        self.tick()
+        tid = self.fake.created[0][0]
+        self.fake.threads[tid]["status"] = "idle"
+        self.fake.messages_by[tid] = [{"source": "tool", "text": "step"}]
+        self.tick()
+        self.assertTrue(self.fake.sent, "поток без CONVEYOR_RESULT получает напоминание")
+        self.assertEqual(self.store.counts().get("running"), 3)
+        self.assertNotIn(tid, self.fake.archived)
+        self.fake.threads[tid]["status"] = "idle"
+        self.fake.messages_by[tid] = [{"source": "assistant",
+                                       "text": result_line("x", "done")}]
+        self.tick()
+        self.assertEqual(self.store.counts().get("done"), 1)
 
     def test_round_closes_while_a_pr_waits_for_merge(self):
         self.tick()
