@@ -1078,6 +1078,9 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     else if (e.code === 'KeyI'){ e.preventDefault(); hotkeyClick('[data-copy-id]'); }
     else if (e.code === 'KeyL'){ e.preventDefault(); hotkeyClick('[data-copy-link]'); }
     else if (e.code === 'KeyQ'){ e.preventDefault(); hotkeySnooze(); }
+    else if (e.code === 'KeyE'){ e.preventDefault(); hotkeyClick('[data-reopen]'); }
+    else if (e.code === 'KeyC'){ e.preventDefault(); hotkeyClick('.copy'); }
+    else if (e.code === 'KeyU'){ e.preventDefault(); hotkeyClick('[data-clarify]'); }
   });
 
   /* ── страницы «Пульта»: входящие, дашборд, метрики, приоритеты, роудмап, настройки ── */
@@ -4086,7 +4089,7 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
       it.state = 'done';
       MELT[it.id] = Date.now();
       startMelt();
-      toast(it.kindLabel + ' · отмечено', { kind: 'success', desc: it.title });
+      toast(it.kindLabel + ' · отмечено', { kind: 'success', desc: it.title, action: { label: 'Отменить', fn: function () { undoQueueAnswer(it, data.at); } } });
       nextQueueItem(it);
       renderAll();
       scrollRowIntoView('center');
@@ -4097,6 +4100,22 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
       else toast('Не сохранилось — попробуйте ещё раз', { kind: 'error' });
     });
   }, true);
+
+  function undoQueueAnswer(it, writtenAt) {
+    var cc = LIVE.checks[it.id] || {};
+    var payload = { data: { done: false, choice: null, at: new Date().toISOString() } };
+    payload.ifAnswerAt = cc.at || writtenAt || '';
+    apiFetch('/api/oq/v1/db/checks/' + encodeURIComponent(it.id), { method: 'PATCH', body: payload }).then(function () {
+      delete MELT[it.id]; delete HELD[it.id];
+      currentId = it.id;
+      toast(it.kindLabel + ' · ответ отменён', { kind: 'info', desc: it.title });
+      loadLive();
+    }, function (err) {
+      if (err && err.status === 409) toast('Ответ уже изменён в другом окне', { kind: 'warn' });
+      else toast('Не удалось отменить', { kind: 'error' });
+      loadLive();
+    });
+  }
 
   function nextQueueItem(it) {
     var order = orderedVisible(visible());
@@ -4267,7 +4286,7 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
         SNOOZE_PERIODS.map(function (p) { return '<button type="button" class="btn" data-snooze-set="' + p[1] + '">' + p[0] + '</button>'; }).join('') + '</div></details>';
     }
     html += '<span class="hints">' + (pickOne ? '<kbd>1</kbd>–<kbd>3</kbd> выбрать · ' : '') + '<kbd>↑</kbd><kbd>↓</kbd> задачи · <kbd>↵</kbd> подтвердить · ' +
-      '<kbd>h</kbd> история · <kbd>i</kbd> id · <kbd>l</kbd> ссылка · <kbd>q</kbd> отложить</span></div>';
+      '<kbd>h</kbd> история · <kbd>i</kbd> id · <kbd>l</kbd> ссылка · <kbd>q</kbd> отложить · <kbd>e</kbd> изменить · <kbd>c</kbd> команда</span></div>';
     return html;
   }
 

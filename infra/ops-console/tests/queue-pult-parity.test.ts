@@ -362,6 +362,15 @@ describe('«Пульт»: клавиатура карточки и цвета', 
     expect(clientJs).toContain("e.code === 'KeyI'")
     expect(clientJs).toContain("e.code === 'KeyL'")
     expect(clientJs).toContain("e.code === 'KeyQ'")
+    expect(clientJs).toContain("e.code === 'KeyE'")
+    expect(clientJs).toContain("e.code === 'KeyC'")
+    expect(clientJs).toContain("e.code === 'KeyU'")
+  })
+
+  it('после отметки ответ можно отменить — тост «Отменить» возвращает пункт в открытые', () => {
+    expect(clientJs).toContain('undoQueueAnswer')
+    expect(clientJs).toContain("label: 'Отменить'")
+    expect(clientJs).toContain('done: false, choice: null')
   })
 
   it('стрелки идут по порядку списка, таяние останавливается при возврате, выбор в списке держится в центре', () => {
