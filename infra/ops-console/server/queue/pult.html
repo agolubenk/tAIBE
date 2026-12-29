@@ -533,6 +533,55 @@ a.rail-btn:hover{text-decoration:none}
 @media (max-width:860px){
   .pult-compose{order:8;width:100%;justify-content:center}
 }
+
+/* ── формы, кнопки, карточки, клавиатура (п.1,2,4) ── */
+input.field,select.field,textarea.field{display:block;width:100%;min-height:40px;border:1px solid var(--line);border-radius:10px;background:var(--surface);padding:9px 11px;font:inherit;line-height:1.45;color:var(--ink);margin:0 0 14px}
+input.field::placeholder,textarea.field::placeholder{color:var(--muted);opacity:.85}
+input.field:focus,select.field:focus,textarea.field:focus{outline:2px solid var(--accent);outline-offset:-1px;border-color:transparent}
+textarea.field{resize:vertical}
+.pult-prod{flex-wrap:wrap;max-width:100%;min-width:0;margin:0}
+.pult-prod span{white-space:nowrap}
+.pult-subrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 14px}
+.pult-subrow .pult-memo-save,.pult-subrow .pult-prod{margin:0}
+.grill-custom-l input.field{margin:0;min-height:36px}
+.pult-prod select{max-width:100%;min-width:0;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--ink);padding:5px 8px;font:inherit;font-size:13px}
+.date-input{min-height:34px}
+.date-input:focus,.date-preset:focus-visible,.pult-prod select:focus{outline:2px solid var(--accent);outline-offset:1px}
+.pult-clarify-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 10px}
+.dk .dk-meta{display:flex;flex-wrap:wrap;gap:6px;align-items:center;min-width:0}
+.dk .dk-tools{margin-left:auto;display:flex;flex-wrap:wrap;gap:6px;align-items:center;justify-content:flex-end;max-width:100%}
+.pult-mini{max-width:100%;align-items:center}
+.pult-mini code{max-width:none;overflow:visible;text-overflow:clip;white-space:normal;word-break:break-all}
+.pult-mini button{white-space:nowrap}
+.pult-mini.compact{gap:2px}
+.pult-mini.compact button{padding:2px 6px;min-width:26px;height:26px;line-height:1;font-size:12px}
+.pult-mini button:focus-visible,.pult-nav button:focus-visible,.row-acts button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.pult-nav{display:inline-flex;gap:4px}
+.pult-nav button{width:30px;height:30px;border:1px solid var(--line);background:var(--surface);color:var(--muted);border-radius:8px;cursor:pointer;font-size:13px;line-height:1}
+.pult-nav button:hover:not([disabled]){color:var(--ink);border-color:var(--accent)}
+.pult-nav button[disabled]{opacity:.35;cursor:not-allowed}
+.row{grid-template-columns:28px minmax(0,1fr) auto auto;border-left:3px solid transparent;text-align:left}
+.row:hover{background:var(--accent-soft)}
+.row[aria-current="true"]{background:var(--accent-soft);border-left-color:var(--accent)}
+.row-acts{display:inline-flex;align-items:center;gap:2px;flex:none}
+.row-acts button{width:26px;height:26px;padding:0;display:grid;place-items:center;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--muted);cursor:pointer;font-size:12px;line-height:1}
+.row-acts button:hover{color:var(--accent);border-color:var(--line);background:var(--surface)}
+.feed-item{transition:border-color .12s ease-out}
+.feed-item:hover{border-color:var(--accent)}
+.feed-item[aria-current="true"]{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.feed-item .fk-tools{margin-left:auto;display:inline-flex;align-items:center;gap:8px}
+.dwrap{border-radius:14px;transition:background .12s ease-out}
+.actions.pult-actions{gap:10px;align-items:center}
+.actions .btn[data-confirm]{min-width:118px}
+.btn.later{border-color:var(--deploy);color:var(--deploy);background:var(--deploy-soft)}
+.btn.later:hover{border-color:var(--deploy);filter:brightness(.97)}
+.pult-snooze-d{position:relative;margin:0}
+.pult-snooze-d>summary{list-style:none;cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+.pult-snooze-d>summary::-webkit-details-marker{display:none}
+.pult-snooze-d>summary::marker{content:""}
+.pult-snooze-opts{position:absolute;left:0;top:calc(100% + 6px);z-index:25;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:8px;display:flex;flex-wrap:wrap;gap:6px;min-width:220px;max-width:min(320px,90vw);box-shadow:0 14px 30px -16px rgba(24,33,44,.45)}
+.pult-snooze-opts .btn{padding:5px 10px;font-size:12px}
+.ib-card-tools{display:flex;justify-content:flex-end}
 </style>
 <script>(function(){try{var t=localStorage.getItem('pult-live');var th='auto';if(t){var s=JSON.parse(t);if(s&&s.theme)th=s.theme}document.documentElement.setAttribute('data-theme',th)}catch(e){}})()</script>
 </head>
