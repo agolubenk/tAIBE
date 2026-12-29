@@ -78,6 +78,13 @@ class GuardTest(unittest.TestCase):
         old = {'id': 'old-one', 'tool': 'Bash', 'pattern': 'x', 'lesson': 'y', 'memory': ''}
         self.assertIn('(table)', guard.check_antigens([ROW], CASES, [old], timing=lambda p: 1.0))
 
+    def test_a_row_without_cases_is_refused_before_the_pr(self):
+        """SE-191: publish refuses an antigen row with no fire/quiet cases instead of opening a red PR."""
+        base = lambda path: '[]' if path == session.ANTIGENS else '{}'  # noqa: E731
+        with mock.patch.object(g, 'file_at', lambda wt, head, path: base(path)):
+            problems = session.antigen_problems('.', 'HEAD', {session.ANTIGENS: json.dumps([ROW])})
+        self.assertTrue(any('needs at least one case' in p for p in problems.get('zsh-glob', [])), problems)
+
     def test_a_slow_pattern_is_refused_and_cannot_hang(self):
         self.assertIsNone(guard.pattern_ms(r'(a+)+$' + 'b', timeout=1.0))  # catastrophic: killed, not waited for
         self.assertLess(guard.pattern_ms(ROW['pattern']), guard.PATTERN_MS)
