@@ -153,7 +153,17 @@ Linux-хосте `host.docker.internal:host-gateway` ведёт на IP мост
 ## Команды
 
 `npm run llm-gateway:start|stop|restart|status|models|sync|logs` · проба `bash infra/llm-gateway/bin/llm-gateway.sh ask "текст" [модель]`
-· журнал запросов `bash infra/llm-gateway/bin/llm-gateway.sh requests 20` · тесты `npm run llm-gateway:test`.
+· журнал запросов `bash infra/llm-gateway/bin/llm-gateway.sh requests 20` · журнал исходящих AI-вызовов
+`bash infra/llm-gateway/bin/llm-gateway.sh audit 20` · тесты `npm run llm-gateway:test`.
+
+## Журнал исходящих AI-вызовов (IDEA-71)
+
+Каждый вызов, ушедший к провайдеру, пишется строкой в `.state/audit.jsonl`: `ts`, `reqId`, `path`, `status`,
+`ms`, `attempts`, `provider`, `model`, `stream`, `task`, `company`, `masked`. Значений промпта и ключей в
+строке нет. `task`, `company` и `masked` клиент называет заголовками `X-Task-Id`, `X-Company-Id` и
+`X-Masked: 1|0`; не пришли — поля `null` (роя `swarm.py` шлёт задачу и факт маскирования сам). Срок хранения —
+`GW_AUDIT_RETENTION_DAYS` (по умолчанию 30 дней): старые строки вычищаются на старте и не чаще раза в час,
+файл ротируется по 5 МБ (`audit.jsonl.1`), как `requests.jsonl`.
 
 ## Важно знать
 

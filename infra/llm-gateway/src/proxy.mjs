@@ -2,6 +2,7 @@
 // без потери данных: клиент получает байты апстрима как есть, ротация возможна только до первого `data:`.
 import { once } from 'node:events'
 import { acquireMachineLock, lockHolder } from './machine-lock.mjs'
+import { auditFields } from './audit.mjs'
 import { requestNeeds } from './router.mjs'
 import { Semaphore, buildRequest, describeError, embeddedError, firstDataError, localBody, readUntilFirstData } from './upstream.mjs'
 
@@ -50,8 +51,8 @@ function asChunk(obj) {
 }
 
 export class Proxy {
-  constructor({ cfg, pool, router, discovery, log = () => {}, fetchImpl = fetch }) {
-    Object.assign(this, { cfg, pool, router, discovery, log, fetchImpl })
+  constructor({ cfg, pool, router, discovery, log = () => {}, audit = () => {}, fetchImpl = fetch }) {
+    Object.assign(this, { cfg, pool, router, discovery, log, audit, fetchImpl })
     this.remote = new Semaphore(cfg.maxConcurrency)
     // Локальные модели — строго по одной (политика машины владельца): семафор — внутри процесса, машинный замок
     // (cfg.localLock) — с консилиумом и другими процессами на этом Mac.
@@ -92,10 +93,22 @@ export class Proxy {
     const route = this.router.resolve(body.model, need, { confidential, allowCloud })
     const { candidates, reason } = pathCandidates(route, path)
     const ctx = { res, stream, committed: false, attempts: 0, tried: [], keepAlive: null, confidential }
+    const fields = auditFields(headers)
     const done = (outcome) => {
       clearInterval(ctx.keepAlive)
       const last = ctx.tried[ctx.tried.length - 1]
       this.log({ reqId, path, requested: route.name, stream, ms: Date.now() - started, attempts: ctx.attempts, tried: ctx.tried, ...last, ...outcome })
+      this.audit({
+        reqId,
+        path,
+        stream,
+        ms: Date.now() - started,
+        attempts: ctx.attempts,
+        ...fields,
+        provider: last?.provider ?? null,
+        model: last?.model ?? null,
+        status: outcome.status ?? last?.status ?? null,
+      })
     }
     if (!candidates.length) {
       done({ status: 503 })
@@ -255,7 +268,7 @@ export class Proxy {
     const isLocal = cand.provider === 'local'
     const slot = isLocal ? await this.localSlot(clientSignal, cand.model) :{ release: await this.remote.acquire(this.cfg.maxWaitMs, clientSignal) }
     const { release, lock } = slot
-    const note = (status) => ctx.tried.push({ key: key?.id || 'local', model: cand.model, status })
+    const note = (status) => ctx.tried.push({ key: key?.id || 'local', model: cand.model, provider: cand.provider, status })
     if (!release) {
       note(503)
       // Очередь к облаку переполнена — ротация не поможет, отвечаем сразу. Локальная занята — пробуем других.

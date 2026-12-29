@@ -211,6 +211,8 @@ export function loadConfig({ envFile = join(PKG_DIR, '.env'), env = process.env 
     firstByteTimeoutMs: int(e.GW_FIRST_BYTE_TIMEOUT_MS, 120_000),
     requestTimeoutMs: int(e.GW_REQUEST_TIMEOUT_MS, 600_000),
     maxBodyBytes: int(e.GW_MAX_BODY_MB, 32) * 1024 * 1024,
+    // Журнал исходящих AI-вызовов (IDEA-71): строки старше этого срока удаляются.
+    auditRetentionDays: int(e.GW_AUDIT_RETENTION_DAYS, 30) || 30,
     referer: e.GW_REFERER || 'http://localhost/hr-helper-dev',
     title: e.GW_TITLE || 'HR Helper dev gateway',
   }
