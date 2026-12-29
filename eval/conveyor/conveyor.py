@@ -816,6 +816,9 @@ class Ticker:
         attempts = self.store.attempts(cycle=cycle)
         items = self.store.items()
         processed = [i for i in items if i.get("cycle") == cycle]
+        improved = [i for i in processed if i.get("status") == "done"
+                    and (i.get("module") == "conveyor" or "конвейер" in (i.get("title") or "").lower()
+                         or "conveyor" in (i.get("title") or "").lower())]
         return {
             "cycle": cycle,
             "closed_at": now_iso(),
@@ -826,6 +829,9 @@ class Ticker:
             "attempts": len(attempts),
             "by_outcome": {o: sum(1 for a in attempts if a.get("outcome") == o)
                            for o in sorted({a.get("outcome") or "?" for a in attempts})},
+            "conveyor_improved": [{"key": i["key"], "title": i.get("title")} for i in improved],
+            "conveyor_line": "что улучшено в самом конвейере: %s" % (
+                ", ".join(i["key"] for i in improved) or "—"),
         }
 
     def cycle_boundary(self, out):
