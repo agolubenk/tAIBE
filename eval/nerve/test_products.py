@@ -218,12 +218,16 @@ class ErrorsTest(unittest.TestCase):
         edit(self.d, "_shared.json", lambda d: d.setdefault("github", {}).update(merge=block))
         self.fails("merge")
 
-    def test_live_instances_have_no_merge_block(self):
-        """Режим мёржа меняет владелец (спека Ф2, «Что снимается» п. 2): живые instances/ — без блока, режим
-        owner_item."""
+    def test_live_taibe_merge_classes(self):
+        """SE-38 (решение владельца 25.12, вариант B): у tAIBE без «Влить» — только PR, меняющие одни .md (control +
+        md_only); у HR блока нет — все PR идут m-пунктом."""
+        import release_route
         shared, products = P.load()
-        for slug, data in products.items():
-            self.assertNotIn("merge", data.get("github") or {}, slug)
+        m = release_route.merge_mode(P.config_for("taibe", shared, products))
+        self.assertEqual((m["mode"], m["md_only"], m["note"]), ("control", True, ""))
+        self.assertEqual(m["owner_paths"], [])
+        self.assertEqual(release_route.merge_mode(P.config_for("hr-helper", shared, products))["mode"], "owner_item")
+        self.assertNotIn("merge", products["hr-helper"].get("github") or {})
 
     def test_body_verdicts_switch_is_a_product_field(self):
         """#519: голоса тела PR (SE-50) — поле продукта; true или false, иначе ошибка; в _shared — ошибка.

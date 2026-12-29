@@ -7,9 +7,10 @@ a local leaf (`docs/specs/local-leaves.md`, criterion 6). Every doubt gives «m-
 
 - `github.merge` is missing, its mode is unknown, or the block does not parse — mode `owner_item`;
 - mode `control`: a file of the head starts with a path from `owner_paths` (case-insensitive: a checkout on the Mac
-  writes `.CLAUDE/x` into `.claude/x`); `changedFiles` is more than the `files` list; a file without a path;
-  a workflow file that is not only modified (added, copied or renamed into `.github/workflows/`);
-  a renamed file whose old path (REST `previous_filename`) is under `owner_paths`, or REST does not answer in full.
+  writes `.CLAUDE/x` into `.claude/x`); with `md_only`, a file of the head is not Markdown (`.md`) or a rename comes
+  from one; `changedFiles` is more than the `files` list; a file without a path; a workflow file that is not only
+  modified (added, copied or renamed into `.github/workflows/`); a renamed file whose old path (REST
+  `previous_filename`) is under `owner_paths`, or REST does not answer in full.
 
 Commands go through sources.run — one point of substitution in the tests.
 """
@@ -24,11 +25,11 @@ PLAIN = ("MODIFIED", "CHANGED", "DELETED")   # changeType of a workflow file tha
 
 
 def merge_mode(cfg):
-    """`github.merge` → {"mode", "owner_paths", "key", "note"}. Not a dict, an unknown mode or `owner_paths` that is not
-    a list of non-empty strings — `owner_item` and a note (spec «Отказы»). `key` changes with mode and paths: a route
-    computed under the old rule is not used."""
+    """`github.merge` → {"mode", "owner_paths", "md_only", "key", "note"}. Not a dict, an unknown mode, `owner_paths`
+    that is not a list of non-empty strings or `md_only` that is not a bool — `owner_item` and a note (spec «Отказы»).
+    `key` changes with mode and paths: a route computed under the old rule is not used."""
     m = (cfg.get("github") or {}).get("merge")
-    mode, paths, note = "owner_item", [], ""
+    mode, paths, md_only, note = "owner_item", [], False, ""
     if m is None:
         note = "нет github.merge"
     elif not isinstance(m, dict) or m.get("mode") not in MODES:
@@ -36,10 +37,12 @@ def merge_mode(cfg):
     elif not isinstance(m.get("owner_paths", []), list) or \
             not all(isinstance(x, str) and x.strip() for x in m.get("owner_paths", [])):
         note = "github.merge.owner_paths не разобран"
+    elif not isinstance(m.get("md_only", False), bool):
+        note = "github.merge.md_only не разобран"
     else:
-        mode, paths = m["mode"], list(m.get("owner_paths", []))
-    key = hashlib.sha1(json.dumps([mode, paths], ensure_ascii=False).encode()).hexdigest()[:12]
-    return {"mode": mode, "owner_paths": paths, "key": key, "note": note}
+        mode, paths, md_only = m["mode"], list(m.get("owner_paths", [])), m.get("md_only", False)
+    key = hashlib.sha1(json.dumps([mode, paths, md_only], ensure_ascii=False).encode()).hexdigest()[:12]
+    return {"mode": mode, "owner_paths": paths, "md_only": md_only, "key": key, "note": note}
 
 
 def owned(path, owner_paths):
@@ -52,7 +55,11 @@ def _workflow(path):
     return path.casefold().startswith(WORKFLOWS)
 
 
-def check_files(repo, n, head, owner_paths):
+def _md(path):
+    return path.casefold().endswith(".md")
+
+
+def check_files(repo, n, head, owner_paths, md_only=False):
     """("control", "") or ("m", reason) by the files of the head. gh pr view fails or gives another head — exception:
     the caller keeps the old route and tries again in the next pass."""
     code, out, err = sources.run(["gh", "pr", "view", str(n), "--repo", repo, "--json",
@@ -73,13 +80,15 @@ def check_files(repo, n, head, owner_paths):
         hit = owned(path, owner_paths)
         if hit:
             return "m", f"путь {hit}"
+        if md_only and not _md(path):
+            return "m", f"файл не .md: {path}"[:60]
         if _workflow(path) and f.get("changeType") not in PLAIN:
             return "m", f"новый workflow {path}"[:60]
         renamed = renamed or f.get("changeType") == "RENAMED"
-    return _check_renames(repo, n, total, owner_paths) if renamed else ("control", "")
+    return _check_renames(repo, n, total, owner_paths, md_only) if renamed else ("control", "")
 
 
-def _check_renames(repo, n, total, owner_paths):
+def _check_renames(repo, n, total, owner_paths, md_only=False):
     """GraphQL has no old path of a rename (spec Ф2 «Переименования»): REST pulls/<n>/files gives previous_filename.
     One page of 100 is enough — more files than that already went «m» by changedFiles."""
     try:
@@ -96,6 +105,8 @@ def _check_renames(repo, n, total, owner_paths):
         hit = owned(prev, owner_paths)
         if hit:
             return "m", f"путь {hit} (переименование)"
+        if md_only and not _md(prev):
+            return "m", f"не .md (переименование): {prev}"[:60]
     return "control", ""
 
 
@@ -110,5 +121,5 @@ def route(ctx, n, p):
     if mm["mode"] == "owner_item":
         via, why = "m", "режим owner_item"   # причина блока — в шапке документа (release.mode_text)
     else:
-        via, why = check_files(ctx.cfg["github"]["repo"], n, head, mm["owner_paths"])
+        via, why = check_files(ctx.cfg["github"]["repo"], n, head, mm["owner_paths"], mm["md_only"])
     p["route"] = {"head": head, "key": mm["key"], "via": via, "why": why}

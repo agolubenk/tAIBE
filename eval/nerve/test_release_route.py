@@ -66,6 +66,19 @@ class RouteTest(unittest.TestCase):
         release_route.route(ctx(merge), 7, p)
         return p["route"], gh
 
+    def test_live_taibe_classes_a_and_b(self):
+        """SE-38 (владелец 25.12, вариант B): по конфигу tAIBE PR, меняющий одни .md, вливает Контроль; с файлом не
+        .md — m-пункт."""
+        import products as P
+        cfg = P.config_for("taibe")
+        for files, via in (([f("docs/a.md"), f("README.md", "ADDED")], "control"),
+                           ([f("docs/a.md"), f("eval/nerve/x.py")], "m"),
+                           ([f(".claude/rules/x.md")], "control")):
+            sources.run = Gh(files)
+            p = {"head": HEAD}
+            release_route.route(types.SimpleNamespace(cfg=cfg), 7, p)
+            self.assertEqual(p["route"]["via"], via, files)
+
     def test_no_merge_block_is_owner_item_without_requests(self):
         for c in (ctx(drop=True), ctx(None), ctx("control"), ctx({"mode": "fast"}),
                   ctx({"mode": "control", "owner_paths": ".claude/"}), ctx({"mode": "control", "owner_paths": [""]})):
@@ -161,8 +174,27 @@ class RouteTest(unittest.TestCase):
 
     def test_key_differs_by_mode_and_paths(self):
         keys = {release_route.merge_mode(cfg(m))["key"] for m in
-                (None, CONTROL, {"mode": "owner_item", "owner_paths": OWNER}, {"mode": "control", "owner_paths": []})}
-        self.assertEqual(len(keys), 4)
+                (None, CONTROL, {"mode": "owner_item", "owner_paths": OWNER}, {"mode": "control", "owner_paths": []},
+                 {"mode": "control", "md_only": True})}
+        self.assertEqual(len(keys), 5)
+
+    def test_md_only_class(self):
+        """SE-38: md_only — Контроль вливает PR, меняющий одни .md; любой файл не .md — m-пункт."""
+        md = {"mode": "control", "md_only": True}
+        r, _ = self.route([f("docs/a.md"), f("README.md", "DELETED")], merge=md)
+        self.assertEqual((r["via"], r["why"]), ("control", ""))
+        r, _ = self.route([f("docs/a.md"), f("eval/nerve/x.py")], merge=md)
+        self.assertEqual(r["via"], "m")
+        self.assertIn("не .md", r["why"])
+        r, _ = self.route([f("docs/a.MD")], merge=md)
+        self.assertEqual(r["via"], "control")
+        r, _ = self.route([f("docs/b.md", "RENAMED")], merge=md,
+                          rest=[{"filename": "docs/b.md", "previous_filename": "docs/a.py"}])
+        self.assertEqual(r["via"], "m")
+        self.assertIn("не .md", r["why"])
+        r, _ = self.route([f("docs/b.md", "RENAMED")], merge=md,
+                          rest=[{"filename": "docs/b.md", "previous_filename": "docs/a.md"}])
+        self.assertEqual(r["via"], "control")
 
 
 if __name__ == "__main__":
