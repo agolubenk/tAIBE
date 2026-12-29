@@ -101,6 +101,31 @@ async function addWorkspace(userId: string, role: string) {
   return workspace;
 }
 
+async function insertLegacyAgent(
+  ownerId: string,
+  harness: string,
+  createdAt: Date,
+  state: Partial<{ disabledAt: Date; archivedAt: Date }> = {},
+) {
+  const id = `agent-${randomUUID()}`;
+  await db.insert(schema.userTable).values({
+    id,
+    email: `${randomUUID()}@agents.invalid`,
+    emailVerified: false,
+    name: `t3-backend · ${harness}`,
+    role: "agent",
+  });
+  await db.insert(schema.agentProfileTable).values({
+    userId: id,
+    ownerId,
+    harness,
+    session: "t3-backend",
+    createdAt,
+    ...state,
+  });
+  return id;
+}
+
 describe("API integration: agents under their own name (R-010)", () => {
   beforeEach(resetTestDatabase);
   afterEach(() => {
@@ -207,36 +232,12 @@ describe("API integration: agents under their own name (R-010)", () => {
   it("keeps one agent for a session that two harnesses already split", async () => {
     const { user } = await createWorkspaceMember({ role: "owner" });
     const key = await ownerKey(user.id);
-    const insertLegacyAgent = (harness: string, createdAt: Date) =>
-      db
-        .insert(schema.userTable)
-        .values({
-          id: `agent-${randomUUID()}`,
-          email: `${randomUUID()}@agents.invalid`,
-          emailVerified: false,
-          name: `t3-backend · ${harness}`,
-          role: "agent",
-        })
-        .returning()
-        .then(([row]) => {
-          if (!row) throw new Error("agent not created");
-          return db
-            .insert(schema.agentProfileTable)
-            .values({
-              userId: row.id,
-              ownerId: user.id,
-              harness,
-              session: "t3-backend",
-              createdAt,
-            })
-            .returning({ userId: schema.agentProfileTable.userId })
-            .then(() => row.id);
-        });
     const older = await insertLegacyAgent(
+      user.id,
       "claude-code",
       new Date("2026-12-19T13:13:00Z"),
     );
-    await insertLegacyAgent("1mcp", new Date("2026-12-19T13:14:00Z"));
+    await insertLegacyAgent(user.id, "1mcp", new Date("2026-12-19T13:14:00Z"));
 
     const first = (await issue(key, "t3-backend")).body as Issued;
     const otherHarness = await call("POST", "/agent-identity/session", key, {
@@ -246,6 +247,33 @@ describe("API integration: agents under their own name (R-010)", () => {
 
     expect(first.agent.id).toBe(older);
     expect((otherHarness.body as Issued).agent.id).toBe(older);
+  });
+
+  it("keeps a live duplicate over an archived or disabled one", async () => {
+    const { user } = await createWorkspaceMember({ role: "owner" });
+    const key = await ownerKey(user.id);
+    await insertLegacyAgent(
+      user.id,
+      "claude-code",
+      new Date("2026-12-19T13:13:00Z"),
+      { archivedAt: new Date("2026-12-20T00:00:00Z") },
+    );
+    const live = await insertLegacyAgent(
+      user.id,
+      "1mcp",
+      new Date("2026-12-19T13:14:00Z"),
+    );
+    const disabledEarlier = await insertLegacyAgent(
+      user.id,
+      "1mcp",
+      new Date("2026-12-19T13:12:00Z"),
+      { disabledAt: new Date("2026-12-20T00:00:00Z") },
+    );
+
+    const issued = (await issue(key, "t3-backend")).body as Issued;
+
+    expect(issued.agent.id).toBe(live);
+    expect(issued.agent.id).not.toBe(disabledEarlier);
   });
 
   it("refuses keys to agents, one-workspace keys and bad labels", async () => {
