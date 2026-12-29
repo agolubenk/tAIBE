@@ -139,6 +139,7 @@
 
 - Карточки: t-boards, проект FORGE (id `c3cjitjh800zx4ewad0gf26y`), FORGE-1…FORGE-7.
 - Матрица паритета GitHub → GitLab CE — [`taibe-forge-parity.md`](taibe-forge-parity.md) (FORGE-2).
+- Комплексное переключение с GitHub (runbook: предусловия, фазы, ворота, откат) — [`taibe-forge-cutover.md`](taibe-forge-cutover.md).
 - Очередь задач: реестры в архиве; развилки — `taibe-d-forge-shared-2612`, `taibe-c-forge-project-2612` (решены 27.12).
 - t-boards: интеграция GitLab — `boards/apps/api/src/gitlab-integration`; политики связи — раздел «Связь с t-boards» этой спеки (TAIB-55, 29.12).
 - Строка закрытия — журнал закрытого (раздел forge) при закрытии пунктов FORGE.
