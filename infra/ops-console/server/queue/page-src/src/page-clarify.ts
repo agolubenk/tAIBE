@@ -267,8 +267,7 @@
     if (el) el.classList.add('is-target');
     showTarget();
   });
-  // Выбранная карточка: клик по карточке или стрелки — is-target + #item=<id> без перезагрузки и без прыжка.
-  // Горячие клавиши выбранной карточки — как в «Пульте»: h история, i id, l ссылка, q отложить, e изменить ответ.
+  // Выбранная карточка в /queue: клик или стрелки — is-target + #item=<id>; h, i, l, q, e как в «Пульте».
   function selectCard(id: any, scroll: any): void {
     if (!id) return;
     var prev: any = document.querySelector('.item.is-target');
@@ -282,7 +281,7 @@
   function visibleCards(): any[] {
     var all = document.querySelectorAll('section .list > .item[data-id]');
     var out: any[] = [];
-    for (var i = 0; i < all.length; i++) if ((all[i] as any).getClientRects().length > 0) out.push(all[i]);
+    for (var i = 0; i < all.length; i++) if (all[i].getClientRects().length > 0) out.push(all[i]);
     return out;
   }
   function stepCard(dir: any): void {
