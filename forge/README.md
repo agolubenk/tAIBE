@@ -402,6 +402,28 @@ python3 -m unittest discover -s forge/migration -p 'test_*.py'
 показывает готовность и чек-лист (перевести remote на Forge, отозвать GitHub-токены и вебхуки), а с `--confirm`
 ставит отметку отключения.
 
+## Слой одним стеком (compose.layer.yml)
+
+`forge/compose.layer.yml` поднимает весь агентский слой поверх стенда: gate (вебхуки + публикация в шину), bus
+(доставка подписчикам), identity (сессии), adapter (боты и PAT), mcp (фасад), policy (апрувы, проверки, очередь
+слияния) и ux (экраны). Образ — `python:3.13-slim`, код монтируется из `forge/` read-only, состояние — `forge/state`,
+конфиги — `forge/config`, сеть — `forge_default` стенда (GitLab виден как `http://gitlab:8929`), порты — на 127.0.0.1.
+
+```bash
+mkdir -p forge/state forge/config
+cp forge/identity/roles.example.json    forge/config/roles.json
+cp forge/quota/quotas.example.json      forge/config/quotas.json
+cp forge/policy/policy.example.json     forge/config/policy.json
+cp forge/bus/subscribers.example.json   forge/config/subscribers.json
+cp forge/mcp/tool_actions.example.json  forge/config/tool-actions.json
+# в forge/.env — секреты слоя: FORGE_WEBHOOK_SECRET, FORGE_IDENTITY_ADMIN_TOKEN,
+# FORGE_POLICY_ADMIN_TOKEN, FORGE_GITLAB_ADMIN_TOKEN (см. forge/.env.example)
+docker compose -f forge/compose.layer.yml --env-file forge/.env up -d
+```
+
+Примеры конфигов — отправная точка: проекты, URL подписчиков и адрес upstream GitLab MCP в `forge/config/*.json`
+правятся под стенд (подписчики внутри сети — адреса вида `http://<сервис>:<порт>/...`).
+
 ## Приёмка MVP (FORGE-1)
 
 Чек-лист «Приёмка MVP» из [`docs/specs/taibe-forge.md`](../docs/specs/taibe-forge.md) прогоняет `forge/acceptance/mvp.py`:
