@@ -91,7 +91,10 @@ test("VPS Compose keeps the database private and passes secrets by file only", (
   assert.equal(app.environment.DISABLE_GUEST_ACCESS, "true");
   // The tunnel firewall rule (wg-setup.sh) matches the app by address and bridge.
   assert.equal(app.networks.tb.ipv4_address, "10.78.0.2");
-  assert.equal(config.networks.tb.driver_opts["com.docker.network.bridge.name"], "br-tboards");
+  assert.equal(
+    config.networks.tb.driver_opts["com.docker.network.bridge.name"],
+    "br-tboards",
+  );
 
   // In the host's network a raw socket could read the memory proxy token off
   // wg0, so tls drops NET_RAW (OPS-19).
@@ -127,7 +130,10 @@ test("install.sh normalizes the mode and owner of every optional secret file", (
     .filter((name) => !created.has(name));
   assert.ok(documented.length >= 7, `parsed ${documented.length} secrets`);
   for (const name of documented) {
-    assert.ok(optional.includes(name), `${name} is not normalized by install.sh`);
+    assert.ok(
+      optional.includes(name),
+      `${name} is not normalized by install.sh`,
+    );
   }
 });
 
