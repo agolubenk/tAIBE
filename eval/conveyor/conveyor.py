@@ -52,6 +52,8 @@ from store import OPEN_STATUSES, Store, now_iso  # noqa: E402
 ROOT = str(Path(HERE).parents[1])
 CONFIG_PATH = os.path.join(HERE, "config.json")
 PR_CHECK_SECONDS = 300
+REVIEW_ERROR_COOLDOWN = 600
+REVIEW_ERROR_LIMIT = 3
 
 
 def log(msg):
@@ -125,29 +127,32 @@ def open_prs(repo):
         return []
 
 
+def _fold(text):
+    return text.lower().replace("-", "").replace("_", "")
+
+
 def matching_prs(prs, key):
     """All open PRs whose title, head branch or body names this item key.
 
     Card keys match their code with a digit boundary (TB-260 ≠ TB-26); module keys match only the
     explicit `module:<key>` marker, because the bare module word (eval, docs, infra) appears in
-    unrelated PRs and would bind/close other items' work.
+    unrelated PRs and would bind/close other items' work. Both keys are compared after folding
+    case, dashes and underscores, so `module:owner-queue` matches `module:owner_queue`.
     """
     if key.startswith("module:"):
-        marker = key.lower()
+        marker = _fold(key)
+        if marker == "module:":
+            return []
         pattern = re.compile(r"(?<![a-z0-9])%s(?![a-z0-9])" % re.escape(marker))
-        normalize = str.lower
     else:
-        token = key.split(":", 1)[-1].lower().replace("-", "")
+        token = _fold(key.split(":", 1)[-1])
         if not token:
             return []
         pattern = re.compile(r"(?<![a-z0-9])%s(?![0-9])" % re.escape(token))
-
-        def normalize(text):
-            return text.lower().replace("-", "").replace("_", "")
     found = []
     for pr in prs or []:
-        text = " ".join(str(pr.get(field) or "") for field in ("title", "headRefName", "body"))
-        if pattern.search(normalize(text)):
+        text = _fold(" ".join(str(pr.get(field) or "") for field in ("title", "headRefName", "body")))
+        if pattern.search(text):
             found.append(pr)
     return found
 
@@ -156,6 +161,18 @@ def match_pr(prs, key):
     """The open PR that names this item key in its title, head branch or body; None when none does."""
     found = matching_prs(prs, key)
     return found[0] if found else None
+
+
+PR_URL_RE = re.compile(r"^https://github\.com/[^/\s]+/[^/\s]+/pull/\d+$")
+
+
+def pr_ref(url):
+    """The PR URL when it is a plain GitHub pull link, else its '#N' — worker text never reaches a prompt raw."""
+    text = str(url or "").strip()
+    if PR_URL_RE.match(text):
+        return text
+    number = pr_number(text)
+    return "#%d" % number if number else ""
 
 
 def gh_pr_close(repo, number, comment=None):
@@ -371,27 +388,38 @@ class Ticker:
 
     # ── duplicate PRs ───────────────────────────────────────────────────────────────────────────────
     def close_duplicate_prs(self, out):
-        """When one item has several open PRs, keep the linked one (else the oldest) and close the rest."""
+        """When one item has several open PRs, keep the linked one (else the oldest) and close the rest.
+
+        Only items resting at pr_open are deduplicated: an item in rework (queued/running after a GLM
+        fail) still holds the URL of the old PR while its worker's fresh PR is not bound yet, and that
+        fresh PR must not be closed as a duplicate. A PR bound to another live item is never closed.
+        """
         prs = self._open_pr_list()
         if len(prs) < 2:
             return []
         repo = self.cfg.get("repo", "agolubenk/taibe")
         items = self.store.items()
+        attached = {}
+        for other in items:
+            number = pr_number(other.get("pr_url"))
+            if number and other.get("status") in OPEN_STATUSES:
+                attached[number] = other["key"]
         closed = []
         for it in items:
-            if it.get("status") not in OPEN_STATUSES:
+            if it.get("status") != "pr_open":
                 continue
             matches = matching_prs(prs, it["key"])
             if len(matches) < 2:
                 continue
             linked = pr_number(it.get("pr_url"))
-            attached_elsewhere = {pr_number(other.get("pr_url")) for other in items
-                                  if other["key"] != it["key"]} - {None, linked}
-            numbers = [p.get("number") for p in matches if p.get("number")]
+            numbers = [p.get("number") for p in matches
+                       if p.get("number") and attached.get(p.get("number"), it["key"]) == it["key"]]
+            if not numbers:
+                continue
             keep = linked if linked in numbers else min(numbers)
             for pr in matches:
                 number = pr.get("number")
-                if number == keep or not number or number in attached_elsewhere:
+                if number == keep or number not in numbers:
                     continue
                 if gh_pr_close(repo, number,
                                "Дубликат PR по пункту %s — оставляем #%s." % (it["key"], keep)):
@@ -615,8 +643,9 @@ class Ticker:
                 continue
             if verdict == "fail" and rounds < max_rounds and item.get("status") == "pr_open":
                 note = "GLM-ревью: нужны правки"
-                if item.get("pr_url"):
-                    note += " — PR %s" % item["pr_url"]
+                ref = pr_ref(item.get("pr_url"))
+                if ref:
+                    note += " — PR %s" % ref
                 self.store.update_item(key, review_state="fail", review_note=summary[:2000],
                                        review_rounds=rounds + 1, status="queued", note=note)
                 self.store.event("review_fail_requeue", key, {"verdict": verdict})
@@ -644,6 +673,7 @@ class Ticker:
             return
         repo = self.cfg.get("repo", "agolubenk/taibe")
         max_rounds = int(glm.get("max_rounds_per_cycle") or 1)
+        failures = self.store.meta("review_failures") or {}
         started = 0
         for it in self.store.items("pr_open"):
             if len(jobs) >= max_parallel:
@@ -654,6 +684,12 @@ class Ticker:
                 continue
             number = pr_number(it.get("pr_url"))
             if not number:
+                continue
+            prior = failures.get(it["key"]) or {}
+            if prior.get("pr") != number:
+                prior = {}
+            if prior and (int(prior.get("count") or 0) >= REVIEW_ERROR_LIMIT
+                          or self.clock() - float(prior.get("at") or 0) < REVIEW_ERROR_COOLDOWN):
                 continue
             chars = review_mod.pr_diff_chars(repo, number)
             if chars <= 0:
@@ -680,9 +716,17 @@ class Ticker:
             try:
                 proc = review_mod.start_review(self.cfg, self.root, number, out_path, chars,
                                                log_path=out_dir / ("pr-%d.log" % number), env=env)
-            except OSError as err:
-                out["errors"].append("GLM-ревью %s: %s" % (it["key"], err))
+            except Exception as err:
+                count = int(prior.get("count") or 0) + 1
+                failures[it["key"]] = {"pr": number, "count": count, "at": self.clock()}
+                self.store.set_meta("review_failures", failures)
+                self.store.update_item(it["key"], review_state="error",
+                                       review_note="GLM-ревью не запускается: %s" % err)
+                self.store.event("review_error", it["key"], {"pr": number, "error": str(err)[:200], "count": count})
+                out.setdefault("errors", []).append("GLM-ревью %s: %s" % (it["key"], err))
                 continue
+            if failures.pop(it["key"], None) is not None:
+                self.store.set_meta("review_failures", failures)
             jobs[it["key"]] = {"pid": proc.pid, "out": str(out_path), "pr": number, "chars": chars,
                                "started_at": now_iso(), "status": "running"}
             self.store.set_meta("review_jobs", jobs)
@@ -728,10 +772,11 @@ class Ticker:
                 cloud_free -= 1
             else:
                 break
-            existing = match_pr(self._open_pr_list(), it["key"])
-            if existing and it.get("review_state") != "fail":
-                self._adopt_pr(it, existing, out)
-                continue
+            if it.get("review_state") != "fail":
+                existing = match_pr(self._open_pr_list(), it["key"])
+                if existing:
+                    self._adopt_pr(it, existing, out)
+                    continue
             attempt = attempts + 1
             spawn = int(it.get("spawns") or 0) + 1
             prompt = prompts.build_prompt(it, self.cfg, cycle, attempt, last_note=it.get("note"),
