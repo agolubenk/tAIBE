@@ -55,6 +55,27 @@ describe("forest work state tools", () => {
     });
   });
 
+  it("percent-encodes a session label a header cannot carry", async () => {
+    const { tool, client } = setup();
+
+    const result = await tool("forest_set_work_state").handler({
+      workspaceId: "ws",
+      session: "наследник 1",
+      step: "Пишу тесты",
+    });
+
+    expect(result.isError).toBe(false);
+    const headers = {
+      "x-t-boards-session": encodeURIComponent("наследник 1"),
+    };
+    expect(() => new Headers(headers)).not.toThrow();
+    expect(client.json).toHaveBeenCalledWith("/api/forest/ws/work-state", {
+      method: "PUT",
+      headers,
+      body: JSON.stringify({ step: "Пишу тесты" }),
+    });
+  });
+
   it("clears with DELETE and no body, and lists with GET", async () => {
     const { tool, client } = setup();
 
