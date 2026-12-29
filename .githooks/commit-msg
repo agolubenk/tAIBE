@@ -1,0 +1,6 @@
+#!/bin/sh
+# Conventional-commit check for every commit in the root repository and its worktrees (IDEA-59).
+# Install once per clone: git config core.hooksPath .githooks (make wt-add does it; `make hooks` later).
+root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+[ -f "$root/infra/checks/commitlint.py" ] || exit 0
+exec python3 -I "$root/infra/checks/commitlint.py" "$1"

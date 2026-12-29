@@ -49,7 +49,8 @@ CREATE TABLE IF NOT EXISTS tokens (
     rotated_from TEXT,
     rotated_to TEXT,
     idempotency_key TEXT UNIQUE,
-    idempotency_request TEXT
+    idempotency_request TEXT,
+    gitlab_token_id TEXT
 );
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
@@ -159,6 +160,9 @@ class TokenService:
         with contextlib.closing(self._open()) as conn:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.executescript(SCHEMA)
+            columns = {row["name"] for row in conn.execute("PRAGMA table_info(tokens)")}
+            if "gitlab_token_id" not in columns:
+                conn.execute("ALTER TABLE tokens ADD COLUMN gitlab_token_id TEXT")
         for path in (self.db_path, self.db_path + "-wal", self.db_path + "-shm"):
             try:
                 os.chmod(path, 0o600)
@@ -210,6 +214,7 @@ class TokenService:
             "revoked_at": iso(row["revoked_at"]) if row["revoked_at"] else None,
             "rotated_from": row["rotated_from"],
             "rotated_to": row["rotated_to"],
+            "gitlab_token_id": row["gitlab_token_id"],
         }
 
     @staticmethod
@@ -258,8 +263,8 @@ class TokenService:
         chosen_projects, chosen_actions = self._scope(spec, projects, actions)
         ttl = self._ttl(ttl_seconds)
         idem = self._check_idempotency_key(idempotency_key)
-        request = json.dumps({"role": role, "session": session, "projects": list(chosen_projects),
-                              "actions": list(chosen_actions), "ttl_seconds": ttl_seconds}, sort_keys=True)
+        request = json.dumps({"role": role, "session": session, "projects": sorted(chosen_projects),
+                              "actions": sorted(chosen_actions), "ttl_seconds": ttl}, sort_keys=True)
         with self._lock:
             with self._write() as conn:
                 if idem is not None:
@@ -336,6 +341,32 @@ class TokenService:
         if row is None:
             raise IdentityError(404, "token not found")
         return self._meta(row)
+
+    def set_gitlab_token_id(self, token_id: str, gitlab_token_id: str) -> dict:
+        if not isinstance(gitlab_token_id, str) or not gitlab_token_id.strip() or len(gitlab_token_id) > 64:
+            raise IdentityError(400, "gitlab_token_id must be a non-empty string up to 64 chars")
+        with self._lock:
+            with self._write() as conn:
+                row = conn.execute("SELECT * FROM tokens WHERE id = ?", (token_id,)).fetchone()
+                if row is None:
+                    raise IdentityError(404, "token not found")
+                if row["gitlab_token_id"] is not None:
+                    raise IdentityError(409, "gitlab token already attached")
+                conn.execute("UPDATE tokens SET gitlab_token_id = ? WHERE id = ? AND gitlab_token_id IS NULL",
+                             (gitlab_token_id, token_id))
+                row = conn.execute("SELECT * FROM tokens WHERE id = ?", (token_id,)).fetchone()
+                return self._meta(row)
+
+    def clear_gitlab_token_id(self, token_id: str, gitlab_token_id: str) -> dict:
+        with self._lock:
+            with self._write() as conn:
+                row = conn.execute("SELECT * FROM tokens WHERE id = ?", (token_id,)).fetchone()
+                if row is None:
+                    raise IdentityError(404, "token not found")
+                conn.execute("UPDATE tokens SET gitlab_token_id = NULL WHERE id = ? AND gitlab_token_id = ?",
+                             (token_id, gitlab_token_id))
+                row = conn.execute("SELECT * FROM tokens WHERE id = ?", (token_id,)).fetchone()
+                return self._meta(row)
 
     def validate(self, token: str, project: str | None = None, action: str | None = None) -> dict:
         token_id = parse_token(token)

@@ -339,7 +339,7 @@ fn authorize(actor: &Actor, collection: &str, before: Option<&Value>, after: &Va
             let heir = held && line_heir;
             if held && by != prev_by && !(heir && (ctx.takeover.as_deref() == Some(prev_by) || ctx.release)) {
                 let msg = if by.is_empty() {
-                    format!("Пункт ведёт {prev_by}. Если это вы — передайте session (имя своей сессии)")
+                    format!("Пункт ведёт {prev_by}. Если это вы — передайте session (свою линию, а без линии — имя сессии)")
                 } else if heir {
                     format!("Пункт ведёт {prev_by} — ваша линия его наследник: передайте takeover: «{prev_by}» (старый MCP поле не знает — переподключите /mcp)")
                 } else {
@@ -348,7 +348,7 @@ fn authorize(actor: &Actor, collection: &str, before: Option<&Value>, after: &Va
                 return Err(WriteError::new(409, msg));
             }
             if by.is_empty() && CLAIMED.contains(&incoming.get("agentStatus").and_then(Value::as_str).unwrap_or("")) {
-                return Err(WriteError::new(422, "Входящее берут с session — имя своей сессии (oq_agent_status). Старый MCP без session: переподключите /mcp"));
+                return Err(WriteError::new(422, "Входящее берут с session — своя линия r.<…>, а без линии — имя сессии (oq_agent_status). Старый MCP без session: переподключите /mcp"));
             }
         }
         return Ok(());
@@ -410,7 +410,7 @@ pub fn write_doc(
     if collection == "checks" {
         if let Some(by) = data.get("agentBy") {
             if !by.as_str().map(|s| !s.trim().is_empty()).unwrap_or(false) {
-                return Err(WriteError::new(422, "agentBy — имя сессии (линия), не пустое"));
+                return Err(WriteError::new(422, "agentBy — линия сессии r.<…> (или её имя), не пустое"));
             }
         }
     }

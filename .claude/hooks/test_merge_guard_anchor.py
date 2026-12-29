@@ -106,7 +106,8 @@ for form in ("d=.git; echo x > $d/config", "d=.git; echo x > $d/refs/remotes/ori
     bash(f"SE-141: отказ записи файла — {form!r}", form, True)
 
 # 3. обычный fetch/pull и прочие команды git не ломаются
-for form in ("git fetch", "git fetch origin", "git fetch origin board-agents", "git fetch --all --prune",
+for form in ("python3 -c \"import subprocess; subprocess.run(['git','add','-A']); x='Merge remote-tracking branch'\"",
+             "git fetch", "git fetch origin", "git fetch origin board-agents", "git fetch --all --prune",
              "git fetch origin fix/a", "git pull", "git pull --rebase", "git pull origin board-agents",
              "git pull origin fix/a", "git symbolic-ref --short refs/remotes/origin/HEAD",
              "git remote -v", "git remote show origin", "git status", "git log --oneline -5",

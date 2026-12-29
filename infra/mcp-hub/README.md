@@ -77,6 +77,11 @@ npm run ai:status-all     # сводный статус хаба, консили
 откуда угодно; `status` предупреждает, а `check` возвращает 1, если serena (`--project`) или хаб (рабочий каталог)
 обслуживают не основную папку.
 
+`start` и `restart` (и `init`) перед запуском пересобирают живой `mcp.json` из шаблона — как `sync` (OPS-140):
+устаревшая запись прошлой эпохи (например, `t-boards` с рабочим каталогом хоста и удалённым `t-boards/app`) не
+переживает перезапуск. Живой конфиг для другого хоста не переписывается: `start` идёт с прежним и предупреждает.
+`MCP_HUB_KEEP_CONFIG=1` — живой конфиг не трогать (так делает `tests/mcp-hub-detach.test.sh`).
+
 Кнопки «⟳ ИИ: всё» / «ИИ: статус» / «Консилиум» в строке состояния — задачи с `options.statusbar`
 в `.vscode/tasks.json`, показывает их расширение `actboy168.tasks` (без него — Terminal → Run Task…).
 
@@ -132,7 +137,18 @@ VS Code хаб и serena больше не останавливает (см. «�
 
 Нерв проверяет хаб (`/health`), Serena (`system.serena_mcp`) и LaunchAgent хаба (`system.launch_agents`,
 `instances/_shared.json`) на каждом проходе. Два прохода без ответа — событие release и coord с командой из папки tAIBE.
+Отдельно раз в 5 минут (`system.hub_mcp`, `eval/nerve/hub_probe.py`) Нерв делает MCP `initialize` к `/mcp` и закрывает
+сессию `DELETE`: HTTP 200 у `/health` не видит поломку MCP (05.11 `initialize` отвечал 500 ~12 ч). Три сбоя подряд —
+событие release и coord и s-пункт владельцу `s-mcp-hub-…` с командой `npm run mcp-hub:status`.
 Владелец хаба — роль ops слоя tAIBE (`infra/CLAUDE.md`). Пока у tAIBE нет своей команды (OPS-25), пейджер — очередь задач.
+
+**Сессии клиентов (IDEA-50).** Перед 1mcp на `:3050` стоит сторож `infra/mcp-hub/session_guard.py`: клиенты ходят
+на обычный порт хаба, 1mcp слушает внутренний `:3051`. Сторож считает активные сессии по `clientInfo.name` из
+`initialize`, сверх лимита (по умолчанию 32 на клиента — `MCP_HUB_MAX_SESSIONS_PER_CLIENT`) отвечает `429` и не
+пускает запрос в 1mcp; `DELETE` и простой дольше 30 минут (`MCP_HUB_SESSION_IDLE_SECONDS`) освобождают слот и
+закрывают сессию в 1mcp. TTL 1mcp — 60 минут (`MCP_HUB_SESSION_TTL_MINUTES`), а не 24 ч. Сторож запускает 1mcp
+дочерним процессом: `stop`/`restart`/`status` видят одно дерево с pid из `hub.pid`. Скрипты к хабу закрывают сессию
+`DELETE` после вызова (`infra/mcp-hub/hub_tools.py`, `probe_hub.py`).
 
 ## Старт и стоп: как устроено
 

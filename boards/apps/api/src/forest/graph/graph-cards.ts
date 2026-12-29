@@ -4,6 +4,7 @@ import { cardMetaTable } from "../../database/forest-schema";
 import { projectTable, taskTable } from "../../database/schema";
 import { projectAccessCondition } from "../../project-access/project-access-condition";
 import { taskIsCompleted } from "../../task/task-is-completed";
+import { taskStatusName } from "../../task/task-status-name";
 import type { PageCursor } from "../read/page-cursor";
 
 // The cursor carries milliseconds, the column microseconds: page on the
@@ -33,6 +34,7 @@ export function graphCards({
       number: taskTable.number,
       title: taskTable.title,
       status: taskTable.status,
+      statusName: taskStatusName,
       isCompleted: taskIsCompleted,
       isBug: sql<boolean>`coalesce(${cardMetaTable.kind} = 'bug', false)`,
       projectId: projectTable.id,

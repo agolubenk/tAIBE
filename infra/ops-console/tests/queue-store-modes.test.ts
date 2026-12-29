@@ -3,6 +3,10 @@
  * dual-pg (первичное Postgres), отказ старта первичной при отставании, копия и сверка. Нужен Postgres: OQ_TEST_PG_URL;
  * без него тесты пропускаются (CI без Postgres их не гоняет).
  */
+import { spawnSync } from 'node:child_process'
+import { mkdtempSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { Pool } from 'pg'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { freshApp } from './helpers'
@@ -270,5 +274,33 @@ d('гонки и отказы Postgres через HTTP (спека §9 п.4, §5
       holder.release()
       await resetPgForTests()
     }
+  })
+})
+
+d('oq-cli: код возврата verify', () => {
+  it('расхождение — код 1, совпадение — код 0', async () => {
+    await resetPg()
+    const dir = mkdtempSync(join(tmpdir(), 'ops-oq-cli-'))
+    const runVerify = () =>
+      spawnSync(join(process.cwd(), 'node_modules', '.bin', 'tsx'), ['server/queue/cli.ts', 'verify', 'sqlite', 'pg'], {
+        cwd: process.cwd(),
+        env: {
+          ...process.env,
+          OPS_DATABASE_URL: `file:${join(dir, 'ops.db')}`,
+          OQ_FILES_DIR: join(dir, 'oq-files'),
+          OQ_PG_URL: PG_URL!,
+          OQ_STORE: 'sqlite',
+        },
+        encoding: 'utf8',
+      })
+    await pool!.query(
+      `INSERT INTO oq.docs (collection, id, data_json, version, created_at, updated_at, updated_by, product) VALUES ('items', 'cli-x', '{}', 1, 1, 1, 'cli-test', 'hr-helper')`,
+    )
+    const bad = runVerify()
+    expect(bad.status).toBe(1)
+    expect(bad.stdout).toContain('документов нет/различаются 1/0')
+    await pool!.query(`DELETE FROM oq.docs WHERE collection = 'items' AND id = 'cli-x'`)
+    const good = runVerify()
+    expect(good.status).toBe(0)
   })
 })

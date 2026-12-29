@@ -9,22 +9,17 @@ import {
   updateNotebookModel,
 } from "@/fetchers/admin/update-notebook-model";
 import { NOTEBOOK_MODEL_QUERY_KEY } from "@/hooks/queries/admin/use-notebook-model";
+import { HttpError } from "@/lib/http-error";
 import { toast } from "@/lib/toast";
 import { ChainChangedError } from "./chain-changed-error";
 import { notebookModelSaveError } from "./notebook-model-save-error";
 import { NOTEBOOK_MODEL_MUTATION_KEY } from "./use-update-notebook-model";
 
-type Chain = NotebookModelSettings["chain"];
-type ChainUpdate = { seen: Chain; chain: ModelPointPatch[] };
+type ChainUpdate = { version: string; chain: ModelPointPatch[] };
 
-const fingerprint = (chain: Chain) =>
-  JSON.stringify(
-    chain.map(({ id, baseUrl, model, models }) => [id, baseUrl, model, models]),
-  );
-
-// The API replaces the whole chain and knows no revision, so a page left open
-// would remove a point added in another window, key included. The stored chain
-// is read again before each save; if it moved on, the page shows it instead.
+// The API replaces the whole chain and takes the version last read: a page left
+// open would otherwise remove a point added in another window, key included.
+// A 409 means the chain moved on, so the page shows the stored one instead.
 function useUpdateModelChain() {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -38,13 +33,20 @@ function useUpdateModelChain() {
     mutationKey: NOTEBOOK_MODEL_MUTATION_KEY,
     // The variables may hold a key: they are dropped when the save ends.
     gcTime: 0,
-    mutationFn: async ({ seen, chain }: ChainUpdate) => {
-      const stored = await getNotebookModel();
-      if (fingerprint(stored.chain) !== fingerprint(seen)) {
-        show(stored);
-        throw new ChainChangedError();
+    mutationFn: async ({ version, chain }: ChainUpdate) => {
+      try {
+        return await updateNotebookModel({ chain, chainVersion: version });
+      } catch (error) {
+        if (
+          error instanceof HttpError &&
+          error.status === 409 &&
+          error.code === "CHAIN_VERSION_STALE"
+        ) {
+          show(await getNotebookModel());
+          throw new ChainChangedError();
+        }
+        throw error;
       }
-      return updateNotebookModel({ chain });
     },
     onSuccess: (settings) => {
       toast.success(t("settings:adminNotebookModel.toast.saved"));

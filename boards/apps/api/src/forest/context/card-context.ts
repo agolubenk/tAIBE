@@ -44,7 +44,7 @@ export async function buildCardContext(
   ] = await Promise.all([
     loadContextTask(taskId),
     loadCardMeta(taskId),
-    loadContextLease(taskId, now),
+    loadContextLease(taskId, workspaceId, now),
     loadContextApprovals(
       workspaceId,
       taskId,

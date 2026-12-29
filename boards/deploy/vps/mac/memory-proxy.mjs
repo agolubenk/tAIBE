@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 // Read-only window onto the Mac claude-mem worker for t-boards on d4dev (R-040, owner decision d-tb-claude-mem = proxy-ro).
-// Listens on the WireGuard address only, accepts the d4dev peer only, and forwards exactly the GET routes
-// packages/claude-mem-reader/src/client.ts calls. Nothing can be written or deleted through it.
+// Listens on the WireGuard address and loopback, accepts the d4dev peer and loopback only, and forwards exactly the
+// GET routes packages/claude-mem-reader/src/client.ts calls. Nothing can be written or deleted through it.
+// The Mac does not route its own tunnel address (WireGuard's network extension), so loopback is what memory-agent.sh
+// `check` probes (TB-259).
 //
 //   node deploy/vps/mac/memory-proxy.mjs   (or: memory-agent.sh install)
-//   CMEM_PROXY_LISTEN=10.77.0.2 CMEM_PROXY_PORT=37702 CMEM_PROXY_ALLOW=10.77.0.1,10.77.0.2  (defaults)
+//   CMEM_PROXY_LISTEN=10.77.0.2,127.0.0.1 CMEM_PROXY_PORT=37702 CMEM_PROXY_ALLOW=10.77.0.1,10.77.0.2,127.0.0.1  (defaults)
 //   CMEM_PROXY_TOKEN_FILE=~/.t-boards-memory/proxy_token  (default; memory-agent.sh token makes it)
 //
 // With the token file every request needs the header x-cmem-proxy-token (OPS-19): the tunnel filter ends at the
@@ -24,10 +26,13 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { createCardMemoryDb, parseKeys } from "./card-memory-db.mjs";
 
-const LISTEN = process.env.CMEM_PROXY_LISTEN ?? "10.77.0.2";
+const LISTEN = (process.env.CMEM_PROXY_LISTEN ?? "10.77.0.2,127.0.0.1")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
 const PORT = Number(process.env.CMEM_PROXY_PORT ?? 37702);
 const ALLOW = new Set(
-  (process.env.CMEM_PROXY_ALLOW ?? "10.77.0.1,10.77.0.2")
+  (process.env.CMEM_PROXY_ALLOW ?? "10.77.0.1,10.77.0.2,127.0.0.1")
     .split(",")
     .map((s) => s.trim()),
 );
@@ -150,7 +155,7 @@ async function answerCardMemory(url, res) {
   sendJson(res, 200, { keys: result.keys });
 }
 
-const server = http.createServer((req, res) => {
+function handle(req, res) {
   const peer = (req.socket.remoteAddress ?? "").replace(/^::ffff:/, "");
   if (!ALLOW.has(peer)) return deny(res, 403, "peer not allowed");
   // Before the method and route checks: without the token nothing about the proxy is told.
@@ -192,22 +197,27 @@ const server = http.createServer((req, res) => {
     else res.destroy();
   });
   out.end();
-});
+}
 
-server.on("error", (err) => {
-  if (err.code === "EADDRNOTAVAIL" || err.code === "EADDRINUSE") {
-    console.error(
-      `[cmem-ro-proxy] ${LISTEN}:${PORT} unavailable (${err.code}), retry in ${RETRY_MS / 1000}s`,
+// One listener per address: the tunnel and loopback share the same handler and port.
+function listen(host) {
+  const server = http.createServer(handle);
+  server.on("error", (err) => {
+    if (err.code === "EADDRNOTAVAIL" || err.code === "EADDRINUSE") {
+      console.error(
+        `[cmem-ro-proxy] ${host}:${PORT} unavailable (${err.code}), retry in ${RETRY_MS / 1000}s`,
+      );
+      setTimeout(() => listen(host), RETRY_MS);
+      return;
+    }
+    throw err;
+  });
+  server.listen(PORT, host, () => {
+    const { port } = server.address();
+    console.log(
+      `[cmem-ro-proxy] ${host}:${port} -> ${upstream.host}:${upstream.port}, GET only, peers ${[...ALLOW].join(",")}, ${token ? "token required" : "no token"}`,
     );
-    setTimeout(() => server.listen(PORT, LISTEN), RETRY_MS);
-    return;
-  }
-  throw err;
-});
+  });
+}
 
-server.listen(PORT, LISTEN, () => {
-  const { port } = server.address();
-  console.log(
-    `[cmem-ro-proxy] ${LISTEN}:${port} -> ${upstream.host}:${upstream.port}, GET only, peers ${[...ALLOW].join(",")}, ${token ? "token required" : "no token"}`,
-  );
-});
+for (const host of LISTEN) listen(host);

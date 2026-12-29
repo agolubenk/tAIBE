@@ -5,6 +5,11 @@ import { runInBackground } from "../../events/in-flight";
 import { syncLabelToGitea } from "../../plugins/gitea/utils/sync-label-to-gitea";
 import { syncLabelToGitHub } from "../../plugins/github/utils/sync-label-to-github";
 import { syncLabelToGitlab } from "../../plugins/gitlab/utils/sync-label-to-gitlab";
+import {
+  moveProjectInTx,
+  publishProjectMove,
+} from "../../project/controllers/move-project";
+import { setProjectKeyInTx } from "../../project/controllers/set-project-key";
 import { publishTaskMutation } from "../../task/controllers/task-mutation-effects";
 import { assertAssignableUser } from "../../utils/assert-assignable-user";
 import type { Tx } from "../tx";
@@ -145,5 +150,71 @@ export async function setAssigneeGrant(
     ],
     publish: () =>
       publishTaskMutation(before, after, actorUserId, { fields: ["userId"] }),
+  };
+}
+
+// TB-327: the server moves the project as the owner; the agent never gets
+// project:update or project:delete.
+export async function moveProjectGrant(
+  tx: Tx,
+  workspaceId: string,
+  projectId: string,
+  params: Record<string, string>,
+  actorUserId: string,
+): Promise<ActionOutcome> {
+  const targetWorkspaceId = params.targetWorkspaceId;
+  if (!targetWorkspaceId) throw new ApprovalFailure("params_missing");
+  const { unassignedTasks } = await moveProjectInTx(
+    tx,
+    projectId,
+    workspaceId,
+    targetWorkspaceId,
+    actorUserId,
+  );
+  return {
+    steps: [
+      {
+        targetType: "project",
+        targetId: projectId,
+        field: "workspace",
+        from: workspaceId,
+        to: targetWorkspaceId,
+      },
+    ],
+    publish: () =>
+      publishProjectMove(projectId, actorUserId, unassignedTasks.length),
+  };
+}
+
+export async function setProjectKeyGrant(
+  tx: Tx,
+  workspaceId: string,
+  projectId: string,
+  params: Record<string, string>,
+): Promise<ActionOutcome> {
+  const newKey = params.newKey;
+  if (!newKey) throw new ApprovalFailure("params_missing");
+  const { before, after } = await setProjectKeyInTx(
+    tx,
+    workspaceId,
+    projectId,
+    newKey,
+  );
+  if (before.slug === after.slug) {
+    return { steps: [], publish: async () => {} };
+  }
+  return {
+    steps: [
+      {
+        targetType: "project",
+        targetId: projectId,
+        field: "key",
+        from: before.slug,
+        to: after.slug,
+      },
+    ],
+    publish: async () => {
+      await publishEvent("project.updated", { projectId });
+    },
   };
 }

@@ -1,13 +1,24 @@
-import { Bot, Clock, User } from "lucide-react";
+import { Bot, Clock, Hand, User } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { RelativeTime } from "@/components/forest/relative-time";
+import { Button } from "@/components/ui/button";
+import useRequestLeaseRelease from "@/hooks/mutations/forest/use-request-lease-release";
 import { PropertyRow } from "../properties/property-row";
 import { CardValue } from "./card-value";
 import type { CardLease } from "./card-types";
 
 // Who holds the card right now (R-026): an agent at work, or nobody.
-export function CardLeaseRows({ lease }: { lease: CardLease | null }) {
+export function CardLeaseRows({
+  workspaceId,
+  taskId,
+  lease,
+}: {
+  workspaceId: string;
+  taskId: string;
+  lease: CardLease | null;
+}) {
   const { t } = useTranslation();
+  const release = useRequestLeaseRelease(workspaceId);
 
   if (!lease) {
     return (
@@ -31,12 +42,32 @@ export function CardLeaseRows({ lease }: { lease: CardLease | null }) {
           </span>
         </CardValue>
       </PropertyRow>
+      {lease.step ? (
+        <PropertyRow label={t("tasks:card.lease.step")}>
+          <CardValue>
+            <span className="truncate" title={lease.step}>
+              {lease.step}
+            </span>
+          </CardValue>
+        </PropertyRow>
+      ) : null}
       <PropertyRow label={t("tasks:card.lease.until")}>
         <CardValue>
           <Clock aria-hidden="true" className="text-muted-foreground" />
           <RelativeTime value={lease.expiresAt} />
         </CardValue>
       </PropertyRow>
+      <div className="px-2 pt-1">
+        <Button
+          size="xs"
+          variant="ghost"
+          disabled={release.isPending}
+          onClick={() => release.mutate({ workspaceId, taskId })}
+        >
+          <Hand aria-hidden="true" />
+          {t("tasks:card.lease.release")}
+        </Button>
+      </div>
     </>
   );
 }

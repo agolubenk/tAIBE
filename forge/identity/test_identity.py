@@ -218,6 +218,17 @@ class ServiceTest(unittest.TestCase):
             self.svc.issue("reviewer", "SCO-OTHER", idempotency_key="k1")
         self.assertEqual(ctx.exception.code, 409)
 
+    def test_idempotency_key_ignores_scope_order_and_default_ttl_form(self):
+        token, meta = self.svc.issue("executor", "SCO-7f", projects=["taibe/boards", "taibe/forge"],
+                                     actions=["comment", "api"], idempotency_key="k2")
+        self.assertIsNotNone(token)
+        again, meta2 = self.svc.issue("executor", "SCO-7f", projects=["taibe/forge", "taibe/boards"],
+                                      actions=["api", "comment"], ttl_seconds=identity.DEFAULT_TTL,
+                                      idempotency_key="k2")
+        self.assertIsNone(again)
+        self.assertEqual(meta2["id"], meta["id"])
+        self.assertEqual(self.svc.count(), 1)
+
     def test_rotate_expired_is_rejected(self):
         _, meta = self.svc.issue("reviewer", "SCO-8", ttl_seconds=10)
         self.clock.now += 11

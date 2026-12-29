@@ -23,7 +23,10 @@ export type SecretKind =
   | "url_credentials"
   | "bearer"
   | "base64_blob"
-  | "password_assignment";
+  | "password_assignment"
+  | "email"
+  | "phone"
+  | "card";
 
 export type RedactHit = { kind: SecretKind; start: number; end: number };
 
@@ -134,17 +137,20 @@ function accepts(
   return (operator === ":=" || operator === "=>") && accept(`=${value}`, next);
 }
 
-// SE-205 (Control N1 on #539): the patterns glue a closing `)` to the value,
-// and DROPS_VALUE drops it before the value is judged
-// (f(CLIENT_SECRET=<words>), CLIENT_SECRET=<key>)). One final `)` is cut,
-// and the rest is the value that is judged; the hit ends before the `)`. In
-// an annotation the `)` is then the character after the value, a type
-// context (f(apiKey: ApiKeyRow), TB-193). The `)` is cut in every context:
+// SE-205 (Control N1 on #539), SE-207: the patterns glue closing `)` to the
+// value, and DROPS_VALUE drops them before the value is judged
+// (f(CLIENT_SECRET=<words>), f(g(CLIENT_SECRET=<words>)), CLIENT_SECRET=<key>)).
+// The whole trailing run of `)` is cut, and the rest is the value that is
+// judged; the hit ends before the run. In an annotation the first `)` is
+// then the character after the value, a type context
+// (f(g(apiKey: ApiKeyRow)), TB-193). The `)` run is cut in every context:
 // with an annotation value judged whole, its inner value
 // (k: x_api_key==<v>), judged with the cut, was masked only on a second
 // pass (TB-201 test).
 function judged(value: string): string {
-  return value.length > 1 && value.endsWith(")") ? value.slice(0, -1) : value;
+  let end = value.length;
+  while (end > 0 && value.charAt(end - 1) === ")") end -= 1;
+  return value.slice(0, end);
 }
 
 // The length of the accepted value, or -1. A value that the base accepted
@@ -367,14 +373,21 @@ const credentialAssignment = collectGroup(
 // `;`, as in credentialAssignment. A SECRET or PASSWORD name has its own
 // pattern with the passphrase filter (TB-195): a name has one suffix, so a
 // value is never found by both.
+// TB-267: the word comes first and the name before it is checked with a
+// lookbehind (V8 allows a variable length there), as in names.ts: a
+// `[A-Z0-9_]{0,64}` in front of the word tried every position of the text
+// (164 ms one pass on the 51 MB of tAIBE against 24-44 ms for the words).
+// After the word the lookbehind is the same check: 65 name characters
+// before the word (a name has at most 64); placed after the word, it keeps
+// the word as the start of the search.
 const secretAssignment = collectGroup(
-  /(?<![A-Z0-9_])[A-Z0-9_]{0,64}(?:API_KEY|TOKEN)["']?[ \t]*(?::=|=>|=(?!=+(?:[\s"'`]|$))|:)[ \t]*["'`]?(?!\[REDACTED|\$)([^"'`\s,;]+)/g,
+  /(?:API_KEY|TOKEN)(?<![A-Z0-9_]{65}(?:API_KEY|TOKEN))["']?[ \t]*(?::=|=>|=(?!=+(?:[\s"'`]|$))|:)[ \t]*["'`]?(?!\[REDACTED|\$)([^"'`\s,;]+)/g,
   "password_assignment",
   1,
   looksLikeSecret,
 );
 const passphraseAssignment = collectGroup(
-  /(?<![A-Z0-9_])[A-Z0-9_]{0,64}(?:SECRET|PASSWORD)["']?[ \t]*(?::=|=>|=(?!=+(?:[\s"'`]|$))|:)[ \t]*["'`]?(?!\[REDACTED|\$)([^"'`\s,;]+)/g,
+  /(?:SECRET|PASSWORD)(?<![A-Z0-9_]{65}(?:SECRET|PASSWORD))["']?[ \t]*(?::=|=>|=(?!=+(?:[\s"'`]|$))|:)[ \t]*["'`]?(?!\[REDACTED|\$)([^"'`\s,;]+)/g,
   "password_assignment",
   1,
   looksLikePassphrase,
@@ -471,6 +484,98 @@ function envPassphraseValue(value: string, next: string): boolean {
   return looksLikePassphrase(value, next) || HYPHENATED_PHRASE.test(value);
 }
 
+// IDEA-65: personal data that must not leave for an external model: e-mail,
+// phone and a Luhn-valid bank card. The regexes are the ones of
+// infra/ai-council/knowledge_external.py and infra/local-leaves/egress.py.
+// The e-mail scan walks the `@` signs and reads at most 64 + 253 characters
+// around each, so a long run of letters without `@` stays linear (TB-205).
+const EMAIL_LOCAL = /^[A-Za-z0-9._%+-]+$/;
+const EMAIL_DOMAIN = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/;
+const emailChar = (char: string) => /[A-Za-z0-9._%+-]/.test(char);
+const domainChar = (char: string) => /[A-Za-z0-9.-]/.test(char);
+
+const email: Detector = (text) => {
+  const hits: RedactHit[] = [];
+  for (let at = text.indexOf("@"); at !== -1; at = text.indexOf("@", at + 1)) {
+    let start = at;
+    while (start > 0 && at - start < 64 && emailChar(text.charAt(start - 1))) {
+      start -= 1;
+    }
+    if (start === at || (start > 0 && emailChar(text.charAt(start - 1)))) {
+      continue;
+    }
+    let end = at + 1;
+    while (
+      end < text.length &&
+      end - at <= 253 &&
+      domainChar(text.charAt(end))
+    ) {
+      end += 1;
+    }
+    while (
+      end > at + 1 &&
+      (text.charAt(end - 1) === "." || text.charAt(end - 1) === "-")
+    ) {
+      end -= 1;
+    }
+    const local = text.slice(start, at);
+    const domain = text.slice(at + 1, end);
+    if (!EMAIL_LOCAL.test(local) || !EMAIL_DOMAIN.test(domain)) continue;
+    // An all-caps local part is usually a random identifier cut at a chunk
+    // edge (`…fragment@db.internal`), not a mail box; keep it readable.
+    if (!/[a-z]/.test(local)) continue;
+    // `user:password@host` in a URL is a credential, not an e-mail: the
+    // urlCredentials detector masks its password and keeps the host readable.
+    if (
+      /\/\/[^\s"'`/:@]+:[^\s"'`/:@]*$/.test(
+        text.slice(Math.max(0, start - 64), start),
+      )
+    ) {
+      continue;
+    }
+    hits.push({ kind: "email", start, end });
+  }
+  return hits;
+};
+
+const phone = collect(
+  /(?<![\w+])(?:\+\d{1,3}[\s-]?\(?\d{2,4}\)?[\s-]?\d{3}[\s-]?\d{2}[\s-]?\d{2}|\+\d{10,14}|8[\s-]?(?:\(\d{3,4}\)|\d{3,4})[\s-]?\d{2,3}[\s-]?\d{2}[\s-]?\d{2})(?!\d)/g,
+  "phone",
+);
+
+const CARD_CANDIDATE = /(?<![\dA-Za-z])(?:\d[ -]?){12,18}\d(?![\dA-Za-z])/g;
+
+function luhnValid(digits: string): boolean {
+  let sum = 0;
+  let double = false;
+  for (let i = digits.length - 1; i >= 0; i--) {
+    let digit = digits.charCodeAt(i) - 48;
+    if (double) {
+      digit *= 2;
+      if (digit > 9) digit -= 9;
+    }
+    sum += digit;
+    double = !double;
+  }
+  return sum % 10 === 0;
+}
+
+const card: Detector = (text) => {
+  const hits: RedactHit[] = [];
+  for (const match of text.matchAll(CARD_CANDIDATE)) {
+    const digits = match[0].replace(/[^0-9]/g, "");
+    if (digits.length < 13 || digits.length > 19 || !luhnValid(digits)) {
+      continue;
+    }
+    hits.push({
+      kind: "card",
+      start: match.index,
+      end: match.index + match[0].length,
+    });
+  }
+  return hits;
+};
+
 // Order matters: earlier detectors win overlaps (a PEM body is also a valid
 // base64 blob, a JWT inside a Bearer header stays one hit).
 const detectors: Detector[] = [
@@ -500,6 +605,9 @@ const detectors: Detector[] = [
     1,
     envPassphraseValue,
   ),
+  email,
+  phone,
+  card,
   base64Blob,
 ];
 

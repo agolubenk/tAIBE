@@ -1,8 +1,23 @@
-import { and, eq, inArray, isNotNull, max, notInArray, sql } from "drizzle-orm";
+import {
+  and,
+  eq,
+  inArray,
+  isNotNull,
+  max,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import createActivities from "../../activity/controllers/create-activities";
 import db from "../../database";
-import { cardMetaTable, guardRunTable } from "../../database/forest-schema";
+import {
+  agentJournalTable,
+  cardMetaTable,
+  guardRunTable,
+  ownerApprovalTable,
+  sessionWorkStateTable,
+} from "../../database/forest-schema";
 import {
   assetTable,
   externalLinkTable,
@@ -22,7 +37,8 @@ import { filterUsersWithProjectAccess } from "../../project-access/filter-users-
 import { closeProjectConnections } from "../../ws";
 import { findProjectKeyConflict } from "../project-key";
 
-async function moveProject(
+export async function moveProjectInTx(
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
   id: string,
   sourceWorkspaceId: string,
   targetWorkspaceId: string,
@@ -34,7 +50,7 @@ async function moveProject(
     });
   }
 
-  const { movedProject, unassignedTasks } = await db.transaction(async (tx) => {
+  {
     // Use a stable order for both workspaces before locking the project row.
     // This also keeps source reorders from updating a project after it moves.
     for (const workspaceId of [sourceWorkspaceId, targetWorkspaceId].sort()) {
@@ -257,6 +273,78 @@ async function moveProject(
       .update(guardRunTable)
       .set({ workspaceId: targetWorkspaceId })
       .where(inArray(guardRunTable.taskId, projectTaskIds));
+    // TB-326: what a session is doing now, the owner's approvals and the
+    // journal are read per workspace too; the rows about the moved cards
+    // go with them, or the new board never sees them and the old one keeps
+    // pointing at a project it no longer has.
+    const movedWorkActors = tx
+      .select({ actorId: sessionWorkStateTable.actorId })
+      .from(sessionWorkStateTable)
+      .where(
+        and(
+          eq(sessionWorkStateTable.workspaceId, sourceWorkspaceId),
+          inArray(sessionWorkStateTable.taskId, projectTaskIds),
+        ),
+      );
+    // One state per actor per workspace: a row the actor already holds in
+    // the target makes way for the one that names the moved card.
+    await tx
+      .delete(sessionWorkStateTable)
+      .where(
+        and(
+          eq(sessionWorkStateTable.workspaceId, targetWorkspaceId),
+          inArray(sessionWorkStateTable.actorId, movedWorkActors),
+        ),
+      );
+    await tx
+      .update(sessionWorkStateTable)
+      .set({ workspaceId: targetWorkspaceId })
+      .where(
+        and(
+          eq(sessionWorkStateTable.workspaceId, sourceWorkspaceId),
+          inArray(sessionWorkStateTable.taskId, projectTaskIds),
+        ),
+      );
+
+    const movedApprovals = await tx
+      .update(ownerApprovalTable)
+      .set({ workspaceId: targetWorkspaceId })
+      .where(
+        and(
+          eq(ownerApprovalTable.workspaceId, sourceWorkspaceId),
+          eq(ownerApprovalTable.targetType, "task"),
+          inArray(ownerApprovalTable.targetId, projectTaskIds),
+        ),
+      )
+      .returning({ id: ownerApprovalTable.id });
+
+    await tx
+      .update(agentJournalTable)
+      .set({ workspaceId: targetWorkspaceId })
+      .where(
+        and(
+          eq(agentJournalTable.workspaceId, sourceWorkspaceId),
+          or(
+            and(
+              eq(agentJournalTable.targetType, "project"),
+              eq(agentJournalTable.targetId, id),
+            ),
+            and(
+              eq(agentJournalTable.targetType, "task"),
+              inArray(agentJournalTable.targetId, projectTaskIds),
+            ),
+            movedApprovals.length > 0
+              ? and(
+                  eq(agentJournalTable.targetType, "approval"),
+                  inArray(
+                    agentJournalTable.targetId,
+                    movedApprovals.map((approval) => approval.id),
+                  ),
+                )
+              : undefined,
+          ),
+        ),
+      );
 
     // Keep history atomic with the move while bounding each insert's size.
     await createActivities(
@@ -271,19 +359,44 @@ async function moveProject(
     );
 
     return { movedProject, unassignedTasks: unassigned };
-  });
+  }
+}
 
+export async function publishProjectMove(
+  id: string,
+  currentUserId: string,
+  unassignedTaskCount: number,
+) {
   await closeProjectConnections(id);
 
   await publishEvent("integration.sync_labels_changed", { projectId: id });
   await publishEvent("project.updated", { projectId: id });
 
-  if (unassignedTasks.length > 0) {
+  if (unassignedTaskCount > 0) {
     await publishEvent("task.bulk_unassigned", {
       projectId: id,
       userId: currentUserId,
     });
   }
+}
+
+async function moveProject(
+  id: string,
+  sourceWorkspaceId: string,
+  targetWorkspaceId: string,
+  currentUserId: string,
+) {
+  const { movedProject, unassignedTasks } = await db.transaction((tx) =>
+    moveProjectInTx(
+      tx,
+      id,
+      sourceWorkspaceId,
+      targetWorkspaceId,
+      currentUserId,
+    ),
+  );
+
+  await publishProjectMove(id, currentUserId, unassignedTasks.length);
 
   return { ...movedProject, unassignedTaskCount: unassignedTasks.length };
 }

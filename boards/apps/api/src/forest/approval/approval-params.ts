@@ -9,6 +9,8 @@ export const APPROVAL_ACTIONS = [
   "create_label",
   "attach_label",
   "set_assignee",
+  "move_project",
+  "set_project_key",
   "set_permanence",
 ] as const;
 export type ApprovalAction = (typeof APPROVAL_ACTIONS)[number];
@@ -31,6 +33,8 @@ export const GRANT_APPROVAL_ACTIONS = [
   "create_label",
   "attach_label",
   "set_assignee",
+  "move_project",
+  "set_project_key",
 ] as const;
 export type GrantApprovalAction = (typeof GRANT_APPROVAL_ACTIONS)[number];
 

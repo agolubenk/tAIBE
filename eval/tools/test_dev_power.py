@@ -134,7 +134,7 @@ class InstallTest(Base):
         self.assertEqual(self.acts("bootstrap"), [D.LABEL_KEEPER, D.LABEL_UP])
         keeper = plistlib.loads(D.plist(D.LABEL_KEEPER).read_bytes())
         self.assertEqual((keeper["StartInterval"], keeper["ProgramArguments"][-2:]), (600, ["up", "4"]))
-        for name in ("glm-tmux", "glm-proxy.mjs", "glm-route.py", "glm_quota.py", "mcp-secret.sh"):  # копии слоя (OPS-128: панель z.ai)
+        for name in ("glm-tmux", "glm-proxy.mjs", "glm-route.py", "glm-code", "glm-headroom", "glm_quota.py", "mcp-secret.sh"):  # копии слоя (OPS-126, OPS-128: панель z.ai)
             self.assertEqual(os.stat(self.home / ".local/bin" / name).st_mode & 0o777, 0o755, name)
 
     def test_install_removes_only_own_legacy_glm_shortcuts(self):

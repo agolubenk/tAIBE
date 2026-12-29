@@ -122,9 +122,10 @@ export async function readOwnerInputs(
   now: Date,
   deadline: number,
 ) {
+  const since = now.getTime() - INPUT_MS;
   const [items, checks] = await Promise.all([
-    listAll(client, "items", deadline),
-    listAll(client, "checks", deadline),
+    listAll(client, "items", deadline, { since }),
+    listAll(client, "checks", deadline, { since }),
   ]);
   return {
     named: namedIn(ownerTexts(items.docs, checks.docs, products, now)),
@@ -208,6 +209,10 @@ export function withInputs(
 async function writeProductFocus(writer: PlanWriter, plan: FocusPlan) {
   const { item, focus, archive } = plan;
   if (!focus) return;
+  // A step that stops halfway leaves an item without the order it describes:
+  // start it only when the budget covers the item, the archive and the doc.
+  const need = (item ? 1 : 0) + (archive ? 1 : 0) + 1;
+  if (writer.room() < need) return;
   if (item) {
     const put = await writer.unlessRefused(`focus item ${item.id}`, () =>
       writer.write(() => writer.client.put("items", item.id, item.data, 0)),

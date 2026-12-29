@@ -136,10 +136,10 @@ describe("missing and deleted resources return 404", () => {
     const response = await projectAccessApi()("/project");
 
     expect(response.status).toBe(400);
-    expect(await readErrorBody(response)).toMatchObject({
-      message: "Workspace ID could not be determined",
-      code: "BAD_REQUEST",
-    });
+    const error = await readErrorBody(response);
+    expect(error.code).toBe("BAD_REQUEST");
+    expect(error.message).toContain("Workspace ID could not be determined");
+    expect(error.message).toContain(own.workspace.id);
   });
 });
 

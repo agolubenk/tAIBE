@@ -21,6 +21,7 @@ import {
 } from "@/fetchers/admin/get-notebook-model";
 import { updateNotebookModel } from "@/fetchers/admin/update-notebook-model";
 import useNotebookModel from "@/hooks/queries/admin/use-notebook-model";
+import { HttpError } from "@/lib/http-error";
 import { toast } from "@/lib/toast";
 import { ModelChainSection } from "./model-chain-section";
 
@@ -71,6 +72,7 @@ const settings = (chain: Point[]): NotebookModelSettings => ({
   pointCallsToday: 9,
   usage: [],
   chain,
+  chainVersion: chain.map(({ id }) => id).join(","),
 });
 
 function Page() {
@@ -111,7 +113,10 @@ const sentChain = () => write.mock.calls.at(-1)?.[0].chain;
 
 beforeEach(() => {
   read.mockImplementation(async () => stored);
-  write.mockImplementation(async ({ chain }) => {
+  write.mockImplementation(async ({ chain, chainVersion }) => {
+    if (chainVersion !== stored.chainVersion) {
+      throw new HttpError(409, "stale", { code: "CHAIN_VERSION_STALE" });
+    }
     stored = settings(
       (chain ?? []).map((sent, index) => {
         const old = stored.chain.find(({ id }) => id === sent.id);
@@ -249,7 +254,8 @@ describe("ModelChainSection (TB-308)", () => {
     await waitFor(() =>
       expect(rows()).toEqual(["model-main", "model-a", "model-b", "model-c"]),
     );
-    expect(write).not.toHaveBeenCalled();
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(write.mock.calls[0]?.[0]).toMatchObject({ chainVersion: "a,b" });
     expect(toast.error).toHaveBeenCalledWith(
       "settings:adminNotebookModel.toast.chainChanged",
     );

@@ -94,3 +94,32 @@ describe("createRegisterTool onCall (R-036)", () => {
     error.mockRestore();
   });
 });
+
+describe("createRegisterTool alwaysLoad (SE-111)", () => {
+  it("marks the frequent work-cycle tools for upfront loading and leaves the rest deferred", () => {
+    const configs = new Map<string, Record<string, unknown>>();
+    const server = {
+      registerTool: (name: string, config: Record<string, unknown>) =>
+        configs.set(name, config),
+    };
+    const client = { usingApiKey: false, json: vi.fn() };
+    const registerTool = createRegisterTool(server as never, client);
+    const noop = async () => run(async () => ({}));
+
+    registerTool(
+      "get_task",
+      { description: "", inputSchema: z.object({}) },
+      noop,
+    );
+    registerTool(
+      "list_tasks",
+      { description: "", inputSchema: z.object({}) },
+      noop,
+    );
+
+    expect(configs.get("get_task")?._meta).toEqual({
+      "anthropic/alwaysLoad": true,
+    });
+    expect(configs.get("list_tasks")?._meta).toBeUndefined();
+  });
+});

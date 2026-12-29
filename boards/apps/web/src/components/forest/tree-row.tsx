@@ -3,7 +3,7 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { formatRelativeTime } from "@/lib/format";
+import { formatDateTime, formatRelativeTime } from "@/lib/format";
 import { cn } from "@/lib/cn";
 import { getStatusDisplayLabel } from "@/lib/i18n/domain";
 import { FellDialog } from "./fell-dialog";
@@ -63,7 +63,14 @@ export function TreeRow({ workspaceId, tree, sectorNames }: TreeRowProps) {
             })}
           </Badge>
           {tree.lease ? (
-            <Badge variant="warning">
+            <Badge
+              variant="warning"
+              title={
+                tree.lease.step
+                  ? `${formatDateTime(tree.lease.expiresAt)} · ${tree.lease.step}`
+                  : formatDateTime(tree.lease.expiresAt)
+              }
+            >
               <Lock aria-hidden="true" />
               <RelativeTime value={tree.lease.expiresAt}>
                 {t("workspace:forest.trees.leasedBy", {

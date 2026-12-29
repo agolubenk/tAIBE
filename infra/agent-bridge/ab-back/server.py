@@ -2430,11 +2430,15 @@ if VITE_DEV_URL:
 else:
     # Production: serve the built frontend. The vendored tree keeps ab-front
     # next to ab-back, so ../ab-front/dist is the default location.
-    static_dir = Path(__file__).parent / "frontend" / "build"
-    if not static_dir.exists():
-        static_dir = Path(__file__).parent / "static"
-    if not static_dir.exists():
-        static_dir = Path(__file__).resolve().parents[1] / "ab-front" / "dist"
+    static_override = os.environ.get("AB_BACK_STATIC_DIR")
+    if static_override:
+        static_dir = Path(static_override)
+    else:
+        static_dir = Path(__file__).parent / "frontend" / "build"
+        if not static_dir.exists():
+            static_dir = Path(__file__).parent / "static"
+        if not static_dir.exists():
+            static_dir = Path(__file__).resolve().parents[1] / "ab-front" / "dist"
     if static_dir.exists():
         app.mount("/", StaticFiles(directory=str(static_dir), html=True), name="static")
 

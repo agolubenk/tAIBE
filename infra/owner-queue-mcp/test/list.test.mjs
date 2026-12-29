@@ -1,7 +1,7 @@
 // Отбор и страницы oq_list (list.mjs): фильтры, окно offset/limit, next_offset и потолок размера ответа.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { OUT_MAX, briefDeep, briefDoc, filterDocs, fitEvents, fitList, historyReply, ownerAnswerUnread, pageList, replyText, snapshots, workBrief } from '../list.mjs';
+import { OUT_MAX, briefDeep, briefDoc, filterDocs, fitEvents, fitList, historyReply, ownerAnswerUnread, pageList, replyText, snapshots, statusAck, workBrief, writeAck } from '../list.mjs';
 
 const check = (id, data) => ({ id, version: 1, data });
 
@@ -202,4 +202,13 @@ test('unread: ответ на доли команды ролей (d-team-split) 
   assert.deepEqual(filterDocs('checks', docs, { unread: true }).map((d) => d.id), ['d-1']);
   assert.equal(ownerAnswerUnread(docs[0].data, 'd-team-split'), false);
   assert.equal(ownerAnswerUnread(docs[1].data, 'd-1'), true);
+});
+
+test('SE-164: writeAck — id, version, updatedAt и status строки работ; statusAck — отметка агента без заметок', () => {
+  assert.deepEqual(writeAck({ id: 'w-1', version: 3, updatedAt: 5, data: { status: 'doing', body: 'б'.repeat(500) } }),
+    { id: 'w-1', version: 3, updatedAt: 5, status: 'doing' });
+  assert.deepEqual(writeAck({ id: 'd-1', version: 1, updatedAt: 2, data: { title: 'Решение' } }), { id: 'd-1', version: 1, updatedAt: 2 });
+  assert.deepEqual(statusAck({ id: 's-1', version: 4, updatedAt: 7,
+    data: { agentStatus: 'blocked', agentBy: 'r.ab', agentNote: 'з'.repeat(500), note: 'ответ владельца', done: true } }),
+  { id: 's-1', version: 4, updatedAt: 7, agentStatus: 'blocked', agentBy: 'r.ab' });
 });

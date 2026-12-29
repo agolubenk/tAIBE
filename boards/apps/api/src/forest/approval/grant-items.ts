@@ -19,5 +19,14 @@ export function grantItems(
     ];
   }
   if (action === "attach_label") return tasks;
+  if (action === "move_project") {
+    return [
+      `project:${params.projectId ?? ""}`,
+      `workspace:${params.targetWorkspaceId ?? ""}`,
+    ];
+  }
+  if (action === "set_project_key") {
+    return [`project:${params.projectId ?? ""}`, `key:${params.newKey ?? ""}`];
+  }
   return [`user:${params.userId ?? ""}`];
 }
