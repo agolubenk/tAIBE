@@ -4,9 +4,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import useRequestLeaseRelease from "@/hooks/mutations/forest/use-request-lease-release";
 import useLeases from "@/hooks/queries/forest/use-leases";
-import { formatDateTime, formatRelativeTime } from "@/lib/format";
+import { formatRelativeTime } from "@/lib/format";
 import { ForestListState } from "./forest-list-state";
 import { ForestTaskLink } from "./forest-task-link";
+import { RelativeTime } from "./relative-time";
 
 export function LeasesTab({ workspaceId }: { workspaceId: string }) {
   const { t } = useTranslation();
@@ -63,15 +64,15 @@ export function LeasesTab({ workspaceId }: { workspaceId: string }) {
                   })}
                 </Badge>
               ) : null}
-              <span
+              <RelativeTime
+                value={lease.expiresAt}
                 className="text-muted-foreground text-xs"
-                title={formatDateTime(lease.expiresAt)}
               >
                 {t("workspace:forest.leases.window", {
                   taken: formatRelativeTime(lease.acquiredAt),
                   expires: formatRelativeTime(lease.expiresAt),
                 })}
-              </span>
+              </RelativeTime>
               <Button
                 size="xs"
                 variant="ghost"

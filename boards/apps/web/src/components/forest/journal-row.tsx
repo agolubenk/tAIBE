@@ -2,13 +2,13 @@ import { Bot, History, User } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { formatDateTime, formatRelativeTime } from "@/lib/format";
 import {
   type ActorRollbackTarget,
   rollbackTarget,
 } from "./actor-rollback/actor-rollback-types";
 import { ForestTaskLink } from "./forest-task-link";
 import type { ForestJournalEntry } from "./forest-types";
+import { RelativeTime } from "./relative-time";
 
 // One action on the board: who, what, on which card, and whether it was let
 // through. A card that is gone keeps only its target id. The owner opens the
@@ -57,12 +57,10 @@ export function JournalRow({
         {denied ? (
           <Badge variant="error">{t("workspace:forest.journal.denied")}</Badge>
         ) : null}
-        <span
+        <RelativeTime
+          value={entry.createdAt}
           className="ms-auto text-muted-foreground text-xs"
-          title={formatDateTime(entry.createdAt)}
-        >
-          {formatRelativeTime(entry.createdAt)}
-        </span>
+        />
       </div>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
         {entry.taskTitle && entry.projectId ? (

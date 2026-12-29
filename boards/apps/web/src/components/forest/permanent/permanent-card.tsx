@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { formatDate, formatDateTime, formatRelativeTime } from "@/lib/format";
 import { ForestTaskLink } from "../forest-task-link";
 import type { ForestPermanentCard } from "../forest-types";
+import { RelativeTime } from "../relative-time";
 import { paramDate, paramNumber, paramText, runLink } from "./permanent-params";
 
 // The API counts green runs up to this number and the tab shows «100+».
@@ -46,16 +47,19 @@ function LaneDetails({ card }: { card: ForestPermanentCard }) {
                 target="_blank"
                 rel="noreferrer"
                 className="underline-offset-2 hover:underline"
-                title={formatDateTime(card.lastRun.ranAt)}
               >
+                <RelativeTime value={card.lastRun.ranAt} nested>
+                  {t(`${key}.run.${card.lastRun.status}`, {
+                    when: formatRelativeTime(card.lastRun.ranAt),
+                  })}
+                </RelativeTime>
+              </a>
+            ) : (
+              <RelativeTime value={card.lastRun.ranAt}>
                 {t(`${key}.run.${card.lastRun.status}`, {
                   when: formatRelativeTime(card.lastRun.ranAt),
                 })}
-              </a>
-            ) : (
-              t(`${key}.run.${card.lastRun.status}`, {
-                when: formatRelativeTime(card.lastRun.ranAt),
-              })
+              </RelativeTime>
             )}
           </Detail>
         ) : (

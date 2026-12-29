@@ -1,8 +1,8 @@
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
-import { formatDateTime, formatRelativeTime } from "@/lib/format";
 import type { ForestMirrorRun } from "./forest-types";
 import { MIRROR_STATUS_VARIANT } from "./mirror-status";
+import { RelativeTime } from "./relative-time";
 
 export function MirrorRunList({ runs }: { runs: ForestMirrorRun[] }) {
   const { t } = useTranslation();
@@ -21,12 +21,7 @@ export function MirrorRunList({ runs }: { runs: ForestMirrorRun[] }) {
             <Badge variant={MIRROR_STATUS_VARIANT[run.status]}>
               {t(`workspace:forest.mirror.status.${run.status}`)}
             </Badge>
-            <span
-              className="flex-1 text-sm"
-              title={formatDateTime(run.startedAt)}
-            >
-              {formatRelativeTime(run.startedAt)}
-            </span>
+            <RelativeTime value={run.startedAt} className="flex-1 text-sm" />
             {run.discrepancyCount > 0 ? (
               <span className="text-muted-foreground text-xs tabular-nums">
                 {t("workspace:forest.mirror.runs.discrepancies", {
