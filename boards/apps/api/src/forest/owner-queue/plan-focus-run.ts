@@ -29,16 +29,42 @@ import {
   QueueRejected,
 } from "./queue-client";
 
+// TB-174: the owner has two days to answer the day's focus item. A later
+// «Вернуть» restores nothing, and an item left unanswered is archived even
+// when no new move came.
+export const FOCUS_WINDOW_DAYS = 2;
+export const FOCUS_WINDOW_MS = FOCUS_WINDOW_DAYS * 24 * 60 * 60 * 1000;
+export function focusWindowEnd(date: string) {
+  const start = Date.parse(`${date}T00:00:00Z`);
+  return Number.isFinite(start) ? start + FOCUS_WINDOW_MS : Number.NaN;
+}
+
 // What one product's open day decides: null — the owner has not answered
-// (nothing to do yet); a revert — the item to restore from (offered null:
-// nothing to restore, the day only closes).
-async function dayAnswer(writer: PlanWriter, itemId: string, product: string) {
-  const item = await writer.client.get("items", itemId);
+// (nothing to do yet) and the window is open; a revert — the item to restore
+// from (offered null: nothing to restore, the day only closes).
+async function dayAnswer(
+  writer: PlanWriter,
+  day: { item: string; date: string },
+  product: string,
+  now: Date,
+) {
+  const item = await writer.client.get("items", day.item);
   const archived = item?.data.archived === true;
   const offered = archived ? null : readItemFocus(item, product);
   if (!item || !offered) return { item: null, offered: null };
   const check = await writer.client.get("checks", item.id);
-  if (check?.data.choice !== "revert") return null;
+  const end = focusWindowEnd(day.date);
+  const closed = Number.isFinite(end) && now.getTime() > end;
+  if (check?.data.choice !== "revert")
+    return closed ? { item, offered: null } : null;
+  const answeredAt =
+    typeof check.data.ownerAt === "string"
+      ? Date.parse(check.data.ownerAt)
+      : Number.NaN;
+  // A late revert is not applied: the day only closes.
+  if (Number.isFinite(end) && Number.isFinite(answeredAt) && answeredAt > end) {
+    return { item, offered: null };
+  }
   // The item changed after the answer: the owner did not see this order.
   return { item, offered: answeredAfter(check, item) ? offered : null };
 }
@@ -54,6 +80,7 @@ export async function applyReverts(
   docs: QueueDoc[],
   rows: PlanRow[],
   products: string[],
+  now: Date,
 ) {
   const before = writer.written;
   for (const product of products) {
@@ -61,7 +88,7 @@ export async function applyReverts(
     const focus = readFocus(doc?.data);
     const day = focus?.day;
     if (!doc || !focus || !day || day.applied) continue;
-    const answer = await dayAnswer(writer, day.item, product);
+    const answer = await dayAnswer(writer, day, product, now);
     if (!answer) continue;
     const own = new Set(
       rows
