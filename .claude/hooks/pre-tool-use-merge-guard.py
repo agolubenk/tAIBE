@@ -19,6 +19,7 @@ import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 HOME_CLAUDE = Path.home() / ".claude"
@@ -44,20 +45,21 @@ from merge_guard_shell import (LOST, PROC, SCRIPT_EXT, SHELLS, SUBST, cat_files,
                                uncommented, heredoc_text, join_lines, write_windows, comments_off, reader_key)
 from merge_guard_alias import PATH_KEY, TOOLS as TOOL_NAMES, alias_argv, alias_kind, guess_kind, note_path, tool_kind  # noqa: E402
 from merge_guard_comments import comment_char_may_change, comment_char_seen, zsh_interactive  # noqa: E402  SE-77
-from merge_guard_partial import PARTIAL, settle, settled, tokens_before_error  # noqa: E402  разбор до ошибки (SE-76)
+from merge_guard_partial import PARTIAL, late_reason, settle, settled, tokens_before_error  # noqa: E402  разбор до ошибки (SE-76)
 from merge_guard_zsh import zsh_group  # noqa: E402  `(…)` на месте слова у записи (SE-194)
 from merge_guard_make import make_hint, make_option, trusted_make  # noqa: E402
 from merge_guard_gate import gate_tail  # noqa: E402  отдельной строкой: импорт выше правят PR стража SE-75…SE-83
 from merge_guard_tmux import TMUX, classify_tmux  # noqa: E402  окна сессий в tmux — только владелец (OPS-82)
 from merge_guard_crash import crash_verdict  # noqa: E402  сбой decide — роли отказ (SE-152); сбой разбора — в settled
 from merge_guard_home import HOME_WRITE, MORE_WRITES, home_protected  # noqa: E402  файлы ~, которые shell выполняет до команды (SE-98)
+from merge_guard_coarse import Coarse  # noqa: E402  грубый признак одним проходом: `git … push` (SE-170)
 from merge_guard_line import GUARDED_CLAUDE_DIRS, GUARDED_CLAUDE_FILES, JOINED_LINEAGE, claude_dirs, lineage_path  # noqa: E402
 import merge_guard_shellopts as shellopts  # noqa: E402  опции shell из прошлых вызовов Bash (SE-236)
 
-FALLBACK = re.compile(  # разбор упал — защищённой считается команда, где есть хоть один из этих признаков
-    r"gh\s+pr\s+merge|gh\s+workflow\s+run|gh\s+run\s+rerun|\bgit\b[^\n;|&]*\bpush\b|/merge\b|mergePullRequest"
+FALLBACK = Coarse(re.compile(  # разбор упал — защищённой считается команда, где есть хоть один из этих признаков
+    r"gh\s+pr\s+merge|gh\s+workflow\s+run|gh\s+run\s+rerun|/merge\b|mergePullRequest"
     r"|/dispatches|\.claude/(rules|hooks|settings|merge-guard)|eval/tools/lineage|" + HOME_WRITE.pattern, re.I  # HOME_WRITE: SE-98
-)  # re.I: APFS не различает регистр — `.CLAUDE/rules` (SE-94, HR IS-245)
+))  # re.I: APFS не различает регистр — `.CLAUDE/rules` (SE-94, HR IS-245); `git … push` — merge_guard_coarse (SE-170)
 # Конфиг git из окружения: его содержимое хук не видит.
 GIT_ENV = re.compile(r"\b(GIT_CONFIG\w*|GIT_DIR|GIT_COMMON_DIR|HOME|XDG_CONFIG_HOME)=")
 
@@ -88,7 +90,8 @@ def protected_path(path_str, cwd, roots, include_dir=False):
             return p
     return None
 
-INTERP_WRITE = re.compile(r"""open\([^\n]*?,\s*(mode\s*=\s*)?['"][wax][+bt]*['"]|write_text|write_bytes|writeFile|appendFile|unlink|remove\(|rename|replace\(|rmSync|rmtree""" + MORE_WRITES)
+# `(?!open\()` — без возврата к каждому `open(`: `[^\n]*?` от него шёл до конца строки (SE-170)
+INTERP_WRITE = re.compile(r"""open\((?:(?!open\()[^\n])*?,\s*(mode\s*=\s*)?['"][wax][+bt]*['"]|write_text|write_bytes|writeFile|appendFile|unlink|remove\(|rename|replace\(|rmSync|rmtree""" + MORE_WRITES)
 # Путь собран из частей: '.claude' и защищённое имя отдельными строками (os.path.join, Path / …).
 JOINED_CLAUDE = re.compile(r"""['"]\.claude['"].{0,80}?['"](rules|hooks|settings(\.local)?\.json|merge-guard(\.local)?\.json)['"/]""", re.S | re.I)
 
@@ -475,6 +478,7 @@ def decide(data, get_sessions=live_sessions, get_control=load_control, roots=Non
             + "".join(dict.fromkeys(d for k, d in found if k == DIRECT)))
 
 def main():
+    started = time.monotonic()
     try:
         data = json.loads(sys.stdin.read() or "{}")
     except ValueError:
@@ -483,6 +487,8 @@ def main():
         reason = decide(data)
     except Exception as exc:  # сбой хука: признак в вызове — отказ всем; иначе роли отказ, Контроль — своим путём
         reason = crash_verdict(data, exc, FALLBACK)
+    if reason is None and (late := late_reason(started, data)):
+        reason = late  # SE-170: дольше срока — отказ пока не вышло время хука, а не таймаут-пропуск
     if reason:
         print(json.dumps({"hookSpecificOutput": {
             "hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}},

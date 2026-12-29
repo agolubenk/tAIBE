@@ -3,6 +3,7 @@ import {
   type AgentIdentity,
   currentAgentIdentity,
   currentSessionLabel,
+  encodeSessionLabel,
 } from "./agent-identity.js";
 import { AgentKeys } from "./agent-keys.js";
 import { sessionMetaHeaders } from "./session-meta.js";
@@ -117,14 +118,8 @@ export class KaneoClient {
     // label may be Unicode, which a header value cannot carry (ByteString),
     // so such a label travels percent-encoded and the API decodes it.
     const label = currentSessionLabel() ?? identity?.session;
-    const latin1 = label
-      ? [...label].every((char) => (char.codePointAt(0) ?? 0) <= 0xff)
-      : true;
-    const encodedLabel = label
-      ? latin1
-        ? label
-        : encodeURIComponent(label)
-      : label;
+    const encodedLabel = label ? encodeSessionLabel(label) : label;
+    const latin1 = label ? encodedLabel === label : true;
     if (encodedLabel && !headers.has("x-t-boards-session")) {
       headers.set("x-t-boards-session", encodedLabel);
     }

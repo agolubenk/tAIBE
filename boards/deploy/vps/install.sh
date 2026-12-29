@@ -111,7 +111,7 @@ ensure_secrets() {
     chmod 0400 "$ROOT/secrets/$name"
   done
   ensure_notification_key
-  for optional in notion_token notebook_llm_key claude_mem_proxy_token notification_secret_key ssr_push_github_token smtp_password; do
+  for optional in notion_token notebook_llm_key oq_token claude_mem_proxy_token notification_secret_key ssr_push_github_token smtp_password; do
     if [ -f "$ROOT/secrets/$optional" ]; then
       chown 1001:1001 "$ROOT/secrets/$optional"
       chmod 0400 "$ROOT/secrets/$optional"
