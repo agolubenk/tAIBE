@@ -176,6 +176,28 @@ class PassTest(unittest.TestCase):
                     ws, _, gate = actions.window_quota(st, CFG, m, t)
             self.assertEqual((ws, gate, st["window"]["exact"]), (t0 + timedelta(hours=235), 100.0, True))
 
+    def test_nine_days_without_a_hit_keeps_the_window_phase_and_the_quota(self):
+        """SE-243: mark старше корзин (8 дней) — окна продолжают его сетку, не скользят и предел не 1."""
+        with tempfile.TemporaryDirectory() as d:
+            p = login(d, **TEAM)
+            cur = account.current(p)
+            t0 = at(0, 20, day=1)
+            st = {"waves": [{"hit": (t0 - timedelta(hours=3)).isoformat(), "reset": t0.isoformat(), "usd": 0,
+                             "acct": cur["id"], "tier": cur["tier"]}],
+                  "acct_seen": dict(cur, since=0.0, tier_since=0.0, switched=False)}
+            m, now = meter(), t0 + timedelta(days=9)
+            for i in range(9 * 24 * 6):
+                t = t0 + timedelta(minutes=10 * i)
+                m.st["buckets"][t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M")] = 20.0 / 6
+            floor = (now - m.keep).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M")
+            for k in [k for k in m.st["buckets"] if k < floor]:
+                del m.st["buckets"][k]
+            with mock.patch.dict(os.environ, {account.ENV: p}):
+                ws, est, gate = actions.window_quota(st, CFG, m, now)
+            want = t0 + timedelta(hours=5 * ((now - t0) // timedelta(hours=5)))
+            self.assertEqual((ws, round(est, 1), round(gate, 1), st["quota_src"], st["window"]["exact"]),
+                             (want, 100.0, 100.0, "bound", True))
+
     def test_new_hit_drops_the_old_bound(self):
         with tempfile.TemporaryDirectory() as d:
             p = login(d, **TEAM)

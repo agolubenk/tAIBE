@@ -354,10 +354,13 @@ def windows(meter, now, mark, exact=True, hours=5):
     первый запрос после конца прошлого (минуты — вниз до 10, как в сбросах Claude Code) и длится ровно hours: без
     отказа оно тоже кончается, а не скользит (SE-225). Запросов после конца нет — окно не открыто, начало = now.
     Начало верно, пока окна идут встык от верного mark; после простоя окно могли открыть не с этого Mac.
-    mark нет или он старше корзин — от первого запроса в корзинах, начало угадано."""
+    mark старше корзин — окна продолжают его сетку, а не сетку от первого запроса в корзинах (SE-243);
+    mark нет — фаза неизвестна: от первого запроса в корзинах, начало угадано."""
     span = timedelta(hours=hours)
-    if mark is None or now - mark > meter.keep:
+    if mark is None:
         mark, exact = now - meter.keep, False
+    elif mark < now - meter.keep:
+        mark += span * ((now - meter.keep - mark) // span + 1)
     passed, edge = [], mark
     while True:
         first = meter.first(edge, now)
