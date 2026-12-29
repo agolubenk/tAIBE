@@ -379,7 +379,7 @@ describe('отбор снимков по продукту в подмене ба
       document: { hidden: false, addEventListener() {} },
       localStorage: { getItem: (k: string) => store[k] ?? null },
       fetch: (url: string) => {
-        const col = url.replace('/api/oq/v1/db/', '').split('?')[0]
+        const col = url.replace('/api/oq/v1/db/', '').split('?')[0] ?? ''
         return Promise.resolve({ ok: true, status: 200, headers: { get: () => '"e1"' }, json: () => Promise.resolve({ docs: ROWS[col] ?? [] }) })
       },
     })
