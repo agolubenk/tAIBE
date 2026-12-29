@@ -40,3 +40,11 @@ export function harnessSlug(raw: string | undefined): string | undefined {
 export function identityKey({ harness, session }: AgentIdentity) {
   return `${harness}\n${(session ?? "").trim().toLowerCase()}`;
 }
+
+// A header value is a ByteString, so a label with a code point above 0xff
+// travels percent-encoded and the API decodes it.
+export function encodeSessionLabel(label: string): string {
+  return [...label].every((char) => (char.codePointAt(0) ?? 0) <= 0xff)
+    ? label
+    : encodeURIComponent(label);
+}
