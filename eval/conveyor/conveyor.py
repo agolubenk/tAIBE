@@ -75,6 +75,8 @@ def open_store(cfg):
 def _parse_ts(text):
     if not text:
         return None
+    if isinstance(text, str) and text.endswith("Z"):
+        text = text[:-1] + "+00:00"
     try:
         return datetime.fromisoformat(text).timestamp()
     except ValueError:
@@ -124,15 +126,28 @@ def open_prs(repo):
 
 
 def matching_prs(prs, key):
-    """All open PRs whose title, head branch or body names this item key."""
-    token = key.split(":", 1)[-1].lower().replace("-", "")
-    if not token:
-        return []
-    pattern = re.compile(r"(?<![a-z0-9])%s(?![0-9])" % re.escape(token))
+    """All open PRs whose title, head branch or body names this item key.
+
+    Card keys match their code with a digit boundary (TB-260 ≠ TB-26); module keys match only the
+    explicit `module:<key>` marker, because the bare module word (eval, docs, infra) appears in
+    unrelated PRs and would bind/close other items' work.
+    """
+    if key.startswith("module:"):
+        marker = key.lower()
+        pattern = re.compile(r"(?<![a-z0-9])%s(?![a-z0-9])" % re.escape(marker))
+        normalize = str.lower
+    else:
+        token = key.split(":", 1)[-1].lower().replace("-", "")
+        if not token:
+            return []
+        pattern = re.compile(r"(?<![a-z0-9])%s(?![0-9])" % re.escape(token))
+
+        def normalize(text):
+            return text.lower().replace("-", "").replace("_", "")
     found = []
     for pr in prs or []:
         text = " ".join(str(pr.get(field) or "") for field in ("title", "headRefName", "body"))
-        if pattern.search(text.lower().replace("-", "").replace("_", "")):
+        if pattern.search(normalize(text)):
             found.append(pr)
     return found
 
@@ -361,19 +376,22 @@ class Ticker:
         if len(prs) < 2:
             return []
         repo = self.cfg.get("repo", "agolubenk/taibe")
+        items = self.store.items()
         closed = []
-        for it in self.store.items():
+        for it in items:
             if it.get("status") not in OPEN_STATUSES:
                 continue
             matches = matching_prs(prs, it["key"])
             if len(matches) < 2:
                 continue
             linked = pr_number(it.get("pr_url"))
+            attached_elsewhere = {pr_number(other.get("pr_url")) for other in items
+                                  if other["key"] != it["key"]} - {None, linked}
             numbers = [p.get("number") for p in matches if p.get("number")]
             keep = linked if linked in numbers else min(numbers)
             for pr in matches:
                 number = pr.get("number")
-                if number == keep or not number:
+                if number == keep or not number or number in attached_elsewhere:
                     continue
                 if gh_pr_close(repo, number,
                                "Дубликат PR по пункту %s — оставляем #%s." % (it["key"], keep)):
@@ -596,8 +614,11 @@ class Ticker:
                 out["reviews"].append({"item": key, "verdict": verdict, "action": "retry later"})
                 continue
             if verdict == "fail" and rounds < max_rounds and item.get("status") == "pr_open":
+                note = "GLM-ревью: нужны правки"
+                if item.get("pr_url"):
+                    note += " — PR %s" % item["pr_url"]
                 self.store.update_item(key, review_state="fail", review_note=summary[:2000],
-                                       review_rounds=rounds + 1, status="queued", note="GLM-ревью: нужны правки")
+                                       review_rounds=rounds + 1, status="queued", note=note)
                 self.store.event("review_fail_requeue", key, {"verdict": verdict})
                 out["reviews"].append({"item": key, "verdict": verdict, "action": "requeue"})
             else:
@@ -656,8 +677,12 @@ class Ticker:
             out_dir = self.state_path("reviews")
             out_dir.mkdir(parents=True, exist_ok=True)
             out_path = out_dir / ("pr-%d-c%d.json" % (number, int(it.get("cycle") or 1)))
-            proc = review_mod.start_review(self.cfg, self.root, number, out_path, chars,
-                                           log_path=out_dir / ("pr-%d.log" % number), env=env)
+            try:
+                proc = review_mod.start_review(self.cfg, self.root, number, out_path, chars,
+                                               log_path=out_dir / ("pr-%d.log" % number), env=env)
+            except OSError as err:
+                out["errors"].append("GLM-ревью %s: %s" % (it["key"], err))
+                continue
             jobs[it["key"]] = {"pid": proc.pid, "out": str(out_path), "pr": number, "chars": chars,
                                "started_at": now_iso(), "status": "running"}
             self.store.set_meta("review_jobs", jobs)
@@ -704,7 +729,7 @@ class Ticker:
             else:
                 break
             existing = match_pr(self._open_pr_list(), it["key"])
-            if existing:
+            if existing and it.get("review_state") != "fail":
                 self._adopt_pr(it, existing, out)
                 continue
             attempt = attempts + 1

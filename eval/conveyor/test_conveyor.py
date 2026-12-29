@@ -342,6 +342,34 @@ class ControllerTest(TickerBase):
         close.assert_called_once()
         self.assertIn("pr_duplicate_closed", [e["kind"] for e in self.store.events(10)])
 
+    def test_close_duplicate_prs_never_closes_pr_linked_to_another_item(self):
+        self.store.insert_item(key="card:TB-1", source="boards", kind="card", title="TB-1 — x", payload={})
+        self.store.insert_item(key="card:TB-2", source="boards", kind="card", title="TB-2 — y", payload={})
+        self.store.update_item("card:TB-1", status="pr_open",
+                               pr_url="https://github.com/agolubenk/taibe/pull/12")
+        self.store.update_item("card:TB-2", status="pr_open",
+                               pr_url="https://github.com/agolubenk/taibe/pull/13")
+        self.pr_list = [
+            {"number": 12, "title": "fix: TB-1", "headRefName": "fix/tb1", "url": "u12", "body": ""},
+            {"number": 13, "title": "fix: TB-1 + TB-2", "headRefName": "fix/tb2", "url": "u13", "body": ""},
+        ]
+        out = {}
+        with mock.patch.object(conveyor, "gh_pr_close", return_value=True) as close:
+            self.ticker.close_duplicate_prs(out)
+        close.assert_not_called()
+        self.assertNotIn("duplicate_prs_closed", out)
+
+    def test_close_duplicate_prs_ignores_module_words_in_unrelated_prs(self):
+        self.store.insert_item(key="module:eval", source="modules", kind="module", title="eval", payload={})
+        self.pr_list = [
+            {"number": 21, "title": "fix(eval): первый", "headRefName": "fix/one", "url": "u21", "body": ""},
+            {"number": 22, "title": "fix(eval): второй", "headRefName": "fix/two", "url": "u22", "body": ""},
+        ]
+        out = {}
+        with mock.patch.object(conveyor, "gh_pr_close", return_value=True) as close:
+            self.ticker.close_duplicate_prs(out)
+        close.assert_not_called()
+
 
 class MatchPrTest(unittest.TestCase):
     def test_match_pr_by_title_branch_or_body_with_digit_boundary(self):
@@ -353,6 +381,19 @@ class MatchPrTest(unittest.TestCase):
         self.assertEqual(conveyor.match_pr(prs, "card:IDEA-45")["url"], "u45")
         self.assertEqual(conveyor.match_pr(prs, "card:TB-9")["url"], "u9")
         self.assertIsNone(conveyor.match_pr(prs, "card:TB-90"))
+
+    def test_module_key_matches_only_the_explicit_marker(self):
+        prs = [{"title": "fix(eval): чужая правка", "headRefName": "fix/eval-x", "url": "other",
+                "body": "трогает eval/ и infra/owner-queue"},
+               {"title": "fix(eval): аудит", "headRefName": "fix/audit", "url": "mine",
+                "body": "CONVEYOR_RESULT item module:eval"}]
+        self.assertEqual(conveyor.match_pr(prs, "module:eval")["url"], "mine")
+        self.assertIsNone(conveyor.match_pr([prs[0]], "module:eval"))
+
+    def test_parse_ts_accepts_zulu_timestamps(self):
+        self.assertIsNotNone(conveyor._parse_ts("2020-01-01T00:00:00Z"))
+        self.assertEqual(conveyor._parse_ts("2020-01-01T00:00:00Z"),
+                         conveyor._parse_ts("2020-01-01T00:00:00+00:00"))
 
 
 class ReconcileTest(TickerBase):
@@ -500,6 +541,39 @@ class ReviewTest(TickerBase):
         start.assert_not_called()
         self.assertEqual(self.store.item(key)["review_state"], "skipped")
         self.assertIn("review_skipped", [e["kind"] for e in self.store.events(10)])
+
+    def test_settle_review_fail_requeues_for_rework(self):
+        key = self._pr_open(41)
+        report = os.path.join(self.tmp, "out.json")
+        with open(report, "w", encoding="utf-8") as f:
+            json.dump({"_meta": {"backend": "glm", "not_passed": []},
+                       "линза": {"parts": [{"ok": True, "verdict": "fail"}],
+                                 "findings": [{"severity": "high", "where": "a.py", "scenario": "b"}]}}, f)
+        self.store.set_meta("review_jobs", {key: {"pid": 999999, "out": report, "status": "running"}})
+        out = {"reviews": []}
+        with mock.patch.object(conveyor, "_pid_alive", return_value=False):
+            self.ticker.settle_reviews(out)
+        it = self.store.item(key)
+        self.assertEqual(it["status"], "queued")
+        self.assertEqual(it["review_rounds"], 1)
+        self.assertEqual(it["review_state"], "fail")
+        self.assertIn("https://github.com/agolubenk/taibe/pull/41", it["note"])
+        self.assertEqual(self.store.meta("review_jobs"), {})
+
+    def test_review_fail_spawns_rework_thread_instead_of_readopting_pr(self):
+        self.cards = [card_item(51)]
+        key = self._pr_open(51)
+        self.store.update_item(key, status="queued", review_state="fail", review_rounds=1,
+                               note="GLM-ревью: нужны правки — PR https://github.com/agolubenk/taibe/pull/51",
+                               review_note="[-] [high] a.py — ошибка")
+        self.pr_list = [{"number": 51, "title": "fix: TB-51", "headRefName": "fix/tb51",
+                         "url": "https://github.com/agolubenk/taibe/pull/51", "body": ""}]
+        out = self.tick()
+        self.assertEqual(self.store.item(key)["status"], "running")
+        rework = [body for _, body in self.fake.created if key.split(":")[1] in body["message"]]
+        self.assertEqual(len(rework), 1)
+        self.assertIn("ошибка", rework[0]["message"])
+        self.assertTrue(any(d.get("item") == key and d.get("thread") for d in out["dispatched"]))
 
 
 class ConfigTest(unittest.TestCase):
