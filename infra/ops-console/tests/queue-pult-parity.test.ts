@@ -380,6 +380,19 @@ describe('«Пульт»: клавиатура карточки и цвета', 
     expect(clientJs).toContain('keepScroll')
   })
 
+  it('сверка PR с GitHub: кнопка, запрос к api.github.com, чипы «влито/ещё нет»', () => {
+    expect(clientJs).toContain('sverkaRun')
+    expect(clientJs).toContain('sverka-btn')
+    expect(clientJs).toContain('api.github.com/repos/')
+    expect(clientJs).toContain('сверка: влито')
+  })
+
+  it('справка по горячим клавишам по «?»', () => {
+    expect(clientJs).toContain('showHotkeys')
+    expect(clientJs).toContain('Горячие клавиши')
+    expect(pultHtml).toContain('.hk-row')
+  })
+
   it('выбранная карточка помнится между перезагрузками', () => {
     expect(clientJs).toContain('pult-current-id')
   })

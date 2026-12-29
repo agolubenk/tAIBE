@@ -130,13 +130,15 @@
         return '<button class="ct ' + k.id + '" type="button" data-k="' + k.id + '" aria-pressed="' + (state.filter === k.id) + '"><b>' + (counts[k.id] || 0) + '</b><span>' + k.label + '</span></button>';
       }).join('') +
       '<button class="work-btn" id="show-done-btn" type="button" aria-pressed="' + (state.showDone) + '">' + (state.showDone ? 'Скрыть выполненные' : 'Показать выполненные') + '</button>' +
-      '<button class="work-btn" id="work-btn" type="button" aria-pressed="' + (state.reports !== 'off') + '"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/></svg>Ход работ</button>';
+      '<button class="work-btn" id="work-btn" type="button" aria-pressed="' + (state.reports !== 'off') + '"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 20h16M7 16v-5M12 16V6M17 16v-8"/></svg>Ход работ</button>' +
+      '<button class="work-btn" id="sverka-btn" type="button" title="Сверить PR пунктов с GitHub: влито или ещё нет">Сверка</button>';
     document.querySelectorAll('#counters .ct').forEach(function(b){
       b.addEventListener('click', function(){ state.filter = b.dataset.k; save(); renderAll(); });
     });
     document.getElementById('show-done-btn').addEventListener('click', function(){
       state.showDone = !state.showDone; save(); renderAll();
     });
+    document.getElementById('sverka-btn').addEventListener('click', function(){ sverkaRun(); });
     document.getElementById('work-btn').addEventListener('click', function(){
       state.reports = state.reports === 'off' ? 'right' : 'off'; save(); renderAll();
     });
@@ -1082,6 +1084,7 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     else if (e.code === 'KeyE'){ e.preventDefault(); hotkeyClick('[data-reopen]'); }
     else if (e.code === 'KeyC'){ e.preventDefault(); hotkeyClick('.copy'); }
     else if (e.code === 'KeyU'){ e.preventDefault(); hotkeyClick('[data-clarify]'); }
+    else if (e.key === '?' || (e.code === 'Slash' && e.shiftKey)){ e.preventDefault(); showHotkeys(); }
   });
 
   /* ── страницы «Пульта»: входящие, дашборд, метрики, приоритеты, роудмап, настройки ── */
@@ -4322,7 +4325,13 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     var subRow = '<div class="pult-subrow">' + prodSel + memoSave + '</div>';
     var updChip = it.updated ? '<span class="chip ok" title="Карточку обновили с прошлого просмотра">обновлено</span>' : '';
     if (it.updated) markSeen(it);
-    return '<div class="dwrap' + (MELT[it.id] ? ' is-melting' : '') + '" data-id="' + esc(it.id) + '"><div class="dk"><span class="badge ' + esc(it.kind) + '">' + esc(it.kindLabel) + '</span>' + updChip +
+    var sv = SVERKA[it.id];
+    var svChip = sv === 'merged' ? '<span class="chip ok" title="Сверено по GitHub: PR влит">сверка: влито ✓</span>'
+      : sv === 'open' ? '<span class="chip wait" title="Сверено по GitHub: PR ещё открыт">сверка: открыт</span>'
+      : sv === 'closed' ? '<span class="chip wait" title="Сверено по GitHub: PR закрыт без мёржа">сверка: закрыт</span>'
+      : sv === 'none' ? '<span class="chip" title="Сверено по GitHub: PR не найден">сверка: PR не найден</span>'
+      : sv === 'err' ? '<span class="chip" title="GitHub не ответил">сверка: нет ответа</span>' : '';
+    return '<div class="dwrap' + (MELT[it.id] ? ' is-melting' : '') + '" data-id="' + esc(it.id) + '"><div class="dk"><span class="badge ' + esc(it.kind) + '">' + esc(it.kindLabel) + '</span>' + updChip + svChip +
       '<span class="dk-meta">' + meta + '</span><span class="dk-tools">' + nav + mini + '</span></div>' +
       subRow + '<h2>' + esc(it.title) + '</h2>' +
       '<p class="txt">' + esc(it.text) + '</p>' +
@@ -4340,6 +4349,77 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
       toast(msg || 'Скопировано', { kind: 'success', duration: 2000 });
     }, function () { toast('Скопируйте вручную: ' + text, { kind: 'warn' }); });
   }
+  var SVERKA = {}, sverkaBusy = false;
+  function prRefOf(it) {
+    var found = [];
+    (it.prototypes || []).forEach(function (p) {
+      var m = /^https:\/\/github\.com\/([^/]+)\/([^/#?]+)\/pull\/(\d+)/.exec(p.href || '');
+      if (m) found.push({ owner: m[1], repo: m[2], n: +m[3] });
+    });
+    if (!found.length) {
+      var t = (it.title || '') + '\n' + (it.text || '');
+      var m2 = /github\.com\/([^/\s]+)\/([^/\s]+)\/pull\/(\d+)/.exec(t);
+      if (m2) found.push({ owner: m2[1], repo: m2[2], n: +m2[3] });
+      else {
+        var m3 = /(?:PR|tAIBE)\s*#(\d+)/.exec(t);
+        if (m3) found.push({ owner: 'agolubenk', repo: 'tAIBE', n: +m3[1] });
+      }
+    }
+    return found[0] || null;
+  }
+  function sverkaOne(ref, cb) {
+    var url = 'https://api.github.com/repos/' + encodeURIComponent(ref.owner) + '/' + encodeURIComponent(ref.repo) + '/pulls/' + ref.n;
+    fetch(url, { headers: { Accept: 'application/vnd.github+json' } }).then(function (r) {
+      if (r.status === 404) return cb('none');
+      if (!r.ok) return cb('err');
+      return r.json().then(function (j) { cb(j && j.merged_at ? 'merged' : j && j.state === 'open' ? 'open' : 'closed'); });
+    }).catch(function () { cb('err'); });
+  }
+  function sverkaRun() {
+    if (sverkaBusy) return;
+    var jobs = [];
+    ITEMS.forEach(function (it) {
+      var ref = prRefOf(it);
+      if (ref) jobs.push({ id: it.id, ref: ref });
+    });
+    if (!jobs.length) { toast('Сверка: пунктов с PR в очереди нет', { kind: 'info' }); return; }
+    sverkaBusy = true;
+    var left = jobs.length, counts = { merged: 0, open: 0, closed: 0, none: 0, err: 0 };
+    toast('Сверка: проверяю PR на GitHub', { kind: 'info', desc: jobs.length + ' пунктов' });
+    jobs.forEach(function (job) {
+      sverkaOne(job.ref, function (st) {
+        SVERKA[job.id] = st; counts[st] = (counts[st] || 0) + 1;
+        if (--left === 0) {
+          sverkaBusy = false;
+          renderWorkspace();
+          toast('Сверка готова: влито ' + counts.merged + ', ещё нет ' + (counts.open + counts.closed + counts.none) +
+            (counts.err ? ', ошибок ' + counts.err : ''), { kind: 'success' });
+        } else if (left % 10 === 0) renderWorkspace();
+      });
+    });
+  }
+
+  function showHotkeys() {
+    var rows = [
+      ['↑ ↓ / k j', 'предыдущая / следующая задача'],
+      ['1 2 3', 'выбрать вариант ответа'],
+      ['↵ Enter', 'подтвердить ответ'],
+      ['h', 'история карточки'],
+      ['i', 'скопировать id'],
+      ['l', 'скопировать ссылку'],
+      ['q', 'отложить'],
+      ['e', 'изменить ответ'],
+      ['c', 'копировать команду'],
+      ['u', 'уточнить / ознакомился'],
+      ['?', 'эта справка'],
+      ['Esc', 'закрыть окно']
+    ];
+    dlg.innerHTML = '<div class="panel" style="width:min(520px,100%)"><div class="ph"><h3>Горячие клавиши</h3><button class="close" type="button" data-close>✕</button></div>' +
+      '<div class="hotkeys">' + rows.map(function (r) { return '<div class="hk-row"><kbd>' + esc(r[0]) + '</kbd><span>' + esc(r[1]) + '</span></div>'; }).join('') + '</div></div>';
+    dlg.classList.add('open');
+    var cl = dlg.querySelector('[data-close]'); if (cl) cl.addEventListener('click', function () { dlg.classList.remove('open'); dlg.innerHTML = ''; });
+  }
+
   function showHistory(id) {
     var dlg = document.getElementById('dlg');
     if (!dlg) return;

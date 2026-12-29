@@ -513,6 +513,9 @@ textarea.field:focus{outline:2px solid var(--accent);outline-offset:-1px;border-
 .pult-files a:hover{border-color:var(--accent);color:var(--accent)}
 
 /* ── таяние ответа и «Сохранить в памятки» ── */
+.hotkeys{display:grid;gap:8px;font-size:13.5px;margin-top:4px}
+.hk-row{display:flex;gap:12px;align-items:baseline}
+.hk-row kbd{flex:none;min-width:104px;text-align:center;font:12px/1 var(--font-mono);border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;padding:3px 6px;background:var(--surface-2)}
 .melt-left{font-size:12px;color:var(--muted);margin:6px 0}
 @keyframes oq-melt{0%{opacity:1}55%{opacity:.6}100%{opacity:0}}
 .dwrap.is-melting{animation:oq-melt 10s cubic-bezier(.45,0,.85,.55) forwards}
