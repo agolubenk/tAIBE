@@ -6,14 +6,21 @@
 форма запуска и мёрж в той же команде — отказ.
 Запуск: python3 -I .claude/hooks/test_merge_guard_session_tools.py
 """
+import json
 import os
 import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from merge_guard_testkit import bash, check, finish, repo_on  # noqa: E402
+from merge_guard_testkit import TMP, bash, check, finish, repo_on  # noqa: E402
 import merge_guard_git  # noqa: E402
+import merge_guard_identity as identity  # noqa: E402
+
+CONF = TMP / "session-tools-conf"
+(CONF / ".claude").mkdir(parents=True)
+(CONF / ".claude" / "merge-guard.json").write_text(json.dumps({"control": [], "protected": ["board-agents"]}))
+identity.MAIN_ROOT = CONF  # защита board-agents из своего списка, а не из основной папки машины
 
 SPAWN = ('#!/bin/bash\n'
          '# образец: в тексте защищённые для хука действия\n'
