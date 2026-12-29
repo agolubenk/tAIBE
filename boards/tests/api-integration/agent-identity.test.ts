@@ -204,6 +204,50 @@ describe("API integration: agents under their own name (R-010)", () => {
     expect(write.status).toBe(200);
   });
 
+  it("keeps one agent for a session that two harnesses already split", async () => {
+    const { user } = await createWorkspaceMember({ role: "owner" });
+    const key = await ownerKey(user.id);
+    const insertLegacyAgent = (harness: string, createdAt: Date) =>
+      db
+        .insert(schema.userTable)
+        .values({
+          id: `agent-${randomUUID()}`,
+          email: `${randomUUID()}@agents.invalid`,
+          emailVerified: false,
+          name: `t3-backend · ${harness}`,
+          role: "agent",
+        })
+        .returning()
+        .then(([row]) => {
+          if (!row) throw new Error("agent not created");
+          return db
+            .insert(schema.agentProfileTable)
+            .values({
+              userId: row.id,
+              ownerId: user.id,
+              harness,
+              session: "t3-backend",
+              createdAt,
+            })
+            .returning({ userId: schema.agentProfileTable.userId })
+            .then(() => row.id);
+        });
+    const older = await insertLegacyAgent(
+      "claude-code",
+      new Date("2026-12-19T13:13:00Z"),
+    );
+    await insertLegacyAgent("1mcp", new Date("2026-12-19T13:14:00Z"));
+
+    const first = (await issue(key, "t3-backend")).body as Issued;
+    const otherHarness = await call("POST", "/agent-identity/session", key, {
+      harness: "1mcp",
+      session: "t3-backend",
+    });
+
+    expect(first.agent.id).toBe(older);
+    expect((otherHarness.body as Issued).agent.id).toBe(older);
+  });
+
   it("refuses keys to agents, one-workspace keys and bad labels", async () => {
     const { user, workspace } = await createWorkspaceMember({ role: "owner" });
     const issued = (await issue(await ownerKey(user.id))).body as Issued;

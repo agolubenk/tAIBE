@@ -1,5 +1,6 @@
 import {
   and,
+  asc,
   count,
   desc,
   eq,
@@ -64,6 +65,14 @@ async function findAgent(where: SQL | undefined) {
       eq(schema.agentProfileTable.userId, schema.userTable.id),
     )
     .where(where)
+    // A session split across agents before TB-328 keeps one of them on every
+    // call: the live one, then the oldest, never whichever row comes first.
+    .orderBy(
+      sql`${schema.agentProfileTable.disabledAt} is not null`,
+      sql`${schema.agentProfileTable.archivedAt} is not null`,
+      asc(schema.agentProfileTable.createdAt),
+      asc(schema.userTable.id),
+    )
     .limit(1);
   return row;
 }
