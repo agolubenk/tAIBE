@@ -104,7 +104,7 @@ class Fingerprint(Base):
 class Baseline(Base):
     def test_no_baseline_refuses_to_report(self):
         path = self.write("rd.json", doctor(("r", "a.tsx", 2, "m")))
-        code, _ = self.run_main("--react-doctor", path, "--project", "p1")
+        code, _ = self.run_main("--react-doctor", path, "--project", "p1", *RUN_URL)
         self.assertEqual(code, 2)
 
     def test_first_run_with_the_baseline_makes_no_cards_and_a_new_finding_one(self):
@@ -112,13 +112,12 @@ class Baseline(Base):
         self.assertEqual(self.run_main("--react-doctor", today, "--write-baseline")[0], 0)
         calls = []
         post = lambda body: calls.append(body) or (200, {"action": "created"})  # noqa: E731
-        code, summary = self.run_main("--react-doctor", today, "--project", "p1", post=post)
+        code, summary = self.run_main("--react-doctor", today, "--project", "p1", *RUN_URL, post=post)
         self.assertEqual((code, summary["new"], calls), (0, 0, []))
 
         (self.root / "boards/b.tsx").write_text("bad()\n", encoding="utf-8")
         tomorrow = self.write("rd2.json", doctor(("r", "a.tsx", 2, "m"), ("r", "b.tsx", 1, "m")))
-        code, summary = self.run_main("--react-doctor", tomorrow, "--project", "p1", "--run-url",
-                                      "https://github.com/o/r/actions/runs/5", post=post)
+        code, summary = self.run_main("--react-doctor", tomorrow, "--project", "p1", *RUN_URL, post=post)
         self.assertEqual((code, summary["new"], summary["created"]), (0, 1, 1))
         self.assertEqual(calls[0]["source"], "react-doctor")
         self.assertEqual(calls[0]["files"], ["boards/b.tsx:1"])
@@ -189,7 +188,7 @@ class Baseline(Base):
     def test_too_many_new_findings_are_refused(self):
         self.baseline.write_text(json.dumps({"version": 1, "fingerprints": {}}), encoding="utf-8")
         many = self.write("rd.json", doctor(*[(f"r{i}", "a.tsx", 1, "m") for i in range(3)]))
-        code, summary = self.run_main("--react-doctor", many, "--max", "2", "--project", "p1",
+        code, summary = self.run_main("--react-doctor", many, "--max", "2", "--project", "p1", *RUN_URL,
                                       post=lambda _body: (200, {"action": "created"}))
         self.assertEqual(code, 3)
         self.assertIn("refused", summary)
@@ -206,8 +205,7 @@ class Baseline(Base):
         code, summary = self.run_main("--react-doctor", empty, "--write-baseline")
         self.assertEqual((code, summary["baseline"]), (0, 0))
         self.assertEqual(len(ftc.load_baseline(self.baseline)), 0)  # файл записан, а не только напечатан 0
-        code, summary = self.run_main("--react-doctor", today, "--project", "p1", "--run-url",
-                                      "https://github.com/o/r/actions/runs/5",
+        code, summary = self.run_main("--react-doctor", today, "--project", "p1", *RUN_URL,
                                       post=lambda _b: (200, {"action": "created"}))
         self.assertEqual((code, summary["new"]), (0, 2))  # следующий прогон не падает кодом 2 «нет базовой линии»
 
@@ -234,7 +232,7 @@ class Baseline(Base):
         self.assertEqual(tools, {"react-doctor"})  # пустой отчёт ревью чистит свою секцию по флагу
 
     def test_missing_input_file_is_a_setup_error(self):
-        code, _ = self.run_main("--react-doctor", str(self.root / "nope.json"), "--project", "p1")
+        code, _ = self.run_main("--react-doctor", str(self.root / "nope.json"), "--project", "p1", *RUN_URL)
         self.assertEqual(code, 2)  # понятный код настройки, а не трейсбек FileNotFoundError
 
 
@@ -308,6 +306,29 @@ class Report(Base):
         code, _summary = self.run_main("--react-doctor", rd, "--project", "p1",
                                        post=lambda body: calls.append(body) or (200, {"action": "created"}))
         self.assertEqual((code, calls), (2, []))  # без runUrl сервер после одного комментария молчит unchanged
+
+    def test_no_run_link_fails_before_reading_the_report(self):
+        code, _summary = self.run_main("--react-doctor", str(self.root / "nope.json"), "--project", "p1",
+                                       post=lambda _body: (200, {"action": "created"}))
+        self.assertEqual(code, 2)  # по аргументам видно, что отправка не выйдет: отчёт не читается вовсе
+
+    def test_dry_run_needs_no_run_link(self):
+        self.baseline.write_text(json.dumps({"version": 1, "fingerprints": {}}), encoding="utf-8")
+        rd = self.write("rd.json", doctor(("r1", "a.tsx", 1, "m")))
+        calls = []
+        code, summary = self.run_main("--react-doctor", rd, "--project", "p1", "--dry-run",
+                                      post=lambda body: calls.append(body) or (200, {"action": "created"}))
+        self.assertEqual((code, summary["new"], calls), (0, 1, []))  # превью ссылки на прогон не требует
+
+    def test_prune_is_saved_even_when_sending_has_no_run_link(self):
+        self.run_main("--react-doctor", self.write("rd.json", doctor(("r1", "a.tsx", 1, "m"),
+                                                                    ("r2", "a.tsx", 2, "m"))), "--write-baseline")
+        rd = self.write("rd2.json", doctor(("r2", "a.tsx", 2, "m"), ("r3", "a.tsx", 1, "m")))
+        calls = []
+        code, _summary = self.run_main("--react-doctor", rd, "--project", "p1", "--prune",
+                                       post=lambda body: calls.append(body) or (200, {"action": "created"}))
+        self.assertEqual((code, calls), (2, []))
+        self.assertEqual(len(ftc.load_baseline(self.baseline)), 1)  # чистка не ждёт ссылки на прогон
 
 
 if __name__ == "__main__":

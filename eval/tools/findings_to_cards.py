@@ -33,7 +33,8 @@ sha256 от инструмента, правила, пути и строки к�
 `--prune`/`--write-baseline` при непрочитанном коде, отчёт, у которого не прочиталось ни одно место,
 отправка находки без ссылки на прогон); 3 — новых больше `--max` (скорее сломан отпечаток).
 `--prune` и `--write-baseline` меняют файл базовой линии только в реальном прогоне: с `--dry-run` и при отказе
-по `--max` файл не трогается.
+по `--max` файл не трогается. Чистка `--prune` не зависит от отправки: она сохраняется, даже если отправка
+остановилась на ошибке настройки (например, нет ссылки на прогон).
 """
 import argparse
 import hashlib
@@ -54,6 +55,9 @@ BOARDS = "boards/"                # react-doctor в CI идёт из boards/: п
 SECRET_CMD = ROOT / "infra/scripts/dev-ai/mcp-secret.sh"
 MAX_NEW = 20                      # новых карточек за прогон; больше — отказ без --max: скорее сломан отпечаток
 TIMEOUT = 20
+RUN_URL_HINT = ("нужен --run-url: без ссылки на прогон сервер не отличит повтор находки от нового прогона и после "
+                "одного комментария молча отвечает unchanged — задайте --run-url, --run с --repo или проверьте "
+                "_meta отчёта ревью (repo и pr)")
 SEVERITY = {"critical": "high", "major": "medium", "minor": "low", "error": "medium", "warn": "low",
             "warning": "low"}
 FP_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -317,6 +321,11 @@ def main(argv=None, post_factory=None):
     p.add_argument("--dry-run", action="store_true")
     args = p.parse_args(argv)
 
+    sending = not (args.dry_run or args.write_baseline or args.prune)
+    if sending and (args.react_doctor or args.run) and not (
+            args.run_url or (args.run and args.repo) or args.review):
+        print(RUN_URL_HINT, file=sys.stderr)  # отвергнуть до чтения отчётов и скачивания артефакта
+        return 2
     root, baseline = Path(args.root), Path(args.baseline)
     try:
         findings, unread = collect(args, root)
@@ -359,12 +368,13 @@ def main(argv=None, post_factory=None):
             save_baseline(baseline, prints)
         print(json.dumps({**summary, "titles": [f["title"] for f in fresh]}, ensure_ascii=False))
         return 0
+    if args.prune:  # чистка не зависит от отправки: обрыв настройки отправки её не отменяет
+        save_baseline(baseline, prints)
     if not args.project:
         print("нужен --project", file=sys.stderr)
         return 2
     if any(not f["runUrl"] for f in fresh):
-        print("нужен --run-url (или --run с --repo): без ссылки на прогон сервер не отличит повтор находки от нового "
-              "прогона и после одного комментария молча отвечает unchanged", file=sys.stderr)
+        print(RUN_URL_HINT, file=sys.stderr)
         return 2
     try:
         shared = json.loads(SHARED.read_text(encoding="utf-8")).get("boards") or {}
@@ -376,8 +386,6 @@ def main(argv=None, post_factory=None):
     if not (url.startswith("https://") or url.startswith("http://127.0.0.1:")) or not workspace:
         print("нужны https-адрес досок и пространство", file=sys.stderr)
         return 2
-    if args.prune:
-        save_baseline(baseline, prints)
     post = (post_factory or (lambda: make_post(url, workspace, read_key(args.key_name))))()
     counts = report(fresh, args.project, post)
     print(json.dumps({**summary, **counts}))
