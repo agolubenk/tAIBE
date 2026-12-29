@@ -48,6 +48,8 @@ jobs:
         run: python3 -I -m unittest discover -s infra/mcp-hub -p 'test_*.py'
       - name: upgrade — OAuth sessions copy
         run: bash infra/scripts/dev-ai/tests/mcp-hub-upgrade.test.sh
+      - name: start/restart — живой конфиг из шаблона (OPS-140)
+        run: bash infra/scripts/dev-ai/tests/mcp-hub-start-sync.test.sh
       - name: 1mcp at the pinned version
         run: |
           v="$(sed -n 's/^ONE_MCP_VERSION="\([0-9.]*\)"$/\1/p' infra/scripts/dev-ai/mcp-hub.sh)"

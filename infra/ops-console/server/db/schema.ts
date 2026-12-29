@@ -139,7 +139,7 @@ export const commands = sqliteTable(
   {
     id: integer('id').primaryKey({ autoIncrement: true }),
     agentId: text('agent_id').notNull(),
-    type: text('type', { enum: ['restart'] }).notNull(),
+    type: text('type', { enum: ['restart', 'vpn_issue_internal', 'vpn_issue_internet', 'vpn_revoke'] }).notNull(),
     target: text('target').notNull(),
     reason: text('reason').notNull(),
     status: text('status', { enum: ['pending', 'claimed', 'succeeded', 'failed', 'expired'] })

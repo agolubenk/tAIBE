@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { registerTools } from "../tools/register.js";
 import { withAgentIdentity } from "./agent-identity.js";
 import { AgentKeys } from "./agent-keys.js";
 import { KaneoClient } from "./client.js";
@@ -60,6 +61,44 @@ describe("AgentKeys (R-010)", () => {
     expect((await keys.get(bb))?.key).toBe("k2");
   });
 
+  // TB-161: a read-only API key cannot mint agent keys; the process works
+  // without them and says so once.
+  it("works without agent keys on a read-only API key", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const readOnly = () =>
+      new Response(
+        JSON.stringify({
+          message: "This API key is read-only",
+          code: "API_KEY_READ_ONLY",
+        }),
+        { status: 403 },
+      );
+    const issue = vi.fn().mockImplementation(async () => readOnly());
+    const keys = new AgentKeys(issue);
+
+    expect(await keys.get(bb)).toBeNull();
+    expect(await keys.get({ harness: "codex", session: "other" })).toBeNull();
+
+    expect(issue).toHaveBeenCalledTimes(1);
+    expect(error).toHaveBeenCalledTimes(1);
+    expect(String(error.mock.calls[0]?.[0])).toContain("read-only");
+    error.mockRestore();
+  });
+
+  it("keeps any other 403 a loud error", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const issue = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ code: "agent_forbidden" }), {
+        status: 403,
+      }),
+    );
+    const keys = new AgentKeys(issue);
+
+    await expect(keys.get(bb)).rejects.toThrow("HTTP 403");
+    expect(error).not.toHaveBeenCalled();
+    error.mockRestore();
+  });
+
   it("gives up on a server without agent identities", async () => {
     const issue = vi.fn().mockResolvedValue(new Response("", { status: 404 }));
     const keys = new AgentKeys(issue);
@@ -74,7 +113,6 @@ describe("KaneoClient with agent sessions (R-010)", () => {
   afterEach(() => {
     globalThis.fetch = originalFetch;
   });
-
   function client() {
     const auth = {
       usingApiKey: true,
@@ -215,5 +253,82 @@ describe("KaneoClient with agent sessions (R-010)", () => {
     ).rejects.toThrow("SESSION_NOT_FRESH");
     expect(auth.clearToken).not.toHaveBeenCalled();
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("a read-only API key through the tools (TB-161)", () => {
+  const originalFetch = globalThis.fetch;
+  const originalError = console.error;
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    console.error = originalError;
+  });
+
+  type Handler = (args: Record<string, unknown>) => Promise<{
+    content: Array<{ text: string }>;
+    isError?: boolean;
+  }>;
+
+  it("reads, refuses writes with API_KEY_READ_ONLY, and asks for a key once", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const readOnly = () =>
+      new Response(
+        JSON.stringify({
+          message: "This API key is read-only",
+          code: "API_KEY_READ_ONLY",
+        }),
+        { status: 403 },
+      );
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(readOnly())
+      .mockResolvedValueOnce(new Response("[]", { status: 200 }))
+      .mockResolvedValueOnce(readOnly());
+    globalThis.fetch = fetchMock as typeof fetch;
+
+    const auth = {
+      usingApiKey: true,
+      getAccessToken: vi.fn().mockResolvedValue("read-key"),
+      clearToken: vi.fn(),
+    };
+    const client = new KaneoClient({
+      baseUrl: "https://api.example.com",
+      auth: auth as never,
+      agentSessions: true,
+    });
+    const tools = new Map<string, Handler>();
+    registerTools(
+      {
+        registerTool: (name: string, _config: unknown, handler: Handler) => {
+          tools.set(name, handler);
+        },
+      } as never,
+      {
+        client,
+        agentIdentity: { defaultHarness: () => "claude-code" },
+      },
+    );
+
+    const listed = await tools.get("list_tasks")?.({
+      projectId: "project-1",
+      session: "bb",
+    });
+    expect(listed?.isError).toBe(false);
+
+    const comment = await tools.get("create_task_comment")?.({
+      taskId: "task-1",
+      content: "hello",
+      session: "bb",
+    });
+    expect(comment?.isError).toBe(true);
+    expect(comment?.content[0]?.text).toContain("API_KEY_READ_ONLY");
+
+    const issues = fetchMock.mock.calls.filter((call) =>
+      String(call[0]).endsWith("/api/agent-identity/session"),
+    );
+    expect(issues).toHaveLength(1);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(error).toHaveBeenCalledTimes(1);
+    error.mockRestore();
   });
 });

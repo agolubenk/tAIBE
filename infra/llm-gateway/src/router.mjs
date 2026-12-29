@@ -188,8 +188,14 @@ export class Router {
     return models.filter((m) => this.pool.upstreamFor(m) === 'glm').map((m) => ({ provider: 'glm', model: m }))
   }
 
-  resolve(requested, need = {}) {
+  // Уровень задачи `confidential`: по умолчанию только локальные модели, облако — лишь с явным разрешением.
+  resolve(requested, need = {}, opts = {}) {
     const name = String(requested || 'auto').trim()
+    const meta = opts.confidential ? { confidential: true, localOnly: !opts.allowCloud } : {}
+    if (opts.confidential && !opts.allowCloud && !name.startsWith(LOCAL_PREFIX)) {
+      const candidates = this.cfg.localEnabled ? this.localCandidates(this.rotate('local', this.localFitModels(need)), need) : []
+      return { name, pool: true, ...meta, candidates }
+    }
     if (name.startsWith(LOCAL_PREFIX)) {
       const rest = name.slice(LOCAL_PREFIX.length)
       let candidates
@@ -199,11 +205,11 @@ export class Router {
         const c = this.cfg.localEnabled && this.localCandidate(rest, need)
         candidates = c ? [c] : []
       }
-      return { name, pool: false, candidates }
+      return { name, pool: false, ...meta, candidates }
     }
     if (name === 'glm') {
       const models = this.rotate('glm', this.fit(this.glmModels(), need))
-      return { name, pool: true, candidates: this.glmCandidates(models) }
+      return { name, pool: true, ...meta, candidates: this.glmCandidates(models) }
     }
     if (name === 'cascade') {
       // Порядок групп = стратегия: OpenRouter → GLM → локальная. Провайдер с GW_PROVIDER_SKIP_AFTER
@@ -211,6 +217,7 @@ export class Router {
       return {
         name,
         pool: true,
+        ...meta,
         candidates: [
           ...this.openrouterCandidates(this.rotate('cascade-or', this.poolModels('auto', need)), need),
           ...this.glmCandidates(this.rotate('cascade-glm', this.glmModels())),
@@ -219,7 +226,7 @@ export class Router {
       }
     }
     if (name === 'local') {
-      return { name, pool: true, candidates: this.cfg.localEnabled ? this.localCandidates(this.rotate('local', this.localFitModels(need)), need) : [] }
+      return { name, pool: true, ...meta, candidates: this.cfg.localEnabled ? this.localCandidates(this.rotate('local', this.localFitModels(need)), need) : [] }
     }
     const models = this.poolModels(name, need)
     const isPool = models !== null
@@ -249,6 +256,6 @@ export class Router {
         out.push({ ...local, fallback: true })
       }
     }
-    return { name, pool: isPool, candidates: out }
+    return { name, pool: isPool, ...meta, candidates: out }
   }
 }

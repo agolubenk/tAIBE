@@ -318,6 +318,7 @@ class PublishTest(unittest.TestCase):
         self.ctx.cfg["system"].update(hub_health="http://h/health", serena_mcp=[], launch_agents=[])
         with mock.patch.object(sources.shutil, "which", return_value=None), \
                 mock.patch.object(sources, "_http_code", return_value="200"), \
+                mock.patch.object(sources.hub_probe, "poll"), \
                 mock.patch.object(F, "publish", side_effect=OSError("no ps")) as pub:
             for _ in range(2):
                 sources.poll_system(self.ctx)

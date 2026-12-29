@@ -66,7 +66,10 @@ export function getSmtpTransportOptions(
   };
 
   if (env.SMTP_PORT) {
-    options.port = Number(env.SMTP_PORT);
+    const port = Number(env.SMTP_PORT);
+    if (Number.isInteger(port) && port > 0 && port <= 65535) {
+      options.port = port;
+    }
   }
 
   const password = env.SMTP_USER ? readSmtpPassword(env) : undefined;

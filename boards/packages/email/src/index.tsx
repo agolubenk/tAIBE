@@ -6,6 +6,7 @@ export {
   sendNotificationEmail,
   sendOtpEmail,
   sendPasskeyAddedEmail,
+  sendPasswordChangedEmail,
   sendPasswordResetEmail,
   sendReauthCodeEmail,
   sendTrialReminderEmail,
@@ -20,6 +21,7 @@ export {
 export { emailChangeConfirmSubject } from "./templates/email-change-confirm";
 export { emailChangeNoticeSubject } from "./templates/email-change-notice";
 export { reauthCodeSubject } from "./templates/reauth-code";
+export { passwordChangedSubject } from "./templates/password-changed";
 export type { BoardColumnIcon } from "./components/board-column";
 export type {
   TaskCardDueStatus,

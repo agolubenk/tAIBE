@@ -210,7 +210,7 @@ export function VersionRow({
         <div className="mt-3 flex flex-col gap-2">
           {diff.isPending ? (
             <p className="text-muted-foreground text-xs">
-              {t("common:loading")}
+              {t("common:empty.loading")}
             </p>
           ) : null}
           {diff.isError ? (

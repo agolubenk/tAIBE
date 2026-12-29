@@ -41,7 +41,7 @@ async function consoleFake(files, state) {
     if (req.method === 'PATCH' && pathname.startsWith('/api/oq/v1/db/checks/')) {
       let raw = '';
       req.on('data', (c) => { raw += c; });
-      req.on('end', () => { state.patches = [...(state.patches ?? []), JSON.parse(raw)]; json(200, { id: 'x', version: 2, data: {} }); });
+      req.on('end', () => { const patch = JSON.parse(raw); state.patches = [...(state.patches ?? []), patch]; json(200, { id: 'x', version: 2, data: { note: 'ответ владельца '.repeat(80), ...patch.data } }); });
       return;
     }
     // История: консоль новой версии — по limit и с next; state.oldHistory — старая, параметры не знает и отдаёт 50 полных.
@@ -241,7 +241,10 @@ test('oq_list: список больше потолка ответа — next_of
 
 test('oq_agent_status: takeover и release уходят полями запроса, не в data', { timeout: 30_000 }, async (t) => {
   const m = await rig(t, 'ok');
-  await m.call('oq_agent_status', { id: 'i-1', status: 'taken', session: ' r.ab12.cd34 ', takeover: ' r.ab12 ' });
+  const taken = await m.call('oq_agent_status', { id: 'i-1', status: 'taken', session: ' r.ab12.cd34 ', takeover: ' r.ab12 ' });
+  // SE-164: ответ — короткая отметка агента без ответа владельца и заметок (≤ 200 байт).
+  assert.ok(Buffer.byteLength(taken.content[0].text) <= 200, `${Buffer.byteLength(taken.content[0].text)} байт`);
+  assert.deepEqual(body(taken), { id: 'x', version: 2, agentStatus: 'taken', agentBy: 'r.ab12.cd34' });
   await m.call('oq_agent_status', { id: 'i-1', session: 'r.ab12', note: 'передано r.zz99', release: true });
   await m.call('oq_agent_status', { id: 'i-1', status: 'doing', session: 'r.x', note: 'работаю', release: false });
   // Новый статус без note — заметка пустая, как раньше; отпуск без статуса заметку не трогает; без status и без

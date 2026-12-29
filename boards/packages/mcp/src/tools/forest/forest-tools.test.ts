@@ -58,6 +58,26 @@ describe("forest tools", () => {
     });
   });
 
+  it("asks the lease holder to release the card", async () => {
+    const { client, call } = setup({ expiresAt: "2026-10-27T10:01:00.000Z" });
+
+    const result = await call("forest_request_lease_release", {
+      workspaceId: "ws 1",
+      taskId: "t1",
+      session: "dev-2",
+    });
+
+    expect(result.isError).toBe(false);
+    expect(client.json).toHaveBeenCalledWith(
+      "/api/forest/ws%201/leases/request-release",
+      {
+        method: "POST",
+        headers: { "x-t-boards-session": "dev-2" },
+        body: JSON.stringify({ taskId: "t1" }),
+      },
+    );
+  });
+
   it("registers a session's launch line values for its later journal rows", async () => {
     const { call } = setup();
 
@@ -257,6 +277,47 @@ describe("agent task writes", () => {
         reason: "Shipped",
       }),
     });
+  });
+
+  it("ask for a «да» to move a project or change its key (TB-327)", async () => {
+    const { client, call } = setup();
+    const schema = setup().tools.get("forest_request_approval")?.schema;
+
+    await call("forest_request_approval", {
+      workspaceId: "w",
+      action: "move_project",
+      targetId: "p1",
+      targetWorkspaceId: "w2",
+      reason: "move Ops panel",
+    });
+    expect(client.json).toHaveBeenCalledWith("/api/forest/w/approvals", {
+      method: "POST",
+      headers: {},
+      body: JSON.stringify({
+        action: "move_project",
+        targetId: "p1",
+        targetWorkspaceId: "w2",
+        reason: "move Ops panel",
+      }),
+    });
+
+    await call("forest_request_approval", {
+      workspaceId: "w",
+      action: "set_project_key",
+      targetId: "p1",
+      newKey: "OPS2",
+      reason: "key",
+    });
+
+    expect(
+      schema?.safeParse({
+        workspaceId: "w",
+        action: "set_project_key",
+        targetId: "p1",
+        newKey: "OPS2",
+        reason: "key",
+      }).success,
+    ).toBe(true);
   });
 });
 

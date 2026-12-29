@@ -11,6 +11,7 @@
 | Параллельная работа в git worktrees | [`worktrees/README.md`](../../worktrees/README.md) |
 | Команды ИИ-контура (хаб, шлюз, консилиум, модели) | [`infra/scripts/README.md`](../../infra/scripts/README.md) |
 | Запуск досок локально и на VPS | [`boards/README.md`](../../boards/README.md), [`boards/deploy/vps/README.md`](../../boards/deploy/vps/README.md) |
+| Восстановление бэкапа досок на чистой машине (AC-004) | [`docs/ops/boards-restore-runbook.md`](../ops/boards-restore-runbook.md) |
 | Нерв: установка, команды, откат | [`eval/nerve/README.md`](../../eval/nerve/README.md) |
 | Роли и сервисы с iPhone (SSH через WireGuard t-boards, tmux) | [`phone-access.md`](phone-access.md) |
 | Переезд очереди задач | [`docs/ops/owner-queue-cutover.md`](../ops/owner-queue-cutover.md) |

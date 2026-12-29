@@ -5,8 +5,8 @@ import { LINK_TITLE_MAX, linkSourceText } from "./link-text";
 const URL_ = new URL("https://docs.example.com/forest/lease");
 
 describe("linkSourceText", () => {
-  it("turns an HTML page into text whose headings become chunks", () => {
-    const page = linkSourceText(URL_, {
+  it("turns an HTML page into text whose headings become chunks", async () => {
+    const page = await linkSourceText(URL_, {
       mime: "text/html",
       body: "<title>Аренда</title><h2>Срок</h2><p>Истекает через час.</p>",
     });
@@ -21,29 +21,31 @@ describe("linkSourceText", () => {
     ]);
   });
 
-  it("titles Markdown by its first heading and plain text by its address", () => {
+  it("titles Markdown by its first heading and plain text by its address", async () => {
     expect(
-      linkSourceText(URL_, {
+      await linkSourceText(URL_, {
         mime: "text/markdown",
         body: "Intro\r\n\r\n## Lease ##\r\nText",
       }),
     ).toMatchObject({ title: "Lease", body: "Intro\n\n## Lease ##\nText" });
     expect(
-      linkSourceText(URL_, { mime: "text/plain", body: "  just text  " }),
+      await linkSourceText(URL_, { mime: "text/plain", body: "  just text  " }),
     ).toMatchObject({
       title: "docs.example.com/forest/lease",
       body: "just text",
     });
     expect(
-      linkSourceText(new URL("https://docs.example.com/"), {
-        mime: "text/plain",
-        body: "x",
-      }).title,
+      (
+        await linkSourceText(new URL("https://docs.example.com/"), {
+          mime: "text/plain",
+          body: "x",
+        })
+      ).title,
     ).toBe("docs.example.com");
   });
 
-  it("keeps a long title within the source title limit", () => {
-    const page = linkSourceText(URL_, {
+  it("keeps a long title within the source title limit", async () => {
+    const page = await linkSourceText(URL_, {
       mime: "text/html",
       body: `<title>${"Лес ".repeat(200)}</title><p>x</p>`,
     });

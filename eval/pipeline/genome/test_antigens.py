@@ -110,17 +110,31 @@ class AntigenCasesTest(unittest.TestCase):
             self.assertTrue(antigen.respond(dict(sub, agent_id=None), state_dir=tmp))
 
     def test_long_or_hostile_commands_stay_fast(self):
-        """Review of #82: `A="x y z" ` × 8000 took 9.6 s (hook timeout 10 s). Whole table, 100 KB each, < 0.2 s."""
+        """Review of #82: `A="x y z" ` × 8000 took 9.6 s (hook timeout 10 s). SE-212: the same command at 50 KB and
+        at 100 KB in one run — linear ≈ 2, quadratic ≈ 4 — and a wide 2 s ceiling (the hook timeout is 10 s), not
+        a 0.2 s wall limit that a busy CI runner breaks (0.229 s, TB-253). The fastest of three rounds counts, in
+        CPU time; a 1 ms floor under the short run keeps a time smaller than the clock's noise from raising the
+        ratio."""
         units = ['A="x y z" ', '\n', 'a=;', 'a=`', 'compose down ', 'cd worktrees/', 'ssh -o ', 'G="git -C', 'git ',
                  'git commit ', 't-boards ', 'npx vitest ', '--include=', 'mem-gate.sh |', 'bash -c ', '$R:', 'echo =',
                  '| grep ', 'jq .', 'for x in ', 'python3 -I -m unittest ', 'x']
+
+        def fastest(tool, cmd):
+            best = float('inf')
+            for _ in range(3):
+                started = time.process_time()
+                self.ids(tool, {'command': cmd})
+                best = min(best, time.process_time() - started)
+            return best
+
         for unit in units:
-            cmd = (unit * (100000 // len(unit) + 1))[:100000]
+            small = (unit * (50000 // len(unit) + 1))[:50000]
+            large = (unit * (100000 // len(unit) + 1))[:100000]
             for tool in (B, 'Monitor'):
                 with self.subTest(unit=unit, tool=tool):
-                    t = time.perf_counter()
-                    self.ids(tool, {'command': cmd})
-                    self.assertLess(time.perf_counter() - t, 0.2)
+                    t_small, t_large = fastest(tool, small), fastest(tool, large)
+                    self.assertLess(t_large, 2.0)
+                    self.assertLess(t_large / max(t_small, 0.001), 3)
 
     def test_only_head_of_a_huge_command_is_matched(self):
         self.assertIn('pr-merge', self.ids(B, {'command': 'gh pr merge 1' + ' ' * 30000}))

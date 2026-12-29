@@ -27,6 +27,7 @@ export function cardWorkerLine(
       source: "holder",
       name: holder.name,
       kind: holder.kind,
+      step: holder.step ?? undefined,
       at: holder.until,
       live: true,
       executor: other(holder.name),

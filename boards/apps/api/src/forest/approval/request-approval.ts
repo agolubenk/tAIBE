@@ -22,7 +22,7 @@ export async function requestApproval({
 }: {
   workspaceId: string;
   action: ApprovalAction;
-  targetType: "task" | "sector" | "workspace" | "label";
+  targetType: "task" | "sector" | "workspace" | "label" | "project";
   targetId: string;
   // What the hash binds: tree ids for a felling, the value for a task action.
   items: string[];

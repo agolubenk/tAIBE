@@ -72,6 +72,16 @@ describe('изоляция: токен продукта A × документ B'
     expect(((await call(taibe, 'GET', '/history/items/taibe-d-1')).json?.events as unknown[]).length).toBe(1)
   })
 
+  // TB-335: клиент очереди отличает 404 консоли на неизвестный путь от 404 чужого документа.
+  it('неизвестный путь — 404 с code not_found, 404 чужого документа — без него', async () => {
+    const unknown = await app.request('/no-such-path')
+    expect(unknown.status).toBe(404)
+    expect(await unknown.json()).toEqual({ error: 'Не найдено', code: 'not_found' })
+    const foreign = await call(hr, 'GET', '/db/items/taibe-d-1')
+    expect(foreign.status).toBe(404)
+    expect(foreign.json?.code).toBeUndefined()
+  })
+
   it('запись в чужой документ — 404 до проверок версии и прав; ответ на чужой пункт — 404', async () => {
     expect((await call(hr, 'PATCH', '/db/items/taibe-d-1', { data: { title: 'чужое' }, ifVersion: 99 })).status).toBe(404)
     expect((await call(taibe, 'PATCH', '/db/checks/d-hr-1', { data: { agentStatus: 'doing' } })).status).toBe(404)

@@ -356,6 +356,12 @@ class BudgetTest(unittest.TestCase):
         self.assertEqual(budget.week_start(now, 3, 19, 0), datetime(2026, 10, 22, 19, 0, tzinfo=MSK))
         thu = datetime(2026, 10, 29, 19, 30, tzinfo=MSK)
         self.assertEqual(budget.week_start(thu, 3, 19, 0), datetime(2026, 10, 29, 19, 0, tzinfo=MSK))
+        reset = datetime(2026, 12, 8, 4, 0, tzinfo=MSK)
+        thu = datetime(2026, 12, 3, 19, 22, tzinfo=MSK)
+        self.assertEqual(budget.week_start(thu, 3, 19, 0, reset), datetime(2026, 12, 1, 4, 0, tzinfo=MSK),
+                         "SE-224: неделя по наблюдённому сбросу, а не по календарю Thu 19:00")
+        self.assertEqual(budget.week_start(datetime(2026, 12, 8, 5, 0, tzinfo=MSK), 3, 19, 0, reset),
+                         datetime(2026, 12, 8, 4, 0, tzinfo=MSK))
         c = CFG["circadian"]
         f = lambda h, m: budget.circadian(now.replace(hour=h, minute=m), c["day_from"], c["evening_from"],  # noqa: E731
                                           c["night_from"])
@@ -456,6 +462,19 @@ class JournalTest(unittest.TestCase):
                               ("Фронтенд 2 r.cd34", "frontend-2"), ("backend-20", "backend"),
                               ("Бэкенд (роль 70)", "backend")):
                 self.assertEqual(sources.route_source(src, rules), role, (slug, src))
+
+
+    def test_route_source_by_line_id(self):
+        """SE-144: source = id линии Контроля (r.<id>) — роль по реестру линий, а не только по имени в тексте."""
+        rules = CFG["queue"]["source_roles"]
+        lines = {"r.6brn": "release", "r.6brn.6x": "release", "r.ddgg": "release"}
+        roles = CFG["team"]["roles"]
+        self.assertEqual(sources.route_source("r.6brn", rules, lines=lines, roles=roles), "release")
+        self.assertEqual(sources.route_source("r.6brn.6x", rules, lines=lines, roles=roles), "release")
+        self.assertEqual(sources.route_source("r.ddgg", rules, lines=lines, roles=roles), "release")
+        self.assertEqual(sources.route_source("r.6brn.zz9", rules, lines=lines, roles=roles), "release")
+        self.assertEqual(sources.route_source("r.unknown", rules, lines=lines, roles=roles), "coord")
+        self.assertEqual(sources.route_source("r.6brn", rules, lines={"r.6brn": "ghost"}, roles=roles), "coord")
 
 
 if __name__ == "__main__":

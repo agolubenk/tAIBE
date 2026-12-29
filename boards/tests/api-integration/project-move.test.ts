@@ -3,6 +3,13 @@ import { eq, sql } from "drizzle-orm";
 import type { WSContext } from "hono/ws";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import db, { schema } from "../../apps/api/src/database";
+import {
+  agentJournalTable,
+  cardMetaTable,
+  guardRunTable,
+  ownerApprovalTable,
+  sessionWorkStateTable,
+} from "../../apps/api/src/database/forest-schema";
 import { createApp } from "../../apps/api/src/index";
 import createTaskRelation from "../../apps/api/src/task-relation/controllers/create-task-relation";
 import { addConnection, removeConnection } from "../../apps/api/src/ws";
@@ -725,5 +732,189 @@ describe("project move concurrency and realtime access", () => {
     await move;
     expect(await relation).toMatchObject({ status: 404 });
     expect(await db.select().from(schema.taskRelationTable)).toHaveLength(0);
+  });
+
+  it("moves the cards' own service fields: card meta and guard runs follow the project (TB-326)", async () => {
+    const owner = await createWorkspaceMember({ role: "owner" });
+    const target = await createTargetWorkspace();
+    await addMember(target.id, owner.user.id, "owner");
+    const { project } = await createProjectFixture({
+      workspaceId: owner.workspace.id,
+    });
+    const [task] = await db
+      .insert(schema.taskTable)
+      .values({ projectId: project.id, title: "Card", number: 1 })
+      .returning();
+    await db.insert(cardMetaTable).values({
+      taskId: task.id,
+      workspaceId: owner.workspace.id,
+      kind: "bug",
+      severity: "high",
+      updatedBy: owner.user.id,
+    });
+    await db.insert(guardRunTable).values({
+      workspaceId: owner.workspace.id,
+      taskId: task.id,
+      status: "green",
+      source: "ci",
+      runUrl: "https://github.com/o/r/actions/runs/1",
+      ranAt: new Date(),
+      runCreatedAt: new Date(),
+    });
+
+    mockAuthenticatedSession(owner.user);
+    const { app } = createApp();
+    const response = await app.request(
+      `/api/project/${project.id}/move`,
+      moveRequest(target.id),
+    );
+    expect(response.status).toBe(200);
+
+    const [meta] = await db
+      .select()
+      .from(cardMetaTable)
+      .where(eq(cardMetaTable.taskId, task.id));
+    expect(meta?.workspaceId).toBe(target.id);
+    const [run] = await db
+      .select()
+      .from(guardRunTable)
+      .where(eq(guardRunTable.taskId, task.id));
+    expect(run?.workspaceId).toBe(target.id);
+  });
+
+  it("moves the work state, approvals and journal of the moved cards (TB-326)", async () => {
+    const owner = await createWorkspaceMember({ role: "owner" });
+    const target = await createTargetWorkspace();
+    await addMember(target.id, owner.user.id, "owner");
+    const { project } = await createProjectFixture({
+      workspaceId: owner.workspace.id,
+    });
+    const [task] = await db
+      .insert(schema.taskTable)
+      .values({ projectId: project.id, title: "Card", number: 1 })
+      .returning();
+    await db.insert(sessionWorkStateTable).values([
+      {
+        workspaceId: owner.workspace.id,
+        actorId: "key:mover",
+        actorName: "mover",
+        actorKind: "agent",
+        taskId: task.id,
+        step: "work",
+      },
+      // The same actor already has a state in the target: the row about the
+      // moved card takes its place, so the primary key holds.
+      {
+        workspaceId: target.id,
+        actorId: "key:mover",
+        actorName: "mover",
+        actorKind: "agent",
+        taskId: null,
+        step: "idle",
+      },
+      {
+        workspaceId: owner.workspace.id,
+        actorId: "key:other",
+        actorName: "other",
+        actorKind: "agent",
+        taskId: null,
+        step: "idle",
+      },
+    ]);
+    const [approval] = await db
+      .insert(ownerApprovalTable)
+      .values({
+        workspaceId: owner.workspace.id,
+        action: "close_task",
+        targetType: "task",
+        targetId: task.id,
+        paramsHash: "hash",
+        requestedByKind: "agent",
+        requestedById: "agent:1",
+        requestedByName: "agent",
+        expiresAt: new Date(Date.now() + 86_400_000),
+      })
+      .returning();
+    await db.insert(agentJournalTable).values([
+      {
+        workspaceId: owner.workspace.id,
+        actorKind: "agent",
+        actorId: "agent:1",
+        actorName: "agent",
+        action: "task.update",
+        targetType: "task",
+        targetId: task.id,
+        outcome: "allowed",
+      },
+      {
+        workspaceId: owner.workspace.id,
+        actorKind: "agent",
+        actorId: "agent:1",
+        actorName: "agent",
+        action: "project.update",
+        targetType: "project",
+        targetId: project.id,
+        outcome: "allowed",
+      },
+      {
+        workspaceId: owner.workspace.id,
+        actorKind: "system",
+        actorId: "system",
+        actorName: "system",
+        action: "approval.batch_report",
+        targetType: "approval",
+        targetId: approval!.id,
+        outcome: "allowed",
+      },
+      {
+        workspaceId: owner.workspace.id,
+        actorKind: "agent",
+        actorId: "agent:1",
+        actorName: "agent",
+        action: "task.update",
+        targetType: "task",
+        targetId: "another-task",
+        outcome: "allowed",
+      },
+    ]);
+
+    mockAuthenticatedSession(owner.user);
+    const { app } = createApp();
+    const response = await app.request(
+      `/api/project/${project.id}/move`,
+      moveRequest(target.id),
+    );
+    expect(response.status).toBe(200);
+
+    const states = await db.select().from(sessionWorkStateTable);
+    expect(states).toHaveLength(2);
+    const moved = states.find((row) => row.actorId === "key:mover");
+    expect(moved).toMatchObject({
+      workspaceId: target.id,
+      taskId: task.id,
+      step: "work",
+    });
+    expect(states.find((row) => row.actorId === "key:other")?.workspaceId).toBe(
+      owner.workspace.id,
+    );
+
+    const [movedApproval] = await db
+      .select()
+      .from(ownerApprovalTable)
+      .where(eq(ownerApprovalTable.id, approval!.id));
+    expect(movedApproval?.workspaceId).toBe(target.id);
+
+    const journal = await db.select().from(agentJournalTable);
+    const movedJournal = journal.filter((row) => row.workspaceId === target.id);
+    expect(movedJournal.map((row) => row.targetType).sort()).toEqual([
+      "approval",
+      "project",
+      "task",
+    ]);
+    expect(
+      journal.find(
+        (row) => row.targetType === "task" && row.targetId === "another-task",
+      )?.workspaceId,
+    ).toBe(owner.workspace.id);
   });
 });

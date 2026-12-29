@@ -70,7 +70,11 @@ export function CardPanel({ workspaceId, taskId, className }: CardPanelProps) {
       </CardSection>
 
       <CardSection title={t("tasks:card.sections.lease")}>
-        <CardLeaseRows lease={data.lease} />
+        <CardLeaseRows
+          workspaceId={workspaceId}
+          taskId={taskId}
+          lease={data.lease}
+        />
       </CardSection>
 
       <CardSection

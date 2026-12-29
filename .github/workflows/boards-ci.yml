@@ -103,6 +103,9 @@ jobs:
           cache-dependency-path: boards/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
       - run: pnpm test
+      # Deploy entrypoint checks (secret files, compose defaults) live outside
+      # the pnpm workspace, so they run explicitly here.
+      - run: node --test scripts/security/deployment.test.mjs scripts/security/file-secrets.test.mjs
 
   build:
     runs-on: ubuntu-latest

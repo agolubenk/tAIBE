@@ -18,6 +18,9 @@ import NotificationEmail, {
 } from "./templates/notification";
 import type { OtpEmailProps } from "./templates/otp";
 import OtpEmail from "./templates/otp";
+import PasswordChangedEmail, {
+  type PasswordChangedEmailProps,
+} from "./templates/password-changed";
 import PasswordResetEmail, {
   type PasswordResetEmailProps,
 } from "./templates/password-reset";
@@ -54,7 +57,7 @@ export const sendMagicLinkEmail = async (
       html: emailTemplate,
     });
   } catch (error) {
-    console.error("Error sending magic link email", error);
+    console.error("Error sending magic link email", getSmtpErrorDetails(error));
   }
 };
 
@@ -74,7 +77,7 @@ export const sendOtpEmail = async (
       html: emailTemplate,
     });
   } catch (error) {
-    console.error("Error sending OTP email", error);
+    console.error("Error sending OTP email", getSmtpErrorDetails(error));
   }
 };
 
@@ -133,7 +136,10 @@ export const sendWorkspaceInvitationEmail = async (
     });
     return { success: true };
   } catch (error) {
-    console.error("Error sending workspace invitation email", error);
+    console.error(
+      "Error sending workspace invitation email",
+      getSmtpErrorDetails(error),
+    );
     throw error;
   }
 };
@@ -157,7 +163,10 @@ export const sendNotificationEmail = async (
     });
     return { success: true };
   } catch (error) {
-    console.error("Error sending notification email", error);
+    console.error(
+      "Error sending notification email",
+      getSmtpErrorDetails(error),
+    );
     throw error;
   }
 };
@@ -225,6 +234,19 @@ export const sendPasskeyAddedEmail = async (
   }
 };
 
+/** TB-31 R-3: the password was changed from the profile. */
+export const sendPasswordChangedEmail = async (
+  to: string,
+  subject: string,
+  data: PasswordChangedEmailProps,
+): Promise<EmailResult> =>
+  sendSecurityEmail(
+    to,
+    subject,
+    PasswordChangedEmail({ email: to, instance: instanceHost(), ...data }),
+    "password changed",
+  );
+
 /** TB-31 R-4: a step of the email change; the caller logs a failure. */
 export const sendEmailChangeConfirmEmail = async (
   to: string,
@@ -291,6 +313,9 @@ export const sendTrialReminderEmail = async (
       html: emailTemplate,
     });
   } catch (error) {
-    console.error("Error sending trial reminder email", error);
+    console.error(
+      "Error sending trial reminder email",
+      getSmtpErrorDetails(error),
+    );
   }
 };

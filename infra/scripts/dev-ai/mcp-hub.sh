@@ -38,7 +38,7 @@
 # MCP_HUB_RUNTIME_DIR, MCP_HUB_LOG_DIR, MCP_HUB_UVX, MCP_HUB_STOP_WAIT, MCP_HUB_SETTLE_WAIT, порты —
 # MCP_HUB_PORT, SERENA_HTTP_PORT, SERENA_TAIBE_PORT (у нестандартного порта свои pid-файлы и логи:
 # serena-<порт>.pid, serena-taibe-<порт>.pid); serena — SERENA_BIN (пусто — через uvx), SERENA_HOME,
-# SERENA_TAIBE_PROJECT.
+# SERENA_TAIBE_PROJECT; MCP_HUB_KEEP_CONFIG=1 — start/restart не пересобирают живой конфиг из шаблона.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -66,6 +66,12 @@ CONFIG_DIR="${MCP_HUB_CONFIG_DIR:-$HOME/.config/hr-helper-mcp-hub}"
 RUNTIME_DIR="${MCP_HUB_RUNTIME_DIR:-$CONFIG_DIR/runtime}"
 ONE_MCP_PKG_DIR="$RUNTIME_DIR/node_modules/@1mcp/agent"
 ONE_MCP_BIN="$RUNTIME_DIR/node_modules/.bin/1mcp"
+# IDEA-50: сторож сессий перед 1mcp — лимит сессий на клиента и уборка простаивающих сессий.
+HUB_GUARD="$ROOT/infra/mcp-hub/session_guard.py"
+HUB_UPSTREAM_PORT="${MCP_HUB_UPSTREAM_PORT:-$((HUB_PORT + 1))}"
+HUB_MAX_SESSIONS_PER_CLIENT="${MCP_HUB_MAX_SESSIONS_PER_CLIENT:-32}"
+HUB_SESSION_IDLE_S="${MCP_HUB_SESSION_IDLE_SECONDS:-1800}"
+HUB_SESSION_TTL_MIN="${MCP_HUB_SESSION_TTL_MINUTES:-60}"
 LOG_DIR="${MCP_HUB_LOG_DIR:-$HOME/Library/Logs/hr-helper-mcp-hub}"
 # shellcheck disable=SC2034 # запасной запуск serena — serena_launcher в lib/mcp-hub-serena.sh
 UVX="${MCP_HUB_UVX:-uvx}"
@@ -149,7 +155,10 @@ cmd_matches() { # <serena|serena-taibe|hub> <strict|loose> <командная �
   esac
   case "$1:${prog##*/}" in
     serena:uv | serena:uvx | serena:serena | serena-taibe:uv | serena-taibe:uvx | serena-taibe:serena | hub:1mcp) ;;
-    *) return 1 ;;
+    *)
+      if [ "$1" != hub ]; then return 1; fi
+      case "$cmd" in *session_guard.py*) ;; *) return 1 ;; esac
+      ;;
   esac
   if [ "$1" = hub ] || [ "$2" = loose ]; then return 0; fi
   case "$cmd" in *" --project $project "*) ;; *) return 1 ;; esac
@@ -317,10 +326,16 @@ spawn_hub() {
   rotate_log "$HUB_LOG"
   # Рабочий каталог хаба — обслуживаемая копия: по нему status и check видят, чей код у stdio-серверов.
   cd "$SERVE_ROOT"
+  # Клиенты слушают :$HUB_PORT (сторож), 1mcp — на внутреннем :$HUB_UPSTREAM_PORT. Лимит сессий на клиента и
+  # уборка простаивающих — сторож; TTL 1mcp (было 24 ч) — вторая линия очистки.
   HR_HELPER_ROOT="$SERVE_ROOT" SERENA_HTTP_PORT="$SERENA_PORT" \
-    spawn_detached "$HUB_LOG" "$ONE_MCP_BIN" serve \
+    spawn_detached "$HUB_LOG" python3 -I "$HUB_GUARD" \
+    --port "$HUB_PORT" --upstream-port "$HUB_UPSTREAM_PORT" \
+    --max-per-client "$HUB_MAX_SESSIONS_PER_CLIENT" --idle-seconds "$HUB_SESSION_IDLE_S" \
+    -- "$ONE_MCP_BIN" serve \
     --config "$CONFIG_DIR/mcp.json" \
-    --transport http --host 127.0.0.1 --port "$HUB_PORT" \
+    --transport http --host 127.0.0.1 --port "$HUB_UPSTREAM_PORT" \
+    --session-ttl "$HUB_SESSION_TTL_MIN" \
     --enable-async-loading --async-background-retry \
     --health-info-level basic --log-level info
   echo "$SPAWNED_PID" >"$HUB_PID_FILE"
@@ -367,7 +382,7 @@ ensure_service() { # <kind>
   if [ -n "$active" ]; then
     problem="$(project_problem "$kind" "$active")"
     [ -n "$problem" ] || return 0
-    echo "✗ $kind (pid $active) $problem — перезапуск из основной папки: npm run mcp-hub:restart" >&2
+    echo "✗ $kind (pid $active) $problem — перезапуск из основной папки: (cd $SERVE_ROOT && npm run mcp-hub:restart)" >&2
     return 1
   fi
   if [ "$kind" = hub ]; then spawn_hub; else spawn_serena "$kind"; fi
@@ -403,7 +418,19 @@ cmd_sync() {
 cmd_start() {
   local rc=0
   mkdir -p "$LOG_DIR"
-  if [ ! -f "$CONFIG_DIR/mcp.json" ]; then cmd_sync || rc=1; fi
+  # Живой конфиг пересобирается из шаблона и когда он уже есть (OPS-140): устаревшая запись (t-boards с рабочим
+  # каталогом хоста и удалённым t-boards/app) иначе пережила бы перезапуск, и t-boards выпал бы из хаба.
+  # Не собрался (другой хост) — стартуем с прежним; без конфига вовсе — код 1. MCP_HUB_KEEP_CONFIG=1 — не трогать
+  # живой конфиг (тест пишет его сам).
+  if [ "${MCP_HUB_KEEP_CONFIG:-}" != 1 ] || [ ! -f "$CONFIG_DIR/mcp.json" ]; then
+    cmd_sync || {
+      if [ -f "$CONFIG_DIR/mcp.json" ] && [ "${MCP_HUB_KEEP_CONFIG:-}" != 1 ]; then
+        echo "⚠ конфиг хаба не пересобран из шаблона — стартую с прежним ($CONFIG_DIR/mcp.json)" >&2
+      else
+        rc=1
+      fi
+    }
+  fi
   python3 -c 'import mcp' 2>/dev/null \
     || echo "⚠ python3 ($(command -v python3)) без пакета mcp — ai-council в хабе не стартует" >&2
   ensure_service serena || rc=1
