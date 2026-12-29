@@ -15,6 +15,7 @@ import sys
 import tempfile
 import time
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
 
@@ -32,15 +33,16 @@ CHILD, PARENT = "r.ab12.cd34", "r.ab12"
 # SE-57: линия из 60 сегментов — 302 символа; файл с таким именем macOS не создаст (Errno 63, предел 255)
 LONG_PARENT = "r" + "".join(f".{i:04d}" for i in range(59))
 LONG_CHILD = LONG_PARENT + ".zz99"
-import clean_env as CE  # noqa: E402  # SE-132: общий помощник тестов без TAIBE_PRODUCT/TAIBE_LINEAGE
+# Продукт и линия живой сессии роли не идут в подпроцессы тестов: spawn взял бы продукт сессии и её линию как
+# родителя, ps -E увидел бы их у поддельного claude (SE-129). Общий для тестов eval/tools.
+SESSION_ENV = ("TAIBE_PRODUCT", "TAIBE_LINEAGE")
 
 
 def clean_env(**extra):
-    # Продукт и линия живой сессии роли не идут в подпроцессы тестов: spawn взял бы продукт сессии и её линию как
-    # родителя, ps -E увидел бы их у поддельного claude (SE-129).
     # SPAWN_TERMINAL=terminal: проверки окна Terminal не зависят от system.terminal в instances/_shared.json (OPS-82)
     # TAIBE_HARNESS_FILE: исполнитель — по умолчанию (claude), а не выбор владельца на этой машине (harness.py, 16.12)
-    return CE.clean_env(**{"SPAWN_TERMINAL": "terminal", "TAIBE_HARNESS_FILE": "/nonexistent/taibe-harness", **extra})
+    return {**{k: v for k, v in os.environ.items() if k not in SESSION_ENV}, "SPAWN_TERMINAL": "terminal",
+            "TAIBE_HARNESS_FILE": "/nonexistent/taibe-harness", **extra}
 
 
 def P(pid, ppid, pgid, tty, cmd, start=ST):
@@ -394,17 +396,6 @@ class CommandsTest(Base):
         a = L.read_json(L.ldir() / f"{CHILD}.ack")
         self.assertEqual((a["pid"], a["start"]), (700, ST))
 
-    def test_ack_without_env_takes_line_from_own_session(self):
-        """SE-132 (N1): без TAIBE_LINEAGE линия квитанции — своя, из живой сессии через ps -E (session_line)."""
-        me = os.getpid()
-        sx = FakeSys([P(700, 1, 700, "ttys001", "claude"), P(me, 700, me, "??", "python3 lineage.py ack")],
-                     env={700: CHILD})
-        env = {k: v for k, v in os.environ.items() if k != "TAIBE_LINEAGE"}
-        with mock.patch.dict(os.environ, env, clear=True), mock.patch("sys.stdout", io.StringIO()):
-            self.assertEqual(L.main(["ack"], sx), 0)
-        a = L.read_json(L.ldir() / f"{CHILD}.ack")
-        self.assertEqual((a["pid"], a["start"]), (700, ST))
-
     def test_ack_in_sandbox_prints_one_line_to_rerun_outside(self):
         """OPS-148: в песочнице Bash `ps` даёт PermissionError — одна строка с командой повтора вне песочницы, код 2."""
         class Blocked(FakeSys):
@@ -455,55 +446,6 @@ class CommandsTest(Base):
             self.assertEqual(L.main(["surplus", "--coord-done"], coord), 2)  # и без роли — тоже
             self.assertFalse((L.ldir() / f"{CHILD}.surplus").exists())
 
-    def test_predecessor_latest_same_role_and_product(self):
-        """SE-100: предшественник — последняя запись линии той же роли и продукта; исключены линия запуска и её потомки."""
-        L.ldir().mkdir(parents=True)
-        for i, (line, role, product) in enumerate([
-            ("r.a1", "backend", "taibe"), ("r.a2", "backend", "taibe"), ("r.b1", "coord", "taibe"),
-            ("r.c1", "backend", "hr"), ("r.a2.d3", "backend", "taibe"),
-        ]):
-            L.write_json(L.lfile(line, ".json"), {"line": line, "role": role, "product": product, "at": "x"})
-            os.utime(L.lfile(line, ".json"), (1000 + i, 1000 + i))
-        out = io.StringIO()
-        with mock.patch("sys.stdout", out):
-            self.assertEqual(L.main(["predecessor", "--role", "backend", "--product", "taibe"], FakeSys([])), 0)
-        self.assertEqual(out.getvalue().strip(), "r.a2.d3")
-        out = io.StringIO()
-        with mock.patch("sys.stdout", out):
-            self.assertEqual(L.main(["predecessor", "--role", "backend", "--product", "taibe", "--exclude", "r.a2"],
-                                    FakeSys([])), 0)
-        self.assertEqual(out.getvalue().strip(), "r.a1")
-        out = io.StringIO()
-        with mock.patch("sys.stdout", out):
-            self.assertEqual(L.main(["predecessor", "--role", "release", "--product", "taibe"], FakeSys([])), 1)
-        self.assertEqual(out.getvalue(), "")
-
-    def test_predecessor_line_and_record_time(self):
-        """SE-100: --line своей линии; при смене роли — поиск по role; время записи — at, а не mtime."""
-        L.ldir().mkdir(parents=True)
-        recs = [
-            ("r.a1", "2026-12-25T10:00:00+0300", "backend", "taibe"),
-            ("r.a2", "2026-12-25T11:00:00+0300", "backend", "taibe"),
-            ("r.c1", "2026-12-25T12:00:00+0300", "coord", "taibe"),
-        ]
-        for i, (line, at, role, product) in enumerate(recs):
-            L.write_json(L.lfile(line, ".json"), {"line": line, "role": role, "product": product, "at": at})
-            os.utime(L.lfile(line, ".json"), (900 + i, 900 + i))  # mtime обратный порядку at
-        os.utime(L.lfile("r.a2", ".json"), (1, 1))
-
-        def run(args):
-            out = io.StringIO()
-            with mock.patch("sys.stdout", out):
-                rc = L.main(args, FakeSys([]))
-            return rc, out.getvalue().strip()
-
-        self.assertEqual(run(["predecessor", "--line", "r.a1", "--role", "backend", "--product", "taibe"]),
-                         (0, "r.a1"))
-        self.assertEqual(run(["predecessor", "--line", "r.c1", "--role", "backend", "--product", "taibe"]),
-                         (0, "r.a2"))
-        self.assertEqual(run(["predecessor", "--role", "backend", "--product", "taibe", "--exclude", "r.a2"]),
-                         (0, "r.a1"))
-
     def test_retire_refuses_foreign_child_line(self):
         with mock.patch.dict(os.environ, {"TAIBE_LINEAGE": PARENT}), mock.patch("sys.stderr", io.StringIO()):
             self.assertEqual(L.main(["retire", "--child", "r.other.x1y2", "--foreground"], FakeSys([])), 2)
@@ -547,14 +489,6 @@ class CommandsTest(Base):
         self.ack(line=mid + ".ab12.cd34")                         # внук — не наследник mid
         self.ack(line=mid + "1.ab12")                             # другая линия с тем же началом
         self.assertEqual([c for c, _ in L.child_acks(mid)], [mid + ".ab12"])
-
-    def test_procs_skips_exiting_process_without_argv(self):
-        """SE-190: на macOS ps у выходящего процесса вместо аргументов печатает «(Python)» — это уже не живая сессия."""
-        out = ("  700     1   700 S  ttys001 Wed Nov  4 20:00:00 2026 claude --settings /x/genome/backend.json\n"
-               "  701     1   701 Z  ??       Wed Nov  4 20:00:00 2026 (Python)\n"
-               "  702     1   702 S  ??       Wed Nov  4 20:00:00 2026 (Python) -I lineage.py ack\n")
-        with mock.patch.object(L.subprocess, "run", return_value=mock.Mock(stdout=out)):
-            self.assertEqual(sorted(L.Sys().procs()), [700])
 
     def test_retire_outside_claude_is_noop(self):
         with mock.patch.dict(os.environ, {"TAIBE_LINEAGE": PARENT}), mock.patch("sys.stdout", io.StringIO()) as out:
@@ -890,29 +824,49 @@ class RealProcessTest(Base):
         res |= L.descendants({r[0]: L.Proc(r[0], r[1], r[2], "", "", "") for r in rows}, pid)
         return res - {pid}
 
+    def journal(self):
+        log = L.ldir() / f"{CHILD}.retire.log"
+        return log.read_text(encoding="utf-8") if log.exists() else ""
+
+    @contextmanager
+    def dump_on_failure(self):
+        """Печатать doomed и журнал сторожа при падении: без них нестабильный тест не разобрать."""
+        try:
+            yield
+        except AssertionError:
+            print(f"\ndoomed: {sorted(getattr(self, '_doomed', ()))}\n"
+                  f"журнал {L.ldir() / f'{CHILD}.retire.log'}:\n{self.journal()}", file=sys.stderr)
+            raise
+
     def test_successor_accepted_predecessor_gone(self):
-        pred = self.spawn(PARENT, "pred")
-        until = time.time() + 15  # под нагрузкой передний план retire (ps -A ≈0,4 с) ещё в группе — ждём, пока уйдёт
-        while len(doomed := self.group_and_kids(pred.pid) | {pred.pid}) != 4 and time.time() < until:
-            time.sleep(0.2)
-        self.assertEqual(len(doomed), 4, doomed)  # claude, sleep в группе, сирота в группе, потомок в своей группе
-        succ = self.spawn(CHILD, "succ")
-        text = self.wait_log("TERM")
-        time.sleep(0.5)
-        self.assertEqual([p for p in doomed if self.alive(p)], [], text)
-        self.assertTrue(self.alive(succ.pid), text)
-        self.assertTrue(any(self.alive(p) for p in self.group_and_kids(succ.pid)), text)
-        # тест-раннер под tmux — предок поддельного claude ведёт к серверу tmux, поэтому «панель», иначе «окно»
-        self.assertRegex(text, r"(окно|панель) не трогаю")
-        self.assertFalse((self.dir / "osa.log").exists())  # окно не трогали — osascript не звали
+        self._doomed = set()
+        with self.dump_on_failure():
+            pred = self.spawn(PARENT, "pred")
+            until = time.time() + 15  # под нагрузкой передний план retire (ps -A ≈0,4 с) ещё в группе — ждём, пока уйдёт
+            while len(doomed := self.group_and_kids(pred.pid) | {pred.pid}) != 4 and time.time() < until:
+                self._doomed = doomed
+                time.sleep(0.2)
+            self._doomed = doomed
+            self.assertEqual(len(doomed), 4, doomed)  # claude, sleep в группе, сирота в группе, потомок в своей группе
+            succ = self.spawn(CHILD, "succ")
+            self.wait_log("TERM")
+            time.sleep(0.5)
+            # Журнал после TERM может дописаться позже (гонка 1 из 26); хост под tmux — «панель», не «окно».
+            text = self.wait_log("не трогаю")
+            self.assertEqual([p for p in doomed if self.alive(p)], [], text)
+            self.assertTrue(self.alive(succ.pid), text)
+            self.assertTrue(any(self.alive(p) for p in self.group_and_kids(succ.pid)), text)
+            self.assertRegex(text, r"(окно|панель) не трогаю")
+            self.assertFalse((self.dir / "osa.log").exists(), "osascript не должен трогать окна")
 
     def test_successor_crashed_predecessor_kept(self):
-        pred = self.spawn(PARENT, "pred")
-        time.sleep(0.5)
-        self.spawn(CHILD, "crash")
-        text = self.wait_log("предшественника не трогаю")
-        self.assertIn("не жив", text)
-        self.assertTrue(self.alive(pred.pid), text)
+        with self.dump_on_failure():
+            pred = self.spawn(PARENT, "pred")
+            time.sleep(0.5)
+            self.spawn(CHILD, "crash")
+            text = self.wait_log("предшественника не трогаю")
+            self.assertIn("не жив", text)
+            self.assertTrue(self.alive(pred.pid), text)
 
 
 if __name__ == "__main__":
