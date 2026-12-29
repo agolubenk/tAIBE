@@ -15,9 +15,9 @@
     "machine_id": "machine_01MAM2F95AHBJP8QMB3B71EKWK"
   },
   "limits": {
-    "local": 0,
-    "cloud": 0,
-    "spawn_per_tick": 0,
+    "local": 12,
+    "cloud": 36,
+    "spawn_per_tick": 12,
     "cloud_machine_size": "medium"
   },
   "cycle": {
