@@ -3,6 +3,9 @@
 // db/<col>, db/<col>/<id>, JSON-RPC POST /rpc), а изменения приходят подпиской WebSocket /api/oq/v1/ws
 // (queue.ready, queue.changed). Снимок собирается из документов items/checks/work по тем же правилам, что
 // показывает страница /queue; HTML тела — подмножество Telegram (b, i, code, pre, a и переводы строк).
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { NotReadyError } from './mirror-errors.mjs';
 import { CHANGED_ELSEWHERE } from './save-confirm.mjs';
 
@@ -364,13 +367,18 @@ export class RpcMirror {
     fetch: fetchImpl = globalThis.fetch,
     WebSocket: WS = globalThis.WebSocket,
     now = Date.now, onChanged,
+    loadPage = null,
   }) {
     const base = new URL(url);
     this.origin = base.origin;
     this.httpBase = `${base.origin}/api/oq/v1`;
     this.wsBase = this.httpBase.replace(/^http/, 'ws');
     this.token = token;
+    this.url = url;
     this.log = typeof log === 'function' ? log : (...a) => log?.log?.(...a);
+    // Браузер нужен только для того, чего пока нет в API: скриншоты «Хода работ» и его отчёт (dash).
+    // Обычная работа — RPC/WebSocket без Chromium; там, где нужна страница, поднимаем её на один вызов.
+    this.loadPage = loadPage;
     this.fetchImpl = fetchImpl;
     this.WebSocketClass = WS;
     this.now = now;
@@ -678,8 +686,39 @@ export class RpcMirror {
     else this.cache.items.push(row);
   }
 
-  /** Графики «Хода работ» — только через страницу в Chromium (фаза 7 ещё не перенесла их в API). */
-  async screenshots() {
-    throw new Error('Графики и Гант через RPC пока недоступны — включите OQB_CHANNEL=chromium или смотрите страницу /queue.');
+  /**
+   * Одноразовая страница в Chromium для того, что API пока не отдаёт: скриншоты графиков и отчёт «Хода работ».
+   * Постоянного браузера в RPC-режиме нет — запускается на один вызов и закрывается (свободный профиль в /tmp).
+   */
+  async _withPage(fn) {
+    const load = this.loadPage || (async ({ profileDir }) => {
+      const { ArtifactMirror } = await import('./mirror.mjs');
+      return new ArtifactMirror({
+        profileDir, url: this.url, token: this.token, log: this.log,
+        headless: true, channel: process.env.OQB_BROWSER_CHANNEL || 'chromium',
+        sandbox: process.env.OQB_SANDBOX !== '0',
+        opTimeout: 120_000, frameTimeout: 90_000,
+      });
+    });
+    const profileDir = mkdtempSync(join(tmpdir(), 'oq-page-'));
+    let page = null;
+    try {
+      page = await load({ profileDir });
+      await page.start();
+      return await fn(page);
+    } finally {
+      await page?.stop().catch(() => {});
+      try { rmSync(profileDir, { recursive: true, force: true }); } catch { /* уже удалён */ }
+    }
+  }
+
+  /** Графики «Хода работ» (графики, Гант, роадмап) — страница в Chromium на один вызов, как в браузерном зеркале. */
+  screenshots() {
+    return this._withPage((page) => page.screenshots());
+  }
+
+  /** Снимок с отчётом «Хода работ» (dash): в RPC-режиме его считает страница — поднимаем её на один вызов. */
+  async detailedSnapshot() {
+    return this._withPage((page) => page.snapshot());
   }
 }

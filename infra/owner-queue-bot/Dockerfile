@@ -1,6 +1,7 @@
-# Бот «Очередь задач» на сервере: открывает страницу очереди ops-консоли (/queue) в headless Chromium
-# с токеном бота и работает её же кнопками; мёрж и деплой — через API консоли. Портов нет: бот сам ходит
-# в Telegram и в консоль. Только Chromium (не все браузеры образа Playwright): меньше диска на VPS.
+# Бот «Очередь задач» на сервере: основной транспорт — RPC/WebSocket очереди (OQB_CHANNEL=rpc), без постоянного
+# Chromium; страница /queue/classic в Chromium поднимается на один вызов для скриншотов графиков и отчёта «Хода работ».
+# Мёрж и деплой — через API консоли. Портов нет: бот сам ходит в Telegram и в консоль. Только Chromium (не все
+# браузеры образа Playwright): меньше диска на VPS.
 FROM node:22-bookworm-slim
 
 ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
@@ -16,7 +17,7 @@ RUN apt-get update \
 COPY *.mjs ./
 
 ENV OQB_HOME=/data \
-    OQB_CHANNEL=chromium \
+    OQB_CHANNEL=rpc \
     OQB_HEADLESS=1 \
     TZ=Europe/Moscow \
     NODE_ENV=production

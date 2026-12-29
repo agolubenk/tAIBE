@@ -56,6 +56,8 @@ const mirror = await createMirror({
     sandbox: process.env.OQB_SANDBOX !== '0',
     token: store.config.queueToken,
   },
+  rpc: () => import('./rpc-mirror.mjs'),
+  chromium: () => import('./mirror.mjs'),
 });
 const queueApi = new QueueApi({ url: store.config.artifactUrl, token: store.config.queueToken });
 
@@ -72,6 +74,11 @@ const errText = (e) => (e instanceof NotReadyError
 async function snap() {
   last = await mirror.snapshot();
   return last;
+}
+/** Снимок с отчётом «Хода работ»: в RPC-режиме чисто RPC-снимок отчёта не несёт — его отдаёт одноразовая страница. */
+async function workSnap() {
+  if (typeof mirror.detailedSnapshot === 'function') return mirror.detailedSnapshot();
+  return snap();
 }
 /** Снимок одного пункта поверх последнего полного (после ответа): шапка и счётчики — свежие, остальные пункты — из base. */
 async function snapItem(base, id) {
@@ -331,7 +338,7 @@ async function onMessage(m) {
   switch (cmd) {
     case '/start': case '/menu': return showMenu(chatId);
     case '/help': return sendAll(chatId, guideMessages(await snap()));
-    case '/work': return sendAll(chatId, workMessages(await snap()));
+    case '/work': return sendAll(chatId, workMessages(await workSnap()));
     case '/charts': return sendCharts(chatId);
     case '/notify':
       store.config.notify = !store.config.notify;
@@ -421,7 +428,7 @@ async function onCallback(q) {
       case 'ns': await ack(); return await notes.saveBuffered(chatId);
       case 'nx': await ack(); return await notes.clear(chatId);
       case 'nc': notes.cancel(chatId); return await ack('Ввод отменён');
-      case 'w': await ack(); return await sendAll(chatId, workMessages(await snap()));
+      case 'w': await ack(); return await sendAll(chatId, workMessages(await workSnap()));
       case 'g': await ack('Снимаю графики…'); return await sendCharts(chatId);
       case 't':
         store.config.notify = !store.config.notify;
