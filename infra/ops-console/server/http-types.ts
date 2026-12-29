@@ -91,4 +91,4 @@ export function queuePublicUrl(allowed: string[], publicUrl: string): string {
 }
 
 /** Что консоль отдаёт на коротком адресе очереди — те же пути, что проксирует queue-alias.sh. */
-export const QUEUE_ALIAS_PATH_RE = /^\/(?:queue(?:\/assets\/[^/]+)?|login|api\/oq\/v1\/.+|api\/auth\/.+|assets\/.+)$/
+export const QUEUE_ALIAS_PATH_RE = /^\/(?:queue(?:\/classic|\/assets\/[^/]+)?|login|api\/oq\/v1\/.+|api\/auth\/.+|assets\/.+)$/

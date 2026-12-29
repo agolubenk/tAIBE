@@ -256,6 +256,7 @@ describe('SSO: возврат на страницу после входа (?next
       }
       expect((await get('/api/auth/me', 'queue.test')).status).toBe(200)
       expect((await get('/queue', 'queue.test')).status).not.toBe(404)
+      expect((await get('/queue/classic', 'queue.test')).status).not.toBe(404)
       expect((await get('/api/oq/v1/db/checks', 'queue.test')).status).not.toBe(404)
       // Loopback — агент на хосте и healthcheck — не ограничен.
       expect((await get('/api/health', 'localhost')).status).toBe(200)
