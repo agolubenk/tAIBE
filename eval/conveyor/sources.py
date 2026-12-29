@@ -53,13 +53,15 @@ def _get_json(url, key, timeout=25):
     return _request_json(url, key, timeout=timeout)
 
 
-def _request_json(url, key, timeout=25, method="GET", body=None):
-    headers = {"Authorization": "Bearer " + key, "Accept": "application/json"}
+def _request_json(url, key, timeout=25, method="GET", body=None, headers=None):
+    merged = {"Authorization": "Bearer " + key, "Accept": "application/json"}
+    if headers:
+        merged.update(headers)
     data = None
     if body is not None:
         data = json.dumps(body, ensure_ascii=False).encode("utf-8")
-        headers["Content-Type"] = "application/json"
-    req = urllib.request.Request(url, data=data, method=method, headers=headers)
+        merged["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, method=method, headers=merged)
     with urllib.request.urlopen(req, timeout=timeout, context=tls_context()) as resp:
         raw = resp.read().decode("utf-8", "replace")
         return json.loads(raw) if raw else {}
@@ -214,8 +216,15 @@ def move_card_to_final(cfg, root, item):
     project = payload.get("project")
     if not task_id or not project:
         return {"moved": False, "why": "в payload нет task_id/project"}
-    url, _, key = _boards_conn(cfg, root)
+    url, workspace, key = _boards_conn(cfg, root)
     slug = final_column_slug(cfg, root, project)
+    session = {"x-t-boards-session": "conveyor"}
+    lease = _request_json("%s/api/forest/%s/leases" % (url, urllib.parse.quote(workspace)), key,
+                          method="POST", body={"taskId": task_id, "ttlSeconds": 120}, headers=session)
+    token = (lease or {}).get("fencingToken")
+    if token is None:
+        raise SourceError("t-boards: аренда карточки не выдала fencingToken")
     _request_json("%s/api/task/status/%s" % (url, urllib.parse.quote(str(task_id))), key,
-                  method="PUT", body={"status": slug})
+                  method="PUT", body={"status": slug},
+                  headers={**session, "x-t-boards-fence": str(token)})
     return {"moved": True, "column": slug}
