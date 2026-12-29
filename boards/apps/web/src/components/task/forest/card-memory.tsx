@@ -1,7 +1,8 @@
 import { useTranslation } from "react-i18next";
 import { Skeleton } from "@/components/ui/skeleton";
 import useCardMemory from "@/hooks/queries/forest/use-card-memory";
-import { formatDateTime, formatRelativeTime } from "@/lib/format";
+import { RelativeTime } from "@/components/forest/relative-time";
+import { formatDateTime } from "@/lib/format";
 
 // claude-mem observations that name the card exactly (TB-113): per key — the
 // card id, board key, Backlog ID and queue items of its «да» requests — how
@@ -79,9 +80,7 @@ export function CardMemory({
                       {line.title ?? `#${line.id}`}
                     </span>
                     <span className="truncate text-muted-foreground text-xs">
-                      <span title={formatDateTime(line.createdAt)}>
-                        {formatRelativeTime(line.createdAt)}
-                      </span>
+                      <RelativeTime value={line.createdAt} />
                       {" · "}
                       {line.project}
                     </span>

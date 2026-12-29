@@ -35,7 +35,10 @@ export function CardAgentRows({ meta }: { meta: CardMeta }) {
           {meta.branch ? (
             <>
               <GitBranch aria-hidden="true" className="text-muted-foreground" />
-              <span className="truncate font-mono text-xs" title={meta.branch}>
+              <span
+                className="line-clamp-2 break-all font-mono text-xs sm:line-clamp-1"
+                title={meta.branch}
+              >
                 {meta.branch}
               </span>
             </>

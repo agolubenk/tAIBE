@@ -2,9 +2,10 @@ import { Bot, User } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { Badge } from "@/components/ui/badge";
 import useWorkState from "@/hooks/queries/forest/use-work-state";
-import { formatDateTime, formatRelativeTime } from "@/lib/format";
+import { formatRelativeTime } from "@/lib/format";
 import { ForestListState } from "./forest-list-state";
 import { ForestTaskLink } from "./forest-task-link";
+import { RelativeTime } from "./relative-time";
 
 // R-037: each session's step, branch and what it waits for, latest first.
 export function SessionsTab({ workspaceId }: { workspaceId: string }) {
@@ -51,14 +52,14 @@ export function SessionsTab({ workspaceId }: { workspaceId: string }) {
                 {session.projectName ? (
                   <Badge variant="outline">{session.projectName}</Badge>
                 ) : null}
-                <span
+                <RelativeTime
+                  value={session.updatedAt}
                   className="ms-auto text-muted-foreground text-xs"
-                  title={formatDateTime(session.updatedAt)}
                 >
                   {t("workspace:forest.sessions.updated", {
                     when: formatRelativeTime(session.updatedAt),
                   })}
-                </span>
+                </RelativeTime>
               </div>
               <p className="text-sm">{session.step}</p>
               {session.branch || session.waiting ? (

@@ -2,6 +2,12 @@ import { ChevronRight, Undo2 } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
 import type getCardHistory from "@/fetchers/forest/get-card-history";
 import { cn } from "@/lib/cn";
 import { formatChangeValue } from "@/lib/forest/format-change-value";
@@ -42,32 +48,46 @@ export function CardHistoryItem({
   return (
     <li className="flex flex-col rounded-md hover:bg-accent/40">
       <div className="flex min-w-0 items-start gap-1">
-        <button
-          type="button"
-          aria-expanded={open}
-          className="flex min-w-0 flex-1 items-start gap-1.5 px-2 py-1.5 text-left"
-          onClick={() => setOpen((value) => !value)}
-        >
-          <ChevronRight
-            aria-hidden="true"
-            className={cn(
-              "mt-0.5 size-3.5 shrink-0 text-muted-foreground transition-transform",
-              open && "rotate-90",
-            )}
-          />
-          <span className="flex min-w-0 flex-col gap-0.5">
-            <span className="truncate font-medium text-[13px] text-foreground">
-              {fields.map((field) => fieldLabels[field] ?? field).join(", ")}
-            </span>
-            <span className="truncate text-muted-foreground text-xs">
-              <span title={formatDateTime(entry.createdAt)}>
-                {formatRelativeTime(entry.createdAt)}
-              </span>
-              {" · "}
-              {actorLabel}
-            </span>
-          </span>
-        </button>
+        <TooltipProvider>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <button
+                  type="button"
+                  aria-expanded={open}
+                  className="flex min-w-0 flex-1 items-start gap-1.5 px-2 py-1.5 text-left"
+                  onClick={() => setOpen((value) => !value)}
+                >
+                  <ChevronRight
+                    aria-hidden="true"
+                    className={cn(
+                      "mt-0.5 size-3.5 shrink-0 text-muted-foreground transition-transform",
+                      open && "rotate-90",
+                    )}
+                  />
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <span className="truncate font-medium text-[13px] text-foreground">
+                      {fields
+                        .map((field) => fieldLabels[field] ?? field)
+                        .join(", ")}
+                    </span>
+                    <span className="truncate text-muted-foreground text-xs">
+                      <time
+                        dateTime={entry.createdAt}
+                        title={formatDateTime(entry.createdAt)}
+                      >
+                        {formatRelativeTime(entry.createdAt)}
+                      </time>
+                      {" · "}
+                      {actorLabel}
+                    </span>
+                  </span>
+                </button>
+              }
+            />
+            <TooltipContent>{formatDateTime(entry.createdAt)}</TooltipContent>
+          </Tooltip>
+        </TooltipProvider>
         {confirming ? (
           <Button
             size="xs"

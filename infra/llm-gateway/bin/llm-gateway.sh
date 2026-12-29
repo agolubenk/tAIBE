@@ -69,5 +69,6 @@ case "${1:-status}" in
   sync) ensure_env; node "$CODE_DIR/src/sync-clients.mjs" "${@:2}" ;;
   logs) tail -n 50 -F "$LOG_FILE" ;;
   requests) tail -n "${2:-20}" "$STATE/requests.jsonl" ;;
-  *) echo "команды: start | stop | restart | status | models | ask \"<текст>\" [модель] | sync [--dry-run] | logs | requests [N]" >&2; exit 2 ;;
+  audit) tail -n "${2:-20}" "$STATE/audit.jsonl" ;;
+  *) echo "команды: start | stop | restart | status | models | ask \"<текст>\" [модель] | sync [--dry-run] | logs | requests [N] | audit [N]" >&2; exit 2 ;;
 esac
