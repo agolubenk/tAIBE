@@ -4,7 +4,7 @@
  * хоста (он вызывает корневой wg-issue.sh), а готовый конфиг хранит зашифрованным (OPS_ENCRYPTION_KEY) и
  * отдаёт владельцу отдельным запросом. В журнал и в commands.output ключи не попадают.
  */
-import { and, desc, eq, inArray, like } from 'drizzle-orm'
+import { and, desc, eq, inArray, like, lt, sql } from 'drizzle-orm'
 import { getDb } from '../db/client'
 import { agents, commands, vpnProfiles } from '../db/schema'
 import { apiError } from '../http-types'
@@ -14,6 +14,7 @@ import { logActivity } from '../activity'
 export const VPN_LABEL_RE = /^[A-Za-z0-9._-]{1,32}$/
 export const VPN_KINDS = ['internal', 'internet'] as const
 export type VpnKind = (typeof VPN_KINDS)[number]
+export const VPN_PROFILE_TTL_MS = 3 * 60_000
 
 export type VpnCommandType = 'vpn_issue_internal' | 'vpn_issue_internet' | 'vpn_revoke'
 
@@ -27,8 +28,9 @@ export const VPN_KIND_HINT: Record<VpnKind, string> = {
 }
 
 type ProfileRow = typeof vpnProfiles.$inferSelect
+type ProfileView = Omit<ProfileRow, 'configEnc'> & { hasConfig: boolean | number }
 
-export function serializeVpnProfile(row: ProfileRow) {
+export function serializeVpnProfile(row: ProfileRow | ProfileView) {
   return {
     id: row.id,
     agentId: row.agentId,
@@ -41,7 +43,7 @@ export function serializeVpnProfile(row: ProfileRow) {
     createdAt: row.createdAt.getTime(),
     updatedAt: row.updatedAt.getTime(),
     revokedAt: row.revokedAt?.getTime() ?? null,
-    hasConfig: Boolean(row.configEnc),
+    hasConfig: Boolean('hasConfig' in row ? row.hasConfig : row.configEnc),
   }
 }
 
@@ -58,13 +60,65 @@ async function liveCommand(agentId: string, label: string): Promise<boolean> {
   return Boolean(row)
 }
 
-export async function listVpnProfiles(agentId?: string) {
+/** Зависшая выдача/отзыв не держит профиль в pending/revoking вечно: через 3 минуты — failed и команда expired. */
+export async function expireStaleVpnProfiles(agentId?: string, now = Date.now()): Promise<void> {
   const db = getDb()
-  const rows = await db.query.vpnProfiles.findMany({
-    where: agentId ? eq(vpnProfiles.agentId, agentId) : undefined,
-    orderBy: desc(vpnProfiles.createdAt),
-    limit: 100,
-  })
+  const cutoff = new Date(now - VPN_PROFILE_TTL_MS)
+  const scope = agentId ? eq(vpnProfiles.agentId, agentId) : undefined
+  const rows = await db
+    .select({ id: vpnProfiles.id, agentId: vpnProfiles.agentId, label: vpnProfiles.label })
+    .from(vpnProfiles)
+    .where(and(scope, inArray(vpnProfiles.status, ['pending', 'revoking']), lt(vpnProfiles.updatedAt, cutoff)))
+  if (!rows.length) return
+  const message = 'Агент не выполнил команду за 3 минуты — повторите'
+  await db
+    .update(vpnProfiles)
+    .set({ status: 'failed', error: message, updatedAt: new Date(now) })
+    .where(and(scope, inArray(vpnProfiles.status, ['pending', 'revoking']), lt(vpnProfiles.updatedAt, cutoff)))
+  for (const row of rows) {
+    await db
+      .update(commands)
+      .set({ status: 'expired', output: message, finishedAt: new Date(now) })
+      .where(
+        and(
+          eq(commands.agentId, row.agentId),
+          eq(commands.target, row.label),
+          like(commands.type, 'vpn_%'),
+          inArray(commands.status, ['pending', 'claimed']),
+        ),
+      )
+  }
+}
+
+export async function listVpnProfiles(agentId?: string, opts: { includeRevoked?: boolean; limit?: number } = {}) {
+  await expireStaleVpnProfiles(agentId)
+  const db = getDb()
+  const limit = Math.min(Math.max(opts.limit ?? 20, 1), 100)
+  const rows = await db
+    .select({
+      id: vpnProfiles.id,
+      agentId: vpnProfiles.agentId,
+      label: vpnProfiles.label,
+      kind: vpnProfiles.kind,
+      status: vpnProfiles.status,
+      tunnelIp: vpnProfiles.tunnelIp,
+      error: vpnProfiles.error,
+      requestedBy: vpnProfiles.requestedBy,
+      createdAt: vpnProfiles.createdAt,
+      updatedAt: vpnProfiles.updatedAt,
+      revokedAt: vpnProfiles.revokedAt,
+      hasConfig: sql<number>`case when ${vpnProfiles.configEnc} is not null then 1 else 0 end`,
+    })
+    .from(vpnProfiles)
+    .where(
+      agentId
+        ? and(eq(vpnProfiles.agentId, agentId), opts.includeRevoked ? undefined : sql`${vpnProfiles.status} != 'revoked'`)
+        : opts.includeRevoked
+          ? undefined
+          : sql`${vpnProfiles.status} != 'revoked'`,
+    )
+    .orderBy(desc(vpnProfiles.createdAt))
+    .limit(limit)
   return rows.map(serializeVpnProfile)
 }
 
@@ -75,6 +129,11 @@ export async function createVpnProfile(actor: { email: string }, input: { agentI
   }
   const agent = await db.query.agents.findFirst({ where: eq(agents.id, input.agentId) })
   if (!agent || !agent.enabled) throw apiError(404, 'Агент не найден или выключен')
+  await expireStaleVpnProfiles(input.agentId)
+  const busy = await db.query.vpnProfiles.findFirst({
+    where: and(eq(vpnProfiles.agentId, input.agentId), inArray(vpnProfiles.status, ['pending', 'revoking'])),
+  })
+  if (busy) throw apiError(409, 'Предыдущая VPN-операция ещё выполняется — дождитесь результата')
 
   const previous = await db.query.vpnProfiles.findFirst({
     where: and(eq(vpnProfiles.agentId, input.agentId), eq(vpnProfiles.label, input.label)),
@@ -137,38 +196,41 @@ export async function revokeVpnProfile(actor: { email: string }, id: number) {
   const db = getDb()
   const profile = await db.query.vpnProfiles.findFirst({ where: eq(vpnProfiles.id, id) })
   if (!profile) throw apiError(404, 'Профиль не найден')
-  if (profile.status === 'pending') throw apiError(409, 'Профиль ещё не выдан — отзыв невозможен')
-  if (profile.status === 'revoked') throw apiError(409, 'Профиль уже отозван')
-  if (profile.status === 'revoking' && (await liveCommand(profile.agentId, profile.label))) {
+  await expireStaleVpnProfiles(profile.agentId)
+  const fresh = await db.query.vpnProfiles.findFirst({ where: eq(vpnProfiles.id, id) })
+  if (!fresh) throw apiError(404, 'Профиль не найден')
+  if (fresh.status === 'pending') throw apiError(409, 'Профиль ещё не выдан — отзыв невозможен')
+  if (fresh.status === 'revoked') throw apiError(409, 'Профиль уже отозван')
+  if (fresh.status === 'revoking' && (await liveCommand(fresh.agentId, fresh.label))) {
     throw apiError(409, 'Отзыв уже в очереди')
   }
-  if (profile.status !== 'active' && profile.status !== 'revoking' && profile.status !== 'failed') throw apiError(409, 'Профиль не выдан')
+  if (fresh.status !== 'active' && fresh.status !== 'revoking' && fresh.status !== 'failed') throw apiError(409, 'Профиль не выдан')
 
-  const agent = await db.query.agents.findFirst({ where: eq(agents.id, profile.agentId) })
+  const agent = await db.query.agents.findFirst({ where: eq(agents.id, fresh.agentId) })
   if (!agent || !agent.enabled) throw apiError(409, 'Агент хоста не найден или выключен')
   await db
     .update(vpnProfiles)
     .set({ status: 'revoking', error: '', updatedAt: new Date() })
     .where(and(eq(vpnProfiles.id, id), inArray(vpnProfiles.status, ['active', 'failed', 'revoking'])))
   await db.insert(commands).values({
-    agentId: profile.agentId,
+    agentId: fresh.agentId,
     type: 'vpn_revoke',
-    target: profile.label,
-    reason: `Отзыв VPN-профиля «${profile.label}»`,
+    target: fresh.label,
+    reason: `Отзыв VPN-профиля «${fresh.label}»`,
     requestedBy: actor.email,
     requestedAt: new Date(),
   })
   try {
     await logActivity(
       'action',
-      `Запрошен отзыв VPN-профиля «${profile.label}» на ${agent.name}`,
+      `Запрошен отзыв VPN-профиля «${fresh.label}» на ${agent.name}`,
       actor.email,
-      `/infrastructure/${profile.agentId}`,
+      `/infrastructure/${fresh.agentId}`,
     )
   } catch (err) {
     console.warn('[vpn] отзыв поставлен, но журнал не записался:', err instanceof Error ? err.message : err)
   }
-  return serializeVpnProfile({ ...profile, status: 'revoking' })
+  return serializeVpnProfile({ ...fresh, status: 'revoking' })
 }
 
 /** Готовый конфиг — только владельцу и только пока профиль активен. */

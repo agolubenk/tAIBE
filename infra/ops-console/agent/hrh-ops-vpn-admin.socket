@@ -1,0 +1,13 @@
+[Unit]
+Description=HR Helper Ops — сокет выдачи VPN-профилей (OPS-85)
+
+[Socket]
+ListenStream=/run/hrh-ops-vpn-admin/admin.sock
+SocketUser=root
+SocketGroup=hrh-ops
+SocketMode=0660
+DirectoryMode=0750
+RemoveOnStop=true
+
+[Install]
+WantedBy=sockets.target

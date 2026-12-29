@@ -22,7 +22,10 @@ export const vpnProfileRoutes = new Hono<AppEnv>()
   .get('/vpn/profiles', async (c) => {
     const agentId = c.req.query('agentId')
     if (agentId !== undefined && !agentIdSchema.safeParse(agentId).success) throw apiError(400, 'Некорректный id агента')
-    return c.json({ profiles: await listVpnProfiles(agentId) })
+    const limitRaw = c.req.query('limit')
+    const limit = limitRaw === undefined ? undefined : Number(limitRaw)
+    if (limit !== undefined && (!Number.isInteger(limit) || limit < 1)) throw apiError(400, 'limit: положительное число')
+    return c.json({ profiles: await listVpnProfiles(agentId, { includeRevoked: c.req.query('history') === '1', limit }) })
   })
   .post('/vpn/profiles', async (c) => {
     const body = await parseBody(c, createSchema)
