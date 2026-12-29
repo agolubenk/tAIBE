@@ -160,6 +160,31 @@ class DispatchTest(TickerBase):
         self.assertTrue(all(d.get("dry") for d in out["dispatched"]))
         self.assertEqual(self.store.items("running"), [])
 
+    def test_dry_run_dispatch_does_not_mutate_items(self):
+        self.store.insert_item(key="card:TB-70", source="boards", kind="card", title="TB-70 — x", payload={})
+        self.store.update_item("card:TB-70", attempts=2)
+        self.store.insert_item(key="card:TB-71", source="boards", kind="card", title="TB-71 — x", payload={})
+        self.pr_list = [{"number": 71, "title": "fix: TB-71", "headRefName": "fix/tb71",
+                         "url": "https://github.com/agolubenk/taibe/pull/71", "body": ""}]
+        out = {"dispatched": [], "errors": []}
+        self.ticker.dispatch(out, dry=True)
+        self.assertEqual(self.store.item("card:TB-70")["status"], "queued")
+        self.assertEqual(self.store.item("card:TB-71")["status"], "queued")
+        self.assertIsNone(self.store.item("card:TB-71")["pr_url"])
+        self.assertTrue(any("будет blocked" in n for n in out.get("notes", [])))
+        adopted = [d for d in out["dispatched"] if d.get("adopt_pr")]
+        self.assertEqual([d["item"] for d in adopted], ["card:TB-71"])
+        self.assertTrue(all(d.get("dry") for d in out["dispatched"]))
+
+    def test_dispatch_blocks_item_exhausted_in_earlier_cycles(self):
+        self.store.insert_item(key="card:TB-70", source="boards", kind="card", title="TB-70 — x", payload={})
+        self.store.update_item("card:TB-70", attempts=2)
+        out = {"dispatched": [], "errors": []}
+        self.ticker.dispatch(out)
+        self.assertEqual(self.fake.created, [])
+        self.assertEqual(self.store.item("card:TB-70")["status"], "blocked")
+        self.assertIn("лимит попыток", self.store.item("card:TB-70")["note"])
+
     def test_zero_limits_dispatch_nothing(self):
         self.cfg["limits"] = {"local": 0, "cloud": 0, "spawn_per_tick": 12}
         out = self.tick()
@@ -256,6 +281,19 @@ class ReapTest(TickerBase):
         self.assertEqual(after["attempts"], before["attempts"])  # attempt not consumed
         self.assertNotEqual(after["thread_id"], t1)
         self.assertIn("item_infra_retry", [e["kind"] for e in self.store.events(10)])
+
+    def test_infra_retry_keeps_attempt_history(self):
+        self.cfg["cycle"]["infra_fail_max_sec"] = 300
+        self.tick()
+        t1 = self.fake.created[0][0]
+        key = [it["key"] for it in self.store.items("running") if it["thread_id"] == t1][0]
+        self._finish(t1, "failed")
+        self.tick()
+        new_tid = self.store.item(key)["thread_id"]
+        self._finish(new_tid, "idle", result_line(key, "done"))
+        self.tick()
+        outcomes = [a["outcome"] for a in self.store.attempts(item_key=key)]
+        self.assertEqual(outcomes, ["infra_retry", "done"])
 
     def test_idle_without_result_adopts_open_pr(self):
         self.tick()
@@ -468,6 +506,19 @@ class ReconcileTest(TickerBase):
         self.assertEqual(it["pr_url"], "https://github.com/agolubenk/taibe/pull/5")
 
 
+class UnblockTest(TickerBase):
+    def test_unblock_returns_only_matching_blocked_items(self):
+        self.store.insert_item(key="card:TB-5", source="boards", kind="card", title="TB-5 — x", payload={})
+        self.store.insert_item(key="card:TB-6", source="boards", kind="card", title="TB-6 — y", payload={})
+        self.store.update_item("card:TB-5", status="blocked", attempts=2, note="поток упал (failed)")
+        self.store.update_item("card:TB-6", status="blocked", attempts=2, note="нужно решение владельца")
+        conveyor.cmd_unblock(self.cfg, mock.Mock(note="failed"))
+        self.assertEqual(self.store.item("card:TB-5")["status"], "queued")
+        self.assertEqual(self.store.item("card:TB-5")["attempts"], 0)
+        self.assertEqual(self.store.item("card:TB-6")["status"], "blocked")
+        self.assertIn("item_unblock", [e["kind"] for e in self.store.events(10)])
+
+
 class PrStateTest(TickerBase):
     def test_merged_pr_closes_item(self):
         self.tick()
@@ -670,6 +721,36 @@ class ReviewTest(TickerBase):
         self.assertEqual(start.call_count, 1)
         self.assertEqual(diff.call_count, 1)
         self.assertIn("review_error", [e["kind"] for e in self.store.events(10)])
+
+    def test_settle_review_accept_marks_pr_noted(self):
+        key = self._pr_open(42)
+        self.store.update_item(key, review_state="running")
+        report = os.path.join(self.tmp, "accept.json")
+        with open(report, "w", encoding="utf-8") as f:
+            json.dump({"_meta": {"backend": "glm", "not_passed": []},
+                       "линза": {"parts": [{"ok": True, "verdict": "accept"}], "findings": []}}, f)
+        self.store.set_meta("review_jobs", {key: {"pid": 999999, "out": report, "status": "running"}})
+        out = {"reviews": []}
+        with mock.patch.object(conveyor, "_pid_alive", return_value=False):
+            self.ticker.settle_reviews(out)
+        it = self.store.item(key)
+        self.assertEqual(it["review_state"], "done")
+        self.assertEqual(it["status"], "pr_open")
+        self.assertEqual(self.store.meta("review_jobs"), {})
+        self.assertIn("review_done", [e["kind"] for e in self.store.events(10)])
+
+    def test_settle_review_unknown_clears_state_for_retry(self):
+        key = self._pr_open(43)
+        self.store.update_item(key, review_state="running")
+        self.store.set_meta("review_jobs", {key: {"pid": 999999, "out": os.path.join(self.tmp, "missing.json"),
+                                                  "status": "running"}})
+        out = {"reviews": []}
+        with mock.patch.object(conveyor, "_pid_alive", return_value=False):
+            self.ticker.settle_reviews(out)
+        it = self.store.item(key)
+        self.assertIsNone(it["review_state"])
+        self.assertEqual(it["status"], "pr_open")
+        self.assertIn("review_unknown", [e["kind"] for e in self.store.events(10)])
 
     def test_maybe_review_retries_after_error_cooldown(self):
         self.cfg["review"] = {"glm": {"enabled": True, "max_rounds_per_cycle": 1, "max_parallel": 1}}

@@ -192,7 +192,7 @@ class Store:
     def finish_attempt(self, item_key, cycle, attempt, outcome, note=None, pr_url=None):
         self.conn.execute(
             "UPDATE attempts SET ended_at = ?, outcome = ?, note = ?, pr_url = ?"
-            " WHERE item_key = ? AND cycle = ? AND attempt = ?",
+            " WHERE item_key = ? AND cycle = ? AND attempt = ? AND outcome IS NULL",
             (now_iso(), outcome, note, pr_url, item_key, cycle, attempt),
         )
         self.conn.commit()
