@@ -7,6 +7,7 @@ GraphQL, curl, код python, GitHub MCP.
 Запуск: python3 -I .claude/hooks/test_merge_guard_branches.py  (только эти проверки; все — test_merge_guard.py)
 """
 import json
+import os
 import subprocess
 import sys
 import time
@@ -104,6 +105,22 @@ if not mgit.is_protected("fix/a", str(on_fix)) or not mgit.mentions_protected("f
 mgit.start_budget()
 
 identity.MAIN_ROOT = SAVED_ROOT
+
+# --- основная папка по месту хука: у worktree — первый checkout из git, у не-git — путь до /worktrees/ ---
+base = repo_on("main", prefix="main-root-")
+capy = TMP / "capy-home" / "worktrees" / "jam" / "taibe"
+capy.parent.mkdir(parents=True, exist_ok=True)
+subprocess.run(["git", "-C", str(base), "worktree", "add", "-q", str(capy), "-b", "capy-branch"], check=True,
+               capture_output=True)
+(capy / ".claude" / "hooks").mkdir(parents=True)
+for label, near in (("сам репозиторий", base), ("worktree Capy в ~/.capy/worktrees/<jam>/<repo>", capy / ".claude" / "hooks")):
+    got = identity.main_root(near)
+    if got != Path(os.path.realpath(base)):
+        failures.append(f"main_root ({label}): ждали {os.path.realpath(base)}, получили {got}")
+loose = TMP / "loose" / "worktrees" / "fix" / "x"
+(loose / ".claude" / "hooks").mkdir(parents=True)
+if identity.main_root(loose / ".claude" / "hooks") != TMP / "loose":
+    failures.append(f"main_root (без git): ждали {TMP / 'loose'}, получили {identity.main_root(loose / '.claude' / 'hooks')}")
 
 if __name__ == "__main__":
     finish(" — защищённые ветки")
