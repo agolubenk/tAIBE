@@ -133,7 +133,7 @@ guard() {
 }
 
 # Все процессы теста помечены каталогом $TMP в командной строке — по нему и чистим, и считаем.
-HUB_PATTERN="1mcp serve --config $TMP/config/mcp.json"
+HUB_PATTERN="node .*1mcp serve --config $TMP/config/mcp.json"
 WRAPPER_PATTERN="$TMP/bin/uvx"
 CHILD_PATTERN="$TMP/bin/serena"
 PINNED_PATTERN="$TMP/pinned/serena"
@@ -187,9 +187,10 @@ run_hub() { # <имя вывода> <команда mcp-hub.sh…>: код во�
 
 # ── окружение теста ─────────────────────────────────────────────────────────────────────────
 HUB_PORT="$(free_port)"
+HUB_UP_PORT="$(free_port)"
 SERENA_PORT="$(free_port)"
 TAIBE_PORT="$(free_port)"
-[ "$(printf '%s\n' "$HUB_PORT" "$SERENA_PORT" "$TAIBE_PORT" | sort -u | wc -l | tr -d ' ')" = 3 ] \
+[ "$(printf '%s\n' "$HUB_PORT" "$HUB_UP_PORT" "$SERENA_PORT" "$TAIBE_PORT" | sort -u | wc -l | tr -d ' ')" = 4 ] \
   || { echo "порты совпали" >&2; exit 2; }
 # Порты нестандартные — у скрипта свои pid-файлы: <сервис>-<порт>.pid.
 SER_PIDF="$TMP/config/serena-$SERENA_PORT.pid"
@@ -224,8 +225,10 @@ touch "$TAI_MARK" # serena-taibe включена (`serena-taibe on`) — шаг
 
 # MCP_HUB_ALLOW_WORKTREE: тест обслуживает свою копию репо, даже если она — worktree (шаг к — без него).
 export MCP_HUB_CONFIG_DIR="$TMP/config" MCP_HUB_RUNTIME_DIR="$TMP/runtime" MCP_HUB_LOG_DIR="$TMP/logs"
-export MCP_HUB_UVX="$TMP/bin/uvx" MCP_HUB_PORT="$HUB_PORT" SERENA_HTTP_PORT="$SERENA_PORT" MCP_HUB_ALLOW_WORKTREE=1
+export MCP_HUB_UVX="$TMP/bin/uvx" MCP_HUB_PORT="$HUB_PORT" MCP_HUB_UPSTREAM_PORT="$HUB_UP_PORT" SERENA_HTTP_PORT="$SERENA_PORT" MCP_HUB_ALLOW_WORKTREE=1
 export MCP_HUB_STOP_WAIT=3 MCP_HUB_LOCK_WAIT=120 FAKE_MARK="$TMP" FAKE_SERENA_IGNORE_TERM=1
+# Живой конфиг этот тест пишет сам (пустой список серверов) — start/restart его не пересобирают (OPS-140).
+export MCP_HUB_KEEP_CONFIG=1
 # Вторая serena — на свой порт и свой каталог; бинаря нет (SERENA_BIN пуст) — запуск через подставной uvx, шаг л — с ним.
 export SERENA_TAIBE_PORT="$TAIBE_PORT" SERENA_TAIBE_PROJECT="$TAIBE_DIR" SERENA_HOME="$TMP/serena-home" SERENA_BIN=""
 export TAIBE_HOST_ROOT="$HR_DIR"

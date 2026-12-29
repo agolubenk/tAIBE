@@ -12,6 +12,35 @@ cmd="$(printf '%s' "$input" | jq -r '.tool_input.command // empty' 2>/dev/null)"
 dir="$(printf '%s' "$input" | jq -r '.cwd // empty' 2>/dev/null)" || exit 0
 [ -n "$cmd" ] || exit 0
 case "$cmd" in *WT_DEPS_CHECK=0*) exit 0 ;; esac
+# Зависимости читает только запуск Node/пакетов (IDEA-45): read-only git grep/ps/gh/ls — не гейт.
+# Смотрим первое слово каждого сегмента команды, а не подстроку: `git grep npm` — чтение.
+needs_deps() {
+  printf '%s' "$cmd" | awk '
+    BEGIN { n = split("npm npx pnpm yarn bun node turbo vp tsc vitest jest biome eslint", t, " "); for (i = 1; i <= n; i++) tool[t[i]] = 1 }
+    {
+      s = $0
+      gsub(/[;&|()`]/, "\n", s)
+      m = split(s, seg, "\n")
+      for (k = 1; k <= m; k++) {
+        x = seg[k]
+        sub(/^[ \t]+/, "", x)
+        while (match(x, /^[A-Za-z_][A-Za-z0-9_]*=[^ \t]*[ \t]+/)) x = substr(x, RLENGTH + 1)
+        if (x ~ /^make[ \t]+check-boards/) found = 1
+        split(x, w, /[ \t]+/)
+        base = w[1]; sub(/^.*\//, "", base); gsub(/^"|"$/, "", base)
+        if (base in tool) found = 1
+        if (base == "env" || base == "time" || base == "nohup" || base == "command" || base == "exec" || base == "sudo") {
+          j = 2
+          while (w[j] ~ /^-/ || w[j] ~ /^[A-Za-z_][A-Za-z0-9_]*=/) j++
+          base = w[j]; sub(/^.*\//, "", base); gsub(/^"|"$/, "", base)
+          if (base in tool) found = 1
+        }
+      }
+    }
+    END { exit(found ? 0 : 1) }
+  '
+}
+needs_deps || exit 0
 # Установка зависимостей — это сама починка, её не останавливаем (SE-124): иначе после правки lockfile хук держит и
 # гейт, и свою команду починки. Слово `install`/`i`/`ci` — подкоманда pnpm (флаги вроде -C X, --dir X допустимы).
 # `npm ci` хоста фильтр хука в settings.json и так не ловит.

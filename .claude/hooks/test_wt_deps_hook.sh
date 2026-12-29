@@ -43,5 +43,18 @@ expect 2 "pnpm typecheck && pnpm i"
 expect 0 "pnpm install --frozen-lockfile && pnpm typecheck"
 # Прежний обход работает.
 expect 0 "WT_DEPS_CHECK=0 pnpm typecheck"
+# IDEA-45: read-only и всё без Node/пакетов — не гейт; node/npm/turbo и гейт досок — гейт.
+expect 0 "git grep auth"
+expect 0 "ps aux"
+expect 0 "gh pr view 42"
+expect 0 "ls boards"
+expect 0 "git log --oneline -5"
+expect 0 "grep -n pnpm README.md"
+expect 0 "echo npm install"
+expect 2 "node -e 1"
+expect 2 "yarn test"
+expect 2 "turbo run build"
+expect 2 "cd boards && pnpm test"
+expect 2 "make check-boards"
 
 exit "$fail"

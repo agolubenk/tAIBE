@@ -182,7 +182,8 @@ def poll_budget(ctx):
     mode.update(share5=round(used / gate_q, 3) if gate_q else None, share5_est=mode["share5"],
                 quota_src=st["quota_src"])
     mode.update(quota5=round(q, 1), used5=round(used, 1), window_from=_iso(ws),
-                week_usd=round(meter.total(budget.week_start(now_l, *_week(cfg))), 1), at=_iso(now_l))
+                week_usd=round(meter.total(budget.week_start(now_l, *_week(cfg), _week_anchor(st, ctx.journal))), 1),
+                at=_iso(now_l))
     mode.update(product_shares(meter, st["meter"], share5, q, ws, now_l))
     ctx.write_mode(mode)
 
@@ -191,6 +192,21 @@ def _week(cfg):
     w = cfg["budget"]["week_reset"]
     hh, mm = (int(x) for x in w["time"].split(":"))
     return w["weekday"], hh, mm
+
+
+def _week_anchor(st, journal=None):
+    """Наблюдённый сброс недельной квоты: из состояния или из журнала (ключи limit:weekly:<сброс>); иначе None —
+    начало недели по календарю (SE-224: календарь Thu 19:00 устарел, а неделя Claude сбрасывается своим временем)."""
+    known = _dt(st.get("week_reset_at"))
+    if known:
+        return known
+    out = None
+    for k in getattr(journal, "keys", ()):
+        if isinstance(k, str) and k.startswith("limit:weekly:"):
+            t = _dt(k.split("limit:weekly:", 1)[1])
+            if t and (out is None or t > out):
+                out = t
+    return out
 
 
 
@@ -203,6 +219,8 @@ def _on_limit(ctx, st, meter, ts, text):
     reset = budget.parse_reset(m.group(2), ts_l)
     if not reset:
         return
+    if kind == "weekly":
+        st["week_reset_at"] = _iso(reset)
     key = f"limit:{kind}:{_iso(reset)}"
     if key in ctx.journal.keys:
         return

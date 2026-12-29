@@ -1,5 +1,5 @@
 {
-  "id": "3b961ee5-3c21-48eb-addc-869ae3a4c7e7",
+  "id": "7105b2f1-0f48-4c7b-bae9-87ff88835052",
   "prevId": "1951def6-2f95-400d-90a1-8fe23972778d",
   "version": "7",
   "dialect": "postgresql",
@@ -6565,6 +6565,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "fingerprint": {
+          "name": "fingerprint",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "finding_source": {
+          "name": "finding_source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "updated_by": {
           "name": "updated_by",
           "type": "text",
@@ -6633,6 +6645,28 @@
             }
           ],
           "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "card_meta_workspace_fingerprint_idx": {
+          "name": "card_meta_workspace_fingerprint_idx",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "fingerprint",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"card_meta\".\"fingerprint\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -8389,28 +8423,6 @@
           ],
           "isUnique": false,
           "where": "\"notebook_chunk\".\"embedding\" IS NULL",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "notebook_chunk_embedded_idx": {
-          "name": "notebook_chunk_embedded_idx",
-          "columns": [
-            {
-              "expression": "workspace_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "embed_model",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"notebook_chunk\".\"embedding\" IS NOT NULL",
           "concurrently": false,
           "method": "btree",
           "with": {}

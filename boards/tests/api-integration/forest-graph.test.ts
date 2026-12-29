@@ -1,3 +1,4 @@
+import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
 import db, { schema } from "../../apps/api/src/database";
 import { resetTestDatabase } from "./helpers/database";
@@ -160,6 +161,42 @@ describe("API integration: forest links graph (R-090)", () => {
       ].sort(),
     );
     expect(body.nextCursor).toBeNull();
+  });
+
+  it("names each card's column next to the status", async () => {
+    const forest = await createForest();
+    const own = await card(forest.project.id, "Своя", 10);
+    const planned = await card(forest.project.id, "Плановая", 5);
+    const [custom] = await db
+      .insert(schema.columnTable)
+      .values({
+        projectId: forest.project.id,
+        name: "QA Check",
+        slug: "qa-check",
+        position: 9,
+      })
+      .returning();
+    if (!custom) throw new Error("fixture");
+    await db
+      .update(schema.taskTable)
+      .set({ status: "qa-check", columnId: custom.id })
+      .where(eq(schema.taskTable.id, own.id));
+    await db
+      .update(schema.taskTable)
+      .set({ status: "planned" })
+      .where(eq(schema.taskTable.id, planned.id));
+
+    const graph = await forest.owner("/graph");
+    expect(graph.status).toBe(200);
+    const cards = (
+      graph.body as { cards: { id: string; statusName: string | null }[] }
+    ).cards;
+    const byId = Object.fromEntries(cards.map((node) => [node.id, node]));
+    expect(byId[own.id]).toMatchObject({
+      status: "qa-check",
+      statusName: "QA Check",
+    });
+    expect(byId[planned.id]).toHaveProperty("statusName", null);
   });
 
   it("pages by nodes, sends each link once and leaves out what a member may not open", async () => {

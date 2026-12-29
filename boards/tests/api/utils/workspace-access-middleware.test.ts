@@ -68,6 +68,16 @@ vi.mock("../../../apps/api/src/utils/validate-workspace-access", async () => {
 const { workspaceAccess } =
   await import("../../../apps/api/src/utils/workspace-access-middleware");
 
+vi.mock("../../../apps/api/src/utils/workspace-hints", () => ({
+  accessibleWorkspaces: async () => [
+    { id: "workspace-mine", slug: "mine", name: "Mine" },
+  ],
+  workspaceHintsMessage: (hints: { id: string; slug: string }[]) =>
+    ` Available workspaces (workspaceId, slug): ${hints
+      .map((hint) => `${hint.id} (${hint.slug})`)
+      .join(", ")}.`,
+}));
+
 // Mirrors POST /api/activity/comment: there is no `taskId` path param, the id
 // travels in the JSON body, and the handler acts on that body value.
 function buildApp() {
@@ -193,13 +203,15 @@ describe("workspaceAccess lookup sources", () => {
     const lookup = await post("", {});
     const query = await get("/projects");
 
+    const message =
+      "Workspace ID could not be determined. Available workspaces (workspaceId, slug): workspace-mine (mine).";
     expect(await snapshot(lookup)).toEqual({
       status: 400,
-      body: "Workspace ID could not be determined",
+      body: message,
     });
     expect(await snapshot(query)).toEqual({
       status: 400,
-      body: "Workspace ID could not be determined",
+      body: message,
     });
     expect(state.lookedUpIds).toEqual([]);
   });

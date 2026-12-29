@@ -11,14 +11,21 @@ import {
 // The HTML of a long article is well under this; the text cut from it must
 // still fit SOURCE_TEXT_MAX.
 export const LINK_MAX_BYTES = 2 * 1024 * 1024;
+// TB-257: a PDF carries fonts and images; its text extraction is capped in
+// time and pages by pdf-text.ts.
+export const LINK_PDF_MAX_BYTES = 10 * 1024 * 1024;
 export const LINK_TIMEOUT_MS = 10_000;
 export const LINK_MIME_TYPES = [
   "text/html",
   "text/plain",
   "text/markdown",
+  "application/pdf",
 ] as const;
 export type LinkMime = (typeof LINK_MIME_TYPES)[number];
-export type FetchedLink = { mime: LinkMime; body: string };
+export type TextLinkMime = Exclude<LinkMime, "application/pdf">;
+export type FetchedLink =
+  | { mime: TextLinkMime; body: string }
+  | { mime: "application/pdf"; bytes: Uint8Array };
 
 type FetchLinkOptions = {
   baseFetch?: FetchLike;
@@ -26,7 +33,8 @@ type FetchLinkOptions = {
   timeoutMs?: number;
 };
 
-const ACCEPT = "text/html, text/markdown, text/plain;q=0.9";
+const ACCEPT =
+  "text/html, text/markdown, text/plain;q=0.9, application/pdf;q=0.8";
 
 export function linkRefusal(
   status: ContentfulStatusCode,
@@ -164,35 +172,32 @@ export async function fetchLink(
       );
     }
     const { mime, charset } = contentType(response.headers.get("content-type"));
-    if (mime === "application/pdf") {
-      throw linkRefusal(
-        415,
-        "LINK_PDF_UNSUPPORTED",
-        "PDF links are not supported yet.",
-      );
-    }
     if (!isLinkMime(mime)) {
       throw linkRefusal(
         415,
         "LINK_CONTENT_TYPE",
-        `Only HTML, Markdown and plain text pages can be added, not ${mime || "an unknown type"}.`,
+        `Only HTML, Markdown, plain text and PDF pages can be added, not ${mime || "an unknown type"}.`,
       );
     }
-    if (Number(response.headers.get("content-length")) > maxBytes) {
-      throw tooLarge(maxBytes);
+    const cap =
+      maxBytes ??
+      (mime === "application/pdf" ? LINK_PDF_MAX_BYTES : LINK_MAX_BYTES);
+    if (Number(response.headers.get("content-length")) > cap) {
+      throw tooLarge(cap);
     }
     // Fixed storage also bounds overhead when a stream uses tiny chunks.
-    const bytes = new Uint8Array(maxBytes);
+    const bytes = new Uint8Array(cap);
     let size = 0;
     for (;;) {
       if (!reader) break;
       const { done, value } = await reader.read();
       if (done) break;
-      if (size + value.byteLength > maxBytes) throw tooLarge(maxBytes);
+      if (size + value.byteLength > cap) throw tooLarge(cap);
       bytes.set(value, size);
       size += value.byteLength;
     }
     const body = bytes.subarray(0, size);
+    if (mime === "application/pdf") return { mime, bytes: body };
     const declared =
       bomCharset(body) ??
       charset ??

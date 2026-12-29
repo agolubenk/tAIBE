@@ -1,9 +1,6 @@
-import {
-  HISTORY_CONTENT_CHARS,
-  SEARCH_TEXT_CHARS,
-  searchFields,
-} from "../fell/build-log";
+import { HISTORY_CONTENT_CHARS, SEARCH_TEXT_CHARS } from "../fell/build-log";
 import { SEED_TRUNCATED } from "../fell/build-seeds";
+import type { SearchedField } from "./searched-parts";
 
 // Felling cuts text at a fixed length, maybe inside a secret, and redact does
 // not know a secret without its end. So a cut text is read only up to the
@@ -38,12 +35,19 @@ export function shownSearchFields(
   title: string,
   description: string | null,
   contents: (string | null)[],
-) {
-  return searchFields(
-    title,
-    description && uncutText(description, SEARCH_TEXT_CHARS),
-    contents.map((content) => content && shownComment(content)),
-  );
+): SearchedField[] {
+  const fields: SearchedField[] = [];
+  const add = (text: string | null | undefined, tail = false) => {
+    if (text) fields.push(tail ? { text, tail } : { text });
+  };
+  add(title);
+  add(description && uncutText(description, SEARCH_TEXT_CHARS));
+  for (const content of contents) {
+    if (!content) continue;
+    // A comment kept at HISTORY_CONTENT_CHARS may go on in searchText.
+    add(shownComment(content), content.length === HISTORY_CONTENT_CHARS);
+  }
+  return fields;
 }
 
 // A clip mark: `…` that ends a line or the text, as felling puts it after a

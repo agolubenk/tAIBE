@@ -42,7 +42,7 @@ repo="$(dirname "$common")"
 
 script="$(dirname "$0")/../../eval/tools/wt_gc.py"
 [ -f "$script" ] || exit 0
-err="$(python3 -I "$script" check-limit "$repo" 2>&1 >/dev/null)"
+err="$(/bin/sh "$(dirname "$0")/hook-python.sh" "$script" check-limit "$repo" 2>&1 >/dev/null)"
 rc=$?
 # 4 — продукт выше предела, но остановка ещё не включена (решение владельца 14.11, вариант B): команда идёт,
 # модель получает предупреждение в контекст.

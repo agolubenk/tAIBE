@@ -84,6 +84,32 @@ async function fellCard(forest: Forest, title: string, description?: string) {
   return felled.body.logIds[0] as string;
 }
 
+// A finished tree of one card with many long comments: its history is far
+// larger than its searchText, which stops at SEARCH_TEXT_CHARS (TB-208).
+async function fellComments(forest: Forest, title: string, count: number) {
+  const card = await addTask(forest.project.id, title);
+  if (!card) throw new Error("fixture");
+  await db
+    .update(schema.taskTable)
+    .set({ status: "done" })
+    .where(inArray(schema.taskTable.id, [card.id]));
+  const content = "word ".repeat(800);
+  await db.insert(schema.activityTable).values(
+    Array.from({ length: count }, () => ({
+      taskId: card.id,
+      type: "comment",
+      content,
+    })),
+  );
+  const felled = await forest.owner("/fell", {
+    kind: "tree",
+    rootId: card.id,
+    reason: "done",
+  });
+  expect(felled.status).toBe(200);
+  return felled.body.logIds[0] as string;
+}
+
 async function notebookFixture() {
   const forest = await createForest();
   const path = (rest: string) => `/notebook/${forest.workspace.id}${rest}`;
@@ -268,6 +294,27 @@ describe("API integration: logs and notebook for callers with a token (TB-196)",
     );
     expect(second.body).toEqual({
       items: [expect.objectContaining({ id: ids[5] })],
+      nextCursor: null,
+    });
+  });
+
+  it("counts a log's history in the logs window of an API key", async () => {
+    const forest = await createForest();
+    // Each log's searchText stops at 100 000 characters, while its 280
+    // comments of 4000 characters make its history over 1 MiB.
+    const older = await fellComments(forest, "Old", 280);
+    const newer = await fellComments(forest, "New", 280);
+
+    const first = await forest.agent("/logs?q=word&take=100");
+    expect(first.body.items.map((item: { id: string }) => item.id)).toEqual([
+      newer,
+    ]);
+    expect(cursorId(first.body.nextCursor)).toBe(newer);
+    const second = await forest.agent(
+      `/logs?q=word&take=100&cursor=${first.body.nextCursor}`,
+    );
+    expect(second.body).toEqual({
+      items: [expect.objectContaining({ id: older })],
       nextCursor: null,
     });
   });

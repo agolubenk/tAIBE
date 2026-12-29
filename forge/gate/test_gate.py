@@ -80,6 +80,38 @@ class GateTest(unittest.TestCase):
         code, _ = self._post("/nope", {})
         self.assertEqual(code, 404)
 
+    def test_journal_file_is_private(self):
+        payload = {"object_kind": "issue", "project": {"path_with_namespace": "taibe/forge"},
+                   "object_attributes": {"action": "open", "iid": 1}}
+        self.assertEqual(self._post("/webhook", payload, {"X-Gitlab-Token": self.secret})[0], 202)
+        self.assertEqual(os.stat(self.journal_path).st_mode & 0o777, 0o600)
+
+    def test_missing_content_length_is_411(self):
+        import http.client
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=5)
+        conn.putrequest("POST", "/webhook")
+        conn.putheader("X-Gitlab-Token", self.secret)
+        conn.endheaders()
+        resp = conn.getresponse()
+        self.assertEqual(resp.status, 411)
+        resp.read()
+        conn.close()
+
+    def test_unconfigured_secret_fails_closed(self):
+        server = gate.make_server("127.0.0.1", 0, self.journal, "")
+        port = server.server_address[1]
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            req = urllib.request.Request(f"http://127.0.0.1:{port}/webhook", data=b"{}", method="POST",
+                                         headers={"X-Gitlab-Token": ""})
+            with self.assertRaises(urllib.error.HTTPError) as ctx:
+                urllib.request.urlopen(req, timeout=5)
+            self.assertEqual(ctx.exception.code, 503)
+        finally:
+            server.shutdown()
+            server.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

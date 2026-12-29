@@ -139,7 +139,7 @@ cmd_status() {
         echo "    ⚠ привязан к терминалу $tty и закроется вместе с ним — npm run mcp-hub:restart"
       fi
       problem="$(project_problem "$kind" "$pid")"
-      if [ -n "$problem" ]; then echo "    ⚠ $problem — перезапуск из основной папки: npm run mcp-hub:restart"; fi
+      if [ -n "$problem" ]; then echo "    ⚠ $problem — перезапуск из основной папки: (cd $SERVE_ROOT && npm run mcp-hub:restart)"; fi
       if [ "$kind" = serena-taibe ] && ! serena_taibe_enabled; then
         echo "    ⚠ выключена (метки нет), но работает — остановить: npm run mcp-hub:serena-taibe -- off"
       fi
@@ -193,7 +193,7 @@ cmd_check() {
     fi
     problem="$(project_problem "$kind" "$pid")"
     if [ -n "$problem" ]; then
-      echo "  ✗ $kind: pid $pid $problem — перезапуск из основной папки: npm run mcp-hub:restart"
+      echo "  ✗ $kind: pid $pid $problem — перезапуск из основной папки: (cd $SERVE_ROOT && npm run mcp-hub:restart)"
       rc=1
       continue
     fi

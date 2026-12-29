@@ -1,4 +1,7 @@
+import path from "node:path";
 import {
+  collectSourceFiles,
+  collectUsedKeys,
   defaultLocale,
   flattenLocale,
   formatKeyList,
@@ -6,11 +9,37 @@ import {
   loadLocales,
   PLURAL_CATEGORIES,
   readJson,
+  repoRoot,
   schemaPath,
   setValueAtKey,
   writeJson,
 } from "./shared.mjs";
 import { schemaMatches } from "./schema-build.mjs";
+
+// A key passes when en-US declares it, its plural family, or anything below it:
+// `const p = "tasks:card.permanence"` is a prefix handed to `t(`${p}.errors`)`,
+// not a translation on its own.
+function referenceCoversKey(key, referenceKeys) {
+  if (referenceKeys.has(key)) {
+    return true;
+  }
+
+  if (
+    PLURAL_CATEGORIES.some((category) =>
+      referenceKeys.has(`${key}_${category}`),
+    )
+  ) {
+    return true;
+  }
+
+  for (const referenceKey of referenceKeys) {
+    if (referenceKey.startsWith(`${key}.`)) {
+      return true;
+    }
+  }
+
+  return false;
+}
 
 function pluralBase(key) {
   for (const category of PLURAL_CATEGORIES) {
@@ -232,9 +261,32 @@ if (schemaStale) {
   );
 }
 
-if (!hasIssues && !schemaStale) {
+// A key the UI asks for that en-US never declares renders as the raw key
+// (`common:loading` did, in four SSR loading states). Test files are skipped:
+// they invent fixtures such as `auth:testAuth` for their own i18n instance.
+const webSourceFiles = (
+  await collectSourceFiles(path.join(repoRoot, "apps", "web", "src"))
+).filter((file) => !/\.test\.(ts|tsx)$/u.test(file));
+const { staticKeys } = await collectUsedKeys(
+  webSourceFiles,
+  new Set(Object.keys(reference.data)),
+);
+const missingSourceKeys = formatKeyList(
+  [...staticKeys].filter((key) => !referenceCoversKey(key, referenceKeys)),
+);
+
+if (missingSourceKeys.length > 0) {
+  console.log(`Web source uses keys missing from ${defaultLocale}.json:`);
+  for (const key of missingSourceKeys) {
+    console.log(`  - ${key}`);
+  }
+}
+
+if (!hasIssues && !schemaStale && missingSourceKeys.length === 0) {
   console.log("All locale files and schema.json are in sync with en-US.");
   process.exit(0);
 }
 
-process.exit(shouldFix && !schemaStale ? 0 : 1);
+process.exit(
+  shouldFix && !schemaStale && missingSourceKeys.length === 0 ? 0 : 1,
+);

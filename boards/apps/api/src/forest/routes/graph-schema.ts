@@ -9,6 +9,10 @@ export const graphSchema = z
         number: z.number().nullable(),
         title: z.string(),
         status: z.string(),
+        statusName: z.string().nullable().openapi({
+          description:
+            "The column's display name. Null for tasks outside a column, such as planned ones, or a deleted column.",
+        }),
         isCompleted: z.boolean(),
         isBug: z.boolean(),
         projectId: z.string(),

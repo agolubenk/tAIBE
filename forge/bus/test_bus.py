@@ -270,6 +270,26 @@ class BusTest(unittest.TestCase):
         self.assertEqual(self.bus.stats()["events"], 1)
         self.assertEqual(self.bus.stats()["pending"], 1)
 
+    def test_prune_keeps_events_with_undelivered_rows(self):
+        self.bus.publish(issue_payload(), delivery_id="uuid-pending")
+        self.clock.now += 10 * 86400
+        self.assertEqual(self.bus.prune(self.clock.now - 86400), {"events": 0, "deliveries": 0})
+        self.assertEqual(self.bus.stats(), {"events": 1, "pending": 1, "delivered": 0, "dead": 0})
+
+    def test_stale_worker_finish_does_not_overwrite_new_claim(self):
+        self.bus.publish(issue_payload(), delivery_id="uuid-claim")
+        conn = sqlite3.connect(os.path.join(self.state, "forge.db"))
+        did = conn.execute("SELECT id FROM bus_deliveries").fetchone()[0]
+        conn.execute("UPDATE bus_deliveries SET status='inflight', claimed_at=?, attempts=1 WHERE id=?",
+                     (self.clock.now, did))
+        conn.commit()
+        conn.close()
+        self.bus._finish(did, (self.clock.now - 1000, 1), "delivered", self.clock.now, None)
+        self.assertEqual(self.bus.stats()["delivered"], 0)
+        self.assertEqual(self.bus.stats()["pending"], 1)
+        self.bus._finish(did, (self.clock.now, 1), "delivered", self.clock.now, None)
+        self.assertEqual(self.bus.stats()["delivered"], 1)
+
     def test_unreachable_subscriber_goes_dead(self):
         sub = [bus_mod.Subscriber("down", "http://127.0.0.1:1/events", ("push",), "*")]
         small = bus_mod.Bus(self.state, sub, clock=self.clock, max_attempts=2, retry_base=1, timeout=1)
