@@ -35,7 +35,7 @@
     "glm_max_load_per_core": 1.5
   },
   "boards": {
-    "key_name": "T_BOARDS_API_KEY",
+    "key_name": "T_BOARDS_API_KEY_WRITE",
     "keychain_service": "hr-helper-mcp",
     "page_limit": 100
   },

@@ -114,13 +114,18 @@ class MoveCardTest(unittest.TestCase):
                     [{"id": "p1", "slug": "TB"}],
                     {"data": {"columns": [{"id": "todo", "slug": "todo", "isFinal": False},
                                           {"id": "done", "slug": "done", "isFinal": True}]}}]), \
-                mock.patch.object(sources, "_request_json", return_value={"ok": True}) as req:
+                mock.patch.object(sources, "_request_json", side_effect=[{"fencingToken": 3}, {"ok": True}]) as req:
             res = sources.move_card_to_final({}, ".", item)
         self.assertEqual(res, {"moved": True, "column": "done"})
-        args, kwargs = req.call_args
+        lease_args, lease_kwargs = req.call_args_list[0]
+        self.assertEqual(lease_args[0], "https://b/api/forest/w/leases")
+        self.assertEqual(lease_kwargs["method"], "POST")
+        self.assertEqual(lease_kwargs["headers"], {"x-t-boards-session": "conveyor"})
+        args, kwargs = req.call_args_list[1]
         self.assertEqual(args[0], "https://b/api/task/status/t1")
         self.assertEqual(kwargs["method"], "PUT")
         self.assertEqual(kwargs["body"], {"status": "done"})
+        self.assertEqual(kwargs["headers"]["x-t-boards-fence"], "3")
 
     def test_move_card_without_task_id_is_noop(self):
         self.assertEqual(sources.move_card_to_final({}, ".", {"payload": {}})["moved"], False)

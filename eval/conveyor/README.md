@@ -93,7 +93,9 @@ bash eval/conveyor/install-launchd.sh            # LaunchAgent com.taibe.conveyo
 - **CAPY_API_KEY** — ключ Capy API (Settings → API; лучше сервис-пользователь с доступом к проекту `TAIB`):
   окружение или macOS Keychain:
   `security add-generic-password -U -s hr-helper-mcp -a CAPY_API_KEY -w 'capy_…'`.
-- **T_BOARDS_API_KEY** — ключ t-boards продукта (уже в Keychain `hr-helper-mcp`; так же читает boards MCP).
+- **T_BOARDS_API_KEY_WRITE** — ключ t-boards с правом записи в пространстве продукта (Keychain `hr-helper-mcp`): читает
+  доски и переносит карточку в финальную колонку под арендой (`POST /api/forest/{ws}/leases` → `PUT /api/task/status` с fencing-токеном).
+  Ключ `T_BOARDS_API_KEY` только читает — переносить карточки им нельзя (403 `API_KEY_READ_ONLY`).
 - **ZAI_CODING_API_KEY** — ключ GLM Coding Plan для отчёта о квоте в GLM-ревью (Keychain `hr-helper-mcp`;
   без него ревью ждёт). Само ревью пишет квоту и бюджет в `.claude/council/council.db` хоста; если у хоста
   такой базы нет, конвейер держит свою в `state/review-host/` (схема создаётся явно, `AI_COUNCIL_INIT_DB=1`).
