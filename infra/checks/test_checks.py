@@ -598,8 +598,8 @@ class ChecksTest(unittest.TestCase):
         for message in ('fix(web): кнопка «ИИ-ревью» в строке PR',
                         'feat!: x\n\nbody line\n',
                         'fix(checks): ' + 'x' * 82,
-                        'Merge pull request #1 from agolubenko/fix/x',
-                        'Merge remote-tracking branch \'origin/board-agents\' into fix/x',
+                        'Merge branch \'origin/topic\' into fix/x',
+                        'Merge branch \'origin/topic\' into dev/y',
                         'Revert "fix: x"',
                         'fixup! feat: x'):
             with self.subTest(message):

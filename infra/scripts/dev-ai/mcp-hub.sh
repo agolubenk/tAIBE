@@ -38,7 +38,7 @@
 # MCP_HUB_RUNTIME_DIR, MCP_HUB_LOG_DIR, MCP_HUB_UVX, MCP_HUB_STOP_WAIT, MCP_HUB_SETTLE_WAIT, порты —
 # MCP_HUB_PORT, SERENA_HTTP_PORT, SERENA_TAIBE_PORT (у нестандартного порта свои pid-файлы и логи:
 # serena-<порт>.pid, serena-taibe-<порт>.pid); serena — SERENA_BIN (пусто — через uvx), SERENA_HOME,
-# SERENA_TAIBE_PROJECT.
+# SERENA_TAIBE_PROJECT; MCP_HUB_KEEP_CONFIG=1 — start/restart не пересобирают живой конфиг из шаблона.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -382,7 +382,7 @@ ensure_service() { # <kind>
   if [ -n "$active" ]; then
     problem="$(project_problem "$kind" "$active")"
     [ -n "$problem" ] || return 0
-    echo "✗ $kind (pid $active) $problem — перезапуск из основной папки: npm run mcp-hub:restart" >&2
+    echo "✗ $kind (pid $active) $problem — перезапуск из основной папки: (cd $SERVE_ROOT && npm run mcp-hub:restart)" >&2
     return 1
   fi
   if [ "$kind" = hub ]; then spawn_hub; else spawn_serena "$kind"; fi
@@ -418,7 +418,19 @@ cmd_sync() {
 cmd_start() {
   local rc=0
   mkdir -p "$LOG_DIR"
-  if [ ! -f "$CONFIG_DIR/mcp.json" ]; then cmd_sync || rc=1; fi
+  # Живой конфиг пересобирается из шаблона и когда он уже есть (OPS-140): устаревшая запись (t-boards с рабочим
+  # каталогом хоста и удалённым t-boards/app) иначе пережила бы перезапуск, и t-boards выпал бы из хаба.
+  # Не собрался (другой хост) — стартуем с прежним; без конфига вовсе — код 1. MCP_HUB_KEEP_CONFIG=1 — не трогать
+  # живой конфиг (тест пишет его сам).
+  if [ "${MCP_HUB_KEEP_CONFIG:-}" != 1 ] || [ ! -f "$CONFIG_DIR/mcp.json" ]; then
+    cmd_sync || {
+      if [ -f "$CONFIG_DIR/mcp.json" ] && [ "${MCP_HUB_KEEP_CONFIG:-}" != 1 ]; then
+        echo "⚠ конфиг хаба не пересобран из шаблона — стартую с прежним ($CONFIG_DIR/mcp.json)" >&2
+      else
+        rc=1
+      fi
+    }
+  fi
   python3 -c 'import mcp' 2>/dev/null \
     || echo "⚠ python3 ($(command -v python3)) без пакета mcp — ai-council в хабе не стартует" >&2
   ensure_service serena || rc=1
