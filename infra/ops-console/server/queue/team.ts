@@ -17,6 +17,7 @@ const KEY = 'oq-team-mac'
 const slug = z.string().regex(/^[a-z][a-z0-9-]{1,30}$/)
 const count = z.number().int().min(0).max(100)
 const pairs = z.array(z.tuple([slug, count])).max(8)
+const cloudCount = z.number().int().min(0).max(8)
 
 export const teamBeatSchema = z.object({
   /** Пункт долей, ответ на который читает сторож (d-team-split). */
@@ -41,6 +42,8 @@ export const teamBeatSchema = z.object({
   seen: z.boolean().default(true),
   /** Почему новые роли не открываются — текст владельцу; пусто — открываются. */
   hold: z.string().max(300).default(''),
+  /** Облачный лимит ролей, который прочитал сторож (GET /team/cloud); null — не прочитал. */
+  cloud: cloudCount.nullable().default(null),
   /** Кто отметился (имя токена сторожа) — для разбора, на странице не показывается. */
   by: z.string().max(SESSION_MAX).optional(),
 })
@@ -57,5 +60,33 @@ export async function readTeam(): Promise<TeamView> {
 export async function beatTeam(beat: TeamBeat, by: string, now = new Date()): Promise<TeamView> {
   const next = { ...beat, by: by.slice(0, SESSION_MAX), at: now.toISOString() }
   await writeSetting(KEY, next)
+  return next
+}
+
+/**
+ * Облачные сессии-роли (решение владельца 29.12): сколько облачных ролей держать открытыми, жёстко 0..8. Своя
+ * настройка, а не поле ответа d-team-split: доля продуктов — позиционный «6-6», который читает parse_split
+ * (eval/tools/team_plan.py), и отметка сторожа Mac (KEY выше) перезаписывает свой документ целиком.
+ */
+const CLOUD_KEY = 'oq-team-cloud'
+export const CLOUD_MAX = 8
+export const teamCloudSchema = z.object({ limit: z.number().int().min(0).max(CLOUD_MAX) })
+export type TeamCloud = { limit: number; at?: string; by?: string }
+const cloudStoredSchema = patchOf(
+  z.object({ limit: z.number().int().min(0).max(CLOUD_MAX), at: z.string(), by: z.string().max(SESSION_MAX) }),
+)
+
+export async function readTeamCloud(): Promise<TeamCloud> {
+  const got = await readSetting(CLOUD_KEY, cloudStoredSchema)
+  return {
+    limit: typeof got.limit === 'number' ? got.limit : 0,
+    ...(got.at ? { at: got.at } : {}),
+    ...(got.by ? { by: got.by } : {}),
+  }
+}
+
+export async function setTeamCloud(limit: number, by: string, now = new Date()): Promise<TeamCloud> {
+  const next = { limit, by: by.slice(0, SESSION_MAX), at: now.toISOString() }
+  await writeSetting(CLOUD_KEY, next)
   return next
 }
