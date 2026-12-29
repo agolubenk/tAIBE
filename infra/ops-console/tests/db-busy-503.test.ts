@@ -11,6 +11,7 @@ import { isBusyError } from '../server/db/busy'
 import { gateClient } from '../server/db/write-gate'
 import { getEnv } from '../server/env'
 import { createToken } from '../server/queue/auth'
+import { every } from '../server/scheduler/tick'
 
 const hasPython = spawnSync('python3', ['--version']).status === 0
 const HOLD_SEC = 2.5
@@ -74,6 +75,18 @@ describe('SQLITE_BUSY — 503, а не 500', () => {
     expect(body.error).toMatch(/занята/)
     expect(await new Promise((r) => reader?.once('exit', r))).toBeDefined()
     expect((await put('busy-1')).status).toBe(200)
+  })
+
+  it.skipIf(!hasPython)('планировщик под блокировкой бэкапа: отметка задачи даёт «busy», тик не падает, после блокировки задача выполняется', async () => {
+    await freshApp()
+    let calls = 0
+    const task = async () => { calls += 1 }
+    await holdReadLock()
+    expect(await every('report-redeliver', 5 * 60_000, Date.now(), task)).toBe('busy')
+    expect(calls).toBe(0)
+    await new Promise((r) => reader?.once('exit', r))
+    expect(await every('report-redeliver', 5 * 60_000, Date.now() + 1, task)).toBe('ok')
+    expect(calls).toBe(1)
   })
 
   it('таймаут шлюза записи — HTTPException со статусом 503 (app.onError отдаёт его как 503)', async () => {
