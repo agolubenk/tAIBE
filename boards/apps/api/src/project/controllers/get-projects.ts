@@ -3,6 +3,7 @@ import db from "../../database";
 import { projectTable, taskTable } from "../../database/schema";
 import type { z } from "../../openapi";
 import { projectAccessCondition } from "../../project-access/project-access-condition";
+import { taskIsCompleted } from "../../task/task-is-completed";
 import type { projectListItemSchema } from "../response";
 
 // Legacy fields, always empty. Typed by the response schema: a bare `[]` is
@@ -38,8 +39,12 @@ async function getProjectStatistics(
     .select({
       projectId: taskTable.projectId,
       totalTasks: count(),
+      // A card closes in any of the board's final columns: «Done» and «Брёвна»
+      // are both final, so counting the hard-coded «done» slug under-reports a
+      // board whose closed cards live in the second one. «archived» is the
+      // Kaneo archive status that lives outside the columns.
       completedTasks: count(
-        sql`case when ${taskTable.status} in ('done', 'archived') then 1 end`,
+        sql`case when ${taskIsCompleted} or ${taskTable.status} = 'archived' then 1 end`,
       ),
       dueDate: min(taskTable.dueDate),
     })

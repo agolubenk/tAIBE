@@ -97,6 +97,34 @@ describe("API integration: project list payload", () => {
     expect(new Date(payload[0].statistics.dueDate as string)).toEqual(earliest);
   });
 
+  it("counts a card closed in any final column, not only «done»", async () => {
+    const member = await createWorkspaceMember();
+    const { project } = await createProjectFixture({
+      workspaceId: member.workspace.id,
+    });
+
+    await seedTasks(project.id, [
+      { title: "Open", status: "to-do", number: 1 },
+      { title: "Done", status: "done", number: 2 },
+      { title: "Felled", status: "closed", number: 3 },
+      { title: "Dropped", status: "archived", number: 4 },
+    ]);
+
+    mockAuthenticatedSession(member.user);
+    const { app } = createApp();
+
+    const response = await app.request(
+      `/api/project?workspaceId=${member.workspace.id}`,
+    );
+    const payload = (await response.json()) as ProjectListEntry[];
+
+    // «done» and «closed» are both final columns of the board process.
+    expect(payload[0].statistics).toMatchObject({
+      totalTasks: 4,
+      completionPercentage: 75,
+    });
+  });
+
   it("reports zeroed statistics for a project with no tasks", async () => {
     const member = await createWorkspaceMember();
     await createProjectFixture({ workspaceId: member.workspace.id });
