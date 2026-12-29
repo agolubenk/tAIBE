@@ -564,6 +564,10 @@ class PromptTest(unittest.TestCase):
         self.assertIn("ЛЮБОМ исходе", text)
         self.assertIn("НЕ открывай второй", text)
 
+    def test_result_rule_reminds_about_conveyor_improvement_line(self):
+        text = prompts.build_prompt(card_item(3), CFG, 2, 1)
+        self.assertIn("что улучшено в самом конвейере", text)
+
 
 class ReviewTest(TickerBase):
     def _pr_open(self, num, cycle=1):
