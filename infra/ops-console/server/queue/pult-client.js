@@ -14,7 +14,7 @@
   var DEF = {
     view:'split', layout:'list-left', reports:'off',
     order:'sections', theme:'auto', density:'comfortable',
-    page:'queue', inboxFilter:'all', metricsPeriod:'14',
+    page:'queue', inboxFilter:'all', metricsPeriod:'14', metricsRange:{ preset:'14', from:'', to:'' },
     prioMode:'auto', defaultProduct:'hr', sound:false,
     filter:'all', query:'', showWaiting:false, showDone:false, reportKind:'kpi',
     products:[], roles:['all']
@@ -38,6 +38,7 @@
     out.inboxStatus = s.inboxStatus || {};
     out.prio = s.prio || {};
     out.prioOrder = s.prioOrder || [];
+    out.metricsRange = s.metricsRange && typeof s.metricsRange === 'object' ? s.metricsRange : { preset: out.metricsPeriod || '14', from: '', to: '' };
     return out;
   }
   function save(){ try { localStorage.setItem('pult-live', JSON.stringify(state)); } catch(e){} }
@@ -224,6 +225,7 @@
     if (queuePage){
       renderCounters(); renderWorkspace(); pageEl.innerHTML = '';
     } else {
+      resetCharts();
       pageEl.innerHTML = pageHtml();
       bindPage();
     }
@@ -1086,8 +1088,30 @@
     pageEl.querySelectorAll('[data-tab]').forEach(function(b){
       b.addEventListener('click', function(){ state.inboxFilter = b.dataset.tab; save(); renderAll(); });
     });
-    pageEl.querySelectorAll('[data-period]').forEach(function(b){
-      b.addEventListener('click', function(){ state.metricsPeriod = b.dataset.period; save(); renderAll(); });
+    pageEl.querySelectorAll('[data-range-preset]').forEach(function(b){
+      b.addEventListener('click', function(){
+        var v = b.dataset.rangePreset;
+        if (v === 'custom') return;
+        state.metricsRange = { preset: v, from: '', to: '' };
+        state.metricsPeriod = v;
+        save(); renderAll();
+      });
+    });
+    pageEl.querySelectorAll('[data-range-apply]').forEach(function(b){
+      b.addEventListener('click', function(){
+        var bar = b.closest('.range-bar');
+        if (!bar) return;
+        var fromEl = bar.querySelector('[data-range-from]'), toEl = bar.querySelector('[data-range-to]');
+        var from = fromEl ? fromEl.value : '', to = toEl ? toEl.value : '';
+        if (!from || !to) { toast('Укажите обе даты периода', { kind: 'warn' }); return; }
+        if (from > to) { toast('Дата «с» должна быть не позже «по»', { kind: 'warn' }); return; }
+        var d1 = parseYmd(from), d2 = parseYmd(to);
+        if (!d1 || !d2) { toast('Неверная дата', { kind: 'warn' }); return; }
+        if ((d2 - d1) / DAY > 366) { toast('Слишком длинный период — не больше года', { kind: 'warn' }); return; }
+        state.metricsRange = { preset: 'custom', from: from, to: to };
+        state.metricsPeriod = 'custom';
+        save(); renderAll();
+      });
     });
     pageEl.querySelectorAll('[data-prio]').forEach(function(sel){
       sel.addEventListener('change', function(){
@@ -1143,6 +1167,7 @@
         toast('Настройки сброшены', { kind:'info' });
       });
     });
+    mountCharts(pageEl);
   }
 
   function IBTYPE(it){ return it.type === 'bug' ? '🐞 ошибка' : it.type === 'idea' ? '💡 идея' : it.type === 'alert' ? '🚨 алерт' : '📝 задача'; }
@@ -1392,7 +1417,7 @@
 
   applyTheme(); renderPickers(); renderNotifs(); renderAll();
   /* ── живой слой «Пульта»: данные очереди вместо примеров прототипа ── */
-  var LIVE = { items: [], checks: {}, work: [], products: [], files: {}, loaded: false, loading: false, again: false, err: false, hashDone: false };
+  var LIVE = { items: [], checks: {}, work: [], products: [], files: {}, prs: null, loaded: false, loading: false, again: false, err: false, hashDone: false };
   var DAY = 86400000;
 
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -1632,6 +1657,642 @@
 
   function itemAgeH(ts) { return ts ? (Date.now() - ts) / 3600000 : 0; }
 
+  /* ── графики и данные «Хода работ»: периоды, серии, кроссхейр, подсказки ── */
+  var pNum = {};
+  function pNiceMax(v) {
+    if (!(v > 0)) return 4;
+    if (v <= 4) return 4;
+    var pw = Math.pow(10, Math.floor(Math.log10(v))), m = v / pw;
+    return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * pw;
+  }
+  function pFmt(v, dec) {
+    if (v == null || !isFinite(v)) return '—';
+    var d = dec == null ? 0 : dec;
+    var key = String(d);
+    var fmt = pNum[key] || (pNum[key] = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: d }));
+    return fmt.format(Number(v));
+  }
+  function pMedian(xs) {
+    if (!xs.length) return 0;
+    var arr = xs.slice().sort(function (a, b) { return a - b; }), h = arr.length >> 1;
+    return arr.length % 2 ? arr[h] : (arr[h - 1] + arr[h]) / 2;
+  }
+  function pDayOf(v) {
+    if (typeof v === 'number') return startOfDay(v);
+    if (v && typeof v === 'object' && v.getTime) return startOfDay(v.getTime());
+    if (typeof v === 'string') { var t = parseYmd(v); if (t) return startOfDay(t); }
+    return 0;
+  }
+  function pDailyCounts(dates, startTs, n) {
+    var out = [], i;
+    for (i = 0; i < n; i++) out.push(0);
+    var first = pDayOf(startTs);
+    dates.forEach(function (x) {
+      var d = pDayOf(x);
+      if (!d) return;
+      var j = Math.round((d - first) / DAY);
+      if (j < 0) j = 0;
+      if (j < n) out[j]++;
+    });
+    return out;
+  }
+  function pDatedCount(dates) {
+    return dates.filter(function (x) { return !!pDayOf(x); }).length;
+  }
+  function pMedianForecast(counts, win, ahead) {
+    var out = counts.map(function (_, i) { return pMedian(counts.slice(Math.max(0, i - win + 1), i + 1)); });
+    var last = out.length ? out[out.length - 1] : 0;
+    for (var k = 0; k < ahead; k++) out.push(last);
+    return out;
+  }
+  function pMeanForecast(counts, win, ahead) {
+    var out = counts.map(function (_, i) {
+      var w = counts.slice(Math.max(0, i - win + 1), i + 1), sum = 0;
+      w.forEach(function (v) { sum += v; });
+      return w.length ? sum / w.length : 0;
+    });
+    var last = out.length ? out[out.length - 1] : 0;
+    for (var k = 0; k < ahead; k++) out.push(last);
+    return out;
+  }
+  function pReplan(done, total, rate, maxDays) {
+    var vals = [done], left = Math.max(0, total - done);
+    if (!left) return { days: 0, vals: vals };
+    var days = rate > 0 ? Math.ceil(left / rate - 1e-9) : null;
+    if (days != null && days > maxDays) days = null;
+    if (!(rate > 0)) return { days: null, vals: vals };
+    for (var k = 1; k <= (days == null ? maxDays : days); k++) vals.push(Math.min(total, done + rate * k));
+    return { days: days, vals: vals };
+  }
+  function pEarliestDay(dates, t) {
+    var s = t;
+    dates.forEach(function (x) { var d = pDayOf(x); if (d && d < s) s = d; });
+    return s;
+  }
+  function pPrPoints(prs, now) {
+    var pts = (prs || []).map(function (pr) {
+      var c = new Date(pr.opened), mm = pr.merged ? new Date(pr.merged) : now;
+      return { n: pr.n, c: c, h: Math.max(0, (mm - c) / 3600000), open: !pr.merged, t: String(pr.title || ''), ours: !!pr.ours };
+    }).filter(function (x) { return !isNaN(x.c); });
+    var recent = pts.filter(function (x) { return !x.open && now - x.c < 7 * DAY; }).map(function (x) { return x.h; });
+    return { pts: pts, merged7: recent.length, median: pMedian(recent) };
+  }
+  function pPrCap(pts) {
+    var cap = 36, hmax = 4, over = 0;
+    pts.forEach(function (x) { if (x.h > cap) over++; else if (x.h > hmax) hmax = x.h; });
+    return { ymax: over ? cap : Math.min(cap, pNiceMax(hmax)), cap: cap, over: over };
+  }
+  function pCountLE(vals, ts) {
+    var n = 0;
+    vals.forEach(function (v) { if (v && v <= ts) n++; });
+    return n;
+  }
+
+  function plural(n, one, few, many) {
+    var m10 = n % 10, m100 = n % 100;
+    return m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? few : many;
+  }
+
+  /* период графиков: пресеты и произвольный диапазон дат */
+  function periodRange() {
+    var m = state.metricsRange || {};
+    var preset = m.preset || state.metricsPeriod || '14';
+    if (preset === 'custom') {
+      var from = parseYmd(m.from), to = parseYmd(m.to);
+      if (from && to && from <= to) {
+        var days = [], span = 0;
+        for (var d = from; d <= to && span < 367; d += DAY, span++) days.push(d);
+        if (days.length) return { preset: 'custom', from: ymd(from), to: ymd(to), days: days, n: days.length };
+      }
+      preset = '14';
+    }
+    var n = preset === '7' ? 7 : preset === '30' ? 30 : preset === '90' ? 90 : 14;
+    var daysBackArr = daysBack(n);
+    return { preset: preset === '7' ? '7' : preset === '30' ? '30' : preset === '90' ? '90' : '14', from: ymd(daysBackArr[0]), to: ymd(daysBackArr[n - 1]), days: daysBackArr, n: n };
+  }
+  function periodBarHtml() {
+    var r = periodRange();
+    var btns = [['7', '7 дней'], ['14', '14 дней'], ['30', '30 дней'], ['90', '90 дней']];
+    return '<div class="range-bar" role="group" aria-label="Период графиков">' +
+      '<div class="range-presets">' + btns.map(function (b) {
+        return '<button type="button" data-range-preset="' + b[0] + '" aria-pressed="' + (r.preset === b[0]) + '">' + b[1] + '</button>';
+      }).join('') + '</div>' +
+      '<label class="range-date">с <input type="date" data-range-from value="' + esc(r.from) + '"></label>' +
+      '<label class="range-date">по <input type="date" data-range-to value="' + esc(r.to) + '"></label>' +
+      '<button type="button" class="range-apply" data-range-apply>Показать</button>' +
+      '<span class="range-note">' + (r.preset === 'custom' ? 'свой период · ' : '') + r.n + ' дн.</span></div>';
+  }
+  function chartLegend(items) {
+    return '<div class="chart-legend">' + items.filter(Boolean).map(function (x) {
+      return '<span><i class="' + (x.dash ? 'dash' : '') + '" style="' + (x.dash ? 'color:' + x.c : 'background:' + x.c) + '"></i>' + esc(x.t) + '</span>';
+    }).join('') + '</div>';
+  }
+
+  /* реестр графиков: карточка кладёт спецификацию, после вставки HTML график монтируется */
+  var CHART_SPECS = {}, chartSeq = 0;
+  function resetCharts() { CHART_SPECS = {}; chartSeq = 0; }
+  function chartHost(spec) {
+    var id = 'chart' + (++chartSeq);
+    CHART_SPECS[id] = spec;
+    return '<div class="chart-host" data-chart="' + id + '"></div>';
+  }
+  var pTipEl = null;
+  function pTip() {
+    if (!pTipEl) { pTipEl = document.createElement('div'); pTipEl.className = 'chart-tip'; document.body.appendChild(pTipEl); }
+    return pTipEl;
+  }
+  function pShowTip(html, x, y) {
+    var el = pTip();
+    el.innerHTML = html;
+    el.style.display = 'block';
+    var r = el.getBoundingClientRect(), left = x + 14, top = y + 14;
+    if (left + r.width > window.innerWidth - 8) left = x - r.width - 14;
+    if (top + r.height > window.innerHeight - 8) top = y - r.height - 14;
+    el.style.left = Math.max(8, left) + 'px';
+    el.style.top = Math.max(8, top) + 'px';
+  }
+  function pHideTip() { if (pTipEl) pTipEl.style.display = 'none'; }
+  document.addEventListener('scroll', pHideTip, { passive: true, capture: true });
+
+  function pTipRows(series, j, dec) {
+    return series.map(function (s) {
+      var v = s.vals ? s.vals[j] : null;
+      return '<span class="ct-row"><i style="background:' + s.color + '"></i>' + esc(s.name) + '<b>' + (v == null ? '—' : pFmt(v, s.dec != null ? s.dec : dec)) + '</b></span>';
+    }).join('');
+  }
+
+  function renderLine(host, cfg) {
+    var days = cfg.days || [], n = days.length;
+    if (!n) { host.innerHTML = '<p class="empty">Нет данных для графика.</p>'; return; }
+    var W = Math.max(300, Math.floor(host.clientWidth || host.getBoundingClientRect().width || 720));
+    var H = cfg.height || 230, R = cfg.right;
+    var m = { l: 42, r: R ? 48 : 118, t: (R && cfg.title) ? 26 : 16, b: 30 };
+    var iw = W - m.l - m.r, ih = H - m.t - m.b;
+    var vmax = 1, rmax = 1;
+    (cfg.series || []).forEach(function (s) {
+      (s.vals || []).forEach(function (v) { if (v != null && isFinite(v) && v > vmax) vmax = v; });
+    });
+    if (R) (R.series || []).forEach(function (s) {
+      (s.vals || []).forEach(function (v) { if (v != null && isFinite(v) && v > rmax) rmax = v; });
+    });
+    var ymax = pNiceMax(vmax), rymax = pNiceMax(rmax);
+    function X(i) { return m.l + (n > 1 ? i * iw / (n - 1) : iw / 2); }
+    function Y(v) { return m.t + ih - v * ih / ymax; }
+    function YR(v) { return m.t + ih - v * ih / rymax; }
+    var o = '<svg class="chart" tabindex="0" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(cfg.label || 'График') + '">';
+    for (var k = 0; k <= 4; k++) {
+      var y = Y(ymax * k / 4);
+      o += '<line class="gl" x1="' + m.l + '" x2="' + (W - m.r) + '" y1="' + y + '" y2="' + y + '"/>' +
+        '<text class="ax" x="' + (m.l - 6) + '" y="' + (y + 4) + '" text-anchor="end">' + pFmt(ymax * k / 4, cfg.dec || 0) + '</text>' +
+        (R ? '<text class="ax" x="' + (W - m.r + 6) + '" y="' + (y + 4) + '">' + pFmt(rymax * k / 4, cfg.rightDec != null ? cfg.rightDec : 1) + '</text>' : '');
+    }
+    if (R) {
+      o += '<text class="ax" x="' + (m.l - 6) + '" y="' + (m.t - 10) + '" text-anchor="end">' + esc(cfg.title || '') + '</text>' +
+        '<text class="ax" x="' + (W - 2) + '" y="' + (m.t - 10) + '" text-anchor="end">' + esc(R.title || '') + '</text>';
+    }
+    var step = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(iw / 64))));
+    for (var i = 0; i < n; i += step) {
+      o += '<text class="ax" x="' + X(i) + '" y="' + (H - 8) + '" text-anchor="middle">' + esc(fmtDayShort(+days[i])) + '</text>';
+    }
+    if (cfg.todayIdx >= 0 && cfg.todayIdx < n) {
+      o += '<line x1="' + X(cfg.todayIdx) + '" x2="' + X(cfg.todayIdx) + '" y1="' + m.t + '" y2="' + (m.t + ih) + '" stroke="var(--late)" stroke-width="1.5" stroke-dasharray="3 3"/>' +
+        '<text class="ax" x="' + (X(cfg.todayIdx) + 4) + '" y="' + (m.t + 10) + '">сегодня</text>';
+    }
+    var ends = [];
+    function drawSeries(s, Yf, isRight) {
+      var d = '', seg = null, last = -1;
+      (s.vals || []).forEach(function (v, j) {
+        if (v == null || !isFinite(v)) { seg = null; return; }
+        var px = X(j).toFixed(1), py = Yf(v).toFixed(1);
+        if (!seg) { d += 'M' + px + ' ' + py; seg = { x0: X(j), x1: X(j) }; } else { d += 'L' + px + ' ' + py; seg.x1 = X(j); }
+        last = j;
+      });
+      if (s.area) {
+        var a = '', open = false, startX = 0, lastX = 0;
+        (s.vals || []).forEach(function (v, j) {
+          if (v == null || !isFinite(v)) {
+            if (open) { a += 'L' + lastX.toFixed(1) + ' ' + (m.t + ih) + 'L' + startX.toFixed(1) + ' ' + (m.t + ih) + 'Z'; open = false; }
+            return;
+          }
+          if (!open) { a += 'M' + X(j).toFixed(1) + ' ' + Yf(v).toFixed(1); open = true; startX = X(j); }
+          else a += 'L' + X(j).toFixed(1) + ' ' + Yf(v).toFixed(1);
+          lastX = X(j);
+        });
+        if (open) a += 'L' + lastX.toFixed(1) + ' ' + (m.t + ih) + 'L' + startX.toFixed(1) + ' ' + (m.t + ih) + 'Z';
+        o += '<path d="' + a + '" fill="' + s.color + '" opacity=".09"/>';
+      }
+      o += '<path d="' + d + '" fill="none" stroke="' + s.color + '" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"' + (s.dash ? ' stroke-dasharray="6 4"' : '') + '/>';
+      if (n <= 45) {
+        (s.vals || []).forEach(function (v, j) {
+          if (v != null && isFinite(v)) o += '<circle cx="' + X(j).toFixed(1) + '" cy="' + Yf(v).toFixed(1) + '" r="2.2" fill="' + s.color + '"/>';
+        });
+      }
+      if (last >= 0) {
+        o += '<circle cx="' + X(last).toFixed(1) + '" cy="' + Yf(s.vals[last]).toFixed(1) + '" r="4" fill="' + s.color + '" stroke="var(--surface)" stroke-width="2"/>';
+        if (s.end !== '') ends.push({ x: X(last), y: Yf(s.vals[last]) + 4, t: s.end || s.name + ': ' + pFmt(s.vals[last], s.dec != null ? s.dec : (isRight ? 1 : 0)) });
+      }
+    }
+    (cfg.series || []).forEach(function (s) { drawSeries(s, Y, false); });
+    if (R) (R.series || []).forEach(function (s) { drawSeries(s, YR, true); });
+    ends.sort(function (a, b) { return a.y - b.y; });
+    for (var e = 1; e < ends.length; e++) if (ends[e].y - ends[e - 1].y < 15) ends[e].y = ends[e - 1].y + 15;
+    for (var u = ends.length - 1; u >= 0; u--) {
+      var lim = u === ends.length - 1 ? m.t + ih + 2 : ends[u + 1].y - 15;
+      if (ends[u].y > lim) ends[u].y = lim;
+    }
+    ends.forEach(function (x) {
+      var left = x.x + 8 + x.t.length * 6.6 > W;
+      o += '<text class="lbl" x="' + (left ? x.x - 8 : x.x + 8) + '" y="' + x.y + '"' + (left ? ' text-anchor="end"' : '') + '>' + esc(x.t) + '</text>';
+    });
+    var allSeries = (cfg.series || []).concat(R ? R.series : []);
+    allSeries.forEach(function (s, si) {
+      if (!s.vals || !s.vals.length) return;
+    });
+    allSeries.forEach(function (s, si) {
+      o += '<circle class="hdot" data-dot="' + si + '" r="4.5" fill="' + s.color + '" stroke="var(--surface)" stroke-width="2" visibility="hidden"/>';
+    });
+    o += '<line class="xh" x1="0" x2="0" y1="' + m.t + '" y2="' + (m.t + ih) + '" visibility="hidden"/>' +
+      '<rect class="hit" x="' + m.l + '" y="' + m.t + '" width="' + iw + '" height="' + ih + '"/></svg>';
+    host.innerHTML = o;
+    var svg = host.querySelector('svg'), xh = svg.querySelector('.xh'), hit = svg.querySelector('.hit');
+    var dots = svg.querySelectorAll('.hdot'), active = -1;
+    function clear() {
+      active = -1;
+      xh.setAttribute('visibility', 'hidden');
+      for (var q = 0; q < dots.length; q++) dots[q].setAttribute('visibility', 'hidden');
+      pHideTip();
+    }
+    function show(j, cx, cy) {
+      active = j;
+      xh.setAttribute('x1', X(j)); xh.setAttribute('x2', X(j)); xh.setAttribute('visibility', 'visible');
+      var si = 0;
+      (cfg.series || []).forEach(function (s) {
+        var v = s.vals ? s.vals[j] : null, dot = dots[si++];
+        if (v != null && isFinite(v)) { dot.setAttribute('cx', X(j)); dot.setAttribute('cy', Y(v)); dot.setAttribute('visibility', 'visible'); }
+        else dot.setAttribute('visibility', 'hidden');
+      });
+      if (R) (R.series || []).forEach(function (s) {
+        var v = s.vals ? s.vals[j] : null, dot = dots[si++];
+        if (v != null && isFinite(v)) { dot.setAttribute('cx', X(j)); dot.setAttribute('cy', YR(v)); dot.setAttribute('visibility', 'visible'); }
+        else dot.setAttribute('visibility', 'hidden');
+      });
+      var html = '<div class="ct-date">' + esc(fmtDayShort(+days[j])) + '</div>' +
+        pTipRows(cfg.series || [], j, cfg.dec || 0) +
+        (R ? pTipRows(R.series || [], j, cfg.rightDec != null ? cfg.rightDec : 1) : '');
+      if (cfg.extra) {
+        var ex = cfg.extra(j);
+        if (ex) html += '<div class="ct-extra">' + esc(ex).replace(/\n/g, '<br>') + '</div>';
+      }
+      pShowTip(html, cx, cy);
+    }
+    hit.addEventListener('pointermove', function (ev) {
+      var r = svg.getBoundingClientRect(), scale = r.width / W || 1;
+      var px = (ev.clientX - r.left) / scale;
+      var j = n > 1 ? Math.round((px - m.l) * (n - 1) / iw) : 0;
+      j = Math.max(0, Math.min(n - 1, j));
+      show(j, ev.clientX, ev.clientY);
+    });
+    hit.addEventListener('pointerleave', clear);
+    svg.addEventListener('keydown', function (ev) {
+      if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+      ev.preventDefault();
+      var j = active < 0 ? (cfg.todayIdx >= 0 ? cfg.todayIdx : n - 1) : active;
+      j = Math.max(0, Math.min(n - 1, j + (ev.key === 'ArrowRight' ? 1 : -1)));
+      var r = svg.getBoundingClientRect(), scale = r.width / W || 1;
+      show(j, r.left + X(j) * scale, r.top + (m.t + 24) * scale);
+    });
+    svg.addEventListener('blur', clear);
+  }
+
+  function renderBars(host, cfg) {
+    var labels = cfg.labels || [], n = labels.length, series = cfg.series || [];
+    if (!n) { host.innerHTML = '<p class="empty">Нет данных для графика.</p>'; return; }
+    var W = Math.max(300, Math.floor(host.clientWidth || host.getBoundingClientRect().width || 720));
+    var H = cfg.height || 210, m = { l: 38, r: 12, t: 14, b: 34 };
+    var iw = W - m.l - m.r, ih = H - m.t - m.b;
+    var vmax = 1;
+    series.forEach(function (s) { (s.vals || []).forEach(function (v) { if (v != null && isFinite(v) && v > vmax) vmax = v; }); });
+    var ymax = pNiceMax(vmax);
+    var slot = iw / n, bw = Math.max(5, Math.min(34, slot * (series.length > 1 ? 0.42 : 0.62)));
+    function Y(v) { return m.t + ih - v * ih / ymax; }
+    function X(i) { return m.l + i * slot + slot / 2; }
+    var o = '<svg class="chart" tabindex="0" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(cfg.label || 'График') + '">';
+    for (var k = 0; k <= 4; k++) {
+      var y = Y(ymax * k / 4);
+      o += '<line class="gl" x1="' + m.l + '" x2="' + (W - m.r) + '" y1="' + y + '" y2="' + y + '"/>' +
+        '<text class="ax" x="' + (m.l - 6) + '" y="' + (y + 4) + '" text-anchor="end">' + pFmt(ymax * k / 4, cfg.dec || 0) + '</text>';
+    }
+    var step = Math.max(1, Math.ceil(n / Math.max(2, Math.floor(iw / 58))));
+    labels.forEach(function (lb, i) {
+      if (i % step === 0 || n <= 12) o += '<text class="ax" x="' + X(i).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle">' + esc(lb) + '</text>';
+    });
+    o += '<rect class="xband" x="0" y="' + m.t + '" width="' + slot + '" height="' + ih + '" visibility="hidden"/>';
+    series.forEach(function (s, si) {
+      (s.vals || []).forEach(function (v, i) {
+        if (v == null || !isFinite(v) || v <= 0) return;
+        var group = series.length > 1 ? (slot * 0.72 / series.length) : bw;
+        var x = series.length > 1
+          ? m.l + i * slot + (slot - group * series.length) / 2 + si * group
+          : m.l + i * slot + (slot - bw) / 2;
+        var by = Y(v), bh = Math.max(1, m.t + ih - by);
+        var style = s.forecast
+          ? 'fill="' + s.color + '" fill-opacity=".32" stroke="' + s.color + '" stroke-dasharray="3 2"'
+          : 'fill="' + s.color + '"';
+        o += '<rect data-bi="' + i + '" x="' + x.toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + (series.length > 1 ? group * 0.82 : bw).toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="2" ' + style + '/>';
+      });
+    });
+    o += '<line class="xh" x1="0" x2="0" y1="' + m.t + '" y2="' + (m.t + ih) + '" visibility="hidden"/>' +
+      '<rect class="hit" x="' + m.l + '" y="' + m.t + '" width="' + iw + '" height="' + ih + '"/></svg>';
+    host.innerHTML = o;
+    var svg = host.querySelector('svg'), xh = svg.querySelector('.xh'), hit = svg.querySelector('.hit'), band = svg.querySelector('.xband');
+    var bars = svg.querySelectorAll('[data-bi]'), active = -1;
+    function clear() {
+      active = -1;
+      xh.setAttribute('visibility', 'hidden'); band.setAttribute('visibility', 'hidden');
+      for (var q = 0; q < bars.length; q++) bars[q].removeAttribute('opacity');
+      pHideTip();
+    }
+    function show(j, cx, cy) {
+      active = j;
+      var bx = X(j);
+      xh.setAttribute('x1', bx); xh.setAttribute('x2', bx); xh.setAttribute('visibility', 'visible');
+      band.setAttribute('x', Math.max(m.l, bx - slot / 2).toFixed(1)); band.setAttribute('visibility', 'visible');
+      for (var q = 0; q < bars.length; q++) {
+        if (+bars[q].getAttribute('data-bi') === j) bars[q].removeAttribute('opacity'); else bars[q].setAttribute('opacity', '.4');
+      }
+      var html = '<div class="ct-date">' + esc(labels[j]) + '</div>' + pTipRows(series, j, cfg.dec || 0);
+      if (cfg.extra) {
+        var ex = cfg.extra(j);
+        if (ex) html += '<div class="ct-extra">' + esc(ex).replace(/\n/g, '<br>') + '</div>';
+      }
+      pShowTip(html, cx, cy);
+    }
+    hit.addEventListener('pointermove', function (ev) {
+      var r = svg.getBoundingClientRect(), scale = r.width / W || 1;
+      var px = (ev.clientX - r.left) / scale;
+      var j = Math.max(0, Math.min(n - 1, Math.floor((px - m.l) / slot)));
+      show(j, ev.clientX, ev.clientY);
+    });
+    hit.addEventListener('pointerleave', clear);
+    svg.addEventListener('keydown', function (ev) {
+      if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+      ev.preventDefault();
+      var j = active < 0 ? 0 : active;
+      j = Math.max(0, Math.min(n - 1, j + (ev.key === 'ArrowRight' ? 1 : -1)));
+      var r = svg.getBoundingClientRect(), scale = r.width / W || 1;
+      show(j, r.left + X(j) * scale, r.top + (m.t + 24) * scale);
+    });
+    svg.addEventListener('blur', clear);
+  }
+
+  function renderScatter(host, cfg) {
+    var pts = cfg.points || [];
+    var W = Math.max(300, Math.floor(host.clientWidth || host.getBoundingClientRect().width || 720));
+    var H = cfg.height || 230, m = { l: 42, r: 16, t: cfg.over ? 36 : 18, b: 30 };
+    var iw = W - m.l - m.r, ih = H - m.t - m.b;
+    var ymax = cfg.yMax || 36;
+    if (!pts.length) { host.innerHTML = '<p class="empty">' + esc(cfg.empty || 'Нет данных.') + '</p>'; return; }
+    var x0 = cfg.x0 || Math.min.apply(null, pts.map(function (p) { return +p.c; }));
+    var x1 = cfg.x1 || Math.max.apply(null, pts.map(function (p) { return +p.c; }));
+    if (cfg.x0 && cfg.x1) { x0 = cfg.x0; x1 = cfg.x1; }
+    if (x1 <= x0) x1 = x0 + DAY;
+    function X(t) { return m.l + (t - x0) * iw / (x1 - x0); }
+    function Y(h) { return m.t + ih - Math.min(h, ymax) * ih / ymax; }
+    var o = '<svg class="chart" tabindex="0" width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(cfg.label || 'График') + '">';
+    for (var k = 0; k <= 4; k++) {
+      var y = Y(ymax * k / 4);
+      o += '<line class="gl" x1="' + m.l + '" x2="' + (W - m.r) + '" y1="' + y + '" y2="' + y + '"/>' +
+        '<text class="ax" x="' + (m.l - 6) + '" y="' + (y + 4) + '" text-anchor="end">' + pFmt(ymax * k / 4, 0) + '</text>';
+    }
+    o += '<text class="ax" x="2" y="' + (cfg.over ? 10 : m.t - 4) + '">часы</text>';
+    if (cfg.over) o += '<line x1="' + m.l + '" x2="' + (W - m.r) + '" y1="' + m.t + '" y2="' + m.t + '" stroke="var(--late)" stroke-width="1.5"/>';
+    var nd = Math.round((x1 - x0) / DAY), stepD = Math.max(1, Math.ceil(nd / Math.max(2, Math.floor(iw / 66))));
+    for (var i = 0; i <= nd; i += stepD) {
+      var ts = x0 + i * DAY;
+      o += '<text class="ax" x="' + X(ts).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle">' + esc(fmtDayShort(ts)) + '</text>';
+    }
+    if (ymax >= 24) o += '<line class="ref" x1="' + m.l + '" x2="' + (W - m.r) + '" y1="' + Y(24) + '" y2="' + Y(24) + '"/><text class="ax" x="' + (W - m.r) + '" y="' + (Y(24) - 4) + '" text-anchor="end">сутки</text>';
+    pts.forEach(function (p, idx) {
+      p._x = X(+p.c); p._y = Y(p.h);
+      var col = p.ours ? 'var(--c2)' : 'var(--c1)';
+      var fill = p.open ? 'var(--surface)' : (p.ours ? 'var(--accent)' : 'var(--done)');
+      var stroke = p.open ? (p.ours ? 'var(--accent)' : 'var(--done)') : 'var(--surface)';
+      if (p.h <= ymax) {
+        o += '<circle data-pi="' + idx + '" cx="' + p._x.toFixed(1) + '" cy="' + p._y.toFixed(1) + '" r="5" fill="' + fill + '" stroke="' + stroke + '" stroke-width="2"/>';
+      } else {
+        o += '<path data-pi="' + idx + '" d="M' + p._x.toFixed(1) + ' ' + (p._y - 6).toFixed(1) + 'l6 10h-12z" fill="' + fill + '" stroke="' + stroke + '" stroke-width="2" stroke-linejoin="round"/>';
+      }
+    });
+    o += '<rect class="hit" x="' + m.l + '" y="' + m.t + '" width="' + iw + '" height="' + ih + '"/></svg>';
+    host.innerHTML = o;
+    var svg = host.querySelector('svg'), hit = svg.querySelector('.hit');
+    var marks = svg.querySelectorAll('[data-pi]');
+    hit.addEventListener('pointermove', function (ev) {
+      var r = svg.getBoundingClientRect(), scale = r.width / W || 1;
+      var px = (ev.clientX - r.left) / scale, py = (ev.clientY - r.top) / scale;
+      var best = -1, bd = 18 * 18;
+      pts.forEach(function (p, idx) {
+        var dx = p._x - px, dy = p._y - py, dist = dx * dx + dy * dy;
+        if (dist < bd) { bd = dist; best = idx; }
+      });
+      if (best < 0) { pHideTip(); return; }
+      var p = pts[best];
+      for (var q = 0; q < marks.length; q++) marks[q].setAttribute('opacity', (+marks[q].getAttribute('data-pi') === best) ? '1' : '.45');
+      var html = '<div class="ct-date">#' + esc(p.n) + ' — ' + esc(p.t) + '</div>' +
+        '<span class="ct-row">открыт<b>' + esc(fmtDayShort(+p.c)) + '</b></span>' +
+        '<span class="ct-row">' + (p.open ? 'ещё открыт, ждёт' : 'ждал мёржа') + '<b>' + pFmt(p.h, 1) + ' ч</b></span>' +
+        '<div class="ct-extra">' + (p.ours ? 'из этой очереди' : 'другая сессия') + '</div>';
+      pShowTip(html, ev.clientX, ev.clientY);
+    });
+    hit.addEventListener('pointerleave', function () {
+      pHideTip();
+      for (var q = 0; q < marks.length; q++) marks[q].removeAttribute('opacity');
+    });
+  }
+
+  function mountCharts(root) {
+    (root || document).querySelectorAll('[data-chart]').forEach(function (el) {
+      var spec = CHART_SPECS[el.dataset.chart];
+      if (!spec) return;
+      spec.host = el;
+      if (spec.kind === 'bars') renderBars(el, spec);
+      else if (spec.kind === 'scatter') renderScatter(el, spec);
+      else renderLine(el, spec);
+    });
+  }
+  var chartResizeTimer = 0;
+  window.addEventListener('resize', function () {
+    clearTimeout(chartResizeTimer);
+    chartResizeTimer = setTimeout(function () {
+      if (['dashboard', 'metrics', 'work', 'epochs'].indexOf(state.page) === -1) return;
+      if (document.hidden) return;
+      renderAll();
+    }, 180);
+  });
+
+  /* ── сборка графиков «Хода работ» на живых данных ── */
+  function ownerChartData(range) {
+    var past = range.n, t0 = range.days[0];
+    var createdStamps = LIVE.items.map(function (doc) { return doc.createdAt || parseYmd((doc.data || {}).added); }).filter(Boolean);
+    var answered = answersInfo();
+    var createdDays = createdStamps.map(function (x) { return pDayOf(x); }).filter(Boolean);
+    var doneDays = answered.map(function (a) { return pDayOf(a.at); }).filter(Boolean);
+    var added = [], done = [];
+    for (var i = 0; i < past; i++) {
+      var dayEnd = range.days[i] + DAY - 1;
+      added.push(pCountLE(createdDays, dayEnd));
+      done.push(pCountLE(doneDays, dayEnd));
+    }
+    var perDay = pDailyCounts(createdStamps, t0, past);
+    var dated = pDatedCount(createdStamps);
+    var med = dated >= 7 ? pMedianForecast(perDay, 14, 30) : null;
+    var days = range.days.slice();
+    if (med) for (var k = 1; k <= 30; k++) days.push(range.days[past - 1] + k * DAY);
+    var addedExt = added.concat(med ? days.slice(past).map(function () { return null; }) : []);
+    var doneExt = done.concat(med ? days.slice(past).map(function () { return null; }) : []);
+    var perDayExt = perDay.concat(med ? days.slice(past).map(function () { return null; }) : []);
+    var medVals = med ? perDay.slice().concat(perDay.map(function () { return null; })) : null;
+    if (med) {
+      medVals = [];
+      for (var m = 0; m < perDay.length; m++) medVals.push(null);
+      medVals = medVals.concat(med.slice(perDay.length));
+    }
+    var todayIdx = -1;
+    for (var j = 0; j < days.length; j++) if (startOfDay(days[j]) === startOfDay(Date.now())) todayIdx = j;
+    return {
+      past: past, days: days, added: addedExt, done: doneExt, perDay: perDayExt, medVals: medVals,
+      todayIdx: todayIdx, total: added[past - 1] || 0, closed: done[past - 1] || 0, dated: dated,
+      summary: { total: added[past - 1] || 0, done: done[past - 1] || 0 },
+    };
+  }
+  function ownerChartHtml(range) {
+    var d = ownerChartData(range);
+    var spec = {
+      kind: 'line', label: 'Очередь задач по дням: поставлено и закрыто нарастающим итогом; справа — пунктов за день и медиана с прогнозом на месяц',
+      days: d.days, todayIdx: d.todayIdx, title: 'всего', height: 240,
+      series: [
+        { name: 'Поставлено', color: 'var(--accent)', vals: d.added },
+        { name: 'Закрыто', color: 'var(--done)', vals: d.done, area: true }
+      ],
+      right: {
+        title: 'в день',
+        series: [
+          { name: 'За день', color: 'var(--deploy)', vals: d.perDay }
+        ].concat(d.medVals ? [{ name: 'Медиана', color: 'var(--deploy)', vals: d.medVals, dash: true }] : [])
+      },
+      extra: function (j) {
+        if (j >= d.past) return 'прогноз: медиана последних 14 дн.';
+        var w = d.added[j] - d.done[j];
+        return w ? 'ждут вас: ' + w : 'очередь пуста';
+      }
+    };
+    return chartHost(spec);
+  }
+  function ownerChartLegend(range) {
+    var d = ownerChartData(range);
+    return chartLegend([
+      { t: 'Поставлено вам', c: 'var(--accent)' },
+      { t: 'Закрыто вами', c: 'var(--done)' },
+      { t: 'Поставлено за день (правая ось)', c: 'var(--deploy)' },
+      d.medVals ? { t: 'Медиана за 14 дн. и прогноз на 30 дн. (правая ось)', c: 'var(--deploy)', dash: true }
+        : { t: 'Медиана и прогноз: мало данных — дата есть у ' + d.dated + ', нужно хотя бы 7' }
+    ]);
+  }
+
+  function planChartData() {
+    var today = startOfDay(Date.now());
+    var rows = workRows();
+    var wp = rows.map(function (w) { return w.data || {}; }).filter(function (d) { return d.planEnd || d.planStart; });
+    if (!wp.length) return null;
+    var start = today, planFin = today;
+    wp.forEach(function (d) {
+      [parseYmd(d.planStart), parseYmd(d.planEnd), parseYmd(d.start), parseYmd(d.end)].forEach(function (x) { if (x && x < start) start = x; });
+      var pe = parseYmd(d.planEnd);
+      if (pe && pe > planFin) planFin = pe;
+    });
+    var past = Math.max(1, Math.round((today - start) / DAY) + 1);
+    var endDates = wp.map(function (d) { return parseYmd(d.end); }).filter(Boolean);
+    var dated = pDatedCount(wp.map(function (d) { return d.end; }));
+    var enough = dated >= 7;
+    var perDay = pDailyCounts(wp.map(function (d) { return d.end; }), start, past);
+    var total = wp.length;
+    var done = wp.filter(function (d) { return d.status === 'done' && parseYmd(d.end) && parseYmd(d.end) <= today; }).length;
+    var left = total - done;
+    var rate = enough ? pMeanForecast(perDay, 14, 0)[past - 1] : 0;
+    var rp = enough ? pReplan(done, total, rate, 180) : null;
+    var finish = rp && rp.days != null ? today + rp.days * DAY : null;
+    var end = planFin > today ? planFin : today;
+    if (enough && today + 30 * DAY > end) end = today + 30 * DAY;
+    if (finish && finish > end) end = finish;
+    var days = [];
+    for (var d = start; d <= end && days.length < 400; d += DAY) days.push(d);
+    var n = days.length;
+    var plan = days.map(function (dd) { return wp.filter(function (w) { var pe = parseYmd(w.planEnd); return pe && pe <= dd; }).length; });
+    var planDay = days.map(function (dd) { return wp.filter(function (w) { var pe = parseYmd(w.planEnd); return pe && pe === dd; }).length; });
+    var fact = days.map(function (dd) { return dd > today ? null : wp.filter(function (w) { var e = parseYmd(w.end); return w.status === 'done' && e && e <= dd; }).length; });
+    var re = days.map(function (_, j) { var k = j - past + 1; return rp && k >= 0 && k < rp.vals.length ? rp.vals[k] : null; });
+    var pd = perDay.concat(days.slice(past).map(function () { return null; }));
+    var avg = enough ? pMeanForecast(perDay, 14, Math.min(30, Math.max(0, n - past))) : null;
+    if (avg) while (avg.length < n) avg.push(null);
+    var series = [
+      { name: 'План', color: 'var(--muted)', vals: plan, dash: true },
+      { name: 'Факт', color: 'var(--done)', vals: fact, area: true }
+    ];
+    if (rp && rp.vals.length > 1) series.push({ name: 'Пересчитанный план', color: 'var(--done)', vals: re, dash: true, end: finish ? 'всё к ' + fmtDayShort(finish) : 'дольше 180 дн.' });
+    var rightSeries = [{ name: 'Готово за день', color: 'var(--deploy)', vals: pd, end: '' }];
+    if (avg) rightSeries.push({ name: 'Темп', color: 'var(--deploy)', vals: avg, dash: true });
+    var gap = plan[past - 1] - fact[past - 1];
+    var note = (gap > 0 ? 'Сегодня отстаём от плана на ' + gap + ' ' + plural(gap, 'задачу', 'задачи', 'задач') + '. ' : '') +
+      (!enough ? 'Прогноз и пересчитанный план не строятся: мало данных — дата готовности есть у ' + dated + ', нужно хотя бы 7.'
+        : !left ? 'Все ' + total + ' задач с планом готовы.'
+        : !(rate > 0) ? 'За последние 14 дн. задачи не закрывались — срок по темпу не считается; осталось ' + left + ' из ' + total + '.'
+        : 'Пересчитанный план: осталось ' + left + ' из ' + total + ', темп — ' + pFmt(rate, 1) + ' в день → ' +
+          (finish ? 'всё к ' + fmtDayShort(finish) + ' (через ' + rp.days + ' дн.)' : 'дольше 180 дн.') +
+          (planFin ? '; по плану — к ' + fmtDayShort(planFin) : '') + '.');
+    return {
+      spec: {
+        kind: 'line', label: 'Задачи агентов: план и факт нарастающим итогом, пересчитанный план; справа — готово за день и средний темп',
+        days: days, todayIdx: Math.min(n - 1, past - 1), title: 'всего',
+        series: series, right: { title: 'в день', series: rightSeries },
+        extra: function (j) {
+          var p = planDay[j] ? 'по плану за день: ' + planDay[j] : '';
+          if (fact[j] == null) return p;
+          var g = plan[j] - fact[j];
+          return [p, g > 0 ? 'отстаём на ' + g + ' задач' : 'в графике'].filter(Boolean).join('\n');
+        }
+      },
+      note: note, enough: enough,
+      legend: chartLegend([
+        { t: 'По плану', c: 'var(--muted)', dash: true },
+        { t: 'Готово на деле', c: 'var(--done)' }
+      ].concat(series.length > 2 ? [{ t: 'Пересчитанный план — по темпу', c: 'var(--done)', dash: true }] : [])
+        .concat([{ t: 'Готово за день (правая ось)', c: 'var(--deploy)' }])
+        .concat(avg ? [{ t: 'Темп: среднее за 14 дн. и прогноз (правая ось)', c: 'var(--deploy)', dash: true }] : []))
+    };
+  }
+
+  function closureWeeksData(rows, t, k) {
+    var n = k || 8, now = new Date(startOfDay(t));
+    var dow = (now.getDay() + 6) % 7;
+    var ws0 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - dow);
+    var start = new Date(ws0.getFullYear(), ws0.getMonth(), ws0.getDate() - 7 * (n - 1));
+    var counts = [];
+    for (var i = 0; i < n; i++) counts.push(0);
+    rows.forEach(function (w) {
+      var d = w.data || w;
+      if (!d || d.status !== 'done') return;
+      var e = parseYmd(d.end);
+      if (!e) return;
+      var idx = Math.floor((startOfDay(e) - start.getTime()) / DAY / 7);
+      if (idx >= 0 && idx < n) counts[idx]++;
+    });
+    var total = 0; counts.forEach(function (v) { total += v; });
+    var mean = total / n, ahead = [];
+    for (var a = 0; a < 4; a++) ahead.push(mean);
+    return { from: start.getTime(), counts: counts, ahead: ahead, total: total, mean: mean, median: pMedian(counts) };
+  }
+
+
 
   function fillMemos() {
     var memos = LIVE.work.filter(function (w) { return w && w.data && w.data.kind === 'memo'; });
@@ -1653,9 +2314,11 @@
       apiFetch('/api/oq/v1/db/checks'),
       apiFetch('/api/oq/v1/db/work'),
       apiFetch('/api/oq/v1/products'),
-      apiFetch('/api/oq/v1/files/summary').catch(function () { return { items: {} }; })
+      apiFetch('/api/oq/v1/files/summary').catch(function () { return { items: {} }; }),
+      apiFetch('/api/oq/v1/prs').catch(function () { return { prs: [], error: 'нет связи' }; })
     ]).then(function (res) {
       LIVE.files = (res[4] && res[4].items) || {};
+      LIVE.prs = res[5] || { prs: [] };
       LIVE.items = (res[0] && res[0].docs) || [];
       LIVE.checks = {};
       ((res[1] && res[1].docs) || []).forEach(function (c) { LIVE.checks[c.id] = c.data || {}; });
@@ -1788,12 +2451,21 @@
     var byKind = {};
     KINDS.forEach(function (k) { byKind[k.id] = open.filter(function (it) { return it.kind === k.id; }).length; });
     var maxKind = Math.max.apply(null, KINDS.map(function (k) { return byKind[k.id] || 0; }).concat([1]));
-    var days = daysBack(14);
+    var range = periodRange();
+    var days = range.days;
     var createdStamps = LIVE.items.map(function (doc) { return doc.createdAt || parseYmd((doc.data || {}).added); });
     var created = byDayCounts(days, createdStamps);
     var answered = answersInfo();
     var closed = byDayCounts(days, answered.map(function (a) { return a.at; }));
-    var labels = days.map(fmtDayShort);
+    var flowSpec = {
+      kind: 'line', label: 'Поток задач: поступило и закрыто',
+      days: days, height: 230, todayIdx: days.indexOf(startOfDay(Date.now())),
+      series: [
+        { name: 'Поступило', color: 'var(--accent)', vals: created, area: true },
+        { name: 'Закрыто', color: 'var(--done)', vals: closed }
+      ],
+      extra: function (j) { return 'поступило: ' + created[j] + ' · закрыто: ' + closed[j]; }
+    };
     var answeredWeek = answered.filter(function (a) { return a.at >= Date.now() - 7 * DAY; });
     var avgResp = avg(answered.filter(function (a) { return a.at >= Date.now() - 30 * DAY; }).map(function (a) { return a.resp; }));
     var waitOwner = open.filter(function (it) { return it.kind === 'decision' || it.kind === 'permit' || it.kind === 'inbox'; }).length;
@@ -1811,9 +2483,8 @@
         '<div class="kpi"><div class="k">Требуют внимания</div><div class="v">' + overdue + '<small>пунктов</small></div><div class="d">дольше 2 дней или просрочены</div></div>' +
       '</div>' +
       '<div class="dgrid">' +
-        '<div class="pcard"><h3>Поток задач, 14 дней</h3><p class="sub">Поступило и закрыто по всем пунктам очереди.</p>' + svgLines([
-          { vals: created, color: 'var(--accent)', area: true }, { vals: closed, color: 'var(--done)' }
-        ], { labels: labels, label: 'Поток задач за 14 дней' }) + '<div class="legend"><span><i></i>поступило</span><span><i class="g"></i>закрыто</span></div></div>' +
+        '<div class="pcard"><h3>Поток задач, ' + range.n + ' дн.</h3><p class="sub">Поступило и закрыто по всем пунктам очереди. Наведите на график — все серии в выбранной точке.</p>' + periodBarHtml() + chartHost(flowSpec) +
+          chartLegend([{ t: 'поступило', c: 'var(--accent)' }, { t: 'закрыто', c: 'var(--done)' }]) + '</div>' +
         '<div class="pcard"><h3>Очередь по типам</h3><p class="sub">Сколько открытых пунктов в каждом разделе.</p>' +
           hbars(KINDS.map(function (k) { return { label: k.label, value: byKind[k.id] || 0, max: maxKind, cls: k.id === 'decision' ? '' : k.id === 'merge' ? 'g' : k.id === 'server' ? 'o' : k.id === 'check' ? 'r' : '' }; })) +
           '<div class="legend"><span><i></i>решения</span><span><i class="g"></i>мёржи</span><span><i class="o"></i>сервер</span><span><i class="r"></i>проверки</span></div></div>' +
@@ -1830,10 +2501,8 @@
   function kindShort(id) { for (var i = 0; i < KINDS.length; i++) if (KINDS[i].id === id) return KINDS[i].label; return id; }
 
   function liveMetricsHtml() {
-    var per = state.metricsPeriod;
-    var n = per === '7' ? 7 : per === '30' ? 30 : 14;
-    var days = daysBack(n);
-    var labels = days.map(fmtDayShort);
+    var range = periodRange();
+    var days = range.days, n = range.n;
     var createdStamps = LIVE.items.map(function (doc) { return doc.createdAt || parseYmd((doc.data || {}).added); });
     var created = byDayCounts(days, createdStamps);
     var answered = answersInfo();
@@ -1847,18 +2516,49 @@
     var overdue = overdueItems().length;
     var totalCreated = created.reduce(function (a, b) { return a + b; }, 0);
     var totalClosed = closed.reduce(function (a, b) { return a + b; }, 0);
-    var avgResp = avg(answered.filter(function (a) { return a.at >= Date.now() - n * DAY; }).map(function (a) { return a.resp; }));
+    var periodFrom = days[0], periodTo = days[n - 1] + DAY;
+    var periodAnswers = answered.filter(function (a) { return a.at >= periodFrom && a.at < periodTo; });
+    var avgResp = avg(periodAnswers.map(function (a) { return a.resp; }));
     var products = PRODUCTS.map(function (p) {
       var openCount = open.filter(function (it) { return it.product === p.id; }).length;
-      var closedCount = answered.filter(function (a) { return a.at >= Date.now() - n * DAY && a.product === p.id; }).length;
-      var avgR = avg(answered.filter(function (a) { return a.at >= Date.now() - n * DAY && a.product === p.id; }).map(function (a) { return a.resp; }));
+      var closedCount = periodAnswers.filter(function (a) { return a.product === p.id; }).length;
+      var avgR = avg(periodAnswers.filter(function (a) { return a.product === p.id; }).map(function (a) { return a.resp; }));
       var over = open.filter(function (it) { return it.product === p.id; }).filter(function (it) { return /дн/.test(it.age || '') && parseInt(it.age, 10) >= 2; }).length;
       return { p: p, open: openCount, closed: closedCount, resp: avgR, overdue: over };
     });
-    var tab = function (v, l) { return '<button class="tab" type="button" data-period="' + v + '" aria-pressed="' + String(per === v) + '">' + l + '</button>'; };
+    var flowSpec = {
+      kind: 'line', label: 'Поток задач: поступило и закрыто',
+      days: days, height: 236, todayIdx: days.indexOf(startOfDay(Date.now())),
+      series: [
+        { name: 'Поступило', color: 'var(--accent)', vals: created, area: true },
+        { name: 'Закрыто', color: 'var(--done)', vals: closed, area: true }
+      ],
+      extra: function (j) { return 'всего за день: ' + (created[j] + closed[j]) + ' · разница: ' + (created[j] - closed[j]); }
+    };
+    var respSpec = {
+      kind: 'line', label: 'Время ответа владельца, часы', days: days, height: 236,
+      dec: 1,
+      series: [{ name: 'Часы ответа', color: 'var(--deploy)', vals: respByDay, area: true }],
+      extra: function (j) {
+        if (!respByDay[j]) return '';
+        return respByDay[j] <= 4 ? 'в пределах цели ≤ 4 ч' : 'выше цели ≤ 4 ч на ' + pFmt(respByDay[j] - 4, 1) + ' ч';
+      }
+    };
+    var cumulSpec = {
+      kind: 'line', label: 'Накопительный итог закрытых',
+      days: days, height: 220,
+      series: [{ name: 'Накопительно закрыто', color: 'var(--done)', vals: cumulative(closed), area: true }],
+      extra: function (j) { return 'закрыто за день: ' + closed[j]; }
+    };
+    var ownerBlock = ownerChartHtml(range);
+    var ownerLegend = ownerChartLegend(range);
+    var plan = planChartData();
+    var planBlock = plan
+      ? '<p class="sub">' + esc(plan.note) + '</p>' + chartHost(plan.spec) + plan.legend
+      : '<div class="empty">Нет задач с планом.</div>';
     return '<div class="page-hero"><div><h2>Метрики и графики</h2>' +
-      '<p>Динамика очереди: поток задач, время ответа владельца и состав открытых пунктов. Переключите период — графики перестроятся.</p></div>' +
-      '<div class="sp"><div class="tabs">' + tab('7', '7 дней') + tab('14', '14 дней') + tab('30', '30 дней') + '</div></div></div>' +
+      '<p>Динамика очереди и конвейера на живых данных. Период — пресетом или своим диапазоном дат; наведите на график, чтобы увидеть все серии в выбранной точке.</p></div>' +
+      '<div class="sp">' + periodBarHtml() + '</div></div>' +
       '<div class="kpis">' +
         '<div class="kpi"><div class="k">Поступило за период</div><div class="v">' + totalCreated + '<small>пунктов</small></div><div class="d"><span class="up">в среднем ' + (totalCreated / Math.max(1, n)).toFixed(1) + ' в день</span></div></div>' +
         '<div class="kpi"><div class="k">Закрыто за период</div><div class="v">' + totalClosed + '<small>пунктов</small></div><div class="d">' + (totalCreated ? Math.round(totalClosed / totalCreated * 100) + '% от поступивших' : '—') + '</div></div>' +
@@ -1866,12 +2566,14 @@
         '<div class="kpi"><div class="k">Открыто сейчас</div><div class="v">' + open.length + '<small>пунктов</small></div><div class="d">из них ' + overdue + ' требуют внимания</div></div>' +
       '</div>' +
       '<div class="dgrid">' +
-        '<div class="pcard"><h3>Поток: поступило и закрыто</h3><p class="sub">По всей очереди, ' + esc(per) + ' дней.</p>' + svgLines([
-          { vals: created, color: 'var(--accent)', area: true }, { vals: closed, color: 'var(--done)' }
-        ], { labels: labels, label: 'Поток задач' }) + '<div class="legend"><span><i></i>поступило</span><span><i class="g"></i>закрыто</span></div></div>' +
-        '<div class="pcard"><h3>Время ответа владельца</h3><p class="sub">Часы от постановки до ответа, по дням.</p>' + svgLines([
-          { vals: respByDay, color: 'var(--deploy)', area: true }
-        ], { labels: labels, label: 'Время ответа владельца' }) + '<div class="legend"><span><i class="o"></i>часы</span><span>цель ≤ 4 ч</span></div></div>' +
+        '<div class="pcard"><h3>Поток: поступило и закрыто</h3><p class="sub">По всей очереди, ' + esc(range.preset === 'custom' ? range.from + ' – ' + range.to : range.n + ' дней') + '.</p>' + chartHost(flowSpec) +
+          chartLegend([{ t: 'поступило', c: 'var(--accent)' }, { t: 'закрыто', c: 'var(--done)' }]) + '</div>' +
+        '<div class="pcard"><h3>Время ответа владельца</h3><p class="sub">Часы от постановки до ответа, по дням; цель — не больше 4 ч.</p>' + chartHost(respSpec) +
+          chartLegend([{ t: 'часы ответа', c: 'var(--deploy)' }, { t: 'цель ≤ 4 ч' }]) + '</div>' +
+      '</div>' +
+      '<div class="dgrid">' +
+        '<div class="pcard"><h3>Ваша очередь по дням</h3><p class="sub">Нарастающим итогом: поставлено вам и закрыто вами; справа — сколько пришло за день, медиана за 14 дней и прогноз на 30 дней.</p>' + ownerBlock + ownerLegend + '</div>' +
+        '<div class="pcard"><h3>Задачи агентов: план и факт</h3><p class="sub">Нарастающим итогом по строкам плана; пунктир от сегодня — пересчитанный план по темпу за 14 дней.</p>' + planBlock + '</div>' +
       '</div>' +
       '<div class="dgrid">' +
         '<div class="pcard"><h3>Метрики по продуктам</h3><p class="sub">Открытые пункты, закрытые за период и среднее время ответа.</p>' +
@@ -1885,8 +2587,7 @@
         '<div class="pcard"><h3>Закрыто по продуктам</h3><p class="sub">Доля продуктов в закрытых пунктах за период.</p>' +
           donutHtml(PRODUCTS.map(function (p, i) { return { label: p.name, value: products[i] ? products[i].closed : 0, color: ['var(--accent)', 'var(--done)', 'var(--deploy)'][i % 3] }; }), 'закрыто') + '</div>' +
         '<div class="pcard"><h3>Накопительный итог закрытых</h3><p class="sub">Сколько закрыто с начала периода.</p>' +
-          svgLines([{ vals: cumulative(closed), color: 'var(--done)', area: true }], { labels: labels, label: 'Накопительный итог закрытых' }) +
-          '<div class="legend"><span><i class="g"></i>накопительно</span></div></div>' +
+          chartHost(cumulSpec) + chartLegend([{ t: 'накопительно', c: 'var(--done)' }]) + '</div>' +
       '</div>';
   }
 
@@ -1902,8 +2603,9 @@
     workRows().forEach(function (w) {
       var d = w.data || {};
       var ver = d.ver || 'outside';
-      var g = groups[ver] || (groups[ver] = { ver: ver, done: 0, total: 0, late: 0, titles: [], end: 0 });
+      var g = groups[ver] || (groups[ver] = { ver: ver, done: 0, total: 0, late: 0, due: 0, titles: [], end: 0 });
       g.total++;
+      if (parseYmd(d.planEnd) && parseYmd(d.planEnd) <= Date.now()) g.due++;
       if (d.status === 'done') { g.done++; if (g.titles.length < 4) g.titles.push(d.title); if (d.end) g.end = Math.max(g.end, parseYmd(d.end)); }
       else if (parseYmd(d.planEnd) && parseYmd(d.planEnd) < Date.now()) g.late++;
     });
@@ -1931,44 +2633,154 @@
 
   function liveWorkHtml() {
     var rows = workRows();
-    var vmap = workTracks();
+    var now = Date.now(), today = startOfDay(now);
     var open = rows.filter(function (w) { return w.data.status !== 'done'; });
-    var overdue = open.filter(function (w) { var d = parseYmd(w.data.planEnd); return d && d < Date.now(); });
+    var overdue = open.filter(function (w) { var d = parseYmd(w.data.planEnd); return d && d < today; });
     var weeks = weeksBack(8);
     var weekLabels = weeks.map(fmtDayShort);
     var weeklyDone = weeks.map(function (w0) { return rows.filter(function (w) { var e = parseYmd(w.data.end); return w.data.status === 'done' && e >= w0 && e < w0 + 7 * DAY; }).length; });
-    var planCum = weeks.map(function (w0) { return rows.filter(function (w) { var e = parseYmd(w.data.planEnd); return e && e < w0 + 7 * DAY; }).length; });
-    var factCum = weeks.map(function (w0) { return rows.filter(function (w) { var e = parseYmd(w.data.end); return w.data.status === 'done' && e && e < w0 + 7 * DAY; }).length; });
-    var doneWeek = rows.filter(function (w) { var e = parseYmd(w.data.end); return w.data.status === 'done' && e >= Date.now() - 7 * DAY; }).length;
-    var tracks = {};
-    rows.forEach(function (w) { var t = w.data.track || '—'; tracks[t] = (tracks[t] || 0) + (w.data.status === 'done' ? 0 : 1); });
-    var trackRows = Object.keys(tracks).map(function (k) { return { label: vmap[k] || k, value: tracks[k] }; }).filter(function (x) { return x.value > 0; }).sort(function (a, b) { return b.value - a.value; }).slice(0, 8);
-    var maxT = Math.max.apply(null, trackRows.map(function (x) { return x.value; }).concat([1]));
+    var doneWeek = rows.filter(function (w) { var e = parseYmd(w.data.end); return w.data.status === 'done' && e >= now - 7 * DAY; }).length;
     var versions = liveVersions();
     var vOrder = versionOrder(versions);
     var lastDone = vOrder.filter(function (k) { return k !== 'outside' && versions[k].done > 0; }).slice(-1)[0] || 'v0';
+    var range = periodRange();
+
+    var ownerBlock = ownerChartHtml(range);
+    var ownerLegend = ownerChartLegend(range);
+    var plan = planChartData();
+    var planBlock = plan
+      ? '<p class="sub">' + esc(plan.note) + '</p>' + chartHost(plan.spec) + plan.legend
+      : '<div class="empty">Нет задач с планом.</div>';
+
+    var wk = closureWeeksData(rows, now, 8);
+    var forecastLabels = [];
+    for (var f = 1; f <= wk.ahead.length; f++) forecastLabels.push(fmtDayShort(weeks[weeks.length - 1] + f * 7 * DAY));
+    var paceLabels = weekLabels.concat(forecastLabels);
+    var paceSpec = {
+      kind: 'bars', label: 'Закрытые строки плана по неделям за 8 недель и прогноз по среднему темпу',
+      labels: paceLabels, height: 220,
+      series: [
+        { name: 'Закрыто строк', color: 'var(--done)', vals: wk.counts.concat(wk.ahead.map(function () { return null; })) },
+        { name: 'Прогноз', color: 'var(--deploy)', forecast: true, vals: wk.counts.map(function () { return null; }).concat(wk.ahead) }
+      ],
+      extra: function (j) {
+        if (j < wk.counts.length) return 'неделя с ' + paceLabels[j];
+        return 'прогноз: средний темп за 8 недель — ' + pFmt(wk.mean, 1) + ' строк в неделю';
+      }
+    };
+
+    var prSrc = LIVE.prs;
+    var prBlock, prKpi = '—';
+    if (!prSrc) {
+      prBlock = '<div class="empty">Загружаю PR из GitHub…</div>';
+    } else if (prSrc.none) {
+      prBlock = '<div class="empty">PR другого продукта — источник только у HR.</div>';
+    } else if (prSrc.error) {
+      prBlock = '<div class="empty">Нет данных GitHub: ' + esc(prSrc.error) + '</div>';
+    } else {
+      var pr = pPrPoints(Array.isArray(prSrc.prs) ? prSrc.prs : [], now);
+      prKpi = pr.median ? pFmt(pr.median, 1) : '—';
+      if (!pr.pts.length) {
+        prBlock = '<div class="empty">За 7 дней PR не было.</div>';
+      } else {
+        var sc = pPrCap(pr.pts);
+        var x0 = Math.min.apply(null, pr.pts.map(function (p) { return pDayOf(p.c.getTime()); }));
+        var scatterSpec = {
+          kind: 'scatter', label: 'Время от открытия PR до мёржа, часы; шкала до 36 ч, дольше — на верхней линии',
+          points: pr.pts, yMax: sc.ymax, over: sc.over, height: 240, x0: x0, x1: today + DAY
+        };
+        prBlock = chartHost(scatterSpec) + chartLegend([
+          { t: 'PR из этой очереди', c: 'var(--done)' },
+          { t: 'PR других сессий', c: 'var(--accent)' },
+          sc.over ? { t: '▲ дольше 36 ч — на верхней линии' } : null
+        ]);
+      }
+    }
+
+    var lateRows = overdue.map(function (w) {
+      var pe = parseYmd(w.data.planEnd);
+      return { title: String(w.data.title || w.id), days: Math.max(1, Math.round((today - pe) / DAY)) };
+    }).sort(function (a, b) { return b.days - a.days; });
+    var maxLate = Math.max.apply(null, lateRows.map(function (x) { return x.days; }).concat([1]));
+    var lagBlock = lateRows.length
+      ? hbars(lateRows.slice(0, 10).map(function (x) { return { label: x.title, value: x.days, max: maxLate, cls: 'r' }; }))
+      : '<div class="empty">Открытых задач позже плана нет.</div>';
+
+    var tqDoc = LIVE.work.filter(function (w) { return w.id === 'task-queue' && w.data && w.data.kind === 'taskqueue'; })[0];
+    var tqBlock = tqDoc
+      ? (function () {
+          var v = tqDoc.data.version, items = Array.isArray(tqDoc.data.items) ? tqDoc.data.items.slice(0, 8) : [];
+          var head = v && v.number
+            ? '<div class="set-row2"><span>Номер версии Lavaeon</span><span class="ver-badge g">' + esc(v.number) + '</span></div>'
+            : '<div class="empty">Версионирование не задано.</div>';
+          var list = items.length ? '<table class="tbl"><thead><tr><th class="num">#</th><th>Карточка</th><th class="num">Вес</th><th>Срок</th></tr></thead><tbody>' +
+            items.map(function (c, i) { return '<tr><td class="num">' + (i + 1) + '</td><td>' + esc((c.key || '') + ' ' + (c.t || '')) + '</td><td class="num">' + esc(String(c.w == null ? '—' : c.w)) + '</td><td class="num">' + (c.due ? esc(fmtDayShort(parseYmd(c.due))) : '—') + '</td></tr>'; }).join('') +
+            '</tbody></table>' : '<div class="empty">Открытых карточек в очереди нет.</div>';
+          return head + list;
+        })()
+      : '<div class="empty">Очередь задач ещё не пересчитана — документ work/task-queue.</div>';
+
+    var cardTotals = { closed: 0, review: 0, open: 0 };
+    rows.forEach(function (w) {
+      var cs = (w.data && w.data.cards) || w.cards || [];
+      cs.forEach(function (c) {
+        if (!c) return;
+        if (c.closed || /^(закрыто|выполненные|завершённые|done|closed)$/i.test(String(c.st || ''))) cardTotals.closed++;
+        else if (/^(на ревью|in-review)$/i.test(String(c.st || ''))) cardTotals.review++;
+        else cardTotals.open++;
+      });
+    });
+    var totalCards = cardTotals.closed + cardTotals.review + cardTotals.open;
+    var cardsBlock = totalCards
+      ? chartLegend([{ t: 'закрыто', c: 'var(--done)' }, { t: 'на ревью', c: 'var(--deploy)' }, { t: 'открыто', c: 'var(--muted)' }]) +
+        hbars([
+          { label: 'закрыто', value: cardTotals.closed, max: totalCards, cls: 'g' },
+          { label: 'на ревью', value: cardTotals.review, max: totalCards, cls: 'o' },
+          { label: 'открыто', value: cardTotals.open, max: totalCards, cls: '' }
+        ])
+      : '<div class="empty">К задачам агентов карточки t-boards ещё не прикреплены.</div>';
+
     return '<div class="page-hero"><div><h2>Ход работ</h2>' +
-      '<p>Разрез по вашей очереди и плану: сколько времени забирает очередь, как идёт план, сколько строк просрочено и по каким версиям.</p></div>' +
-      '<div class="sp"><button class="btn" type="button" data-nav-jump="epochs">Эпохи и версии</button><button class="btn" type="button" data-nav-jump="metrics">Метрики</button></div></div>' +
+      '<p>Разрез по вашей очереди и плану: очередь по дням, план и факт, версии, фазы, PR и отставание. Все графики интерактивны — наведите на них, чтобы увидеть все серии в точке.</p></div>' +
+      '<div class="sp">' + periodBarHtml() + '</div></div>' +
       '<div class="kpis">' +
         '<div class="kpi"><div class="k">Открыто строк плана</div><div class="v">' + open.length + '<small>строк</small></div><div class="d">из ' + rows.length + ' в плане</div></div>' +
         '<div class="kpi"><div class="k">Закрыто за неделю</div><div class="v">' + doneWeek + '<small>строк</small></div><div class="d">по дате закрытия</div></div>' +
         '<div class="kpi"><div class="k">Просрочено</div><div class="v">' + overdue.length + '<small>строк</small></div><div class="d">срок прошёл, работа идёт</div></div>' +
+        '<div class="kpi"><div class="k">Медиана ожидания мёржа</div><div class="v">' + prKpi + '<small>ч</small></div><div class="d">за 7 дней</div></div>' +
         '<div class="kpi"><div class="k">Версий в плане</div><div class="v">' + (vOrder.filter(function (k) { return k !== 'outside'; }).length) + '<small>версий</small></div><div class="d">последняя с работой: ' + esc(lastDone) + '</div></div>' +
       '</div>' +
       '<div class="dgrid">' +
-        '<div class="pcard"><h3>Закрыто за неделю</h3><p class="sub">Строки плана, закрытые за 8 недель.</p>' +
-          svgColumns(weeklyDone, weekLabels, { color: 'var(--done)', label: 'Закрыто по неделям' }) +
-          '<div class="legend"><span><i class="g"></i>закрыто</span></div></div>' +
-        '<div class="pcard"><h3>План и факт</h3><p class="sub">Накопительно: сколько строк плана должно быть закрыто и сколько закрыто.</p>' +
-          svgLines([{ vals: planCum, color: 'var(--muted)' }, { vals: factCum, color: 'var(--done)', area: true }], { labels: weekLabels, label: 'План и факт' }) +
-          '<div class="legend"><span><i style="background:var(--muted)"></i>план</span><span><i class="g"></i>факт</span></div></div>' +
+        '<div class="pcard"><h3>Ваша очередь по дням</h3><p class="sub">Нарастающим итогом: поставлено вам и закрыто вами; справа — сколько пришло за день, медиана и прогноз.</p>' + ownerBlock + ownerLegend + '</div>' +
+        '<div class="pcard"><h3>Задачи агентов: план и факт</h3><p class="sub">Нарастающим итогом: пунктир — план, сплошная — факт; от сегодня — пересчитанный план по темпу за 14 дней.</p>' + planBlock + '</div>' +
+      '</div>' +
+      '<div class="dgrid">' +
+        '<div class="pcard"><h3>Закрыто за неделю</h3><p class="sub">Строки плана, закрытые за 8 недель; пунктирные столбцы — прогноз по среднему темпу (за 8 недель: ' + pFmt(wk.mean, 1) + ' строк/нед).</p>' +
+          chartHost(paceSpec) + chartLegend([{ t: 'закрыто строк', c: 'var(--done)' }, { t: 'прогноз: средний темп за 8 недель', c: 'var(--deploy)', dash: true }]) + '</div>' +
+        '<div class="pcard"><h3>Сколько PR ждали мёржа</h3><p class="sub">Каждая точка — PR: когда открыт и сколько часов прошло до мёржа. Пустой кружок — ещё открыт. Шкала до 36 ч.</p>' + prBlock + '</div>' +
       '</div>' +
       '<div class="dgrid">' +
         '<div class="pcard"><h3>План и факт по версиям</h3><p class="sub">Сделано, открыто и просрочено по номерам версий.</p>' + stackHtml(liveStackVersions(), VER_LEGEND) + '</div>' +
-        '<div class="pcard"><h3>Открытые строки по трекам</h3><p class="sub">Где сейчас лежит незакрытая работа.</p>' +
-          hbars(trackRows.map(function (x, i) { return { label: x.label, value: x.value, max: maxT, cls: ['', 'g', 'o', 'r'][i % 4] }; })) + '</div>' +
-      '</div>';
+        '<div class="pcard"><h3>Отставание от плана</h3><p class="sub">Открытые строки позже плана, дней.</p>' + lagBlock + '</div>' +
+      '</div>' +
+      '<div class="dgrid">' +
+        '<div class="pcard"><h3>Карточки t-boards в плане</h3><p class="sub">Сколько карточек прикреплено к строкам плана и сколько из них закрыто.</p>' + cardsBlock + '</div>' +
+        '<div class="pcard"><h3>Очередь задач и номер версии</h3><p class="sub">a — глобальная версия, b — фичи плана, c — вне плана, d — баги. Пересчёт в 00:00 и 12:00 без ИИ.</p>' + tqBlock + '</div>' +
+      '</div>' +
+      (function () {
+        var repRows = rows.slice(0, 40).map(function (w) {
+          var d = w.data, st = d.status || 'planned';
+          var pe = parseYmd(d.planEnd), ee = parseYmd(d.end);
+          var lag = pe && st !== 'done' && today > pe ? Math.round((today - pe) / DAY) : (pe && ee ? Math.round((ee - pe) / DAY) : null);
+          return '<tr><td>' + esc(String(d.title || w.id)) + (d.milestone ? ' ◆' : '') + '</td><td><span class="st">' + esc(ST_LABEL[st] || st) + '</span></td>' +
+            '<td class="num">' + (pe ? esc(fmtDayShort(pe)) : '—') + '</td><td class="num">' + (ee ? esc(fmtDayShort(ee)) : '—') + '</td>' +
+            '<td class="num' + (lag > 0 ? ' is-late' : '') + '">' + (lag == null ? '—' : (lag > 0 ? '+' : lag < 0 ? '−' : '') + Math.abs(lag)) + '</td>' +
+            '<td>' + esc(String(d.note || '').slice(0, 120)) + '</td></tr>';
+        }).join('');
+        return '<div class="pcard"><h3>Отчёт по строкам плана</h3><p class="sub">Статус, план, факт и отклонение в днях.</p>' +
+          '<table class="tbl"><thead><tr><th>Задача</th><th>Статус</th><th class="num">План</th><th class="num">Факт</th><th class="num">Откл., дн.</th><th>Заметка</th></tr></thead><tbody>' +
+          (repRows || '<tr><td colspan="6" class="empty">Строк плана нет.</td></tr>') + '</tbody></table></div>';
+      })();
   }
 
   function liveRoadmapHtml() {
@@ -2042,10 +2854,20 @@
         '<div class="meta"><span>' + pct + '% версии</span></div></div>';
     }).join('');
     var weeks = weeksBack(8);
-    var pace = weeks.map(function (w0) { return workRows().filter(function (w) { var e = parseYmd(w.data.end); return w.data.status === 'done' && e >= w0 && e < w0 + 7 * DAY; }).length; });
-    var avgPace = avg(pace);
-    var forecast = [Math.round(avgPace), Math.round(avgPace)];
-    var paceLabels = weeks.map(fmtDayShort).concat(['прогноз']);
+    var paceData = closureWeeksData(workRows(), Date.now(), 8);
+    var avgPace = paceData.mean;
+    var forecastLabels = [];
+    for (var fp = 1; fp <= paceData.ahead.length; fp++) forecastLabels.push(fmtDayShort(weeks[weeks.length - 1] + fp * 7 * DAY));
+    var paceLabels = weeks.map(fmtDayShort).concat(forecastLabels);
+    var paceSpec = {
+      kind: 'bars', label: 'Темп за 8 недель и прогноз по среднему темпу',
+      labels: paceLabels, height: 220,
+      series: [
+        { name: 'Закрыто строк', color: 'var(--accent)', vals: paceData.counts.concat(paceData.ahead.map(function () { return null; })) },
+        { name: 'Прогноз', color: 'var(--muted)', forecast: true, vals: paceData.counts.map(function () { return null; }).concat(paceData.ahead) }
+      ],
+      extra: function (j) { return j < paceData.counts.length ? 'неделя с ' + paceLabels[j] : 'прогноз: средний темп ' + pFmt(avgPace, 1) + ' строк/нед'; }
+    };
     var phaseRows = phases.map(function (ph) {
       var g = versions[ph.ver] || { done: 0, total: 0 };
       var pct = g.total ? Math.round(g.done / g.total * 100) : 0;
@@ -2067,15 +2889,15 @@
       '<div class="kpis">' +
         '<div class="kpi"><div class="k">Версий в плане</div><div class="v" style="font-size:18px">' + listOrder.filter(function (k) { return k !== 'outside'; }).length + '</div><div class="d">версий с работой</div></div>' +
         '<div class="kpi"><div class="k">Фаз-выпусков</div><div class="v" style="font-size:18px">' + phases.length + '</div><div class="d">из плана фаз и версий</div></div>' +
-        '<div class="kpi"><div class="k">Темп за 8 недель</div><div class="v">' + (avgPace ? avgPace.toFixed(1) : '0') + '<small>строк/нед</small></div><div class="d">прогноз ' + (forecast[0]) + '</div></div>' +
+        '<div class="kpi"><div class="k">Темп за 8 недель</div><div class="v">' + (avgPace ? avgPace.toFixed(1) : '0') + '<small>строк/нед</small></div><div class="d">прогноз ' + pFmt(avgPace, 1) + '</div></div>' +
         '<div class="kpi"><div class="k">Последняя версия с работой</div><div class="v" style="font-size:18px">' + esc(lastVer || '—') + '</div><div class="d">' + (lastG ? lastG.done + ' из ' + lastG.total + ' строк' : 'нет данных') + '</div></div>' +
       '</div>' +
       '<div class="dgrid3">' + (phaseCards || '<div class="empty">План фаз и версий ещё не заведён.</div>') + '</div>' +
       '<div class="dgrid">' +
         '<div class="pcard"><h3>Фазы-выпуски</h3><p class="sub">Фаза плана и её выпуск: сколько строк закрыто по версии.</p>' + (phaseRows || '<div class="empty">Фаз в плане нет.</div>') + '</div>' +
         '<div class="pcard"><h3>Темп за 8 недель и прогноз</h3><p class="sub">Закрытые строки плана по неделям; пунктир — прогноз по среднему темпу.</p>' +
-          svgColumns(pace, paceLabels, { color: 'var(--accent)', forecast: forecast, forecastColor: 'var(--muted)', label: 'Темп за 8 недель и прогноз' }) +
-          '<div class="legend"><span><i></i>факт</span><span><i style="background:transparent;border:1px solid var(--muted)"></i>прогноз</span></div></div>' +
+          chartHost(paceSpec) +
+          chartLegend([{ t: 'факт', c: 'var(--accent)' }, { t: 'прогноз: средний темп за 8 недель', c: 'var(--muted)', dash: true }]) + '</div>' +
       '</div>' +
       '<div class="pcard"><h3>Версии: план и факт</h3><p class="sub">Даты прогноза — из плана фаз и версий.</p>' +
         '<table class="tbl"><thead><tr><th>Версия</th><th>Прогноз</th><th class="num">Сделано</th><th class="num">Открыто</th><th class="num">Просрочено</th><th>Что вошло</th></tr></thead><tbody>' +
