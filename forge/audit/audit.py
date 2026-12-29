@@ -394,7 +394,7 @@ def main(argv=None) -> int:
                 raise ValueError("--days must be non-negative")
             cutoff = int(log.clock()) - args.days * 86400
             print(json.dumps({"pruned": log.prune(cutoff)}))
-    except (ValueError, TypeError, json.JSONDecodeError) as e:
+    except (ValueError, TypeError, json.JSONDecodeError, OSError, sqlite3.Error) as e:
         print(f"forge audit: {e}", file=sys.stderr)
         return 2
     return 0
