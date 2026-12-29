@@ -3,7 +3,7 @@
 export function parseMentionIds(content: string | null | undefined): string[] {
   if (!content) return [];
   const ids = new Set<string>();
-  const re = /<kaneo-mention[^>]*\bid="([^"]+)"/gi;
+  const re = /<kaneo-mention\b[^>]*?\sid="([^"]+)"/gi;
   for (let m = re.exec(content); m !== null; m = re.exec(content)) {
     if (m[1]) ids.add(m[1]);
   }
