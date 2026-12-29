@@ -147,6 +147,10 @@ class UXTest(unittest.TestCase):
             urllib.request.urlopen(req, timeout=5)
         self.assertEqual(ctx.exception.code, 405)
 
+    def test_main_reports_bad_config(self):
+        missing = os.path.join(self.tmp.name, "missing.json")
+        self.assertEqual(ux.main(["--state", os.path.join(self.tmp.name, "state2"), "--config", missing]), 2)
+
     def test_render_helpers_escape_and_handle_empty(self):
         data = {"total": 0, "recent_24h": 0, "events": [], "bots": [], "actions": [], "active_tokens": 0,
                 "queue_active": 0, "checks_total": 0, "checks_bad": 0, "agents": [], "generated_at": "now"}

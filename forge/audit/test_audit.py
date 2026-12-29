@@ -132,6 +132,16 @@ class AuditLogTest(unittest.TestCase):
         other.record("mcp.call", session="SCO-9")
         self.assertEqual([x["seq"] for x in self._mirror_lines()], [1, 2])
 
+    def test_cli_bad_state_path_is_clean_error(self):
+        script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "audit.py")
+        blocker = os.path.join(self.tmp.name, "file")
+        with open(blocker, "w", encoding="utf-8") as f:
+            f.write("x")
+        r = subprocess.run([sys.executable, script, "--state", os.path.join(blocker, "state"), "query"],
+                           capture_output=True, text=True, timeout=20)
+        self.assertEqual(r.returncode, 2)
+        self.assertNotIn("Traceback", r.stderr)
+
     def test_cli_roundtrip(self):
         script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "audit.py")
         cmd = [sys.executable, script, "--state", self.state]
