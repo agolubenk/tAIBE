@@ -12,6 +12,7 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import tools_guard  # noqa: F401 — без eval/tools (выгрузка только eval/nerve) модуль пропускается
 import relay_beat as m  # noqa: E402
 import sessions_feed  # noqa: E402
 from journal import read_from  # noqa: E402

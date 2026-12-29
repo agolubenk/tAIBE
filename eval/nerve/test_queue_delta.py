@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import tools_guard  # noqa: F401 — без eval/tools (выгрузка только eval/nerve) модуль пропускается
 import sources  # noqa: E402
 from journal import read_from  # noqa: E402
 from test_queue_poll import TOKEN, QueueCtx, _item  # noqa: E402

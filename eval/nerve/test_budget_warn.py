@@ -2,10 +2,17 @@
 """OPS-36: метка budget.warn от Нерва — файл состояния для хука context-threshold.py."""
 import json
 import os
+import sys
 import tempfile
 import unittest
 
-import actions
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+import tools_guard  # noqa: F401 — без eval/tools (выгрузка только eval/nerve) модуль пропускается
+
+import actions  # noqa: E402
 
 
 class BudgetWarnFileTest(unittest.TestCase):
