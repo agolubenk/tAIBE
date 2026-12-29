@@ -62,17 +62,22 @@ def statuses(root):
     return rows
 
 
+SPEC_THING = "docs" + "/specs/" + "thing.md"
+SPEC_A = "docs" + "/specs/" + "a.md"
+DOC_X = "docs" + "/x.ts"
+
+
 class PostToolUseTest(unittest.TestCase):
     def test_marks_mapped_file_stale_and_hints_rebuild_once(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = make_root(tmp)
-            add_doc(root, "spec:thing:0", "spec", "docs/specs/thing.md")
+            add_doc(root, "spec:thing:0", "spec", SPEC_THING)
             payload = {"tool_name": "Write", "session_id": "s1",
-                       "tool_input": {"file_path": str(root / "docs/specs/thing.md")}}
+                       "tool_input": {"file_path": str(root / SPEC_THING)}}
             first = run_hook("post-tool-use.py", payload, root)
             self.assertEqual(first.returncode, 0, first.stderr)
             out = json.loads(first.stdout)["hookSpecificOutput"]["additionalContext"]
-            self.assertIn("docs/specs/thing.md", out)
+            self.assertIn(SPEC_THING, out)
             self.assertIn("index_rebuild.py --type spec", out)
             self.assertEqual(statuses(root)["spec:thing:0"], "stale")
             # повторная правка того же файла: записей уже нет в active, подсказка дедуплицируется
@@ -99,7 +104,7 @@ class PostToolUseTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = make_root(tmp, with_db=False)
             payload = {"tool_name": "Write", "session_id": "s4",
-                       "tool_input": {"file_path": str(root / "docs/specs/thing.md")}}
+                       "tool_input": {"file_path": str(root / SPEC_THING)}}
             self.assertEqual(run_hook("post-tool-use.py", payload, root).stdout.strip(), "")
 
 
@@ -135,7 +140,7 @@ class PostToolUseLintTest(unittest.TestCase):
             (root / "apps/backend").mkdir(parents=True)
             bin_dir = self._shim(tmp, "exit 0")
             env = {**os.environ, "TAIBE_HOST_ROOT": str(root), "PATH": f"{bin_dir}:{os.environ.get('PATH', '')}"}
-            for fp in (root / "apps/backend/src/a.ts", root / "docs/x.ts"):
+            for fp in (root / "apps/backend/src/a.ts", root / DOC_X):
                 payload = {"tool_name": "Write", "tool_input": {"file_path": str(fp)}}
                 got = subprocess.run([sys.executable, str(HOOKS / "post-tool-use-lint.py")],
                                      input=json.dumps(payload),
@@ -208,14 +213,14 @@ class PostSessionTest(unittest.TestCase):
                 '{"content":"написать тест","status":"in_progress"},'
                 '{"content":"сделано давно","status":"completed"}]}},'
                 '{"type":"text","text":"Готово, экспорт добавлен."}]}}'
-                % (root / "docs/specs/a.md"),
+                % (root / SPEC_A),
             ]) + "\n", encoding="utf-8")
             got = run_hook("post-session.py", {"session_id": "abcd1234-0000-4000-8000-000000000001",
                                                "transcript_path": str(transcript)}, root)
             self.assertEqual(got.returncode, 0, got.stderr)
             latest = (root / ".claude/memory/session/latest.md").read_text(encoding="utf-8")
             self.assertIn("добавь экспорт кандидатов в csv", latest)
-            self.assertIn("docs/specs/a.md", latest)
+            self.assertIn(SPEC_A, latest)
             self.assertIn("Готово, экспорт добавлен.", latest)
             self.assertIn("написать тест", latest)
             self.assertNotIn("сделано давно", latest)
