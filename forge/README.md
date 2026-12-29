@@ -42,6 +42,7 @@
 | `ux/static/forge-mark.svg` | Знак бренда tAIBE Forge | — |
 | `ux/test_ux.py` | Тесты экранов, статики и экранирования (stdlib unittest) | — |
 | `migration/migrate.py` | Миграция с GitHub: импорт GitLab, зеркало чтения, сверка, ворота отключения | P3 (FORGE-6) |
+| `acceptance/mvp.py` | Чек-лист приёмки MVP на живом стенде: стан, цикл, бот с PAT, вебхуки, аудит, квоты | FORGE-1 |
 | `migration/test_migrate.py` | Тесты миграции (stdlib unittest, фейковые GitHub/GitLab) | — |
 
 ## Стенд (P0) — GitLab CE
@@ -400,6 +401,25 @@ python3 -m unittest discover -s forge/migration -p 'test_*.py'
 импортированные проекты; `mirror` архивирует только завершённые импорты; `decommission` без `--confirm`
 показывает готовность и чек-лист (перевести remote на Forge, отозвать GitHub-токены и вебхуки), а с `--confirm`
 ставит отметку отключения.
+
+## Приёмка MVP (FORGE-1)
+
+Чек-лист «Приёмка MVP» из [`docs/specs/taibe-forge.md`](../docs/specs/taibe-forge.md) прогоняет `forge/acceptance/mvp.py`:
+стан и версия, HTTPS, цикл ветка → MR → комментарий → пайплайн → мёрж, бот с fine-grained PAT (выдача из сессии,
+права в пределах проекта, отзыв), вебхук-шина, журнал аудита, отказ квот. Тестовый проект удаляется в конце
+(`--keep` — оставить, `--project group/project` — чужой проект, не трогается). Локальная часть (шина, аудит,
+квоты) идёт и без стенда. Токены — только из окружения, в вывод не попадают.
+
+```bash
+FORGE_GITLAB_URL=https://gitlab.example FORGE_GITLAB_ADMIN_TOKEN=... \
+FORGE_GATE_WEBHOOK_URL=http://127.0.0.1:8088/webhook FORGE_WEBHOOK_SECRET=... \
+FORGE_JOURNAL=/var/lib/forge/events.jsonl FORGE_STATE_DIR=/var/lib/forge \
+  python3 forge/acceptance/mvp.py
+python3 -m unittest discover -s forge/acceptance -p 'test_*.py'
+```
+
+`--allow-http` — примерка без HTTPS (в отчёте warn); без него http-стенд — fail. `--json` — машинный отчёт,
+код возврата 0 — нет fail-проверок, 1 — есть, 2 — не заданы адрес или токен.
 
 ## Ограничения и известные риски
 
