@@ -570,6 +570,7 @@
 
   /* ── диалоги рельса ─────────────────────────────────────────────── */
   var dlg = document.getElementById('dlg');
+  var dlKind = '';
   var DIALOGS = {
     compose: { title:'Поставить задачу', lead:'Пункт появится во «Входящих» — его возьмёт агент-сессия. Тип, срочность и важность подобраны по тексту: поправьте, если не так.',
       body:'<textarea class="field" id="cmp-text" rows="4" placeholder="Ошибка, идея или задача…"></textarea>' +
@@ -580,11 +581,84 @@
         '</div>' +
         '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><button class="btn primary" id="cmp-send" type="button">Поставить</button><label class="btn ghost" style="cursor:pointer">📎 Прикрепить<input type="file" id="cmp-files" multiple hidden></label><span style="color:var(--muted);font-size:12px">📎 до 10 файлов, 20 МБ · картинки, PDF, docx, xlsx, текст/лог</span></div>' },
     memos: { title:'Памятки', lead:'Короткие шпаргалки, которые агенты держат под рукой.',
-      body:'<div class="memo"><b>Вливание PR</b>Только владелец жмёт «Влить». Агент готовит PR и ждёт.</div><div class="memo"><b>Ответы в очереди</b>Один пункт — один ответ. Комментарий можно оставить любой.</div><div class="memo"><b>Прототипы</b>HTML кладётся в раздачу консоли, кнопка «Прототип» открывает его в окне.</div>' },
+      body:'<div class="memo-host" id="memo-host"></div>' },
     howto: { title:'Как пользоваться очередью', lead:'Очередь — только то, что требует вас.',
-      body:'<ol><li>Слева выберите пункт — справа откроются детали и действия.</li><li>Ответьте: вариант, галочка «Влил» / «Выполнил» или комментарий.</li><li>Счётчики вверху фильтруют по типу, поиск ищет по названию.</li><li>Вид «Одна лента» убирает список и показывает только карточки.</li><li>«Ход работ» открывается колонкой слева или справа — или прячется.</li></ol><p style="color:var(--muted);font-size:13px">Горячие клавиши: <code>j</code>/<code>k</code> — по списку, <code>1</code>–<code>3</code> — вариант, <code>↵</code> — подтвердить.</p>' },
+      body:`<ol>
+        <li><b>Решения</b> — нажмите кнопку с нужным вариантом. Этого достаточно: пункт считается решённым, я увижу выбор. Мелкая строка под вариантом — подсказка, рекомендация — в тексте пункта. Комментарий — по желанию. У grilling-карточки кнопка с иконкой открывает прототип в отдельном окне, а поле дат просит интервал, «до» или конкретную дату — так, как нужно задаче.</li>
+        <li><b>Мёржи</b> — «Влить» вливает PR из пункта: кнопка доступна, когда у пункта есть вердикт «Контроля», в подтверждении видны PR, SHA, база и будет ли деплой. Можно и командой из пункта — тогда поставьте галочку «Влил». «Перезапустить деплой» в заголовке раздела запускает деплой main заново (около 3 минут сайт отвечает 502).</li>
+        <li><b>Команды на сервере</b> — подключитесь по ssh (<button type="button" class="memo-link" data-open-memos>как подключиться</button>), нажмите «Копировать» у блока, выполните его, вставьте вывод в поле под ним и поставьте галочку «Выполнил».</li>
+        <li><b>Проверить руками</b> — пройдите шаги из пункта и поставьте «Проверил»; что не сработало — в поле под галочкой, пусто — значит, всё в порядке.</li>
+        <li><b>Входящие</b> — то, что вы переслали боту в Telegram или поставили кнопкой «Поставить задачу». Ведёт агент-сессия: её статус — в строке «Агент» под пунктом, строка автопередачи показывает, взята ли задача (если нет — команда «Возьми входящее …» с кнопкой «Копировать»). «📎 Добавить файл» прикладывает файлы, «Уточнение для агента» — дописать задачу, «Принято» — результат вас устраивает.</li>
+        <li><b>Продукт у пункта</b> — список «Продукт:» в шапке пункта переносит его в другой продукт (кроме мёржа с вердиктом «Контроля»); сессии прежнего продукта его больше не увидят — страница спросит подтверждение.</li>
+        <li>Всё сохраняется само, писать мне в чат не нужно; под пунктом видно «сохранено» или ошибку — при ошибке страница повторит сама. Передумали — «Изменить ответ» под пунктом.</li>
+        <li><b>«Ждёт вас снова»</b> — вы уже ответили, но агенту снова нужны вы (вопрос в ответ, вывод с ошибкой, «повторите проверку»): что именно — в строке «Агент» под пунктом. Ответьте ещё раз — пункт закроется.</li>
+        <li><b>Над списком</b> — строка связи (подключено ли хранилище ответов; «нет связи» — показан последний снимок), полоса и число — сколько пунктов закрыто, «Показать выполненные» / «Скрыть выполненные» — закрытые пункты в списке. Пункты, поставленные на будущее, в обычной очереди не показываются: их открывает кнопка «Ожидающие» в шапке (на телефоне — строкой в меню «Очередь»); когда срок наступает, пункт сам возвращается в обычную очередь. В каждом списке пункты идут от старых к новым. Ссылка вида <code>#item=&lt;id&gt;</code> открывает и подсвечивает один пункт, даже закрытый или из другого продукта.</li>
+        <li><b>Шапка</b> — первым идёт выбор продукта (когда вам видно больше одного): очередь, числа и все отчёты «Хода работ» — только по нему, «Все продукты» — по всем, с разбивкой по продуктам под показателями. «＋ Поставить задачу» открывает форму (горячие клавиши — под её кнопками; черновик помнится, точка на кнопке — в форме остался текст). «Очередь» — переходы к разделам с числом открытых; «ждут · снова» — сколько ждут вас и сколько вернулось. «Одной очередью» сводит решения, мёржи, сервер и проверки в один список по порядку выполнения: сначала открытые и «ждут вас снова» от старых к новым, за ними выполненные, у пункта — метка вида; переход «Очередь → Решения» ведёт к первому открытому решению в нём. «По разделам» возвращает разделы; выбор помнится в этом браузере. «Ход работ» — переходы к отчётам с их главными числами. «К решениям ↓» — к первому разделу очереди (на средних экранах). Справа — тема: авто, светлая или тёмная.</li>
+        <li><b>Шапка на телефоне</b> — одна строка значков: ＋ — поставить задачу, список с числом — разделы очереди (там же «Одной очередью» и «Памятки»), роли, столбики — «Отчёты» (весь «Ход работ» в отдельном окне, ✕ или Esc закрывают), ◐ / ☀ / ☾ — тема. Название каждого значка — в его подписи для экранного чтения и во всплывающей подсказке.</li>
+        <li><b>Сессии</b> — над «Ходом работ», свёрнуты: продукт → координатор → роли → сессии без роли. Полоса — сколько контекста сессии занято до точки сжатия, метка — порог передачи 85 %; между полосами одной роли — передача: время, причина и принял ли наследник. Справа от роли — её текущая карточка или PR, у сессии — число работающих субагентов. Текста промптов здесь нет. Снимок шлёт Mac; «нет данных с …» — Mac не на связи. Свёрнутые не делают запросов.</li>
+        <li><b>Ход работ: показатели</b> — плитки сверху: ваша очередь, задачи агентов, просрочки, медиана ожидания мёржа, вехи, открытые карточки t-boards. У каждой карточки отчёта, когда продуктов больше одного, подписано, какой продукт она показывает. Список рядом с заголовком «Ход работ» группирует Гант, роадмап, отчёт и отставание: по блокам (направлениям), проектам или секторам t-boards, по продуктам.</li>
+        <li><b>Ваша очередь по дням</b> — левая ось: сколько пунктов поставлено вам и сколько закрыто, нарастающим итогом (разрыв — то, что ждёт вас). Правая ось: сколько пунктов пришло за день; пунктир — медиана за 14 дней, правее красной линии «сегодня» — прогноз на 30 дней. Наведите на график — подсказка с числами дня.</li>
+        <li><b>Задачи агентов: план и факт</b> — левая ось, нарастающим итогом: пунктир — сколько задач должно быть готово по плану, сплошная — сколько готово на деле (ниже пунктира — агенты отстают); пунктир от «сегодня» — пересчитанный план: оставшиеся задачи при среднем темпе за 14 дней, над графиком — новый срок и сдвиг от плана. Правая ось — сколько задач готово за день; пунктир — среднее за 14 дней и прогноз на 30 дней. Меньше 7 дат — прогноз не рисуется, подпись «мало данных». Список «Срез» — все задачи или один продукт, проект, сектор или блок. <b>Готовность по разделам</b> — карточки t-boards задач агентов по продуктам, внутри — по проектам, секторам или блокам (список «Разрез»): закрыто, на ревью, открыто и чёрточка — сколько должно быть закрыто по плану к сегодня. <b>Карточки t-boards в плане</b> — сколько карточек прикреплено по продуктам и своему разрезу и сколько закрыто, ниже — открытые карточки по дням сверок.</li>
+        <li><b>План и факт по версиям</b> — строки плана по версиям Lavaeon (поле «ver»): сделано, по плану к сегодня, просрочено; разрез «Версии Lavaeon» в списке группировки разбивает Гант, роадмап и отчёт, а в срезе «Плана и факта» — график одной версии. <b>Фазы и версии</b> — закрытые строки плана по неделям за 8 недель и прогноз по тренду окна; фазы-выпуски Lavaeon (Р1, Р2, v1, Р5, v2) и версии с ориентиром по темпу за 8 недель. Зафиксированный план дат — документ <code>work/plans-versions</code>.</li>
+        <li><b>Отставание от плана</b> — сверху открытые задачи позже плана, свёрнуто ниже — закрытые со сдвигом срока. <b>Сколько PR ждали мёржа</b> — точка на PR (пустая — ещё открыт), шкала до 36 часов: дольше — треугольник на верхней линии с номером и настоящим числом часов; только PR репозитория HR.</li>
+        <li><b>Диаграмма Ганта</b> — рамка — план, заливка — факт, красный хвост — отставание; шкала прокручивается вбок, названия задач остаются слева, наведите на строку — даты и статус. <b>Роадмап</b> — вехи по неделям: залитый ромб — достигнута, пустой — по плану, красная обводка — просрочена. <b>Отчёт по задачам</b> — таблица всех задач (раскрытая помнится); метка «не успевает на N дн.» — прогноз по темпу агентов позже срока строки, число таких строк видно и в свёрнутом заголовке; кнопка «N карточек» открывает список карточек t-boards строки.</li>
+      </ol>
+      <div class="legend"><span><span class="chip chip-decision">решение</span> выбрать вариант</span><span><span class="chip chip-deploy">деплой</span> мёрж выкатит прод</span><span><span class="chip chip-ssh">ssh</span> команда на сервере</span><span><span class="chip chip-wait">после …</span> сначала другой пункт</span></div>` },
     agents: { title:'Инструкции для агентов', lead:'Что агент делает с очередью, а что — нет.',
-      body:'<div class="memo"><b>Писать в очередь</b><code>oq_put</code> — создать пункт, <code>oq_patch</code> — обновить. Один пункт — одна карточка.</div><div class="memo"><b>Нельзя</b>Отвечать за владельца, менять его ответы, вливать код в main.</div><div class="memo"><b>Прототипы</b><code>/api/public/prototypes/&lt;name&gt;.html</code> — и ссылка в <code>data.prototypes</code>.</div>' }
+      body:`<div class="agent-howto"><h4>Для агентов: как добавить пункт владельцу и отметить свою работу</h4><p>С 18.10.2026 очередь живёт в ops-консоли (переехала из артефакта claude.ai). Писать — MCP-инструментами <code>oq_*</code> из общего хаба или в API <code>/api/oq/v1/db/&lt;коллекция&gt;/&lt;id&gt;</code> (PUT — заменить, PATCH — дополнить; <code>Authorization: Bearer oq_…</code>). Перед правкой существующего документа прочитать его и передать <code>ifVersion</code>. Ответы владельца сервер агенту менять не даст (403), сдвиг planEnd позже без ответа владельца «перенести» (dueRef) — 409.</p>
+    <pre>items/&lt;id&gt;  пункт владельцу (id: d-… решение, m-… мёрж, s-… сервер, c-… ручная проверка, p-… промпт агенту)
+  Продукт — hr-helper (Lavaeon (HR Helper): id без префикса) или taibe (tAIBE: id начинается с «taibe-», taibe-m-93).
+  Продукт пункта меняет только владелец (выбор «Продукт:» у пункта).
+  {kind: 'decision'|'merge'|'server'|'check'|'prompt', title, body, cmd, after, cmd2,
+   options: [{id, label, hint}]   // только decision; ОБЯЗАТЕЛЬНО: рекомендуемый первым, hint — короткое пояснение, почему он
+   grilling: {questions: [{id, title, hint?, options: [{id, label, hint}]}], conflicts?: [{a: {q, option?}, b: {q, option?}, message?}]}
+   // decision-опросник: серия вопросов, свой вариант у каждого; оценку согласованности считает сервер
+   chips: [['деплой','deploy'] | ['ssh','ssh'] | ['после #N','wait'] | ['текст','']],
+   links: [{href: 'https://…', text}], added: 'YYYY-MM-DD', source: '&lt;имя сессии&gt;', archived: false,
+   prototypes: [{href: 'https://…', text}]   // grilling-карточка: кнопка с иконкой открывает прототип в модальном окне с iframe
+   dates: {mode: 'range'|'until'|'on', label}   // поле выбора дат: интервал (от и до), «до» или конкретная дата
+   dependsOn: [&lt;id пункта&gt;]}   // пока пункт-зависимость не решён (done/choice), карточка дизейблится; жёлтая метка-ссылка ведёт к нему
+  body — простой текст: абзацы через пустую строку, строки «- » — список, «1. » — нумерованный.
+
+checks/&lt;id&gt;  ответ владельца {done, choice, note, dates: {from, to}, at} — читать, НЕ менять.
+  Свой статус по пункту — update полей {agentStatus: 'taken'|'doing'|'blocked'|'done'|'planned', agentNote}.
+
+work/&lt;id&gt;  задача агента для отчёта, Ганта и роадмапа
+  {title, track: 'tails'|'providers'|'council'|'secfront'|'ops'|&lt;id направления из базы&gt;, status, who: 'agent'|'owner',
+   session, planStart, planEnd, start, end ('YYYY-MM-DD'), milestone: bool, ver: 'v0'…'v12'|'outside' (версия Lavaeon), note, link, linkText, order,
+   cards: [{key: '&lt;ключ карточки t-boards, OPS-34&gt;', ws: '&lt;slug пространства, aiboards-eval&gt;', t: заголовок, k: 'bug'|'task',
+            s: severity|priority, st: статус (колонка), c: код}]}
+  planEnd позже — только по ответу владельца «перенести» в решении d-&lt;продукт&gt;-due[-&lt;тема&gt;]
+  (rows, moveTo: {строка: дата}, та же дата — в тексте: DD.MM или YYYY-MM-DD; вариант move подписан «Перенести…»).
+  id решения — в поле dueRef записи строки (dueRefs не слать: его ведёт сервер, как и basePlanEnd); срок не позже moveTo.
+  Ответ годен, пока пункт не меняли после него: сначала сдвинуть все строки, потом писать в пункт. Один ответ — один
+  сдвиг, у строки до 50 сдвигов, дальше — владелец. Снять planEnd может только владелец. Раньше срок — свободно. В строку коллеги — только своё поле (oq_patch, ifVersion).
+
+work/track-&lt;id&gt;  направление «Хода работ» {kind: 'track', name, color: 'var(--c1)'…'var(--c6)', order, archived}
+  Пять базовых направлений вшиты в страницу, документ с их id меняет имя и порядок.
+  Новое направление без цвета получает общий цвет продуктовых блоков (--c6).
+
+work/plans-versions  зафиксированный план версий и фаз (kind: 'verplan', d-verphases-2612):
+  {kind: 'verplan', at: 'YYYY-MM-DD', source: 'd-…', note,
+   phases: [{id, name, date: 'YYYY-MM-DD', ver}], versions: [{id: 'v0'…'v12'|'outside', name, release: 'YYYY-MM-DD', status}]}
+  График «Фазы и версии» читает его для дат выпусков; прогноз по темпу за 8 недель считается по строкам work.
+  Пересчёт и смена дат — новым ответом владельца на решение об изменении плана.
+
+work/cards-stats  сводка сверки с t-boards {kind: 'stats', at, bugs: {critical, high, medium, low, none},
+  tasks: {P0, P1, P2, P3, none}, inPlan, notInPlan, halfBaked, history: [{d: 'YYYY-MM-DD', bugs, tasks, inPlan}]}
+  Пишет агент при сверке с досками (история — точка на каждый день сверки). Карточка в плане — та, чей ключ есть
+  в cards какой-либо строки; новая карточка без строки — кандидат в строку блока.
+
+work/memo-&lt;id&gt;  памятка владельцу (окно «Памятки» в шапке) {kind: 'memo', title, body (простой текст: абзацы через
+  пустую строку), cmds: [{label, cmd}] (команды с кнопкой «Скопировать»), order, added, source, archived}. Пишет агент,
+  когда владелец просит «вынеси в памятки»; скрывает владелец (archived: true). Не пункт: ни счётчиков, ни бота.
+
+items/i-&lt;…&gt; с intent: 'priorities'  изменение приоритетов из поля «Изменить приоритеты» (карточка «План сейчас»
+  в «Ходе работ»), срочность «сейчас». Протокол — в body пункта: на каждую карточку запросить «да» владельца
+  (forest_request_approval), связанные в лесах и секторах поднять так же (только вверх, не выше названной), итог «было → стало» — в статус агента; ответ владельца «вернуть» — откат по нему.
+
+Кнопка «Роли» в шапке: ответ на пункт d-team-split — доля «8-4» или «pause» (новые роли не открываются); состояние
+  команды ролей Mac — GET /api/oq/v1/team (отметка сторожа eval/tools/team_plan.py раз в 10 мин).</pre></div>` }
   };
   function dim(opts, def){
     return opts.map(function(o){
@@ -601,10 +675,13 @@
   }
   function openDlg(kind){
     var d = DIALOGS[kind];
-    dlg.innerHTML = '<div class="panel"><div class="ph"><h3>' + d.title + '</h3><button class="close" type="button" data-close>✕</button></div>' +
+    dlKind = kind;
+    var wide = kind === 'howto' || kind === 'agents' ? ' wide' : '';
+    dlg.innerHTML = '<div class="panel' + wide + '"><div class="ph"><h3>' + d.title + '</h3><button class="close" type="button" data-close>✕</button></div>' +
       '<p class="lead">' + d.lead + '</p>' + d.body + '</div>';
     dlg.classList.add('open');
     var cl = dlg.querySelector('[data-close]'); if (cl) cl.addEventListener('click', closeDlg);
+    if (kind === 'memos'){ memoShown = ''; memoErr = ''; renderMemos(); }
     if (kind === 'compose'){
       dlg.querySelectorAll('.cmp-chip').forEach(function(b){
         b.addEventListener('click', function(){
@@ -643,8 +720,25 @@
     var ok = dlg.querySelector('[data-dlg-ok]');
     if (ok) ok.addEventListener('click', function(){ closeDlg(); toast('Готово'); });
   }
-  function closeDlg(){ dlg.classList.remove('open'); dlg.innerHTML = ''; }
-  dlg.addEventListener('click', function(e){ if (e.target === dlg) closeDlg(); });
+  function closeDlg(){ dlKind = ''; memoShown = ''; memoErr = ''; dlg.classList.remove('open'); dlg.innerHTML = ''; }
+  dlg.addEventListener('click', function(e){
+    if (e.target === dlg){ closeDlg(); return; }
+    var cp = e.target.closest('[data-memo-copy]');
+    if (cp){
+      var mid = cp.dataset.memoCopy, ci = parseInt(cp.dataset.memoCmd, 10) || 0;
+      var mm = oqmList(LIVE.work || []).filter(function (m) { return m.id === mid; })[0];
+      if (mm && mm.cmds[ci]) memoCopy(mm.cmds[ci].cmd, cp);
+      return;
+    }
+    var ar = e.target.closest('[data-memo-arch]');
+    if (ar){
+      var am = oqmList(LIVE.work || []).filter(function (m) { return m.id === ar.dataset.memoArch; })[0];
+      if (am) memoSave(am, ar.dataset.memoOn === '1');
+      return;
+    }
+    var om = e.target.closest('[data-open-memos]');
+    if (om){ e.preventDefault(); closeDlg(); openDlg('memos'); }
+  });
   document.addEventListener('keydown', function(e){ if (e.key === 'Escape') closeDlg(); });
 
   /* ── поиск, меню на телефоне, клавиатура ────────────────────────── */
@@ -2305,15 +2399,139 @@
 
 
 
-  function fillMemos() {
-    var memos = LIVE.work.filter(function (w) { return w && w.data && w.data.kind === 'memo'; });
-    if (!memos.length) return;
-    var html = memos.slice(0, 12).map(function (w) {
-      var title = String(w.data.name || w.data.title || 'Памятка').slice(0, 120);
-      var body = String(w.data.body || '').slice(0, 4000).replace(/[&<>]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]; }).replace(/\n/g, '<br>');
-      return '<div class="memo"><b>' + title + '</b>' + body + '</div>';
-    }).join('');
-    if (typeof DIALOGS !== 'undefined' && DIALOGS.memos) DIALOGS.memos.body = html;
+  /* ── памятки: живые данные work/memo-* (паритет с классикой) ─────── */
+  var OQM_ID = /^(?:[a-z][a-z0-9-]{1,30}-)?memo-[A-Za-z0-9_.~:@+-]{1,75}$/;
+  // Невидимые и меняющие направление символы — метками ⟦U+…⟧, как у ссылок пунктов: владелец копирует и запускает
+  // команду, а на экране такие символы не видны (агент мог подменить команду).
+  var OQM_INVISIBLE = /(?![\uFE00-\uFE0F\u{E0100}-\u{E01EF}])\p{Default_Ignorable_Code_Point}|[\p{Cf}\p{Co}]|(?![\t\n\r])\p{Cc}/gu;
+  function oqmReveal(s) {
+    return String(s == null ? '' : s).replace(OQM_INVISIBLE, function (c) {
+      var hex = c.codePointAt(0).toString(16).toUpperCase();
+      while (hex.length < 4) hex = '0' + hex;
+      return '⟦U+' + hex + '⟧';
+    });
+  }
+  function oqmHidden(s) { OQM_INVISIBLE.lastIndex = 0; var r = OQM_INVISIBLE.test(String(s || '')); OQM_INVISIBLE.lastIndex = 0; return r; }
+  function oqmPad(n) { return (n < 10 ? '0' : '') + n; }
+  /** «Записал taibe-07, изменено 17.11 16:05» — кто и когда: памятку может переписать любой агент. */
+  function oqmByline(m) {
+    var parts = [];
+    if (m.source) parts.push('Записал ' + oqmReveal(m.source));
+    if (m.updatedAt > 0) {
+      var d = new Date(m.updatedAt);
+      parts.push((m.version > 1 ? 'изменено ' : 'записано ') + oqmPad(d.getDate()) + '.' + oqmPad(d.getMonth() + 1) + ' ' + oqmPad(d.getHours()) + ':' + oqmPad(d.getMinutes()));
+    }
+    return parts.join(', ');
+  }
+  function oqmStr(v, max) { return typeof v === 'string' ? v.slice(0, max) : ''; }
+  /** Памятки из снимка work: только kind memo с заголовком; порядок — order, затем дата, затем заголовок. */
+  function oqmList(docs) {
+    var out = [];
+    (Array.isArray(docs) ? docs : []).forEach(function (d) {
+      var x = d && d.data;
+      if (!x || x.kind !== 'memo' || !OQM_ID.test(String(d.id)) || !oqmStr(x.title, 200).trim()) return;
+      var cmds = (Array.isArray(x.cmds) ? x.cmds : []).filter(function (c) { return c && typeof c.cmd === 'string' && c.cmd.trim(); })
+        .slice(0, 10).map(function (c) { return { label: oqmStr(c.label, 200), cmd: c.cmd.slice(0, 4000), hidden: oqmHidden(c.cmd) }; });
+      out.push({
+        id: d.id, title: oqmStr(x.title, 200), body: oqmStr(x.body, 4000), cmds: cmds, archived: x.archived === true,
+        source: oqmStr(x.source, 80), version: typeof d.version === 'number' ? d.version : 0,
+        updatedAt: typeof d.updatedAt === 'number' ? d.updatedAt : 0,
+        order: typeof x.order === 'number' && isFinite(x.order) ? x.order : 1e9, added: oqmStr(x.added, 10),
+      });
+    });
+    return out.sort(function (a, b) {
+      return a.order - b.order || (a.added < b.added ? 1 : a.added > b.added ? -1 : 0) || (a.title < b.title ? -1 : 1);
+    });
+  }
+  /** Абзацы текста: пустая строка делит абзацы, переносы внутри абзаца сохраняются (CSS pre-line). */
+  function oqmParas(body) {
+    return String(body || '').replace(/\r\n?/g, '\n').split(/\n\s*\n/).map(function (p) { return p.trim(); }).filter(Boolean);
+  }
+  var memoBusy = Object.create(null), memoErr = '', memoShown = '';
+  function memoCopy(text, b) {
+    function done(ok) {
+      b.textContent = ok ? '✓ Скопировано' : 'Не скопировалось — выделите текст выше';
+      setTimeout(function () { b.textContent = 'Скопировать'; }, 2500);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () { done(true); }, function () { done(false); });
+      return;
+    }
+    var t = document.createElement('textarea');
+    t.value = text;
+    t.setAttribute('readonly', '');
+    t.style.position = 'fixed';
+    t.style.opacity = '0';
+    document.body.appendChild(t);
+    t.select();
+    var ok = false;
+    try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+    t.remove();
+    done(ok);
+  }
+  function memoSave(m, on) {
+    memoBusy[m.id] = 1;
+    memoErr = '';
+    renderMemos();
+    fetch('/api/oq/v1/db/work/' + encodeURIComponent(m.id), {
+      method: 'PATCH', credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-Ops-Csrf': '1' },
+      body: JSON.stringify({ data: { archived: on } }),
+    }).then(function (res) {
+      if (!res.ok) return res.json().catch(function () { return {}; }).then(function (j) { throw new Error(j.error || ('ошибка сервера ' + res.status)); });
+      var doc = (LIVE.work || []).filter(function (w) { return w && w.id === m.id; })[0];
+      if (doc && doc.data) doc.data.archived = on;
+      renderMemos();
+      loadLive();
+    }).catch(function (e) {
+      memoErr = 'Не сохранено: ' + (e && e.message && !/fetch|network|Load failed/i.test(e.message) ? e.message : 'нет связи с сервером') + '.';
+    }).then(function () { delete memoBusy[m.id]; renderMemos(); });
+  }
+  function memoCardHtml(m) {
+    var h = '<article class="memo">';
+    h += '<h3>' + esc(oqmReveal(m.title)) + '</h3>';
+    var by = oqmByline(m);
+    if (by) h += '<p class="memo-by">' + esc(by) + '</p>';
+    oqmParas(m.body).forEach(function (p) { h += '<p>' + esc(oqmReveal(p)) + '</p>'; });
+    m.cmds.forEach(function (c, i) {
+      h += '<div class="memo-cmd">';
+      if (c.label) h += '<div class="memo-cmd-label">' + esc(oqmReveal(c.label)) + '</div>';
+      h += '<pre><code>' + esc(oqmReveal(c.cmd)) + '</code></pre>';
+      if (c.hidden) {
+        // Скрытые символы в команде — не копировать: запущенная команда была бы не той, что видна.
+        h += '<p class="memo-warn">В команде скрытые символы (метки ⟦U+…⟧) — не копируйте и не запускайте её; напишите агенту.</p>';
+      } else {
+        h += '<div class="memo-row"><button class="memo-btn" type="button" data-memo-copy="' + esc(m.id) + '" data-memo-cmd="' + i + '">Скопировать</button></div>';
+      }
+      h += '</div>';
+    });
+    h += '<div class="memo-row"><button class="memo-btn quiet" type="button" data-memo-arch="' + esc(m.id) + '" data-memo-on="' + (m.archived ? '0' : '1') + '"' + (memoBusy[m.id] ? ' disabled' : '') + '>' + (m.archived ? 'Вернуть' : 'Скрыть') + '</button></div>';
+    h += '</article>';
+    return h;
+  }
+  function renderMemos() {
+    if (dlKind !== 'memos') return;
+    var host = dlg.querySelector('#memo-host');
+    if (!host) return;
+    var all = oqmList(LIVE.work || []);
+    // Снимок work меняется и без памяток (строки плана): окно не пересобирается — не закрываются «Скрытые», не
+    // сбрасывается выделение команды.
+    var key = JSON.stringify([all, memoErr, Object.keys(memoBusy), !!LIVE.err]);
+    if (key === memoShown) return;
+    memoShown = key;
+    var shown = all.filter(function (m) { return !m.archived; }), hidden = all.filter(function (m) { return m.archived; });
+    var html = '';
+    if (memoErr) html += '<p class="memo-err">' + esc(memoErr) + '</p>';
+    if (LIVE.err && !LIVE.loaded) html += '<p class="memo-err">Нет связи с базой — памятки не загружены.</p>';
+    if (!shown.length) {
+      html += '<p class="memo-empty">Памяток пока нет. Чтобы добавить, нажмите «Поставить задачу» и напишите: вынеси в памятки …</p>';
+    } else {
+      html += '<div class="memo-list">' + shown.map(memoCardHtml).join('') + '</div>';
+    }
+    if (hidden.length) {
+      html += '<details class="memo-hidden"><summary>Скрытые (' + hidden.length + ')</summary><div class="memo-list">' + hidden.map(memoCardHtml).join('') + '</div></details>';
+    }
+    host.innerHTML = html;
   }
 
   /* ── загрузка данных ─────────────────────────────────────────────── */
@@ -2396,7 +2614,7 @@
       NOTIFS = answersInfo().sort(function (a, b) { return b.at - a.at; }).slice(0, 4).map(function (a, i) {
         return { id: 'n' + i, kind: 'success', title: 'Ответ сохранён', desc: (LIVE.items.filter(function (x) { return x.id === a.id; })[0] || {}).data ? ((LIVE.items.filter(function (x) { return x.id === a.id; })[0]).data.title || a.id) : a.id, at: fmtAge(a.at), read: false };
       });
-      fillMemos();
+      renderMemos();
       LIVE.loaded = true;
       LIVE.err = false;
       showLiveError(false);
