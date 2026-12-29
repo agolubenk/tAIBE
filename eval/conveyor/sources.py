@@ -159,7 +159,7 @@ def module_items(cfg):
 
 def sync(store, cfg, root, cycle):
     """Upsert source items into the store. A source failure is recorded, never raised."""
-    summary = {"cards": 0, "modules": 0, "new": 0, "closed": 0, "errors": []}
+    summary = {"cards": 0, "modules": 0, "new": 0, "closed": 0, "reopened": 0, "errors": []}
     cards = None
     try:
         cards = fetch_cards(cfg, root)
@@ -169,11 +169,15 @@ def sync(store, cfg, root, cycle):
         keys = set()
         for it in cards:
             keys.add(it["key"])
-            if store.item(it["key"]) is None:
+            cur = store.item(it["key"])
+            if cur is None:
                 store.insert_item(cycle=cycle, **it)
                 summary["new"] += 1
             else:
                 store.refresh_item(it["key"], title=it["title"], priority=it["priority"], payload=it["payload"])
+                if cur.get("status") == "done" and cur.get("note") == "закрыта на доске":
+                    store.update_item(it["key"], status="queued", note=None, attempts=0, cycle=cycle)
+                    summary["reopened"] += 1
         summary["cards"] = len(cards)
         for cur in store.items(source="boards"):
             if cur["key"] not in keys and cur["status"] != "done":

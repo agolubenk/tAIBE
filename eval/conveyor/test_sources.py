@@ -83,6 +83,22 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(store.item("card:TB-2")["status"], "queued")
         self.assertEqual(s2["new"], 0)
 
+    def test_card_reopened_on_board_returns_to_queue(self):
+        store = make_store()
+        with mock.patch.object(sources, "fetch_cards", return_value=sources.parse_board(card(1), "TB")):
+            sources.sync(store, CFG, ".", 1)
+        with mock.patch.object(sources, "fetch_cards", return_value=[]):
+            sources.sync(store, CFG, ".", 1)
+        self.assertEqual(store.item("card:TB-1")["status"], "done")
+        with mock.patch.object(sources, "fetch_cards", return_value=sources.parse_board(card(1), "TB")):
+            s3 = sources.sync(store, CFG, ".", 2)
+        it = store.item("card:TB-1")
+        self.assertEqual(it["status"], "queued")
+        self.assertIsNone(it["note"])
+        self.assertEqual(it["attempts"], 0)
+        self.assertEqual(it["cycle"], 2)
+        self.assertEqual(s3["reopened"], 1)
+
     def test_source_outage_is_recorded_not_raised(self):
         store = make_store()
         with mock.patch.object(sources, "fetch_cards", side_effect=sources.SourceError("нет ключа")):
