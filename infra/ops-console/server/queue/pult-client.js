@@ -4502,7 +4502,7 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
   function snoozeItem(id, iso) {
     var body = { data: { scheduledAt: iso } };
     apiFetch('/api/oq/v1/db/items/' + encodeURIComponent(id), { method: 'PATCH', body: body }).then(function () {
-      toast(iso ? 'Пункт отложен' : 'Пункт возвращён в очередь', { kind: 'success' });
+      toast(iso ? 'Пункт отложен' : 'Пункт возвращён в очередь', { kind: 'success', action: iso ? { label: 'Вернуть', fn: function () { snoozeItem(id, null); } } : undefined });
       loadLive();
     }).catch(function () { toast('Не удалось отложить пункт', { kind: 'error' }); });
   }
