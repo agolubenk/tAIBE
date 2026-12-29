@@ -1,0 +1,130 @@
+"""Unit tests for the conveyor task sources (no network)."""
+import os
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import sources  # noqa: E402
+from store import Store  # noqa: E402
+
+CFG = {
+    "boards": {"key_name": "T_BOARDS_API_KEY"},
+    "modules": [
+        {"key": "eval", "title": "eval", "paths": ["eval"], "hint": "make check-eval"},
+        {"key": "infra", "title": "infra", "paths": ["infra"], "hint": "make check-infra"},
+    ],
+}
+
+
+def make_store():
+    d = tempfile.mkdtemp(prefix="conveyor-src-")
+    return Store(os.path.join(d, "state.db"))
+
+
+def card(num, title="Задача", col="to-do", desc="описание"):
+    return {"data": {"columns": [
+        {"id": col, "slug": col, "isFinal": False,
+         "tasks": [{"id": "t%s" % num, "number": num, "title": title, "description": desc}]},
+    ]}}
+
+
+class ParseBoardTest(unittest.TestCase):
+    def test_parses_open_columns_and_skips_final(self):
+        payload = {"data": {"columns": [
+            {"id": "to-do", "slug": "to-do", "isFinal": False,
+             "tasks": [{"id": "t1", "number": 35, "title": "Сделать X", "description": "d" * 5000}]},
+            {"id": "done", "slug": "done", "isFinal": True,
+             "tasks": [{"id": "t2", "number": 36, "title": "Готово"}]},
+        ]}}
+        items = sources.parse_board(payload, "TB")
+        self.assertEqual(len(items), 1)
+        it = items[0]
+        self.assertEqual(it["key"], "card:TB-35")
+        self.assertEqual(it["priority"], 20)
+        self.assertEqual(it["payload"]["code"], "TB-35")
+        self.assertEqual(it["payload"]["column"], "to-do")
+        self.assertTrue(it["payload"]["description"].endswith("…"))
+        self.assertLessEqual(len(it["payload"]["description"]), 1300)
+
+    def test_priority_by_column(self):
+        for col, expected in (("in-progress", 10), ("grilling", 15), ("to-do", 20), ("new", 30), ("in-review", 40)):
+            items = sources.parse_board(card(1, col=col), "SE")
+            self.assertEqual(items[0]["priority"], expected, col)
+
+
+class ModuleItemsTest(unittest.TestCase):
+    def test_one_item_per_module(self):
+        items = sources.module_items(CFG)
+        self.assertEqual([i["key"] for i in items], ["module:eval", "module:infra"])
+        self.assertEqual(items[0]["source"], "modules")
+        self.assertEqual(items[0]["kind"], "module")
+        self.assertEqual(items[0]["payload"]["paths"], ["eval"])
+
+
+class SyncTest(unittest.TestCase):
+    def test_sync_adds_and_closes_items(self):
+        store = make_store()
+        with mock.patch.object(sources, "fetch_cards", return_value=sources.parse_board(card(1), "TB") + sources.parse_board(card(2), "TB")):
+            s1 = sources.sync(store, CFG, ".", 1)
+        self.assertEqual(s1["cards"], 2)
+        self.assertEqual(s1["modules"], 2)
+        self.assertEqual(s1["new"], 4)
+        self.assertIsNotNone(store.item("card:TB-1"))
+        self.assertIsNotNone(store.item("module:eval"))
+        with mock.patch.object(sources, "fetch_cards", return_value=sources.parse_board(card(2), "TB")):
+            s2 = sources.sync(store, CFG, ".", 1)
+        self.assertEqual(s2["closed"], 1)
+        self.assertEqual(store.item("card:TB-1")["status"], "done")
+        self.assertEqual(store.item("card:TB-1")["note"], "закрыта на доске")
+        self.assertEqual(store.item("card:TB-2")["status"], "queued")
+        self.assertEqual(s2["new"], 0)
+
+    def test_source_outage_is_recorded_not_raised(self):
+        store = make_store()
+        with mock.patch.object(sources, "fetch_cards", side_effect=sources.SourceError("нет ключа")):
+            s = sources.sync(store, CFG, ".", 1)
+        self.assertEqual(s["cards"], 0)
+        self.assertEqual(s["modules"], 2)
+        self.assertTrue(s["errors"])
+        self.assertIsNotNone(store.item("module:eval"))
+
+    def test_refresh_keeps_status_and_updates_title(self):
+        store = make_store()
+        with mock.patch.object(sources, "fetch_cards", return_value=sources.parse_board(card(1, title="Старое"), "TB")):
+            sources.sync(store, CFG, ".", 1)
+        store.update_item("card:TB-1", status="running")
+        with mock.patch.object(sources, "fetch_cards", return_value=sources.parse_board(card(1, title="Новое"), "TB")):
+            sources.sync(store, CFG, ".", 1)
+        it = store.item("card:TB-1")
+        self.assertEqual(it["status"], "running")
+        self.assertIn("Новое", it["title"])
+
+
+class MoveCardTest(unittest.TestCase):
+    def test_move_card_to_final_finds_final_column_and_puts_status(self):
+        item = {"key": "card:TB-1", "payload": {"task_id": "t1", "project": "TB"}}
+        with mock.patch.object(sources, "secret", return_value="k"), \
+                mock.patch.object(sources, "instance_info", return_value={"boards_url": "https://b", "workspace": "w",
+                                                                           "repo_root": "", "product": ""}), \
+                mock.patch.object(sources, "_get_json", side_effect=[
+                    [{"id": "p1", "slug": "TB"}],
+                    {"data": {"columns": [{"id": "todo", "slug": "todo", "isFinal": False},
+                                          {"id": "done", "slug": "done", "isFinal": True}]}}]), \
+                mock.patch.object(sources, "_request_json", return_value={"ok": True}) as req:
+            res = sources.move_card_to_final({}, ".", item)
+        self.assertEqual(res, {"moved": True, "column": "done"})
+        args, kwargs = req.call_args
+        self.assertEqual(args[0], "https://b/api/task/status/t1")
+        self.assertEqual(kwargs["method"], "PUT")
+        self.assertEqual(kwargs["body"], {"status": "done"})
+
+    def test_move_card_without_task_id_is_noop(self):
+        self.assertEqual(sources.move_card_to_final({}, ".", {"payload": {}})["moved"], False)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,130 @@
+"""Tests for the merge train: green-PR selection, merge flow, periodic health and local checks."""
+import json
+import os
+import sys
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import merge_train  # noqa: E402
+
+CFG = {
+    "repo": "agolubenk/taibe",
+    "base_branch": "board-agents",
+    "merge_train": {"health_every": 1, "check_every": 1, "merge_method": "merge"},
+}
+
+
+class FakeGh:
+    def __init__(self, prs, checks=None, merge_rc=0):
+        self.prs = prs
+        self.checks = checks if checks is not None else [
+            {"name": "ci", "status": "completed", "conclusion": "success"}]
+        self.merge_rc = merge_rc
+        self.calls = []
+
+    def __call__(self, args, timeout=120):
+        args = list(args)
+        self.calls.append(args)
+        if args[:2] == ["pr", "list"]:
+            return 0, json.dumps(self.prs)
+        if args[:1] == ["api"]:
+            return 0, json.dumps({"check_runs": self.checks})
+        if args[:2] == ["pr", "merge"]:
+            return self.merge_rc, "merged" if self.merge_rc == 0 else "conflict"
+        return 0, ""
+
+
+def pr(num, **extra):
+    base = {"number": num, "title": "PR %d" % num, "url": "https://github.com/agolubenk/taibe/pull/%d" % num,
+            "body": "", "headRefName": "fix/pr%d" % num, "draft": False,
+            "head": {"sha": "sha%d" % num}, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN"}
+    base.update(extra)
+    return base
+
+
+class ChecksStateTest(unittest.TestCase):
+    def test_green_conclusions(self):
+        ok, bad = merge_train.checks_state([
+            {"name": "a", "status": "completed", "conclusion": "success"},
+            {"name": "b", "status": "completed", "conclusion": "skipped"},
+            {"name": "c", "status": "completed", "conclusion": "neutral"},
+        ])
+        self.assertTrue(ok)
+        self.assertEqual(bad, [])
+
+    def test_pending_or_failed_or_empty_is_red(self):
+        for checks in ([], [{"name": "a", "status": "in_progress", "conclusion": None}],
+                       [{"name": "a", "status": "completed", "conclusion": "failure"}]):
+            ok, bad = merge_train.checks_state(checks)
+            self.assertFalse(ok)
+            self.assertTrue(bad)
+
+
+class MergeTrainTest(unittest.TestCase):
+    def test_merges_green_prs_and_skips_conflicting(self):
+        fake = FakeGh([pr(2), pr(1, mergeable="CONFLICTING")])
+        recorded, health, local = [], [], []
+        out = merge_train.merge_train(CFG, runner=fake, record=recorded.append,
+                                      health=lambda n: health.append(n) or {"ok": True},
+                                      local_check=lambda: local.append(1) or {"ok": True},
+                                      log=lambda *a: None)
+        self.assertEqual(out["merged"], [2])
+        self.assertEqual([s["pr"] for s in out["skipped"]], [1])
+        self.assertEqual([p["number"] for p in recorded], [2])
+        self.assertEqual(health, [1])
+        self.assertEqual(local, [1])
+        merge_calls = [c for c in fake.calls if c[:2] == ["pr", "merge"]]
+        self.assertEqual(len(merge_calls), 1)
+        self.assertIn("--match-head-commit", merge_calls[0])
+        self.assertIn("sha2", merge_calls[0])
+
+    def test_non_green_checks_are_skipped(self):
+        fake = FakeGh([pr(5)], checks=[{"name": "ci", "status": "completed", "conclusion": "failure"}])
+        out = merge_train.merge_train(CFG, runner=fake, log=lambda *a: None)
+        self.assertEqual(out["merged"], [])
+        self.assertEqual(out["skipped"][0]["why"], "проверки не зелёные")
+        self.assertFalse([c for c in fake.calls if c[:2] == ["pr", "merge"]])
+
+    def test_dry_run_lists_eligible_without_merging(self):
+        fake = FakeGh([pr(7)])
+        out = merge_train.merge_train(CFG, runner=fake, dry=True, log=lambda *a: None)
+        self.assertEqual(out["eligible"], [7])
+        self.assertEqual(out["merged"], [])
+        self.assertFalse([c for c in fake.calls if c[:2] == ["pr", "merge"]])
+
+    def test_merge_failure_is_reported(self):
+        fake = FakeGh([pr(8)], merge_rc=1)
+        out = merge_train.merge_train(CFG, runner=fake, log=lambda *a: None)
+        self.assertEqual(out["merged"], [])
+        self.assertIn("gh pr merge", out["skipped"][0]["why"])
+
+    def test_limit_stops_after_n_merges(self):
+        fake = FakeGh([pr(1), pr(2), pr(3)])
+        out = merge_train.merge_train(CFG, runner=fake, limit=2, log=lambda *a: None)
+        self.assertEqual(out["merged"], [1, 2])
+
+    def test_local_failed_check_stops_train(self):
+        fake = FakeGh([pr(1), pr(2)])
+        out = merge_train.merge_train(CFG, runner=fake, local_check=lambda: {"ok": False, "tail": "boom"},
+                                      log=lambda *a: None)
+        self.assertEqual(out["merged"], [1])
+        self.assertEqual(out["local_checks"][0]["result"]["ok"], False)
+
+
+class RecordTest(unittest.TestCase):
+    def test_record_merge_puts_check_item(self):
+        with mock.patch.object(merge_train, "_queue_put", return_value={"ok": True}) as put:
+            merge_train.record_merge(CFG, pr(42, title="fix: TB-1"), "tok", suffix="2912")
+        args = put.call_args[0]
+        self.assertEqual(args[0], CFG)
+        self.assertEqual(args[1], "taibe-c-merge-42-2912")
+        self.assertEqual(args[2]["kind"], "check")
+        self.assertIn("#42", args[2]["title"])
+        self.assertEqual(args[3], "tok")
+
+
+if __name__ == "__main__":
+    unittest.main()
