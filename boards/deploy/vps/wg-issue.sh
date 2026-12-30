@@ -122,7 +122,7 @@ if [ "$route" = full ]; then
   chmod 0600 "$RESTRICTED"
 fi
 # Сначала правила (DROP для internet-пира), потом живой пир: иначе окно без запрета.
-[ ! -x "$RULES" ] || "$RULES" up "$WG_IF" || die "правила туннеля не применились — строка СТОП выше называет правило"
+[ ! -x "$RULES" ] || "$RULES" up "$WG_IF" || die "правила туннеля не применились — строка СТОП выше называет правило; отзыв: wg-issue.sh --revoke $label"
 apply
 wg show "$WG_IF" peers | grep -qxF "$public" || die "пир не появился в $WG_IF; отзыв: wg-issue.sh --revoke $label"
 wg show "$WG_IF" preshared-keys | awk -v k="$public" '$1 == k && $2 != "(none)" { found = 1 } END { exit !found }' ||

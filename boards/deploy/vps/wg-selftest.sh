@@ -432,5 +432,22 @@ fi
 grep -q "СТОП: правило не добавилось: iptables -A TB-WG-IN .* -j DROP" /tmp/out || { cat /tmp/out; fail "wg-setup.sh did not name the failed rule"; }
 grep -q "правила туннеля не применились" /tmp/out || fail "wg-setup.sh did not report failed rules"
 echo "ok: a failed DROP rule stops wg-setup.sh and names the rule"
+
+# Занятая блокировка xtables (код 4 без -w) не должна валить настоящие правила.
+mkdir -p /waitbin
+cat >/waitbin/iptables <<EOF
+#!/bin/sh
+case " \$* " in
+  *" -w "*) ;;
+  *) echo "iptables: xtables lock busy" >&2; exit 4 ;;
+esac
+exec $real_ipt "\$@"
+EOF
+chmod +x /waitbin/iptables
+k4=DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD=
+if ! PATH="/waitbin:$PATH" bash /kit/wg-setup.sh "$k4" waiter full >/tmp/out 2>&1 </dev/null; then
+  cat /tmp/out; fail "wg-setup.sh fails while the xtables lock is busy"
+fi
+echo "ok: iptables rules wait for the xtables lock with -w"
 echo "wg-selftest: all checks passed"
 '

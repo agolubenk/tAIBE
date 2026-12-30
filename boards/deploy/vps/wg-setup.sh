@@ -155,7 +155,7 @@ restricted_ips() {
 failed=""
 # up: сбой правила копится и даёт ненулевой код выхода; down отсутствующим правилам рад.
 ipt() {
-  iptables "\$@" && return 0
+  iptables -w 10 "\$@" && return 0
   if [ "\$action" = up ]; then
     printf 'СТОП: правило не добавилось: iptables %s\n' "\$*" >&2
     failed=1
@@ -163,13 +163,13 @@ ipt() {
   return 1
 }
 chain() {
-  iptables -N "\$1" 2>/dev/null || ipt -F "\$1" || true
+  iptables -w 10 -N "\$1" 2>/dev/null || ipt -F "\$1" || true
 }
 rule() {
   if [ "\$action" = up ]; then
-    iptables "\$@" -C "\${spec[@]}" 2>/dev/null || ipt "\$@" -I "\${spec[@]}"
+    iptables -w 10 "\$@" -C "\${spec[@]}" 2>/dev/null || ipt "\$@" -I "\${spec[@]}"
   else
-    while iptables "\$@" -D "\${spec[@]}" 2>/dev/null; do :; done
+    while iptables -w 10 "\$@" -D "\${spec[@]}" 2>/dev/null; do :; done
   fi
 }
 spec=(PREROUTING -i "\$wg_if" -d $WG_NET.1 -p tcp --dport 443 -j REDIRECT --to-ports $TLS_PORT)
@@ -212,16 +212,16 @@ rule -t filter
 # up first (boot), the chain is made here: Docker keeps it and jumps to it ahead of its accepts.
 # down leaves the chain itself, it belongs to Docker.
 if [ "\$action" = up ]; then
-  iptables -N DOCKER-USER 2>/dev/null || true
+  iptables -w 10 -N DOCKER-USER 2>/dev/null || true
 fi
 spec=(DOCKER-USER -j "\$CHAIN")
 rule -t filter
 if [ "\$action" = up ]; then
   sysctl -q -w net.ipv4.ip_forward=1
 else
-  iptables -F "\$CHAIN" 2>/dev/null && iptables -X "\$CHAIN" 2>/dev/null
-  iptables -F "\$CHAIN-OUT" 2>/dev/null && iptables -X "\$CHAIN-OUT" 2>/dev/null
-  iptables -F "\$CHAIN-IN" 2>/dev/null && iptables -X "\$CHAIN-IN" 2>/dev/null
+  iptables -w 10 -F "\$CHAIN" 2>/dev/null && iptables -w 10 -X "\$CHAIN" 2>/dev/null
+  iptables -w 10 -F "\$CHAIN-OUT" 2>/dev/null && iptables -w 10 -X "\$CHAIN-OUT" 2>/dev/null
+  iptables -w 10 -F "\$CHAIN-IN" 2>/dev/null && iptables -w 10 -X "\$CHAIN-IN" 2>/dev/null
 fi
 [ -z "\$failed" ] || exit 1
 exit 0
@@ -285,7 +285,7 @@ else
   if ! grep -q "^PostUp = $RULES up %i\$" "$CONF"; then
     # wg0 from the first kit: its 443 redirect matched any destination.
     log "обновляю правила $CONF"
-    iptables -t nat -D PREROUTING -i "$WG_IF" -p tcp --dport 443 -j REDIRECT --to-ports "$TLS_PORT" 2>/dev/null || true
+    iptables -w 10 -t nat -D PREROUTING -i "$WG_IF" -p tcp --dport 443 -j REDIRECT --to-ports "$TLS_PORT" 2>/dev/null || true
     sed -i -e '/^PostUp = /d' -e '/^PostDown = /d' -e '/^# The edge nginx of the product owns/d' \
       -e '/^# goes to the t-boards TLS terminator/d' "$CONF"
     sed -i "/^PrivateKey = /a PostUp = $RULES up %i\nPostDown = $RULES down %i" "$CONF"
@@ -322,7 +322,7 @@ if ufw status 2>/dev/null | grep -q "Status: active"; then
   ufw allow in on "$WG_IF" >/dev/null
   log "ufw: открыт $WG_PORT/udp и вход через $WG_IF"
 else
-  log "ufw не активен; политика INPUT: $(iptables -S INPUT 2>&1 | head -1)"
+  log "ufw не активен; политика INPUT: $(iptables -w 10 -S INPUT 2>&1 | head -1)"
 fi
 
 systemctl enable "wg-quick@$WG_IF" >/dev/null 2>&1
@@ -336,13 +336,13 @@ else
 fi
 
 ip -4 -o addr show "$WG_IF" | grep -q " $WG_NET.1/" || die "$WG_IF не поднялся: systemctl status wg-quick@$WG_IF"
-iptables -t nat -C PREROUTING -i "$WG_IF" -d "$WG_NET.1" -p tcp --dport 443 -j REDIRECT --to-ports "$TLS_PORT" ||
+iptables -w 10 -t nat -C PREROUTING -i "$WG_IF" -d "$WG_NET.1" -p tcp --dport 443 -j REDIRECT --to-ports "$TLS_PORT" ||
   die "нет правила 443 → $TLS_PORT на $WG_IF"
-iptables -t nat -C POSTROUTING -s "$WG_NET.0/24" -o "$ext_if" -j MASQUERADE || die "нет NAT для туннеля"
-iptables -C FORWARD -j TB-WG || die "нет цепочки правил TB-WG в FORWARD"
-iptables -C OUTPUT -j TB-WG-OUT || die "нет цепочки правил TB-WG-OUT в OUTPUT"
-iptables -C INPUT -j TB-WG-IN || die "нет цепочки правил TB-WG-IN в INPUT"
-iptables -C TB-WG -i "$WG_IF" -j DROP || die "нет запрета по умолчанию в TB-WG"
+iptables -w 10 -t nat -C POSTROUTING -s "$WG_NET.0/24" -o "$ext_if" -j MASQUERADE || die "нет NAT для туннеля"
+iptables -w 10 -C FORWARD -j TB-WG || die "нет цепочки правил TB-WG в FORWARD"
+iptables -w 10 -C OUTPUT -j TB-WG-OUT || die "нет цепочки правил TB-WG-OUT в OUTPUT"
+iptables -w 10 -C INPUT -j TB-WG-IN || die "нет цепочки правил TB-WG-IN в INPUT"
+iptables -w 10 -C TB-WG -i "$WG_IF" -j DROP || die "нет запрета по умолчанию в TB-WG"
 [ "$(sysctl -n net.ipv4.ip_forward)" = 1 ] || die "ip_forward выключен"
 if [ -n "$psk" ]; then
   wg show "$WG_IF" preshared-keys | awk -v k="$peer_pub" '$1 == k && $2 != "(none)" { found = 1 } END { exit !found }' ||
