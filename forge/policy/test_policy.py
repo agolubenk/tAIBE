@@ -249,6 +249,130 @@ class PolicyServiceTest(unittest.TestCase):
             self.mq.cancel(PROJECT, queued["id"])
         self.assertEqual(ctx.exception.code, 409)
 
+    def test_queue_reports_missing_and_mismatched_entries(self):
+        with self.assertRaises(policy.PolicyError) as ctx:
+            self.mq.enqueue(PROJECT, 99)
+        self.assertEqual(ctx.exception.code, 404)
+        with self.assertRaises(policy.PolicyError) as ctx:
+            self.mq.get(4242)
+        self.assertEqual(ctx.exception.code, 404)
+        self.svc.ingest_event(mr_event(iid=12, author="forge-bot-executor"))
+        self.svc.record_approval(PROJECT, 12, "owner")
+        queued = self.mq.enqueue(PROJECT, 12)
+        with self.assertRaises(policy.PolicyError) as ctx:
+            self.mq.cancel("other/project", queued["id"])
+        self.assertEqual(ctx.exception.code, 404)
+        self.mq.cancel(PROJECT, queued["id"])
+        inactive = self.mq.entries(PROJECT)
+        self.assertEqual([(e["mr_iid"], e["state"], e["position"]) for e in inactive],
+                         [(12, "cancelled", None)])
+
+    def test_queue_process_fails_on_lost_eligibility_or_tracking(self):
+        class NeverAdapter:
+            def merge(self, *args):
+                raise AssertionError("must not merge an ineligible entry")
+
+        self.svc.ingest_event(mr_event(iid=12, author="forge-bot-executor"))
+        self.svc.record_approval(PROJECT, 12, "owner")
+        self.mq.enqueue(PROJECT, 12)
+        self.svc.revoke_approval(PROJECT, 12, "owner")
+        entry = self.mq.process_next(PROJECT, NeverAdapter())
+        self.assertEqual(entry["state"], "failed")
+        self.assertIn("not eligible", entry["last_error"])
+
+        self.svc.ingest_event(mr_event(iid=13, author="forge-bot-executor"))
+        self.svc.record_approval(PROJECT, 13, "owner")
+        self.mq.enqueue(PROJECT, 13)
+        with self.svc._write() as conn:
+            conn.execute("DELETE FROM mr_state WHERE project = ? AND mr_iid = ?", (PROJECT, 13))
+        entry = self.mq.process_next(PROJECT, NeverAdapter())
+        self.assertEqual(entry["state"], "failed")
+        self.assertEqual(entry["last_error"], "merge request is not tracked")
+
+    def test_queue_process_all_stops_after_first_failure(self):
+        for iid in (14, 15):
+            self.svc.ingest_event(mr_event(iid=iid, author="forge-bot-executor"))
+            self.svc.record_approval(PROJECT, iid, "owner")
+            self.mq.enqueue(PROJECT, iid)
+        self.svc.revoke_approval(PROJECT, 14, "owner")
+        merged = []
+
+        class FakeAdapter:
+            def merge(self, project, mr_iid, head_sha, target_branch):
+                merged.append(mr_iid)
+                return {"state": "merged"}
+
+        done = self.mq.process_all(PROJECT, FakeAdapter())
+        self.assertEqual([(d["mr_iid"], d["state"]) for d in done], [(14, "failed")])
+        self.assertEqual(merged, [])
+        self.assertEqual([e["mr_iid"] for e in self.mq.entries(PROJECT, active_only=True)], [15])
+
+    def test_queue_records_unexpected_adapter_error(self):
+        self.svc.ingest_event(mr_event(iid=16, author="forge-bot-executor"))
+        self.svc.record_approval(PROJECT, 16, "owner")
+        self.mq.enqueue(PROJECT, 16)
+
+        class ExplodingAdapter:
+            def merge(self, *args):
+                raise RuntimeError("boom")
+
+        entry = self.mq.process_next(PROJECT, ExplodingAdapter())
+        self.assertEqual(entry["state"], "failed")
+        self.assertIn("adapter error", entry["last_error"])
+
+    def test_validation_errors_are_clean_policy_errors(self):
+        self.assertFalse(self.svc.merge_status(PROJECT, 99)["tracked"])
+        with self.assertRaises(policy.PolicyError):
+            self.svc.ingest_event("not-an-object")
+        with self.assertRaises(policy.PolicyError):
+            self.svc.ingest_event({"object_kind": "merge_request", "project": {"path_with_namespace": PROJECT},
+                                   "object_attributes": {"iid": 1, "author_username": "x", "sha": "zzz"}})
+        self.svc.ingest_event(mr_event(author="forge-bot-executor"))
+        with self.assertRaises(policy.PolicyError):
+            self.svc.record_approval(PROJECT, 12, "owner", sha="not-a-sha")
+        with self.assertRaises(policy.PolicyError):
+            self.svc.create_check(PROJECT, "not-a-sha", "unit")
+        with self.assertRaises(policy.PolicyError):
+            self.svc.create_check(PROJECT, SHA1, "unit", status="weird")
+        with self.assertRaises(policy.PolicyError):
+            self.svc.create_check(PROJECT, SHA1, "unit", status="completed", conclusion="weird")
+        with self.assertRaises(policy.PolicyError):
+            self.svc.list_checks(project=PROJECT, ref="not-a-sha")
+        with self.assertRaises(policy.PolicyError):
+            self.svc.list_checks(project=PROJECT, mr_iid=True)
+        run = self.svc.create_check(PROJECT, SHA1, "unit", status="in_progress", mr_iid=12)
+        self.assertEqual([c["id"] for c in self.svc.list_checks(project=PROJECT, mr_iid=12)], [run["id"]])
+        with self.assertRaises(policy.PolicyError):
+            self.svc.update_check(run["id"], status="weird")
+        with self.assertRaises(policy.PolicyError):
+            self.svc.update_check(run["id"], status="completed")
+        stopped = self.svc.update_check(run["id"], status="queued")
+        self.assertEqual((stopped["status"], stopped["conclusion"]), ("queued", None))
+
+    def test_required_check_pending_and_narrowed_approvers(self):
+        svc = policy.PolicyService(os.path.join(self.tmp.name, "s5"), policy.load_config(base_config(
+            {"required_approvals": 1, "require_checks": True, "required_checks": ["unit"]})),
+            clock=self.clock)
+        svc.ingest_event(mr_event(author="forge-bot-executor"))
+        svc.record_approval(PROJECT, 12, "outsider")
+        svc.create_check(PROJECT, SHA1, "unit", status="in_progress")
+        status = svc.merge_status(PROJECT, 12)
+        self.assertIn("required check pending: unit (in_progress)", status["reasons"])
+        svc = policy.PolicyService(os.path.join(self.tmp.name, "s5"), policy.load_config(base_config(
+            {"required_approvals": 1, "require_checks": False, "allowed_approvers": ["owner"]})),
+            clock=self.clock)
+        status = svc.merge_status(PROJECT, 12)
+        self.assertEqual(status["approvals"]["count"], 0)
+        self.assertIn("0/1 approvals required", status["reasons"])
+
+    def test_merge_status_without_head_sha_requires_it_for_checks(self):
+        svc = policy.PolicyService(os.path.join(self.tmp.name, "s6"), policy.load_config(base_config(
+            {"required_approvals": 0, "require_checks": True})), clock=self.clock)
+        svc.ingest_event(mr_event(sha=""))
+        status = svc.merge_status(PROJECT, 12)
+        self.assertIn("no head sha", status["reasons"])
+        self.assertFalse(status["eligible"])
+
     def test_audit_records_policy_actions(self):
         self.svc.ingest_event(mr_event(author="forge-bot-executor"))
         self.svc.record_approval(PROJECT, 12, "owner")
@@ -261,12 +385,16 @@ class PolicyServiceTest(unittest.TestCase):
 class FakeGitLab(BaseHTTPRequestHandler):
     calls = []
     status = 200
+    raw = None
 
     def do_PUT(self):  # noqa: N802
         length = int(self.headers.get("Content-Length", "0"))
         body = json.loads(self.rfile.read(length) or b"{}")
         FakeGitLab.calls.append((self.path, self.headers.get("PRIVATE-TOKEN"), body))
-        payload = json.dumps({"state": "merged" if FakeGitLab.status == 200 else "opened"}).encode()
+        if FakeGitLab.raw is not None:
+            payload = FakeGitLab.raw
+        else:
+            payload = json.dumps({"state": "merged" if FakeGitLab.status == 200 else "opened"}).encode()
         self.send_response(FakeGitLab.status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(payload)))
@@ -281,6 +409,7 @@ class AdapterTest(unittest.TestCase):
     def setUp(self):
         FakeGitLab.calls = []
         FakeGitLab.status = 200
+        FakeGitLab.raw = None
         self.srv = ThreadingHTTPServer(("127.0.0.1", 0), FakeGitLab)
         self.port = self.srv.server_address[1]
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
@@ -302,6 +431,21 @@ class AdapterTest(unittest.TestCase):
             adapter.merge(PROJECT, 12, SHA1, "board-agents")
         with self.assertRaises(ValueError):
             merge_queue.GitLabAdapter("ftp://x", "tok")
+
+    def test_adapter_reports_unreachable_bad_json_and_incomplete_merge(self):
+        adapter = merge_queue.GitLabAdapter(f"http://127.0.0.1:{self.port}", "tok")
+        FakeGitLab.raw = b"not json"
+        with self.assertRaises(merge_queue.MergeError) as ctx:
+            adapter.merge(PROJECT, 12, SHA1, "board-agents")
+        self.assertIn("bad json", str(ctx.exception))
+        FakeGitLab.raw = json.dumps({"state": "opened"}).encode()
+        with self.assertRaises(merge_queue.MergeError) as ctx:
+            adapter.merge(PROJECT, 12, SHA1, "board-agents")
+        self.assertIn("did not complete", str(ctx.exception))
+        dead = merge_queue.GitLabAdapter("http://127.0.0.1:1", "tok", timeout=1)
+        with self.assertRaises(merge_queue.MergeError) as ctx:
+            dead.merge(PROJECT, 12, SHA1, "board-agents")
+        self.assertIn("unreachable", str(ctx.exception))
 
 
 class CliTest(unittest.TestCase):
