@@ -1,6 +1,4 @@
-import { invalidateMyWork } from "@/lib/invalidate-my-work";
-import { markBoardCacheChanged } from "@/lib/board-cache-version";
-import { selectReorderBoard } from "./select-reorder-board";
+import { useBoardReorder } from "@/hooks/use-board-reorder";
 import {
   DndContext,
   type DragEndEvent,
@@ -16,15 +14,9 @@ import {
   useSensors,
 } from "@dnd-kit/core";
 import { useQueryClient } from "@tanstack/react-query";
-import { useMutation } from "@tanstack/react-query";
-import reorderTasks, { type TaskReorder } from "@/fetchers/task/reorder-tasks";
-import { refusalWords } from "@/lib/forest-refusal";
-import { toast } from "@/lib/toast";
 import { useTranslation } from "react-i18next";
-import { rollbackBoardReorder } from "./apply-reorder";
 import { boardCollisionDetection } from "./board-collision-detection";
 import { findTaskColumn } from "./drag-preview/find-task-column";
-import { moveBoardTask } from "./move-task";
 import { useDragPreview } from "./drag-preview/use-drag-preview";
 import { useReducedMotion } from "framer-motion";
 import { useEffect, useState } from "react";
@@ -34,7 +26,6 @@ import { cn } from "@/lib/cn";
 import { EASE_OUT_CSS } from "@/lib/motion";
 import { useBackgroundStore } from "@/store/background";
 import useBulkSelectionStore from "@/store/bulk-selection";
-import useProjectStore from "@/store/project";
 import type { ProjectWithTasks } from "@/types/project";
 import BulkToolbar from "../bulk-selection/bulk-toolbar";
 import Column from "./column";
@@ -57,7 +48,8 @@ function KanbanBoard({
 }: KanbanBoardProps) {
   const isAutomaticallySorted = sortedByNumber || sortedByPriority;
   const queryClient = useQueryClient();
-  const { project: storedProject, setProject } = useProjectStore();
+  const { commitMove: reorderBoardTasks, isReordering } =
+    useBoardReorder(project);
   const setAvailableTasks = useBulkSelectionStore(
     (state) => state.setAvailableTasks,
   );
@@ -67,45 +59,6 @@ function KanbanBoard({
   const [sortHintColumnId, setSortHintColumnId] = useState<string | null>(null);
   const dragPreview = useDragPreview(project);
   const { t } = useTranslation();
-  const { mutate: reorder, isPending: isReordering } = useMutation({
-    mutationFn: ({
-      previousBoard: _previousBoard,
-      ...request
-    }: TaskReorder & { previousBoard: ProjectWithTasks }) =>
-      reorderTasks(request),
-    onMutate: (variables) => ({ previousBoard: variables.previousBoard }),
-    onSuccess: (_result, variables) => {
-      if (variables.tasks.some((task) => task.status !== undefined)) {
-        invalidateMyWork(queryClient);
-        void queryClient.invalidateQueries({ queryKey: ["projects"] });
-      }
-      void queryClient.invalidateQueries({
-        queryKey: ["tasks", variables.projectId],
-      });
-      for (const task of variables.tasks)
-        void queryClient.invalidateQueries({ queryKey: ["task", task.id] });
-    },
-    onError: (error, variables, context) => {
-      const previous = context?.previousBoard;
-      if (previous) {
-        const current = queryClient.getQueryData<ProjectWithTasks>([
-          "tasks",
-          variables.projectId,
-        ]);
-        const restored = current
-          ? rollbackBoardReorder(current, previous, variables.tasks)
-          : null;
-        if (restored) {
-          queryClient.setQueryData(["tasks", variables.projectId], restored);
-          if (useProjectStore.getState().project?.id === variables.projectId)
-            setProject(restored);
-        }
-      }
-      // The drag is rolled back; a permanent question names why (TB-45 rule 1).
-      toast.error(refusalWords(error, t) ?? t("tasks:board.reorderFailed"));
-      void queryClient.invalidateQueries({ queryKey: ["tasks", project.id] });
-    },
-  });
   const background = useProjectBackground({
     backgroundVersion: project.backgroundVersion,
     projectId: project.id,
@@ -198,28 +151,9 @@ function KanbanBoard({
     insertAfterTarget?: boolean,
   ) => {
     if (!project?.columns || isDropBlocked()) return;
-    const canonical = selectReorderBoard(
-      project.id,
-      activeId,
-      queryClient.getQueryData<ProjectWithTasks>(["tasks", project.id]),
-      storedProject,
-    );
-    if (!canonical) return;
-
-    const moved =
-      insertAfterTarget === undefined
-        ? moveBoardTask(canonical, activeId, overId, isAutomaticallySorted)
-        : moveBoardTask(canonical, activeId, overId, false, insertAfterTarget);
-    if (!moved || !moved.tasks.length) return;
-    for (const task of moved.tasks)
-      markBoardCacheChanged(queryClient, project.id, task.id);
-    setProject(moved.project);
-    queryClient.setQueryData(["tasks", project.id], moved.project);
-    reorder({
-      projectId: project.id,
-      tasks: moved.tasks,
-      expectedTasks: moved.expectedTasks,
-      previousBoard: canonical,
+    reorderBoardTasks(activeId, overId, {
+      appendOnly: isAutomaticallySorted,
+      insertAfterTarget,
     });
   };
 
