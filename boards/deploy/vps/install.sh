@@ -141,6 +141,26 @@ ensure_secrets() {
     log "push-back SSR выключен: нет secrets/ssr_push_github_token (TB-116, README «SSR push-back»)"
 }
 
+# .env.prev is the rollback target (README «Rollback»): it takes the .env of
+# the last release whose install ran to the end (OPS-163). main marks that tag
+# in .release-ok; a stand from before OPS-163 has no mark and keeps the old
+# behaviour, with a line in the log.
+save_prev_env() {
+  local cur last_ok
+  cur="$(sed -n 's/^TB_IMAGE=t-boards://p' "$ROOT/.env" | tail -1)"
+  last_ok="$(cat "$ROOT/.release-ok" 2>/dev/null || true)"
+  if [ -z "$last_ok" ]; then
+    cp -a "$ROOT/.env" "$ROOT/.env.prev"
+    log "ОТКАЧКА: отметки успешного релиза нет — .env.prev обновлён как раньше"
+    return
+  fi
+  if [ "$cur" = "$last_ok" ]; then
+    cp -a "$ROOT/.env" "$ROOT/.env.prev"
+  else
+    log "ОТКАЧКА: релиз ${cur:-без тега} не дошёл до конца — .env.prev остаётся за $last_ok"
+  fi
+}
+
 write_files() {
   install -d -m 0755 "$ROOT"
   install -d -m 0750 -o 70 -g 70 "$ROOT/backups"
@@ -163,10 +183,10 @@ write_files() {
   # Keep the mirror, notebook, claude-mem, owner-queue, mail, sign-in limit,
   # edge entry, workspace products and SSR push-back target settings the
   # owner already filled in.
-  [ -f "$ROOT/.env" ] && cp -a "$ROOT/.env" "$ROOT/.env.prev"
   local kept=""
-  if [ -f "$ROOT/.env.prev" ]; then
-    kept="$(grep -E '^((NOTION_MIRROR|NOTEBOOK_LLM|CLAUDE_MEM|OQ|WG_MAC_SSH|SMTP)_|(DISABLE_AUTH_RATE_LIMIT|TB_EDGE_BIND|SSR_PUSH_TARGETS|WORKSPACE_PRODUCTS)=)' "$ROOT/.env.prev" || true)"
+  if [ -f "$ROOT/.env" ]; then
+    save_prev_env
+    kept="$(grep -E '^((NOTION_MIRROR|NOTEBOOK_LLM|CLAUDE_MEM|OQ|WG_MAC_SSH|SMTP)_|(DISABLE_AUTH_RATE_LIMIT|TB_EDGE_BIND|SSR_PUSH_TARGETS|WORKSPACE_PRODUCTS)=)' "$ROOT/.env" || true)"
   fi
   {
     echo "TB_IMAGE=t-boards:$TB_TAG"
@@ -392,6 +412,7 @@ main() {
   seed_admin
   seed_products
   smoke
+  printf '%s\n' "$TB_TAG" >"$ROOT/.release-ok"
   log "готово: https://$DOMAIN (через WireGuard; без него — если задан TB_EDGE_BIND и edge-nginx продукта), вход admin / admin"
   log "откат: cd $ROOT && cp .env.prev .env && docker compose -p t-boards up -d"
 }

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  cpSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -310,6 +311,90 @@ test("install.sh keeps every VPS compose variable across an update", () => {
       keep.test(`${name}=value`),
       `${name} is dropped from .env when install.sh rewrites it`,
     );
+  }
+});
+
+test("install.sh keeps .env.prev on the last release whose install finished", () => {
+  const vps = path.join(root, "deploy/vps");
+  const dir = mkdtempSync(path.join(tmpdir(), "tb-env-prev-"));
+  try {
+    const here = path.join(dir, "bundle");
+    const target = path.join(dir, "root");
+    mkdirSync(here);
+    mkdirSync(target);
+    for (const name of [
+      "compose.yml",
+      "backup.sh",
+      "db-roles.sql",
+      "backup-key.sh",
+      "wg-setup.sh",
+      "wg-issue.sh",
+      "wg-psk.sh",
+      "mirror-setup.sh",
+      "mem-stats.sh",
+      "render-tls.sh",
+      "tls.conf.template",
+    ]) {
+      cpSync(path.join(vps, name), path.join(here, name));
+    }
+    const install = readFileSync(path.join(vps, "install.sh"), "utf8");
+    const functions = install.slice(
+      install.indexOf("log() {"),
+      install.indexOf("# The app's fixed address"),
+    );
+    const run = (tag) => {
+      const result = spawnSync(
+        "bash",
+        [
+          "-c",
+          `set -euo pipefail
+ROOT="$1"; here="$2"; TB_TAG="$3"
+DOMAIN=t-boards.test; WG_ADDR=10.77.0.1; TLS_PORT=8443; LE_VOLUME=tb-test-le
+${functions}
+write_files`,
+          "test",
+          target,
+          here,
+          tag,
+        ],
+        { encoding: "utf8" },
+      );
+      assert.equal(result.status, 0, result.stderr);
+      return result;
+    };
+    const prevImage = () =>
+      readFileSync(path.join(target, ".env.prev"), "utf8").split("\n")[0];
+    const env = (tag) =>
+      writeFileSync(
+        path.join(target, ".env"),
+        `TB_IMAGE=t-boards:${tag}\nTB_DOMAIN=t-boards.test\nTB_LE_VOLUME=tb-test-le\nNOTION_MIRROR_WORKSPACE_ID=ws-owner\n`,
+      );
+    const mark = (tag) =>
+      writeFileSync(path.join(target, ".release-ok"), `${tag}\n`);
+
+    env("OLD");
+    mark("OLD");
+    run("BAD");
+    assert.equal(prevImage(), "TB_IMAGE=t-boards:OLD");
+    run("FIX");
+    assert.equal(prevImage(), "TB_IMAGE=t-boards:OLD");
+    const envNow = readFileSync(path.join(target, ".env"), "utf8");
+    assert.match(envNow, /^TB_IMAGE=t-boards:FIX$/m);
+    assert.match(envNow, /^NOTION_MIRROR_WORKSPACE_ID=ws-owner$/m);
+
+    // Two successful releases in a row: .env.prev points at the first.
+    mark("FIX");
+    run("NEXT");
+    assert.equal(prevImage(), "TB_IMAGE=t-boards:FIX");
+
+    // A stand without the mark keeps the old behaviour and says so.
+    rmSync(path.join(target, ".release-ok"));
+    env("LEGACY");
+    const legacy = run("NEW");
+    assert.equal(prevImage(), "TB_IMAGE=t-boards:LEGACY");
+    assert.match(legacy.stdout, /отметки успешного релиза нет/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
