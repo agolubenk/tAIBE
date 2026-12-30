@@ -79,19 +79,20 @@ if PRODUCT_DIR:
     ROOT = HOME_CLAUDE + 'projects/' + PRODUCT_DIR
 
 
-def own_dir(path, prefixes):
+def own_dir(path, prefixes, home):
     """The session's project dir is a prefix or its worktree: not «…-tAIBE2» for «…-tAIBE». tr.files matches a bare
     prefix on purpose: spend.py counts «…-tAIBE2» as unattributed."""
-    d = os.path.relpath(path, HOME_CLAUDE + 'projects').split(os.sep)[0]
+    d = os.path.relpath(path, os.path.join(home, 'projects')).split(os.sep)[0]
     return any(d == x or d.startswith(x + '-') for x in prefixes)
 
 
 def transcripts():
-    """(path, is_subagent): the team dir only, or with --all every dir of the instance and its subagents."""
+    """(path, is_subagent): the team dir only, or with --all every dir of the instance and its subagents — in every
+    Claude Code home on the host (~/.claude and the GLM Code dir, where the roles on GLM keep their sessions)."""
     if not all_dirs:
         return [(p, False) for p in glob.glob(os.path.join(ROOT, '*.jsonl'))]
     prefixes = [PRODUCT_DIR] if PRODUCT_DIR else tr.project_prefixes(fallback=os.path.basename(ROOT))
-    return [(p, sub) for p, sub in tr.files(prefixes, HOME_CLAUDE) if own_dir(p, prefixes)]
+    return [(p, sub) for home in tr.homes() for p, sub in tr.files(prefixes, home) if own_dir(p, prefixes, home)]
 
 
 def cold_cause(first, was_compact, gap, marks):
@@ -318,7 +319,9 @@ for path, is_sub in transcripts():
                     cw = u.get('cache_creation_input_tokens', 0) or 0
                     ctx = cw + (u.get('cache_read_input_tokens', 0) or 0) + (u.get('input_tokens', 0) or 0)
                     ctx_sum += ctx
-                    if ctx > 30000 and cw > 0.5 * ctx:
+                    # GLM does not write the cache: the context rewriten whole is then the billed input
+                    rewrite = cw or (u.get('input_tokens', 0) or 0)
+                    if ctx > 30000 and rewrite > 0.5 * ctx:
                         why = cold_cause(file_calls == 1, was_compact, gap, call_marks)
                         cold[why]['n'] += 1
                         cold[why]['usd'] += cc['запись кэша 5 мин'] + cc['запись кэша 1 ч']
