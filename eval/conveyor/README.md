@@ -63,7 +63,12 @@
    удаляет папки ворктри архивных тредов из `controller.worktree_root` (`~/.capy/worktrees`), держит
    `controller.max_worktrees` (10) и делает `git worktree prune` хоста.
 7. **Мёрж-поезд** (`merge-train`, явная команда, не тик): вливает зелёные PR (все проверки
-   success/skipped/neutral, без конфликтов и черновиков) в `board-agents` с `--match-head-commit`, пишет
+   success/skipped/neutral, без конфликтов, черновиков и метки `do-not-merge`) в `board-agents` с
+   `--match-head-commit`. Прямо перед вливанием PR читается заново, и нужен кворум ролей на этой самой голове
+   (`lenses.py`, разбор — `eval/nerve/quorum.py`): не меньше `github.min_lenses` из `instances/<продукт>.json`
+   разных линз с approve и ни одного `changes`. Считаются только комментарии доверенных авторов
+   (`rework.trusted_authors`); тело PR, approve на прежнюю голову и approve роли-автора — нет. Правила не
+   прочитались — не вливается ничего. Поезд пишет
    пункт `taibe-c-merge-<N>-<ддмм>` в очередь; каждые `merge_train.health_every` (5) мёржей снимает
    здоровье (CI базы, доска, очередь) пунктом `taibe-c-health-<N>-<ддмм>`, каждые `check_every` (20) —
    гоняет локальный `make check` и останавливается на первой поломке.

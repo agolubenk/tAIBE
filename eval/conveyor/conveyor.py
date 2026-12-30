@@ -47,6 +47,7 @@ import resources  # noqa: E402
 import review as review_mod  # noqa: E402
 import sources  # noqa: E402
 from capy import CapyClient, CapyError, api_key, parse_result, pr_number  # noqa: E402
+from lenses import instance_roles, trusted_authors  # noqa: E402
 from store import OPEN_STATUSES, Store, now_iso  # noqa: E402
 
 NERVE = os.path.join(os.path.dirname(HERE), "nerve")
@@ -117,16 +118,6 @@ def gh_pr_state(repo, number):
         return None
 
 
-def trusted_authors(cfg):
-    """GitHub logins whose comments count as lens verdicts: `rework.trusted_authors`, else the repo owner (the
-    team's sessions write under the owner's account). Comments of anyone else are ignored."""
-    listed = {str(a).lower() for a in ((cfg.get("rework") or {}).get("trusted_authors") or []) if a}
-    if listed:
-        return listed
-    owner = str(cfg.get("repo") or "").split("/", 1)[0].lower()
-    return {owner} if owner else set()
-
-
 def check_states(rollup):
     return [str(c.get("conclusion") or c.get("status") or c.get("state") or "").upper() for c in rollup or []]
 
@@ -169,16 +160,6 @@ def rework_note(pr_url, head, changes, failed):
         lines.append("- красный CI: %s" % ", ".join(failed))
     lines.append("Правь ветку того же PR %s — второй PR не открывай." % ref)
     return "\n".join(lines)
-
-
-def instance_roles(root, product):
-    """(github.lens_roles, team.roles) of the product from instances/ — the same lens signatures the Nerve reads."""
-    try:
-        with open(Path(root) / "instances" / ("%s.json" % product), encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, ValueError):
-        return [], ()
-    return (data.get("github") or {}).get("lens_roles") or [], tuple((data.get("team") or {}).get("roles") or ())
 
 
 def open_prs(repo):
@@ -1290,7 +1271,7 @@ def cmd_merge_train(cfg, args):
     local_check = None if args.no_local_check else (lambda: train_mod.local_check(ROOT))
     result = train_mod.merge_train(cfg, runner=train_mod.run_gh, record=record, health=health,
                                    local_check=local_check, dry=args.dry_run,
-                                   limit=args.limit)
+                                   limit=args.limit, root=ROOT)
     print(json.dumps(result, ensure_ascii=False, indent=1))
     return 0
 

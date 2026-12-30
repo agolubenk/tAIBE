@@ -1,7 +1,8 @@
 """Merge train of the conveyor: merges green PRs into the base branch and records every merge.
 
 Moved from the overnight /tmp script (28–29.12). Green = every check run completed with success/skipped/neutral,
-no conflicts, not a draft. Each merged PR is recorded in the owner queue; every `health_every` merges a health
+no conflicts, not a draft, no do-not-merge label, and the role lenses approved exactly this head
+(`lenses.quorum_gap`, SE-249). Each merged PR is recorded in the owner queue; every `health_every` merges a health
 snapshot (CI on the base branch, boards, queue) is recorded, and every `check_every` merges a local `make check`
 runs so base breakage is caught before CI catches up. Merging is an explicit command, never a tick side effect.
 """
@@ -12,9 +13,12 @@ import subprocess
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
+from pathlib import Path
 
+import lenses
 from capy import secret, tls_context
 
+ROOT = str(Path(__file__).resolve().parents[2])
 DEFAULT_REPO = "agolubenk/taibe"
 DEFAULT_QUEUE_BASE = "https://ops.admin.hrhelper.space/api/oq/v1"
 
@@ -24,11 +28,13 @@ def now_date_suffix():
 
 
 def run_gh(args, timeout=120):
-    """Run one gh command → (returncode, combined output); missing gh is a normal failure."""
+    """Run one gh command → (returncode, stdout, on failure with stderr); missing gh is a normal failure."""
     try:
         out = subprocess.run(["gh"] + list(args), capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as err:
         return 127, str(err)
+    if out.returncode == 0:
+        return 0, out.stdout or ""   # подсказка gh в stderr испортила бы JSON
     return out.returncode, (out.stdout or "") + (out.stderr or "")
 
 
@@ -103,8 +109,27 @@ def _pr_candidate(pr):
     return None
 
 
+def head_block(repo, number, sha, rules, runner=run_gh):
+    """Read the PR again right before the merge: why this head must not merge, or None.
+
+    The list is read once per pass and a pass lasts for hours when a local check runs, so the head, the draft flag
+    and the labels are taken from this answer too, not only the verdicts.
+    """
+    rc, out = runner(["pr", "view", str(number), "--repo", repo, "--json",
+                      "headRefOid,isDraft,labels,body,comments"])
+    if rc != 0:
+        return "PR не прочитан: " + " ".join((out or "").split())[:160]
+    try:
+        view = json.loads(out or "{}")
+    except ValueError:
+        return "PR не прочитан: не разобрать JSON"
+    if not isinstance(view, dict) or view.get("headRefOid") != sha:
+        return "голова PR сменилась после чтения списка"
+    return _pr_candidate(view) or lenses.quorum_gap(view, sha, rules)
+
+
 def merge_train(cfg, runner=run_gh, record=None, health=None, local_check=None,
-                dry=False, limit=0, log=print):
+                dry=False, limit=0, log=print, root=ROOT):
     """One merge-train pass: merge green PRs sorted by number, call health/local hooks periodically."""
     mt = cfg.get("merge_train") or {}
     repo = cfg.get("repo", DEFAULT_REPO)
@@ -113,6 +138,10 @@ def merge_train(cfg, runner=run_gh, record=None, health=None, local_check=None,
     health_every = int(mt.get("health_every") or 5)
     check_every = int(mt.get("check_every") or 20)
     result = {"merged": [], "eligible": [], "skipped": [], "health": [], "local_checks": []}
+    rules = lenses.merge_rules(cfg, root)
+    if rules is None:
+        result["errors"] = ["правила кворума не прочитаны (instances/<продукт>.json) — мёржей нет"]
+        return result
     count = 0
     for pr in sorted(open_prs(repo, runner=runner), key=lambda p: int(p.get("number") or 0)):
         number = int(pr.get("number") or 0)
@@ -130,6 +159,10 @@ def merge_train(cfg, runner=run_gh, record=None, health=None, local_check=None,
         ok, bad = pr_checks(repo, sha, runner=runner)
         if not ok:
             result["skipped"].append({"pr": number, "why": "проверки не зелёные", "bad": bad[:5]})
+            continue
+        why = head_block(repo, number, sha, rules, runner=runner)
+        if why:
+            result["skipped"].append({"pr": number, "why": why})
             continue
         result["eligible"].append(number)
         if dry:
