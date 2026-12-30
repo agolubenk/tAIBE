@@ -314,87 +314,188 @@ test("install.sh keeps every VPS compose variable across an update", () => {
   }
 });
 
-test("install.sh keeps .env.prev on the last release whose install finished", () => {
+// Runs the real write_files of install.sh against a temporary root.
+function writeFilesStand(prefix) {
   const vps = path.join(root, "deploy/vps");
-  const dir = mkdtempSync(path.join(tmpdir(), "tb-env-prev-"));
-  try {
-    const here = path.join(dir, "bundle");
-    const target = path.join(dir, "root");
-    mkdirSync(here);
-    mkdirSync(target);
-    for (const name of [
-      "compose.yml",
-      "backup.sh",
-      "db-roles.sql",
-      "backup-key.sh",
-      "wg-setup.sh",
-      "wg-issue.sh",
-      "wg-psk.sh",
-      "mirror-setup.sh",
-      "mem-stats.sh",
-      "render-tls.sh",
-      "tls.conf.template",
-    ]) {
-      cpSync(path.join(vps, name), path.join(here, name));
-    }
-    const install = readFileSync(path.join(vps, "install.sh"), "utf8");
-    const functions = install.slice(
-      install.indexOf("log() {"),
-      install.indexOf("# The app's fixed address"),
-    );
-    const run = (tag) => {
-      const result = spawnSync(
-        "bash",
-        [
-          "-c",
-          `set -euo pipefail
+  const dir = mkdtempSync(path.join(tmpdir(), prefix));
+  const here = path.join(dir, "bundle");
+  const target = path.join(dir, "root");
+  mkdirSync(here);
+  mkdirSync(target);
+  for (const name of [
+    "compose.yml",
+    "backup.sh",
+    "db-roles.sql",
+    "backup-key.sh",
+    "wg-setup.sh",
+    "wg-issue.sh",
+    "wg-psk.sh",
+    "mirror-setup.sh",
+    "mem-stats.sh",
+    "render-tls.sh",
+    "tls.conf.template",
+  ]) {
+    cpSync(path.join(vps, name), path.join(here, name));
+  }
+  const install = readFileSync(path.join(vps, "install.sh"), "utf8");
+  const functions = install.slice(
+    install.indexOf("log() {"),
+    install.indexOf("# The app's fixed address"),
+  );
+  const run = (tag, before = "") =>
+    spawnSync(
+      "bash",
+      [
+        "-c",
+        `set -euo pipefail
 ROOT="$1"; here="$2"; TB_TAG="$3"
 DOMAIN=t-boards.test; WG_ADDR=10.77.0.1; TLS_PORT=8443; LE_VOLUME=tb-test-le
 ${functions}
+# CI is not root: the owner flags would fail, the files and modes stay real.
+install() {
+  local args=()
+  while [ $# -gt 0 ]; do
+    case "$1" in -o | -g) shift 2 ;; *) args+=("$1"); shift ;; esac
+  done
+  command install "\${args[@]}"
+}
+${before}
 write_files`,
-          "test",
-          target,
-          here,
-          tag,
-        ],
-        { encoding: "utf8" },
-      );
-      assert.equal(result.status, 0, result.stderr);
-      return result;
-    };
-    const prevImage = () =>
-      readFileSync(path.join(target, ".env.prev"), "utf8").split("\n")[0];
-    const env = (tag) =>
-      writeFileSync(
-        path.join(target, ".env"),
-        `TB_IMAGE=t-boards:${tag}\nTB_DOMAIN=t-boards.test\nTB_LE_VOLUME=tb-test-le\nNOTION_MIRROR_WORKSPACE_ID=ws-owner\n`,
-      );
-    const mark = (tag) =>
-      writeFileSync(path.join(target, ".release-ok"), `${tag}\n`);
+        "test",
+        target,
+        here,
+        tag,
+      ],
+      { encoding: "utf8" },
+    );
+  return {
+    run,
+    read: (name) => readFileSync(path.join(target, name), "utf8"),
+    write: (name, text) => writeFileSync(path.join(target, name), text),
+    remove: (name) => rmSync(path.join(target, name)),
+    mode: (name) => statSync(path.join(target, name)).mode & 0o777,
+    envFiles: () =>
+      readdirSync(target).filter((name) => name.startsWith(".env")),
+    cleanup: () => rmSync(dir, { recursive: true, force: true }),
+  };
+}
 
+test("install.sh keeps the previous release .env across a rerun of the same tag", () => {
+  const stand = writeFilesStand("tb-env-prev-");
+  try {
+    stand.write(
+      ".env",
+      "TB_IMAGE=t-boards:OLD\nTB_DOMAIN=t-boards.test\nTB_LE_VOLUME=tb-test-le\nNOTION_MIRROR_WORKSPACE_ID=ws-owner\n",
+    );
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const result = stand.run("NEW");
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(
+        stand.read(".env.prev").split("\n")[0],
+        "TB_IMAGE=t-boards:OLD",
+      );
+    }
+    assert.match(stand.read(".env"), /^TB_IMAGE=t-boards:NEW$/m);
+    assert.match(stand.read(".env"), /^NOTION_MIRROR_WORKSPACE_ID=ws-owner$/m);
+  } finally {
+    stand.cleanup();
+  }
+});
+
+test("install.sh keeps .env.prev on the last release whose install finished (OPS-163)", () => {
+  const stand = writeFilesStand("tb-env-release-ok-");
+  try {
+    const env = (tag) =>
+      stand.write(
+        ".env",
+        `TB_IMAGE=t-boards:${tag}\nNOTION_MIRROR_WORKSPACE_ID=ws-owner\n`,
+      );
+    const mark = (tag) => stand.write(".release-ok", `${tag}\n`);
+    const deploy = (tag) => {
+      const result = stand.run(tag);
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout;
+    };
+    const target = () => stand.read(".env.prev").split("\n")[0];
+
+    // OLD finished, BAD did not: FIX must still roll back to OLD.
     env("OLD");
     mark("OLD");
-    run("BAD");
-    assert.equal(prevImage(), "TB_IMAGE=t-boards:OLD");
-    run("FIX");
-    assert.equal(prevImage(), "TB_IMAGE=t-boards:OLD");
-    const envNow = readFileSync(path.join(target, ".env"), "utf8");
-    assert.match(envNow, /^TB_IMAGE=t-boards:FIX$/m);
-    assert.match(envNow, /^NOTION_MIRROR_WORKSPACE_ID=ws-owner$/m);
+    deploy("BAD");
+    assert.equal(target(), "TB_IMAGE=t-boards:OLD");
+    deploy("FIX");
+    assert.equal(target(), "TB_IMAGE=t-boards:OLD");
+    assert.match(stand.read(".env"), /^TB_IMAGE=t-boards:FIX$/m);
+    assert.match(stand.read(".env"), /^NOTION_MIRROR_WORKSPACE_ID=ws-owner$/m);
 
-    // Two successful releases in a row: .env.prev points at the first.
+    // A second install of a finished release is not its own rollback target.
     mark("FIX");
-    run("NEXT");
-    assert.equal(prevImage(), "TB_IMAGE=t-boards:FIX");
+    deploy("FIX");
+    assert.equal(target(), "TB_IMAGE=t-boards:OLD");
+
+    // The next release rolls back to the finished one.
+    deploy("NEXT");
+    assert.equal(target(), "TB_IMAGE=t-boards:FIX");
 
     // A stand without the mark keeps the old behaviour and says so.
-    rmSync(path.join(target, ".release-ok"));
+    stand.remove(".release-ok");
     env("LEGACY");
-    const legacy = run("NEW");
-    assert.equal(prevImage(), "TB_IMAGE=t-boards:LEGACY");
-    assert.match(legacy.stdout, /отметки успешного релиза нет/);
+    assert.match(deploy("NEW"), /отметки успешного релиза нет/);
+    assert.equal(target(), "TB_IMAGE=t-boards:LEGACY");
   } finally {
-    rmSync(dir, { recursive: true, force: true });
+    stand.cleanup();
+  }
+});
+
+test("install.sh takes the owner settings from .env.prev when .env is broken (OPS-162)", () => {
+  const stand = writeFilesStand("tb-env-broken-");
+  try {
+    const prev = "TB_IMAGE=t-boards:OLD\nNOTION_MIRROR_WORKSPACE_ID=ws-owner\n";
+    stand.write(".env.prev", prev);
+    for (const broken of ["", "TB_DOMAIN=t-boards.test\n", null]) {
+      if (broken === null) stand.remove(".env");
+      else stand.write(".env", broken);
+      const result = stand.run("NEW");
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /\.env\.prev/);
+      assert.match(stand.read(".env"), /^TB_IMAGE=t-boards:NEW$/m);
+      assert.match(
+        stand.read(".env"),
+        /^NOTION_MIRROR_WORKSPACE_ID=ws-owner$/m,
+      );
+      assert.equal(stand.read(".env.prev"), prev);
+      assert.equal(stand.mode(".env"), 0o600);
+      assert.deepEqual(stand.envFiles().sort(), [".env", ".env.prev"]);
+    }
+  } finally {
+    stand.cleanup();
+  }
+});
+
+test("install.sh leaves .env alone when the new one cannot be written whole (OPS-162)", () => {
+  const stand = writeFilesStand("tb-env-full-disk-");
+  try {
+    // The settings alone fit the limit below, the whole file does not. The last
+    // two are kept ones: the write used to end on a grep that succeeds, so an
+    // echo that failed before it went unnoticed.
+    const last =
+      "CLAUDE_MEM_WORKER_HOST=10.77.0.2\nCLAUDE_MEM_WORKER_PORT=37702\n";
+    const name = "NOTION_MIRROR_WORKSPACE_ID=";
+    const long = "x".repeat(8192 - 8 - name.length - last.length);
+    const env = `TB_IMAGE=t-boards:OLD\n${name}${long}\n${last}`;
+    stand.write(".env", env);
+    // A file size limit of 8 KiB stands in for a full disk. It starts after the
+    // copy to .env.prev, the last write before the new .env.
+    const result = stand.run(
+      "NEW",
+      `trap '' XFSZ
+cp() { command cp "$@"; ulimit -S -f 8; }`,
+    );
+    assert.equal(stand.read(".env"), env);
+    assert.notEqual(result.status, 0);
+    assert.deepEqual(stand.envFiles().sort(), [".env", ".env.prev"]);
+  } finally {
+    stand.cleanup();
   }
 });
 
