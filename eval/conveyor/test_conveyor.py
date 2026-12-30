@@ -89,6 +89,7 @@ class TickerBase(unittest.TestCase):
         self.fake = FakeClient()
         self.cfg = copy.deepcopy(CFG)
         self.cfg["state_dir"] = self.tmp
+        self.cfg.setdefault("controller", {})["worktree_root"] = os.path.join(self.tmp, "worktrees")
         self.store.set_meta("capy_project_id", "project_test")
         self.cards = [card_item(1), card_item(2)]
         self.fetch_patch = mock.patch.object(sources, "fetch_cards", side_effect=lambda *a, **k: list(self.cards))
