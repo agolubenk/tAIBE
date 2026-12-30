@@ -591,6 +591,20 @@ class CycleTest(TickerBase):
         self.tick()
         self.assertEqual(self.store.counts().get("done"), 1)
 
+    def test_round_does_not_requeue_a_done_card(self):
+        self.tick()
+        for tid, _ in self.fake.created:
+            self.fake.threads[tid]["status"] = "idle"
+            self.fake.messages_by[tid] = [{"source": "assistant", "text": result_line("x", "done")}]
+        self.tick()
+        note = "PR влит: https://github.com/agolubenk/taibe/pull/99"
+        self.store.update_item("card:TB-1", note=note, pr_state="merged")
+        self.tick()  # boundary: a finished card does not come back to work, the audit module does
+        self.assertEqual(self.store.meta("cycle"), 2)
+        done = self.store.item("card:TB-1")
+        self.assertEqual((done["status"], done["note"]), ("done", note))
+        self.assertIn(self.store.item("module:eval")["status"], ("queued", "running"))
+
     def test_round_closes_while_a_pr_waits_for_merge(self):
         self.tick()
         tids = [tid for tid, _ in self.fake.created]
