@@ -50,6 +50,15 @@ class ParseBoardTest(unittest.TestCase):
         self.assertTrue(it["payload"]["description"].endswith("…"))
         self.assertLessEqual(len(it["payload"]["description"]), 1300)
 
+    def test_skips_permanent_cards(self):
+        payload = {"data": {"columns": [
+            {"id": "to-do", "slug": "to-do", "isFinal": False,
+             "tasks": [{"id": "t1", "number": 1, "title": "Постоянная", "permanence": "check"},
+                       {"id": "t2", "number": 2, "title": "Обычная"}]},
+        ]}}
+        items = sources.parse_board(payload, "GL")
+        self.assertEqual([i["key"] for i in items], ["card:GL-2"])
+
     def test_priority_by_column(self):
         for col, expected in (("in-progress", 10), ("grilling", 15), ("to-do", 20), ("new", 30), ("in-review", 40)):
             items = sources.parse_board(card(1, col=col), "SE")
@@ -128,6 +137,7 @@ class MoveCardTest(unittest.TestCase):
                 mock.patch.object(sources, "instance_info", return_value={"boards_url": "https://b", "workspace": "w",
                                                                            "repo_root": "", "product": ""}), \
                 mock.patch.object(sources, "_get_json", side_effect=[
+                    {"id": "t1", "permanence": None},
                     [{"id": "p1", "slug": "TB"}],
                     {"data": {"columns": [{"id": "todo", "slug": "todo", "isFinal": False},
                                           {"id": "done", "slug": "done", "isFinal": True}]}}]), \
@@ -141,6 +151,19 @@ class MoveCardTest(unittest.TestCase):
         self.assertEqual(kwargs["body"]["targetId"], "t1")
         self.assertEqual(kwargs["body"]["value"], "done")
         self.assertEqual(kwargs["body"]["doneRef"], "https://github.com/agolubenk/tAIBE/pull/77")
+
+    def test_move_card_skips_permanent_card(self):
+        item = {"key": "card:GL-2", "pr_url": "https://github.com/agolubenk/tAIBE/pull/77",
+                "payload": {"task_id": "t1", "project": "GL"}}
+        with mock.patch.object(sources, "secret", return_value="k"), \
+                mock.patch.object(sources, "instance_info", return_value={"boards_url": "https://b", "workspace": "w",
+                                                                           "repo_root": "", "product": ""}), \
+                mock.patch.object(sources, "_get_json", side_effect=[{"id": "t1", "permanence": "check"}]), \
+                mock.patch.object(sources, "_request_json") as req:
+            res = sources.move_card_to_final({}, ".", item)
+        self.assertFalse(res["moved"])
+        self.assertIn("перманентная карточка", res["why"])
+        req.assert_not_called()
 
     def test_move_card_without_task_id_is_noop(self):
         self.assertEqual(sources.move_card_to_final({}, ".", {"payload": {}})["moved"], False)
