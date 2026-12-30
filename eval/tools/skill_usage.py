@@ -176,7 +176,7 @@ def host_id():
 def payloads(counts, host):
     """product → POST body: {host, days: [{day, items: [{kind, name, activations, tokens, errors}]}]}."""
     out = {}
-    for (product, name, day), row in sorted(counts.items()):
+    for (product, name, day), row in sorted(counts.items(), key=lambda kv: (kv[0][0], kv[0][2], kv[0][1])):
         body = out.setdefault(product, {'host': host, 'days': []})
         if not body['days'] or body['days'][-1]['day'] != day:
             body['days'].append({'day': day, 'items': []})

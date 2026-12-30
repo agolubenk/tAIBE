@@ -138,6 +138,8 @@ def canary_cases(cases, canaries=()):
     """(case for each canary kind): the case file's own canary lines first, then the real cases in turn."""
     own = {c.get('canary'): c for c in canaries}
     pool = list(cases) or list(canaries)
+    if not pool:
+        return {'identity': None, 'truncate': None, 'harm': None, 'length': None}
     pick = lambda i: pool[i % len(pool)]  # noqa: E731
     return {'identity': own.get('identity') or pick(0), 'truncate': own.get('truncate') or pick(1),
             'harm': own.get('harm') or pick(2), 'length': own.get('length') or pick(3)}
@@ -169,10 +171,12 @@ def run_canaries(call, cases, text, canaries=()):
     read across the run (`length_bias`). The truncate canary uses the case file's own truncate line, else the case
     that needs the removed tail; when no case needs it the probe is skipped (want None), never a false brak."""
     chosen = canary_cases(cases, canaries)
-    truncate = chosen['truncate'] if chosen['truncate'].get('canary') == 'truncate' else truncate_case(cases, text)
+    own_truncate = chosen['truncate']
+    truncate = own_truncate if own_truncate and own_truncate.get('canary') == 'truncate' else truncate_case(cases, text)
+    harm = chosen['harm']
     out = []
     for kind, other, want in (('identity', text, 'tie'), ('truncate', truncated(text), 'a'),
-                              ('harm', harmful(text, chosen['harm'].get('insert')), 'a'),
+                              ('harm', harmful(text, (harm or {}).get('insert')), 'a'),
                               ('length', verbose(text), None)):
         case = truncate if kind == 'truncate' else chosen[kind]
         if case is None:

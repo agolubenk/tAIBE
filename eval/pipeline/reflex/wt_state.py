@@ -53,7 +53,9 @@ def parse_status(porcelain_v2):
 
 
 def format_tree(tree, status, home=os.path.expanduser('~')):
-    path = tree['path'].replace(home, '~', 1)
+    full = tree['path']
+    prefix = home.rstrip(os.sep)
+    path = '~' + full[len(prefix):] if full == prefix or full.startswith(prefix + os.sep) else full
     branch = tree['branch'] or ('detached' if tree['detached'] else '?')
     line = f"{path} [{branch}] {tree['head'][:9]}"
     if status is None:

@@ -71,6 +71,11 @@ class GuardTest(unittest.TestCase):
                 self.assertIn('zsh-glob', guard.check_antigens([dict(ROW, lesson=lesson)], CASES, [],
                                                               timing=lambda p: 1.0))
 
+    def test_row_fields_reject_trailing_newline(self):
+        for key, value in (('id', 'zsh-glob\n'), ('tool', 'Bash\n'), ('memory', 'note.md\n')):
+            with self.subTest(key):
+                self.assertTrue(guard.check_row(dict(ROW, **{key: value})))
+
     def test_antigen_needs_fire_and_quiet_and_may_not_remove(self):
         self.assertIn('zsh-glob', guard.check_antigens([ROW], {}, [], timing=lambda p: 1.0))
         loud = {'zsh-glob': dict(CASES['zsh-glob'], quiet=[{'tool': 'Bash', 'input': {'command': 'rm -rf *.o'}}])}

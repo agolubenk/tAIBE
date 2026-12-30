@@ -137,7 +137,7 @@ def owner_split(team, slugs, log=lambda m: None):
     try:
         data = read_answer(team, log)
         # В пункте до 5 вариантов; другая доля («7-5») — в заметке к ответу, она важнее выбранного варианта.
-        noted = re.search(r"\b(\d{1,2}(?:-\d{1,2})+)\b", str(data.get("note") or ""))
+        noted = re.search(r"(?<![\d-])(\d{1,2}(?:-\d{1,2})+)(?![\d-])", str(data.get("note") or ""))
         got = (noted and parse_split(noted.group(1), slugs, total, least)) or parse_split(data.get("choice"), slugs,
                                                                                          total, least)
         if got:

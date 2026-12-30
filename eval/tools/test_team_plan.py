@@ -185,6 +185,9 @@ class UpTest(Base):
         self.live, self.spawned, self.note = set(), [], "давай 7-5 на эту неделю"
         self.run_up()
         self.assertEqual(sum(s == "hr-helper" for s, _ in self.spawned), 7)
+        self.live, self.spawned, self.note = set(), [], "сделать не позже 2026-02-10"
+        self.run_up()
+        self.assertEqual(sum(s == "hr-helper" for s, _ in self.spawned), 8, "дата в заметке — не доли")
 
     def test_queue_down_uses_validated_cache(self):
         self.choice = "4-8"

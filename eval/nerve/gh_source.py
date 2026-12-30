@@ -66,10 +66,20 @@ def pass_prs(repo):
 
 
 def _gh_comments(repo, n):
-    code, out, err = sources.run(["gh", "api", f"repos/{repo}/issues/{n}/comments?per_page=100"])
-    if code != 0:
-        raise RuntimeError(f"gh comments #{n}: {err.strip()[:200]}")
-    return json.loads(out)
+    """All issue comments, oldest first: GitHub returns 100 per page, verdicts on a long PR live on later pages."""
+    out, page = [], 1
+    while True:
+        url = f"repos/{repo}/issues/{n}/comments?per_page=100" + (f"&page={page}" if page > 1 else "")
+        code, raw, err = sources.run(["gh", "api", url])
+        if code != 0:
+            raise RuntimeError(f"gh comments #{n}: {err.strip()[:200]}")
+        chunk = json.loads(raw)
+        if not isinstance(chunk, list):
+            raise RuntimeError(f"gh comments #{n}: не список")
+        out += chunk
+        if len(chunk) < 100 or page >= 50:
+            return out
+        page += 1
 
 
 class StaleHead(Exception):

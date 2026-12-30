@@ -88,10 +88,12 @@ check-forge:
 	@for dir in forge/*/; do ls "$$dir"test_*.py >/dev/null 2>&1 || continue; echo "== $$dir"; python3 -I -m unittest discover -s "$$dir" -p 'test_*.py' || exit 1; done
 
 check-eval:
+	python3 -I eval/nerve/products.py render --check
 	python3 -I -m unittest discover -s eval/nerve -p 'test_*.py'
 	python3 -I -m unittest discover -s eval/pipeline -p 'test_*.py'
 	python3 -I -m unittest discover -s eval/pipeline/reflex -p 'test_*.py'
 	python3 -I -m unittest discover -s eval/pipeline/genome -p 'test_*.py'
+	cd eval/pipeline/genome && python3 -I build.py --check
 	python3 -I -m unittest discover -s eval/swarm -p 'test_*.py'
 	python3 -I -m unittest discover -s eval/conveyor -p 'test_*.py'
 	python3 -I -m unittest discover -s eval/evolve -p 'test_*.py'
