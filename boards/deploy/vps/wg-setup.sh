@@ -74,9 +74,10 @@ if [ "$rules_only" = 0 ] && ! command -v wg >/dev/null 2>&1; then
   DEBIAN_FRONTEND=noninteractive apt-get install -y -qq wireguard-tools 2>&1 | tail -2
 fi
 
-route="$(ip -4 route get 1.1.1.1)"
-public_ip="$(awk '{for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1)}' <<<"$route")"
-ext_if="$(awk '{for (i = 1; i < NF; i++) if ($i == "dev") print $(i + 1)}' <<<"$route")"
+# Not $route: that holds the profile's mode (split|full) for the output below.
+default_route="$(ip -4 route get 1.1.1.1)"
+public_ip="$(awk '{for (i = 1; i < NF; i++) if ($i == "src") print $(i + 1)}' <<<"$default_route")"
+ext_if="$(awk '{for (i = 1; i < NF; i++) if ($i == "dev") print $(i + 1)}' <<<"$default_route")"
 if [ -z "$public_ip" ] || [ -z "$ext_if" ]; then die "не нашёл публичный IP и внешний интерфейс"; fi
 log "внешний интерфейс $ext_if, адрес $public_ip"
 
@@ -282,7 +283,7 @@ if grep -q "^PublicKey = $peer_pub\$" "$CONF"; then
   peer_ip="$(awk -v k="$peer_pub" '$1 == "PublicKey" && $3 == k {found = 1} found && $1 == "AllowedIPs" {split($3, a, "/"); print a[1]; exit}' "$CONF")"
   log "устройство уже есть: $peer_ip"
   # Повторный запуск с тем же ключом тоже приводит запрет в соответствие с режимом.
-  if [ "$mode" = internet ]; then set_restricted "$label" "$peer_ip"; else set_restricted "$label"; fi
+  if [ "$route" = full ]; then set_restricted "$label" "$peer_ip"; else set_restricted "$label"; fi
   # A key added here would cut off a device that does not have it yet; wg-psk.sh changes it.
   if awk -v k="$peer_pub" '/^\[/ {found = 0} $1 == "PublicKey" {found = ($3 == k)} found && $1 == "PresharedKey" {exit 1}' "$CONF"; then
     log "PresharedKey у устройства нет. Добавить: ssh -t root@<VPS> 'bash /opt/t-boards/wg-psk.sh $peer_ip' (ввод ключа скрыт)"
@@ -298,7 +299,7 @@ else
   psk="$(wg genpsk)"
   printf '\n[Peer]\n# %s (%s)\nPublicKey = %s\nPresharedKey = %s\nAllowedIPs = %s/32\n' \
     "$label" "$mode" "$peer_pub" "$psk" "$peer_ip" >>"$CONF"
-  if [ "$mode" = internet ]; then set_restricted "$label" "$peer_ip"; else set_restricted "$label"; fi
+  if [ "$route" = full ]; then set_restricted "$label" "$peer_ip"; else set_restricted "$label"; fi
   log "добавлено устройство $label ($mode): $peer_ip"
 fi
 
