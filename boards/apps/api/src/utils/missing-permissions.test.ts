@@ -34,4 +34,10 @@ describe("missingPermissions", () => {
       ),
     ).toEqual([]);
   });
+
+  it("does not read Object prototype properties for a resource name", () => {
+    expect(
+      missingPermissions({ task: ["read"] }, { constructor: ["x"] }),
+    ).toEqual(["constructor:x"]);
+  });
 });
