@@ -175,6 +175,22 @@ def pr_ref(url):
     return "#%d" % number if number else ""
 
 
+def gh_pr_files(repo, number):
+    """Paths changed by a PR (sorted); None when gh refused or is unavailable."""
+    try:
+        out = subprocess.run(
+            ["gh", "pr", "view", str(number), "--repo", repo, "--json", "files",
+             "--jq", ".files[].path"],
+            capture_output=True, text=True, timeout=45,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if out.returncode != 0:
+        return None
+    paths = sorted({line.strip() for line in out.stdout.splitlines() if line.strip()})
+    return paths or None
+
+
 def gh_pr_close(repo, number, comment=None):
     """Close a duplicate PR; False when gh refused or is unavailable."""
     args = ["gh", "pr", "close", str(number), "--repo", repo]
@@ -410,6 +426,11 @@ class Ticker:
         Only items resting at pr_open are deduplicated: an item in rework (queued/running after a GLM
         fail) still holds the URL of the old PR while its worker's fresh PR is not bound yet, and that
         fresh PR must not be closed as a duplicate. A PR bound to another live item is never closed.
+
+        `module:*` items are never deduplicated: one module audit yields several independent fixes
+        that all name `module:<key>`. A card's extra PR is closed only on an explicit duplicate sign —
+        the same head branch or the exact same set of changed files; otherwise it stays open and the
+        tick records `pr_duplicate_kept`.
         """
         prs = self._open_pr_list()
         if len(prs) < 2:
@@ -423,7 +444,7 @@ class Ticker:
                 attached[number] = other["key"]
         closed = []
         for it in items:
-            if it.get("status") != "pr_open":
+            if it.get("status") != "pr_open" or it["key"].startswith("module:"):
                 continue
             matches = matching_prs(prs, it["key"])
             if len(matches) < 2:
@@ -434,9 +455,14 @@ class Ticker:
             if not numbers:
                 continue
             keep = linked if linked in numbers else min(numbers)
+            keep_pr = next(p for p in matches if p.get("number") == keep)
             for pr in matches:
                 number = pr.get("number")
                 if number == keep or number not in numbers:
+                    continue
+                if not self._same_work(repo, keep_pr, pr):
+                    self.store.event("pr_duplicate_kept", it["key"],
+                                     {"pr": number, "kept": keep, "why": "самостоятельный PR"})
                     continue
                 if gh_pr_close(repo, number,
                                "Дубликат PR по пункту %s — оставляем #%s." % (it["key"], keep)):
@@ -445,6 +471,15 @@ class Ticker:
         if closed:
             out["duplicate_prs_closed"] = closed
         return closed
+
+    @staticmethod
+    def _same_work(repo, keep_pr, pr):
+        branch = str(keep_pr.get("headRefName") or "")
+        if branch and branch == str(pr.get("headRefName") or ""):
+            return True
+        keep_files = gh_pr_files(repo, keep_pr.get("number"))
+        files = gh_pr_files(repo, pr.get("number"))
+        return bool(keep_files) and keep_files == files
 
     def _archive_thread(self, it):
         """Close a worker thread that has finished: its outcome is in the store, the chat is no longer needed."""
