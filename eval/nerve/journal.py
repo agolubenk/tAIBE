@@ -63,9 +63,11 @@ def read_from(path, offset):
     out = []
     for raw in data[: end + 1].splitlines():
         try:
-            out.append(json.loads(raw))
+            rec = json.loads(raw)
         except ValueError:
             continue
+        if isinstance(rec, dict):
+            out.append(rec)
     return out, offset + end + 1
 
 
