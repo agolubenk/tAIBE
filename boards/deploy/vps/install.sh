@@ -163,10 +163,13 @@ write_files() {
   # Keep the mirror, notebook, claude-mem, owner-queue, mail, sign-in limit,
   # edge entry, workspace products and SSR push-back target settings the
   # owner already filled in.
-  local kept="" env_src=""
+  local kept="" env_src="" env_tag="" env_new tmp_env
   if [ -f "$ROOT/.env" ] && grep -q '^TB_IMAGE=' "$ROOT/.env"; then
-    cp -a "$ROOT/.env" "$ROOT/.env.prev"
     env_src="$ROOT/.env"
+    env_tag="$(sed -n 's/^TB_IMAGE=t-boards://p' "$ROOT/.env" | tail -1)"
+    # Rollback stays on the last release that differs from this one: a re-run
+    # of the same tag after a failure must not overwrite .env.prev.
+    [ "$env_tag" = "$TB_TAG" ] || cp -a "$ROOT/.env" "$ROOT/.env.prev"
   elif [ -f "$ROOT/.env.prev" ]; then
     env_src="$ROOT/.env.prev"
     log "настройки владельца читаю из .env.prev: в .env нет TB_IMAGE"
@@ -174,9 +177,7 @@ write_files() {
   if [ -n "$env_src" ]; then
     kept="$(grep -E '^((NOTION_MIRROR|NOTEBOOK_LLM|CLAUDE_MEM|OQ|WG_MAC_SSH|SMTP)_|(DISABLE_AUTH_RATE_LIMIT|TB_EDGE_BIND|SSR_PUSH_TARGETS|WORKSPACE_PRODUCTS)=)' "$env_src" || true)"
   fi
-  local tmp_env
-  tmp_env="$(mktemp "$ROOT/.env.XXXXXX")"
-  if ! {
+  env_new="$(
     echo "TB_IMAGE=t-boards:$TB_TAG"
     echo "TB_DOMAIN=$DOMAIN"
     echo "TB_LE_VOLUME=$LE_VOLUME"
@@ -184,10 +185,15 @@ write_files() {
     for var in NOTION_MIRROR_WORKSPACE_ID NOTION_MIRROR_DATABASES SSR_PUSH_TARGETS WORKSPACE_PRODUCTS; do
       grep -q "^$var=" <<<"$kept" || echo "$var="
     done
-    # The Mac's read-only claude-mem proxy listens on its tunnel address.
+    # The read-only claude-mem proxy of the Mac listens on its tunnel address
+    # (no apostrophe here: bash 3.2 on the Mac cannot parse one inside $( )).
     grep -q "^CLAUDE_MEM_WORKER_HOST=" <<<"$kept" || echo "CLAUDE_MEM_WORKER_HOST=10.77.0.2"
     grep -q "^CLAUDE_MEM_WORKER_PORT=" <<<"$kept" || echo "CLAUDE_MEM_WORKER_PORT=37702"
-  } >"$tmp_env"; then
+  )"
+  # One write with one exit code: a disk that fills up halfway must not leave
+  # a cut file that then replaces .env.
+  tmp_env="$(mktemp "$ROOT/.env.XXXXXX")"
+  if ! printf '%s\n' "$env_new" >"$tmp_env"; then
     rm -f "$tmp_env"
     die ".env не записался во временный файл"
   fi
