@@ -69,6 +69,10 @@ jobs:
         run: python3 -I infra/scripts/dev-ai/tests/test_mcp_hub_stale.py
       - name: fix-gate (opencode small-fix limit)
         run: bash infra/scripts/dev-ai/tests/fix-gate.test.sh
+      - name: mcp-hub config sync and OAuth session backup
+        run: |
+          bash infra/scripts/dev-ai/tests/mcp-hub-start-sync.test.sh
+          bash infra/scripts/dev-ai/tests/mcp-hub-upgrade.test.sh
       - name: dev-ai scripts parse
         run: for f in infra/scripts/dev-ai/*.sh infra/scripts/dev-ai/lib/*.sh infra/scripts/dev/*.sh; do bash -n "$f"; done
 
