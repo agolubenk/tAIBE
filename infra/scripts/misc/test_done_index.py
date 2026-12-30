@@ -58,5 +58,85 @@ class ModuleLimitTest(unittest.TestCase):
             self.assertTrue(any("лимит" in p for p in problems))
 
 
+class MalformedEntryTest(unittest.TestCase):
+    def test_unclosed_bold_does_not_crash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            done = root / "docs/plans/done"
+            done.mkdir(parents=True)
+            module = done / "x.md"
+            module.write_text(
+                "# Закрыто · X\n> **Область:** тест.\n\n## Журнал\n- **TB-1 — x (2026-12-28) — y\n",
+                encoding="utf-8",
+            )
+            problems = []
+            with mock.patch.object(done_index, "ROOT", root), mock.patch.object(done_index, "DONE_DIR", done):
+                row, _ = done_index.module_row(module, problems)
+            self.assertIn("| [X](done/x.md) |", row)
+            self.assertTrue(any("не по формату" in p for p in problems))
+
+
+class TableAndGateTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = pathlib.Path(self.tmp.name)
+        self.done = self.root / "docs/plans/done"
+        self.done.mkdir(parents=True)
+        self.index = self.root / "docs/plans/DONE.md"
+        (self.done / "alpha.md").write_text(
+            "# Закрыто · Альфа\n> **Область:** один.\n\n## Журнал\n"
+            "- **TB-1 — первая** (2026-12-01 · `aaa`) — сделано #bug\n"
+            "- **OPS-2 — вторая** (2026-12-28 · `bbb`) — сделано #infra\n",
+            encoding="utf-8",
+        )
+        (self.done / "beta.md").write_text(
+            "# Закрыто · Бета\n> **Область:** два.\n\n## Журнал\n"
+            "- **SE-3 — третья** (2026-11-10 · `ccc`) — сделано #decision\n",
+            encoding="utf-8",
+        )
+        self.patches = [
+            mock.patch.object(done_index, "ROOT", self.root),
+            mock.patch.object(done_index, "DONE_DIR", self.done),
+            mock.patch.object(done_index, "INDEX", self.index),
+        ]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in reversed(self.patches):
+            p.stop()
+        self.tmp.cleanup()
+
+    def check(self):
+        with mock.patch.object(done_index.sys, "argv", ["done-index.py", "--check"]):
+            return done_index.main()
+
+    def write_index(self, table):
+        self.index.write_text(f"# Закрытое\n\n<!-- done-index:begin -->\n{table}\n<!-- done-index:end -->\n", encoding="utf-8")
+
+    def test_table_lists_modules_periods_and_total(self):
+        rows = done_index.build_table([]).split("\n")
+        self.assertTrue(rows[2].startswith("| [Альфа](done/alpha.md) | один | OPS-, TB- | 2 | 2026-12-01 … 2026-12-28 |"))
+        self.assertTrue(rows[3].startswith("| [Бета](done/beta.md) | два | SE- | 1 | 2026-11-10 … 2026-11-10 |"))
+        self.assertIn("| **Всего** | | | **3** | |", rows[4])
+
+    def test_current_table_passes_and_stale_table_fails(self):
+        self.write_index(done_index.build_table([]))
+        self.assertEqual(self.check(), 0)
+        self.write_index("| Модуль | Что внутри | ID в записях | Записей | Период |\n|---|---|---|---|---|")
+        self.assertEqual(self.check(), 1)
+
+    def test_missing_markers_is_structure_error(self):
+        self.index.write_text("# Закрытое\n", encoding="utf-8")
+        self.assertEqual(self.check(), 2)
+
+    def test_year_dir_without_module_file_is_structure_error(self):
+        orphan = self.done / "gamma"
+        orphan.mkdir()
+        (orphan / "2026.md").write_text("# Гамма\n", encoding="utf-8")
+        self.write_index("")
+        self.assertEqual(self.check(), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

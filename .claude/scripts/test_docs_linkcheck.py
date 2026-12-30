@@ -101,6 +101,21 @@ class DocsLinkcheckTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("host-only", result.stderr)
 
+    def test_reference_style_links_are_checked(self):
+        self.write(B, "# B\n")
+        self.write(A, "# A\n\nСм. [b][ref] и [gone][ref2].\n\n[ref]: b.md\n[ref2]: missing.md\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing.md", result.stdout)
+        self.assertNotIn("b.md", result.stdout)
+
+    def test_valid_reference_style_link_passes(self):
+        self.write(B, "# B\n")
+        self.write(A, "# A\n\nСм. [b][ref].\n\n[ref]: b.md\n")
+        self.commit()
+        self.assertEqual(self.run_linkcheck().returncode, 0)
+
     def test_process_layer_is_checked(self):
         self.write("process/prompts/p.md", f"# P\n\nСм. `{GHOST}`.\n")
         self.commit()

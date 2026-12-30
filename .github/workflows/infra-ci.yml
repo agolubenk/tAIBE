@@ -60,6 +60,7 @@ jobs:
       - name: closed-items index and docs links
         run: |
           python3 infra/scripts/misc/done-index.py --check
+          python3 -I infra/scripts/misc/test_done_index.py
           python3 .claude/scripts/docs_linkcheck.py
       - name: dev-ai scripts parse
         run: for f in infra/scripts/dev-ai/*.sh infra/scripts/dev-ai/lib/*.sh infra/scripts/dev/*.sh; do bash -n "$f"; done
