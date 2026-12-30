@@ -95,6 +95,12 @@ restore ok: ac004.dump
    `pull.log` после 21.12 все попытки — `FAILED: ssh (туннель выключен?)` (ssh на `10.77.0.1` — timeout), туннель
    WireGuard «France & Dev VPN» на Mac выключен; LaunchAgent `space.hrhelper.t-boards-backup` завершился с кодом 1.
    Нужно включить туннель, после чего агент сам заберёт свежий дамп.
+   **Почему туннель не поднимается (30.12, проверено):** приложение WireGuard держит один туннель за раз. Пока
+   подключён другой профиль (на Mac — «Andrei Golubenko 2 (fsn1-4)»), `scutil --nc start "France & Dev VPN"`
+   сразу отключается, в логе `WireGuard[pid]: Last disconnect error for France & Dev VPN changed from "none" to
+   "VPN‑сессия дала сбой, так как произошла внутренняя ошибка."` Автоматически переключить профиль работник не
+   может: нужно переключить его в приложении WireGuard (или отключить другой профиль), после чего LaunchAgent
+   сам заберёт свежий дамп.
 2. **Восстановление** (`sh boards/deploy/vps/mac/restore-check.sh`, Docker 29.10.2) — `restore ok` за 9 с:
 
 ```
