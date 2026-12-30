@@ -1,7 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { getLabelColor } from "../../../../../apps/api/src/plugins/gitlab/utils/labels";
 import {
   removeLabelFromGitlab,
   syncLabelToGitlab,
+  toHexColor,
 } from "../../../../../apps/api/src/plugins/gitlab/utils/sync-label-to-gitlab";
 
 const mocks = vi.hoisted(() => ({
@@ -117,3 +119,11 @@ vi.mock(
     ) => ({ value: await send() }),
   }),
 );
+
+describe("GitLab label colors", () => {
+  it("falls back for a color or label named like an Object property", () => {
+    expect(toHexColor("constructor")).toBe("6B7280");
+    expect(toHexColor("toString")).toBe("6B7280");
+    expect(getLabelColor("constructor")).toBe("6B7280");
+  });
+});

@@ -26,6 +26,11 @@ describe("github labels helpers", () => {
     expect(getLabelColor("custom:label")).toBe("6B7280");
   });
 
+  it("falls back for a label named like an Object property", () => {
+    expect(getLabelColor("constructor")).toBe("6B7280");
+    expect(getLabelColor("toString")).toBe("6B7280");
+  });
+
   it("creates missing labels only when needed", async () => {
     const octokit = createOctokitMock();
     octokit.rest.issues.getLabel

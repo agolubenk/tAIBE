@@ -33,6 +33,15 @@ describe("roleAllows", () => {
     expect(roleAllows("custom", "{not json", workspaceRead)).toBe(false);
   });
 
+  it("treats a role named like an Object property as unknown", () => {
+    expect(roleAllows("constructor", null, workspaceRead)).toBe(false);
+    expect(roleAllows("toString", null, workspaceRead)).toBe(false);
+    expect(rolesAllow(["constructor"], [], workspaceRead)).toBe(false);
+    expect(rolesMissingPermissions(["__proto__"], [], workspaceRead)).toEqual([
+      "workspace:read",
+    ]);
+  });
+
   it("ignores malformed entries in the stored permission", () => {
     const stored = JSON.stringify({
       workspace: "read",

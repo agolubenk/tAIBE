@@ -15,7 +15,9 @@ const labelColors: Record<string, string> = {
 };
 
 export function getLabelColor(labelName: string): string {
-  return labelColors[labelName] || "6B7280";
+  return Object.hasOwn(labelColors, labelName)
+    ? (labelColors[labelName] ?? "6B7280")
+    : "6B7280";
 }
 
 export async function ensureLabelsExist(
