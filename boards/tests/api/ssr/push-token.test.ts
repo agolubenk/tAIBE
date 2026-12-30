@@ -164,7 +164,7 @@ describe("SSR push-back deploy wiring", () => {
     );
     // The pattern that keeps the owner's lines from the old .env: tested on
     // lines, not on its text, so other kept settings can share the group.
-    const kept = install.match(/grep -E '([^']+)' "\$ROOT\/\.env\.prev"/)?.[1];
+    const kept = install.match(/grep -E '([^']+)' "\$ROOT\/\.env"/)?.[1];
     expect(kept).toBeDefined();
     const keeps = new RegExp(kept ?? "$^");
     expect(keeps.test("SSR_PUSH_TARGETS=ws1=owner/repo@main")).toBe(true);
