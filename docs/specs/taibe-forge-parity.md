@@ -1,6 +1,6 @@
 # tAIBE Forge — матрица паритета GitHub → GitLab CE
 
-> **Статус (28.12.2026):** ✅ матрица v2 (FORGE-2): полный перечень возможностей GitHub, которыми пользуется
+> **Статус (2026-12-28):** ✅ матрица v2 (FORGE-2): полный перечень возможностей GitHub, которыми пользуется
 > команда (9 workflow в `.github/workflows/`, 11 разных `uses:`-действий, `secrets.GITHUB_TOKEN`,
 > `.github/PULL_REQUEST_TEMPLATE.md`, `.github/dependabot.yml`, `gh` как основной CLI процесса), их аналог в
 > GitLab CE, наш слой или отказ. Решения и границы — [`taibe-forge.md`](taibe-forge.md); срезы — P1
