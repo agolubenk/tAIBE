@@ -355,6 +355,14 @@ test("install.sh keeps the previous release .env across a rerun of the same tag"
 ROOT="$1"; here="$2"; TB_TAG="$3"
 DOMAIN=t-boards.test; WG_ADDR=10.77.0.1; TLS_PORT=8443; LE_VOLUME=tb-test-le
 ${functions}
+# CI is not root: the owner flags would fail, the files and modes stay real.
+install() {
+  local args=()
+  while [ $# -gt 0 ]; do
+    case "$1" in -o | -g) shift 2 ;; *) args+=("$1"); shift ;; esac
+  done
+  command install "\${args[@]}"
+}
 write_files`,
           "test",
           target,
