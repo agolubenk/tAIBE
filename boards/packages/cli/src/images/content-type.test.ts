@@ -17,6 +17,18 @@ describe("contentTypeFor", () => {
     expect(contentTypeFor("archive.tar.gz", text)).toBe("application/gzip");
     expect(contentTypeFor("README", text)).toBe("application/octet-stream");
   });
+
+  it("does not treat Object.prototype names as file extensions", () => {
+    expect(contentTypeFor("report.constructor", text)).toBe(
+      "application/octet-stream",
+    );
+    expect(contentTypeFor("report.__proto__", text)).toBe(
+      "application/octet-stream",
+    );
+    expect(contentTypeFor("report.hasOwnProperty", text)).toBe(
+      "application/octet-stream",
+    );
+  });
 });
 
 describe("isInlineImageType", () => {

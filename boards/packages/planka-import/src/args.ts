@@ -60,7 +60,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
     const flag = equals === -1 ? raw : raw.slice(0, equals);
     const inlineValue = equals === -1 ? undefined : raw.slice(equals + 1);
 
-    if (flag in BOOLEAN_FLAGS) {
+    if (Object.hasOwn(BOOLEAN_FLAGS, flag)) {
       const key = BOOLEAN_FLAGS[flag] as
         | "all"
         | "dryRun"
@@ -79,7 +79,7 @@ export function parseArgs(argv: string[]): ParsedArgs {
       continue;
     }
 
-    if (flag in STRING_FLAGS) {
+    if (Object.hasOwn(STRING_FLAGS, flag)) {
       const value = inlineValue ?? argv[++index];
       if (value === undefined) throw new Error(`${flag} requires a value`);
       const key = STRING_FLAGS[flag] as Exclude<

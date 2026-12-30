@@ -56,6 +56,14 @@ describe("parseArgs", () => {
     expect(() => parseArgs(["--nope"])).toThrow("Unknown option: --nope");
   });
 
+  it("rejects a positional argument named like an Object.prototype member", () => {
+    expect(() => parseArgs(["constructor"])).toThrow(
+      "Unknown option: constructor",
+    );
+    expect(() => parseArgs(["toString"])).toThrow("Unknown option: toString");
+    expect(() => parseArgs(["__proto__"])).toThrow("Unknown option: __proto__");
+  });
+
   it("rejects a flag that is missing its value", () => {
     expect(() => parseArgs(["--workspace"])).toThrow(
       "--workspace requires a value",
