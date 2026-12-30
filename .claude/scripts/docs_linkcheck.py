@@ -7,7 +7,8 @@
 (кроме plans/archive/), process/, все CLAUDE.md и AGENTS.md, .claude/, .continue/rules/, корневые README.md и
 TARGET_REPO_STRUCTURE.md. `--all` — весь репозиторий, включая комментарии в коде. Строки с явным указателем на
 историю (git log/show, «удалён», «git-история») пропускаются: они намеренно называют прежний путь. Содержимое
-блоков кода (``` / ~~~) не проверяется: ссылка или путь в примере — не ссылка документа.
+блоков кода (``` / ~~~) не проверяется: ссылка или путь в примере — не ссылка документа; Markdown-ссылка внутри
+инлайн-кода (`[x](path)`) тоже пример, а не ссылка (упоминания путей в инлайн-коде проверяются как обычно).
 
 Существующим считается только файл в индексе git: ссылка на созданный, но не добавленный файл — висячая (так
 её и поймает CI). `--include-untracked` — черновой режим, пока новые файлы ещё не в `git add`.
@@ -70,6 +71,18 @@ def visible(text):
                 fence = None
             out.append("")
     return "\n".join(out)
+
+
+def without_inline_code(text):
+    """Маска инлайн-кода (`…`): `[x](path)` внутри не — пример, а не ссылка; номера строк не сдвигаются."""
+    chars = list(text)
+    for m in re.finditer(r"(`+).+?\1", text, re.S):
+        if "\n\n" in m.group(0):
+            continue
+        for i in range(m.start(), m.end()):
+            if chars[i] != "\n":
+                chars[i] = " "
+    return "".join(chars)
 
 
 def tracked_files(include_untracked=False):
@@ -145,9 +158,10 @@ def main():
             return text.count("\n", 0, pos) + 1
 
         if f.endswith((".md", ".mdc", ".html")):
-            targets = [(m.group(1) or m.group(2), m.start()) for m in LINK_RE.finditer(text)]
+            links_text = without_inline_code(text)
+            targets = [(m.group(1) or m.group(2), m.start()) for m in LINK_RE.finditer(links_text)]
             if f.endswith(".md"):  # ссылки-сноски: `[текст][ref]` + определяется `[ref]: path`
-                targets += [(m.group(1), m.start()) for m in REF_LINK_RE.finditer(text)]
+                targets += [(m.group(1), m.start()) for m in REF_LINK_RE.finditer(links_text)]
             for target, pos in targets:
                 if not target or "*" in target or "{{" in target or "${" in target:
                     continue
