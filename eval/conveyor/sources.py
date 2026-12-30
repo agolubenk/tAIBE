@@ -83,6 +83,8 @@ def parse_board(payload, project_slug):
             continue
         col_slug = col.get("slug") or col.get("id") or ""
         for task in col.get("tasks") or []:
+            if task.get("permanence"):
+                continue  # постоянная карточка (check/periodic/focus/accepted): её ведёт сторож или планировщик, не работник
             number = task.get("number")
             code = "%s-%s" % (project_slug, number) if number is not None else (task.get("ticketId") or task.get("id"))
             if not code:
@@ -222,6 +224,9 @@ def move_card_to_final(cfg, root, item):
     if not task_id or not project:
         return {"moved": False, "why": "в payload нет task_id/project"}
     url, workspace, key = _boards_conn(cfg, root)
+    task = _get_json("%s/api/task/%s" % (url, urllib.parse.quote(task_id)), key)
+    if (task or {}).get("permanence"):
+        return {"moved": False, "why": "перманентная карточка не закрывается (R-100)"}
     slug = final_column_slug(cfg, root, project)
     pr_url = item.get("pr_url") or ""
     body = {"action": "close_task", "targetId": task_id, "value": slug,
