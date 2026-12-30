@@ -78,6 +78,30 @@ it("prevents archive confirmation while the board is partial and uses the comple
   expect(m.setProject).toHaveBeenCalledOnce();
 });
 
+it("archives only the visible tasks of a filtered column and keeps the hidden ones in the store", () => {
+  const allTasks = [{ id: "a" }, { id: "b" }, { id: "c" }];
+  const visibleColumn = {
+    id: "done",
+    name: "Done",
+    slug: "done",
+    isFinal: true,
+    tasks: [allTasks[0]],
+  } as unknown as ProjectWithTasks["columns"][number];
+  m.project = {
+    id: "p",
+    columns: [{ ...visibleColumn, tasks: allTasks }],
+  } as ProjectWithTasks;
+  render(<ColumnHeader column={visibleColumn} />);
+  fireEvent.click(screen.getByTitle(/archiveAllTooltip/));
+  expect(m.archive.taskCount).toBe(1);
+  act(() => m.archive.onConfirm?.());
+  expect(m.mutate).toHaveBeenCalledTimes(1);
+  expect(m.mutate).toHaveBeenCalledWith({ id: "a", status: "archived" });
+  expect(m.setProject).toHaveBeenCalledOnce();
+  const saved = m.setProject.mock.calls[0]?.[0] as ProjectWithTasks;
+  expect(saved.columns[0]?.tasks.map((task) => task.id)).toEqual(["b", "c"]);
+});
+
 it("passes the column slug as the new task status, not the column id", () => {
   const column = {
     id: "col-1",
