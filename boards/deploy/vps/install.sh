@@ -163,10 +163,13 @@ write_files() {
   # Keep the mirror, notebook, claude-mem, owner-queue, mail, sign-in limit,
   # edge entry, workspace products and SSR push-back target settings the
   # owner already filled in.
-  [ -f "$ROOT/.env" ] && cp -a "$ROOT/.env" "$ROOT/.env.prev"
-  local kept=""
-  if [ -f "$ROOT/.env.prev" ]; then
-    kept="$(grep -E '^((NOTION_MIRROR|NOTEBOOK_LLM|CLAUDE_MEM|OQ|WG_MAC_SSH|SMTP)_|(DISABLE_AUTH_RATE_LIMIT|TB_EDGE_BIND|SSR_PUSH_TARGETS|WORKSPACE_PRODUCTS)=)' "$ROOT/.env.prev" || true)"
+  local kept="" env_tag=""
+  if [ -f "$ROOT/.env" ]; then
+    env_tag="$(sed -n 's/^TB_IMAGE=t-boards://p' "$ROOT/.env" | tail -1)"
+    # Rollback stays on the last release that differs from this one: a re-run
+    # of the same tag after a failure must not overwrite .env.prev.
+    [ "$env_tag" = "$TB_TAG" ] || cp -a "$ROOT/.env" "$ROOT/.env.prev"
+    kept="$(grep -E '^((NOTION_MIRROR|NOTEBOOK_LLM|CLAUDE_MEM|OQ|WG_MAC_SSH|SMTP)_|(DISABLE_AUTH_RATE_LIMIT|TB_EDGE_BIND|SSR_PUSH_TARGETS|WORKSPACE_PRODUCTS)=)' "$ROOT/.env" || true)"
   fi
   {
     echo "TB_IMAGE=t-boards:$TB_TAG"

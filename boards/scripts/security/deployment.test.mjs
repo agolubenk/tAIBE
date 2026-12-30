@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  cpSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -310,6 +311,75 @@ test("install.sh keeps every VPS compose variable across an update", () => {
       keep.test(`${name}=value`),
       `${name} is dropped from .env when install.sh rewrites it`,
     );
+  }
+});
+
+test("install.sh keeps the previous release .env across a rerun of the same tag", () => {
+  const vps = path.join(root, "deploy/vps");
+  const dir = mkdtempSync(path.join(tmpdir(), "tb-env-prev-"));
+  try {
+    const here = path.join(dir, "bundle");
+    const target = path.join(dir, "root");
+    mkdirSync(here);
+    mkdirSync(target);
+    for (const name of [
+      "compose.yml",
+      "backup.sh",
+      "db-roles.sql",
+      "backup-key.sh",
+      "wg-setup.sh",
+      "wg-issue.sh",
+      "wg-psk.sh",
+      "mirror-setup.sh",
+      "mem-stats.sh",
+      "render-tls.sh",
+      "tls.conf.template",
+    ]) {
+      cpSync(path.join(vps, name), path.join(here, name));
+    }
+    writeFileSync(
+      path.join(target, ".env"),
+      "TB_IMAGE=t-boards:OLD\nTB_DOMAIN=t-boards.test\nTB_LE_VOLUME=tb-test-le\nNOTION_MIRROR_WORKSPACE_ID=ws-owner\n",
+    );
+    const install = readFileSync(path.join(vps, "install.sh"), "utf8");
+    const functions = install.slice(
+      install.indexOf("log() {"),
+      install.indexOf("# The app's fixed address"),
+    );
+    const run = (tag) => {
+      const result = spawnSync(
+        "bash",
+        [
+          "-c",
+          `set -euo pipefail
+ROOT="$1"; here="$2"; TB_TAG="$3"
+DOMAIN=t-boards.test; WG_ADDR=10.77.0.1; TLS_PORT=8443; LE_VOLUME=tb-test-le
+${functions}
+write_files`,
+          "test",
+          target,
+          here,
+          tag,
+        ],
+        { encoding: "utf8" },
+      );
+      assert.equal(result.status, 0, result.stderr);
+    };
+    run("NEW");
+    assert.equal(
+      readFileSync(path.join(target, ".env.prev"), "utf8").split("\n")[0],
+      "TB_IMAGE=t-boards:OLD",
+    );
+    run("NEW");
+    assert.equal(
+      readFileSync(path.join(target, ".env.prev"), "utf8").split("\n")[0],
+      "TB_IMAGE=t-boards:OLD",
+    );
+    const env = readFileSync(path.join(target, ".env"), "utf8");
+    assert.match(env, /^TB_IMAGE=t-boards:NEW$/m);
+    assert.match(env, /^NOTION_MIRROR_WORKSPACE_ID=ws-owner$/m);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
