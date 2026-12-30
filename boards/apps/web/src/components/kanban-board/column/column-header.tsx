@@ -22,7 +22,7 @@ export function ColumnHeader({
 }: ColumnHeaderProps) {
   const { t } = useTranslation();
   const { project, setProject } = useProjectStore();
-  const updateCollection = useCollectionStatusUpdate();
+  const { updateCollection, isUpdating } = useCollectionStatusUpdate();
   const { canUpdateTasks, canCreateTasks } = useWorkspacePermission();
   const canTask = canUpdateTasks();
   const canCreate = canCreateTasks();
@@ -36,11 +36,13 @@ export function ColumnHeader({
     const tasks = column.tasks;
     if (tasks.length === 0) return;
 
-    const { updated } = await updateCollection(tasks, "archived", {
+    const outcome = await updateCollection(tasks, "archived", {
       success: (count) => t("tasks:archive.success", { count }),
       error: t("tasks:archive.error"),
       icon: ArchiveIcon,
     });
+    if (!outcome) return;
+    const { updated } = outcome;
 
     if (updated.length > 0) {
       const archivedIds = new Set(updated.map((task) => task.id));
@@ -111,6 +113,7 @@ export function ColumnHeader({
         open={isArchiveModalOpen}
         onClose={() => setIsArchiveModalOpen(false)}
         disabled={disableCollectionActions}
+        pending={isUpdating}
         onConfirm={handleConfirmArchive}
         taskCount={column.tasks.length}
       />

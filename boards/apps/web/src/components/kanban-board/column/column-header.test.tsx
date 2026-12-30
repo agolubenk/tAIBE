@@ -15,6 +15,8 @@ const m = vi.hoisted(() => ({
   archive: {} as {
     onConfirm?: () => Promise<void> | void;
     disabled?: boolean;
+    open?: boolean;
+    pending?: boolean;
     taskCount?: number;
   },
   mutate: vi.fn(),
@@ -179,4 +181,39 @@ it("passes the column slug as the new task status, not the column id", () => {
   render(<ColumnHeader column={column} />);
   fireEvent.click(screen.getByTitle(/kanban.addTask/));
   expect(m.createTaskModal.status).toBe("doing");
+});
+
+it("sends each card once when archive is confirmed twice before the answer", async () => {
+  let answer!: () => void;
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  m.mutate.mockReturnValue(held);
+  const column = {
+    id: "done",
+    name: "Done",
+    slug: "done",
+    isFinal: true,
+    tasks: [{ id: "a" }, { id: "b" }],
+  } as unknown as ProjectWithTasks["columns"][number];
+  m.project = { id: "p", columns: [column] } as ProjectWithTasks;
+  render(<ColumnHeader column={column} />);
+  fireEvent.click(screen.getByTitle(/archiveAllTooltip/));
+  const confirm = m.archive.onConfirm;
+  await act(async () => {
+    void confirm?.();
+    void confirm?.();
+  });
+  expect(m.mutate).toHaveBeenCalledTimes(2);
+  expect(m.archive.open).toBe(true);
+  expect(m.archive.pending).toBe(true);
+  await act(async () => {
+    void m.archive.onConfirm?.();
+  });
+  expect(m.mutate).toHaveBeenCalledTimes(2);
+
+  await act(async () => answer());
+  expect(m.archive.open).toBe(false);
+  expect(m.archive.pending).toBe(false);
+  expect(toast.success).toHaveBeenCalledOnce();
 });

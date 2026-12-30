@@ -1,4 +1,5 @@
 import type { LucideIcon } from "lucide-react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useUpdateTask } from "@/hooks/mutations/task/use-update-task";
 import { refusalWords } from "@/lib/forest-refusal";
@@ -18,18 +19,26 @@ type CollectionUpdateOutcome = {
 
 // One request per card and every answer awaited: a card the server refused is
 // reported neither as moved nor as archived, and its refusal names why (TB-343).
+// A call during a running one sends nothing and returns null.
 export function useCollectionStatusUpdate() {
   const { mutateAsync: updateTask } = useUpdateTask();
   const { t } = useTranslation();
+  const runningRef = useRef(false);
+  const [isUpdating, setIsUpdating] = useState(false);
 
-  return async (
+  const updateCollection = async (
     tasks: Task[],
     status: string,
     copy: CollectionUpdateCopy,
-  ): Promise<CollectionUpdateOutcome> => {
+  ): Promise<CollectionUpdateOutcome | null> => {
+    if (runningRef.current) return null;
+    runningRef.current = true;
+    setIsUpdating(true);
     const settled = await Promise.allSettled(
       tasks.map((task) => updateTask({ ...task, status })),
     );
+    runningRef.current = false;
+    setIsUpdating(false);
     const updated: Task[] = [];
     const refused: { task: Task; error: unknown }[] = [];
     settled.forEach((result, index) => {
@@ -48,4 +57,6 @@ export function useCollectionStatusUpdate() {
 
     return { updated, refused: refused.map(({ task }) => task) };
   };
+
+  return { updateCollection, isUpdating };
 }

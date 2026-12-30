@@ -48,7 +48,7 @@ function ListView({
     (state) => state.setAvailableTasks,
   );
   const clearFocus = useBulkSelectionStore((state) => state.clearFocus);
-  const updateCollection = useCollectionStatusUpdate();
+  const { updateCollection, isUpdating } = useCollectionStatusUpdate();
   const { commitMove } = useBoardReorder({
     projectId: project.id,
     disabled: disableDragDrop,
@@ -192,11 +192,13 @@ function ListView({
     const tasks = archiveColumn.tasks;
     if (tasks.length === 0) return;
 
-    const { updated } = await updateCollection(tasks, "archived", {
+    const outcome = await updateCollection(tasks, "archived", {
       success: (count) => t("tasks:archive.success", { count }),
       error: t("tasks:archive.error"),
       icon: ArchiveIcon,
     });
+    if (!outcome) return;
+    const { updated } = outcome;
 
     if (updated.length > 0) {
       const archivedIds = new Set(updated.map((task) => task.id));
@@ -306,6 +308,7 @@ function ListView({
           setColumnToArchive(null);
         }}
         disabled={disableCollectionActions}
+        pending={isUpdating}
         onConfirm={handleConfirmArchive}
         taskCount={archiveColumn?.tasks.length ?? 0}
       />

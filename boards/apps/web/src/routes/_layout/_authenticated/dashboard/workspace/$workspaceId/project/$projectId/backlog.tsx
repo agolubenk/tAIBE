@@ -46,7 +46,7 @@ function RouteComponent() {
   const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
   const [isMoveAllOpen, setIsMoveAllOpen] = useState(false);
   const [moveAllCount, setMoveAllCount] = useState(0);
-  const updateCollection = useCollectionStatusUpdate();
+  const { updateCollection } = useCollectionStatusUpdate();
   const { sort, setSort } = useBoardSort(projectId, "backlog");
   const view = useProjectTaskView({
     project,
@@ -101,15 +101,15 @@ function RouteComponent() {
     const plannedTasks = project.plannedTasks || [];
     if (plannedTasks.length === 0) return;
 
-    const { updated } = await updateCollection(plannedTasks, "to-do", {
+    const outcome = await updateCollection(plannedTasks, "to-do", {
       success: (count) => t("tasks:backlog.moveAllSuccess", { count }),
       error: t("tasks:backlog.moveAllError"),
       icon: SquareKanbanIcon,
     });
 
-    if (updated.length === 0) return;
+    if (!outcome || outcome.updated.length === 0) return;
 
-    const movedIds = new Set(updated.map((task) => task.id));
+    const movedIds = new Set(outcome.updated.map((task) => task.id));
     const current = useProjectStore.getState().project ?? project;
     const updatedProject = produce(current, (draft) => {
       // "to-do" is a column slug, so it can only be matched against slug.

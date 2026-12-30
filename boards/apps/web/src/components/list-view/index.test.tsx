@@ -19,6 +19,8 @@ const m = vi.hoisted(() => ({
   archive: {} as {
     onConfirm?: () => Promise<void> | void;
     disabled?: boolean;
+    open?: boolean;
+    pending?: boolean;
     taskCount?: number;
   },
   mutate: vi.fn(),
@@ -274,7 +276,7 @@ it("keeps hidden cards in order when a card is dragged in a filtered list", () =
   expect(m.mutate).not.toHaveBeenCalled();
 });
 
-it("archives only visible cards from a filtered list and keeps hidden ones", () => {
+it("archives only visible cards from a filtered list and keeps hidden ones", async () => {
   const tasks = ["a", "b", "c", "d"].map((id, position) => ({
     id,
     status: "done",
@@ -306,7 +308,9 @@ it("archives only visible cards from a filtered list and keeps hidden ones", () 
   m.canonical = canonical;
   render(<ListView project={filtered} />);
   fireEvent.click(screen.getByTitle(/archiveAllTooltip/));
-  act(() => m.archive.onConfirm?.());
+  await act(async () => {
+    await m.archive.onConfirm?.();
+  });
   expect(m.mutate.mock.calls.map((call) => call[0].id)).toEqual(["b", "d"]);
   const saved = m.setProject.mock.calls.at(-1)?.[0] as ProjectWithTasks;
   expect(saved.columns[0].tasks.map((task) => task.id)).toEqual(["a", "c"]);
@@ -344,4 +348,45 @@ it("returns the board to the previous order when the reorder is refused", () => 
     0, 1, 2, 3,
   ]);
   expect(m.setProject).toHaveBeenCalledWith(restored);
+});
+
+it("sends each card once when archive is confirmed twice before the answer", async () => {
+  let answer!: () => void;
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  m.mutate.mockReturnValue(held);
+  const column = {
+    id: "done",
+    name: "Done",
+    slug: "done",
+    isFinal: true,
+    tasks: [{ id: "a" }, { id: "b" }],
+  } as unknown as ProjectWithTasks["columns"][number];
+  const project = {
+    id: "p",
+    workspaceId: "w",
+    columns: [column],
+    plannedTasks: [],
+    archivedTasks: [],
+  } as unknown as ProjectWithTasks;
+  render(<ListView project={project} />);
+  fireEvent.click(screen.getByTitle(/archiveAllTooltip/));
+  const confirm = m.archive.onConfirm;
+  await act(async () => {
+    void confirm?.();
+    void confirm?.();
+  });
+  expect(m.mutate).toHaveBeenCalledTimes(2);
+  expect(m.archive.open).toBe(true);
+  expect(m.archive.pending).toBe(true);
+  await act(async () => {
+    void m.archive.onConfirm?.();
+  });
+  expect(m.mutate).toHaveBeenCalledTimes(2);
+
+  await act(async () => answer());
+  expect(m.archive.open).toBe(false);
+  expect(m.archive.pending).toBe(false);
+  expect(toast.success).toHaveBeenCalledOnce();
 });
