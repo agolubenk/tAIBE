@@ -111,7 +111,9 @@ def call(provider, messages, timeout):
         with urllib.request.urlopen(req, timeout=timeout) as r:
             out = json.load(r)
     except urllib.error.HTTPError as e:
-        raise RuntimeError(f"{provider['id']} {e.code}: {e.read().decode('utf-8', 'replace')[:200]}") from None
+        status, body = e.code, e.read().decode('utf-8', 'replace')[:200]
+        e.close()  # HTTPError wraps a temp file: an unclosed error object leaks it
+        raise RuntimeError(f"{provider['id']} {status}: {body}") from None
     if out.get("error"):
         raise RuntimeError(f"{provider['id']}: {str(out['error'])[:200]}")
     msg = (out.get("choices") or [{}])[0].get("message") or {}

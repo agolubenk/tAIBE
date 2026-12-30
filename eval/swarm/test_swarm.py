@@ -218,6 +218,34 @@ class AuditHeadersTest(unittest.TestCase):
 
 
 class ProvidersTest(unittest.TestCase):
+    def test_http_error_carries_code_and_body(self):
+        class Failing(BaseHTTPRequestHandler):
+            def do_POST(self):
+                n = int(self.headers.get("content-length") or 0)
+                self.rfile.read(n)
+                body = b'{"error": "quota exceeded"}'
+                self.send_response(429)
+                self.send_header("content-type", "application/json")
+                self.send_header("content-length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Failing)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            provider = {"id": "p", "key": "k", "url": f"http://127.0.0.1:{server.server_port}", "model": "m"}
+            with self.assertRaises(RuntimeError) as err:
+                swarm.providers.call(provider, [{"role": "user", "content": "x"}], 5)
+            self.assertIn("p 429", str(err.exception))
+            self.assertIn("quota exceeded", str(err.exception))
+        finally:
+            server.shutdown()
+            server.server_close()
+
     def test_configured_reads_keys_and_overrides(self):
         env = {"GROQ_API_KEY": "g", "CEREBRAS_API_KEY": "c", "MISTRAL_MODEL": "m2"}
         ps = swarm.providers.configured(env)
