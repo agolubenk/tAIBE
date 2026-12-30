@@ -5,6 +5,7 @@ import {
   type NotionBlock,
   type NotionRichText,
 } from "./api-types.js";
+import { incrementCount } from "./counts.js";
 
 let service: TurndownService | undefined;
 
@@ -75,9 +76,9 @@ export function bodyGaps(blocks: NotionBlock[]): BodyGaps {
   const visit = (list: NotionBlock[]) => {
     for (const block of list) {
       if (!RENDERED_BLOCKS.has(block.type)) {
-        gaps.unrendered[block.type] = (gaps.unrendered[block.type] ?? 0) + 1;
+        incrementCount(gaps.unrendered, block.type);
       } else if (FILE_BLOCKS.has(block.type) && notionHosted(block)) {
-        gaps.files[block.type] = (gaps.files[block.type] ?? 0) + 1;
+        incrementCount(gaps.files, block.type);
       }
       if (block.children?.length) visit(block.children);
     }

@@ -125,6 +125,41 @@ describe("reconcile", () => {
 
     expect(reconcile(pages, [withoutRef], DATABASE).discrepancies).toEqual([]);
   });
+
+  it("counts status and type names that collide with Object prototype keys", () => {
+    const database: NotionDatabase = {
+      ...DATABASE,
+      properties: {
+        ...DATABASE.properties,
+        Status: {
+          ...DATABASE.properties.Status,
+          status: {
+            options: [{ id: "o1", name: "Constructor" }],
+            groups: [],
+          },
+        },
+      },
+    };
+    const pages = [
+      page("a", "Constructor", "__proto__"),
+      page("b", "Constructor", "toString"),
+    ];
+    const tasks = mapDatabase(database, pages, new Map(), "hr").tasks;
+    const report = reconcile(pages, tasks, database);
+
+    expect(Object.hasOwn(report.byStatus, "constructor")).toBe(true);
+    expect(Object.hasOwn(report.byType, "__proto__")).toBe(true);
+    expect(Object.entries(report.byStatus)).toEqual([
+      ["constructor", { source: 2, imported: 2 }],
+    ]);
+    expect(Object.entries(report.byType).sort()).toEqual([
+      ["__proto__", { source: 1, imported: 1 }],
+      ["toString", { source: 1, imported: 1 }],
+    ]);
+    expect(Object.getOwnPropertyDescriptor(Object.prototype, "source")).toBe(
+      undefined,
+    );
+  });
 });
 
 describe("idempotency keys", () => {
