@@ -108,19 +108,24 @@ echo "ok: re-run changes nothing, new peers get a PresharedKey and MTU 1380"
 redirects="$(iptables -t nat -S PREROUTING | grep -c REDIRECT || true)"
 [ "$redirects" = 1 ] || fail "redirects: $redirects"
 iptables -t nat -C PREROUTING -i wg0 -d 10.77.0.1/32 -p tcp --dport 443 -j REDIRECT --to-ports 8443 || fail "redirect not bound to the tunnel address"
+# $3 — tunnel addresses of full-tunnel peers (OPS-85): they get a DROP of their own.
 chain() {
+  local host="$1" port="$2" restricted="${3:-}"
+  echo "-A TB-WG -i wg0 -o eth0 -j ACCEPT"
+  [ -z "$restricted" ] || printf -- "-A TB-WG -s %s/32 -i wg0 -j DROP\n" $restricted
   cat <<EOF
--A TB-WG -i wg0 -o eth0 -j ACCEPT
 -A TB-WG -i eth0 -o wg0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
--A TB-WG -s 10.78.0.2/32 -d $1/32 -i br-tboards -o wg0 -p tcp -m tcp --dport $2 -m conntrack --ctstate NEW -j RETURN
+-A TB-WG -s 10.78.0.2/32 -d $host/32 -i br-tboards -o wg0 -p tcp -m tcp --dport $port -m conntrack --ctstate NEW -j RETURN
 -A TB-WG -o wg0 -m conntrack ! --ctstate RELATED,ESTABLISHED -j DROP
--A TB-WG -s $1/32 -d 10.78.0.2/32 -i wg0 -o br-tboards -p tcp -m tcp --sport $2 -m conntrack --ctstate ESTABLISHED -j RETURN
+-A TB-WG -s $host/32 -d 10.78.0.2/32 -i wg0 -o br-tboards -p tcp -m tcp --sport $port -m conntrack --ctstate ESTABLISHED -j RETURN
 -A TB-WG -i wg0 -m conntrack --ctstate DNAT -j RETURN
 -A TB-WG -i wg0 -j DROP
 EOF
 }
+# phone was added in full mode: it is a full-tunnel peer and stays away from the host.
+grep -qx "phone 10.77.0.3" /etc/wireguard/t-boards-restricted || fail "wg-setup.sh full: $k2 is not restricted (OPS-85)"
 iptables -S TB-WG | tail -n +2 >/tmp/chain
-chain 10.77.0.2 37702 | diff - /tmp/chain || fail "forwarding chain differs"
+chain 10.77.0.2 37702 10.77.0.3 | diff - /tmp/chain || fail "forwarding chain differs"
 # install.sh warns while the rules disagree with .env or with the app address; its own check runs here.
 mkdir -p /tmp/root
 printf "CLAUDE_MEM_WORKER_HOST=10.77.0.2\nCLAUDE_MEM_WORKER_PORT=37702\n" >/tmp/root/.env
@@ -224,11 +229,11 @@ echo "ok: only the app reaches the memory proxy (not its neighbours, other netwo
 mkdir -p /opt/t-boards
 printf "CLAUDE_MEM_WORKER_HOST=10.77.0.5\nCLAUDE_MEM_WORKER_PORT=38000\n" >/opt/t-boards/.env
 setup "$k2" phone full
-iptables -S TB-WG | tail -n +2 | diff <(chain 10.77.0.5 38000) - || fail "memory address from .env not applied"
+iptables -S TB-WG | tail -n +2 | diff <(chain 10.77.0.5 38000 10.77.0.3) - || fail "memory address from .env not applied"
 [ "$(iptables -S TB-WG-OUT | tail -n +2)" = "-A TB-WG-OUT -d 10.77.0.5/32 -o wg0 -p tcp -m tcp --dport 38000 -j DROP" ] || fail "host rule kept the old memory address"
 printf "CLAUDE_MEM_WORKER_HOST=192.168.1.2\nCLAUDE_MEM_WORKER_PORT=38000\n" >/opt/t-boards/.env
 setup "$k2" phone full
-iptables -S TB-WG | tail -n +2 | diff <(chain 10.77.0.2 37702) - || fail "address outside the tunnel kept"
+iptables -S TB-WG | tail -n +2 | diff <(chain 10.77.0.2 37702 10.77.0.3) - || fail "address outside the tunnel kept"
 rm -r /opt/t-boards
 setup "$k2" phone full
 echo "ok: claude-mem proxy address from .env, outside the tunnel falls back"
@@ -239,10 +244,10 @@ mkdir -p /opt/t-boards
 printf "WG_MAC_SSH_FROM=10.77.0.3 10.77.0.2 10.77.0.3 192.168.1.9 # phone\r\n" >/opt/t-boards/.env
 bash /kit/wg-setup.sh --rules >/tmp/out 2>&1 </dev/null || { cat /tmp/out; fail "wg-setup.sh --rules"; }
 {
-  chain 10.77.0.2 37702 | sed -n 1,3p
+  chain 10.77.0.2 37702 10.77.0.3 | sed -n 1,4p
   echo "-A TB-WG -s 10.77.0.3/32 -d 10.77.0.2/32 -i wg0 -o wg0 -p tcp -m tcp --dport 22 -j ACCEPT"
   echo "-A TB-WG -s 10.77.0.2/32 -d 10.77.0.3/32 -i wg0 -o wg0 -p tcp -m tcp --sport 22 -m conntrack --ctstate ESTABLISHED -j ACCEPT"
-  chain 10.77.0.2 37702 | sed -n "4,\$p"
+  chain 10.77.0.2 37702 10.77.0.3 | sed -n "5,\$p"
 } | diff - <(iptables -S TB-WG | tail -n +2) || fail "SSH to the Mac: chain"
 grep -q "10.77.0.2 — не адрес" /tmp/out && grep -q "192.168.1.9 — не адрес" /tmp/out || fail "SSH to the Mac: bad addresses not skipped"
 grep -q "правила применены: SSH к Mac — 1 устройств" /tmp/out || fail "SSH to the Mac: --rules summary (duplicates, comment)"
@@ -253,7 +258,7 @@ bash /kit/wg-setup.sh --rules >/tmp/out 2>&1 </dev/null || { cat /tmp/out; fail 
 grep -q "адресов устройств в нём нет" /tmp/out || fail "SSH to the Mac: empty list not reported"
 rm -r /opt/t-boards
 bash /kit/wg-setup.sh --rules >/tmp/out 2>&1 </dev/null || { cat /tmp/out; fail "wg-setup.sh --rules without .env"; }
-iptables -S TB-WG | tail -n +2 | diff <(chain 10.77.0.2 37702) - || fail "SSH rules left after WG_MAC_SSH_FROM removed"
+iptables -S TB-WG | tail -n +2 | diff <(chain 10.77.0.2 37702 10.77.0.3) - || fail "SSH rules left after WG_MAC_SSH_FROM removed"
 [ "$(iptables -S TB-WG-OUT | tail -n +2)" = "-A TB-WG-OUT -d 10.77.0.2/32 -o wg0 -p tcp -m tcp --dport 37702 -j DROP" ] || fail "host SSH drop left after WG_MAC_SSH_FROM removed"
 grep -q "WG_MAC_SSH" /kit/install.sh || fail "install.sh drops WG_MAC_SSH_FROM when it rewrites .env"
 echo "ok: SSH to the Mac only from WG_MAC_SSH_FROM, both directions ahead of the drops; --rules without a device key"
@@ -268,11 +273,14 @@ tablet_psk="$(sed -n "s/^PresharedKey = //p" /tmp/conf)"
 [ "$(psk_of tablet)" = "$tablet_psk" ] || fail "issued PresharedKey differs from the peer"
 grep -q "^MTU = 1380$" /tmp/conf || fail "issued profile without MTU"
 grep -q "^Address = 10.77.0.4/32$" /tmp/conf || fail "issued address"
+grep -qx "tablet 10.77.0.4" /etc/wireguard/t-boards-restricted || fail "issued full profile is not restricted (OPS-85)"
 grep "^PresharedKey = " /etc/wireguard/wg0.conf | head -n "$(wc -l </tmp/psk.before)" | diff /tmp/psk.before - ||
   fail "issuing a device changed other PresharedKeys"
 issue laptop split
 [ "$(sed -n "s/^PresharedKey = //p" /tmp/conf)" != "$tablet_psk" ] || fail "two devices share a PresharedKey"
+grep -q "^laptop " /etc/wireguard/t-boards-restricted && fail "issued split profile is restricted"
 bash /kit/wg-issue.sh --revoke tablet >/dev/null 2>&1 </dev/null || fail "revoke tablet"
+grep -q "^tablet " /etc/wireguard/t-boards-restricted && fail "revoked device kept its restriction"
 grep -qF "$tablet_psk" /etc/wireguard/wg0.conf && fail "revoked device left its PresharedKey"
 [ "$(psk_of mac)" = "$mac_psk" ] || fail "revoke changed the mac PresharedKey"
 backups="$(ls /etc/wireguard | grep -c "^wg0.conf.bak-" || true)"

@@ -579,3 +579,26 @@ test("install.sh applies roles and a pg_hba subnet that matches compose before t
     "the app role must keep no DDL",
   );
 });
+
+test("WireGuard profiles take the mode from its route, so the full alias is restricted too", () => {
+  const vps = path.join(root, "deploy/vps");
+  for (const file of ["wg-setup.sh", "wg-issue.sh"]) {
+    const text = readFileSync(path.join(vps, file), "utf8");
+    // internal|split -> split, internet|full -> full: the alias must not be a
+    // second, unprotected full-tunnel profile (OPS-85).
+    assert.match(text, /internal \| split\) route=split/, file);
+    assert.match(text, /internet \| full\) route=full/, file);
+    assert.doesNotMatch(
+      text,
+      /"\$mode"\s*=\s*internet/,
+      `${file} keys the restriction on one mode name: the full alias bypasses it`,
+    );
+    // `route` holds the mode; reading the routing table into it turns every
+    // full profile into a split one.
+    assert.doesNotMatch(
+      text,
+      /^\s*route="\$\(ip /m,
+      `${file} overwrites the profile mode in $route with the routing table`,
+    );
+  }
+});
