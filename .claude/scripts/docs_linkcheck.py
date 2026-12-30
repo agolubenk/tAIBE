@@ -5,7 +5,8 @@
 (по правилам слага заголовков GitHub) и упоминания путей `docs/...` и `process/...`. По умолчанию — слой документации: docs/
 (кроме plans/archive/), process/, все CLAUDE.md и AGENTS.md, .claude/, .continue/rules/, корневые README.md и
 TARGET_REPO_STRUCTURE.md. `--all` — весь репозиторий, включая комментарии в коде. Строки с явным указателем на
-историю (git log/show, «удалён», «git-история») пропускаются: они намеренно называют прежний путь.
+историю (git log/show, «удалён», «git-история») пропускаются: они намеренно называют прежний путь. Содержимое
+блоков кода (``` / ~~~) не проверяется: ссылка или путь в примере — не ссылка документа.
 
 Существующим считается только файл в индексе git: ссылка на созданный, но не добавленный файл — висячая (так
 её и поймает CI). `--include-untracked` — черновой режим, пока новые файлы ещё не в `git add`.
@@ -46,7 +47,27 @@ HISTORY = re.compile(r"git (log|show)|git-истори|удал[её]н|history|
 
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 EXPLICIT_ANCHOR_RE = re.compile(r'<a\s+(?:id|name)="([^"]+)"')
+FENCE_RE = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})([^`\n]*)$")
 _slug_cache = {}
+
+
+def visible(text):
+    """Текст без содержимого блоков кода (``` / ~~~): пример ссылки в блоке — не ссылка.
+    Строки блока заменяются пустыми, номера строк не сдвигаются."""
+    out, fence = [], None
+    for line in text.split("\n"):
+        m = FENCE_RE.match(line)
+        if fence is None:
+            if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+                fence = m.group(1)
+                out.append("")
+                continue
+            out.append(line)
+        else:
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not m.group(2).strip():
+                fence = None
+            out.append("")
+    return "\n".join(out)
 
 
 def tracked_files(include_untracked=False):
@@ -62,16 +83,14 @@ def heading_slugs(rel):
     пробел → `-`, повтор заголовка получает суффикс `-1`, `-2`… Заголовки внутри ``` не считаются."""
     if rel in _slug_cache:
         return _slug_cache[rel]
-    slugs, seen, in_code = set(), Counter(), False
+    slugs, seen = set(), Counter()
     try:
         text = (REPO_ROOT / rel).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         text = ""
-    for line in text.split("\n"):
-        if line.lstrip().startswith("```"):
-            in_code = not in_code
-            continue
-        m = None if in_code else HEADING_RE.match(line)
+    body = visible(text)
+    for line in body.split("\n"):
+        m = HEADING_RE.match(line)
         if not m:
             continue
         title = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", m.group(2))
@@ -79,7 +98,7 @@ def heading_slugs(rel):
         n = seen[slug]
         seen[slug] += 1
         slugs.add(slug if n == 0 else f"{slug}-{n}")
-    slugs.update(EXPLICIT_ANCHOR_RE.findall(text))
+    slugs.update(EXPLICIT_ANCHOR_RE.findall(body))
     _slug_cache[rel] = slugs
     return slugs
 
@@ -118,6 +137,7 @@ def main():
         except (UnicodeDecodeError, OSError):
             continue
         lines = text.split("\n")
+        text = visible(text)  # примеры в блоках кода ссылками и путями не считаются
 
         def line_of(pos):
             return text.count("\n", 0, pos) + 1
