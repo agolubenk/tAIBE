@@ -159,6 +159,27 @@ class DocsLinkcheckTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("missing.md", result.stdout)
 
+    def test_single_backtick_does_not_hide_links_after_it(self):
+        self.write(A, "# A\n\nКлавиша ` слева.\n\nСм. `a` и [x](missing.md) и `b`.\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing.md", result.stdout)
+
+    def test_escaped_backtick_does_not_hide_links_after_it(self):
+        self.write(A, "# A\n\nКлавиша \\` слева.\n\nСм. `a` и [x](missing.md) и `b`.\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing.md", result.stdout)
+
+    def test_escaped_backticks_are_not_an_inline_code_span(self):
+        self.write(A, "# A\n\nСм. \\`a\\` и [x](missing.md).\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing.md", result.stdout)
+
     def test_links_and_paths_inside_code_fences_are_examples(self):
         self.write(A, f"# A\n\nПример:\n\n```md\n[пример](missing.md) и `{GHOST}`\n```\n\n~~~\n[ещё](missing2.md)\n~~~\n")
         self.commit()
