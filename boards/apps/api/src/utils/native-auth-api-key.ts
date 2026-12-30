@@ -72,7 +72,9 @@ export async function assertNativeAuthApiKeyAllowed(ctx: AuthContext) {
     operation === "get-active-member-role" && ctx.query?.userId
       ? { workspace: ["read"] }
       : operation
-        ? organizationScopes[operation]
+        ? Object.hasOwn(organizationScopes, operation)
+          ? organizationScopes[operation]
+          : undefined
         : undefined;
   if (ctx.path !== "/get-session" && !required) {
     throw new APIError("FORBIDDEN", {

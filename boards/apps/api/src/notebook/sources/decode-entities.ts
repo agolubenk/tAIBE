@@ -33,7 +33,9 @@ export function decodeEntities(text: string) {
     /&(#x[0-9a-f]{1,6}|#\d{1,7}|[a-z]{2,8});/gi,
     (match, name) => {
       const entity = String(name).toLowerCase();
-      if (!entity.startsWith("#")) return NAMED[entity] ?? match;
+      if (!entity.startsWith("#")) {
+        return Object.hasOwn(NAMED, entity) ? (NAMED[entity] ?? match) : match;
+      }
       const code = entity.startsWith("#x")
         ? Number.parseInt(entity.slice(2), 16)
         : Number.parseInt(entity.slice(1), 10);

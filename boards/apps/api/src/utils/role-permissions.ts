@@ -47,7 +47,9 @@ export function satisfies(
   required: PermissionMap,
 ): boolean {
   for (const [resource, actions] of Object.entries(required)) {
-    const granted = statements[resource];
+    const granted = Object.hasOwn(statements, resource)
+      ? statements[resource]
+      : undefined;
     if (!granted) return false;
     for (const action of actions) {
       if (!granted.includes(action)) return false;

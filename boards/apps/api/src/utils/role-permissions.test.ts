@@ -198,4 +198,12 @@ describe("satisfies", () => {
     expect(satisfies(statements, { task: ["delete"] })).toBe(false);
     expect(satisfies(statements, { workspace: ["read"] })).toBe(false);
   });
+
+  it("does not read Object prototype properties for a resource name", () => {
+    expect(satisfies({ task: ["read"] }, { constructor: ["x"] })).toBe(false);
+    expect(satisfies({ task: ["read"] }, { toString: ["x"] })).toBe(false);
+    expect(
+      satisfies({ task: ["read"] }, JSON.parse('{"__proto__":["x"]}')),
+    ).toBe(false);
+  });
 });
