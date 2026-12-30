@@ -793,7 +793,9 @@ class Ticker:
         budget = int(limits["spawn_per_tick"]) if limits.get("spawn_per_tick") is not None else 12
         cycle = self.ensure_cycle()
         max_attempts = int((self.cfg.get("cycle") or {}).get("max_attempts") or 3)
-        for it in self.store.items("queued"):
+        queued = self.store.items("queued")
+        gate = sources.dispatch_gate(self.cfg, self.root, queued) if (local_free or cloud_free) and budget > 0 else {}
+        for it in queued:
             if budget <= 0:
                 break
             attempts = int(it.get("attempts") or 0)
@@ -804,6 +806,9 @@ class Ticker:
                 else:
                     self.store.update_item(it["key"], status="blocked",
                                            note="исчерпан лимит попыток (%d)" % max_attempts)
+                continue
+            if it["key"] in gate:
+                out.setdefault("skipped", []).append({"item": it["key"], "reason": gate[it["key"]]})
                 continue
             if it.get("review_state") != "fail":
                 existing = match_pr(self._open_pr_list(), it["key"])

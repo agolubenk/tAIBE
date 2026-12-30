@@ -65,6 +65,72 @@ class ParseBoardTest(unittest.TestCase):
             self.assertEqual(items[0]["priority"], expected, col)
 
 
+class DispatchGateTest(unittest.TestCase):
+    def cards(self, *nums):
+        return [{"key": "card:SE-%d" % n, "kind": "card", "payload": {"task_id": "t%d" % n}} for n in nums]
+
+    def gate(self, items, leases=None, metas=None, limit=None, lease_error=None, conn_error=None):
+        def get_json(url, key, timeout=25):
+            if url.endswith("/leases"):
+                if lease_error:
+                    raise lease_error
+                return leases or []
+            tid = url.rsplit("/", 2)[-2]
+            meta = (metas or {}).get(tid, {"halfBaked": False})
+            if isinstance(meta, Exception):
+                raise meta
+            return meta
+
+        conn = mock.patch.object(sources, "_boards_conn",
+                                 return_value=("https://b", "w", "k"))
+        if conn_error:
+            conn = mock.patch.object(sources, "_boards_conn", side_effect=conn_error)
+        with conn, mock.patch.object(sources, "_get_json", side_effect=get_json):
+            return sources.dispatch_gate({}, ".", items, limit=limit)
+
+    def test_card_with_live_lease_of_another_session_is_held(self):
+        items = self.cards(1, 2)
+        gate = self.gate(items, leases=[{"taskId": "t1", "holderName": "роль 6"}])
+        self.assertEqual(list(gate), ["card:SE-1"])
+        self.assertIn("аренда", gate["card:SE-1"])
+        self.assertIn("роль 6", gate["card:SE-1"])
+
+    def test_half_baked_card_is_held(self):
+        items = self.cards(1, 2)
+        gate = self.gate(items, metas={"t2": {"halfBaked": True}})
+        self.assertEqual(list(gate), ["card:SE-2"])
+        self.assertIn("halfBaked", gate["card:SE-2"])
+
+    def test_clean_card_is_not_held(self):
+        self.assertEqual(self.gate(self.cards(1, 2)), {})
+
+    def test_unreadable_leases_hold_every_card(self):
+        gate = self.gate(self.cards(1, 2), lease_error=sources.SourceError("HTTP 503"))
+        self.assertEqual(sorted(gate), ["card:SE-1", "card:SE-2"])
+        self.assertTrue(all("аренда не прочитана" in reason for reason in gate.values()))
+
+    def test_unreadable_board_connection_holds_every_card(self):
+        gate = self.gate(self.cards(1), conn_error=sources.SourceError("нет ключа"))
+        self.assertEqual(list(gate), ["card:SE-1"])
+        self.assertIn("доска не прочитана", gate["card:SE-1"])
+
+    def test_unreadable_meta_holds_only_that_card(self):
+        items = self.cards(1, 2)
+        gate = self.gate(items, metas={"t1": sources.SourceError("HTTP 500")})
+        self.assertEqual(list(gate), ["card:SE-1"])
+        self.assertIn("halfBaked не прочитана", gate["card:SE-1"])
+
+    def test_meta_reads_are_capped_per_tick(self):
+        items = self.cards(1, 2, 3)
+        gate = self.gate(items, limit=1)
+        self.assertEqual(list(gate), ["card:SE-2", "card:SE-3"])
+        self.assertTrue(all("лимит" in reason for reason in gate.values()))
+
+    def test_module_items_are_never_gated(self):
+        items = [{"key": "module:eval", "kind": "module", "payload": {"paths": ["eval"]}}]
+        self.assertEqual(self.gate(items, lease_error=sources.SourceError("нет доски")), {})
+
+
 class ModuleItemsTest(unittest.TestCase):
     def test_one_item_per_module(self):
         items = sources.module_items(CFG)

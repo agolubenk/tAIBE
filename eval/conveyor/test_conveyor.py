@@ -98,6 +98,9 @@ class TickerBase(unittest.TestCase):
         self.fetch_patch = mock.patch.object(sources, "fetch_cards", side_effect=lambda *a, **k: list(self.cards))
         self.fetch_patch.start()
         self.addCleanup(self.fetch_patch.stop)
+        self.gate_patch = mock.patch.object(sources, "dispatch_gate", return_value={})
+        self.gate_mock = self.gate_patch.start()
+        self.addCleanup(self.gate_patch.stop)
         self.gh_patch = mock.patch.object(conveyor, "gh_pr_state", return_value=None)
         self.gh_patch.start()
         self.addCleanup(self.gh_patch.stop)
@@ -231,6 +234,35 @@ class DispatchTest(TickerBase):
         self.assertEqual(self.store.item("module:eval")["status"], "running")
         self.assertEqual(self.store.item("module:eval")["machine"], "cloud")
         self.assertEqual(out["dispatched"], [d for d in out["dispatched"] if d.get("thread")])
+
+    def test_dispatch_skips_card_held_by_another_session(self):
+        self.gate_mock.return_value = {"card:TB-1": "живая аренда другой сессии: роль 6"}
+        out = self.tick()
+        self.assertEqual([d["item"] for d in out["dispatched"]], ["card:TB-2", "module:eval"])
+        self.assertEqual(self.store.item("card:TB-1")["status"], "queued")
+        self.assertEqual(out["skipped"], [{"item": "card:TB-1", "reason": "живая аренда другой сессии: роль 6"}])
+
+    def test_dispatch_skips_half_baked_card_and_adopted_pr(self):
+        self.gate_mock.return_value = {"card:TB-1": "сырая карточка (halfBaked)"}
+        self.pr_list = [{"number": 31, "title": "fix: TB-1 — правка", "headRefName": "fix/tb1",
+                         "url": "https://github.com/agolubenk/taibe/pull/31", "body": ""}]
+        out = self.tick()
+        self.assertEqual([d["item"] for d in out["dispatched"]], ["card:TB-2", "module:eval"])
+        self.assertEqual(self.store.item("card:TB-1")["status"], "queued")
+        self.assertIsNone(self.store.item("card:TB-1")["pr_url"])
+
+    def test_unreadable_board_skips_cards_but_not_module_audit(self):
+        self.gate_mock.return_value = {"card:TB-1": "аренда не прочитана: HTTP 503",
+                                       "card:TB-2": "аренда не прочитана: HTTP 503"}
+        out = self.tick()
+        self.assertEqual([d["item"] for d in out["dispatched"]], ["module:eval"])
+        self.assertEqual(self.store.item("card:TB-1")["status"], "queued")
+        self.assertEqual(self.store.item("card:TB-2")["status"], "queued")
+
+    def test_gate_reads_no_board_requests_without_free_slots(self):
+        self.cfg["limits"] = {"local": 0, "cloud": 0, "spawn_per_tick": 12}
+        self.tick()
+        self.gate_mock.assert_not_called()
 
 
 class ReapTest(TickerBase):
