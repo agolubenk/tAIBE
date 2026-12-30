@@ -48,7 +48,8 @@ const priorities = new Set<TaskCardPriority>([
 
 export function resolveLabelColor(value: string): string {
   return (
-    labelColors[value] ?? (HEX_COLOR.test(value) ? value : FALLBACK_LABEL_COLOR)
+    (Object.hasOwn(labelColors, value) ? labelColors[value] : undefined) ??
+    (HEX_COLOR.test(value) ? value : FALLBACK_LABEL_COLOR)
   );
 }
 
@@ -59,12 +60,15 @@ export function resolveColumnIcon(column: {
 }): BoardColumnIcon {
   if (column.icon) {
     return (
-      columnIcons[column.icon] ?? (column.isFinal ? "check-circle" : "circle")
+      (Object.hasOwn(columnIcons, column.icon)
+        ? columnIcons[column.icon]
+        : undefined) ?? (column.isFinal ? "check-circle" : "circle")
     );
   }
   return (
-    defaultColumnIcons[column.slug] ??
-    (column.isFinal ? "check-circle" : "circle")
+    (Object.hasOwn(defaultColumnIcons, column.slug)
+      ? defaultColumnIcons[column.slug]
+      : undefined) ?? (column.isFinal ? "check-circle" : "circle")
   );
 }
 

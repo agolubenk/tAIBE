@@ -15,8 +15,10 @@ const labelColors: Record<string, string> = {
   "status:archived": "6B7280",
 };
 
-function getLabelColor(labelName: string): string {
-  return labelColors[labelName] || "6B7280";
+export function getLabelColor(labelName: string): string {
+  return Object.hasOwn(labelColors, labelName)
+    ? (labelColors[labelName] ?? "6B7280")
+    : "6B7280";
 }
 
 // Created up front so GitLab does not pick its own colours for them.

@@ -60,7 +60,11 @@ export function buildSubscriptionUpdates(event: BillingWebhookEvent) {
   const units = object.items?.[0]?.units;
 
   const updates: Partial<typeof workspaceBillingTable.$inferInsert> = {
-    status: object.status ?? SUBSCRIPTION_EVENT_STATUS[event.type] ?? undefined,
+    status:
+      object.status ??
+      (Object.hasOwn(SUBSCRIPTION_EVENT_STATUS, event.type)
+        ? SUBSCRIPTION_EVENT_STATUS[event.type]
+        : undefined),
   };
 
   const periodEnd =

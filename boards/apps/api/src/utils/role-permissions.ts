@@ -6,7 +6,7 @@ export type PermissionMap = Record<string, string[]>;
 type PermissionStatements = Record<string, readonly string[]>;
 
 function builtInRoleStatements(role: string): PermissionStatements | null {
-  if (role in builtInRoles) {
+  if (Object.hasOwn(builtInRoles, role)) {
     return builtInRoles[role as BuiltInRoleName]
       .statements as PermissionStatements;
   }

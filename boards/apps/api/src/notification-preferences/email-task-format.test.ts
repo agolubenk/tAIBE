@@ -14,6 +14,19 @@ describe("email task format", () => {
     expect(resolveLabelColor("var(--x)")).toBe("#A1A1A1");
   });
 
+  it("falls back for a color or icon named like an Object property", () => {
+    // A label color and a column slug are user text: neither may read
+    // Object.prototype (`constructor`, `toString`) out of the lookup table.
+    expect(resolveLabelColor("constructor")).toBe("#A1A1A1");
+    expect(resolveLabelColor("toString")).toBe("#A1A1A1");
+    expect(
+      resolveColumnIcon({ slug: "constructor", icon: null, isFinal: false }),
+    ).toBe("circle");
+    expect(
+      resolveColumnIcon({ slug: "x", icon: "constructor", isFinal: true }),
+    ).toBe("check-circle");
+  });
+
   it("uses the column icon, then the default for its slug", () => {
     expect(
       resolveColumnIcon({ slug: "x", icon: "CircleDot", isFinal: false }),

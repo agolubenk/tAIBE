@@ -31,10 +31,10 @@ const namedColorToHex: Record<string, string> = {
   stone: "78716C",
 };
 
-function toHexColor(color: string): string {
+export function toHexColor(color: string): string {
   const lower = color.toLowerCase().replace(/^#/, "");
-  if (namedColorToHex[lower]) {
-    return namedColorToHex[lower];
+  if (Object.hasOwn(namedColorToHex, lower)) {
+    return namedColorToHex[lower] ?? "6B7280";
   }
   if (/^[0-9a-f]{6}$/i.test(lower)) {
     return lower;
