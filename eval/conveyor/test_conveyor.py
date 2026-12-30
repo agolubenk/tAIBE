@@ -348,6 +348,18 @@ class ReapTest(TickerBase):
         self.assertNotEqual(after["thread_id"], before["thread_id"])
         self.assertIn("item_infra_retry", [e["kind"] for e in self.store.events(10)])
 
+    def test_spawns_of_past_cycles_do_not_spend_infra_retries(self):
+        """SE-255: spawns grow for life and attempts restart, so their difference is not a number of infra retries."""
+        self.cfg["cycle"]["infra_fail_max_sec"] = 300
+        self.tick()
+        key = "module:eval"
+        self.store.update_item(key, spawns=40)
+        before = self.store.item(key)
+        self.fake.threads[before["thread_id"]]["status"] = "idle"
+        self.tick()
+        self.assertEqual(self.store.item(key)["attempts"], before["attempts"])
+        self.assertIn("item_infra_retry", [e["kind"] for e in self.store.events(10)])
+
     def test_silent_idle_retries_are_capped(self):
         self.cfg["cycle"]["infra_fail_max_sec"] = 300
         self.tick()

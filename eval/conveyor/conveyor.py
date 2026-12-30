@@ -290,11 +290,12 @@ def _cloud_capacity_error(message):
     return any(part in low for part in ("cloud machine", "couldn't start", "could not start", "128 of 128", "are using"))
 
 
-def _infra_retries_left(cfg, it):
-    """Has this item free infra retries left? Spawns that did not count as attempts are its infra retries."""
+def _infra_retries_left(cfg, store, it):
+    """Has this item free infra retries left in its cycle? They are counted in the attempt history: `spawns` never
+    restarts and `attempts` does, so their difference grew without any infra failure (SE-255)."""
     max_attempts = int((cfg.get("cycle") or {}).get("max_attempts") or 3)
-    spent = int(it.get("spawns") or 0) - int(it.get("attempts") or 0)
-    return spent < max_attempts
+    tries = store.attempts(cycle=int(it.get("cycle") or 1), item_key=it["key"])
+    return sum(1 for t in tries if t.get("outcome") == "infra_retry") < max_attempts
 
 
 def thread_body(cfg, project_id, item, prompt, cycle, attempt, machine, spawn=0):
@@ -484,7 +485,8 @@ class Ticker:
                 return
             early = elapsed is not None and elapsed <= infra_sec
             silent = msg_count == 0 and status in ("idle", "archived")
-            if early and (silent or (status == "failed" and msg_count <= 5)) and _infra_retries_left(self.cfg, it):
+            if (early and (silent or (status == "failed" and msg_count <= 5))
+                    and _infra_retries_left(self.cfg, self.store, it)):
                 self._requeue_infra(it, "инфра-сбой потока (%s за %d с, сообщений %d) — попытка не потрачена"
                                     % (status, int(elapsed), msg_count), out)
                 return
