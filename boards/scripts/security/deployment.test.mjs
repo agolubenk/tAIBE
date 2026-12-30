@@ -3,6 +3,7 @@ import { spawnSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
@@ -200,13 +201,22 @@ test("render-tls.sh replaces every placeholder and rejects a leftover", () => {
       template,
       ["listen $", "{TLS_LISTEN} ssl;\n# $", "{TLS_STALE}\n"].join(""),
     );
+    const staleOut = path.join(dir, "stale.conf");
+    writeFileSync(staleOut, "# previous\n");
     const stale = spawnSync(
       "bash",
-      [script, template, path.join(dir, "stale.conf"), "a", "b", "c"],
+      [script, template, staleOut, "a", "b", "c"],
       { encoding: "utf8" },
     );
     assert.notEqual(stale.status, 0);
     assert.match(stale.stderr, /TLS_STALE/);
+    // The running nginx reloads tls.conf: a failed render must not replace it
+    // with a broken one, nor leave its temporary file behind.
+    assert.equal(readFileSync(staleOut, "utf8"), "# previous\n");
+    assert.deepEqual(
+      readdirSync(dir).filter((name) => name.startsWith("stale.conf")),
+      ["stale.conf"],
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
