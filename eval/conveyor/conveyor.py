@@ -49,11 +49,17 @@ import sources  # noqa: E402
 from capy import CapyClient, CapyError, api_key, parse_result, pr_number  # noqa: E402
 from store import OPEN_STATUSES, Store, now_iso  # noqa: E402
 
+NERVE = os.path.join(os.path.dirname(HERE), "nerve")
+if NERVE not in sys.path:
+    sys.path.append(NERVE)   # в конец: модули Нерва не подменяют stdlib
+import quorum  # noqa: E402
+
 ROOT = str(Path(HERE).parents[1])
 CONFIG_PATH = os.path.join(HERE, "config.json")
 PR_CHECK_SECONDS = 300
 REVIEW_ERROR_COOLDOWN = 600
 REVIEW_ERROR_LIMIT = 3
+REWORK_QUOTE_CHARS = 600
 
 
 def log(msg):
@@ -94,9 +100,11 @@ def _pid_alive(pid):
 
 
 def gh_pr_state(repo, number):
+    """State, head, its checks and the PR comments — verdicts and CI of the current head come from the same call."""
     try:
         out = subprocess.run(
-            ["gh", "pr", "view", str(number), "--repo", repo, "--json", "state,mergeStateStatus"],
+            ["gh", "pr", "view", str(number), "--repo", repo, "--json",
+             "state,mergeStateStatus,headRefOid,statusCheckRollup,comments"],
             capture_output=True, text=True, timeout=45,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -107,6 +115,70 @@ def gh_pr_state(repo, number):
         return json.loads(out.stdout)
     except ValueError:
         return None
+
+
+def trusted_authors(cfg):
+    """GitHub logins whose comments count as lens verdicts: `rework.trusted_authors`, else the repo owner (the
+    team's sessions write under the owner's account). Comments of anyone else are ignored."""
+    listed = {str(a).lower() for a in ((cfg.get("rework") or {}).get("trusted_authors") or []) if a}
+    if listed:
+        return listed
+    owner = str(cfg.get("repo") or "").split("/", 1)[0].lower()
+    return {owner} if owner else set()
+
+
+def check_states(rollup):
+    return [str(c.get("conclusion") or c.get("status") or c.get("state") or "").upper() for c in rollup or []]
+
+
+def failed_checks(rollup):
+    """Names of the checks that concluded red (quorum.CI_FAILED) — the note says what to fix."""
+    out = []
+    for c in rollup or []:
+        state = str(c.get("conclusion") or c.get("status") or c.get("state") or "").upper()
+        if state in quorum.CI_FAILED:
+            out.append(str(c.get("name") or c.get("context") or "?"))
+    return out
+
+
+def changes_on_head(comments, head, lens_roles, team_roles, authors):
+    """{lens: its changes comment} for verdicts on this head — parse_verdict is the Nerve's, not a second parser."""
+    said, quotes = [], {}
+    for c in comments or []:
+        login = str(((c.get("author") or {}).get("login")) or "").lower()
+        if login not in authors:
+            continue
+        verdict = quorum.parse_verdict(c.get("body"), lens_roles, team_roles)
+        if not verdict:
+            continue
+        said.append(verdict)
+        if verdict["verdict"] == "changes":
+            quotes[verdict["lens"]] = str(c.get("body") or "")
+    last = quorum.last_on_head(said, head)
+    return {lens: quotes.get(lens, "") for lens, v in last.items() if v == "changes"}
+
+
+def rework_note(pr_url, head, changes, failed):
+    """The text a rework worker reads: PR ref, the changes quote and the red checks."""
+    ref = pr_ref(pr_url) or str(pr_url or "")
+    lines = ["PR %s, голова %s — вернуть в работу." % (ref, head[:9])]
+    for lens, body in sorted(changes.items()):
+        quote = " ".join(str(body or "").split())[:REWORK_QUOTE_CHARS]
+        lines.append("- changes от линзы «%s» на этой голове: «%s»" % (lens, quote))
+    if failed:
+        lines.append("- красный CI: %s" % ", ".join(failed))
+    lines.append("Правь ветку того же PR %s — второй PR не открывай." % ref)
+    return "\n".join(lines)
+
+
+def instance_roles(root, product):
+    """(github.lens_roles, team.roles) of the product from instances/ — the same lens signatures the Nerve reads."""
+    try:
+        with open(Path(root) / "instances" / ("%s.json" % product), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return [], ()
+    return (data.get("github") or {}).get("lens_roles") or [], tuple((data.get("team") or {}).get("roles") or ())
 
 
 def open_prs(repo):
@@ -361,7 +433,8 @@ class Ticker:
         cycle = int(it.get("cycle") or 1)
         if outcome == "pr" and pr and pr_number(pr):
             self.store.update_item(it["key"], status="pr_open", pr_url=pr, pr_state="open", note=note or None,
-                                   thread_id=None, review_state=None, review_note=None, pr_checked_at=None)
+                                   thread_id=None, review_state=None, review_note=None, rework_note=None,
+                                   pr_checked_at=None)
             self.store.finish_attempt(it["key"], cycle, attempt, "pr", note=note, pr_url=pr)
             self.store.event("item_pr", it["key"], {"pr": pr})
             out["reaped"].append({"item": it["key"], "outcome": "pr", "pr": pr})
@@ -526,6 +599,48 @@ class Ticker:
                 out["reaped"].append({"item": it["key"], "outcome": "pr_closed"})
             elif value == "OPEN":
                 self.store.update_item(it["key"], pr_state=state.get("mergeStateStatus") or "open")
+                self.rework_from_head(it, state, out)
+
+    def rework_from_head(self, it, state, out):
+        """changes from a lens or finished red CI on the PR head → back to the queue to fix the same branch.
+
+        The head counts once (rework_head), the number of reworks is capped by `rework.max_rounds`; a verdict on
+        an older head and a pending CI change nothing.
+        """
+        head = str(state.get("headRefOid") or "")
+        if not head:
+            return None
+        lens_roles, team_roles = self.instance_roles()
+        rollup = state.get("statusCheckRollup") or []
+        changes = changes_on_head(state.get("comments"), head, lens_roles, team_roles, trusted_authors(self.cfg))
+        ci = quorum.ci_state(check_states(rollup))
+        failed = failed_checks(rollup) if ci == "failure" else []
+        if not changes and ci != "failure":
+            return None
+        if it.get("rework_head") == head:
+            return None   # эту голову уже возвращали в работу
+        max_rounds = int((self.cfg.get("rework") or {}).get("max_rounds") or 2)
+        rounds = int(it.get("rework_rounds") or 0)
+        if rounds >= max_rounds:
+            self.store.update_item(it["key"], rework_head=head)
+            self.store.event("pr_rework_limit", it["key"], {"head": head, "rounds": rounds})
+            out.setdefault("rework_limits", []).append({"item": it["key"], "head": head[:9]})
+            return None
+        note = rework_note(it.get("pr_url"), head, changes, failed)
+        self.store.update_item(it["key"], status="queued", rework_head=head, rework_rounds=rounds + 1,
+                               rework_note=note, review_state=None, review_note=None, thread_id=None)
+        self.store.event("pr_rework", it["key"], {"head": head, "changes": sorted(changes), "ci": ci,
+                                                  "checks": failed})
+        out.setdefault("reworked", []).append({"item": it["key"], "head": head[:9],
+                                               "changes": sorted(changes), "ci": ci})
+        return note
+
+    def instance_roles(self):
+        cached = getattr(self, "_roles", None)
+        if cached is None:
+            cached = instance_roles(self.root, self.cfg.get("product") or "taibe")
+            self._roles = cached
+        return cached
 
     # ── controller: old worker threads are closed so the project keeps no graveyard ────────────────
     def controller(self, out, force=False):
@@ -810,7 +925,7 @@ class Ticker:
             if it["key"] in gate:
                 out.setdefault("skipped", []).append({"item": it["key"], "reason": gate[it["key"]]})
                 continue
-            if it.get("review_state") != "fail":
+            if it.get("review_state") != "fail" and not it.get("rework_head"):
                 existing = match_pr(self._open_pr_list(), it["key"])
                 if existing:
                     if dry:
@@ -830,7 +945,7 @@ class Ticker:
             attempt = attempts + 1
             spawn = int(it.get("spawns") or 0) + 1
             prompt = prompts.build_prompt(it, self.cfg, cycle, attempt, last_note=it.get("note"),
-                                          review_note=it.get("review_note"))
+                                          review_note=it.get("review_note"), rework_note=it.get("rework_note"))
             if dry:
                 out["dispatched"].append({"item": it["key"], "machine": machine, "dry": True})
                 budget -= 1
@@ -910,7 +1025,8 @@ class Ticker:
                 continue
             self.store.update_item(it["key"], status="queued", attempts=0, cycle=new_cycle, note=None,
                                    pr_url=None, pr_state=None, pr_checked_at=None, thread_id=None, machine=None,
-                                   review_state=None, review_note=None, review_rounds=0)
+                                   review_state=None, review_note=None, review_rounds=0, rework_head=None,
+                                   rework_rounds=0, rework_note=None)
         out["new_cycle"] = new_cycle
         return new_cycle
 
@@ -1064,8 +1180,8 @@ def cmd_reconcile(cfg, args):
     prs = open_prs(cfg.get("repo", "agolubenk/taibe"))
     count = 0
     for it in store.items("blocked") + store.items("queued"):
-        if it.get("review_state") == "fail":
-            continue  # rework after GLM review: the old PR is still open, it must not be re-adopted
+        if it.get("review_state") == "fail" or it.get("rework_head"):
+            continue  # rework after GLM review or a lens/CI return: the old PR is open, it must not be re-adopted
         pr = match_pr(prs, it["key"])
         if not pr:
             continue

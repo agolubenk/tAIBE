@@ -670,6 +670,97 @@ class UnblockTest(TickerBase):
         self.assertIn("item_unblock", [e["kind"] for e in self.store.events(10)])
 
 
+class PrReworkTest(TickerBase):
+    HEAD = "1198f38616afe20791a6f3cd16310c14aeb0550b"
+
+    def _pr_open(self, num=9, **fields):
+        key = "card:TB-%d" % num
+        self.cards = [card_item(num)]
+        self.pr_list = [{"number": num, "title": "fix: TB-%d" % num, "headRefName": "fix/tb%d" % num,
+                         "url": "https://github.com/agolubenk/taibe/pull/%d" % num, "body": ""}]
+        self.store.insert_item(key=key, source="boards", kind="card", title="TB-%d — x" % num, payload={})
+        self.store.update_item(key, status="pr_open", pr_url="https://github.com/agolubenk/taibe/pull/%d" % num,
+                               pr_checked_at="2000-01-01T00:00:00+00:00", **fields)
+        return key
+
+    def _state(self, comments=(), checks=(), head=None):
+        return {"state": "OPEN", "mergeStateStatus": "CLEAN", "headRefOid": head or self.HEAD,
+                "statusCheckRollup": list(checks), "comments": list(comments)}
+
+    def _verdict(self, word="changes", sha=None, login="agolubenk"):
+        body = "Линза инструмент (роль 6): %s на %s\n\nБлокирует: unit красный" % (word, sha or self.HEAD)
+        return {"author": {"login": login}, "body": body}
+
+    def _check(self, state):
+        with mock.patch.object(conveyor, "gh_pr_state", return_value=state):
+            return self.tick()
+
+    def test_changes_on_head_returns_item_to_rework_of_the_same_pr(self):
+        key = self._pr_open()
+        out = self._check(self._state(comments=[self._verdict()]))
+        it = self.store.item(key)
+        self.assertEqual(it["status"], "running")   # доработка: новый поток, а не принятие старого PR
+        self.assertEqual(it["pr_url"], "https://github.com/agolubenk/taibe/pull/9")
+        self.assertEqual(it["rework_head"], self.HEAD)
+        self.assertEqual(it["rework_rounds"], 1)
+        self.assertIn("pr_rework", [e["kind"] for e in self.store.events(10)])
+        self.assertEqual([r["item"] for r in out.get("reworked", [])], [key])
+        rework = [body for _, body in self.fake.created if "TB-9" in body["title"]]
+        self.assertEqual(len(rework), 1)
+        self.assertIn("Линза инструмент", rework[0]["message"])
+        self.assertIn("чужой текст", rework[0]["message"])
+        self.assertIn("второй PR не открывай", rework[0]["message"])
+
+    def test_changes_on_old_head_is_ignored(self):
+        key = self._pr_open()
+        self._check(self._state(comments=[self._verdict(sha="a1b2c3d4e5f6")]))
+        it = self.store.item(key)
+        self.assertEqual(it["status"], "pr_open")
+        self.assertEqual(it["rework_rounds"], 0)
+
+    def test_failed_ci_returns_item_to_rework(self):
+        key = self._pr_open()
+        self._check(self._state(checks=[{"name": "unit", "conclusion": "FAILURE", "status": "COMPLETED"}]))
+        it = self.store.item(key)
+        self.assertEqual(it["status"], "running")
+        self.assertEqual(it["rework_head"], self.HEAD)
+        self.assertIn("unit", it["rework_note"])
+
+    def test_pending_ci_does_not_requeue(self):
+        key = self._pr_open()
+        self._check(self._state(checks=[{"name": "unit", "conclusion": "", "status": "IN_PROGRESS"}]))
+        self.assertEqual(self.store.item(key)["status"], "pr_open")
+
+    def test_same_head_is_returned_once(self):
+        key = self._pr_open()
+        self._check(self._state(comments=[self._verdict()]))
+        self.assertEqual(self.store.item(key)["rework_rounds"], 1)
+        self.store.update_item(key, status="pr_open", pr_checked_at="2000-01-01T00:00:00+00:00", thread_id=None)
+        self._check(self._state(comments=[self._verdict()]))
+        it = self.store.item(key)
+        self.assertEqual(it["status"], "pr_open")
+        self.assertEqual(it["rework_rounds"], 1)
+
+    def test_rework_rounds_are_capped(self):
+        self.cfg["rework"] = {"max_rounds": 1}
+        key = self._pr_open(rework_head="a1b2c3d4e5", rework_rounds=1)
+        out = self._check(self._state(comments=[self._verdict()]))
+        it = self.store.item(key)
+        self.assertEqual(it["status"], "pr_open")
+        self.assertIn("pr_rework_limit", [e["kind"] for e in self.store.events(10)])
+        self.assertEqual([r["item"] for r in out.get("rework_limits", [])], [key])
+
+    def test_changes_from_untrusted_author_is_ignored(self):
+        key = self._pr_open()
+        self._check(self._state(comments=[self._verdict(login="stranger")]))
+        self.assertEqual(self.store.item(key)["status"], "pr_open")
+
+    def test_approve_on_same_head_overrides_changes(self):
+        key = self._pr_open()
+        self._check(self._state(comments=[self._verdict(), self._verdict(word="approve")]))
+        self.assertEqual(self.store.item(key)["status"], "pr_open")
+
+
 class PrStateTest(TickerBase):
     def test_merged_pr_closes_item(self):
         self.tick()
