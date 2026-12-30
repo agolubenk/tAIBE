@@ -451,6 +451,8 @@ if PATH="/failbin:$PATH" bash /kit/wg-setup.sh "$k3" blocked full >/tmp/out 2>&1
 fi
 grep -q "СТОП: правило не добавилось: iptables -A TB-WG-IN .* -j DROP" /tmp/out || { cat /tmp/out; fail "wg-setup.sh did not name the failed rule"; }
 grep -q "правила туннеля не применились" /tmp/out || fail "wg-setup.sh did not report failed rules"
+ip link show wg0 >/dev/null 2>&1 || fail "wg0 is down, the open tunnel case is not covered"
+grep -q "systemctl stop wg-quick@wg0" /tmp/out || { cat /tmp/out; fail "wg-setup.sh did not say how to close the open tunnel"; }
 echo "ok: a failed DROP rule stops wg-setup.sh and names the rule"
 
 # Занятая блокировка xtables (код 4 без -w) не должна валить настоящие правила.

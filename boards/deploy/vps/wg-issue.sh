@@ -87,6 +87,15 @@ drop_ssh_from() {
   rm -f "$tmp"
   return 2
 }
+# The chains are cleared before they are filled, so a rule that fails leaves a running
+# tunnel without a part of its denials: say so and name the way to close it.
+rules_failed() {
+  local open=""
+  if ip link show "$WG_IF" >/dev/null 2>&1; then
+    open=". Туннель $WG_IF работает без части запретов: internet-устройства могут попасть на сервер. Закрыть до исправления: systemctl stop wg-quick@$WG_IF"
+  fi
+  die "правила туннеля не применились — строка СТОП выше называет правило${1:-}$open"
+}
 # Backups hold the server PrivateKey: only the newest three stay.
 backup() {
   local old=("$CONF".bak-[0-9]*) last dst base n=0
@@ -141,7 +150,7 @@ if [ -n "$revoke" ]; then
     [ -x "$setup" ] || die "ключ $label отозван, адрес $peer_ip убран из WG_MAC_SSH_FROM, но $setup не найден — правила не переписаны, запустите wg-setup.sh --rules"
     "$setup" --rules || die "ключ $label отозван, адрес $peer_ip убран из WG_MAC_SSH_FROM, но правила не переписаны — причина выше, затем wg-setup.sh --rules"
   else
-    [ ! -x "$RULES" ] || "$RULES" up "$WG_IF" || die "правила туннеля не применились — строка СТОП выше называет правило"
+    [ ! -x "$RULES" ] || "$RULES" up "$WG_IF" || rules_failed "; ключ $label уже отозван"
     [ "$ssh_left" = 1 ] || die "ключ $label отозван, но $TB_ENV не записался (место на диске?): адрес $peer_ip остался в WG_MAC_SSH_FROM, и следующее устройство с ним получит SSH к Mac. Уберите адрес и запустите wg-setup.sh --rules"
   fi
   log "устройство $label отозвано, туннель с его ключом больше не пускает"
@@ -172,7 +181,7 @@ if [ "$route" = full ]; then
   chmod 0600 "$RESTRICTED"
 fi
 # Сначала правила (DROP для internet-пира), потом живой пир: иначе окно без запрета.
-[ ! -x "$RULES" ] || "$RULES" up "$WG_IF" || die "правила туннеля не применились — строка СТОП выше называет правило; отзыв: wg-issue.sh --revoke $label"
+[ ! -x "$RULES" ] || "$RULES" up "$WG_IF" || rules_failed "; отзыв: wg-issue.sh --revoke $label"
 apply
 wg show "$WG_IF" peers | grep -qxF "$public" || die "пир не появился в $WG_IF; отзыв: wg-issue.sh --revoke $label"
 wg show "$WG_IF" preshared-keys | awk -v k="$public" '$1 == k && $2 != "(none)" { found = 1 } END { exit !found }' ||

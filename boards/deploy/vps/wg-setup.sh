@@ -35,6 +35,15 @@ die() {
   log "СТОП: $*"
   exit 1
 }
+# The chains are cleared before they are filled, so a rule that fails leaves a running
+# tunnel without a part of its denials: say so and name the way to close it.
+rules_failed() {
+  local open=""
+  if ip link show "$WG_IF" >/dev/null 2>&1; then
+    open=". Туннель $WG_IF работает без части запретов: internet-устройства могут попасть на сервер. Закрыть до исправления: systemctl stop wg-quick@$WG_IF"
+  fi
+  die "правила туннеля не применились — строка СТОП выше называет правило${1:-}$open"
+}
 # Список internet-профилей (OPS-85): метка и адрес пира, которого не пускают внутрь.
 set_restricted() {
   local l="$1" ip="${2:-}"
@@ -260,7 +269,7 @@ printf 'net.ipv4.ip_forward = 1\n' >"$SYSCTL"
 if [ "$rules_only" = 1 ]; then
   [ -f "$CONF" ] || die "нет $CONF — сначала wg-setup.sh с ключом устройства"
   ip link show "$WG_IF" >/dev/null 2>&1 || die "$WG_IF не поднят — правила применятся при его старте"
-  "$RULES" up "$WG_IF" || die "правила туннеля не применились — строка СТОП выше называет правило"
+  "$RULES" up "$WG_IF" || rules_failed
   log "правила применены: SSH к Mac — $(printf '%s' "$ssh_rules" | grep -c -- '--dport 22' || true) устройств"
   exit 0
 fi
@@ -328,7 +337,7 @@ fi
 systemctl enable "wg-quick@$WG_IF" >/dev/null 2>&1
 # Правила ставятся до подъёма wg0: PostUp с ненулевым кодом не даст wg0 подняться,
 # и туннель без запретов (недобавленный DROP) лучше не поднимать вовсе.
-"$RULES" up "$WG_IF" || die "правила туннеля не применились — строка СТОП выше называет правило"
+"$RULES" up "$WG_IF" || rules_failed
 if systemctl is-active --quiet "wg-quick@$WG_IF"; then
   wg syncconf "$WG_IF" <(wg-quick strip "$WG_IF")
 else
