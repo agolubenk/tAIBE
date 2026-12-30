@@ -287,7 +287,7 @@
   });
   document.addEventListener('keydown', function (ev: any) {
     var t = ev.target, k = ev.code, sel = k === 'KeyH' ? '.hist-btn' : k === 'KeyI' ? '[data-copy-id]' : k === 'KeyL' ? '[data-copy-link]' : k === 'KeyE' ? '.reopen' : '';
-    if (ev.defaultPrevented || ev.metaKey || ev.ctrlKey || ev.altKey || document.querySelector('dialog[open]')) return;
+    if (ev.defaultPrevented || ev.metaKey || ev.ctrlKey || ev.altKey || document.querySelector('dialog[open], details.jump[open]')) return;
     if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
     var a = k === 'KeyJ' || ev.key === 'ArrowDown' ? 1 : k === 'KeyK' || ev.key === 'ArrowUp' ? -1 : 0;
     if (a) { if (!t.closest || !t.closest('.options, .grill, .gq, .dates')) { ev.preventDefault(); stepCard(a); } return; }

@@ -393,8 +393,20 @@ describe('«Пульт»: клавиатура карточки и цвета', 
     expect(pultHtml).toContain('.hk-row')
   })
 
-  it('выбранная карточка помнится между перезагрузками', () => {
+  it('выбранная карточка помнится между перезагрузками и не стирается до первой загрузки очереди', () => {
     expect(clientJs).toContain('pult-current-id')
+    expect(clientJs).toContain('LIVE.loaded && currentId')
+  })
+
+  it('сверка идёт пачками по 4 и берёт репозиторий продукта, а не всегда tAIBE', () => {
+    expect(clientJs).toContain('w < 4 && queue.length')
+    expect(clientJs).toContain("PR_REPOS = { taibe: 'agolubenk/tAIBE' }")
+  })
+
+  it('справка «?» открывается и на пустом списке', () => {
+    const at = clientJs.indexOf("e.key === '?'")
+    expect(at).toBeGreaterThan(-1)
+    expect(at).toBeLessThan(clientJs.indexOf('var vis = visible(); if (!vis.length) return;', at - 2000))
   })
 
   it('цвета: «на сервере» пурпурный, «сделано» зелёный', () => {

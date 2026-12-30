@@ -99,7 +99,7 @@ function cspHost(c: Context): string {
   return /^([a-z0-9-]+(\.[a-z0-9-]+)*|\[[0-9a-f:.]+\])(:\d{1,5})?$/.test(host) ? host : "'self'"
 }
 
-export function queueCsp(host: string, themeHash: string, frameOrigins: string[] = []): string {
+export function queueCsp(host: string, themeHash: string, frameOrigins: string[] = [], connectOrigins: string[] = []): string {
   const scripts = host === "'self'" ? "'self'" : `${host}${QUEUE_ASSETS}`
   return [
     "default-src 'none'",
@@ -107,7 +107,7 @@ export function queueCsp(host: string, themeHash: string, frameOrigins: string[]
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src https://fonts.gstatic.com",
     "img-src 'self' data:",
-    "connect-src 'self'",
+    `connect-src 'self'${connectOrigins.length ? ' ' + connectOrigins.join(' ') : ''}`,
     `frame-src ${frameOrigins.length ? frameOrigins.join(' ') : "'none'"}`,
     "base-uri 'none'",
     "form-action 'none'",
