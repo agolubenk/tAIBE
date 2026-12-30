@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { SquarePlusIcon } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Breadcrumb,
@@ -47,7 +47,7 @@ function CreateProjectModal({ open, onClose }: CreateProjectModalProps) {
   const queryClient = useQueryClient();
   const { data: workspace } = useActiveWorkspace();
   const { canImport } = useCanImport();
-  const { mutateAsync } = useCreateProject({
+  const { mutateAsync, isPending } = useCreateProject({
     name,
     slug,
     workspaceId: workspace?.id ?? "",
@@ -59,6 +59,7 @@ function CreateProjectModal({ open, onClose }: CreateProjectModalProps) {
     iconName.toLowerCase().includes(iconSearch.trim().toLowerCase()),
   );
   const navigate = useNavigate();
+  const submittingRef = useRef(false);
 
   const handleClose = () => {
     setName("");
@@ -71,7 +72,8 @@ function CreateProjectModal({ open, onClose }: CreateProjectModalProps) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!name.trim() || isPending || submittingRef.current) return;
+    submittingRef.current = true;
 
     try {
       const { id } = await mutateAsync();
@@ -93,6 +95,8 @@ function CreateProjectModal({ open, onClose }: CreateProjectModalProps) {
           ? error.message
           : t("common:modals.createProject.errorToast"),
       );
+    } finally {
+      submittingRef.current = false;
     }
   };
 
@@ -246,7 +250,7 @@ function CreateProjectModal({ open, onClose }: CreateProjectModalProps) {
             </Button>
             <Button
               type="submit"
-              disabled={!name.trim() || !slug.trim()}
+              disabled={!name.trim() || !slug.trim() || isPending}
               size="sm"
               className="bg-primary hover:bg-primary/90  disabled:opacity-50"
             >
