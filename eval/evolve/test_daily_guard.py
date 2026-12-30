@@ -78,6 +78,42 @@ class GuardTest(unittest.TestCase):
         old = {'id': 'old-one', 'tool': 'Bash', 'pattern': 'x', 'lesson': 'y', 'memory': ''}
         self.assertIn('(table)', guard.check_antigens([ROW], CASES, [old], timing=lambda p: 1.0))
 
+    def test_cmd_placeholder_and_field_are_checked_the_way_the_hook_matches(self):
+        """The guard validates a proposal with the hook's own matcher: `{CMD}` is expanded and `field` limits the
+        text, so a `description` is not matched."""
+        row = dict(ROW, id='gh-pr-view', pattern=r'{CMD}gh\s+pr\s+view\b', field='command')
+        cases = {'gh-pr-view': {
+            'fires': [{'tool': 'Bash', 'input': {'command': 'gh pr view 445', 'description': 'x'}}],
+            'quiet': [{'tool': 'Bash', 'input': {'command': 'ls -la', 'description': 'gh pr view 445'}}]}}
+        self.assertEqual(guard.check_antigens([row], cases, [], timing=lambda p: 1.0), {})
+        missing = {'gh-pr-view': dict(cases['gh-pr-view'], fires=[{'tool': 'Bash', 'input': {'command': 'ls'}}])}
+        self.assertIn('gh-pr-view', guard.check_antigens([row], missing, [], timing=lambda p: 1.0))
+
+    def test_unless_and_min_context_follow_the_hook(self):
+        row = dict(ROW, pattern=r'\brm\s+-rf\b', unless=r'rm\s+-rf\s+build')
+        cases = {'zsh-glob': {
+            'fires': [{'tool': 'Bash', 'input': {'command': 'rm -rf *'}}],
+            'quiet': [{'tool': 'Bash', 'input': {'command': 'rm -rf build'}}]}}
+        self.assertEqual(guard.check_antigens([row], cases, [], timing=lambda p: 1.0), {})
+        loud = {'zsh-glob': dict(cases['zsh-glob'], quiet=[
+            {'tool': 'Bash', 'input': {'command': 'rm -rf build'}},
+            {'tool': 'Bash', 'input': {'command': 'rm -rf *'}}])}
+        self.assertIn('zsh-glob', guard.check_antigens([row], loud, [], timing=lambda p: 1.0))
+        ctx_row = dict(ROW, min_context=100000)
+        ctx_cases = {'zsh-glob': {
+            'fires': [{'tool': 'Bash', 'input': {'command': 'rm -rf *'}, 'context': 120000}],
+            'quiet': [{'tool': 'Bash', 'input': {'command': 'rm -rf *'}, 'context': 50000}]}}
+        self.assertEqual(guard.check_antigens([ctx_row], ctx_cases, [], timing=lambda p: 1.0), {})
+        too_big = {'zsh-glob': dict(ctx_cases['zsh-glob'], quiet=[
+            {'tool': 'Bash', 'input': {'command': 'rm -rf *'}, 'context': 120000}])}
+        self.assertIn('zsh-glob', guard.check_antigens([ctx_row], too_big, [], timing=lambda p: 1.0))
+
+    def test_a_broken_unless_or_min_context_is_refused(self):
+        self.assertIn('zsh-glob', guard.check_antigens([dict(ROW, unless=r'(oops')], CASES, [],
+                                                       timing=lambda p: 1.0))
+        self.assertIn('zsh-glob', guard.check_antigens([dict(ROW, min_context='100k')], CASES, [],
+                                                       timing=lambda p: 1.0))
+
     def test_a_row_without_cases_is_refused_before_the_pr(self):
         """SE-191: publish refuses an antigen row with no fire/quiet cases instead of opening a red PR."""
         base = lambda path: '[]' if path == session.ANTIGENS else '{}'  # noqa: E731
