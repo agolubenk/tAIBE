@@ -592,7 +592,7 @@ def _links(a, cwd, roots, protected, home, whole, bodies, hid):
     cmd, opts, ops = gnu(a[0]), [x for x in a[1:] if x.startswith("-")], [x for x in a[1:] if not x.startswith("-")]
     if cmd == "git":  # `git -C d mv .claude x`: пути — от d
         k, sub = git_sub(a)
-        cwd = next((os.path.join(cwd, a[i + 1]) for i in range(k - 1) if a[i] == "-C"), cwd)
+        cwd = next((os.path.join(cwd, a[i + 1]) for i in range(min(k - 1, len(a) - 1)) if a[i] == "-C"), cwd)
         cmd, ops = {"mv": "mv", "rm": "rm"}.get(sub, ""), [x for x in a[k + 1:] if not x.startswith("-")]
     if cmd not in FAMILY:  # остальным realpath папок не нужен
         return []
