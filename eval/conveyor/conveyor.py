@@ -877,6 +877,9 @@ class Ticker:
         for it in items:
             if it.get("note") == "закрыта на доске":
                 continue
+            if it.get("kind") == "card" and it.get("status") == "done":
+                # законченная карточка не возвращается в работу кругом: вернуть её может только доска (sources.sync)
+                continue
             if it.get("status") == "pr_open" and it.get("pr_url"):
                 # A PR waiting for its merge does not hold the round: keep it waiting in the new cycle.
                 self.store.update_item(it["key"], cycle=new_cycle)
