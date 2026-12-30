@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -578,6 +579,24 @@ test("install.sh applies roles and a pg_hba subnet that matches compose before t
     /GRANT\s+ALL[^;]*TO t_boards_app/i,
     "the app role must keep no DDL",
   );
+});
+
+test("every deploy script is executable, as its Usage line invokes it", () => {
+  const shells = (folder) =>
+    readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
+      const full = path.join(folder, entry.name);
+      if (entry.isDirectory()) return shells(full);
+      return entry.name.endsWith(".sh") ? [full] : [];
+    });
+  const scripts = shells(path.join(root, "deploy"));
+  assert.ok(scripts.length >= 19, `found ${scripts.length} deploy scripts`);
+  for (const script of scripts) {
+    assert.notEqual(
+      statSync(script).mode & 0o111,
+      0,
+      `${path.relative(root, script)} is not executable: selftest.sh, wg-selftest.sh and bundle.sh are run by path`,
+    );
+  }
 });
 
 test("WireGuard profiles take the mode from its route, so the full alias is restricted too", () => {
