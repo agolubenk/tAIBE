@@ -135,7 +135,7 @@ export async function fetchLink(
   url: URL,
   {
     baseFetch = publicDestinationFetch,
-    maxBytes = LINK_MAX_BYTES,
+    maxBytes,
     timeoutMs = LINK_TIMEOUT_MS,
   }: FetchLinkOptions = {},
 ): Promise<FetchedLink> {

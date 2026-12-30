@@ -8,7 +8,12 @@ import {
   vi,
 } from "vite-plus/test";
 import { blockedDestinationError } from "../../import/blocked-destination-error";
-import { type FetchedLink, fetchLink } from "./link-fetch";
+import {
+  type FetchedLink,
+  fetchLink,
+  LINK_MAX_BYTES,
+  LINK_PDF_MAX_BYTES,
+} from "./link-fetch";
 
 // Synthetic hosts only; nothing leaves the process.
 const HOSTS: Record<string, string> = {
@@ -173,6 +178,44 @@ describe("fetchLink", () => {
     await expect(
       fetchLink(PAGE, { baseFetch: stalled, timeoutMs: 50 }),
     ).rejects.toEqual(refused(422, "LINK_TIMEOUT"));
+  });
+
+  it("gives a PDF the larger cap and keeps the page cap for text", async () => {
+    const pdf = (contentLength: string) =>
+      vi.fn<Fetch>(
+        async () =>
+          new Response("%PDF-1.7", {
+            headers: {
+              "content-type": "application/pdf",
+              "content-length": contentLength,
+            },
+          }),
+      );
+
+    await expect(
+      fetchLink(PAGE, { baseFetch: pdf(String(LINK_MAX_BYTES + 1)) }),
+    ).resolves.toEqual({
+      mime: "application/pdf",
+      bytes: new TextEncoder().encode("%PDF-1.7"),
+    });
+    await expect(
+      fetchLink(PAGE, {
+        baseFetch: pdf(String(LINK_PDF_MAX_BYTES + 1)),
+      }),
+    ).rejects.toEqual(refused(413, "LINK_TOO_LARGE"));
+    await expect(
+      fetchLink(PAGE, {
+        baseFetch: vi.fn<Fetch>(
+          async () =>
+            new Response("x", {
+              headers: {
+                "content-type": "text/plain",
+                "content-length": String(LINK_MAX_BYTES + 1),
+              },
+            }),
+        ),
+      }),
+    ).rejects.toEqual(refused(413, "LINK_TOO_LARGE"));
   });
 
   it("refuses content types other than HTML, Markdown, plain text and PDF", async () => {
