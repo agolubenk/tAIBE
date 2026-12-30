@@ -487,6 +487,23 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(payload["sha"], "abc123def456")
         self.assertTrue(payload["squash"])
         self.assertEqual(payload["squash_commit_message"], "feat: demo")
+        self.assertNotIn("merge_commit_message", payload)
+
+    def test_pr_merge_squash_keeps_subject_and_body(self):
+        code, _, err = self.run_gh(["pr", "merge", "7", "--squash",
+                                    "--subject", "feat: demo", "--body", "details here"])
+        self.assertEqual(code, 0, err)
+        payload = self.gitlab.writes[-1][2]
+        self.assertEqual(payload["squash_commit_message"], "feat: demo\n\ndetails here")
+        self.assertNotIn("merge_commit_message", payload)
+
+    def test_pr_merge_merge_commit_keeps_subject_and_body(self):
+        code, _, err = self.run_gh(["pr", "merge", "7",
+                                    "--subject", "feat: demo", "--body", "details here"])
+        self.assertEqual(code, 0, err)
+        payload = self.gitlab.writes[-1][2]
+        self.assertEqual(payload["merge_commit_message"], "feat: demo\n\ndetails here")
+        self.assertNotIn("squash_commit_message", payload)
 
     def test_pr_merge_head_mismatch_refused(self):
         code, _, err = self.run_gh(["pr", "merge", "7", "--match-head-commit", "deadbeefdeadbeef"])

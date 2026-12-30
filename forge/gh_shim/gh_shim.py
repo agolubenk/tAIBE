@@ -820,12 +820,11 @@ def _pr_merge(ctx: Context, pid: int, project: dict, args) -> int:
         payload["squash"] = True
     if args.delete_branch:
         payload["should_remove_source_branch"] = True
-    message = (args.subject or args.body or "").strip()
+    subject = (args.subject or "").strip()
+    body = (args.body or "").strip()
+    message = f"{subject}\n\n{body}" if subject and body else (subject or body)
     if message:
-        key = "squash_commit_message" if args.squash else "merge_commit_message"
-        payload[key] = message
-        if args.subject:
-            payload["merge_commit_message"] = args.subject
+        payload["squash_commit_message" if args.squash else "merge_commit_message"] = message
     merged = ctx.gitlab.write("PUT", f"/projects/{pid}/merge_requests/{iid}/merge", payload)
     if not isinstance(merged, dict) or merged.get("state") != "merged":
         state = merged.get("state") if isinstance(merged, dict) else "?"
