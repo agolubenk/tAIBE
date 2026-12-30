@@ -229,10 +229,28 @@ def matching_prs(prs, key):
     return found
 
 
-def match_pr(prs, key):
-    """The open PR that names this item key in its title, head branch or body; None when none does."""
-    found = matching_prs(prs, key)
-    return found[0] if found else None
+def match_pr(prs, key, skip_numbers=None):
+    """The open PR that names this item key in its title, head branch or body; None when none does.
+
+    A PR already bound to another live item is never returned: one PR belongs to one work unit, even
+    when its text names several keys (a body that references a neighbouring card or module)."""
+    skip = set(skip_numbers or ())
+    for pr in matching_prs(prs, key):
+        if pr.get("number") not in skip:
+            return pr
+    return None
+
+
+def attached_pr_numbers(store, skip_key=None):
+    """PR numbers linked to another live item — those PRs must not be adopted a second time."""
+    numbers = set()
+    for other in store.items(OPEN_STATUSES):
+        if other["key"] == skip_key:
+            continue
+        number = pr_number(other.get("pr_url"))
+        if number:
+            numbers.add(number)
+    return numbers
 
 
 PR_URL_RE = re.compile(r"^https://github\.com/[^/\s]+/[^/\s]+/pull/\d+$")
@@ -478,7 +496,8 @@ class Ticker:
             # A rework worker (GLM fail or a lens/CI return) fixes the PR it already holds: matching that
             # very PR again would put the item back to pr_open and lose the rework.
             in_rework = it.get("review_state") == "fail" or bool(it.get("rework_head"))
-            adopted = None if in_rework else match_pr(self._open_pr_list(), it["key"])
+            adopted = None if in_rework else match_pr(
+                self._open_pr_list(), it["key"], skip_numbers=attached_pr_numbers(self.store, it["key"]))
             if adopted:
                 self._adopt_pr(it, adopted, out, attempt_outcome="pr", attempt_note="PR найден сверкой")
                 return
@@ -975,7 +994,8 @@ class Ticker:
                 out.setdefault("skipped", []).append({"item": it["key"], "reason": gate[it["key"]]})
                 continue
             if it.get("review_state") != "fail" and not it.get("rework_head"):
-                existing = match_pr(self._open_pr_list(), it["key"])
+                existing = match_pr(self._open_pr_list(), it["key"],
+                                    skip_numbers=attached_pr_numbers(self.store, it["key"]))
                 if existing:
                     if dry:
                         out["dispatched"].append({"item": it["key"], "machine": None, "dry": True,
@@ -1231,7 +1251,7 @@ def cmd_reconcile(cfg, args):
     for it in store.items("blocked") + store.items("queued"):
         if it.get("review_state") == "fail" or it.get("rework_head"):
             continue  # rework after GLM review or a lens/CI return: the old PR is open, it must not be re-adopted
-        pr = match_pr(prs, it["key"])
+        pr = match_pr(prs, it["key"], skip_numbers=attached_pr_numbers(store, it["key"]))
         if not pr:
             continue
         url = pr.get("url")

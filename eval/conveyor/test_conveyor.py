@@ -224,6 +224,15 @@ class DispatchTest(TickerBase):
         self.assertEqual(self.store.item("card:TB-1")["pr_url"], "https://github.com/agolubenk/taibe/pull/31")
         self.assertTrue(any(d.get("item") == "card:TB-1" for d in out["reaped"]))
 
+    def test_dispatch_adopts_one_pr_for_only_one_card(self):
+        self.pr_list = [{"number": 31, "title": "fix: TB-1 и TB-2", "headRefName": "fix/tb",
+                         "url": "https://github.com/agolubenk/taibe/pull/31", "body": ""}]
+        self.tick()
+        self.assertEqual(self.store.item("card:TB-1")["status"], "pr_open")
+        self.assertEqual(self.store.item("card:TB-2")["status"], "running")
+        self.assertIsNone(self.store.item("card:TB-2")["pr_url"])
+        self.assertEqual(len(self.fake.created), 2)
+
     def test_adoption_does_not_consume_a_slot(self):
         self.cfg["limits"] = {"local": 1, "cloud": 1, "spawn_per_tick": 5}
         self.pr_list = [{"number": 31, "title": "fix: TB-1 — правка", "headRefName": "fix/tb1",
@@ -363,6 +372,20 @@ class ReapTest(TickerBase):
             self.fake.threads[it["thread_id"]]["status"] = "idle"
             self.tick()
         self.assertEqual(self.store.item(key)["status"], "blocked")
+
+    def test_settle_does_not_adopt_pr_bound_to_another_item(self):
+        self.store.insert_item(key="card:TB-2", source="boards", kind="card", title="TB-2 — y", payload={})
+        self.store.update_item("card:TB-2", status="pr_open",
+                               pr_url="https://github.com/agolubenk/taibe/pull/31")
+        self.tick()
+        t1 = self.store.item("card:TB-1")["thread_id"]
+        self.pr_list = [{"number": 31, "title": "fix: TB-1 и TB-2", "headRefName": "fix/tb",
+                         "url": "https://github.com/agolubenk/taibe/pull/31", "body": ""}]
+        self.fake.threads[t1]["status"] = "failed"
+        self.tick()
+        it = self.store.item("card:TB-1")
+        self.assertNotEqual(it["status"], "pr_open")
+        self.assertIsNone(it["pr_url"])
 
     def test_idle_without_result_adopts_open_pr(self):
         self.cfg["cycle"]["infra_fail_max_sec"] = 300  # молчаливый поток не уходит в инфра-повтор, пока PR в работе
@@ -631,6 +654,11 @@ class MatchPrTest(unittest.TestCase):
         self.assertEqual(conveyor.match_pr(prs, "card:TB-9")["url"], "u9")
         self.assertIsNone(conveyor.match_pr(prs, "card:TB-90"))
 
+    def test_match_pr_skips_prs_bound_to_another_item(self):
+        prs = [{"number": 12, "title": "fix: TB-1 + TB-2", "headRefName": "fix/x", "url": "u12", "body": ""}]
+        self.assertEqual(conveyor.match_pr(prs, "card:TB-2")["url"], "u12")
+        self.assertIsNone(conveyor.match_pr(prs, "card:TB-2", skip_numbers={12}))
+
     def test_module_key_matches_only_the_explicit_marker(self):
         prs = [{"title": "fix(eval): чужая правка", "headRefName": "fix/eval-x", "url": "other",
                 "body": "трогает eval/ и infra/owner-queue"},
@@ -681,6 +709,17 @@ class ReconcileTest(TickerBase):
         it = self.store.item("card:TB-5")
         self.assertEqual(it["status"], "pr_open")
         self.assertEqual(it["pr_url"], "https://github.com/agolubenk/taibe/pull/5")
+
+    def test_reconcile_adopts_a_pr_only_once(self):
+        self.store.insert_item(key="card:TB-5", source="boards", kind="card", title="TB-5 — x", payload={})
+        self.store.insert_item(key="card:TB-6", source="boards", kind="card", title="TB-6 — y", payload={})
+        with mock.patch.object(conveyor, "open_prs", return_value=[
+                {"number": 5, "title": "fix: TB-5 и TB-6", "headRefName": "fix/tb",
+                 "url": "https://github.com/agolubenk/taibe/pull/5", "body": ""}]):
+            conveyor.cmd_reconcile(self.cfg, mock.Mock())
+        self.assertEqual(self.store.item("card:TB-5")["status"], "pr_open")
+        self.assertEqual(self.store.item("card:TB-6")["status"], "queued")
+        self.assertIsNone(self.store.item("card:TB-6")["pr_url"])
 
     def test_reconcile_skips_item_in_glm_rework(self):
         self.store.insert_item(key="card:TB-6", source="boards", kind="card", title="TB-6 — x", payload={})
