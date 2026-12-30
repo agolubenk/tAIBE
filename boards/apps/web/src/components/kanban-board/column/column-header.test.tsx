@@ -17,6 +17,7 @@ const m = vi.hoisted(() => ({
   },
   mutate: vi.fn(),
   setProject: vi.fn(),
+  createTaskModal: {} as { status?: string },
 }));
 vi.mock("@/hooks/mutations/task/use-update-task", () => ({
   useUpdateTask: () => ({ mutate: m.mutate }),
@@ -31,7 +32,10 @@ vi.mock("@/store/project", () => ({
   default: () => ({ project: m.project, setProject: m.setProject }),
 }));
 vi.mock("@/components/shared/modals/create-task-modal", () => ({
-  default: () => null,
+  default: (props: { status?: string }) => {
+    m.createTaskModal = props;
+    return null;
+  },
 }));
 vi.mock("../../shared/modals/archive-tasks-modal", () => ({
   ArchiveTasksModal: (props: typeof m.archive) => {
@@ -72,4 +76,18 @@ it("prevents archive confirmation while the board is partial and uses the comple
   act(() => m.archive.onConfirm?.());
   expect(m.mutate).toHaveBeenCalledTimes(2);
   expect(m.setProject).toHaveBeenCalledOnce();
+});
+
+it("passes the column slug as the new task status, not the column id", () => {
+  const column = {
+    id: "col-1",
+    name: "Doing",
+    slug: "doing",
+    isFinal: false,
+    tasks: [],
+  } as unknown as ProjectWithTasks["columns"][number];
+  m.project = { id: "p", columns: [column] } as ProjectWithTasks;
+  render(<ColumnHeader column={column} />);
+  fireEvent.click(screen.getByTitle(/kanban.addTask/));
+  expect(m.createTaskModal.status).toBe("doing");
 });

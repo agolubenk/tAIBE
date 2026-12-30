@@ -99,10 +99,10 @@ export function useFilterSubjects({
             label: t("tasks:boardFilters.subjects.status"),
             icon: <CircleDashed />,
             options: columns.map((column) => ({
-              value: column.id,
-              label: getStatusDisplayLabel(column.id, column.name),
-              icon: getColumnIcon(column.id, column.isFinal, column.icon),
-              count: counts.status[column.id],
+              value: column.slug,
+              label: getStatusDisplayLabel(column.slug, column.name),
+              icon: getColumnIcon(column.slug, column.isFinal, column.icon),
+              count: counts.status[column.slug],
             })),
           }),
         ]

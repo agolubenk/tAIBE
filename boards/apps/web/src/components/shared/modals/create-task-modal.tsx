@@ -443,7 +443,7 @@ function CreateTaskModalContent({
         }
 
         const targetColumn = draft.columns?.find(
-          (column) => column.id === task.status,
+          (column) => column.slug === task.status,
         );
         if (!targetColumn) return;
 

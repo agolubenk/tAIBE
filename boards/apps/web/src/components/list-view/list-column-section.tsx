@@ -68,10 +68,10 @@ const ListColumnSection = memo(function ListColumnSection({
             )}
           />
           <div className="flex items-center gap-2 h-4">
-            {getColumnIcon(column.id, column.isFinal, column.icon)}
+            {getColumnIcon(column.slug, column.isFinal, column.icon)}
             <div className="flex items-center gap-1">
               <span className="mt-1 mr-1">
-                {getStatusDisplayLabel(column.id, column.name)}
+                {getStatusDisplayLabel(column.slug, column.name)}
               </span>
               <span className="text-xs text-muted-foreground mt-0.5">
                 {column.tasks.length}
@@ -83,7 +83,7 @@ const ListColumnSection = memo(function ListColumnSection({
         <div className="flex items-center gap-1 pointer-coarse:gap-6">
           <button
             type="button"
-            onClick={() => onAddTask(column.id)}
+            onClick={() => onAddTask(column.slug)}
             className="touch-hitbox relative p-1 hover:bg-accent rounded text-muted-foreground hover:text-foreground transition-colors"
             title={t("tasks:listView.addTask")}
             aria-label={t("tasks:listView.addTask")}
