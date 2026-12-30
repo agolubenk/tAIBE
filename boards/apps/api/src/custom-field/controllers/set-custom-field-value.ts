@@ -7,6 +7,7 @@ import {
   customFieldValueTable,
   taskTable,
 } from "../../database/schema";
+import { validateCustomFieldValue } from "../../task/validate-task-fields";
 
 function isMultiselectEmpty(value: string): boolean {
   if (!value || value.trim().length === 0) return true;
@@ -78,10 +79,26 @@ async function setCustomFieldValue(
   }
 
   if (field.type === "number" && normalizedValue.length > 0) {
-    if (Number.isNaN(Number(normalizedValue))) {
-      throw new HTTPException(400, {
-        message: "Value must be a valid number",
-      });
+    const error = validateCustomFieldValue(
+      normalizedValue,
+      "number",
+      field.name,
+      field.options,
+    );
+    if (error) {
+      throw new HTTPException(400, { message: error });
+    }
+  }
+
+  if (field.type === "date" && normalizedValue.length > 0) {
+    const error = validateCustomFieldValue(
+      normalizedValue,
+      "date",
+      field.name,
+      field.options,
+    );
+    if (error) {
+      throw new HTTPException(400, { message: error });
     }
   }
 
