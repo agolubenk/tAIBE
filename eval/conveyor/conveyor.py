@@ -318,6 +318,9 @@ class Ticker:
                 thread = self.client.thread(tid)
             except CapyError as err:
                 out["errors"].append("%s: %s" % (it["key"], err))
+                started = _parse_ts(it.get("started_at"))
+                if started is not None and now - started > timeout_s:
+                    self._requeue(it, "таймаут %d мин — поток недоступен" % int(timeout_s / 60), out)
                 continue
             status = str(thread.get("status") or "")
             if status in ("working", "waiting"):
@@ -638,6 +641,17 @@ class Ticker:
             pass
         return fallback
 
+    def _review_failure(self, key, number):
+        """Count one failed GLM review run of this PR so maybe_review backs off before the next attempt."""
+        if not number:
+            return 0
+        failures = self.store.meta("review_failures") or {}
+        prior = failures.get(key) or {}
+        count = (int(prior.get("count") or 0) if prior.get("pr") == number else 0) + 1
+        failures[key] = {"pr": number, "count": count, "at": self.clock()}
+        self.store.set_meta("review_failures", failures)
+        return count
+
     def settle_reviews(self, out):
         jobs = self.store.meta("review_jobs") or {}
         changed = False
@@ -654,8 +668,9 @@ class Ticker:
                 continue
             rounds = int(item.get("review_rounds") or 0)
             if verdict == "unknown":
+                count = self._review_failure(key, job.get("pr") or pr_number(item.get("pr_url")))
                 self.store.update_item(key, review_state=None, review_note=summary[:2000])
-                self.store.event("review_unknown", key, {"note": summary[:200]})
+                self.store.event("review_unknown", key, {"note": summary[:200], "count": count})
                 out["reviews"].append({"item": key, "verdict": verdict, "action": "retry later"})
                 continue
             if verdict == "fail" and rounds < max_rounds and item.get("status") == "pr_open":
@@ -1090,10 +1105,9 @@ def cmd_merge_train(cfg, args):
     import merge_train as train_mod
     token = capy_mod.secret((cfg.get("merge_train") or {}).get("queue_token") or "OQ_TOKEN_taibe")
     record = None
+    health = None
     if token and not args.dry_run:
         record = lambda pr: train_mod.record_merge(cfg, pr, token)
-    health = None
-    if not args.dry_run:
         health = lambda n: train_mod.record_health(cfg, n, token)
     local_check = None if args.no_local_check else (lambda: train_mod.local_check(ROOT))
     result = train_mod.merge_train(cfg, runner=train_mod.run_gh, record=record, health=health,

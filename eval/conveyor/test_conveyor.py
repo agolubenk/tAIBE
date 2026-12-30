@@ -338,6 +338,29 @@ class ReapTest(TickerBase):
         self.assertIn(t1, self.fake.interrupted)
         self.assertNotEqual(self.store.item(key)["thread_id"], t1)
 
+    def test_unreachable_thread_stays_running_until_timeout(self):
+        self.tick()
+        t1 = self.fake.created[0][0]
+        key = [it["key"] for it in self.store.items("running") if it["thread_id"] == t1][0]
+        out = {"reaped": [], "errors": []}
+        with mock.patch.object(self.fake, "thread", side_effect=conveyor.CapyError("HTTP 404")):
+            self.ticker.reap(out)
+        self.assertEqual(self.store.item(key)["status"], "running")
+        self.assertTrue(out["errors"])
+
+    def test_unreachable_thread_times_out_and_requeues(self):
+        self.tick()
+        t1 = self.fake.created[0][0]
+        key = [it["key"] for it in self.store.items("running") if it["thread_id"] == t1][0]
+        self.store.update_item(key, started_at="2000-01-01T00:00:00+00:00")
+        out = {"reaped": [], "errors": []}
+        with mock.patch.object(self.fake, "thread", side_effect=conveyor.CapyError("HTTP 404")):
+            self.ticker.reap(out)
+        it = self.store.item(key)
+        self.assertEqual(it["status"], "queued")
+        self.assertIn("недоступен", it["note"])
+        self.assertIsNone(it["thread_id"])
+
 
 class ControllerTest(TickerBase):
     def test_controller_archives_old_conveyor_threads_and_keeps_working_ones(self):
@@ -566,6 +589,17 @@ class PrStateTest(TickerBase):
         self.assertIsNone(it["pr_url"])
         self.assertEqual(it["status"], "running")  # requeued and picked up again in the same tick
         self.assertIn("pr_closed", [e["kind"] for e in self.store.events(10)])
+
+    def test_open_pr_updates_merge_state(self):
+        self.cards = [card_item(9)]
+        self.store.insert_item(key="card:TB-9", source="boards", kind="card", title="TB-9 — x", payload={})
+        self.store.update_item("card:TB-9", status="pr_open", pr_url="https://github.com/agolubenk/taibe/pull/99")
+        with mock.patch.object(conveyor, "gh_pr_state",
+                               return_value={"state": "OPEN", "mergeStateStatus": "CLEAN"}):
+            self.tick()
+        it = self.store.item("card:TB-9")
+        self.assertEqual(it["status"], "pr_open")
+        self.assertEqual(it["pr_state"], "CLEAN")
 
 
 class CycleTest(TickerBase):
@@ -839,6 +873,52 @@ class ReviewTest(TickerBase):
         self.assertEqual(it["status"], "pr_open")
         self.assertIn("review_unknown", [e["kind"] for e in self.store.events(10)])
 
+    def test_review_unknown_backs_off_before_retry(self):
+        self.cfg["review"] = {"glm": {"enabled": True, "max_rounds_per_cycle": 1, "max_parallel": 2}}
+        key = self._pr_open(44)
+        self.store.update_item(key, review_state="running")
+        self.store.set_meta("review_jobs", {key: {"pid": 999999, "out": os.path.join(self.tmp, "missing.json"),
+                                                  "pr": 44, "status": "running"}})
+        out = {"reviews": []}
+        with mock.patch.object(conveyor, "_pid_alive", return_value=False), \
+                mock.patch.object(conveyor.resources, "glm_ok", return_value=(True, "ok")), \
+                mock.patch.object(conveyor.review_mod, "pr_diff_chars", return_value=1000), \
+                mock.patch.object(conveyor.review_mod, "quota_can", return_value=(True, "ok")), \
+                mock.patch.object(conveyor.review_mod, "start_review", return_value=mock.Mock(pid=4242)) as start, \
+                mock.patch.object(self.ticker, "review_host_root", return_value=self.tmp):
+            self.ticker.settle_reviews(out)
+            self.assertEqual(self.store.meta("review_failures")[key]["count"], 1)
+            self.ticker.maybe_review(out)
+            self.assertEqual(start.call_count, 0, "после unknown ревью ждёт паузу, а не стартует в том же тике")
+        self.store.set_meta("review_failures", {key: {"pr": 44, "count": 1, "at": 0}})
+        with mock.patch.object(conveyor.resources, "glm_ok", return_value=(True, "ok")), \
+                mock.patch.object(conveyor.review_mod, "pr_diff_chars", return_value=1000), \
+                mock.patch.object(conveyor.review_mod, "quota_can", return_value=(True, "ok")), \
+                mock.patch.object(conveyor.review_mod, "start_review", return_value=mock.Mock(pid=4242)) as start, \
+                mock.patch.object(self.ticker, "review_host_root", return_value=self.tmp):
+            self.ticker.maybe_review(out)
+        self.assertEqual(start.call_count, 1)
+        self.assertEqual(self.store.item(key)["review_state"], "running")
+
+    def test_review_unknown_stops_after_three_failures(self):
+        self.cfg["review"] = {"glm": {"enabled": True, "max_rounds_per_cycle": 1, "max_parallel": 2}}
+        key = self._pr_open(45)
+        self.store.update_item(key, review_state="running")
+        self.store.set_meta("review_failures", {key: {"pr": 45, "count": 2, "at": 0}})
+        self.store.set_meta("review_jobs", {key: {"pid": 999999, "out": os.path.join(self.tmp, "missing.json"),
+                                                  "pr": 45, "status": "running"}})
+        out = {"reviews": []}
+        with mock.patch.object(conveyor, "_pid_alive", return_value=False), \
+                mock.patch.object(conveyor.resources, "glm_ok", return_value=(True, "ok")), \
+                mock.patch.object(conveyor.review_mod, "pr_diff_chars", return_value=1000), \
+                mock.patch.object(conveyor.review_mod, "quota_can", return_value=(True, "ok")), \
+                mock.patch.object(conveyor.review_mod, "start_review") as start, \
+                mock.patch.object(self.ticker, "review_host_root", return_value=self.tmp):
+            self.ticker.settle_reviews(out)
+            self.assertEqual(self.store.meta("review_failures")[key]["count"], 3)
+            self.ticker.maybe_review(out)
+        start.assert_not_called()
+
     def test_maybe_review_retries_after_error_cooldown(self):
         self.cfg["review"] = {"glm": {"enabled": True, "max_rounds_per_cycle": 1, "max_parallel": 1}}
         key = self._pr_open(62)
@@ -880,6 +960,26 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(it["status"], "queued")
         self.assertEqual(it["cycle"], 2)
         store.close()
+
+
+class MergeTrainCmdTest(unittest.TestCase):
+    def _kwargs(self, token):
+        import merge_train as train_mod
+        args = mock.Mock(dry_run=False, limit=0, no_local_check=False)
+        with mock.patch.object(conveyor.capy_mod, "secret", return_value=token), \
+                mock.patch.object(train_mod, "merge_train", return_value={"merged": []}) as train:
+            conveyor.cmd_merge_train(conveyor.load_config(), args)
+        return train.call_args[1]
+
+    def test_merge_train_without_queue_token_skips_queue_hooks(self):
+        kw = self._kwargs(None)
+        self.assertIsNone(kw["record"])
+        self.assertIsNone(kw["health"])
+
+    def test_merge_train_with_queue_token_records_merge_and_health(self):
+        kw = self._kwargs("tok")
+        self.assertIsNotNone(kw["record"])
+        self.assertIsNotNone(kw["health"])
 
 
 class ShellWrapperTest(unittest.TestCase):
