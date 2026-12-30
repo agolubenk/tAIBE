@@ -7,6 +7,7 @@ PID="$STATE/conveyor.pid"
 LOG="$STATE/conveyor.log"
 mkdir -p "$STATE"
 cmd="${1:-status}"
+if [ $# -gt 0 ]; then shift; fi
 case "$cmd" in
   start)
     if [ -f "$PID" ] && kill -0 "$(cat "$PID")" 2>/dev/null; then

@@ -2,8 +2,10 @@
 import copy
 import json
 import os
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -512,6 +514,18 @@ class ReconcileTest(TickerBase):
         self.assertEqual(it["status"], "pr_open")
         self.assertEqual(it["pr_url"], "https://github.com/agolubenk/taibe/pull/5")
 
+    def test_reconcile_skips_item_in_glm_rework(self):
+        self.store.insert_item(key="card:TB-6", source="boards", kind="card", title="TB-6 — x", payload={})
+        self.store.update_item("card:TB-6", status="queued", review_state="fail",
+                               pr_url="https://github.com/agolubenk/taibe/pull/6")
+        with mock.patch.object(conveyor, "open_prs", return_value=[
+                {"number": 6, "title": "fix: TB-6", "headRefName": "fix/tb6",
+                 "url": "https://github.com/agolubenk/taibe/pull/6", "body": ""}]):
+            conveyor.cmd_reconcile(self.cfg, mock.Mock())
+        it = self.store.item("card:TB-6")
+        self.assertEqual(it["status"], "queued")
+        self.assertEqual(it["review_state"], "fail")
+
 
 class UnblockTest(TickerBase):
     def test_unblock_returns_only_matching_blocked_items(self):
@@ -729,6 +743,27 @@ class ReviewTest(TickerBase):
         self.assertIn("ошибка", rework[0]["message"])
         self.assertTrue(any(d.get("item") == key and d.get("thread") for d in out["dispatched"]))
 
+    def test_rework_thread_failure_does_not_readopt_the_reviewed_pr(self):
+        self.cards = [card_item(53)]
+        key = self._pr_open(53)
+        self.store.update_item(key, status="queued", review_state="fail", review_rounds=1,
+                               note="GLM-ревью: нужны правки — PR https://github.com/agolubenk/taibe/pull/53",
+                               review_note="[-] [high] a.py — ошибка")
+        self.pr_list = [{"number": 53, "title": "fix: TB-53", "headRefName": "fix/tb53",
+                         "url": "https://github.com/agolubenk/taibe/pull/53", "body": ""}]
+        self.tick()
+        tid = self.store.item(key)["thread_id"]
+        self.store.update_item(key, started_at="2000-01-01T00:00:00+00:00")
+        self.fake.threads[tid]["status"] = "failed"
+        self.fake.messages_by[tid] = [{"source": "assistant", "text": "шаг"}] * 10
+        self.tick()
+        it = self.store.item(key)
+        self.assertEqual(it["status"], "running")  # rework retried, not pr_open on the old PR
+        self.assertEqual(it["attempts"], 2)
+        self.assertNotEqual(it["thread_id"], tid)
+        self.assertEqual(it["review_state"], "fail")
+        self.assertNotIn("item_pr", [e["kind"] for e in self.store.events(20)])
+
     def test_rework_thread_does_not_spawn_twice_while_running(self):
         self.cards = [card_item(52)]
         key = self._pr_open(52)
@@ -831,6 +866,32 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(it["status"], "queued")
         self.assertEqual(it["cycle"], 2)
         store.close()
+
+
+class ShellWrapperTest(unittest.TestCase):
+    def test_start_passes_run_subcommand_without_the_start_word(self):
+        tmp = tempfile.mkdtemp(prefix="conveyor-sh-")
+        bin_dir = os.path.join(tmp, "bin")
+        os.makedirs(bin_dir)
+        stub = os.path.join(bin_dir, "python3")
+        with open(stub, "w", encoding="utf-8") as f:
+            f.write('#!/usr/bin/env bash\nprintf "%s\\n" "$@" >> "$ARGS_OUT"\n')
+        os.chmod(stub, 0o755)
+        args_out = os.path.join(tmp, "args.txt")
+        env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ.get("PATH", ""),
+                   TAIBE_CONVEYOR_STATE=os.path.join(tmp, "state"), ARGS_OUT=args_out)
+        proc = subprocess.run(["bash", os.path.join(HERE, "conveyor.sh"), "start", "--once"],
+                              capture_output=True, text=True, env=env, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        for _ in range(50):
+            if os.path.isfile(args_out):
+                break
+            time.sleep(0.05)
+        with open(args_out, encoding="utf-8") as f:
+            args = [line for line in f.read().splitlines() if line]
+        self.assertIn("run", args)
+        self.assertEqual(args[-1], "--once")
+        self.assertNotIn("start", args)
 
 
 if __name__ == "__main__":
