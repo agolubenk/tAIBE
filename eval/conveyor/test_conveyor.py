@@ -907,6 +907,43 @@ class PrStateTest(TickerBase):
         self.assertEqual(it["status"], "running")
         self.assertEqual(it["attempts"], 1)
 
+    def close_pr(self, key, number):
+        self.store.update_item(key, status="pr_open", pr_checked_at=None,
+                               pr_url="https://github.com/agolubenk/taibe/pull/%d" % number)
+        with mock.patch.object(conveyor, "gh_pr_state", return_value={"state": "CLOSED", "mergeStateStatus": "UNKNOWN"}):
+            self.tick()
+        return self.store.item(key)
+
+    def test_pr_closed_again_blocks_the_card(self):
+        """SE-254: a person closes the PR on purpose — one new try, then no new thread for the same card."""
+        self.cards = [card_item(9)]
+        self.store.insert_item(key="card:TB-9", source="boards", kind="card", title="TB-9 — x", payload={})
+        self.assertEqual(self.close_pr("card:TB-9", 98)["status"], "running")
+        self.assertIn("pull/98", [b["message"] for _, b in self.fake.created if "TB-9" in b["title"]][-1])
+        before = len(self.fake.created)
+        it = self.close_pr("card:TB-9", 99)
+        self.assertEqual(it["status"], "blocked")
+        self.assertIn("pull/99", it["note"])
+        self.assertEqual(len(self.fake.created), before)
+        self.assertIn("item_blocked", [e["kind"] for e in self.store.events(10)])
+
+    def test_new_cycle_keeps_a_rejected_card_and_restarts_a_module(self):
+        for key, kind in (("card:TB-9", "card"), ("module:eval", "module")):
+            self.store.insert_item(key=key, source="boards", kind=kind, title=key, payload={})
+            self.store.update_item(key, status="blocked", closed_prs=2, note="PR закрыт")
+        self.store.start_attempt("module:eval", self.ticker.ensure_cycle(), 1, "local", "t1")
+        self.assertIsNotNone(self.ticker.cycle_boundary({}))
+        self.assertEqual(self.store.item("card:TB-9")["status"], "blocked")
+        module = self.store.item("module:eval")
+        self.assertEqual((module["status"], module["closed_prs"]), ("queued", 0))
+
+    def test_unblock_gives_a_rejected_card_a_new_try(self):
+        self.store.insert_item(key="card:TB-9", source="boards", kind="card", title="TB-9 — x", payload={})
+        self.store.update_item("card:TB-9", status="blocked", closed_prs=2, note="PR закрыт")
+        conveyor.cmd_unblock(self.cfg, mock.Mock(note="PR закрыт"))
+        it = self.store.item("card:TB-9")
+        self.assertEqual((it["status"], it["closed_prs"]), ("queued", 0))
+
     def test_closed_pr_clears_rework_state_for_the_next_attempt(self):
         self.cards = [card_item(9)]
         self.store.insert_item(key="card:TB-9", source="boards", kind="card", title="TB-9 — x", payload={})

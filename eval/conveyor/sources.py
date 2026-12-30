@@ -245,7 +245,7 @@ def sync(store, cfg, root, cycle):
             else:
                 store.refresh_item(it["key"], title=it["title"], priority=it["priority"], payload=it["payload"])
                 if cur.get("status") == "done" and cur.get("note") == "закрыта на доске":
-                    store.update_item(it["key"], status="queued", note=None, attempts=0, cycle=cycle)
+                    store.update_item(it["key"], status="queued", note=None, attempts=0, cycle=cycle, closed_prs=0)
                     summary["reopened"] += 1
         summary["cards"] = len(cards)
         for cur in store.items(source="boards"):
