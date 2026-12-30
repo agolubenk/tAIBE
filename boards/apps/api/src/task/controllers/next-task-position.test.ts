@@ -14,6 +14,10 @@ describe("assertTaskPosition", () => {
       1.5,
       Number.NaN,
       Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+      undefined as unknown as number,
+      null as unknown as number,
+      "5" as unknown as number,
     ]) {
       expect(() => assertTaskPosition(position)).toThrow(/Position must be/);
     }

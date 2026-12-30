@@ -1,3 +1,5 @@
+import type { SQL } from "drizzle-orm";
+import { PgDialect } from "drizzle-orm/pg-core";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   type FakeDbState,
@@ -18,8 +20,8 @@ vi.mock("../database", async () => {
 });
 
 type Fixtures = {
-  users: Array<{ role: string | null }>;
-  members: Array<{ workspaceId: string; role: string | null }>;
+  users: Array<{ id?: string; role: string | null }>;
+  members: Array<{ workspaceId: string; userId?: string; role: string | null }>;
   stored: Array<{
     workspaceId: string;
     role: string;
@@ -27,19 +29,63 @@ type Fixtures = {
   }>;
 };
 
+const dialect = new PgDialect();
+
+// Columns the fake enforces: dropping one of these from the real query must
+// fail a test, so the rows below are never returned wholesale.
+const FILTERED_COLUMNS = new Set(["id", "user_id", "workspace_id", "role"]);
+
+function wherePredicates(query: FakeQuery) {
+  const where = step(query, "where")?.[0];
+  if (!where) return [];
+  const { sql, params } = dialect.sqlToQuery(where as SQL);
+  const paramAt = (token: string) =>
+    params[Number(token.trim().replace("$", "")) - 1];
+  const predicates: Array<{ column: string; values: unknown[] }> = [];
+  for (const match of sql.matchAll(/"\w+"\."(\w+)" in \(([^)]*)\)/g)) {
+    predicates.push({
+      column: match[1] ?? "",
+      values: (match[2] ?? "").split(",").map(paramAt),
+    });
+  }
+  for (const match of sql.matchAll(/"\w+"\."(\w+)" = (\$\d+)/g)) {
+    predicates.push({
+      column: match[1] ?? "",
+      values: [paramAt(match[2] ?? "")],
+    });
+  }
+  return predicates.filter(({ column }) => FILTERED_COLUMNS.has(column));
+}
+
+const camelCase = (column: string) =>
+  column.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
+
+function filterRows<T extends object>(rows: T[], query: FakeQuery) {
+  const predicates = wherePredicates(query);
+  return rows.filter((row) =>
+    predicates.every(({ column, values }) =>
+      values.includes((row as Record<string, unknown>)[camelCase(column)]),
+    ),
+  );
+}
+
 function setup(fixtures: Partial<Fixtures>) {
   const all: Fixtures = {
-    users: [],
-    members: [],
-    stored: [],
-    ...fixtures,
+    users: (fixtures.users ?? []).map((user) => ({ id: "user-1", ...user })),
+    members: (fixtures.members ?? []).map((member) => ({
+      userId: "user-1",
+      ...member,
+    })),
+    stored: fixtures.stored ?? [],
   };
   m.state.respond = (query: FakeQuery) => {
     if (query.op !== "select") return undefined;
     const table = step(query, "from")?.[0];
-    if (table === fakeSchema.userTable) return all.users;
-    if (table === fakeSchema.workspaceUserTable) return all.members;
-    if (table === fakeSchema.workspaceRoleTable) return all.stored;
+    if (table === fakeSchema.userTable) return filterRows(all.users, query);
+    if (table === fakeSchema.workspaceUserTable)
+      return filterRows(all.members, query);
+    if (table === fakeSchema.workspaceRoleTable)
+      return filterRows(all.stored, query);
     return [];
   };
 }
@@ -109,6 +155,37 @@ describe("workspacePermissionGrants", () => {
     expect(grants.allows("ws-a", { task: ["delete"] })).toBe(false);
   });
 
+  it("reads roles past padded and empty list separators", async () => {
+    for (const role of [
+      "limited, reader",
+      "limited,,reader",
+      " ,limited, reader, ",
+    ]) {
+      setup({
+        users: [{ role: "member" }],
+        members: [{ workspaceId: "ws-a", role }],
+        stored: [
+          {
+            workspaceId: "ws-a",
+            role: "limited",
+            permission: storedRequirement({ task: ["create"] }),
+          },
+          {
+            workspaceId: "ws-a",
+            role: "reader",
+            permission: storedRequirement({ task: ["read"] }),
+          },
+        ],
+      });
+
+      const grants = await workspacePermissionGrants("user-1");
+
+      expect(grants.allows("ws-a", { task: ["read"] })).toBe(true);
+      expect(grants.allows("ws-a", { task: ["create"] })).toBe(true);
+      expect(grants.allows("ws-a", { task: ["delete"] })).toBe(false);
+    }
+  });
+
   it("falls back to built-in role statements when no stored row exists", async () => {
     setup({
       users: [{ role: "member" }],
@@ -152,6 +229,22 @@ describe("workspacePermissionGrants", () => {
     expect(grants.allows("ws-a", { workspace: ["read"] })).toBe(false);
   });
 
+  it("ignores memberships that belong to another user", async () => {
+    setup({
+      users: [{ role: "member" }],
+      members: [
+        { workspaceId: "ws-a", role: "viewer" },
+        { workspaceId: "ws-b", userId: "user-2", role: "viewer" },
+      ],
+      stored: [],
+    });
+
+    const grants = await workspacePermissionGrants("user-1");
+
+    expect(grants.workspaceIds).toEqual(["ws-a"]);
+    expect(grants.allows("ws-b", { task: ["read"] })).toBe(false);
+  });
+
   it("requires the api key permissions to cover the requested permission", async () => {
     setup({
       users: [{ role: "member" }],
@@ -180,7 +273,10 @@ describe("workspacePermissionGrants", () => {
   it("reads only the requested workspaces' memberships", async () => {
     setup({
       users: [{ role: "member" }],
-      members: [{ workspaceId: "ws-a", role: "viewer" }],
+      members: [
+        { workspaceId: "ws-a", role: "viewer" },
+        { workspaceId: "ws-b", role: "viewer" },
+      ],
       stored: [],
     });
 
@@ -189,9 +285,6 @@ describe("workspacePermissionGrants", () => {
     });
 
     expect(grants.workspaceIds).toEqual(["ws-a"]);
-    const memberSelect = m.state.queries.find(
-      (query) => step(query, "from")?.[0] === fakeSchema.workspaceUserTable,
-    );
-    expect(memberSelect && step(memberSelect, "where")).toHaveLength(1);
+    expect(grants.allows("ws-b", { task: ["read"] })).toBe(false);
   });
 });
