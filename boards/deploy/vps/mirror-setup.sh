@@ -84,12 +84,21 @@ log "токен сохранён в $ROOT/secrets/notion_token (0400, uid 1001)"
 
 backup="$ROOT/.env.bak-$(date +%Y%m%d-%H%M%S)"
 cp -a "$ROOT/.env" "$backup"
-{
-  grep -v '^NOTION_MIRROR_\(WORKSPACE_ID\|DATABASES\)=' "$backup" || true
-  echo "NOTION_MIRROR_WORKSPACE_ID=$workspace"
-  echo "NOTION_MIRROR_DATABASES=$databases"
-} >"$ROOT/.env"
-chmod 0600 "$ROOT/.env"
+# Written aside with 0600 and moved into place: a failed run leaves the
+# previous .env (and the running app's settings) untouched.
+tmp="$ROOT/.env.new.$$"
+trap 'rm -f "$tmp"' EXIT
+(
+  umask 077
+  {
+    grep -v '^NOTION_MIRROR_\(WORKSPACE_ID\|DATABASES\)=' "$backup" || true
+    echo "NOTION_MIRROR_WORKSPACE_ID=$workspace"
+    echo "NOTION_MIRROR_DATABASES=$databases"
+  } >"$tmp"
+)
+chmod 0600 "$tmp"
+mv -f "$tmp" "$ROOT/.env"
+trap - EXIT
 
 "${compose[@]}" up -d app 2>&1 | tail -3
 app="$("${compose[@]}" ps -q app)"

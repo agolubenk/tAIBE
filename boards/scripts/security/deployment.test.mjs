@@ -223,6 +223,61 @@ test("render-tls.sh replaces every placeholder and rejects a leftover", () => {
   }
 });
 
+test("mirror-setup.sh replaces .env through a 0600 temporary file", () => {
+  const script = readFileSync(
+    path.join(root, "deploy/vps/mirror-setup.sh"),
+    "utf8",
+  );
+  const start = script.indexOf('backup="$ROOT/.env.bak-');
+  const end = script.indexOf('"${compose[@]}" up -d app');
+  assert.ok(start > 0 && end > start, "mirror-setup.sh writes .env");
+  const block = script.slice(start, end);
+  // A direct redirect truncates the live file: an interrupted run leaves an
+  // empty or half-written .env that the next compose call reads.
+  assert.doesNotMatch(block, />\s*"\$ROOT\/\.env"/);
+  assert.match(block, /chmod 0600 "\$tmp"/);
+  assert.match(block, /mv -f "\$tmp" "\$ROOT\/\.env"/);
+
+  const dir = mkdtempSync(path.join(tmpdir(), "tb-mirror-env-"));
+  try {
+    const env = path.join(dir, ".env");
+    writeFileSync(
+      env,
+      "TB_IMAGE=t-boards:old\nNOTION_MIRROR_WORKSPACE_ID=oldws\nNOTION_MIRROR_DATABASES=old\nSMTP_HOST=mail.test\n",
+    );
+    const run = spawnSync(
+      "bash",
+      [
+        "-c",
+        `set -euo pipefail\nROOT="$1"\nworkspace="$2"\ndatabases="$3"\n${block}`,
+        "test",
+        dir,
+        "newspace",
+        "all",
+      ],
+      { encoding: "utf8" },
+    );
+    assert.equal(run.status, 0, run.stderr);
+    const text = readFileSync(env, "utf8");
+    assert.match(text, /^TB_IMAGE=t-boards:old$/m);
+    assert.match(text, /^SMTP_HOST=mail\.test$/m);
+    assert.match(text, /^NOTION_MIRROR_WORKSPACE_ID=newspace$/m);
+    assert.match(text, /^NOTION_MIRROR_DATABASES=all$/m);
+    assert.doesNotMatch(text, /oldws|NOTION_MIRROR_DATABASES=old$/m);
+    assert.equal(statSync(env).mode & 0o777, 0o600);
+    assert.deepEqual(
+      readdirSync(dir).filter((name) => name.startsWith(".env.new.")),
+      [],
+    );
+    assert.equal(
+      readdirSync(dir).filter((name) => name.startsWith(".env.bak-")).length,
+      1,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("minimal Compose configuration uses matching DB defaults without a published DB port", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "kaneo-compose-test-"));
   try {
