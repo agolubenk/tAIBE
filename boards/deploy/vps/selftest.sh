@@ -25,8 +25,9 @@ fail() {
 }
 cleanup() {
   "${compose[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
-  docker rm -f tb-selftest-tls >/dev/null 2>&1 || true
+  docker rm -f tb-selftest-tls tb-selftest-oq >/dev/null 2>&1 || true
   docker volume rm "$le_volume" >/dev/null 2>&1 || true
+  [ -n "${created_oq_net:-}" ] && docker network rm oq_net >/dev/null 2>&1 || true
   rm -rf "$root"
 }
 trap cleanup EXIT
@@ -56,6 +57,39 @@ docker run --rm -v "$le_volume:/le" -v "$root/cert:/src:ro" --entrypoint sh ngin
 
 "${compose[@]}" config --quiet || fail "compose config"
 log "compose config: ok"
+# postgres joins the owner queue's oq_net at a fixed address; install.sh makes
+# the network when it is missing, and so does this kit.
+if ! docker network inspect oq_net >/dev/null 2>&1; then
+  docker network create --internal --subnet 10.79.0.0/28 oq_net >/dev/null
+  created_oq_net=1
+fi
+# GL-2: a foreign container (queue-rust during the 29.12 incident) may hold the
+# address postgres is pinned to. install.sh moves it out of oq_net and returns
+# it; run the real functions against a scratch container that takes 10.79.0.2.
+if docker network inspect oq_net --format '{{range .Containers}}{{.IPv4Address}}{{println}}{{end}}' |
+  grep -q '^10\.79\.0\.2/'; then
+  log "oq_net: 10.79.0.2 is busy, skipping the foreign-container move"
+else
+  docker run -d --name tb-selftest-oq --network oq_net --ip 10.79.0.2 \
+    --entrypoint sleep nginx:1.27-alpine 300 >/dev/null
+  sed -n '/^oq_net_has() {/,/^}/p; /^free_oq_net_ip() {/,/^}/p; /^restore_oq_net() {/,/^}/p' \
+    "$vps/install.sh" >"$root/oq.sh"
+  # shellcheck source=/dev/null
+  . "$root/oq.sh"
+  OQ_NET=oq_net
+  OQ_PG_IP=10.79.0.2
+  OQ_MOVED=""
+  free_oq_net_ip
+  oq_net_has tb-selftest-oq && fail "free_oq_net_ip left the foreign container in oq_net"
+  [ -n "$OQ_MOVED" ] || fail "free_oq_net_ip did not record tb-selftest-oq"
+  restore_oq_net
+  oq_net_has tb-selftest-oq || fail "restore_oq_net did not return tb-selftest-oq"
+  OQ_MOVED=tb-selftest-oq
+  restore_oq_net
+  oq_net_has tb-selftest-oq || fail "restore_oq_net dropped the container it had returned"
+  docker rm -f tb-selftest-oq >/dev/null
+  log "oq_net: foreign container on 10.79.0.2 moved out and returned"
+fi
 # backup starts after the seeds, so its first dump carries the seeded data.
 # TB-150: roles first, then the migrator, then the app.
 "${compose[@]}" up -d postgres >/dev/null

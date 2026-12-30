@@ -19,7 +19,14 @@ services:
       - ./secrets/postgres_owner_password:/run/tb-secrets/postgres_owner_password:ro
       - ./secrets/postgres_app_password:/run/tb-secrets/postgres_app_password:ro
     mem_limit: 256m
-    networks: [tb]
+    # The owner queue (ops-console, queue-rust) keeps its oq.* schema in this
+    # database and reaches it over the shared oq_net at the address in its
+    # OQ_PG_URL. A manual network connect is lost whenever compose recreates
+    # postgres, so the network is declared here.
+    networks:
+      tb: {}
+      oq_net:
+        ipv4_address: 10.79.0.2
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U t_boards -d t_boards"]
@@ -224,6 +231,11 @@ networks:
         - subnet: 10.78.0.0/28
           ip_range: 10.78.0.8/29
           gateway: 10.78.0.1
+  # Shared with the owner queue stack (docs/ops/owner-queue-move-runbook.md);
+  # install.sh creates it when missing.
+  oq_net:
+    external: true
+    name: oq_net
 
 volumes:
   pg:

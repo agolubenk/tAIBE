@@ -76,7 +76,7 @@ the tunnel:
 | `bundle.sh` | Mac | Packs the amd64 image and these files into `t-boards-<tag>.tar` and writes its sha256 |
 | `install.sh` | VPS | Preflight, certificate, secrets, `docker load`, a dump before the update, postgres, DB roles (`db-roles.sql`), `up` (the migrator runs before the app), health, migrations = journal, admin seed, products seed, a smoke check through TLS |
 | `seed/products.json` | VPS, app container | The products (workspaces), their projects and the starting cards. Re-running adds only what is missing and never changes an existing card |
-| `compose.yml` | VPS | postgres, migrate (schema owner, one-shot), app (`t_boards_app`, no DDL), tls, backup |
+| `compose.yml` | VPS | postgres (also on the shared `oq_net` at `10.79.0.2` for the owner queue), migrate (schema owner, one-shot), app (`t_boards_app`, no DDL), tls, backup |
 | `db-roles.sql` | VPS | TB-150: creates `t_boards_owner` (migrations) and `t_boards_app` (DML only), moves existing objects to the owner and grants the app. Run by `install.sh` as the bootstrap superuser; safe to re-run |
 | `tls.conf.template` | VPS | `install.sh` renders it into `/opt/t-boards/tls.conf` |
 | `backup.sh` | VPS, backup container | Dumps every 2 h and checks each dump with `pg_restore --list`. Keeps 3 days; `latest.dump` points at the newest |

@@ -12,6 +12,11 @@ ROOT=/opt/t-boards
 DOMAIN=d4dev.admin.hrhelper.space
 WG_ADDR=10.77.0.1
 TLS_PORT=8443
+# The owner queue's schema lives in this database and points at postgres by this
+# address on the shared oq_net (OQ_PG_URL in the HR stack's .env.contabo).
+OQ_NET=oq_net
+OQ_PG_IP=10.79.0.2
+OQ_MOVED=""
 compose=(docker compose -p t-boards --project-directory "$ROOT" -f "$ROOT/compose.yml")
 
 log() { printf '[%s] %s\n' "$(date '+%H:%M:%S')" "$*"; }
@@ -250,9 +255,65 @@ ensure_pg_hba() {
   "${compose[@]}" exec -T postgres psql -q -U t_boards -d t_boards -c 'SELECT pg_reload_conf()' >/dev/null
 }
 
+# The owner queue stack joins oq_net and keeps its connection string in
+# .env.contabo; on a recreate it can grab the address postgres is pinned to, so
+# free the address before compose up and put the tenant back afterwards.
+ensure_oq_net() {
+  docker network inspect "$OQ_NET" >/dev/null 2>&1 && return 0
+  docker network create --internal --subnet 10.79.0.0/28 "$OQ_NET" >/dev/null
+  log "сеть $OQ_NET создана"
+}
+
+oq_net_has() {
+  docker network inspect "$OQ_NET" --format '{{range .Containers}}{{.Name}}{{println}}{{end}}' 2>/dev/null |
+    grep -qx "$1"
+}
+
+free_oq_net_ip() {
+  docker network inspect "$OQ_NET" >/dev/null 2>&1 || return 0
+  local name ip
+  while read -r name ip; do
+    [ -n "$name" ] || continue
+    case "$name" in t-boards-*) continue ;; esac
+    [ "${ip%%/*}" = "$OQ_PG_IP" ] || continue
+    if ! docker network disconnect "$OQ_NET" "$name" 2>/dev/null; then
+      log "ВНИМАНИЕ: не отключил $name от $OQ_NET — адрес $OQ_PG_IP всё ещё занят"
+      continue
+    fi
+    OQ_MOVED="$OQ_MOVED $name"
+    log "адрес $OQ_PG_IP освобождён: $name отключён от $OQ_NET до подъёма postgres"
+  done < <(docker network inspect "$OQ_NET" --format '{{range .Containers}}{{.Name}} {{.IPv4Address}}{{println}}{{end}}')
+}
+
+# The foreign container is not ours: a failed connect must not block the
+# deploy (it may be recreated by its own stack right now). Retry briefly, then
+# warn and let the operator reconnect it.
+restore_oq_net() {
+  local name _
+  for name in $OQ_MOVED; do
+    for _ in 1 2 3; do
+      oq_net_has "$name" && break
+      docker network connect "$OQ_NET" "$name" 2>/dev/null && break
+      sleep 2
+    done
+    if oq_net_has "$name"; then
+      log "$name возвращён в $OQ_NET"
+    else
+      log "ВНИМАНИЕ: $name не вернулся в $OQ_NET — подключите вручную: docker network connect $OQ_NET $name"
+    fi
+  done
+  OQ_MOVED=""
+}
+
 start_and_wait() {
   # Postgres first: the roles must exist before the migrate service connects.
-  "${compose[@]}" up -d postgres >/dev/null
+  ensure_oq_net
+  free_oq_net_ip
+  if ! "${compose[@]}" up -d postgres >/dev/null; then
+    restore_oq_net
+    die "postgres не поднялся"
+  fi
+  restore_oq_net
   wait_postgres
   ensure_pg_hba
   ensure_db_roles
