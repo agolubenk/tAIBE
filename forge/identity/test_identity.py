@@ -420,5 +420,16 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 400)
 
 
+class ExampleConfigTest(unittest.TestCase):
+    def test_example_roles_load_and_actions_have_gitlab_permissions(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        roles = identity.load_roles(os.path.join(here, "roles.example.json"))
+        self.assertTrue(roles)
+        with open(os.path.join(here, "gitlab_permissions.example.json"), encoding="utf-8") as f:
+            permissions = json.load(f)
+        actions = {action for role in roles.values() for action in role.actions}
+        self.assertEqual(sorted(actions - set(permissions)), [])
+
+
 if __name__ == "__main__":
     unittest.main()

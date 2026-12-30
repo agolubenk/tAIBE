@@ -423,5 +423,15 @@ class HttpTest(unittest.TestCase):
         self.assertEqual(code, 404)
 
 
+class ExampleConfigTest(unittest.TestCase):
+    def test_example_config_loads_and_marks_all_role_bots_as_agents(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        cfg = policy.load_rules(os.path.join(here, "policy.example.json"))
+        with open(os.path.join(here, "..", "identity", "roles.example.json"), encoding="utf-8") as f:
+            usernames = {spec["username"] for spec in json.load(f)["roles"].values()}
+        self.assertTrue(usernames)
+        self.assertEqual(sorted(usernames - set(cfg.agents)), [])
+
+
 if __name__ == "__main__":
     unittest.main()

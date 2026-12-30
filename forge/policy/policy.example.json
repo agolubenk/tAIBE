@@ -11,7 +11,7 @@
     "forge-bot-executor",
     "forge-bot-reviewer",
     "forge-bot-triage",
-    "forge-bot-ci-watcher"
+    "forge-bot-ci"
   ],
   "projects": {
     "taibe/forge": {
