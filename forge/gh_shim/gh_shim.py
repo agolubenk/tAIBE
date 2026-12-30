@@ -803,9 +803,10 @@ def _pr_merge(ctx: Context, pid: int, project: dict, args) -> int:
     iid = mr["iid"]
     head_sha = mr.get("sha") or ""
     expected = (args.match_head_commit or "").strip()
-    if expected and not (head_sha == expected if len(expected) < 12 else head_sha.startswith(expected)
-                         or head_sha == expected):
-        raise ShimError(f"head sha of MR !{iid} is {head_sha}, expected {expected}")
+    if expected:
+        match = expected.lower()
+        if not re.fullmatch(r"[0-9a-f]{7,64}", match) or not head_sha.lower().startswith(match):
+            raise ShimError(f"head sha of MR !{iid} is {head_sha}, expected {expected}")
     if args.rebase:
         raise ShimError("--rebase is not supported by GitLab merge API", code=2)
     policy_url = os.environ.get("FORGE_POLICY_URL", "").strip()
