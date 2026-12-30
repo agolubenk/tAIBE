@@ -57,10 +57,16 @@ jobs:
         run: |
           python3 -I infra/headroom/developer/test_headroom_launchd.py
           python3 -I infra/headroom/zai_window/test_zai_window.py
+      - name: agent-loop
+        run: python3 -I infra/agent-loop/test_loop.py
       - name: closed-items index and docs links
         run: |
+          python3 infra/scripts/misc/test_done_index.py
           python3 infra/scripts/misc/done-index.py --check
+          python3 -I infra/scripts/dev/test_merged_branches.py
           python3 .claude/scripts/docs_linkcheck.py
+      - name: fix-gate (opencode small-fix limit)
+        run: bash infra/scripts/dev-ai/tests/fix-gate.test.sh
       - name: dev-ai scripts parse
         run: for f in infra/scripts/dev-ai/*.sh infra/scripts/dev-ai/lib/*.sh infra/scripts/dev/*.sh; do bash -n "$f"; done
 
