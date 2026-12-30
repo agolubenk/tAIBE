@@ -3,11 +3,10 @@ import { Archive, Plus, ArchiveIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import CreateTaskModal from "@/components/shared/modals/create-task-modal";
-import { useUpdateTask } from "@/hooks/mutations/task/use-update-task";
+import { useCollectionStatusUpdate } from "@/hooks/use-collection-status-update";
 import { useWorkspacePermission } from "@/hooks/use-workspace-permission";
 import { getColumnIcon } from "@/lib/column";
 import { getStatusDisplayLabel } from "@/lib/i18n/domain";
-import { toast } from "@/lib/toast";
 import useProjectStore from "@/store/project";
 import type { ProjectWithTasks } from "@/types/project";
 import { ArchiveTasksModal } from "../../shared/modals/archive-tasks-modal";
@@ -23,7 +22,7 @@ export function ColumnHeader({
 }: ColumnHeaderProps) {
   const { t } = useTranslation();
   const { project, setProject } = useProjectStore();
-  const { mutate: updateTask } = useUpdateTask();
+  const updateCollection = useCollectionStatusUpdate();
   const { canUpdateTasks, canCreateTasks } = useWorkspacePermission();
   const canTask = canUpdateTasks();
   const canCreate = canCreateTasks();
@@ -31,32 +30,34 @@ export function ColumnHeader({
   const [isArchiveModalOpen, setIsArchiveModalOpen] = useState(false);
   const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
 
-  const handleConfirmArchive = () => {
+  const handleConfirmArchive = async () => {
     if (disableCollectionActions || !column.isFinal || !project) return;
 
-    const archivedIds = new Set(column.tasks.map((task) => task.id));
-    for (const task of column.tasks) {
-      updateTask({
-        ...task,
-        status: "archived",
-      });
-    }
+    const tasks = column.tasks;
+    if (tasks.length === 0) return;
 
-    const updatedProject = produce(project, (draft) => {
-      const archivedColumn = draft?.columns?.find(
-        (col) => col.id === column.id,
-      );
-      if (!archivedColumn) return;
-
-      archivedColumn.tasks = archivedColumn.tasks.filter(
-        (task) => !archivedIds.has(task.id),
-      );
-    });
-
-    setProject(updatedProject);
-    toast.success(t("tasks:archive.success", { count: column.tasks.length }), {
+    const { updated } = await updateCollection(tasks, "archived", {
+      success: (count) => t("tasks:archive.success", { count }),
+      error: t("tasks:archive.error"),
       icon: ArchiveIcon,
     });
+
+    if (updated.length > 0) {
+      const archivedIds = new Set(updated.map((task) => task.id));
+      const current = useProjectStore.getState().project ?? project;
+      const updatedProject = produce(current, (draft) => {
+        const archivedColumn = draft?.columns?.find(
+          (col) => col.id === column.id,
+        );
+        if (!archivedColumn) return;
+
+        archivedColumn.tasks = archivedColumn.tasks.filter(
+          (task) => !archivedIds.has(task.id),
+        );
+      });
+
+      setProject(updatedProject);
+    }
     setIsArchiveModalOpen(false);
   };
 

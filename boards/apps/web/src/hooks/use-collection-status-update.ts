@@ -1,0 +1,51 @@
+import type { LucideIcon } from "lucide-react";
+import { useTranslation } from "react-i18next";
+import { useUpdateTask } from "@/hooks/mutations/task/use-update-task";
+import { refusalWords } from "@/lib/forest-refusal";
+import { toast } from "@/lib/toast";
+import type Task from "@/types/task";
+
+type CollectionUpdateCopy = {
+  success: (count: number) => string;
+  error: string;
+  icon?: LucideIcon;
+};
+
+type CollectionUpdateOutcome = {
+  updated: Task[];
+  refused: Task[];
+};
+
+// One request per card and every answer awaited: a card the server refused is
+// reported neither as moved nor as archived, and its refusal names why (TB-343).
+export function useCollectionStatusUpdate() {
+  const { mutateAsync: updateTask } = useUpdateTask();
+  const { t } = useTranslation();
+
+  return async (
+    tasks: Task[],
+    status: string,
+    copy: CollectionUpdateCopy,
+  ): Promise<CollectionUpdateOutcome> => {
+    const settled = await Promise.allSettled(
+      tasks.map((task) => updateTask({ ...task, status })),
+    );
+    const updated: Task[] = [];
+    const refused: { task: Task; error: unknown }[] = [];
+    settled.forEach((result, index) => {
+      const task = tasks[index];
+      if (!task) return;
+      if (result.status === "fulfilled") updated.push(task);
+      else refused.push({ task, error: result.reason });
+    });
+
+    if (updated.length > 0) {
+      toast.success(copy.success(updated.length), { icon: copy.icon });
+    }
+    if (refused.length > 0) {
+      toast.error(refusalWords(refused[0]?.error, t) ?? copy.error);
+    }
+
+    return { updated, refused: refused.map(({ task }) => task) };
+  };
+}
