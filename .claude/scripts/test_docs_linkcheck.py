@@ -164,6 +164,46 @@ class DocsLinkcheckTest(unittest.TestCase):
         self.commit()
         self.assertEqual(self.run_linkcheck().returncode, 1)
 
+    def test_duplicate_heading_anchor_gets_a_numeric_suffix(self):
+        self.write(A, "# A\n\n## Повтор\n\n## Повтор\n\n[first](#повтор) [second](#повтор-1)\n")
+        self.commit()
+        self.assertEqual(self.run_linkcheck().returncode, 0)
+        self.write(A, "# A\n\n## Повтор\n\n## Повтор\n\n[third](#повтор-2)\n")
+        self.commit()
+        self.assertEqual(self.run_linkcheck().returncode, 1)
+
+    def test_explicit_html_anchor_is_valid(self):
+        self.write(A, '# A\n\n<a id="custom"></a>\n\n[here](#custom)\n')
+        self.commit()
+        self.assertEqual(self.run_linkcheck().returncode, 0)
+
+    def test_image_links_are_checked(self):
+        self.write(A, "# A\n\n![pic](missing.png)\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing.png", result.stdout)
+
+    def test_percent_encoded_link_target_is_decoded(self):
+        self.write(B, "# B\n")
+        self.write(A, "# A\n\n[b](b%2Emd)\n")
+        self.commit()
+        self.assertEqual(self.run_linkcheck().returncode, 0)
+
+    def test_relative_link_to_a_directory_with_tracked_file_passes(self):
+        self.write(os.path.join(D, "sub", "c.md"), "# C\n")
+        self.write(A, "# A\n\n[sub](sub/)\n")
+        self.commit()
+        self.assertEqual(self.run_linkcheck().returncode, 0)
+
+    def test_all_flag_reaches_files_outside_the_doc_layer(self):
+        self.write(os.path.join("src", "note.md"), f"# Note\n\nСм. `{GHOST}`.\n")
+        self.commit()
+        self.assertEqual(self.run_linkcheck().returncode, 0)
+        result = self.run_linkcheck("--all")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(GHOST, result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
