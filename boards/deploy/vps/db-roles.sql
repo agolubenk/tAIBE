@@ -39,6 +39,10 @@ BEGIN
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname IN ('public', 'drizzle')
       AND c.relowner = 't_boards'::regrole
+      -- A sequence owned by a table column follows its table: Postgres refuses
+      -- ALTER SEQUENCE OWNER on it, and the table branch below moves both.
+      AND NOT (c.relkind = 'S' AND EXISTS (
+        SELECT 1 FROM pg_depend d WHERE d.objid = c.oid AND d.deptype IN ('a', 'i')))
   LOOP
     CASE r.relkind
       WHEN 'S' THEN EXECUTE format('ALTER SEQUENCE %I.%I OWNER TO t_boards_owner', r.nspname, r.relname);
