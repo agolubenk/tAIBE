@@ -1,8 +1,9 @@
 # tAIBE Forge — оценка gh-шима (FORGE-7)
 
-> **Статус (2026-12-30):** 🔶 первый срез варианта A (только чтение) готов — `forge/gh_shim/gh_shim.py` и тесты:
-> `pr view/list/checks/diff`, `issue list/view`, `run list/view`, `repo view`, `api` (GET comments/pulls), `auth status`,
-> простой `--jq`; пишущие команды — второй срез. Спека Forge — [`taibe-forge.md`](taibe-forge.md), план P1 —
+> **Статус (2026-12-30):** 🔶 вариант A: чтение и запись готовы — `forge/gh_shim/gh_shim.py` и тесты:
+> `pr view/list/checks/diff/comment/edit/create/close/merge`, `issue list/view/comment`, `run list/view`,
+> `repo view`, `api` (GET comments/pulls), `auth status`, простой `--jq`; `pr merge` сверяет head SHA и (при
+> `FORGE_POLICY_URL`) требует допуск политики апрувов; `run rerun` и пишущий `api` — не поддерживаются. Спека Forge — [`taibe-forge.md`](taibe-forge.md), план P1 —
 > [`taibe-forge-p1.md`](taibe-forge-p1.md); матрица паритета GitHub → GitLab CE — FORGE-2 (PR #1020).
 
 ## Вопрос
@@ -75,8 +76,9 @@
 `repos/{o}/{r}/issues/{n}/comments` и `repos/{o}/{r}/pulls`), `auth status`. Отдаёт поля GitHub, которые читают
 живые потребители (`headRefOid`, `headRefName`, `baseRefName`, `labels`, `statusCheckRollup`, `mergeable`,
 `mergeStateStatus`, `files`, `state`/`mergedAt`/`closedAt`, `changedFiles`), понимает `--json`, `-q/--jq` простыми
-путями и `-R/--repo`. Пишущие команды (`pr merge/comment/close`, `issue comment`, `run rerun`) — второй срез; мёрж
-обязан идти через политику апрувов P2. Как ставить и переменные — [`forge/README.md`](../../forge/README.md).
+путями и `-R/--repo`. Запись: `pr comment/edit/create/close`, `issue comment`, `pr merge` (сверка `--match-head-commit` с head SHA,
+проверка допуска `/merge-status` у политики апрувов при заданном `FORGE_POLICY_URL`); `run rerun` и пишущий
+`api` — не поддерживаются (код 2). Как ставить и переменные — [`forge/README.md`](../../forge/README.md).
 
 ## Вердикт и рекомендация
 

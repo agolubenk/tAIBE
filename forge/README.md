@@ -473,9 +473,10 @@ docker exec forge-runner gitlab-runner register --non-interactive `
 
 `forge/gh_shim/gh_shim.py` — тонкий `gh` поверх GitLab REST (вариант A из
 [`docs/specs/taibe-forge-gh-shim.md`](../docs/specs/taibe-forge-gh-shim.md)): те же подкоманды и поля JSON, которые
-читают Нерв, очередь, хуки и консилиум. Пока только чтение — `pr view/list/checks/diff`, `issue list/view`,
-`run list/view`, `repo view`, `api` (GET `…/issues/{n}/comments` и `…/pulls`), `auth status`. Пишущие команды
-(`pr merge/comment/close`, `issue comment`, `run rerun`) — второй срез, сейчас честный отказ с кодом 2.
+читают Нерв, очередь, хуки и консилиум. Чтение: `pr view/list/checks/diff`, `issue list/view`, `run list/view`,
+`repo view`, `api` (GET `…/issues/{n}/comments` и `…/pulls`), `auth status`. Запись: `pr comment/edit/create/close`,
+`issue comment` и `pr merge` (сверяет `--match-head-commit` с head SHA MR; при заданном `FORGE_POLICY_URL` спрашивает
+`/merge-status` у политики апрувов и не вливает без допуска). `run rerun` и пишущий `gh api` — код 2.
 
 ```bash
 export FORGE_GITLAB_URL=https://gitlab.example FORGE_TOKEN=<pat> GH_REPO=forge/taibe
@@ -488,7 +489,8 @@ python3 -m unittest discover -s forge/gh_shim -p 'test_*.py'
 
 Переменные: `FORGE_GITLAB_URL` (или `GITLAB_URL`), `FORGE_TOKEN` / `GH_TOKEN` / `GITLAB_TOKEN`, `GH_REPO` /
 `FORGE_PROJECT` (иначе — из `git remote origin`), `FORGE_TARGET_NAMESPACE` (проект в GitLab в другом namespace:
-`owner/repo` → `ns/repo`) и `FORGE_REPO_MAP` (`owner/repo=group/project,…`). `--jq/-q` понимает простые пути
+`owner/repo` → `ns/repo`), `FORGE_REPO_MAP` (`owner/repo=group/project,…`) и `FORGE_POLICY_URL` (проверка допуска
+`pr merge` у `forge/policy/server.py`). `--jq/-q` понимает простые пути
 (`.field`, `.a.b`, `.[0]`, `.[]`). Поля GitHub собираются из GitLab: PR = MR, `headRefOid` = `sha` MR,
 `statusCheckRollup` = джобы последнего пайплайна головы (`success`→`SUCCESS`, `failed`→`FAILURE`), `files` = список
 изменённых файлов MR, `mergeable`/`mergeStateStatus` — по `detailed_merge_status`, `run` = пайплайн.
