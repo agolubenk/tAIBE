@@ -1062,7 +1062,8 @@ def cmd_reconcile(cfg, args):
             continue
         url = pr.get("url")
         store.update_item(it["key"], status="pr_open", pr_url=url, pr_state="open", thread_id=None,
-                          note="PR найден сверкой (поток не вернул CONVEYOR_RESULT)")
+                          note="PR найден сверкой (поток не вернул CONVEYOR_RESULT)",
+                          review_state=None, review_note=None, pr_checked_at=None)
         store.event("item_pr", it["key"], {"pr": url, "adopted": True})
         print("  %s → %s" % (it["key"], url))
         count += 1
@@ -1084,7 +1085,7 @@ def cmd_controller(cfg, args):
 def cmd_move_cards(cfg, args):
     """Move board cards of merged PRs to the final column (repairs cards left in old columns)."""
     store = open_store(cfg)
-    moved, errors = [], []
+    moved, approvals, errors = [], [], []
     for it in store.items():
         if it.get("kind") != "card" or it.get("pr_state") != "merged":
             continue
@@ -1093,10 +1094,13 @@ def cmd_move_cards(cfg, args):
             if res.get("moved"):
                 store.event("card_moved", it["key"], res)
                 moved.append(it["key"])
+            elif res.get("approval"):
+                store.event("card_approval", it["key"], res)
+                approvals.append(it["key"])
         except Exception as err:  # noqa: BLE001 — report and continue
             errors.append("%s: %s" % (it["key"], err))
     store.close()
-    print(json.dumps({"moved": moved, "errors": errors}, ensure_ascii=False))
+    print(json.dumps({"moved": moved, "approvals": approvals, "errors": errors}, ensure_ascii=False))
     return 0 if not errors else 1
 
 
