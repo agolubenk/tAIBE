@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  cpSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -310,6 +311,93 @@ test("install.sh keeps every VPS compose variable across an update", () => {
       keep.test(`${name}=value`),
       `${name} is dropped from .env when install.sh rewrites it`,
     );
+  }
+});
+
+test("install.sh keeps the owner settings when .env is broken and rewrites it atomically", () => {
+  const vps = path.join(root, "deploy/vps");
+  const dir = mkdtempSync(path.join(tmpdir(), "tb-env-atomic-"));
+  try {
+    const here = path.join(dir, "bundle");
+    const target = path.join(dir, "root");
+    mkdirSync(here);
+    mkdirSync(target);
+    for (const name of [
+      "compose.yml",
+      "backup.sh",
+      "db-roles.sql",
+      "backup-key.sh",
+      "wg-setup.sh",
+      "wg-issue.sh",
+      "wg-psk.sh",
+      "mirror-setup.sh",
+      "mem-stats.sh",
+      "render-tls.sh",
+      "tls.conf.template",
+    ]) {
+      cpSync(path.join(vps, name), path.join(here, name));
+    }
+    const install = readFileSync(path.join(vps, "install.sh"), "utf8");
+    const functions = install.slice(
+      install.indexOf("log() {"),
+      install.indexOf("# The app's fixed address"),
+    );
+    const run = () => {
+      const result = spawnSync(
+        "bash",
+        [
+          "-c",
+          `set -euo pipefail
+ROOT="$1"; here="$2"; TB_TAG=NEW
+DOMAIN=t-boards.test; WG_ADDR=10.77.0.1; TLS_PORT=8443; LE_VOLUME=tb-test-le
+${functions}
+write_files`,
+          "test",
+          target,
+          here,
+        ],
+        { encoding: "utf8" },
+      );
+      return result;
+    };
+    const prev = "TB_IMAGE=t-boards:OLD\nNOTION_MIRROR_WORKSPACE_ID=ws-owner\n";
+
+    // Empty .env: settings come from .env.prev, which stays on OLD.
+    writeFileSync(path.join(target, ".env"), "");
+    writeFileSync(path.join(target, ".env.prev"), prev);
+    let result = run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /\.env\.prev/);
+    const env = readFileSync(path.join(target, ".env"), "utf8");
+    assert.match(env, /^TB_IMAGE=t-boards:NEW$/m);
+    assert.match(env, /^NOTION_MIRROR_WORKSPACE_ID=ws-owner$/m);
+    assert.equal(readFileSync(path.join(target, ".env.prev"), "utf8"), prev);
+    assert.equal(statSync(path.join(target, ".env")).mode & 0o777, 0o600);
+    assert.deepEqual(
+      readdirSync(target).filter((name) => name.startsWith(".env.")),
+      [".env.prev"],
+    );
+
+    // .env without TB_IMAGE: .env.prev is kept and its settings survive.
+    writeFileSync(path.join(target, ".env"), "TB_DOMAIN=t-boards.test\n");
+    result = run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(readFileSync(path.join(target, ".env.prev"), "utf8"), prev);
+    assert.match(
+      readFileSync(path.join(target, ".env"), "utf8"),
+      /^NOTION_MIRROR_WORKSPACE_ID=ws-owner$/m,
+    );
+
+    // Missing .env: settings still come from .env.prev.
+    rmSync(path.join(target, ".env"));
+    result = run();
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(
+      readFileSync(path.join(target, ".env"), "utf8"),
+      /^NOTION_MIRROR_WORKSPACE_ID=ws-owner$/m,
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

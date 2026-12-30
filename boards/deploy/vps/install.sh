@@ -163,12 +163,20 @@ write_files() {
   # Keep the mirror, notebook, claude-mem, owner-queue, mail, sign-in limit,
   # edge entry, workspace products and SSR push-back target settings the
   # owner already filled in.
-  [ -f "$ROOT/.env" ] && cp -a "$ROOT/.env" "$ROOT/.env.prev"
-  local kept=""
-  if [ -f "$ROOT/.env.prev" ]; then
-    kept="$(grep -E '^((NOTION_MIRROR|NOTEBOOK_LLM|CLAUDE_MEM|OQ|WG_MAC_SSH|SMTP)_|(DISABLE_AUTH_RATE_LIMIT|TB_EDGE_BIND|SSR_PUSH_TARGETS|WORKSPACE_PRODUCTS)=)' "$ROOT/.env.prev" || true)"
+  local kept="" env_src=""
+  if [ -f "$ROOT/.env" ] && grep -q '^TB_IMAGE=' "$ROOT/.env"; then
+    cp -a "$ROOT/.env" "$ROOT/.env.prev"
+    env_src="$ROOT/.env"
+  elif [ -f "$ROOT/.env.prev" ]; then
+    env_src="$ROOT/.env.prev"
+    log "настройки владельца читаю из .env.prev: в .env нет TB_IMAGE"
   fi
-  {
+  if [ -n "$env_src" ]; then
+    kept="$(grep -E '^((NOTION_MIRROR|NOTEBOOK_LLM|CLAUDE_MEM|OQ|WG_MAC_SSH|SMTP)_|(DISABLE_AUTH_RATE_LIMIT|TB_EDGE_BIND|SSR_PUSH_TARGETS|WORKSPACE_PRODUCTS)=)' "$env_src" || true)"
+  fi
+  local tmp_env
+  tmp_env="$(mktemp "$ROOT/.env.XXXXXX")"
+  if ! {
     echo "TB_IMAGE=t-boards:$TB_TAG"
     echo "TB_DOMAIN=$DOMAIN"
     echo "TB_LE_VOLUME=$LE_VOLUME"
@@ -179,8 +187,12 @@ write_files() {
     # The Mac's read-only claude-mem proxy listens on its tunnel address.
     grep -q "^CLAUDE_MEM_WORKER_HOST=" <<<"$kept" || echo "CLAUDE_MEM_WORKER_HOST=10.77.0.2"
     grep -q "^CLAUDE_MEM_WORKER_PORT=" <<<"$kept" || echo "CLAUDE_MEM_WORKER_PORT=37702"
-  } >"$ROOT/.env"
-  chmod 0600 "$ROOT/.env"
+  } >"$tmp_env"; then
+    rm -f "$tmp_env"
+    die ".env не записался во временный файл"
+  fi
+  chmod 0600 "$tmp_env"
+  mv -f "$tmp_env" "$ROOT/.env"
 }
 
 # The app's fixed address and its bridge, the pair the tunnel lets through to the memory proxy.
