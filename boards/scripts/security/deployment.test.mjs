@@ -748,6 +748,42 @@ test("wg-issue.sh drops a revoked device address from WG_MAC_SSH_FROM (OPS-161)"
   }
 });
 
+test("wg-issue.sh leaves .env alone when the new one cannot be written (OPS-164)", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "tb-wg-ssh-full-"));
+  try {
+    const env = path.join(dir, ".env");
+    const text = `KEEP=${"x".repeat(16384)}\nWG_MAC_SSH_FROM=10.77.0.4\n`;
+    writeFileSync(env, text, { mode: 0o600 });
+    const drop = shellFunction("wg-issue.sh", "drop_ssh_from");
+    // A file size limit stands in for a full disk; the call sits in a condition,
+    // as in the script, where set -e does not stop a failed write.
+    const run = (limit) =>
+      spawnSync(
+        "bash",
+        [
+          "-c",
+          `set -euo pipefail\nTB_ENV="$1"\n${drop}\n${limit}\nrc=0; drop_ssh_from 10.77.0.4 || rc=$?; echo "rc=$rc"`,
+          "t",
+          env,
+        ],
+        { encoding: "utf8" },
+      );
+
+    const full = run("trap '' XFSZ; ulimit -S -f 4");
+    assert.equal(readFileSync(env, "utf8"), text);
+    assert.equal(full.stdout.trim(), "rc=2");
+    assert.deepEqual(readdirSync(dir), [".env"]);
+
+    const ok = run("");
+    assert.equal(ok.stdout.trim(), "rc=0", ok.stderr);
+    assert.match(readFileSync(env, "utf8"), /^WG_MAC_SSH_FROM=$/m);
+    assert.equal(statSync(env).mode & 0o777, 0o600);
+    assert.deepEqual(readdirSync(dir), [".env"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("ssr-sync.mjs lists the corpus from HEAD only, so a staged uncommitted file cannot stop the sync (OPS-161)", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "tb-ssr-head-"));
   try {
