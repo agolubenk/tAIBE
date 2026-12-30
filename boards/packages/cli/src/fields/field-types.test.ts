@@ -16,6 +16,12 @@ describe("parseFieldType", () => {
     expect(parseFieldType("checkbox")).toEqual(Result.succeed("boolean"));
   });
 
+  it("refuses prototype keys as field types", () => {
+    for (const word of ["constructor", "toString", "__proto__"]) {
+      expect(Result.isFailure(parseFieldType(word))).toBe(true);
+    }
+  });
+
   it("lists the types when the input is unknown", () => {
     const result = parseFieldType("color");
     expect(Result.isFailure(result) && result.failure.hint).toBe(

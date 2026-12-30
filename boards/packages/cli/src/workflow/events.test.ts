@@ -30,6 +30,12 @@ describe("parseWorkflowEvent", () => {
     );
   });
 
+  it("refuses prototype keys as events", () => {
+    for (const word of ["constructor", "toString", "__proto__"]) {
+      expect(Result.isFailure(parseWorkflowEvent(word))).toBe(true);
+    }
+  });
+
   it("lists the events when nothing matches", () => {
     const result = parseWorkflowEvent("deploy");
     expect(Result.isFailure(result) && result.failure.hint).toBe(

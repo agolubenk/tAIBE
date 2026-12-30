@@ -62,6 +62,8 @@ describe("matchColumn", () => {
 
   it("returns nothing for unknown or empty input", () => {
     expect(slugOf("shipped")).toBeUndefined();
+    expect(slugOf("constructor")).toBeUndefined();
+    expect(slugOf("toString")).toBeUndefined();
     expect(slugOf("  ")).toBeUndefined();
     expect(slugOf("-")).toBeUndefined();
   });

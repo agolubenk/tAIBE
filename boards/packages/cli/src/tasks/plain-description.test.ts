@@ -38,6 +38,12 @@ describe("inlineText", () => {
     );
   });
 
+  it("leaves unknown entities, including prototype keys, as written", () => {
+    expect(inlineText("&constructor; &toString;")).toBe(
+      "&constructor; &toString;",
+    );
+  });
+
   it("writes links as text and url", () => {
     expect(
       inlineText(

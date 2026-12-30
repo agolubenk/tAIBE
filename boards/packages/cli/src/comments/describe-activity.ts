@@ -75,7 +75,9 @@ function formatDay(value: string, now: Date): string {
 
 function priorityName(value: string | null): string {
   if (!value || value === "no-priority") return "No priority";
-  return PRIORITY_LABELS[value] ?? value;
+  return Object.hasOwn(PRIORITY_LABELS, value)
+    ? (PRIORITY_LABELS[value] ?? value)
+    : value;
 }
 
 function fallback(activity: TaskActivity): Description {
