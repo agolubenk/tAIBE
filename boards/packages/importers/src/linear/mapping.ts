@@ -28,7 +28,9 @@ const PRIORITIES: Record<number, ImportedPriority> = {
 export function mapPriority(
   priority: number | null | undefined,
 ): ImportedPriority {
-  return (priority != null && PRIORITIES[priority]) || "no-priority";
+  return priority != null && Object.hasOwn(PRIORITIES, priority)
+    ? (PRIORITIES[priority] ?? "no-priority")
+    : "no-priority";
 }
 
 export function sortIssues(

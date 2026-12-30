@@ -35,7 +35,10 @@ function decodeEntities(text: string): string {
       if (Number.isInteger(code) && code > 0 && code <= 0x10ffff) {
         return String.fromCodePoint(code);
       }
-      return ENTITIES[name.toLowerCase()] ?? whole;
+      const entity = name.toLowerCase();
+      return Object.hasOwn(ENTITIES, entity)
+        ? (ENTITIES[entity] ?? whole)
+        : whole;
     },
   );
 }

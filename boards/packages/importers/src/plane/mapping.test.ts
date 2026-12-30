@@ -117,6 +117,7 @@ describe("mapPriority", () => {
     ["none", "no-priority"],
     [null, "no-priority"],
     ["whatever", "no-priority"],
+    ["constructor", "no-priority"],
   ])("maps %s to %s", (input, expected) => {
     expect(mapPriority(input)).toBe(expected);
   });

@@ -76,7 +76,9 @@ export function parseWorkflowEvent(
 ): Result.Result<WorkflowEvent, InvalidArgument> {
   const value = key(input);
   if (isWorkflowEvent(value)) return Result.succeed(value);
-  const alias = EVENT_ALIASES[value];
+  const alias = Object.hasOwn(EVENT_ALIASES, value)
+    ? EVENT_ALIASES[value]
+    : undefined;
   if (alias) return Result.succeed(alias);
   const byLabel = EVENTS.find((event) => key(EVENT_LABELS[event]) === value);
   if (byLabel) return Result.succeed(byLabel);
