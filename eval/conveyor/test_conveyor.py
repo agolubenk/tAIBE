@@ -921,6 +921,40 @@ class PrStateTest(TickerBase):
         self.assertIsNone(it["rework_note"])
         self.assertIsNone(it["review_state"])
 
+    def test_closed_pr_returns_once_per_round_then_blocks(self):
+        # проба карточки: PR закрыт 8 раз подряд — не 8 потоков, а один возврат и blocked
+        self.cards = [card_item(9)]
+        self.store.insert_item(key="card:TB-9", source="boards", kind="card", title="TB-9 — x", payload={})
+        url = "https://github.com/agolubenk/taibe/pull/99"
+        closed = {"state": "CLOSED", "mergeStateStatus": "UNKNOWN"}
+        self.store.update_item("card:TB-9", status="pr_open", pr_url=url)
+        for _ in range(8):
+            if self.store.item("card:TB-9")["status"] != "pr_open":
+                break
+            with mock.patch.object(conveyor, "gh_pr_state", return_value=closed):
+                self.tick()
+            if self.store.item("card:TB-9")["status"] == "running":
+                self.store.update_item("card:TB-9", status="pr_open", pr_url=url,
+                                       pr_checked_at="2000-01-01T00:00:00+00:00")
+        it = self.store.item("card:TB-9")
+        self.assertEqual(it["status"], "blocked")
+        self.assertEqual(it["closed_returns"], 1)
+        self.assertIn(url, it["note"])
+        spawned = [body for _, body in self.fake.created if "TB-9" in (body.get("title") or "")]
+        self.assertEqual(len(spawned), 1)
+        self.assertIn("pr_closed_blocked", [e["kind"] for e in self.store.events(10)])
+
+    def test_closed_pr_return_prompt_points_to_the_closed_pr(self):
+        self.cards = [card_item(9)]
+        self.store.insert_item(key="card:TB-9", source="boards", kind="card", title="TB-9 — x", payload={})
+        url = "https://github.com/agolubenk/taibe/pull/99"
+        self.store.update_item("card:TB-9", status="pr_open", pr_url=url)
+        with mock.patch.object(conveyor, "gh_pr_state", return_value={"state": "CLOSED", "mergeStateStatus": "UNKNOWN"}):
+            self.tick()
+        body = [b for _, b in self.fake.created if "TB-9" in (b.get("title") or "")][0]
+        self.assertIn(url, body["message"])
+        self.assertIn("почему его закрыли", body["message"])
+
     def test_open_pr_updates_merge_state(self):
         self.cards = [card_item(9)]
         self.store.insert_item(key="card:TB-9", source="boards", kind="card", title="TB-9 — x", payload={})
@@ -983,6 +1017,19 @@ class CycleTest(TickerBase):
         self.assertIn(self.store.item("module:eval")["status"], ("queued", "running"))
         closed = self.store.item("card:TB-9")
         self.assertEqual((closed["status"], closed["note"]), ("done", "закрыта на доске"))
+
+    def test_new_round_clears_closed_pr_returns(self):
+        self.store.insert_item(key="module:eval", source="modules", kind="module", title="eval", payload={})
+        self.store.update_item("module:eval", status="done")
+        self.store.insert_item(key="card:TB-9", source="boards", kind="card", title="TB-9 — x", payload={})
+        self.store.update_item("card:TB-9", status="blocked", closed_returns=1,
+                               closed_pr_url="https://github.com/agolubenk/taibe/pull/99")
+        self.store.start_attempt("module:eval", 1, 1, "local", "t1")
+        self.store.finish_attempt("module:eval", 1, 1, "done")
+        out = {}
+        self.assertEqual(self.ticker.cycle_boundary(out), 2)
+        it = self.store.item("card:TB-9")
+        self.assertEqual((it["status"], it["closed_returns"], it["closed_pr_url"]), ("queued", 0, None))
 
     def test_round_does_not_requeue_a_done_card(self):
         self.tick()

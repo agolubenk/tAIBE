@@ -23,6 +23,7 @@
   "cycle": {
     "interval_seconds": 60,
     "max_attempts": 3,
+    "max_closed_returns": 1,
     "attempt_timeout_min": 150,
     "sync_every_ticks": 10,
     "cloud_pause_min": 10,

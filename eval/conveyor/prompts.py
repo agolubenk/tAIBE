@@ -38,6 +38,12 @@ def _history(item, last_note, review_note, rework_note=None):
     blocks = []
     if last_note:
         blocks.append("## Контекст прошлой попытки\n%s" % last_note)
+    closed_pr = str(item.get("closed_pr_url") or "").strip()
+    if closed_pr:
+        blocks.append("## Прошлый PR закрыли без мёржа — %s\n"
+                      "Прочитай, почему его закрыли (`gh pr view <номер> --repo agolubenk/taibe --comments`): "
+                      "если закрыл человек или Контроль — это отказ, такой же PR не открывай; "
+                      "верни outcome \"blocked\" с причиной." % closed_pr)
     if review_note:
         blocks.append("## Замечания ревью (GLM) — исправь их\n%s" % review_note)
     if rework_note:

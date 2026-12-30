@@ -640,15 +640,36 @@ class Ticker:
                     except Exception as err:  # noqa: BLE001 — a boards outage must not break the tick
                         out["errors"].append("карточка %s: %s" % (it["key"], err))
             elif value == "CLOSED":
-                self.store.update_item(it["key"], status="queued", pr_state="closed", pr_url=None,
-                                       note="PR закрыт без мёржа — нужна новая попытка", attempts=0,
-                                       review_state=None, review_note=None, rework_head=None, rework_rounds=0,
-                                       rework_note=None)
-                self.store.event("pr_closed", it["key"], {"pr": it.get("pr_url")})
-                out["reaped"].append({"item": it["key"], "outcome": "pr_closed"})
+                self._closed_pr_return(it, out)
             elif value == "OPEN":
                 self.store.update_item(it["key"], pr_state=state.get("mergeStateStatus") or "open")
                 self.rework_from_head(it, state, out)
+
+    def _closed_pr_return(self, it, out):
+        """A closed PR is a refusal: one return per round, after the limit the item is blocked with that PR link.
+
+        The return gives a fresh attempt (attempts=0) and the next worker reads the closed PR to see why it was
+        closed; a second closure in the same round stops the loop instead of spawning yet another worker.
+        """
+        url = it.get("pr_url")
+        ref = pr_ref(url) or str(url or "")
+        max_returns = int((self.cfg.get("cycle") or {}).get("max_closed_returns") or 1)
+        returns = int(it.get("closed_returns") or 0)
+        if returns >= max_returns:
+            note = "PR закрыт повторно (возвратов после закрытия: %d из %d) — %s" % (returns, max_returns, ref)
+            self.store.update_item(it["key"], status="blocked", pr_state="closed", note=note, thread_id=None)
+            self.store.finish_attempt(it["key"], int(it.get("cycle") or 1), int(it.get("attempts") or 0),
+                                      "blocked", note=note)
+            self.store.event("pr_closed_blocked", it["key"], {"pr": url, "returns": returns})
+            out["reaped"].append({"item": it["key"], "outcome": "blocked", "pr": url, "note": note})
+            return
+        note = "PR закрыт без мёржа (%s) — нужна новая попытка, возврат %d из %d" % (ref, returns + 1, max_returns)
+        self.store.update_item(it["key"], status="queued", pr_state="closed", pr_url=None,
+                               note=note, attempts=0, closed_returns=returns + 1, closed_pr_url=url,
+                               review_state=None, review_note=None, rework_head=None, rework_rounds=0,
+                               rework_note=None, thread_id=None)
+        self.store.event("pr_closed", it["key"], {"pr": url, "returns": returns + 1})
+        out["reaped"].append({"item": it["key"], "outcome": "pr_closed"})
 
     def rework_from_head(self, it, state, out):
         """changes from a lens or finished red CI on the PR head → back to the queue to fix the same branch.
@@ -1075,7 +1096,7 @@ class Ticker:
             self.store.update_item(it["key"], status="queued", attempts=0, cycle=new_cycle, note=None,
                                    pr_url=None, pr_state=None, pr_checked_at=None, thread_id=None, machine=None,
                                    review_state=None, review_note=None, review_rounds=0, rework_head=None,
-                                   rework_rounds=0, rework_note=None)
+                                   rework_rounds=0, rework_note=None, closed_returns=0, closed_pr_url=None)
         out["new_cycle"] = new_cycle
         return new_cycle
 
@@ -1216,7 +1237,8 @@ def cmd_unblock(cfg, args):
     for it in store.items("blocked"):
         if fragment and fragment not in (it.get("note") or "").lower():
             continue
-        store.update_item(it["key"], status="queued", attempts=0, thread_id=None, note=None)
+        store.update_item(it["key"], status="queued", attempts=0, thread_id=None, note=None,
+                          closed_returns=0, closed_pr_url=None)
         store.event("item_unblock", it["key"])
         count += 1
     store.close()
