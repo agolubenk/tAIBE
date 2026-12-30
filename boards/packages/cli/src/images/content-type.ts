@@ -65,6 +65,9 @@ export function contentTypeFor(filename: string, bytes: Uint8Array): string {
     return SNIFFED_TYPES[format as keyof typeof SNIFFED_TYPES];
   }
   const extension = /\.([^./\\]+)$/u.exec(filename)?.[1]?.toLowerCase() ?? "";
-  return (Object.hasOwn(TYPES_BY_EXTENSION, extension) ? TYPES_BY_EXTENSION[extension] : undefined)
-    ?? "application/octet-stream";
+  return (
+    (Object.hasOwn(TYPES_BY_EXTENSION, extension)
+      ? TYPES_BY_EXTENSION[extension]
+      : undefined) ?? "application/octet-stream"
+  );
 }
