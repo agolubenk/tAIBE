@@ -131,6 +131,24 @@ class DocsLinkcheckTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn(PROCESS_GHOST, result.stdout)
 
+    def test_links_and_paths_inside_code_fences_are_examples(self):
+        self.write(A, f"# A\n\nПример:\n\n```md\n[пример](missing.md) и `{GHOST}`\n```\n\n~~~\n[ещё](missing2.md)\n~~~\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_links_after_a_code_fence_are_still_checked(self):
+        self.write(A, "# A\n\n```md\nпример\n```\n\n[gone](missing.md)\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"{A}:7", result.stdout)
+
+    def test_heading_inside_a_tilde_fence_is_not_an_anchor(self):
+        self.write(A, "# A\n\n~~~\n## Пример заголовка\n~~~\n\n[self](#пример-заголовка)\n")
+        self.commit()
+        self.assertEqual(self.run_linkcheck().returncode, 1)
+
 
 if __name__ == "__main__":
     unittest.main()
