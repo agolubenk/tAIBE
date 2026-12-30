@@ -7,13 +7,28 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { listCorpus } from "../../deploy/vps/mac/ssr-sync.mjs";
 
 const root = path.resolve(import.meta.dirname, "../..");
+const gitRun = (cwd, ...args) =>
+  spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
+    cwd,
+    encoding: "utf8",
+  });
+const shellFunction = (file, name) => {
+  const text = readFileSync(path.join(root, "deploy/vps", file), "utf8");
+  const start = text.indexOf(`${name}() {`);
+  assert.ok(start >= 0, `${file} has no ${name}()`);
+  const end = text.indexOf("\n}\n", start);
+  assert.ok(end > start, `${file}: ${name}() has no end`);
+  return text.slice(start, end + 3);
+};
 const entrypoint = readFileSync(
   path.join(root, "deploy/kaneo-entrypoint.sh"),
   "utf8",
@@ -648,4 +663,138 @@ test("WireGuard profiles take the mode from its route, so the full alias is rest
       `${file} overwrites the profile mode in $route with the routing table`,
     );
   }
+});
+
+test("backup.sh keeps the newest five pre-update dumps, drops old .part files and rolling dumps past their days (OPS-161)", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "tb-backup-prune-"));
+  try {
+    const now = Date.now();
+    const ago = (hours) => new Date(now - hours * 3600 * 1000);
+    const plant = (name, hours) => {
+      const file = path.join(dir, name);
+      writeFileSync(file, "PGDMP");
+      utimesSync(file, ago(hours), ago(hours));
+    };
+    const pre = (n) => `pre-abc123-2026122${n}-00000${n}.dump`;
+    // Seven pre-update dumps: pre(1) the oldest, pre(7) the newest by mtime.
+    for (let n = 1; n <= 7; n++) plant(pre(n), 8 - n);
+    plant("t-boards-20261225T000000Z.dump", 120); // past keep_days: gone
+    plant("t-boards-20261230T000000Z.dump", 0); // fresh: stays
+    plant("t-boards-20261229T000000Z.dump.part", 48); // interrupted a day ago: gone
+    plant("t-boards-20261230T010000Z.dump.part", 0); // being written: stays
+    plant("latest.dump", 0);
+
+    const prune = shellFunction("backup.sh", "prune_backups");
+    const result = spawnSync(
+      "sh",
+      ["-c", `${prune}\nprune_backups "$1"`, "prune", dir],
+      { encoding: "utf8" },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(readdirSync(dir).sort(), [
+      "latest.dump",
+      ...[3, 4, 5, 6, 7].map(pre),
+      "t-boards-20261230T000000Z.dump",
+      "t-boards-20261230T010000Z.dump.part",
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("wg-issue.sh drops a revoked device address from WG_MAC_SSH_FROM (OPS-161)", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "tb-wg-ssh-"));
+  const env = path.join(dir, ".env");
+  try {
+    const drop = shellFunction("wg-issue.sh", "drop_ssh_from");
+    const run = (ip) =>
+      spawnSync(
+        "bash",
+        [
+          "-c",
+          `set -u\nTB_ENV="$1"\n${drop}\ndrop_ssh_from "$2"`,
+          "t",
+          env,
+          ip,
+        ],
+        { encoding: "utf8" },
+      );
+    writeFileSync(
+      env,
+      "CLAUDE_MEM_WORKER_HOST=10.77.0.2\nWG_MAC_SSH_FROM=10.77.0.3 10.77.0.4 # phone\nOTHER=1\n",
+    );
+
+    const dropped = run("10.77.0.4");
+    assert.equal(dropped.status, 0, dropped.stderr);
+    assert.equal(
+      readFileSync(env, "utf8"),
+      "CLAUDE_MEM_WORKER_HOST=10.77.0.2\nWG_MAC_SSH_FROM=10.77.0.3 # phone\nOTHER=1\n",
+    );
+
+    // An address that is not in the list leaves the file alone.
+    const absent = run("10.77.0.5");
+    assert.notEqual(absent.status, 0);
+    assert.match(
+      readFileSync(env, "utf8"),
+      /^WG_MAC_SSH_FROM=10\.77\.0\.3 # phone$/m,
+    );
+
+    // The last address leaves the line empty, not a stale admission.
+    const last = run("10.77.0.3");
+    assert.equal(last.status, 0, last.stderr);
+    assert.match(readFileSync(env, "utf8"), /^WG_MAC_SSH_FROM= # phone$/m);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("ssr-sync.mjs lists the corpus from HEAD only, so a staged uncommitted file cannot stop the sync (OPS-161)", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "tb-ssr-head-"));
+  try {
+    assert.equal(gitRun(dir, "init", "-q").status, 0);
+    mkdirSync(path.join(dir, ".claude/rules"), { recursive: true });
+    writeFileSync(path.join(dir, ".claude/rules/base.md"), "# Правило\n");
+    assert.equal(gitRun(dir, "add", "-A").status, 0);
+    assert.equal(gitRun(dir, "commit", "-q", "-m", "base").status, 0);
+    writeFileSync(path.join(dir, ".claude/rules/staged.md"), "# Черновик\n");
+    assert.equal(gitRun(dir, "add", ".claude/rules/staged.md").status, 0);
+
+    assert.deepEqual(listCorpus(dir), [".claude/rules/base.md"]);
+
+    // A path removed from the index but still at HEAD comes with the commit, not the index.
+    assert.equal(
+      gitRun(dir, "rm", "-q", "--cached", ".claude/rules/base.md").status,
+      0,
+    );
+    assert.deepEqual(listCorpus(dir), [".claude/rules/base.md"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("selftest.sh checks both published ports and gives the app the product registry (OPS-161)", () => {
+  const selftest = readFileSync(
+    path.join(root, "deploy/vps/selftest.sh"),
+    "utf8",
+  );
+  assert.match(
+    selftest,
+    /for port in 5180 5181; do/,
+    "selftest.sh checks 5180 and 5181",
+  );
+  assert.match(
+    selftest,
+    /cp "\$instances"\/\*\.json "\$root\/instances\/"/,
+    "selftest.sh copies the instances/ registry into the kit",
+  );
+  assert.match(
+    selftest,
+    /instances\/ registry not found/,
+    "a missing registry fails with a clear line",
+  );
+  assert.match(
+    selftest,
+    /\/app\/instances/,
+    "selftest.sh proves the app sees the registry",
+  );
 });

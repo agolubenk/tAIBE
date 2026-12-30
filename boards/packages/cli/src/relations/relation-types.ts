@@ -39,7 +39,7 @@ export function parseRelationType(
   input: string,
 ): Result.Result<RelationType, InvalidArgument> {
   const word = normalizeRelationWord(input);
-  const type = ALIASES[word];
+  const type = Object.hasOwn(ALIASES, word) ? ALIASES[word] : undefined;
   if (type) return Result.succeed(type);
   return Result.fail(
     new InvalidArgument({
@@ -177,7 +177,7 @@ const HEADINGS: Readonly<Record<string, string>> = {
 };
 
 export function relationHeading(type: string): string {
-  const known = HEADINGS[type];
+  const known = Object.hasOwn(HEADINGS, type) ? HEADINGS[type] : undefined;
   if (known) return known;
   const words = type.replace(/[-_]+/gu, " ").trim();
   return words.charAt(0).toUpperCase() + words.slice(1);

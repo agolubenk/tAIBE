@@ -58,7 +58,10 @@ function decodeEntities(text: string): string {
       if (/^#x/iu.test(name))
         return codePoint(Number.parseInt(name.slice(2), 16), whole);
       if (name.startsWith("#")) return codePoint(Number(name.slice(1)), whole);
-      return ENTITIES[name.toLowerCase()] ?? whole;
+      const entity = name.toLowerCase();
+      return Object.hasOwn(ENTITIES, entity)
+        ? (ENTITIES[entity] ?? whole)
+        : whole;
     },
   );
 }

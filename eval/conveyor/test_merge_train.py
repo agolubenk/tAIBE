@@ -40,7 +40,8 @@ class FakeGh:
 def pr(num, **extra):
     base = {"number": num, "title": "PR %d" % num, "url": "https://github.com/agolubenk/taibe/pull/%d" % num,
             "body": "", "headRefName": "fix/pr%d" % num, "draft": False,
-            "head": {"sha": "sha%d" % num}, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN"}
+            "head": {"sha": "sha%d" % num}, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN",
+            "labels": []}
     base.update(extra)
     return base
 
@@ -90,6 +91,33 @@ class MergeTrainTest(unittest.TestCase):
         merge_calls = [c for c in fake.calls if c[:2] == ["pr", "merge"]]
         self.assertEqual(len(merge_calls), 1)
         self.assertIn("4", merge_calls[0])
+
+    def test_do_not_merge_label_is_skipped(self):
+        fake = FakeGh([pr(9, labels=[{"name": "do-not-merge"}]), pr(10, labels=[{"name": "enhancement"}])])
+        out = merge_train.merge_train(CFG, runner=fake, log=lambda *a: None)
+        self.assertEqual(out["merged"], [10])
+        self.assertEqual(out["skipped"][0]["pr"], 9)
+        self.assertIn("do-not-merge", out["skipped"][0]["why"])
+        merge_calls = [c for c in fake.calls if c[:2] == ["pr", "merge"]]
+        self.assertEqual(len(merge_calls), 1)
+        self.assertIn("10", merge_calls[0])
+
+    def test_missing_labels_are_skipped(self):
+        unlabeled = pr(11)
+        del unlabeled["labels"]
+        fake = FakeGh([unlabeled])
+        out = merge_train.merge_train(CFG, runner=fake, log=lambda *a: None)
+        self.assertEqual(out["merged"], [])
+        self.assertEqual(out["skipped"][0]["pr"], 11)
+        self.assertIn("метки", out["skipped"][0]["why"])
+        self.assertFalse([c for c in fake.calls if c[:2] == ["pr", "merge"]])
+
+    def test_open_prs_requests_labels(self):
+        fake = FakeGh([])
+        merge_train.open_prs("agolubenk/taibe", runner=fake)
+        listing = [c for c in fake.calls if c[:2] == ["pr", "list"]][0]
+        fields = listing[listing.index("--json") + 1]
+        self.assertIn("labels", fields.split(","))
 
     def test_non_green_checks_are_skipped(self):
         fake = FakeGh([pr(5)], checks=[{"name": "ci", "status": "completed", "conclusion": "failure"}])

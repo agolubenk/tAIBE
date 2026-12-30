@@ -33,6 +33,12 @@ describe("parseRelationType", () => {
     }
   });
 
+  it("refuses prototype keys as relation types", () => {
+    for (const word of ["constructor", "toString", "__proto__"]) {
+      expect(Result.isFailure(parseRelationType(word))).toBe(true);
+    }
+  });
+
   it("explains that duplicates is not supported", () => {
     const result = parseRelationType("duplicates");
     expect(Result.isFailure(result)).toBe(true);
@@ -106,6 +112,7 @@ describe("labels", () => {
     expect(relationHeading("blocked-by")).toBe("Blocked by");
     expect(relationHeading("relates-to")).toBe("Related");
     expect(relationHeading("duplicates")).toBe("Duplicates");
+    expect(relationHeading("constructor")).toBe("Constructor");
   });
 
   it("has no unlink phrase for unknown types", () => {

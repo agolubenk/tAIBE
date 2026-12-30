@@ -48,6 +48,9 @@
       "max_diff_chars": 150000
     }
   },
+  "rework": {
+    "max_rounds": 2
+  },
   "leaves": {
     "available": false,
     "why": "сервер листьев ai.hrherm-v2.com выключен (28.12.2026)"

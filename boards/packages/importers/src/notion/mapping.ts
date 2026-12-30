@@ -58,6 +58,13 @@ const PRIORITY_NAMES: Array<[RegExp, ImportedPriority]> = [
   [/low|низк|\bp3\b/i, "low"],
 ];
 
+function notionColor(color: string | null | undefined): string {
+  if (!color || !Object.hasOwn(NOTION_COLORS, color)) {
+    return FALLBACK_LABEL_COLOR;
+  }
+  return NOTION_COLORS[color] ?? FALLBACK_LABEL_COLOR;
+}
+
 export function mapPriorityName(
   name: string | null | undefined,
 ): ImportedPriority {
@@ -233,7 +240,7 @@ export function mapPage(page: NotionPage, context: MapPageContext): MappedPage {
         labels.push({
           key: option.id ?? (toColumnSlug(option.name) || option.name),
           name: option.name,
-          color: NOTION_COLORS[option.color ?? ""] ?? FALLBACK_LABEL_COLOR,
+          color: notionColor(option.color),
         });
       }
     }
@@ -346,7 +353,7 @@ function selectLabel(
   return {
     key: `${property}:${option.id ?? option.name}`,
     name: `${property}: ${option.name}`,
-    color: NOTION_COLORS[option.color ?? ""] ?? FALLBACK_LABEL_COLOR,
+    color: notionColor(option.color),
   };
 }
 

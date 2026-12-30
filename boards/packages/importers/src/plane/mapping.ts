@@ -78,7 +78,10 @@ export function mapColumns(states: PlaneState[]): ImportedColumn[] {
 export function mapPriority(
   value: string | null | undefined,
 ): ImportedPriority {
-  return PRIORITIES[value?.toLowerCase() ?? ""] ?? "no-priority";
+  const priority = value?.toLowerCase() ?? "";
+  return Object.hasOwn(PRIORITIES, priority)
+    ? (PRIORITIES[priority] ?? "no-priority")
+    : "no-priority";
 }
 
 export function toHexColor(value: string | null | undefined): string {

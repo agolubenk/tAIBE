@@ -19,6 +19,7 @@ WG_PORT=51820
 CONF=/etc/wireguard/$WG_IF.conf
 RULES=/etc/wireguard/t-boards-rules.sh
 RESTRICTED=/etc/wireguard/t-boards-restricted
+TB_ENV=/opt/t-boards/.env
 FULL_DNS="1.1.1.1, 9.9.9.9"
 
 exec 3>&1 1>&2
@@ -55,6 +56,31 @@ flock -w 60 9 || die "$CONF занят другим скриптом дольш�
 tag="# $label ("
 has_label() { grep -qF -- "$tag" "$CONF"; }
 apply() { wg syncconf "$WG_IF" <(wg-quick strip "$WG_IF"); }
+# OPS-161: WG_MAC_SSH_FROM admits a tunnel address to the Mac's SSH, and the next
+# device takes the address of a revoked one. Drops it from the list in .env;
+# returns 0 when the line changed.
+drop_ssh_from() {
+  local ip="$1" line comment="" out="" t changed=""
+  local -a tokens
+  [ -r "$TB_ENV" ] || return 1
+  line="$(sed -n 's/^WG_MAC_SSH_FROM=//p' "$TB_ENV" | tail -1 | tr -d '\r')"
+  [ -n "$line" ] || return 1
+  if [[ "$line" == *"#"* ]]; then
+    comment=" #${line#*#}"
+    line="${line%%#*}"
+  fi
+  line="${line//\"/}"
+  line="${line//\'/}"
+  read -r -a tokens <<<"$line"
+  for t in "${tokens[@]}"; do
+    if [ "$t" = "$ip" ]; then changed=1; else out="${out:+$out }$t"; fi
+  done
+  [ -n "$changed" ] || return 1
+  tmp="$(mktemp "$TB_ENV.XXXXXX")"
+  awk -v new="WG_MAC_SSH_FROM=$out$comment" '/^WG_MAC_SSH_FROM=/ { print new; next } { print }' "$TB_ENV" >"$tmp"
+  cat "$tmp" >"$TB_ENV"
+  rm -f "$tmp"
+}
 # Backups hold the server PrivateKey: only the newest three stay.
 backup() {
   local old=("$CONF".bak-[0-9]*) last dst base n=0
@@ -79,6 +105,12 @@ backup() {
 if [ -n "$revoke" ]; then
   has_label || die "устройства «$label» нет в $CONF"
   backup
+  peer_ip="$(awk -v tag="$tag" '
+    $0 == "[Peer]" { want = 1; next }
+    want { want = 0; if (index($0, tag) == 1) found = 1; next }
+    found && /^\[/ { found = 0 }
+    found && /^AllowedIPs = / { sub(/\/32$/, "", $3); print $3; exit }
+  ' "$CONF")"
   # Drops the [Peer] block whose first line is the device comment.
   awk -v tag="$tag" '
     /^\[Peer\]$/ { held = $0; next }
@@ -93,7 +125,16 @@ if [ -n "$revoke" ]; then
     awk -v l="$label" '$1 != l' "$RESTRICTED" >"$RESTRICTED.tmp" && mv "$RESTRICTED.tmp" "$RESTRICTED"
   fi
   apply
-  [ ! -x "$RULES" ] || "$RULES" up "$WG_IF" || die "правила туннеля не применились — строка СТОП выше называет правило"
+  if [ -n "$peer_ip" ] && drop_ssh_from "$peer_ip"; then
+    # The SSH ACCEPT rules are written into $RULES by wg-setup.sh --rules from .env.
+    # It takes the same lock, so let it have ours first.
+    exec 9>&-
+    setup="$(dirname "$0")/wg-setup.sh"
+    [ -x "$setup" ] || die "адрес $peer_ip убран из WG_MAC_SSH_FROM, но $setup не найден — правила не переписаны, запустите wg-setup.sh --rules"
+    "$setup" --rules || die "адрес $peer_ip убран из WG_MAC_SSH_FROM, но правила не переписаны — запустите wg-setup.sh --rules"
+  else
+    [ ! -x "$RULES" ] || "$RULES" up "$WG_IF" || die "правила туннеля не применились — строка СТОП выше называет правило"
+  fi
   log "устройство $label отозвано, туннель с его ключом больше не пускает"
   exit 0
 fi

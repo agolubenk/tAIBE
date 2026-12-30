@@ -176,6 +176,18 @@ describe("mapPage", () => {
     expect(task.priority).toBe("medium");
   });
 
+  it("falls back for a label color that is a prototype key", () => {
+    const { labels } = mapPage(
+      page("p-color", {
+        Tags: prop("multi_select", {
+          multi_select: [{ id: "l1", name: "odd", color: "constructor" }],
+        }),
+      }),
+      CONTEXT,
+    );
+    expect(labels).toEqual([{ key: "l1", name: "odd", color: "#6b7280" }]);
+  });
+
   it("holds back a footer value that looks personal and names its field", () => {
     const { task } = mapPage(
       page("p-6", {

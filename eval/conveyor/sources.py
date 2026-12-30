@@ -141,6 +141,73 @@ def fetch_cards(cfg, root):
     return out
 
 
+GUARD_META_LIMIT = 30
+
+
+def live_lease_holders(url, workspace, key):
+    """task_id → holder name for live leases of the workspace (one board request)."""
+    rows = _get_json("%s/api/forest/%s/leases" % (url, urllib.parse.quote(workspace)), key)
+    if not isinstance(rows, list):
+        raise SourceError("аренды доски: ответ не список")
+    holders = {}
+    for row in rows:
+        if isinstance(row, dict) and row.get("taskId"):
+            holders[str(row["taskId"])] = str(row.get("holderName") or "")
+    return holders
+
+
+def card_half_baked(url, workspace, key, task_id):
+    """`halfBaked` of a card (one board request); an answer without the flag is unreadable."""
+    meta = _get_json("%s/api/forest/%s/cards/%s/meta"
+                     % (url, urllib.parse.quote(workspace), urllib.parse.quote(task_id)), key)
+    if not isinstance(meta, dict) or not isinstance(meta.get("halfBaked"), bool):
+        raise SourceError("мета карточки %s: нет halfBaked" % task_id)
+    return meta["halfBaked"]
+
+
+def dispatch_gate(cfg, root, items, limit=None):
+    """Board cards that may not start a thread in this tick: item key → reason.
+
+    A card is held when another session holds its live lease or when it is halfBaked. A card
+    whose lease or meta could not be read is held too — the conveyor skips it for this tick
+    instead of guessing. Reads: one leases call, then one meta call per card, at most `limit`
+    (default GUARD_META_LIMIT), because the hub key has a shared 100 requests / 60 s limit.
+    """
+    cards = [it for it in items
+             if it.get("kind") == "card" and (it.get("payload") or {}).get("task_id")]
+    if not cards:
+        return {}
+    limit = GUARD_META_LIMIT if limit is None else limit
+    try:
+        url, workspace, key = _boards_conn(cfg, root)
+    except Exception as err:  # noqa: BLE001 — an unreadable board skips the cards, not the tick
+        return {it["key"]: "доска не прочитана: %s" % err for it in cards}
+    try:
+        holders = live_lease_holders(url, workspace, key)
+    except Exception as err:  # noqa: BLE001
+        return {it["key"]: "аренда не прочитана: %s" % err for it in cards}
+    gated = {}
+    reads = 0
+    for it in cards:
+        task_id = str(it["payload"]["task_id"])
+        if task_id in holders:
+            holder = holders[task_id]
+            gated[it["key"]] = "живая аренда другой сессии%s" % (": %s" % holder if holder else "")
+            continue
+        if reads >= limit:
+            gated[it["key"]] = "мета не прочитана: лимит запросов к доске в тике"
+            continue
+        reads += 1
+        try:
+            half_baked = card_half_baked(url, workspace, key, task_id)
+        except Exception as err:  # noqa: BLE001
+            gated[it["key"]] = "метка halfBaked не прочитана: %s" % err
+            continue
+        if half_baked:
+            gated[it["key"]] = "сырая карточка (halfBaked)"
+    return gated
+
+
 def module_items(cfg):
     items = []
     for mod in cfg.get("modules") or []:

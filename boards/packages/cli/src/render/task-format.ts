@@ -30,7 +30,9 @@ export const PRIORITY_LABELS: Readonly<Record<string, string>> = {
 };
 
 export function prioritySegments(ui: Ui, priority: string): Segment[] {
-  const label = PRIORITY_LABELS[priority];
+  const label = Object.hasOwn(PRIORITY_LABELS, priority)
+    ? PRIORITY_LABELS[priority]
+    : undefined;
   if (!label) return [];
   const { glyphs, theme } = ui;
   const style =
