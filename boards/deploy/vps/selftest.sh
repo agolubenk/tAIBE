@@ -34,7 +34,7 @@ trap cleanup EXIT
 
 lsof -nP -iTCP:5180 -sTCP:LISTEN >/dev/null 2>&1 && fail "port 5180 is busy"
 
-for script in "$vps"/*.sh "$vps"/mac/*.sh; do bash -n "$script"; done
+for script in "$vps"/*.sh "$vps"/mac/*.sh "$vps/../kaneo-entrypoint.sh"; do bash -n "$script"; done
 log "bash -n: ok"
 
 # Same layout install.sh builds in /opt/t-boards.

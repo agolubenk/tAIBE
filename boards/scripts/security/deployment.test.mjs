@@ -599,6 +599,34 @@ test("every deploy script is executable, as its Usage line invokes it", () => {
   }
 });
 
+test("the README Files table names every script the kit ships", () => {
+  const deploy = path.join(root, "deploy");
+  const vps = path.join(deploy, "vps");
+  const readme = readFileSync(path.join(vps, "README.md"), "utf8");
+  const files = readme.slice(
+    readme.indexOf("## Files"),
+    readme.indexOf("## Secrets"),
+  );
+  const listed = new Set(
+    [...files.matchAll(/^\| `([^`]+)` \|/gm)].map((match) => match[1]),
+  );
+  assert.ok(listed.size >= 30, `parsed ${listed.size} listed files`);
+  const shipped = (folder) =>
+    readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
+      const full = path.join(folder, entry.name);
+      if (entry.isDirectory()) return shipped(full);
+      return /\.(?:sh|mjs)$/.test(entry.name) ? [full] : [];
+    });
+  const names = shipped(deploy).map((file) => path.relative(vps, file));
+  assert.ok(names.includes("../check-dist-esm.mjs"), "kit paths resolved");
+  for (const name of names) {
+    assert.ok(
+      listed.has(name),
+      `${name} runs on the VPS or the Mac but the README Files table does not name it`,
+    );
+  }
+});
+
 test("WireGuard profiles take the mode from its route, so the full alias is restricted too", () => {
   const vps = path.join(root, "deploy/vps");
   for (const file of ["wg-setup.sh", "wg-issue.sh"]) {
