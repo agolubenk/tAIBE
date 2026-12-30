@@ -51,6 +51,20 @@ class GithubPollTest(unittest.TestCase):
         self.assertEqual((p["checks"], p["head"]), (["SUCCESS"], "a" * 40))
         self.assertIn("author", p)
 
+    def test_comments_past_the_first_page_reach_quorum(self):
+        """Длинный PR: вердикты линз на второй странице комментариев видны Нерву."""
+        head = "a" * 40
+        comments = ["комментарий %d" % i for i in range(150)] + [
+            "Линза «qa» — ACCEPT на " + head[:9], "Линза «продукт» — ACCEPT на " + head[:9],
+            "Линза «корректность и отказы» — ACCEPT на " + head[:9]]
+        fake = FakeGh([_pr(700, head)], comments={700: comments})
+        sources.run = fake
+        got = gh_source._gh_comments(FakeGh.REPO, 700)
+        self.assertEqual(len(got), len(comments))
+        self.assertTrue(any("page=2" in c[-1] for c in fake.calls))
+        gh_source.poll_github(self.ctx)
+        self.assertTrue(self.ctx.state["github"]["prs"]["700"]["ready"])
+
     def test_latest_check_run_replaces_old_failure(self):
         rollup = [
             {"workflowName": "checks CI", "name": "dependency advisories (ratchet)",

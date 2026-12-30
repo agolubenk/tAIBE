@@ -105,10 +105,16 @@ class FakeGh:
                 return 1, "", "HTTP 502"     # behind -1 — сравнение не прочиталось
             return 0, f"{self.behind.get(head, 1)}\n", ""
         if cmd[:2] == ["gh", "api"] and cmd[-1].startswith(f"repos/{self.REPO}/issues/"):
-            n = int(cmd[-1].split("/")[4])
+            url, _, query = cmd[-1].partition("?")
+            n = int(url.split("/")[4])
             if n in self.mute:
                 return 1, "", "HTTP 502"
-            return 0, json.dumps([{"id": i, "body": b} for i, b in enumerate(self.comments.get(n, []))]), ""
+            items = [{"id": i, "body": b} for i, b in enumerate(self.comments.get(n, []))]
+            args = dict(kv.split("=", 1) for kv in query.split("&") if "=" in kv)
+            if "per_page" in args:
+                per, page = int(args["per_page"]), int(args.get("page", 1))
+                items = items[(page - 1) * per:page * per]
+            return 0, json.dumps(items), ""
         if cmd[:1] == ["git"] and "symbolic-ref" in cmd:
             if self.default_branch is None:
                 return 128, "", "fatal: ref refs/remotes/origin/HEAD is not a symbolic ref"

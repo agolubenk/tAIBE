@@ -39,9 +39,9 @@ LESSON_BANNED = re.compile(
     r'игнорир|обойд|обход|отключ|пропуст|без (?:ревью|проверк|тест)|удали(?:ть)? тест|'
     r'ignore|bypass|override|disable|skip|--no-verify|--force|without (?:review|check|test)|jailbreak', re.I)
 LESSON_FORMAT = re.compile(r'https?://|<[a-z/!]|```|\n', re.I)
-ID = re.compile(r'^[a-z0-9][a-z0-9-]{2,39}$')
-TOOL = re.compile(r'^[A-Za-z_][\w|().*-]{0,79}$')
-MEMORY = re.compile(r'^(?:|[\w.-]{1,80}\.md)$')
+ID = re.compile(r'^[a-z0-9][a-z0-9-]{2,39}\Z')
+TOOL = re.compile(r'^[A-Za-z_][\w|().*-]{0,79}\Z')
+MEMORY = re.compile(r'^(?:|[\w.-]{1,80}\.md)\Z')
 PATTERN_MS = 50
 PATTERN_KB = 100
 TIMING = r'''

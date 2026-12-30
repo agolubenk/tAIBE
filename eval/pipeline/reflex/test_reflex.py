@@ -166,6 +166,11 @@ class WtStateTest(unittest.TestCase):
         self.assertEqual(wt_state.format_tree(tree, (0, 1, 0, True), home='/h/u'), '~/r [main] 111111111 · dirty 0 · ↑1 ↓0')
         self.assertTrue(wt_state.format_tree(tree, (3, 0, 0, False)).endswith('dirty 3 · no upstream'))
         self.assertTrue(wt_state.format_tree(tree, None).endswith('status: unreadable'))
+        sibling = dict(tree, path='/h/user2/r')
+        self.assertEqual(wt_state.format_tree(sibling, (0, 1, 0, True), home='/h/user'),
+                         '/h/user2/r [main] 111111111 · dirty 0 · ↑1 ↓0')
+        self.assertEqual(wt_state.format_tree(dict(tree, path='/h/user'), (0, 0, 0, False), home='/h/user')[:1],
+                         '~')
 
     def test_real_repo_smoke(self):
         repo = tempfile.mkdtemp()

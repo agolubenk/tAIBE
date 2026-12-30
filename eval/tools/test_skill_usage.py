@@ -139,6 +139,14 @@ class CollectTest(unittest.TestCase):
         self.assertEqual(bodies['taibe']['host'], 'h1')
         self.assertEqual(bodies['taibe']['days'][0]['day'], DAY)
 
+    def test_one_day_block_holds_every_skill(self):
+        counts = {('taibe', 'beta', '2026-12-30'): {'activations': 1, 'tokens': 10, 'errors': 0},
+                  ('taibe', 'alpha', '2026-12-29'): {'activations': 1, 'tokens': 10, 'errors': 0},
+                  ('taibe', 'alpha', '2026-12-30'): {'activations': 2, 'tokens': 20, 'errors': 0}}
+        days = su.payloads(counts, 'h1')['taibe']['days']
+        self.assertEqual([(d['day'], sorted(i['name'] for i in d['items'])) for d in days],
+                         [('2026-12-29', ['alpha']), ('2026-12-30', ['alpha', 'beta'])])
+
     def test_host_id_hides_the_machine_name(self):
         hid = su.host_id()
         self.assertRegex(hid, r'^[0-9a-f]{12}$')

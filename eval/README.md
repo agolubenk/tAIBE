@@ -21,13 +21,12 @@ Deep docs (RU): [EVALUATION.md](EVALUATION.md) — supertick applicability verdi
 From the repo root, Python ≥ 3.10:
 
 ```bash
-python3 -I -m unittest discover -s eval/nerve    -p 'test_*.py'
-python3 -I -m unittest discover -s eval/pipeline -p 'test_*.py'
-python3 -I -m unittest discover -s eval/swarm    -p 'test_*.py'
-python3 -I -m unittest discover -s eval/conveyor -p 'test_*.py'
+make check-eval    # products.py render --check, all unittest suites, genome build --check
 ```
 
-CI runs the same commands (`.github/workflows/eval-ci.yml`). Tool tests `eval/tools/test_*.py` run as scripts in `.github/workflows/layer-ci.yml`.
+The suites: `eval/nerve`, `eval/pipeline` (+ `reflex`, `genome`), `eval/swarm`, `eval/conveyor`, `eval/evolve`,
+`eval/router`. CI runs the same (`.github/workflows/eval-ci.yml`). Tool tests `eval/tools/test_*.py` run as scripts in
+`.github/workflows/layer-ci.yml` (and `make check-layer`).
 
 ## Spend (GL-1)
 

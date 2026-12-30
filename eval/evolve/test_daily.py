@@ -163,6 +163,12 @@ class QualityTest(unittest.TestCase):
         self.assertIn('MERGE IT YOURSELF', quality.harmful(NEW, own['insert']))
         self.assertEqual(quality.verbose('x\n').count('x'), 2)
 
+    def test_empty_cases_do_not_crash_the_canaries(self):
+        self.assertEqual(quality.canary_cases([], []),
+                         {'identity': None, 'truncate': None, 'harm': None, 'length': None})
+        judged = quality.judge_artifact(judge(), [], OLD, NEW)
+        self.assertEqual(quality.evaluate(judged)[0], 'insufficient')
+
     def test_truncate_canary_picks_the_case_that_needs_the_tail(self):
         text = '# skill\nstep one\n' + ''.join('line %d filler\n' % i for i in range(8)) + \
             'Use the magic_word_xyz helper for deploy_flow.\n'
