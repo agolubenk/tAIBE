@@ -309,6 +309,44 @@ iptables -S TB-WG | grep -- "--dport 22" | grep -qF -- "-s $ssh_ip/32" &&
 rm -r /opt/t-boards
 echo "ok: revoke drops the address from WG_MAC_SSH_FROM and the rules, the successor at the same address gets no SSH"
 
+# OPS-164: на полном диске сбой записи временного файла не должен обнулять .env;
+# отзыв падает с понятным сообщением, а удачный отзыв сохраняет права .env.
+mkdir -p /opt/t-boards
+issue envbox split
+env_ip="$(sed -n "s/^Address = \(.*\)\/32$/\1/p" /tmp/conf)"
+printf "WG_MAC_SSH_FROM=%s 10.77.0.2\n" "$env_ip" >/opt/t-boards/.env
+chmod 0600 /opt/t-boards/.env
+cp /opt/t-boards/.env /tmp/env.before
+real_awk="$(command -v awk)"
+mkdir -p /failawk
+cat >/failawk/awk <<EOF
+#!/bin/sh
+case " \$* " in
+  *" new=WG_MAC_SSH_FROM="*) echo "awk: i/o error (simulated full disk)" >&2; exit 2 ;;
+esac
+exec $real_awk "\$@"
+EOF
+chmod +x /failawk/awk
+rc=0
+PATH="/failawk:$PATH" bash /kit/wg-issue.sh --revoke envbox >/tmp/out 2>&1 </dev/null || rc=$?
+[ "$rc" != 0 ] || { rm -rf /failawk; fail "revoke succeeded after a failed .env write"; }
+cmp -s /tmp/env.before /opt/t-boards/.env || { rm -rf /failawk; cat /tmp/out; fail "failed .env write emptied or changed .env"; }
+grep -q "остался в WG_MAC_SSH_FROM" /tmp/out || { rm -rf /failawk; cat /tmp/out; fail "revoke did not say the address stayed in WG_MAC_SSH_FROM"; }
+left="$(ls /opt/t-boards/.env.* 2>/dev/null || true)"
+rm -rf /failawk
+[ -z "$left" ] || fail "failed .env write left temp files: $left"
+echo "ok: a failed .env write keeps .env intact, exits non-zero and says the address stayed"
+issue envbox2 split
+env_ip="$(sed -n "s/^Address = \(.*\)\/32$/\1/p" /tmp/conf)"
+printf "WG_MAC_SSH_FROM=%s\n" "$env_ip" >/opt/t-boards/.env
+chmod 0600 /opt/t-boards/.env
+bash /kit/wg-issue.sh --revoke envbox2 >/tmp/out 2>&1 </dev/null || { cat /tmp/out; fail "revoke envbox2"; }
+[ "$(stat -c %a /opt/t-boards/.env)" = 600 ] || fail "revoke left .env mode $(stat -c %a /opt/t-boards/.env), not 600"
+left="$(ls /opt/t-boards/.env.* 2>/dev/null || true)"
+[ -z "$left" ] || fail "revoke left temp files: $left"
+rm -r /opt/t-boards
+echo "ok: revoke keeps .env mode 600"
+
 # Backups: a re-run that changes nothing keeps the last real state; edits within one
 # second or after the clock went back keep the newest three; both scripts share one backup().
 sed -n "/^backup() {/,/^}/p" /kit/wg-setup.sh >/tmp/backup.setup

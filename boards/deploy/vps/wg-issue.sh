@@ -76,10 +76,19 @@ drop_ssh_from() {
     if [ "$t" = "$ip" ]; then changed=1; else out="${out:+$out }$t"; fi
   done
   [ -n "$changed" ] || return 1
-  tmp="$(mktemp "$TB_ENV.XXXXXX")"
-  awk -v new="WG_MAC_SSH_FROM=$out$comment" '/^WG_MAC_SSH_FROM=/ { print new; next } { print }' "$TB_ENV" >"$tmp"
-  cat "$tmp" >"$TB_ENV"
-  rm -f "$tmp"
+  tmp="$(mktemp "$TB_ENV.XXXXXX")" ||
+    die "адрес $ip остался в WG_MAC_SSH_FROM: не удалось создать временный файл рядом с $TB_ENV, $TB_ENV не тронут"
+  # set -e здесь не действует (функция в условии if): код awk проверяем сами,
+  # иначе пустой временный файл заменил бы .env.
+  if ! awk -v new="WG_MAC_SSH_FROM=$out$comment" '/^WG_MAC_SSH_FROM=/ { print new; next } { print }' "$TB_ENV" >"$tmp" ||
+    [ ! -s "$tmp" ]; then
+    rm -f "$tmp"
+    die "адрес $ip остался в WG_MAC_SSH_FROM: не удалось записать новый $TB_ENV, $TB_ENV не тронут"
+  fi
+  chmod --reference="$TB_ENV" "$tmp" && chown --reference="$TB_ENV" "$tmp" ||
+    { rm -f "$tmp"; die "адрес $ip остался в WG_MAC_SSH_FROM: не удалось сохранить права $TB_ENV"; }
+  mv "$tmp" "$TB_ENV" ||
+    { rm -f "$tmp"; die "адрес $ip остался в WG_MAC_SSH_FROM: не удалось заменить $TB_ENV"; }
 }
 # Backups hold the server PrivateKey: only the newest three stay.
 backup() {
