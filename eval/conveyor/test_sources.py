@@ -53,11 +53,11 @@ class ParseBoardTest(unittest.TestCase):
     def test_skips_permanent_cards(self):
         payload = {"data": {"columns": [
             {"id": "to-do", "slug": "to-do", "isFinal": False,
-             "tasks": [{"id": "t1", "number": 1, "title": "Постоянная", "permanence": "check"},
-                       {"id": "t2", "number": 2, "title": "Обычная"}]},
+             "tasks": [{"id": "t1", "number": 2, "title": "Постоянная", "permanence": "check"},
+                       {"id": "t2", "number": 3, "title": "Обычная"}]},
         ]}}
         items = sources.parse_board(payload, "GL")
-        self.assertEqual([i["key"] for i in items], ["card:GL-2"])
+        self.assertEqual([i["key"] for i in items], ["card:GL-3"])
 
     def test_priority_by_column(self):
         for col, expected in (("in-progress", 10), ("grilling", 15), ("to-do", 20), ("new", 30), ("in-review", 40)):
