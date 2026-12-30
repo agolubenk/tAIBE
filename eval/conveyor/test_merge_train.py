@@ -2,6 +2,7 @@
 import json
 import os
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -17,6 +18,17 @@ CFG = {
 }
 
 
+HEAD = "%040x"
+
+
+def say(text, login="agolubenk"):
+    return {"author": {"login": login}, "body": text}
+
+
+def approvals(sha):
+    return [say("Линза отказы (роль 5): approve на " + sha), say("Линза инструмент (роль 6): approve на " + sha)]
+
+
 class FakeGh:
     def __init__(self, prs, checks=None, merge_rc=0):
         self.prs = prs
@@ -30,6 +42,11 @@ class FakeGh:
         self.calls.append(args)
         if args[:2] == ["pr", "list"]:
             return 0, json.dumps(self.prs)
+        if args[:2] == ["pr", "view"]:
+            found = next(p for p in self.prs if str(p["number"]) == args[2])
+            return 0, json.dumps(dict({"headRefOid": found["head"]["sha"], "isDraft": False,
+                                       "labels": found.get("labels")}, **found.get("view") or {
+                                           "body": "", "comments": approvals(found["head"]["sha"])}))
         if args[:1] == ["api"]:
             return 0, json.dumps({"check_runs": self.checks})
         if args[:2] == ["pr", "merge"]:
@@ -40,7 +57,7 @@ class FakeGh:
 def pr(num, **extra):
     base = {"number": num, "title": "PR %d" % num, "url": "https://github.com/agolubenk/taibe/pull/%d" % num,
             "body": "", "headRefName": "fix/pr%d" % num, "draft": False,
-            "head": {"sha": "sha%d" % num}, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN",
+            "head": {"sha": HEAD % num}, "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN",
             "labels": []}
     base.update(extra)
     return base
@@ -80,7 +97,7 @@ class MergeTrainTest(unittest.TestCase):
         merge_calls = [c for c in fake.calls if c[:2] == ["pr", "merge"]]
         self.assertEqual(len(merge_calls), 1)
         self.assertIn("--match-head-commit", merge_calls[0])
-        self.assertIn("sha2", merge_calls[0])
+        self.assertIn(HEAD % 2, merge_calls[0])
 
     def test_skips_prs_targeting_another_base_branch(self):
         fake = FakeGh([pr(3, baseRefName="main"), pr(4, baseRefName="board-agents")])
@@ -118,6 +135,52 @@ class MergeTrainTest(unittest.TestCase):
         listing = [c for c in fake.calls if c[:2] == ["pr", "list"]][0]
         fields = listing[listing.index("--json") + 1]
         self.assertIn("labels", fields.split(","))
+
+    def blocked(self, view, **extra):
+        fake = FakeGh([pr(12, view=dict({"body": ""}, **view), **extra)])
+        out = merge_train.merge_train(CFG, runner=fake, log=lambda *a: None)
+        self.assertEqual(out["merged"], [])
+        self.assertFalse([c for c in fake.calls if c[:2] == ["pr", "merge"]])
+        return out["skipped"][0]["why"]
+
+    def test_green_pr_without_lenses_is_not_merged(self):
+        self.assertIn("нет кворума", self.blocked({"comments": []}))
+        self.assertIn("1 из 2", self.blocked({"comments": approvals(HEAD % 12)[:1]}))
+
+    def test_approvals_of_an_older_head_do_not_count(self):
+        """#1246, 30.12: three approves on ebb07b7c8, then three commits, and the train merged dc15a654d."""
+        self.assertIn("0 из 2", self.blocked({"comments": approvals(HEAD % 11)}))
+
+    def test_changes_on_the_head_stop_the_merge(self):
+        said = approvals(HEAD % 12) + [say("Бэкенд (роль 4): changes на " + HEAD % 12)]
+        self.assertIn("changes на голове", self.blocked({"comments": said}))
+
+    def test_the_last_verdict_of_a_lens_wins(self):
+        said = [say("Линза отказы (роль 5): changes на " + HEAD % 12)] + approvals(HEAD % 12)
+        fake = FakeGh([pr(12, view={"body": "", "comments": said})])
+        self.assertEqual(merge_train.merge_train(CFG, runner=fake, log=lambda *a: None)["merged"], [12])
+
+    def test_only_trusted_comments_and_not_the_author_count(self):
+        foreign = [say(c["body"], login="someone") for c in approvals(HEAD % 12)]
+        self.assertIn("0 из 2", self.blocked({"comments": foreign}))
+        body = "\n".join(c["body"] for c in approvals(HEAD % 12))
+        self.assertIn("0 из 2", self.blocked({"comments": [], "body": body}))
+        self.assertIn("1 из 2", self.blocked({"comments": approvals(HEAD % 12), "body": "роль 6 — автор"}))
+
+    def test_pr_changed_after_the_list_is_not_merged(self):
+        said = {"comments": approvals(HEAD % 12)}
+        self.assertIn("голова PR сменилась", self.blocked(dict(said, headRefOid=HEAD % 13)))
+        self.assertIn("do-not-merge", self.blocked(dict(said, labels=[{"name": "do-not-merge"}])))
+        self.assertEqual("draft", self.blocked(dict(said, isDraft=True)))
+        self.assertIn("комментарии", self.blocked({}))
+
+    def test_nothing_merges_without_the_quorum_rules(self):
+        with tempfile.TemporaryDirectory() as root:
+            fake = FakeGh([pr(1)])
+            out = merge_train.merge_train(CFG, runner=fake, root=root, log=lambda *a: None)
+        self.assertEqual(out["merged"], [])
+        self.assertIn("правила кворума", out["errors"][0])
+        self.assertFalse(fake.calls)
 
     def test_non_green_checks_are_skipped(self):
         fake = FakeGh([pr(5)], checks=[{"name": "ci", "status": "completed", "conclusion": "failure"}])
