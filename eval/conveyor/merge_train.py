@@ -35,7 +35,7 @@ def run_gh(args, timeout=120):
 def open_prs(repo, runner=run_gh):
     rc, out = runner([
         "pr", "list", "--repo", repo, "--state", "open", "--limit", "200",
-        "--json", "number,title,headRefName,baseRefName,url,body,isDraft,headRefOid,mergeable,mergeStateStatus",
+        "--json", "number,title,headRefName,baseRefName,url,body,isDraft,headRefOid,mergeable,mergeStateStatus,labels",
     ])
     if rc != 0:
         raise RuntimeError("gh pr list: " + out[:300])
@@ -74,9 +74,28 @@ def merge_pr(repo, number, sha, method="merge", runner=run_gh):
     return rc == 0, " ".join((out or "").split())[:300]
 
 
+def _label_names(pr):
+    """Label names of a PR, or None when the label list is absent/unreadable."""
+    labels = pr.get("labels")
+    if not isinstance(labels, list):
+        return None
+    names = []
+    for label in labels:
+        name = label.get("name") if isinstance(label, dict) else label
+        if not isinstance(name, str):
+            return None
+        names.append(name.strip().lower())
+    return names
+
+
 def _pr_candidate(pr):
     if pr.get("isDraft") or pr.get("draft"):
         return "draft"
+    labels = _label_names(pr)
+    if labels is None:
+        return "метки PR не прочитаны"
+    if "do-not-merge" in labels:
+        return "метка do-not-merge"
     if pr.get("mergeable") == "CONFLICTING" or pr.get("mergeStateStatus") == "DIRTY":
         return "конфликт с базой"
     if not ((pr.get("head") or {}).get("sha") or pr.get("headRefOid")):
