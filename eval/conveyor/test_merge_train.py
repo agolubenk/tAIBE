@@ -45,7 +45,7 @@ class FakeGh:
         if args[:2] == ["pr", "view"]:
             found = next(p for p in self.prs if str(p["number"]) == args[2])
             return 0, json.dumps(dict({"headRefOid": found["head"]["sha"], "isDraft": False,
-                                       "labels": found.get("labels")}, **found.get("view") or {
+                                       "baseRefName": "board-agents", "labels": found.get("labels")}, **found.get("view") or {
                                            "body": "", "comments": approvals(found["head"]["sha"])}))
         if args[:1] == ["api"]:
             return 0, json.dumps({"check_runs": self.checks})
@@ -153,7 +153,7 @@ class MergeTrainTest(unittest.TestCase):
 
     def test_changes_on_the_head_stop_the_merge(self):
         said = approvals(HEAD % 12) + [say("Бэкенд (роль 4): changes на " + HEAD % 12)]
-        self.assertIn("changes на голове", self.blocked({"comments": said}))
+        self.assertIn("changes", self.blocked({"comments": said}))
 
     def test_the_last_verdict_of_a_lens_wins(self):
         said = [say("Линза отказы (роль 5): changes на " + HEAD % 12)] + approvals(HEAD % 12)
@@ -170,6 +170,8 @@ class MergeTrainTest(unittest.TestCase):
     def test_pr_changed_after_the_list_is_not_merged(self):
         said = {"comments": approvals(HEAD % 12)}
         self.assertIn("голова PR сменилась", self.blocked(dict(said, headRefOid=HEAD % 13)))
+        self.assertIn("main", self.blocked(dict(said, baseRefName="main")))
+        self.assertIn("не прочитана", self.blocked(dict(said, baseRefName=None)))
         self.assertIn("do-not-merge", self.blocked(dict(said, labels=[{"name": "do-not-merge"}])))
         self.assertEqual("draft", self.blocked(dict(said, isDraft=True)))
         self.assertIn("комментарии", self.blocked({}))

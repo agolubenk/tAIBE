@@ -1,19 +1,34 @@
-"""Lens verdicts for the conveyor: whose comments count and how many lenses a PR needs (SE-249, SE-251).
+"""Lens verdicts for the conveyor: whose comments count and how many lenses a PR needs (SE-249, SE-251, SE-253).
 
-The parser and the tally are the Nerve's (`eval/nerve/quorum.py`), the numbers come from `instances/<product>.json`:
-the merge train and the rework loop must not have a second opinion about what a verdict is.
+Signatures and roles are the Nerve's (`eval/nerve/quorum.py`), the numbers come from `instances/<product>.json`. The
+rework loop reads verdicts with the Nerve's parser. The merge train acts without a person, so it is stricter
+(`strict_verdict`): only an exact line approves, and an unclear one stops the PR.
 """
 from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
 NERVE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "nerve")
 if NERVE not in sys.path:
     sys.path.append(NERVE)   # в конец: модули Нерва не подменяют stdlib
+import products  # noqa: E402
 import quorum  # noqa: E402
+
+MARKS = " \t*_#`"
+ROLE_RE = re.compile(r"(?<!\w)(?:роль|role)\s+(\d{1,2})(?!\w)", re.I)
+AUTHOR_RE = re.compile(r"(?<!\w)(?:роль|role)\s+(\d{1,2})\s*[—–-]\s*(?:со-?|co-?)?(?:автор|author)", re.I)
+APPROVE_RE = re.compile(r"(?P<label>[^\W\d_][^<>`]*|«[^<>`]*)(?::|\s[—–-])[\s*_]*approve[\s*_]+на[\s*_`]+"
+                        r"(?P<sha>[0-9a-f]{40})[\s*_`.]*", re.I)
+_STOP = (r"changes|request(?:ed)?\s+changes|reject(?:ed)?|отмен\w*|отозв\w*|отзыв\w*|снима\w*|снят\w*|withdr\w*"
+         r"|revok\w*|retract\w*")
+STOP_RE = re.compile(r"(?<!\w)(?:%s)(?!\w)" % _STOP, re.I)
+WORD_RE = re.compile(r"(?<!\w)(?:approved?|accept(?:ed)?|%s)(?!\w)" % _STOP, re.I)
+NOT_RE = re.compile(r"(?<!\w)(?:не|нет|без|not|no)(?!\w)", re.I)
+TAG_RE = re.compile(r"<!--.*?(?:-->|\Z)|<[a-z/][^>]*>", re.I | re.S)
 
 
 def _instance(root, product):
@@ -53,23 +68,83 @@ def merge_rules(cfg, root):
     return {"lens_roles": lens_roles, "team_roles": team_roles, "min_lenses": minimum, "authors": authors}
 
 
+def _role(number, team_roles):
+    """Base team role by its number: a second session (backend-2) is the same lens as the first."""
+    n = int(number)
+    return products.base_role(team_roles[n - 1]) if 1 <= n <= len(team_roles) else None
+
+
+def _own_lines(body):
+    """What the commenter wrote, line by line: without quotes, code blocks, HTML tags and markup at the ends."""
+    fence = False
+    for raw in TAG_RE.sub(" ", body or "").splitlines():
+        line = raw.strip()
+        if line.startswith(("```", "~~~")):
+            fence = not fence
+        elif not fence and not line.startswith(">") and line.strip(MARKS):
+            yield line.strip(MARKS)
+
+
+def _signers(line, rules):
+    """Lenses named in the line: every team role by its number, else one lens by its name."""
+    roles = {_role(n, rules["team_roles"]) for n in ROLE_RE.findall(line)} - {None}
+    if roles:
+        return roles
+    word = WORD_RE.search(line)
+    label = (line[:word.start()] if word else line).strip(MARKS + ":—–-")
+    if not quorum.is_lens_author(label, rules["lens_roles"], rules["team_roles"]):
+        return set()
+    return {quorum._quorum_role(quorum._lens_key(label, rules["lens_roles"], rules["team_roles"]))}
+
+
+def strict_verdict(body, rules):
+    """(lenses, "approve" | "stop", SHA or None) of a comment, or None when it is not a verdict.
+
+    approve — the first line is exactly «<lens> (роль N): approve на <40-digit SHA>»: one team role, no negation, nothing
+    after the SHA. stop — a signed changes or withdrawal, with or without a SHA, and any other line that names a role and
+    has a verdict word: a guess about such a line must never permit a merge.
+    """
+    first = next((x.strip() for x in (body or "").splitlines() if x.strip()), "").strip(" \t*_#")
+    exact = APPROVE_RE.fullmatch(first)
+    if exact:
+        label = exact.group("label")
+        numbers = ROLE_RE.findall(label)
+        role = _role(numbers[0], rules["team_roles"]) if len(numbers) == 1 else None
+        if role and not any(r.search(label) for r in (WORD_RE, NOT_RE, quorum.NOT_LENS_RE)):
+            return {role}, "approve", exact.group("sha").lower()
+    lines = list(_own_lines(body))
+    if not lines or quorum.NOT_LENS_RE.search(lines[0]):
+        return None   # ответ автора и сводка — не голос
+    signers = _signers(lines[0], rules)
+    unclear = WORD_RE.search(lines[0]) and ROLE_RE.search(lines[0])
+    if signers and (unclear or STOP_RE.search(lines[0]) or any(STOP_RE.match(x) for x in lines[1:])):
+        return signers, "stop", None
+    return None
+
+
 def quorum_gap(view, head, rules):
     """Why the lenses do not let this head merge, or None. `view` is `gh pr view --json body,comments`.
 
-    Only comments of trusted authors count, never the PR body: its author writes it. An approve of the PR's own
-    author role does not count (SE-121), and neither does a verdict on another head.
+    Only comments of trusted authors count, never the PR body: its author writes it. The key is the team role, so a role
+    is one approve whatever it calls its lens. A stop holds, also from an older head, until the same role approves this
+    head. Approves of the author and co-author roles named in the PR body do not count (SE-121).
     """
     comments = view.get("comments")
     if not isinstance(comments, list):
         return "комментарии PR не прочитаны"
-    said = []
+    last = {}
     for c in comments:
-        if str(((c.get("author") or {}).get("login")) or "").lower() in rules["authors"]:
-            said.append(quorum.parse_verdict(c.get("body"), rules["lens_roles"], rules["team_roles"]))
-    author = quorum.body_author(view.get("body"), rules["team_roles"])
-    approved, changes = quorum.tally(quorum.last_on_head(said, head), author)
-    if changes:
-        return "changes на голове %s: %s" % (head[:9], ", ".join(changes))
+        if str(((c.get("author") or {}).get("login")) or "").lower() not in rules["authors"]:
+            continue
+        said = strict_verdict(c.get("body"), rules)
+        if said is None or (said[1] == "approve" and (said[2] != head.lower() or c.get("isMinimized"))):
+            continue
+        last.update(dict.fromkeys(said[0], said[1]))
+    stops = sorted(k for k, v in last.items() if v == "stop")
+    if stops:
+        return "changes, отзыв или неясный вердикт без нового approve на %s: %s" % (head[:9], ", ".join(stops))
+    authors = {_role(n, rules["team_roles"]) for n in AUTHOR_RE.findall(view.get("body") or "")}
+    approved = sorted(set(last) - authors)
     if len(approved) < rules["min_lenses"]:
         return "нет кворума на голове %s: %d из %d (%s)" % (
             head[:9], len(approved), rules["min_lenses"], ", ".join(approved) or "линз нет")

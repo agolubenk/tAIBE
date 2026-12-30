@@ -109,14 +109,14 @@ def _pr_candidate(pr):
     return None
 
 
-def head_block(repo, number, sha, rules, runner=run_gh):
+def head_block(repo, number, sha, base, rules, runner=run_gh):
     """Read the PR again right before the merge: why this head must not merge, or None.
 
     The list is read once per pass and a pass lasts for hours when a local check runs, so the head, the draft flag
     and the labels are taken from this answer too, not only the verdicts.
     """
     rc, out = runner(["pr", "view", str(number), "--repo", repo, "--json",
-                      "headRefOid,isDraft,labels,body,comments"])
+                      "headRefOid,baseRefName,isDraft,labels,body,comments"])
     if rc != 0:
         return "PR не прочитан: " + " ".join((out or "").split())[:160]
     try:
@@ -125,6 +125,8 @@ def head_block(repo, number, sha, rules, runner=run_gh):
         return "PR не прочитан: не разобрать JSON"
     if not isinstance(view, dict) or view.get("headRefOid") != sha:
         return "голова PR сменилась после чтения списка"
+    if view.get("baseRefName") != base:
+        return "база PR — %s, не %s" % (view.get("baseRefName") or "не прочитана", base)
     return _pr_candidate(view) or lenses.quorum_gap(view, sha, rules)
 
 
@@ -160,7 +162,7 @@ def merge_train(cfg, runner=run_gh, record=None, health=None, local_check=None,
         if not ok:
             result["skipped"].append({"pr": number, "why": "проверки не зелёные", "bad": bad[:5]})
             continue
-        why = head_block(repo, number, sha, rules, runner=runner)
+        why = head_block(repo, number, sha, base, rules, runner=runner)
         if why:
             result["skipped"].append({"pr": number, "why": why})
             continue
