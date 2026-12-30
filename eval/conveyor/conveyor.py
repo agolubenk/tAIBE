@@ -1076,9 +1076,8 @@ class Ticker:
         for it in items:
             if it.get("note") == "закрыта на доске":
                 continue
-            if (it.get("kind") == "card" and it.get("status") == "blocked"
-                    and int(it.get("closed_prs") or 0) > MAX_CLOSED_PRS):
-                continue   # PR карточки отклонили дважды (SE-254): вернуть её может только unblock
+            if it.get("kind") == "card" and it.get("status") == "blocked" and int(it.get("closed_prs") or 0):
+                continue   # PR карточки отклонили, и она остановилась (SE-254): вернуть её может только unblock
             if it.get("kind") == "card" and it.get("status") == "done":
                 # законченная карточка не возвращается в работу кругом: вернуть её может только доска (sources.sync)
                 continue
@@ -1086,10 +1085,12 @@ class Ticker:
                 # A PR waiting for its merge does not hold the round: keep it waiting in the new cycle.
                 self.store.update_item(it["key"], cycle=new_cycle)
                 continue
+            if it.get("kind") != "card":   # у модуля каждый круг новая задача, у карточки счёт отказов остаётся
+                self.store.update_item(it["key"], closed_prs=0, closed_pr_url=None)
             self.store.update_item(it["key"], status="queued", attempts=0, infra_retries=0, cycle=new_cycle, note=None,
                                    pr_url=None, pr_state=None, pr_checked_at=None, thread_id=None, machine=None,
                                    review_state=None, review_note=None, review_rounds=0, rework_head=None,
-                                   rework_rounds=0, rework_note=None, closed_prs=0, closed_pr_url=None)
+                                   rework_rounds=0, rework_note=None)
         out["new_cycle"] = new_cycle
         return new_cycle
 

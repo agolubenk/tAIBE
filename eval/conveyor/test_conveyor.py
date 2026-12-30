@@ -961,14 +961,25 @@ class PrStateTest(TickerBase):
         self.assertIn("item_blocked", [e["kind"] for e in self.store.events(10)])
 
     def test_new_cycle_keeps_a_rejected_card_and_restarts_a_module(self):
-        for key, kind in (("card:TB-9", "card"), ("module:eval", "module")):
+        # card:TB-8 — поток после первого закрытого PR сам ответил blocked, как просит промпт
+        for key, kind, closed in (("card:TB-8", "card", 1), ("card:TB-9", "card", 2), ("module:eval", "module", 2)):
             self.store.insert_item(key=key, source="boards", kind=kind, title=key, payload={})
-            self.store.update_item(key, status="blocked", closed_prs=2, note="PR закрыт")
+            self.store.update_item(key, status="blocked", closed_prs=closed, note="PR закрыт")
         self.store.start_attempt("module:eval", self.ticker.ensure_cycle(), 1, "local", "t1")
         self.assertIsNotNone(self.ticker.cycle_boundary({}))
-        self.assertEqual(self.store.item("card:TB-9")["status"], "blocked")
+        for key, closed in (("card:TB-8", 1), ("card:TB-9", 2)):
+            it = self.store.item(key)
+            self.assertEqual((it["status"], it["closed_prs"]), ("blocked", closed))
         module = self.store.item("module:eval")
         self.assertEqual((module["status"], module["closed_prs"]), ("queued", 0))
+
+    def test_new_cycle_keeps_the_closed_pr_count_of_a_card(self):
+        self.store.insert_item(key="card:TB-9", source="boards", kind="card", title="TB-9 — x", payload={})
+        self.store.update_item("card:TB-9", status="pr_open", pr_url=None, closed_prs=1, closed_pr_url="u/pull/98")
+        self.store.start_attempt("card:TB-9", self.ticker.ensure_cycle(), 1, "local", "t1")
+        self.assertIsNotNone(self.ticker.cycle_boundary({}))
+        it = self.store.item("card:TB-9")
+        self.assertEqual((it["status"], it["closed_prs"], it["closed_pr_url"]), ("queued", 1, "u/pull/98"))
 
     def test_unblock_gives_a_rejected_card_a_new_try(self):
         self.store.insert_item(key="card:TB-9", source="boards", kind="card", title="TB-9 — x", payload={})
