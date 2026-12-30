@@ -261,6 +261,8 @@ def glm_call(budget, model, timeout=GLM_TIMEOUT):
                 detail = e.read().decode('utf-8', 'replace')[:200]
             except Exception:  # noqa: BLE001
                 pass
+            finally:
+                e.close()  # HTTPError wraps a temp file: an unclosed error object leaks it
             raise OSError('glm HTTP %d: %s' % (e.code, detail)) from None
         except (urllib.error.URLError, OSError, TimeoutError, ValueError) as e:
             raise OSError('glm: %s: %s' % (type(e).__name__, str(e)[:200])) from None

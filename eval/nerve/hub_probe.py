@@ -63,6 +63,7 @@ def initialize(url, timeout=TIMEOUT):
             sid = resp.headers.get("mcp-session-id")
             raw = resp.read().decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:
+        exc.close()  # HTTPError wraps a temp file: an unclosed error object leaks it
         return False, f"HTTP {exc.code}"
     except Exception as exc:  # noqa: BLE001 — сеть, таймаут, соединение
         return False, f"{type(exc).__name__}: {exc}"[:200]
