@@ -264,6 +264,11 @@ ensure_oq_net() {
   log "сеть $OQ_NET создана"
 }
 
+oq_net_has() {
+  docker network inspect "$OQ_NET" --format '{{range .Containers}}{{.Name}}{{println}}{{end}}' 2>/dev/null |
+    grep -qx "$1"
+}
+
 free_oq_net_ip() {
   docker network inspect "$OQ_NET" >/dev/null 2>&1 || return 0
   local name ip
@@ -271,16 +276,31 @@ free_oq_net_ip() {
     [ -n "$name" ] || continue
     case "$name" in t-boards-*) continue ;; esac
     [ "${ip%%/*}" = "$OQ_PG_IP" ] || continue
-    docker network disconnect "$OQ_NET" "$name"
+    if ! docker network disconnect "$OQ_NET" "$name" 2>/dev/null; then
+      log "ВНИМАНИЕ: не отключил $name от $OQ_NET — адрес $OQ_PG_IP всё ещё занят"
+      continue
+    fi
     OQ_MOVED="$OQ_MOVED $name"
     log "адрес $OQ_PG_IP освобождён: $name отключён от $OQ_NET до подъёма postgres"
   done < <(docker network inspect "$OQ_NET" --format '{{range .Containers}}{{.Name}} {{.IPv4Address}}{{println}}{{end}}')
 }
 
+# The foreign container is not ours: a failed connect must not block the
+# deploy (it may be recreated by its own stack right now). Retry briefly, then
+# warn and let the operator reconnect it.
 restore_oq_net() {
-  local name
+  local name _
   for name in $OQ_MOVED; do
-    docker network connect "$OQ_NET" "$name" || die "$name не вернулся в $OQ_NET"
+    for _ in 1 2 3; do
+      oq_net_has "$name" && break
+      docker network connect "$OQ_NET" "$name" 2>/dev/null && break
+      sleep 2
+    done
+    if oq_net_has "$name"; then
+      log "$name возвращён в $OQ_NET"
+    else
+      log "ВНИМАНИЕ: $name не вернулся в $OQ_NET — подключите вручную: docker network connect $OQ_NET $name"
+    fi
   done
   OQ_MOVED=""
 }
