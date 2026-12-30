@@ -336,7 +336,36 @@ class ReapTest(TickerBase):
         outcomes = [a["outcome"] for a in self.store.attempts(item_key=key)]
         self.assertEqual(outcomes, ["infra_retry", "done"])
 
+    def test_silent_idle_thread_is_an_infra_retry(self):
+        # облачный поток, до которого не дошла машина: idle, ни одного сообщения — работы не было
+        self.cfg["cycle"]["infra_fail_max_sec"] = 300
+        self.tick()
+        before = self.store.item("module:eval")
+        self.fake.threads[before["thread_id"]]["status"] = "idle"
+        self.tick()
+        after = self.store.item("module:eval")
+        self.assertEqual(after["attempts"], before["attempts"])
+        self.assertNotEqual(after["thread_id"], before["thread_id"])
+        self.assertIn("item_infra_retry", [e["kind"] for e in self.store.events(10)])
+
+    def test_silent_idle_retries_are_capped(self):
+        self.cfg["cycle"]["infra_fail_max_sec"] = 300
+        self.tick()
+        key = "module:eval"
+        for _ in range(2):  # CFG cycle.max_attempts = 2 бесплатных инфра-повтора
+            self.fake.threads[self.store.item(key)["thread_id"]]["status"] = "idle"
+            self.tick()
+        self.assertNotEqual(self.store.item(key)["status"], "blocked")
+        for _ in range(3):
+            it = self.store.item(key)
+            if it["status"] == "blocked":
+                break
+            self.fake.threads[it["thread_id"]]["status"] = "idle"
+            self.tick()
+        self.assertEqual(self.store.item(key)["status"], "blocked")
+
     def test_idle_without_result_adopts_open_pr(self):
+        self.cfg["cycle"]["infra_fail_max_sec"] = 300  # молчаливый поток не уходит в инфра-повтор, пока PR в работе
         self.tick()
         t1 = self.fake.created[0][0]
         key = [it["key"] for it in self.store.items("running") if it["thread_id"] == t1][0]
