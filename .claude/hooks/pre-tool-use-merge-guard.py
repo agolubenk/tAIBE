@@ -54,6 +54,7 @@ from merge_guard_crash import crash_verdict  # noqa: E402  сбой decide — �
 from merge_guard_home import HOME_WRITE, MORE_WRITES, home_protected  # noqa: E402  файлы ~, которые shell выполняет до команды (SE-98)
 from merge_guard_coarse import Coarse  # noqa: E402  грубый признак одним проходом: `git … push` (SE-170)
 from merge_guard_line import GUARDED_CLAUDE_DIRS, GUARDED_CLAUDE_FILES, JOINED_LINEAGE, claude_dirs, lineage_path  # noqa: E402
+from merge_guard_nested import nested_commands  # noqa: E402  subprocess/os.system — как shell
 import merge_guard_shellopts as shellopts  # noqa: E402  опции shell из прошлых вызовов Bash (SE-236)
 
 FALLBACK = Coarse(re.compile(  # разбор упал — защищённой считается команда, где есть хоть один из этих признаков
@@ -120,6 +121,7 @@ def interp_found(text, cwd, roots, by_line=False):
     found = [(kind, text[:120])] if (kind := classify_interp(["_", text], cwd)) else []
     chunks = text.splitlines() if by_line else [text]
     names = path_vars([part for chunk in chunks for line in chunk.splitlines() for part in line.split(";")], cwd, roots)
+    found += [f for cmd in nested_commands(text) for f in classify_bash(cmd, cwd, roots, 1)]  # команда subprocess разбирается как shell
     for chunk in chunks:
         if not INTERP_WRITE.search(chunk):
             continue
