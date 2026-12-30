@@ -776,6 +776,21 @@ class PrReworkTest(TickerBase):
         self.assertIn("чужой текст", rework[0]["message"])
         self.assertIn("второй PR не открывай", rework[0]["message"])
 
+    def test_rework_thread_failure_does_not_readopt_the_old_pr(self):
+        key = self._pr_open(9)
+        self._check(self._state(comments=[self._verdict()]))
+        tid = self.store.item(key)["thread_id"]
+        self.store.update_item(key, started_at="2000-01-01T00:00:00+00:00")
+        self.fake.threads[tid]["status"] = "failed"
+        self.fake.messages_by[tid] = [{"source": "assistant", "text": "шаг"}] * 10
+        self.tick()
+        it = self.store.item(key)
+        self.assertEqual(it["rework_head"], self.HEAD)
+        self.assertEqual(it["status"], "running")   # доработка повторена, старый PR не принят заново
+        self.assertEqual(it["attempts"], 2)
+        self.assertNotEqual(it["thread_id"], tid)
+        self.assertNotIn("item_pr", [e["kind"] for e in self.store.events(20)])
+
     def test_changes_on_old_head_is_ignored(self):
         key = self._pr_open()
         self._check(self._state(comments=[self._verdict(sha="a1b2c3d4e5f6")]))
@@ -870,6 +885,20 @@ class PrStateTest(TickerBase):
         self.assertIsNone(it["pr_url"])
         self.assertEqual(it["status"], "running")  # requeued and picked up again in the same tick
         self.assertIn("pr_closed", [e["kind"] for e in self.store.events(10)])
+
+    def test_closed_pr_clears_rework_state_for_the_next_attempt(self):
+        self.cards = [card_item(9)]
+        self.store.insert_item(key="card:TB-9", source="boards", kind="card", title="TB-9 — x", payload={})
+        self.store.update_item("card:TB-9", status="pr_open", pr_url="https://github.com/agolubenk/taibe/pull/99",
+                               rework_head="abc1234567", rework_rounds=2, rework_note="правь ветку",
+                               review_state="fail", review_note="[-] [high] x.py — ошибка")
+        with mock.patch.object(conveyor, "gh_pr_state", return_value={"state": "CLOSED", "mergeStateStatus": "UNKNOWN"}):
+            self.tick()
+        it = self.store.item("card:TB-9")
+        self.assertIsNone(it["rework_head"])
+        self.assertEqual(it["rework_rounds"], 0)
+        self.assertIsNone(it["rework_note"])
+        self.assertIsNone(it["review_state"])
 
     def test_open_pr_updates_merge_state(self):
         self.cards = [card_item(9)]

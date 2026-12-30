@@ -475,7 +475,10 @@ class Ticker:
             raw_sec = (self.cfg.get("cycle") or {}).get("infra_fail_max_sec")
             infra_sec = float(300 if raw_sec is None else raw_sec)
             why = "поток упал (failed)" if status == "failed" else "поток завершился (%s) без CONVEYOR_RESULT" % status
-            adopted = None if it.get("review_state") == "fail" else match_pr(self._open_pr_list(), it["key"])
+            # A rework worker (GLM fail or a lens/CI return) fixes the PR it already holds: matching that
+            # very PR again would put the item back to pr_open and lose the rework.
+            in_rework = it.get("review_state") == "fail" or bool(it.get("rework_head"))
+            adopted = None if in_rework else match_pr(self._open_pr_list(), it["key"])
             if adopted:
                 self._adopt_pr(it, adopted, out, attempt_outcome="pr", attempt_note="PR найден сверкой")
                 return
@@ -638,7 +641,9 @@ class Ticker:
                         out["errors"].append("карточка %s: %s" % (it["key"], err))
             elif value == "CLOSED":
                 self.store.update_item(it["key"], status="queued", pr_state="closed", pr_url=None,
-                                       note="PR закрыт без мёржа — нужна новая попытка")
+                                       note="PR закрыт без мёржа — нужна новая попытка",
+                                       review_state=None, review_note=None, rework_head=None, rework_rounds=0,
+                                       rework_note=None)
                 self.store.event("pr_closed", it["key"], {"pr": it.get("pr_url")})
                 out["reaped"].append({"item": it["key"], "outcome": "pr_closed"})
             elif value == "OPEN":
