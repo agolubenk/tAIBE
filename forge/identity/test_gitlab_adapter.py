@@ -502,5 +502,13 @@ class IdentityGitLabFieldTest(unittest.TestCase):
             self.assertEqual(migrated.set_gitlab_token_id(meta["id"], "1")["gitlab_token_id"], "1")
 
 
+class ExampleConfigTest(unittest.TestCase):
+    def test_example_permissions_load_with_defaults(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        permissions = gitlab_adapter.load_permissions(os.path.join(here, "gitlab_permissions.example.json"))
+        self.assertEqual(permissions["comment"], ["create_note"])
+        self.assertIn("api", permissions)
+
+
 if __name__ == "__main__":
     unittest.main()

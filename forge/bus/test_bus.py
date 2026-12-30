@@ -387,5 +387,25 @@ class GateBusTest(unittest.TestCase):
         self.assertEqual(code, 400)
 
 
+class ExampleSubscribersTest(unittest.TestCase):
+    def test_example_subscribers_load_and_secrets_are_documented(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        path = os.path.join(here, "subscribers.example.json")
+        with open(path, encoding="utf-8") as f:
+            raw = json.load(f)
+        secret_envs = {spec["secret_env"] for spec in raw["subscribers"] if spec.get("secret_env")}
+        self.assertTrue(secret_envs)
+        subs = bus_mod.load_subscribers(path, {name: "s3cret" for name in secret_envs})
+        self.assertEqual(len(subs), len(raw["subscribers"]))
+        root = os.path.dirname(here)
+        with open(os.path.join(root, ".env.example"), encoding="utf-8") as f:
+            env_example = f.read()
+        with open(os.path.join(root, "compose.layer.yml"), encoding="utf-8") as f:
+            compose = f.read()
+        for name in secret_envs:
+            self.assertIn(f"{name}=", env_example)
+            self.assertIn(name, compose)
+
+
 if __name__ == "__main__":
     unittest.main()

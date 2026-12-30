@@ -276,5 +276,13 @@ class CliTest(unittest.TestCase):
         self.assertEqual(self._run("prune", "--keep-days", "7").returncode, 0)
 
 
+class ExampleConfigTest(unittest.TestCase):
+    def test_example_rules_load(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        rules = quota.load_rules(os.path.join(here, "quotas.example.json"))
+        self.assertIn("requests_per_minute", rules["defaults"])
+        self.assertIn("taibe/forge", rules["projects"])
+
+
 if __name__ == "__main__":
     unittest.main()
