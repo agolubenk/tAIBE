@@ -2,7 +2,7 @@
 """Висячие ссылки в слое документации (stdlib-only).
 
 Проверяет относительные ссылки Markdown/HTML (`](path)`, `href=`, `src=`), якоря `файл.md#раздел` и `#раздел`
-(по правилам слага заголовков GitHub) и упоминания путей `docs/...`. По умолчанию — слой документации: docs/
+(по правилам слага заголовков GitHub) и упоминания путей `docs/...` и `process/...`. По умолчанию — слой документации: docs/
 (кроме plans/archive/), process/, все CLAUDE.md и AGENTS.md, .claude/, .continue/rules/, корневые README.md и
 TARGET_REPO_STRUCTURE.md. `--all` — весь репозиторий, включая комментарии в коде. Строки с явным указателем на
 историю (git log/show, «удалён», «git-история») пропускаются: они намеренно называют прежний путь.
@@ -30,14 +30,14 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 SKIP = re.compile(r"^(graphify-out/|apps/backend/prisma/migrations/|apps/frontend/src/locales/|docs/plans/archive/)"
-                  r"|package-lock\.json$")
+                  r"|package-lock\.json$|^\.claude/scripts/docs_linkcheck\.host-only\.txt$")
 BINARY = re.compile(r"\.(png|jpe?g|gif|webp|ico|mp4|mov|pdf|zip|gz|woff2?|ttf|otf|eot|jar|so|dylib|onnx|bin|db"
                     r"|sqlite|svg|kt|kts|swift)$", re.I)
 DOC_LAYER = re.compile(r"^(docs/|process/|\.claude/|\.continue/rules/)|(^|/)(CLAUDE|AGENTS)\.md$"
                        r"|^(README|TARGET_REPO_STRUCTURE)\.md$")
 LINK_RE = re.compile(r'\]\((<[^>]+>|[^)\s]+)(?:\s+"[^"]*")?\)|(?:href|src)="([^"]+)"')
 REF_LINK_RE = re.compile(r'^[ \t]{0,3}\[[^\]\n]+\]:[ \t]*<?([^\s>]+)>?', re.M)
-MENTION_RE = re.compile(r"(?<![A-Za-z0-9_\-.:/])(?:\.{1,2}/)*(docs/[A-Za-z0-9_\-./&%]*[A-Za-z0-9_\-/])")
+MENTION_RE = re.compile(r"(?<![A-Za-z0-9_\-.:/])(?:\.{1,2}/)*((?:docs|process)/[A-Za-z0-9_\-./&%]*[A-Za-z0-9_\-/])")
 EXTERNAL = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|#|/|\{|\$|<%)", re.I)
 # Генерируемое и устанавливаемое (скриншоты npm run screenshots:playwright, node_modules) в git не лежит — не висячие.
 GENERATED = re.compile(r"^(artifacts/screenshots/|node_modules/)")

@@ -12,6 +12,7 @@ SCRIPT = os.path.join(HERE, "docs_linkcheck.py")
 D = "docs"
 A, B, NEW = D + "/a.md", D + "/b.md", D + "/new.md"
 GHOST = D + "/specs/ghost.md"
+PROCESS_GHOST = "process/" + "prompts/ghost.md"
 HOST, HOST_X = D + "/host-only", D + "/host-only/x.md"
 
 
@@ -117,11 +118,18 @@ class DocsLinkcheckTest(unittest.TestCase):
         self.assertEqual(self.run_linkcheck().returncode, 0)
 
     def test_process_layer_is_checked(self):
-        self.write("process/prompts/p.md", f"# P\n\nСм. `{GHOST}`.\n")
+        self.write(os.path.join("process", "prompts", "p.md"), f"# P\n\nСм. `{GHOST}`.\n")
         self.commit()
         result = self.run_linkcheck()
         self.assertEqual(result.returncode, 1)
         self.assertIn(GHOST, result.stdout)
+
+    def test_process_path_mention_is_checked(self):
+        self.write(A, f"# A\n\nСм. `{PROCESS_GHOST}`.\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(PROCESS_GHOST, result.stdout)
 
 
 if __name__ == "__main__":
