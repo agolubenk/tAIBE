@@ -110,6 +110,18 @@ def _labels(names) -> list[dict]:
     return [{"name": n} for n in names or [] if isinstance(n, str)]
 
 
+def _mr_sha(mr: dict) -> str:
+    sha = mr.get("sha")
+    if isinstance(sha, str) and sha:
+        return sha
+    refs = mr.get("diff_refs")
+    if isinstance(refs, dict):
+        head = refs.get("head_sha")
+        if isinstance(head, str):
+            return head
+    return ""
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -412,7 +424,7 @@ def _pr_json(ctx: Context, project: dict, mr: dict, wanted: list[str], pipeline_
     if "headRefName" in wanted:
         data["headRefName"] = mr.get("source_branch") or ""
     if "headRefOid" in wanted:
-        data["headRefOid"] = mr.get("sha") or (mr.get("diff_refs") or {}).get("head_sha") or ""
+        data["headRefOid"] = _mr_sha(mr)
     if "baseRefName" in wanted:
         data["baseRefName"] = mr.get("target_branch") or ""
     if "url" in wanted:
@@ -430,7 +442,7 @@ def _pr_json(ctx: Context, project: dict, mr: dict, wanted: list[str], pipeline_
     if "files" in wanted:
         data["files"] = _mr_files(ctx, pid, iid)
     if "statusCheckRollup" in wanted:
-        data["statusCheckRollup"] = _check_runs(ctx, pid, mr.get("sha") or "", pipeline_cache)
+        data["statusCheckRollup"] = _check_runs(ctx, pid, _mr_sha(mr), pipeline_cache)
     if "mergeable" in wanted or "mergeStateStatus" in wanted:
         mergeable, state_status = _mergeable(mr)
         if "mergeable" in wanted:
@@ -610,7 +622,7 @@ def cmd_pr(args) -> int:
         return 0
     if args.pr_cmd == "checks":
         mr = _resolve_mr(ctx, pid, args.number)
-        rollup = _check_runs(ctx, pid, mr.get("sha") or "", pipeline_cache)
+        rollup = _check_runs(ctx, pid, _mr_sha(mr), pipeline_cache)
         items = []
         for check in rollup:
             conclusion = check.get("conclusion")
@@ -795,7 +807,7 @@ def _policy_merge_status(base_url: str, project: str, iid: int) -> tuple[bool, s
 def _pr_merge(ctx: Context, pid: int, project: dict, args) -> int:
     mr = _resolve_mr(ctx, pid, args.number)
     iid = mr["iid"]
-    head_sha = mr.get("sha") or ""
+    head_sha = _mr_sha(mr)
     expected = (args.match_head_commit or "").strip()
     if expected and not (head_sha == expected if len(expected) < 12 else head_sha.startswith(expected)
                          or head_sha == expected):
@@ -991,7 +1003,7 @@ def _pull_rest(project: dict, mr: dict) -> dict:
         "created_at": _iso(mr.get("created_at")),
         "updated_at": _iso(mr.get("updated_at")),
         "html_url": _mr_url(project, mr),
-        "head": {"ref": mr.get("source_branch") or "", "sha": mr.get("sha") or ""},
+        "head": {"ref": mr.get("source_branch") or "", "sha": _mr_sha(mr)},
         "base": {"ref": mr.get("target_branch") or ""},
         "repository_url": project.get("web_url") or "",
         "_owner": owner,

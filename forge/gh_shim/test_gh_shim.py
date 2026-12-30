@@ -27,6 +27,11 @@ MERGED_MR = {
     "merged_at": "2026-12-28T09:00:00.000Z", "closed_at": None,
     "source_branch": "fix/old", "sha": "def456abc789", "changes_count": "1",
 }
+NO_SHA_MR = {
+    **{k: v for k, v in MR.items() if k != "sha"},
+    "iid": 10, "title": "feat: no sha field", "source_branch": "feat/no-sha",
+    "diff_refs": {"head_sha": MR["sha"], "base_sha": "def456abc789"},
+}
 ISSUE = {
     "id": 9001, "iid": 12, "title": "issue title", "description": "issue body",
     "state": "opened", "author": {"username": "bob"}, "labels": ["infra"],
@@ -84,7 +89,7 @@ class FakeGitLab:
                     return self._send(200, items)
                 if len(rest) == 4 and rest[0] == "projects" and rest[2] == "merge_requests":
                     iid = int(rest[3])
-                    for mr in (MR, MERGED_MR):
+                    for mr in (MR, MERGED_MR, NO_SHA_MR):
                         if mr["iid"] == iid:
                             return self._send(200, mr)
                     return self._send(404, {"message": "404 Not found"})
@@ -169,7 +174,7 @@ class FakeGitLab:
                 payload = self._body()
                 fake.writes.append(("PUT", "/".join(rest), payload))
                 if len(rest) == 4 and rest[0] == "projects" and rest[2] == "merge_requests":
-                    for mr in (MR, MERGED_MR):
+                    for mr in (MR, MERGED_MR, NO_SHA_MR):
                         if mr["iid"] == int(rest[3]):
                             updated = {**mr, **{k: v for k, v in payload.items()
                                                 if k in ("title", "description")}}
@@ -179,9 +184,10 @@ class FakeGitLab:
                     return self._send(404, {"message": "404 Not found"})
                 if len(rest) == 5 and rest[0] == "projects" and rest[2] == "merge_requests" \
                         and rest[4] == "merge":
-                    for mr in (MR, MERGED_MR):
+                    for mr in (MR, MERGED_MR, NO_SHA_MR):
                         if mr["iid"] == int(rest[3]):
-                            if payload.get("sha") and payload["sha"] != mr["sha"]:
+                            head = mr.get("sha") or (mr.get("diff_refs") or {}).get("head_sha")
+                            if payload.get("sha") and payload["sha"] != head:
                                 return self._send(409, {"message": "SHA does not match HEAD"})
                             return self._send(200, {**mr, "state": "merged",
                                                     "merged_at": "2026-12-29T12:00:00.000Z"})
@@ -328,6 +334,22 @@ class ShimTest(unittest.TestCase):
                                       "-q", ".[0].name"])
         self.assertEqual(code, 1, err)
         self.assertEqual(out.strip(), "unittest")
+
+    def test_mr_without_sha_field_uses_diff_refs_head_sha(self):
+        code, out, err = self.run_gh(["pr", "view", "10", "--json", "headRefOid,statusCheckRollup"])
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertEqual(data["headRefOid"], MR["sha"])
+        self.assertEqual([c["name"] for c in data["statusCheckRollup"]], ["unittest", "lint"])
+        code, out, err = self.run_gh(["pr", "checks", "10", "--json", "name,bucket"])
+        self.assertEqual(code, 1, err)
+        self.assertEqual({i["name"]: i["bucket"] for i in json.loads(out)},
+                         {"unittest": "pass", "lint": "fail"})
+
+    def test_mr_without_sha_field_merges_with_diff_refs_sha(self):
+        code, out, err = self.run_gh(["pr", "merge", "10", "--match-head-commit", MR["sha"], "--squash"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.gitlab.writes[-1][2]["sha"], MR["sha"])
 
     def test_pr_diff(self):
         code, out, err = self.run_gh(["pr", "diff", "7"])
