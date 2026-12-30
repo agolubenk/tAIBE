@@ -20,7 +20,10 @@ const m = vi.hoisted(() => ({
     taskCount?: number;
   },
   mutate: vi.fn(),
+  reorder: vi.fn(),
   setProject: vi.fn(),
+  cached: null as unknown,
+  queryData: vi.fn(),
 }));
 vi.mock("@dnd-kit/core", async (original) => ({
   ...(await original<typeof import("@dnd-kit/core")>()),
@@ -34,7 +37,18 @@ vi.mock("@/hooks/mutations/task/use-update-task", () => ({
   useUpdateTask: () => ({ mutate: m.mutate }),
 }));
 vi.mock("@/store/project", () => ({
-  default: () => ({ setProject: m.setProject }),
+  default: () => ({ project: m.cached, setProject: m.setProject }),
+}));
+vi.mock("@/components/kanban-board/use-board-reorder", () => ({
+  useBoardReorder: () => ({ mutate: m.reorder, isPending: false }),
+}));
+vi.mock("@tanstack/react-query", () => ({
+  useQueryClient: () => ({
+    getQueryData: () => m.cached,
+    getQueryState: () => undefined,
+    setQueryData: m.queryData,
+    invalidateQueries: vi.fn(),
+  }),
 }));
 vi.mock("./task-row", () => ({ default: () => null }));
 vi.mock("../bulk-selection/bulk-toolbar", () => ({ default: () => null }));
@@ -120,4 +134,55 @@ it("blocks archive-all during pagination or errors, including an already-open co
   act(() => m.archive.onConfirm?.());
   expect(m.mutate).toHaveBeenCalledTimes(2);
   expect(m.setProject).toHaveBeenCalledOnce();
+});
+
+it("moves filtered list tasks in canonical state and sends one reorder", () => {
+  const columns = [
+    {
+      id: "todo",
+      slug: "todo",
+      name: "To do",
+      tasks: [
+        { id: "b", status: "todo", position: 0 },
+        { id: "hidden", status: "todo", position: 1 },
+        { id: "d", status: "todo", position: 2 },
+      ],
+    },
+  ];
+  const canonical = {
+    id: "p",
+    workspaceId: "w",
+    slug: "p",
+    columns,
+    plannedTasks: [],
+    archivedTasks: [],
+  } as unknown as ProjectWithTasks;
+  m.cached = canonical;
+  const filtered = {
+    ...canonical,
+    columns: [
+      {
+        ...columns[0],
+        tasks: columns[0].tasks.filter((task) => task.id !== "hidden"),
+      },
+    ],
+  } as unknown as ProjectWithTasks;
+  render(<ListView project={filtered} />);
+  act(() =>
+    m.props.onDragEnd?.({
+      active: { id: "d" },
+      over: { id: "b" },
+    } as DragEndEvent),
+  );
+  const saved = m.setProject.mock.calls[0]?.[0] as ProjectWithTasks;
+  expect(
+    saved.columns[0].tasks.map((task) => `${task.id}:${task.position}`),
+  ).toEqual(["d:0", "b:1", "hidden:2"]);
+  expect(m.queryData).toHaveBeenCalledWith(["tasks", "p"], saved);
+  expect(m.reorder).toHaveBeenCalledOnce();
+  expect(m.reorder.mock.calls[0][0].tasks).toEqual([
+    { id: "d", position: 0 },
+    { id: "b", position: 1 },
+    { id: "hidden", position: 2 },
+  ]);
 });
