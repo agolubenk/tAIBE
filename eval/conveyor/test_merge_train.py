@@ -215,6 +215,19 @@ class MergeTrainTest(unittest.TestCase):
         self.assertEqual(out["local_checks"][0]["result"]["ok"], False)
 
 
+class RunGhTest(unittest.TestCase):
+    def run_gh(self, code, out, err):
+        done = mock.Mock(returncode=code, stdout=out, stderr=err)
+        with mock.patch.object(merge_train.subprocess, "run", return_value=done):
+            return merge_train.run_gh(["pr", "view", "1"])
+
+    def test_a_hint_on_stderr_does_not_break_the_answer(self):
+        self.assertEqual(self.run_gh(0, "{}", "hint: use gh event listen"), (0, "{}"))
+
+    def test_a_failure_keeps_the_reason(self):
+        self.assertEqual(self.run_gh(1, "", "not found"), (1, "not found"))
+
+
 class RecordTest(unittest.TestCase):
     def test_record_merge_puts_check_item(self):
         with mock.patch.object(merge_train, "_queue_put", return_value={"ok": True}) as put:
