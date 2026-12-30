@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """forge gh-shim — read-only совместимость `gh` (вариант A из docs/specs/taibe-forge-gh-shim.md).
 
-Первый срез: только чтение — `gh pr view/list/checks/diff`, `gh issue list/view`, `gh run list/view`,
-`gh repo view`, `gh api` (GET нужных маршрутов) и `gh auth status`. Пишущие команды (`pr merge/comment/close`,
-`issue comment`, `run rerun`) — второй срез, здесь честный отказ с кодом 2.
+Чтение: `gh pr view/list/checks/diff`, `gh issue list/view`, `gh run list/view`, `gh repo view`,
+`gh api` (GET нужных маршрутов), `gh auth status`. Запись: `pr comment/edit/create/close/merge`
+(`merge` — с проверкой head SHA и, если задан `FORGE_POLICY_URL`, допуска политики апрувов P2),
+`issue comment`. `gh api` пишущие методы и `run rerun` — не поддерживаются (код 2).
 
 Конфигурация — только из окружения:
   FORGE_GITLAB_URL   адрес GitLab (или GITLAB_URL); по умолчанию http://localhost:8929
@@ -11,6 +12,8 @@
   GH_REPO / FORGE_PROJECT   репозиторий `owner/repo` по умолчанию (иначе — из git remote origin)
   FORGE_TARGET_NAMESPACE    если проект в GitLab лежит в другом namespace: `owner/repo` → `ns/repo`
   FORGE_REPO_MAP            точечная карта `owner/repo=group/project,...`
+  FORGE_POLICY_URL          адрес HTTP API политики (forge/policy/server.py): `pr merge` спрашивает
+                            `/merge-status?project=&mr=` и не вливает без допуска
 
 В ответах повторяются поля GitHub, которые читают потребители (Нерв, очередь, хуки, консилиум):
 `headRefOid`, `headRefName`, `baseRefName`, `labels`, `statusCheckRollup`, `mergeable`, `mergeStateStatus`,
@@ -122,6 +125,43 @@ class GitLab:
         req = urllib.request.Request(url, method="GET")
         if self.token:
             req.add_header("PRIVATE-TOKEN", self.token)
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                raw = resp.read(MAX_RESPONSE + 1)
+        except urllib.error.HTTPError as e:
+            body = e.read(512)
+            message = ""
+            try:
+                parsed = json.loads(body.decode("utf-8"))
+                if isinstance(parsed, dict):
+                    message = str(parsed.get("message") or parsed.get("error") or "")
+            except (UnicodeDecodeError, ValueError):
+                pass
+            raise ApiError(e.code, message[:200])
+        except (urllib.error.URLError, OSError):
+            raise ShimError(f"gitlab unreachable: {self.base_url}")
+        if len(raw) > MAX_RESPONSE:
+            raise ShimError("gitlab response too large")
+        if not raw:
+            return None
+        try:
+            return json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
+            raise ShimError("bad gitlab response")
+
+    def write(self, method: str, path: str, payload=None, params=None) -> object:
+        method = method.upper()
+        if method not in ("POST", "PUT", "PATCH", "DELETE"):
+            raise ShimError(f"unsupported write method: {method}", code=2)
+        url = f"{self.base_url}/api/v4{path}"
+        if params:
+            url += "?" + urllib.parse.urlencode(params, doseq=True)
+        data = json.dumps(payload).encode("utf-8") if payload is not None else None
+        req = urllib.request.Request(url, data=data, method=method)
+        if self.token:
+            req.add_header("PRIVATE-TOKEN", self.token)
+        if data is not None:
+            req.add_header("Content-Type", "application/json")
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 raw = resp.read(MAX_RESPONSE + 1)
@@ -589,6 +629,49 @@ def cmd_pr(args) -> int:
         if any(item["bucket"] == "pending" for item in items):
             return 8
         return 0
+    if args.pr_cmd == "comment":
+        mr = _resolve_mr(ctx, pid, args.number)
+        note = ctx.gitlab.write("POST", f"/projects/{pid}/merge_requests/{mr['iid']}/notes",
+                                {"body": _read_body(args)})
+        url = (note or {}).get("web_url") if isinstance(note, dict) else None
+        print(url or _mr_url(project, mr))
+        return 0
+    if args.pr_cmd == "edit":
+        mr = _resolve_mr(ctx, pid, args.number)
+        payload: dict = {}
+        if args.title is not None:
+            payload["title"] = args.title
+        if args.body is not None or args.body_file:
+            payload["description"] = _read_body(args)
+        if not payload:
+            raise ShimError("nothing to edit: pass --title or --body", code=2)
+        updated = ctx.gitlab.write("PUT", f"/projects/{pid}/merge_requests/{mr['iid']}", payload)
+        print(_mr_url(project, updated if isinstance(updated, dict) else mr))
+        return 0
+    if args.pr_cmd == "create":
+        head = args.head or _current_branch()
+        if not head or head == "HEAD":
+            raise ShimError("no --head and current git branch is unknown", code=2)
+        base = args.base or project.get("default_branch") or "main"
+        title = args.title
+        if args.draft and not title.lower().startswith("draft"):
+            title = "Draft: " + title
+        body = _read_body(args) if (args.body is not None or args.body_file) else ""
+        created = ctx.gitlab.write("POST", f"/projects/{pid}/merge_requests", {
+            "source_branch": head, "target_branch": base, "title": title, "description": body,
+        })
+        print(_mr_url(project, created if isinstance(created, dict) else {}))
+        return 0
+    if args.pr_cmd == "close":
+        mr = _resolve_mr(ctx, pid, args.number)
+        if args.comment:
+            ctx.gitlab.write("POST", f"/projects/{pid}/merge_requests/{mr['iid']}/notes",
+                             {"body": args.comment})
+        ctx.gitlab.write("PUT", f"/projects/{pid}/merge_requests/{mr['iid']}", {"state_event": "close"})
+        print(f"Closed pull request #{mr['iid']}")
+        return 0
+    if args.pr_cmd == "merge":
+        return _pr_merge(ctx, pid, project, args)
     raise ShimError("unsupported pr subcommand", code=2)
 
 
@@ -663,6 +746,80 @@ def _note_json(note: dict) -> dict:
             "html_url": note.get("web_url") or ""}
 
 
+def _current_branch() -> str:
+    try:
+        return subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True,
+                              timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def _read_body(args) -> str:
+    body_file = getattr(args, "body_file", "")
+    if body_file:
+        try:
+            with open(body_file, encoding="utf-8") as f:
+                return f.read()
+        except OSError as e:
+            raise ShimError(f"cannot read body file: {e}", code=2)
+    body = getattr(args, "body", None)
+    if body is None:
+        raise ShimError("--body or --body-file is required", code=2)
+    return body
+
+
+def _policy_merge_status(base_url: str, project: str, iid: int) -> tuple[bool, str]:
+    url = (f"{base_url.rstrip('/')}/merge-status?project={urllib.parse.quote(project, safe='')}"
+           f"&mr={iid}")
+    try:
+        with urllib.request.urlopen(url, timeout=15) as resp:
+            body = json.loads(resp.read(1 << 20).decode("utf-8") or "{}")
+    except (urllib.error.URLError, OSError, ValueError, UnicodeDecodeError):
+        raise ShimError("policy server unreachable: set FORGE_POLICY_URL correctly or unset it")
+    status = body.get("status") if isinstance(body, dict) else None
+    if not isinstance(status, dict):
+        return False, "policy answer has no status"
+    if status.get("eligible"):
+        return True, ""
+    reasons = status.get("reasons") or ["not eligible"]
+    return False, "; ".join(str(r) for r in reasons)
+
+
+def _pr_merge(ctx: Context, pid: int, project: dict, args) -> int:
+    mr = _resolve_mr(ctx, pid, args.number)
+    iid = mr["iid"]
+    head_sha = mr.get("sha") or ""
+    expected = (args.match_head_commit or "").strip()
+    if expected and not (head_sha == expected if len(expected) < 12 else head_sha.startswith(expected)
+                         or head_sha == expected):
+        raise ShimError(f"head sha of MR !{iid} is {head_sha}, expected {expected}")
+    if args.rebase:
+        raise ShimError("--rebase is not supported by GitLab merge API", code=2)
+    policy_url = os.environ.get("FORGE_POLICY_URL", "").strip()
+    if policy_url:
+        project_path = project.get("path_with_namespace") or ctx.repo
+        allowed, reason = _policy_merge_status(policy_url, project_path, iid)
+        if not allowed:
+            raise ShimError(f"merge blocked by policy: {reason}")
+    payload: dict = {"sha": head_sha}
+    if args.squash:
+        payload["squash"] = True
+    if args.delete_branch:
+        payload["should_remove_source_branch"] = True
+    message = (args.subject or args.body or "").strip()
+    if message:
+        key = "squash_commit_message" if args.squash else "merge_commit_message"
+        payload[key] = message
+        if args.subject:
+            payload["merge_commit_message"] = args.subject
+    merged = ctx.gitlab.write("PUT", f"/projects/{pid}/merge_requests/{iid}/merge", payload)
+    if not isinstance(merged, dict) or merged.get("state") != "merged":
+        state = merged.get("state") if isinstance(merged, dict) else "?"
+        raise ShimError(f"MR !{iid} was not merged (state {state})")
+    print(f"Merged pull request #{iid}")
+    return 0
+
+
 def cmd_issue(args) -> int:
     ctx = Context(args.repo)
     pid = ctx.project_id()
@@ -688,6 +845,12 @@ def cmd_issue(args) -> int:
             _emit(_issue_json(ctx, project, issue, fields), args.jq)
         else:
             print(f"{issue.get('title', '')}\n#{iid} {issue.get('state')}\n{issue.get('web_url', '')}")
+        return 0
+    if args.issue_cmd == "comment":
+        iid = int(str(args.number).strip().lstrip("#"))
+        note = ctx.gitlab.write("POST", f"/projects/{pid}/issues/{iid}/notes", {"body": _read_body(args)})
+        url = (note or {}).get("web_url") if isinstance(note, dict) else None
+        print(url or f"{project.get('web_url', '').rstrip('/')}/-/issues/{iid}")
         return 0
     raise ShimError("unsupported issue subcommand", code=2)
 
@@ -869,6 +1032,39 @@ def build_parser() -> argparse.ArgumentParser:
         sub = pr_cmds.add_parser(name, parents=[common])
         sub.add_argument("number", nargs="?")
 
+    pr_comment = pr_cmds.add_parser("comment", parents=[common])
+    pr_comment.add_argument("number", nargs="?")
+    pr_comment.add_argument("--body", "-b", default=None)
+    pr_comment.add_argument("--body-file", "-F", default="")
+
+    pr_edit = pr_cmds.add_parser("edit", parents=[common])
+    pr_edit.add_argument("number")
+    pr_edit.add_argument("--title", "-t", default=None)
+    pr_edit.add_argument("--body", "-b", default=None)
+    pr_edit.add_argument("--body-file", "-F", default="")
+
+    pr_create = pr_cmds.add_parser("create", parents=[common])
+    pr_create.add_argument("--title", "-t", required=True)
+    pr_create.add_argument("--body", "-b", default=None)
+    pr_create.add_argument("--body-file", "-F", default="")
+    pr_create.add_argument("--base", "-B", default="")
+    pr_create.add_argument("--head", "-H", default="")
+    pr_create.add_argument("--draft", "-d", action="store_true")
+
+    pr_close = pr_cmds.add_parser("close", parents=[common])
+    pr_close.add_argument("number")
+    pr_close.add_argument("--comment", "-c", default="")
+
+    pr_merge = pr_cmds.add_parser("merge", parents=[common])
+    pr_merge.add_argument("number")
+    pr_merge.add_argument("--match-head-commit", default="")
+    pr_merge.add_argument("--squash", "-s", action="store_true")
+    pr_merge.add_argument("--merge", "-m", action="store_true")
+    pr_merge.add_argument("--rebase", "-r", action="store_true")
+    pr_merge.add_argument("--delete-branch", "-d", action="store_true")
+    pr_merge.add_argument("--subject", "-t", default="")
+    pr_merge.add_argument("--body", "-b", default="")
+
     issue = groups.add_parser("issue")
     issue_cmds = issue.add_subparsers(dest="issue_cmd", required=True)
     issue_list = issue_cmds.add_parser("list", parents=[common])
@@ -879,6 +1075,10 @@ def build_parser() -> argparse.ArgumentParser:
     issue_list.add_argument("--search", "-S", type=str, default="")
     issue_view = issue_cmds.add_parser("view", parents=[common])
     issue_view.add_argument("number")
+    issue_comment = issue_cmds.add_parser("comment", parents=[common])
+    issue_comment.add_argument("number")
+    issue_comment.add_argument("--body", "-b", default=None)
+    issue_comment.add_argument("--body-file", "-F", default="")
 
     run = groups.add_parser("run")
     run_cmds = run.add_subparsers(dest="run_cmd", required=True)

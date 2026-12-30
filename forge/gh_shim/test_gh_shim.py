@@ -40,6 +40,7 @@ class FakeGitLab:
     def __init__(self, token="fake-token"):
         self.token = token
         self.requests: list[str] = []
+        self.writes: list[tuple] = []
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -134,8 +135,97 @@ class FakeGitLab:
                     ])
                 return self._send(404, {"message": "404 Not found"})
 
+            def _body(self):
+                length = int(self.headers.get("Content-Length", "0") or 0)
+                return json.loads(self.rfile.read(length) or b"{}") if length else {}
+
+            def do_POST(self):  # noqa: N802
+                if self.headers.get("PRIVATE-TOKEN") != fake.token:
+                    return self._send(401, {"message": "401 Unauthorized"})
+                parts = [urllib.parse.unquote(p) for p in urllib.parse.urlsplit(self.path).path.split("/") if p]
+                rest = parts[2:] if parts[:2] == ["api", "v4"] else parts
+                payload = self._body()
+                fake.writes.append(("POST", "/".join(rest), payload))
+                if len(rest) == 5 and rest[0] == "projects" and rest[2] == "merge_requests" \
+                        and rest[4] == "notes":
+                    return self._send(201, {"id": 70, "body": payload.get("body"),
+                                            "web_url": "http://gitlab/forge/taibe/-/merge_requests/7#note_70"})
+                if len(rest) == 3 and rest[0] == "projects" and rest[2] == "merge_requests":
+                    return self._send(201, {**MR, "iid": 9, "title": payload.get("title", ""),
+                                            "source_branch": payload.get("source_branch"),
+                                            "target_branch": payload.get("target_branch"),
+                                            "description": payload.get("description", ""),
+                                            "web_url": "http://gitlab/forge/taibe/-/merge_requests/9"})
+                if len(rest) == 5 and rest[0] == "projects" and rest[2] == "issues" and rest[4] == "notes":
+                    return self._send(201, {"id": 80, "body": payload.get("body"),
+                                            "web_url": "http://gitlab/forge/taibe/-/issues/12#note_80"})
+                return self._send(404, {"message": "404 Not found"})
+
+            def do_PUT(self):  # noqa: N802
+                if self.headers.get("PRIVATE-TOKEN") != fake.token:
+                    return self._send(401, {"message": "401 Unauthorized"})
+                parts = [urllib.parse.unquote(p) for p in urllib.parse.urlsplit(self.path).path.split("/") if p]
+                rest = parts[2:] if parts[:2] == ["api", "v4"] else parts
+                payload = self._body()
+                fake.writes.append(("PUT", "/".join(rest), payload))
+                if len(rest) == 4 and rest[0] == "projects" and rest[2] == "merge_requests":
+                    for mr in (MR, MERGED_MR):
+                        if mr["iid"] == int(rest[3]):
+                            updated = {**mr, **{k: v for k, v in payload.items()
+                                                if k in ("title", "description")}}
+                            if payload.get("state_event") == "close":
+                                updated["state"] = "closed"
+                            return self._send(200, updated)
+                    return self._send(404, {"message": "404 Not found"})
+                if len(rest) == 5 and rest[0] == "projects" and rest[2] == "merge_requests" \
+                        and rest[4] == "merge":
+                    for mr in (MR, MERGED_MR):
+                        if mr["iid"] == int(rest[3]):
+                            if payload.get("sha") and payload["sha"] != mr["sha"]:
+                                return self._send(409, {"message": "SHA does not match HEAD"})
+                            return self._send(200, {**mr, "state": "merged",
+                                                    "merged_at": "2026-12-29T12:00:00.000Z"})
+                    return self._send(404, {"message": "404 Not found"})
+                return self._send(404, {"message": "404 Not found"})
+
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
         self.server.daemon_threads = True
+        self.port = self.server.server_address[1]
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    @property
+    def url(self):
+        return f"http://127.0.0.1:{self.port}"
+
+    def close(self):
+        self.server.shutdown()
+        self.server.server_close()
+
+
+class FakePolicy:
+    def __init__(self, eligible=True, reasons=()):
+        payload = {"ok": True, "status": {"eligible": eligible, "reasons": list(reasons)}}
+        body = json.dumps(payload).encode("utf-8")
+        seen = {}
+
+        class Handler(BaseHTTPRequestHandler):
+            timeout = 10
+
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):  # noqa: N802
+                seen["path"] = self.path
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.seen = seen
         self.port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -308,9 +398,11 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("read-only", err)
 
-    def test_pr_merge_not_in_read_only_slice(self):
-        code, _, _ = self.run_gh(["pr", "merge", "7"])
+    def test_pr_merge_rebase_refused(self):
+        code, _, err = self.run_gh(["pr", "merge", "7", "--rebase"])
         self.assertEqual(code, 2)
+        self.assertIn("--rebase", err)
+        self.assertEqual(self.gitlab.writes, [])
 
     def test_repo_map_and_namespace_fallback(self):
         os.environ["FORGE_REPO_MAP"] = "agolubenk/taibe=forge/taibe"
@@ -324,6 +416,82 @@ class ShimTest(unittest.TestCase):
         code, _, err = self.run_gh(["repo", "view", "--json", "nameWithOwner"])
         self.assertEqual(code, 1)
         self.assertIn("not found", err)
+
+    def test_pr_comment(self):
+        code, out, err = self.run_gh(["pr", "comment", "7", "--body", "looks good"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("#note_70", out)
+        method, path, payload = self.gitlab.writes[-1]
+        self.assertEqual((method, path), ("POST", "projects/101/merge_requests/7/notes"))
+        self.assertEqual(payload["body"], "looks good")
+
+    def test_pr_create(self):
+        code, out, err = self.run_gh(["pr", "create", "--title", "feat: new", "--body", "desc",
+                                      "--head", "feat/new", "--base", "board-agents", "--draft"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("/merge_requests/9", out)
+        method, path, payload = self.gitlab.writes[-1]
+        self.assertEqual((method, path), ("POST", "projects/101/merge_requests"))
+        self.assertEqual(payload["source_branch"], "feat/new")
+        self.assertEqual(payload["target_branch"], "board-agents")
+        self.assertEqual(payload["title"], "Draft: feat: new")
+        self.assertEqual(payload["description"], "desc")
+
+    def test_pr_edit_and_close(self):
+        code, _, err = self.run_gh(["pr", "edit", "7", "--title", "new title"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.gitlab.writes[-1][2], {"title": "new title"})
+        code, out, err = self.run_gh(["pr", "close", "7", "--comment", "closing"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("Closed pull request #7", out)
+        self.assertEqual(self.gitlab.writes[-2][1], "projects/101/merge_requests/7/notes")
+        self.assertEqual(self.gitlab.writes[-1][2], {"state_event": "close"})
+
+    def test_issue_comment(self):
+        code, out, err = self.run_gh(["issue", "comment", "12", "--body", "note"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("#note_80", out)
+        self.assertEqual(self.gitlab.writes[-1][2], {"body": "note"})
+
+    def test_pr_merge_squash_matches_head(self):
+        code, out, err = self.run_gh(["pr", "merge", "7", "--squash",
+                                      "--match-head-commit", "abc123def456", "--subject", "feat: demo"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("Merged pull request #7", out)
+        method, path, payload = self.gitlab.writes[-1]
+        self.assertEqual((method, path), ("PUT", "projects/101/merge_requests/7/merge"))
+        self.assertEqual(payload["sha"], "abc123def456")
+        self.assertTrue(payload["squash"])
+        self.assertEqual(payload["squash_commit_message"], "feat: demo")
+
+    def test_pr_merge_head_mismatch_refused(self):
+        code, _, err = self.run_gh(["pr", "merge", "7", "--match-head-commit", "deadbeefdeadbeef"])
+        self.assertEqual(code, 1)
+        self.assertIn("expected deadbeefdeadbeef", err)
+        self.assertEqual(self.gitlab.writes, [])
+
+    def test_pr_merge_blocked_by_policy(self):
+        policy = FakePolicy(eligible=False, reasons=["0/1 approvals required"])
+        try:
+            os.environ["FORGE_POLICY_URL"] = policy.url
+            code, _, err = self.run_gh(["pr", "merge", "7"])
+        finally:
+            policy.close()
+            os.environ.pop("FORGE_POLICY_URL", None)
+        self.assertEqual(code, 1)
+        self.assertIn("blocked by policy", err)
+        self.assertIn("0/1 approvals required", err)
+        self.assertEqual(self.gitlab.writes, [])
+
+    def test_pr_merge_allowed_by_policy(self):
+        policy = FakePolicy(eligible=True)
+        try:
+            os.environ["FORGE_POLICY_URL"] = policy.url
+            code, _, err = self.run_gh(["pr", "merge", "7"])
+        finally:
+            policy.close()
+            os.environ.pop("FORGE_POLICY_URL", None)
+        self.assertEqual(code, 0, err)
 
     def test_jq_each(self):
         value = [{"name": "a"}, {"name": "b"}]
