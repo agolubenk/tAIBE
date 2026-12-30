@@ -170,9 +170,9 @@ export default function TaskRelations({
     if (!projectData) return new Set<string>();
     if ("columns" in projectData && Array.isArray(projectData.columns)) {
       return new Set(
-        (projectData.columns as Array<{ id: string; isFinal?: boolean }>)
+        (projectData.columns as Array<{ slug: string; isFinal?: boolean }>)
           .filter((col) => col.isFinal)
-          .map((col) => col.id),
+          .map((col) => col.slug),
       );
     }
     return new Set<string>();
@@ -183,10 +183,10 @@ export default function TaskRelations({
     if (!projectData) return icons;
     if ("columns" in projectData && Array.isArray(projectData.columns)) {
       for (const col of projectData.columns as Array<{
-        id: string;
+        slug: string;
         icon?: string | null;
       }>) {
-        icons.set(col.id, col.icon);
+        icons.set(col.slug, col.icon);
       }
     }
     return icons;
@@ -405,7 +405,7 @@ export default function TaskRelations({
                           >
                             {getColumnIcon(
                               item.status,
-                              false,
+                              finalStatusSlugs.has(item.status),
                               columnIconBySlug.get(item.status),
                             )}
                             <span className="text-xs text-muted-foreground shrink-0 font-mono">
