@@ -82,11 +82,9 @@ export function ModelChainSection({
 
   const onRemove = () => {
     if (!target) return;
-    save(toChainPatch(chain.filter((point) => point !== target)), () => {
-      setDialog(null);
-      // The row that held the focus is gone.
-      addRef.current?.focus();
-    });
+    save(toChainPatch(chain.filter((point) => point !== target)), () =>
+      setDialog(null),
+    );
   };
 
   return (
@@ -169,6 +167,8 @@ export function ModelChainSection({
         confirmLabel={t("common:actions.remove")}
         pending={saving}
         onConfirm={onRemove}
+        // The row that held the focus is gone.
+        finalFocus={() => addRef.current ?? true}
       />
     </SettingsSection>
   );

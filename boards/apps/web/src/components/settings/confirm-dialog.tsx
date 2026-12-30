@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   AlertDialog,
@@ -26,6 +26,7 @@ type ConfirmDialogProps = {
   // scrolls and the footer stays on screen.
   bodyClassName?: string;
   confirmDisabled?: boolean;
+  finalFocus?: ComponentProps<typeof AlertDialogContent>["finalFocus"];
 };
 
 export function ConfirmDialog({
@@ -41,12 +42,13 @@ export function ConfirmDialog({
   children,
   bodyClassName,
   confirmDisabled = false,
+  finalFocus,
 }: ConfirmDialogProps) {
   const { t } = useTranslation();
 
   return (
     <AlertDialog open={open} onOpenChange={onOpenChange}>
-      <AlertDialogContent>
+      <AlertDialogContent finalFocus={finalFocus}>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           {description ? (
