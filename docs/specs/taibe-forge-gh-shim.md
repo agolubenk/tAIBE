@@ -1,8 +1,9 @@
 # tAIBE Forge — оценка gh-шима (FORGE-7)
 
-> **Статус (2026-12-28):** 🔍 разобрано (FORGE-7): оценка спроса и объёма, кода нет. Спека Forge —
-> [`taibe-forge.md`](taibe-forge.md), план P1 — [`taibe-forge-p1.md`](taibe-forge-p1.md); матрица паритета
-> GitHub → GitLab CE — FORGE-2 (PR #1020).
+> **Статус (2026-12-30):** 🔶 первый срез варианта A (только чтение) готов — `forge/gh_shim/gh_shim.py` и тесты:
+> `pr view/list/checks/diff`, `issue list/view`, `run list/view`, `repo view`, `api` (GET comments/pulls), `auth status`,
+> простой `--jq`; пишущие команды — второй срез. Спека Forge — [`taibe-forge.md`](taibe-forge.md), план P1 —
+> [`taibe-forge-p1.md`](taibe-forge-p1.md); матрица паритета GitHub → GitLab CE — FORGE-2 (PR #1020).
 
 ## Вопрос
 
@@ -66,6 +67,16 @@
 Гарантировать запуск `uses:`-экшенов (маркетплейс, JS-раннеры, контексты `github.*`, expressions, матрицы, кэши) —
 значит написать свой раннер и совместимость с экосистемой; месяцы работы и постоянный дрейф. У нас 8 workflow и 10
 действий — переписать на `.gitlab-ci.yml` в P3 (FORGE-6) дешевле.
+
+## Первый срез (30.12, до стенда)
+
+`forge/gh_shim/gh_shim.py` (stdlib, тесты — `forge/gh_shim/test_gh_shim.py` против фейкового GitLab) — вариант A,
+только чтение: `pr view/list/checks/diff`, `issue list/view`, `run list/view`, `repo view`, `api` (GET
+`repos/{o}/{r}/issues/{n}/comments` и `repos/{o}/{r}/pulls`), `auth status`. Отдаёт поля GitHub, которые читают
+живые потребители (`headRefOid`, `headRefName`, `baseRefName`, `labels`, `statusCheckRollup`, `mergeable`,
+`mergeStateStatus`, `files`, `state`/`mergedAt`/`closedAt`, `changedFiles`), понимает `--json`, `-q/--jq` простыми
+путями и `-R/--repo`. Пишущие команды (`pr merge/comment/close`, `issue comment`, `run rerun`) — второй срез; мёрж
+обязан идти через политику апрувов P2. Как ставить и переменные — [`forge/README.md`](../../forge/README.md).
 
 ## Вердикт и рекомендация
 

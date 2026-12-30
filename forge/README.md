@@ -469,6 +469,30 @@ docker exec forge-runner gitlab-runner register --non-interactive `
 Джобы `checks:repo`, `layer:verdicts` и `boards:lint` просят полную историю (`GIT_DEPTH: 0`); джоб
 `boards:api-integration` поднимает `postgres:16` сервисом и форвардит 55432 → 5432 (гард тестов не пускает 5432).
 
+## gh-шим, первый срез (FORGE-7, только чтение)
+
+`forge/gh_shim/gh_shim.py` — тонкий `gh` поверх GitLab REST (вариант A из
+[`docs/specs/taibe-forge-gh-shim.md`](../docs/specs/taibe-forge-gh-shim.md)): те же подкоманды и поля JSON, которые
+читают Нерв, очередь, хуки и консилиум. Пока только чтение — `pr view/list/checks/diff`, `issue list/view`,
+`run list/view`, `repo view`, `api` (GET `…/issues/{n}/comments` и `…/pulls`), `auth status`. Пишущие команды
+(`pr merge/comment/close`, `issue comment`, `run rerun`) — второй срез, сейчас честный отказ с кодом 2.
+
+```bash
+export FORGE_GITLAB_URL=https://gitlab.example FORGE_TOKEN=<pat> GH_REPO=forge/taibe
+./forge/gh_shim/gh pr list --state open --json number,headRefOid,headRefName,labels
+# чтобы звать привычным именем на время пилота — отдельная папка впереди PATH
+mkdir -p ~/.local/share/forge-shim && ln -sf "$PWD/forge/gh_shim/gh" ~/.local/share/forge-shim/gh
+PATH="$HOME/.local/share/forge-shim:$PATH" gh pr view 7 --json state,statusCheckRollup
+python3 -m unittest discover -s forge/gh_shim -p 'test_*.py'
+```
+
+Переменные: `FORGE_GITLAB_URL` (или `GITLAB_URL`), `FORGE_TOKEN` / `GH_TOKEN` / `GITLAB_TOKEN`, `GH_REPO` /
+`FORGE_PROJECT` (иначе — из `git remote origin`), `FORGE_TARGET_NAMESPACE` (проект в GitLab в другом namespace:
+`owner/repo` → `ns/repo`) и `FORGE_REPO_MAP` (`owner/repo=group/project,…`). `--jq/-q` понимает простые пути
+(`.field`, `.a.b`, `.[0]`, `.[]`). Поля GitHub собираются из GitLab: PR = MR, `headRefOid` = `sha` MR,
+`statusCheckRollup` = джобы последнего пайплайна головы (`success`→`SUCCESS`, `failed`→`FAILURE`), `files` = список
+изменённых файлов MR, `mergeable`/`mergeStateStatus` — по `detailed_merge_status`, `run` = пайплайн.
+
 ## Ограничения и известные риски
 
 - **8 ГБ — режим экономии.** Отключены встроенные Prometheus/monitoring, registry и Pages; Puma 2 воркера,
