@@ -290,6 +290,13 @@ def _cloud_capacity_error(message):
     return any(part in low for part in ("cloud machine", "couldn't start", "could not start", "128 of 128", "are using"))
 
 
+def _infra_retries_left(cfg, it):
+    """Has this item free infra retries left? Spawns that did not count as attempts are its infra retries."""
+    max_attempts = int((cfg.get("cycle") or {}).get("max_attempts") or 3)
+    spent = int(it.get("spawns") or 0) - int(it.get("attempts") or 0)
+    return spent < max_attempts
+
+
 def thread_body(cfg, project_id, item, prompt, cycle, attempt, machine, spawn=0):
     rid = "conveyor-%s-c%d-s%d-a%d" % (
         hashlib.sha1(item["key"].encode("utf-8")).hexdigest()[:10], int(cycle), int(spawn), int(attempt))
@@ -467,14 +474,16 @@ class Ticker:
         else:
             raw_sec = (self.cfg.get("cycle") or {}).get("infra_fail_max_sec")
             infra_sec = float(300 if raw_sec is None else raw_sec)
-            if status == "failed" and elapsed is not None and elapsed <= infra_sec and msg_count <= 5:
-                self._requeue_infra(it, "инфра-сбой потока (failed за %d с, сообщений %d) — попытка не потрачена"
-                                    % (int(elapsed), msg_count), out)
-                return
             why = "поток упал (failed)" if status == "failed" else "поток завершился (%s) без CONVEYOR_RESULT" % status
             adopted = None if it.get("review_state") == "fail" else match_pr(self._open_pr_list(), it["key"])
             if adopted:
                 self._adopt_pr(it, adopted, out, attempt_outcome="pr", attempt_note="PR найден сверкой")
+                return
+            early = elapsed is not None and elapsed <= infra_sec
+            silent = msg_count == 0 and status in ("idle", "archived")
+            if early and (silent or (status == "failed" and msg_count <= 5)) and _infra_retries_left(self.cfg, it):
+                self._requeue_infra(it, "инфра-сбой потока (%s за %d с, сообщений %d) — попытка не потрачена"
+                                    % (status, int(elapsed), msg_count), out)
                 return
             self._requeue(it, why, out)
 
