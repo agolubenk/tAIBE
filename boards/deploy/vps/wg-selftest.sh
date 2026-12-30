@@ -124,6 +124,17 @@ EOF
 }
 # phone was added in full mode: it is a full-tunnel peer and stays away from the host.
 grep -qx "phone 10.77.0.3" /etc/wireguard/t-boards-restricted || fail "wg-setup.sh full: $k2 is not restricted (OPS-85)"
+# OPS-157: метка занята другим ключом — отказ; запрет привязан к адресу пира, а не к метке.
+k3=CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC=
+if bash /kit/wg-setup.sh "$k3" phone split >/tmp/out 2>&1; then
+  fail "wg-setup.sh accepted label phone with a new key (OPS-157)"
+fi
+grep -q "СТОП" /tmp/out || fail "busy label: no reason given"
+grep -qx "phone 10.77.0.3" /etc/wireguard/t-boards-restricted || fail "busy label dropped the peer restriction (OPS-157)"
+[ "$(grep -c "^\[Peer\]" /etc/wireguard/wg0.conf)" = 2 ] || fail "busy label added a peer"
+setup "$k2" renamed split
+grep -q " 10.77.0.3$" /etc/wireguard/t-boards-restricted && fail "split re-run did not lift the restriction by address (OPS-157)"
+setup "$k2" phone full
 iptables -S TB-WG | tail -n +2 >/tmp/chain
 chain 10.77.0.2 37702 10.77.0.3 | diff - /tmp/chain || fail "forwarding chain differs"
 # install.sh warns while the rules disagree with .env or with the app address; its own check runs here.
