@@ -81,6 +81,16 @@ class MergeTrainTest(unittest.TestCase):
         self.assertIn("--match-head-commit", merge_calls[0])
         self.assertIn("sha2", merge_calls[0])
 
+    def test_skips_prs_targeting_another_base_branch(self):
+        fake = FakeGh([pr(3, baseRefName="main"), pr(4, baseRefName="board-agents")])
+        out = merge_train.merge_train(CFG, runner=fake, log=lambda *a: None)
+        self.assertEqual(out["merged"], [4])
+        self.assertEqual(out["skipped"][0]["pr"], 3)
+        self.assertIn("main", out["skipped"][0]["why"])
+        merge_calls = [c for c in fake.calls if c[:2] == ["pr", "merge"]]
+        self.assertEqual(len(merge_calls), 1)
+        self.assertIn("4", merge_calls[0])
+
     def test_non_green_checks_are_skipped(self):
         fake = FakeGh([pr(5)], checks=[{"name": "ci", "status": "completed", "conclusion": "failure"}])
         out = merge_train.merge_train(CFG, runner=fake, log=lambda *a: None)

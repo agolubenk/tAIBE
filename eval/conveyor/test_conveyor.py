@@ -868,6 +868,25 @@ class ReviewTest(TickerBase):
         self.assertEqual(list(states.values()).count("running"), 2)
         self.assertEqual(list(states.values()).count(None), 1)
 
+    def test_maybe_review_drops_a_stale_report_before_starting(self):
+        self.cfg["review"] = {"glm": {"enabled": True, "max_rounds_per_cycle": 1, "max_parallel": 1}}
+        key = self._pr_open(24)
+        reviews_dir = os.path.join(self.tmp, "reviews")
+        os.makedirs(reviews_dir, exist_ok=True)
+        stale = os.path.join(reviews_dir, "pr-24-c1.json")
+        with open(stale, "w", encoding="utf-8") as f:
+            json.dump({"_meta": {"not_passed": []}, "линза": {"parts": [{"ok": True, "verdict": "fail"}],
+                                                               "findings": [{"severity": "high"}]}}, f)
+        out = {"reviews": []}
+        with mock.patch.object(conveyor.resources, "glm_ok", return_value=(True, "ok")), \
+                mock.patch.object(conveyor.review_mod, "pr_diff_chars", return_value=1000), \
+                mock.patch.object(conveyor.review_mod, "quota_can", return_value=(True, "ok")), \
+                mock.patch.object(conveyor.review_mod, "start_review", return_value=mock.Mock(pid=4242)), \
+                mock.patch.object(self.ticker, "review_host_root", return_value=self.tmp):
+            self.ticker.maybe_review(out)
+        self.assertFalse(os.path.exists(stale), "отчёт прошлого запуска не должен читаться как вердикт нового")
+        self.assertEqual(self.store.item(key)["review_state"], "running")
+
     def test_maybe_review_waits_when_machine_gate_is_closed(self):
         self.cfg["review"] = {"glm": {"enabled": True, "max_rounds_per_cycle": 1, "max_parallel": 1}}
         key = self._pr_open(71)
