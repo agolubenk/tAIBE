@@ -641,7 +641,7 @@ class Ticker:
                         out["errors"].append("карточка %s: %s" % (it["key"], err))
             elif value == "CLOSED":
                 self.store.update_item(it["key"], status="queued", pr_state="closed", pr_url=None,
-                                       note="PR закрыт без мёржа — нужна новая попытка",
+                                       note="PR закрыт без мёржа — нужна новая попытка", attempts=0,
                                        review_state=None, review_note=None, rework_head=None, rework_rounds=0,
                                        rework_note=None)
                 self.store.event("pr_closed", it["key"], {"pr": it.get("pr_url")})
@@ -676,7 +676,7 @@ class Ticker:
             out.setdefault("rework_limits", []).append({"item": it["key"], "head": head[:9]})
             return None
         note = rework_note(it.get("pr_url"), head, changes, failed)
-        self.store.update_item(it["key"], status="queued", rework_head=head, rework_rounds=rounds + 1,
+        self.store.update_item(it["key"], status="queued", attempts=0, rework_head=head, rework_rounds=rounds + 1,
                                rework_note=note, review_state=None, review_note=None, thread_id=None)
         self.store.event("pr_rework", it["key"], {"head": head, "changes": sorted(changes), "ci": ci,
                                                   "checks": failed})
@@ -843,7 +843,7 @@ class Ticker:
                 if ref:
                     note += " — PR %s" % ref
                 self.store.update_item(key, review_state="fail", review_note=summary[:2000],
-                                       review_rounds=rounds + 1, status="queued", note=note)
+                                       review_rounds=rounds + 1, status="queued", note=note, attempts=0)
                 self.store.event("review_fail_requeue", key, {"verdict": verdict})
                 out["reviews"].append({"item": key, "verdict": verdict, "action": "requeue"})
             else:
