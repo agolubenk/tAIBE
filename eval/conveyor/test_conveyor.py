@@ -487,12 +487,48 @@ class ControllerTest(TickerBase):
             {"number": 13, "title": "fix: TB-1 второй", "headRefName": "fix/tb1-dupe", "url": "u13", "body": ""},
         ]
         out = {}
-        with mock.patch.object(conveyor, "gh_pr_close", return_value=True) as close:
+        with mock.patch.object(conveyor, "gh_pr_files", side_effect=lambda repo, n: ["eval/x.py"]), \
+                mock.patch.object(conveyor, "gh_pr_close", return_value=True) as close:
             self.ticker.close_duplicate_prs(out)
         self.assertEqual(out["duplicate_prs_closed"][0]["closed"], 13)
         self.assertEqual(out["duplicate_prs_closed"][0]["kept"], 12)
         close.assert_called_once()
         self.assertIn("pr_duplicate_closed", [e["kind"] for e in self.store.events(10)])
+
+    def test_close_duplicate_prs_never_closes_independent_module_prs(self):
+        self.store.insert_item(key="module:forge", source="modules", kind="module", title="forge", payload={})
+        self.store.update_item("module:forge", status="pr_open",
+                               pr_url="https://github.com/agolubenk/taibe/pull/1248")
+        self.pr_list = [
+            {"number": 1248, "title": "fix(forge): test_suites", "headRefName": "capy/forge-test-suites",
+             "url": "u1248", "body": "module:forge"},
+            {"number": 1246, "title": "fix(forge): gh-shim редирект", "headRefName": "capy/forge-gh-shim",
+             "url": "u1246", "body": "module:forge"},
+        ]
+        out = {}
+        files = {1248: ["forge/test_suites.py"], 1246: ["forge/gh_shim.py"]}
+        with mock.patch.object(conveyor, "gh_pr_files", side_effect=lambda repo, n: files.get(int(n))), \
+                mock.patch.object(conveyor, "gh_pr_close", return_value=True) as close:
+            closes = self.ticker.close_duplicate_prs(out)
+        self.assertEqual(closes, [])
+        close.assert_not_called()
+
+    def test_close_duplicate_prs_keeps_card_pr_with_other_files(self):
+        self.store.insert_item(key="card:TB-1", source="boards", kind="card", title="TB-1 — x", payload={})
+        self.store.update_item("card:TB-1", status="pr_open",
+                               pr_url="https://github.com/agolubenk/taibe/pull/12")
+        self.pr_list = [
+            {"number": 12, "title": "fix: TB-1", "headRefName": "fix/tb1", "url": "u12", "body": ""},
+            {"number": 13, "title": "fix: TB-1 второй", "headRefName": "fix/tb1-other", "url": "u13", "body": ""},
+        ]
+        out = {}
+        files = {12: ["eval/a.py"], 13: ["eval/b.py"]}
+        with mock.patch.object(conveyor, "gh_pr_files", side_effect=lambda repo, n: files.get(int(n))), \
+                mock.patch.object(conveyor, "gh_pr_close", return_value=True) as close:
+            closes = self.ticker.close_duplicate_prs(out)
+        self.assertEqual(closes, [])
+        close.assert_not_called()
+        self.assertIn("pr_duplicate_kept", [e["kind"] for e in self.store.events(10)])
 
     def test_close_duplicate_prs_never_closes_pr_linked_to_another_item(self):
         self.store.insert_item(key="card:TB-1", source="boards", kind="card", title="TB-1 — x", payload={})
