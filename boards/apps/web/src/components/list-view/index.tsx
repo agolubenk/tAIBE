@@ -68,7 +68,6 @@ function ListView({
   });
   const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
   const [activeColumn, setActiveColumn] = useState<string | null>(null);
-  const [isArchiveModalOpen, setIsArchiveModalOpen] = useState(false);
   const [columnToArchive, setColumnToArchive] = useState<string | null>(null);
   const archiveColumn = project.columns.find(
     (column) => column.id === columnToArchive,
@@ -181,7 +180,6 @@ function ListView({
       )
         return;
       setColumnToArchive(column.id);
-      setIsArchiveModalOpen(true);
     },
     [disableCollectionActions],
   );
@@ -217,8 +215,9 @@ function ListView({
       setProject(updatedProject);
     }
 
-    setIsArchiveModalOpen(false);
-    setColumnToArchive(null);
+    setColumnToArchive((current) =>
+      current === archiveColumn.id ? null : current,
+    );
   };
 
   if (!project?.columns) {
@@ -302,9 +301,8 @@ function ListView({
         status={activeColumn ?? "done"}
       />
       <ArchiveTasksModal
-        open={isArchiveModalOpen}
+        open={columnToArchive !== null}
         onClose={() => {
-          setIsArchiveModalOpen(false);
           setColumnToArchive(null);
         }}
         disabled={disableCollectionActions}

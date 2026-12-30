@@ -21,21 +21,20 @@ export function ArchiveTasksModal({
 }: ArchiveTasksModalProps) {
   const { t } = useTranslation();
   const [shownCount, setShownCount] = useState(taskCount);
-  // The count falls while the answers arrive; the question keeps its number.
-  if (open && !pending && taskCount !== shownCount) setShownCount(taskCount);
+  if (open && taskCount !== shownCount) setShownCount(taskCount);
 
   return (
     <ConfirmDialog
       open={open}
       onOpenChange={(next) => {
-        if (!next && !pending) onClose();
+        // Closing stays possible while the server answers: offline it may never do.
+        if (!next) onClose();
       }}
       title={t("tasks:archive.confirmTitle", { count: shownCount })}
       description={t("tasks:archive.confirmDescription")}
       confirmLabel={t("tasks:actions.archive")}
       destructive={false}
-      pending={pending}
-      confirmDisabled={disabled}
+      confirmDisabled={disabled || pending}
       onConfirm={onConfirm}
     />
   );
