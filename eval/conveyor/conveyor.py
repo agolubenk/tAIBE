@@ -380,7 +380,7 @@ class Ticker:
                                     % (int(elapsed), msg_count), out)
                 return
             why = "поток упал (failed)" if status == "failed" else "поток завершился (%s) без CONVEYOR_RESULT" % status
-            adopted = match_pr(self._open_pr_list(), it["key"])
+            adopted = None if it.get("review_state") == "fail" else match_pr(self._open_pr_list(), it["key"])
             if adopted:
                 self._adopt_pr(it, adopted, out, attempt_outcome="pr", attempt_note="PR найден сверкой")
                 return
@@ -1040,6 +1040,8 @@ def cmd_reconcile(cfg, args):
     prs = open_prs(cfg.get("repo", "agolubenk/taibe"))
     count = 0
     for it in store.items("blocked") + store.items("queued"):
+        if it.get("review_state") == "fail":
+            continue  # rework after GLM review: the old PR is still open, it must not be re-adopted
         pr = match_pr(prs, it["key"])
         if not pr:
             continue
