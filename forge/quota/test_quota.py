@@ -198,6 +198,13 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(self.svc.parallel_sessions("executor"), {"active": 0, "soonest_expiry": None})
         self.assertEqual(self.svc.admit_session("executor", "SCO-1")["active"], 1)
 
+    def test_parallel_sessions_counts_active_tokens(self):
+        self._with_tokens([("t1", "executor", "SCO-1", self.clock.now + 300, None),
+                           ("t2", "executor", "SCO-2", self.clock.now + 100, None),
+                           ("t3", "executor", "SCO-3", self.clock.now + 50, self.clock.now - 1)])
+        self.assertEqual(self.svc.parallel_sessions("executor"),
+                         {"active": 2, "soonest_expiry": self.clock.now + 100})
+
     def test_ci_minutes(self):
         status = self.svc.ci_status("taibe/forge")
         self.assertEqual((status["limit"], status["used"], status["remaining"]), (10.0, 0.0, 10.0))

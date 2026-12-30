@@ -494,6 +494,19 @@ class ShimTest(unittest.TestCase):
         self.assertIn("expected deadbeefdeadbeef", err)
         self.assertEqual(self.gitlab.writes, [])
 
+    def test_pr_merge_short_sha_prefix_matches(self):
+        code, out, err = self.run_gh(["pr", "merge", "7", "--match-head-commit", "abc123d"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("Merged pull request #7", out)
+        self.assertEqual(self.gitlab.writes[-1][2]["sha"], "abc123def456")
+
+    def test_pr_merge_mismatched_or_invalid_head_prefix_refused(self):
+        for expected in ("abc1239", "not-a-sha"):
+            code, _, err = self.run_gh(["pr", "merge", "7", "--match-head-commit", expected])
+            self.assertEqual(code, 1)
+            self.assertIn(f"expected {expected}", err)
+        self.assertEqual(self.gitlab.writes, [])
+
     def test_pr_merge_blocked_by_policy(self):
         policy = FakePolicy(eligible=False, reasons=["0/1 approvals required"])
         try:
