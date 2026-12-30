@@ -51,6 +51,11 @@ function followCard(
     // reach the row too.
     ...(card.level ? { s: card.level } : {}),
   };
+  // SE-247: a permanent card cannot change status (R-100), so the row carries
+  // its category and the lane can leave it out of the work; a category
+  // removed on the board leaves the row too.
+  if (card.permanence) next.permanence = card.permanence;
+  else delete next.permanence;
   if (abandoned?.has(uid)) next[MARK_FIELD] = ABANDONED_MARK;
   else if (abandoned && next[MARK_FIELD] === ABANDONED_MARK) {
     delete next[MARK_FIELD];

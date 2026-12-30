@@ -13,6 +13,9 @@ export type BoardCard = {
   level?: string;
   // When the card entered a final column; null outside one.
   closedAt: Date | null;
+  // SE-247: the card's permanence category (R-100: a permanent card never
+  // changes status); absent when the card holds none.
+  permanence?: string;
 };
 
 // A card of a mapped workspace that moved lately (F8 candidates).

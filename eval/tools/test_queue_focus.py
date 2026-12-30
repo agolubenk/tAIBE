@@ -34,7 +34,8 @@ class QueueFocusTest(unittest.TestCase):
                             {'key': 'C', 'report': 'не строим'}, {'key': 'G'}, {'key': 'G-1', 'parent': 'G'},
                             {'key': 'L', 'status': 'Брёвна'}))
         self.assertEqual(self.keys(got), ['G-1'])  # the goal G has an open subtask — its leaf is the work
-        self.assertEqual(got['skipped'], {'final': 2, 'halfBaked': 1, 'report': 1, 'container': 1, 'others': 0})
+        self.assertEqual(got['skipped'], {'final': 2, 'halfBaked': 1, 'report': 1, 'container': 1, 'permanent': 0,
+                                         'others': 0})
         idea_only = q.focus(cards({'key': 'G'}, {'key': 'G-1', 'parent': 'G', 'halfBaked': True}))
         self.assertEqual(self.keys(idea_only), ['G'])  # only a raw idea under it — the goal is still the work
 
@@ -213,6 +214,19 @@ class PlanTest(unittest.TestCase):
                      docs=[row('w-taibe-a', [card('TB-1')], planStart='soon')], today='2026-12-25')
         self.assertEqual([i['key'] for i in res['next']], ['TB-1'])
         self.assertEqual(res['deferred'], 0)
+
+    def test_permanent_cards_are_not_work_but_their_episodes_are(self):
+        """SE-247: a card with a permanence category cannot change status (R-100) — never proposed."""
+        board = card('GL-2', s='high', permanence='check'), card('GL-3', s='high', permanence='periodic'), \
+            card('GL-2-1', parent='GL-2'), card('TB-1')
+        got = q.focus(cards(*board), wip=5)
+        self.assertEqual([i['key'] for i in got['focus']], ['GL-2-1', 'TB-1'])
+        self.assertEqual(got['skipped']['permanent'], 2)
+        rows = [('w-t-1', {'cards': [card('GL-2', s='high', permanence='check'),
+                                     card('TB-322', s='high', permanence='periodic'),
+                                     card('GL-2-7', parent='GL-2', s='low'), card('TB-1', s='low')]})]
+        out = q.plan_next(rows)
+        self.assertEqual([i['key'] for i in out], ['GL-2-7', 'TB-1'])  # the episode stays work, the card itself is not
 
 
 if __name__ == '__main__':

@@ -253,4 +253,27 @@ describe("planWrites (TB-106)", () => {
     expect(writes).toEqual([]);
     expect(missing).toEqual(["w-taibe-unplanned", "w-hr-helper-unplanned"]);
   });
+
+  // SE-247: the lane reads the permanence category from the row entry.
+  it("writes the card's permanence category into cards[].permanence", () => {
+    const { writes } = plan(
+      [row("w-a", { cards: [entry("GL-2")] })],
+      [[uid("GL-2"), { ...at("to-do"), permanence: "check" }]],
+    );
+    expect(writes.map((write) => write.patch)).toEqual([
+      { cards: [entry("GL-2", { permanence: "check" })] },
+    ]);
+  });
+
+  it("leaves cards[].permanence alone and removes it once the category is gone", () => {
+    const kept = entry("GL-2", { permanence: "periodic" });
+    expect(plan([row("w-a", { cards: [kept] })], []).writes).toEqual([]);
+    const { writes } = plan(
+      [row("w-a", { cards: [kept] })],
+      [[uid("GL-2"), at("to-do")]],
+    );
+    expect(writes.map((write) => write.patch)).toEqual([
+      { cards: [entry("GL-2")] },
+    ]);
+  });
 });
