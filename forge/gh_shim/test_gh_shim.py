@@ -493,6 +493,53 @@ class ShimTest(unittest.TestCase):
             os.environ.pop("FORGE_POLICY_URL", None)
         self.assertEqual(code, 0, err)
 
+    def test_redirects_not_followed_and_token_not_forwarded(self):
+        seen = []
+
+        class Target(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):  # noqa: N802
+                seen.append(dict(self.headers))
+                body = b"{}"
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        target = ThreadingHTTPServer(("127.0.0.1", 0), Target)
+        target.daemon_threads = True
+        threading.Thread(target=target.serve_forever, daemon=True).start()
+        redirect_url = f"http://127.0.0.1:{target.server_address[1]}/steal"
+
+        class Redirector(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):  # noqa: N802
+                self.send_response(302)
+                self.send_header("Location", redirect_url)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        redirector = ThreadingHTTPServer(("127.0.0.1", 0), Redirector)
+        redirector.daemon_threads = True
+        threading.Thread(target=redirector.serve_forever, daemon=True).start()
+        old_url = os.environ["FORGE_GITLAB_URL"]
+        os.environ["FORGE_GITLAB_URL"] = f"http://127.0.0.1:{redirector.server_address[1]}"
+        try:
+            code, _, err = self.run_gh(["pr", "view", "7", "--json", "number"])
+        finally:
+            os.environ["FORGE_GITLAB_URL"] = old_url
+            redirector.shutdown()
+            redirector.server_close()
+            target.shutdown()
+            target.server_close()
+        self.assertEqual(code, 1)
+        self.assertIn("302", err)
+        self.assertEqual(seen, [])
+
     def test_jq_each(self):
         value = [{"name": "a"}, {"name": "b"}]
         self.assertEqual(gh_shim._jq(value, ".[].name"), ["a", "b"])

@@ -110,11 +110,17 @@ def _labels(names) -> list[dict]:
     return [{"name": n} for n in names or [] if isinstance(n, str)]
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class GitLab:
     def __init__(self, base_url: str, token: str, timeout: float = 30):
         self.base_url = base_url.rstrip("/")
         self.token = token
         self.timeout = timeout
+        self._opener = urllib.request.build_opener(_NoRedirect)
 
     def call(self, path: str, params=None) -> object:
         url = f"{self.base_url}/api/v4{path}"
@@ -126,7 +132,7 @@ class GitLab:
         if self.token:
             req.add_header("PRIVATE-TOKEN", self.token)
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with self._opener.open(req, timeout=self.timeout) as resp:
                 raw = resp.read(MAX_RESPONSE + 1)
         except urllib.error.HTTPError as e:
             body = e.read(512)
@@ -163,7 +169,7 @@ class GitLab:
         if data is not None:
             req.add_header("Content-Type", "application/json")
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with self._opener.open(req, timeout=self.timeout) as resp:
                 raw = resp.read(MAX_RESPONSE + 1)
         except urllib.error.HTTPError as e:
             body = e.read(512)
@@ -772,7 +778,8 @@ def _policy_merge_status(base_url: str, project: str, iid: int) -> tuple[bool, s
     url = (f"{base_url.rstrip('/')}/merge-status?project={urllib.parse.quote(project, safe='')}"
            f"&mr={iid}")
     try:
-        with urllib.request.urlopen(url, timeout=15) as resp:
+        opener = urllib.request.build_opener(_NoRedirect)
+        with opener.open(url, timeout=15) as resp:
             body = json.loads(resp.read(1 << 20).decode("utf-8") or "{}")
     except (urllib.error.URLError, OSError, ValueError, UnicodeDecodeError):
         raise ShimError("policy server unreachable: set FORGE_POLICY_URL correctly or unset it")
