@@ -289,6 +289,26 @@ backups="$(ls /etc/wireguard | grep -c "^wg0.conf.bak-" || true)"
 ls /etc/wireguard | grep -q "^wg0.conf.bak-20200101-00000[123]$" && fail "oldest backups kept"
 echo "ok: wg-issue.sh PresharedKey in peer and profile, others untouched, three backups"
 
+# OPS-161: revoke takes the device address out of WG_MAC_SSH_FROM and rebuilds the
+# rules; the next device gets that address again and must not inherit SSH to the Mac.
+mkdir -p /opt/t-boards
+issue sshbox split
+ssh_ip="$(sed -n "s/^Address = \(.*\)\/32$/\1/p" /tmp/conf)"
+printf "WG_MAC_SSH_FROM=%s\n" "$ssh_ip" >/opt/t-boards/.env
+bash /kit/wg-setup.sh --rules >/tmp/out 2>&1 </dev/null || { cat /tmp/out; fail "wg-setup.sh --rules for the SSH address"; }
+iptables -S TB-WG | grep -qF -- "-s $ssh_ip/32 -d 10.77.0.2/32 -i wg0 -o wg0 -p tcp -m tcp --dport 22 -j ACCEPT" ||
+  fail "SSH admission for $ssh_ip missing before the revoke"
+bash /kit/wg-issue.sh --revoke sshbox >/tmp/out 2>&1 </dev/null || { cat /tmp/out; fail "revoke sshbox"; }
+grep -qF "$ssh_ip" /opt/t-boards/.env && fail "revoke kept $ssh_ip in WG_MAC_SSH_FROM"
+iptables -S TB-WG | grep -- "--dport 22" | grep -qF -- "-s $ssh_ip/32" &&
+  fail "revoke left the SSH ACCEPT for $ssh_ip"
+issue successor split
+[ "$(sed -n "s/^Address = \(.*\)\/32$/\1/p" /tmp/conf)" = "$ssh_ip" ] || fail "successor did not take the revoked address $ssh_ip"
+iptables -S TB-WG | grep -- "--dport 22" | grep -qF -- "-s $ssh_ip/32" &&
+  fail "the successor at $ssh_ip inherited SSH to the Mac"
+rm -r /opt/t-boards
+echo "ok: revoke drops the address from WG_MAC_SSH_FROM and the rules, the successor at the same address gets no SSH"
+
 # Backups: a re-run that changes nothing keeps the last real state; edits within one
 # second or after the clock went back keep the newest three; both scripts share one backup().
 sed -n "/^backup() {/,/^}/p" /kit/wg-setup.sh >/tmp/backup.setup
