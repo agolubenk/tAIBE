@@ -746,6 +746,10 @@ class Ticker:
             out_dir.mkdir(parents=True, exist_ok=True)
             out_path = out_dir / ("pr-%d-c%d.json" % (number, int(it.get("cycle") or 1)))
             try:
+                out_path.unlink()
+            except OSError:
+                pass
+            try:
                 proc = review_mod.start_review(self.cfg, self.root, number, out_path, chars,
                                                log_path=out_dir / ("pr-%d.log" % number), env=env)
             except Exception as err:
