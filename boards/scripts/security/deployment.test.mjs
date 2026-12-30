@@ -477,7 +477,10 @@ test("compose runs migrations as the schema owner and starts the app without DDL
     migrate.environment.POSTGRES_PASSWORD_FILE,
     "/run/tb-secrets/postgres_owner_password",
   );
-  assert.match(migrate.command.join(" "), /\/apps\/api\/dist\/migrate-database\.js$/);
+  assert.match(
+    migrate.command.join(" "),
+    /\/apps\/api\/dist\/migrate-database\.js$/,
+  );
   assert.equal(migrate.restart, "no");
 
   const app = config.services.app;
@@ -522,10 +525,15 @@ test("install.sh applies roles and a pg_hba subnet that matches compose before t
     install.indexOf("start_and_wait()"),
     install.indexOf("\n}\n", install.indexOf("start_and_wait()")),
   );
-  const order = ["ensure_pg_hba", "ensure_db_roles", "up -d --remove-orphans"].map(
-    (step) => start.indexOf(step),
+  const order = [
+    "ensure_pg_hba",
+    "ensure_db_roles",
+    "up -d --remove-orphans",
+  ].map((step) => start.indexOf(step));
+  assert.ok(
+    order.every((index) => index >= 0),
+    "start_and_wait steps parsed",
   );
-  assert.ok(order.every((index) => index >= 0), "start_and_wait steps parsed");
   assert.deepEqual(
     [...order].sort((a, b) => a - b),
     order,
