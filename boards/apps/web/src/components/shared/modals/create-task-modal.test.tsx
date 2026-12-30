@@ -664,6 +664,40 @@ describe("CreateTaskModal context isolation", () => {
     await vi.waitFor(() => expect(createTask).toHaveBeenCalledOnce());
   });
 
+  it("adds the created task to the column matched by slug, not by id", async () => {
+    projectColumns = [
+      { id: "col-1", slug: "doing", name: "Doing", isFinal: false },
+    ];
+    storedProject = {
+      id: "project-2",
+      columns: [
+        {
+          id: "col-1",
+          slug: "doing",
+          name: "Doing",
+          isFinal: false,
+          tasks: [],
+        },
+      ],
+    };
+    render(
+      <CreateTaskModal
+        open
+        projectId="project-2"
+        status="doing"
+        onClose={vi.fn()}
+      />,
+      { wrapper: createWrapper() },
+    );
+    enterTitle();
+    submit();
+    await vi.waitFor(() => expect(setProject).toHaveBeenCalled());
+    const updated = setProject.mock.calls.at(-1)?.[0] as {
+      columns: Array<{ tasks: unknown[] }>;
+    };
+    expect(updated.columns[0].tasks).toHaveLength(1);
+  });
+
   it("closing after an upload creates no published task or deletion side effect", async () => {
     stageUpload.mockResolvedValue({ id: "staged-1" });
     const view = render(<CreateTaskModal open onClose={vi.fn()} />, {

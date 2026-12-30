@@ -61,10 +61,10 @@ export function ColumnHeader({
     <div className="flex items-center justify-between gap-2">
       <div className="flex min-w-0 items-center gap-2">
         <span className="text-muted-foreground">
-          {getColumnIcon(column.id, column.isFinal, column.icon)}
+          {getColumnIcon(column.slug, column.isFinal, column.icon)}
         </span>
         <span className="truncate text-sm font-medium text-foreground/95">
-          {getStatusDisplayLabel(column.id, column.name)}
+          {getStatusDisplayLabel(column.slug, column.name)}
         </span>
         <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs font-medium text-muted-foreground">
           {column.tasks.length}
@@ -100,7 +100,7 @@ export function ColumnHeader({
         open={isTaskModalOpen}
         onClose={() => setIsTaskModalOpen(false)}
         projectId={project?.id}
-        status={column.id}
+        status={column.slug}
       />
 
       <ArchiveTasksModal
