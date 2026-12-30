@@ -439,3 +439,133 @@ test("check-dist-esm.mjs accepts a loadable entry and rejects an extensionless i
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("compose runs migrations as the schema owner and starts the app without DDL", () => {
+  const vps = path.join(root, "deploy/vps");
+  const result = spawnSync(
+    "docker",
+    [
+      "compose",
+      "--project-directory",
+      vps,
+      "-f",
+      path.join(vps, "compose.yml"),
+      "config",
+      "--format",
+      "json",
+    ],
+    {
+      encoding: "utf8",
+      env: {
+        PATH: "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin",
+        HOME: process.env.HOME,
+        TB_IMAGE: "t-boards:test",
+        TB_DOMAIN: "t-boards.test",
+        TB_LE_VOLUME: "tb-test-le",
+      },
+    },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  const config = JSON.parse(result.stdout);
+
+  // TB-150: the bootstrap superuser stays for db-roles.sql and backup only.
+  assert.equal(config.services.postgres.environment.POSTGRES_USER, "t_boards");
+
+  const migrate = config.services.migrate;
+  assert.equal(migrate.environment.POSTGRES_USER, "t_boards_owner");
+  assert.equal(
+    migrate.environment.POSTGRES_PASSWORD_FILE,
+    "/run/tb-secrets/postgres_owner_password",
+  );
+  assert.match(
+    migrate.command.join(" "),
+    /\/apps\/api\/dist\/migrate-database\.js$/,
+  );
+  assert.equal(migrate.restart, "no");
+
+  const app = config.services.app;
+  assert.equal(app.environment.POSTGRES_USER, "t_boards_app");
+  assert.equal(app.environment.SKIP_DB_MIGRATIONS, "true");
+  assert.equal(
+    app.environment.POSTGRES_PASSWORD_FILE,
+    "/run/tb-secrets/postgres_app_password",
+  );
+  assert.equal(
+    app.depends_on.migrate.condition,
+    "service_completed_successfully",
+  );
+  for (const value of Object.values(app.environment)) {
+    assert.doesNotMatch(
+      String(value),
+      /postgres_(owner_)?password/,
+      "the app must never receive the bootstrap or owner password file",
+    );
+  }
+});
+
+test("install.sh applies roles and a pg_hba subnet that matches compose before the app starts", () => {
+  const vps = path.join(root, "deploy/vps");
+  const install = readFileSync(path.join(vps, "install.sh"), "utf8");
+  const compose = readFileSync(path.join(vps, "compose.yml"), "utf8");
+
+  const subnet = compose.match(
+    /^\s*(?:-\s*)?subnet:\s*(\d+\.\d+\.\d+\.\d+\/\d+)\s*$/m,
+  )?.[1];
+  assert.ok(subnet, "compose.yml has a network subnet");
+  const hbaSubnet = install.match(
+    /line="host t_boards \$role ([0-9./]+) scram-sha-256"/,
+  )?.[1];
+  assert.equal(
+    hbaSubnet,
+    subnet,
+    "pg_hba lines of the migrator and app must cover the compose subnet",
+  );
+
+  const start = install.slice(
+    install.indexOf("start_and_wait()"),
+    install.indexOf("\n}\n", install.indexOf("start_and_wait()")),
+  );
+  const order = [
+    "ensure_pg_hba",
+    "ensure_db_roles",
+    "up -d --remove-orphans",
+  ].map((step) => start.indexOf(step));
+  assert.ok(
+    order.every((index) => index >= 0),
+    "start_and_wait steps parsed",
+  );
+  assert.deepEqual(
+    [...order].sort((a, b) => a - b),
+    order,
+    "roles and pg_hba must be applied before the stack starts",
+  );
+
+  const roles = readFileSync(path.join(vps, "db-roles.sql"), "utf8");
+  for (const role of ["t_boards_owner", "t_boards_app"]) {
+    assert.match(
+      roles,
+      new RegExp(
+        `CREATE ROLE ${role} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE`,
+      ),
+    );
+  }
+  assert.match(roles, /REVOKE CREATE ON SCHEMA public FROM t_boards_app/);
+  assert.match(
+    roles,
+    /ALTER DEFAULT PRIVILEGES FOR ROLE t_boards_owner IN SCHEMA public\s+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO t_boards_app/,
+  );
+  assert.match(
+    roles,
+    /GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO t_boards_app/,
+  );
+  assert.doesNotMatch(
+    roles,
+    /GRANT[^;]*\b(CREATE|TRUNCATE)\b[^;]*TO t_boards_app/i,
+    "the app role must keep no DDL",
+  );
+  assert.doesNotMatch(
+    roles,
+    /GRANT\s+ALL[^;]*TO t_boards_app/i,
+    "the app role must keep no DDL",
+  );
+});
