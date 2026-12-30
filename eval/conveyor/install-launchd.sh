@@ -6,6 +6,15 @@
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
+# Служба держит путь к себе в plist: из связанного worktree она остаётся на старом коммите и не получает влитых
+# правок (card:GL-2, 30.12: конвейер из worktrees/feature/conveyor снова и снова брал перманентную карточку).
+if gitdir="$(git -C "$HERE" rev-parse --git-dir 2>/dev/null)" && gitdir="$(cd "$HERE" && cd "$gitdir" && pwd -P)"; then
+  common="$(cd "$HERE" && cd "$(git -C "$HERE" rev-parse --git-common-dir)" && pwd -P)"
+  if [ "$gitdir" != "$common" ]; then
+    echo "install-launchd: $HERE — связанный worktree; службу ставят из основного checkout" >&2
+    exit 1
+  fi
+fi
 PY="$(command -v python3)"
 LABEL="com.taibe.conveyor"
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"

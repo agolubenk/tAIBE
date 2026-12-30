@@ -984,8 +984,8 @@ def cmd_run(cfg, args):
     stop_file = state_dir(cfg) / "stop"
     cycles_done = 0
     limits = cfg.get("limits") or {}
-    log("Конвейер запущен: интервал %d с, локально %s, облако %s. Остановка: conveyor.py stop"
-        % (interval, limits.get("local"), limits.get("cloud")))
+    log("Конвейер запущен (%s): интервал %d с, локально %s, облако %s. Остановка: conveyor.py stop"
+        % (Path(__file__).resolve().parent, interval, limits.get("local"), limits.get("cloud")))
     while True:
         if stop_file.exists():
             try:
