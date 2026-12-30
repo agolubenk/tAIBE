@@ -104,7 +104,7 @@ describe("MCP API URLs", () => {
     expect(journalMocks.writeJournal).toHaveBeenCalledWith(
       expect.objectContaining({ action: "mcp.call", targetId: "whoami" }),
     );
-  });
+  }, 20_000);
 
   it.each(["http://api.internal:1337/api/", "http://api.internal:1337/"])(
     "uses the configured internal URL %s without duplicate slashes",

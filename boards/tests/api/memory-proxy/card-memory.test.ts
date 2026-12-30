@@ -333,7 +333,10 @@ describe("memory-proxy.mjs /api/card-memory", () => {
     );
     const started = Date.now();
     const during = await ask("?key=TB-1");
-    expect(Date.now() - started).toBeLessThan(250);
+    // The answer came back while the writer still holds its transaction: a
+    // read that waited for the write lock could only answer after COMMIT.
+    expect(writer?.isTransaction).toBe(true);
+    expect(Date.now() - started).toBeLessThan(2000);
     expect(during.status).toBe(200);
     expect(during.body.keys[0].count).toBe(1);
     writer.exec("COMMIT");
