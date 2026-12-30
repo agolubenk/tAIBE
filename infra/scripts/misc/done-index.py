@@ -65,7 +65,10 @@ def module_row(module_file: Path, problems: list):
     period = f"{dates[0]} … {dates[-1]}" if dates else "—"
     prefixes = Counter()
     for ln in entries:
-        title = TITLE.match(ln).group(1)
+        title_match = TITLE.match(ln)
+        if not title_match:
+            continue  # запись без закрывающего `**` — её уже назвал journal_problems
+        title = title_match.group(1)
         found = set(ID.findall(title)) | set(TAG.findall(title)) | set(LEAD.findall(title))
         prefixes.update(f"{m}-" for m in found)
     # порядок детерминирован (частота, затем алфавит): set-обход зависит от PYTHONHASHSEED, и --check «мигал» бы

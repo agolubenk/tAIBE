@@ -36,6 +36,7 @@ BINARY = re.compile(r"\.(png|jpe?g|gif|webp|ico|mp4|mov|pdf|zip|gz|woff2?|ttf|ot
 DOC_LAYER = re.compile(r"^(docs/|process/|\.claude/|\.continue/rules/)|(^|/)(CLAUDE|AGENTS)\.md$"
                        r"|^(README|TARGET_REPO_STRUCTURE)\.md$")
 LINK_RE = re.compile(r'\]\((<[^>]+>|[^)\s]+)(?:\s+"[^"]*")?\)|(?:href|src)="([^"]+)"')
+REF_LINK_RE = re.compile(r'^[ \t]{0,3}\[[^\]\n]+\]:[ \t]*<?([^\s>]+)>?', re.M)
 MENTION_RE = re.compile(r"(?<![A-Za-z0-9_\-.:/])(?:\.{1,2}/)*(docs/[A-Za-z0-9_\-./&%]*[A-Za-z0-9_\-/])")
 EXTERNAL = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|#|/|\{|\$|<%)", re.I)
 # Генерируемое и устанавливаемое (скриншоты npm run screenshots:playwright, node_modules) в git не лежит — не висячие.
@@ -122,15 +123,17 @@ def main():
             return text.count("\n", 0, pos) + 1
 
         if f.endswith((".md", ".mdc", ".html")):
-            for m in LINK_RE.finditer(text):
-                target = m.group(1) or m.group(2)
+            targets = [(m.group(1) or m.group(2), m.start()) for m in LINK_RE.finditer(text)]
+            if f.endswith(".md"):  # ссылки-сноски: `[текст][ref]` + определяется `[ref]: path`
+                targets += [(m.group(1), m.start()) for m in REF_LINK_RE.finditer(text)]
+            for target, pos in targets:
                 if not target or "*" in target or "{{" in target or "${" in target:
                     continue
                 target = target[1:-1] if target.startswith("<") else target
                 anchor = urllib.parse.unquote(target.split("#", 1)[1]) if "#" in target else ""
                 if target.startswith("#"):  # якорь в этом же файле
                     if f.endswith(".md") and anchor and anchor not in heading_slugs(f):
-                        ln = line_of(m.start())
+                        ln = line_of(pos)
                         if not HISTORY.search(lines[ln - 1]):
                             problems.append((f, ln, target, f))
                     continue
@@ -147,7 +150,7 @@ def main():
                     ok = anchor in heading_slugs(resolved)
                 if ok:
                     continue
-                ln = line_of(m.start())
+                ln = line_of(pos)
                 if not HISTORY.search(lines[ln - 1]):
                     problems.append((f, ln, target, resolved))
         for m in MENTION_RE.finditer(text):
