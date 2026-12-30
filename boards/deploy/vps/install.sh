@@ -305,6 +305,11 @@ restore_oq_net() {
   OQ_MOVED=""
 }
 
+# An interrupted run (Ctrl-C, a dropped ssh) must still put the foreign
+# container back: the next run finds the address free and would not know.
+trap 'restore_oq_net' EXIT
+trap 'exit 130' INT TERM
+
 start_and_wait() {
   # Postgres first: the roles must exist before the migrate service connects.
   ensure_oq_net
