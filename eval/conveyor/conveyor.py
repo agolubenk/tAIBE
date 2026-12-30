@@ -318,6 +318,9 @@ class Ticker:
                 thread = self.client.thread(tid)
             except CapyError as err:
                 out["errors"].append("%s: %s" % (it["key"], err))
+                started = _parse_ts(it.get("started_at"))
+                if started is not None and now - started > timeout_s:
+                    self._requeue(it, "таймаут %d мин — поток недоступен" % int(timeout_s / 60), out)
                 continue
             status = str(thread.get("status") or "")
             if status in ("working", "waiting"):
@@ -380,7 +383,7 @@ class Ticker:
                                     % (int(elapsed), msg_count), out)
                 return
             why = "поток упал (failed)" if status == "failed" else "поток завершился (%s) без CONVEYOR_RESULT" % status
-            adopted = match_pr(self._open_pr_list(), it["key"])
+            adopted = None if it.get("review_state") == "fail" else match_pr(self._open_pr_list(), it["key"])
             if adopted:
                 self._adopt_pr(it, adopted, out, attempt_outcome="pr", attempt_note="PR найден сверкой")
                 return
@@ -638,6 +641,17 @@ class Ticker:
             pass
         return fallback
 
+    def _review_failure(self, key, number):
+        """Count one failed GLM review run of this PR so maybe_review backs off before the next attempt."""
+        if not number:
+            return 0
+        failures = self.store.meta("review_failures") or {}
+        prior = failures.get(key) or {}
+        count = (int(prior.get("count") or 0) if prior.get("pr") == number else 0) + 1
+        failures[key] = {"pr": number, "count": count, "at": self.clock()}
+        self.store.set_meta("review_failures", failures)
+        return count
+
     def settle_reviews(self, out):
         jobs = self.store.meta("review_jobs") or {}
         changed = False
@@ -654,8 +668,9 @@ class Ticker:
                 continue
             rounds = int(item.get("review_rounds") or 0)
             if verdict == "unknown":
+                count = self._review_failure(key, job.get("pr") or pr_number(item.get("pr_url")))
                 self.store.update_item(key, review_state=None, review_note=summary[:2000])
-                self.store.event("review_unknown", key, {"note": summary[:200]})
+                self.store.event("review_unknown", key, {"note": summary[:200], "count": count})
                 out["reviews"].append({"item": key, "verdict": verdict, "action": "retry later"})
                 continue
             if verdict == "fail" and rounds < max_rounds and item.get("status") == "pr_open":
@@ -730,6 +745,10 @@ class Ticker:
             out_dir = self.state_path("reviews")
             out_dir.mkdir(parents=True, exist_ok=True)
             out_path = out_dir / ("pr-%d-c%d.json" % (number, int(it.get("cycle") or 1)))
+            try:
+                out_path.unlink()
+            except OSError:
+                pass
             try:
                 proc = review_mod.start_review(self.cfg, self.root, number, out_path, chars,
                                                log_path=out_dir / ("pr-%d.log" % number), env=env)
@@ -877,6 +896,9 @@ class Ticker:
         for it in items:
             if it.get("note") == "закрыта на доске":
                 continue
+            if it.get("kind") == "card" and it.get("status") == "done":
+                # законченная карточка не возвращается в работу кругом: вернуть её может только доска (sources.sync)
+                continue
             if it.get("status") == "pr_open" and it.get("pr_url"):
                 # A PR waiting for its merge does not hold the round: keep it waiting in the new cycle.
                 self.store.update_item(it["key"], cycle=new_cycle)
@@ -962,8 +984,8 @@ def cmd_run(cfg, args):
     stop_file = state_dir(cfg) / "stop"
     cycles_done = 0
     limits = cfg.get("limits") or {}
-    log("Конвейер запущен: интервал %d с, локально %s, облако %s. Остановка: conveyor.py stop"
-        % (interval, limits.get("local"), limits.get("cloud")))
+    log("Конвейер запущен (%s): интервал %d с, локально %s, облако %s. Остановка: conveyor.py stop"
+        % (Path(__file__).resolve().parent, interval, limits.get("local"), limits.get("cloud")))
     while True:
         if stop_file.exists():
             try:
@@ -1037,12 +1059,15 @@ def cmd_reconcile(cfg, args):
     prs = open_prs(cfg.get("repo", "agolubenk/taibe"))
     count = 0
     for it in store.items("blocked") + store.items("queued"):
+        if it.get("review_state") == "fail":
+            continue  # rework after GLM review: the old PR is still open, it must not be re-adopted
         pr = match_pr(prs, it["key"])
         if not pr:
             continue
         url = pr.get("url")
         store.update_item(it["key"], status="pr_open", pr_url=url, pr_state="open", thread_id=None,
-                          note="PR найден сверкой (поток не вернул CONVEYOR_RESULT)")
+                          note="PR найден сверкой (поток не вернул CONVEYOR_RESULT)",
+                          review_state=None, review_note=None, pr_checked_at=None)
         store.event("item_pr", it["key"], {"pr": url, "adopted": True})
         print("  %s → %s" % (it["key"], url))
         count += 1
@@ -1064,7 +1089,7 @@ def cmd_controller(cfg, args):
 def cmd_move_cards(cfg, args):
     """Move board cards of merged PRs to the final column (repairs cards left in old columns)."""
     store = open_store(cfg)
-    moved, errors = [], []
+    moved, approvals, errors = [], [], []
     for it in store.items():
         if it.get("kind") != "card" or it.get("pr_state") != "merged":
             continue
@@ -1073,10 +1098,13 @@ def cmd_move_cards(cfg, args):
             if res.get("moved"):
                 store.event("card_moved", it["key"], res)
                 moved.append(it["key"])
+            elif res.get("approval"):
+                store.event("card_approval", it["key"], res)
+                approvals.append(it["key"])
         except Exception as err:  # noqa: BLE001 — report and continue
             errors.append("%s: %s" % (it["key"], err))
     store.close()
-    print(json.dumps({"moved": moved, "errors": errors}, ensure_ascii=False))
+    print(json.dumps({"moved": moved, "approvals": approvals, "errors": errors}, ensure_ascii=False))
     return 0 if not errors else 1
 
 
@@ -1085,10 +1113,9 @@ def cmd_merge_train(cfg, args):
     import merge_train as train_mod
     token = capy_mod.secret((cfg.get("merge_train") or {}).get("queue_token") or "OQ_TOKEN_taibe")
     record = None
+    health = None
     if token and not args.dry_run:
         record = lambda pr: train_mod.record_merge(cfg, pr, token)
-    health = None
-    if not args.dry_run:
         health = lambda n: train_mod.record_health(cfg, n, token)
     local_check = None if args.no_local_check else (lambda: train_mod.local_check(ROOT))
     result = train_mod.merge_train(cfg, runner=train_mod.run_gh, record=record, health=health,

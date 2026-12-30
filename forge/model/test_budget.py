@@ -366,5 +366,13 @@ class ProxyTest(unittest.TestCase):
         self.proxy.audit.record = original
 
 
+class ExampleConfigTest(unittest.TestCase):
+    def test_example_rules_load(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        rules = budget.load_rules(os.path.join(here, "budget.example.json"))
+        self.assertIn("executor", rules["roles"])
+        self.assertGreater(rules["defaults"]["tokens_per_day"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

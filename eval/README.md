@@ -8,7 +8,7 @@ Evaluates how a long-lived team of AI coding sessions spends money and attention
 | `swarm/` | Egress orchestration for the session swarm. |
 | `conveyor/` | Cyclic conveyor of product tasks: open t-boards cards + module audits → Capy threads (12 on the Mac, 36 in the cloud) → PRs, optional GLM review with headroom gate — [`conveyor/README.md`](conveyor/README.md). |
 | `pipeline/` | Capsule handoffs (author → review lenses), `genome/` configs (roles, boards, plan). |
-| `tools/` | `spend.py` (team spend at API prices: session × day, role, product, context window bands — see «Spend» below), `prices.py` (the one API price table for `eval/`), `transcript.py` (where transcripts live, how to read them), `wake_anatomy.py` (what wakes a session, what it costs), `context_audit.py`, `call_purpose.py`, `spawn_session.sh` + `lineage.py` (predecessor retires itself after the successor's ack), `reap_sessions.sh` (list finished sessions; `--kill` is the owner's; `--auto` — safe auto-cleanup, dry by default, acts only under the owner's launchd agent `reaper_launchd.sh`, `--auto --summary` — a readable day summary), Terminal windows of `spawn_session.sh` close themselves after `claude` exits 0 and a 10 s countdown (Enter keeps)., `ctx_budget.py` (live window budget of a session: `next`/`done`/`status`, daily `learn` → `~/.claude/ctx-budget/params.json`; hook `context-threshold.py`). |
+| `tools/` | `spend.py` (team spend at API prices: session × day, role, product, context window bands — see «Spend» below), `prices.py` (the one API price table for `eval/`), `transcript.py` (where transcripts live, how to read them), `wake_anatomy.py` (what wakes a session, what it costs), `context_audit.py`, `audit_compare.py` (два отчёта `context_audit --json` рядом — день против базы, SE-39), `call_purpose.py`, `spawn_session.sh` + `lineage.py` (predecessor retires itself after the successor's ack), `reap_sessions.sh` (list finished sessions; `--kill` is the owner's; `--auto` — safe auto-cleanup, dry by default, acts only under the owner's launchd agent `reaper_launchd.sh`, `--auto --summary` — a readable day summary), Terminal windows of `spawn_session.sh` close themselves after `claude` exits 0 and a 10 s countdown (Enter keeps)., `ctx_budget.py` (live window budget of a session: `next`/`done`/`status`, daily `learn` → `~/.claude/ctx-budget/params.json`; hook `context-threshold.py`). |
 | `data/` | Measurements: wake anatomy runs, cost audits per team wave. |
 | `reports/`, `shadow/` | Lens reports; shadow-mode watchdog probe. |
 | `context/` | Background: the evaluated [supertick](https://github.com/denizen24/supertick) approach (excerpt in `context/supertick-src/`, MIT) and team notes. |
@@ -21,13 +21,12 @@ Deep docs (RU): [EVALUATION.md](EVALUATION.md) — supertick applicability verdi
 From the repo root, Python ≥ 3.10:
 
 ```bash
-python3 -I -m unittest discover -s eval/nerve    -p 'test_*.py'
-python3 -I -m unittest discover -s eval/pipeline -p 'test_*.py'
-python3 -I -m unittest discover -s eval/swarm    -p 'test_*.py'
-python3 -I -m unittest discover -s eval/conveyor -p 'test_*.py'
+make check-eval    # products.py render --check, all unittest suites, genome build --check
 ```
 
-CI runs the same commands (`.github/workflows/eval-ci.yml`). Tool tests `eval/tools/test_*.py` run as scripts in `.github/workflows/layer-ci.yml`.
+The suites: `eval/nerve`, `eval/pipeline` (+ `reflex`, `genome`), `eval/swarm`, `eval/conveyor`, `eval/evolve`,
+`eval/router`. CI runs the same (`.github/workflows/eval-ci.yml`). Tool tests `eval/tools/test_*.py` run as scripts in
+`.github/workflows/layer-ci.yml` (and `make check-layer`).
 
 ## Spend (GL-1)
 

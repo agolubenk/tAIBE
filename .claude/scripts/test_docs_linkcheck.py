@@ -12,6 +12,7 @@ SCRIPT = os.path.join(HERE, "docs_linkcheck.py")
 D = "docs"
 A, B, NEW = D + "/a.md", D + "/b.md", D + "/new.md"
 GHOST = D + "/specs/ghost.md"
+PROCESS_GHOST = "process/" + "prompts/ghost.md"
 HOST, HOST_X = D + "/host-only", D + "/host-only/x.md"
 
 
@@ -80,6 +81,21 @@ class DocsLinkcheckTest(unittest.TestCase):
         self.commit()
         self.assertEqual(self.run_linkcheck().returncode, 1)
 
+    def test_path_mention_anchor_is_checked(self):
+        self.write(B, "# B\n")
+        self.write(A, f"# A\n\nРаздел — `{D}/b.md#нет-такого`.\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"{D}/b.md#нет-такого", result.stdout)
+
+    def test_path_mention_with_valid_anchor_passes(self):
+        self.write(B, "# B\n\n## Sub title\n")
+        self.write(A, f"# A\n\nРаздел — `{D}/b.md#sub-title`.\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_history_line_is_skipped(self):
         self.write(A, f"# A\n\nФайл удалён: `{GHOST}`.\n")
         self.commit()
@@ -101,12 +117,52 @@ class DocsLinkcheckTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("host-only", result.stderr)
 
+    def test_reference_style_links_are_checked(self):
+        self.write(B, "# B\n")
+        self.write(A, "# A\n\nСм. [b][ref] и [gone][ref2].\n\n[ref]: b.md\n[ref2]: missing.md\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing.md", result.stdout)
+        self.assertNotIn("b.md", result.stdout)
+
+    def test_valid_reference_style_link_passes(self):
+        self.write(B, "# B\n")
+        self.write(A, "# A\n\nСм. [b][ref].\n\n[ref]: b.md\n")
+        self.commit()
+        self.assertEqual(self.run_linkcheck().returncode, 0)
+
     def test_process_layer_is_checked(self):
-        self.write("process/prompts/p.md", f"# P\n\nСм. `{GHOST}`.\n")
+        self.write(os.path.join("process", "prompts", "p.md"), f"# P\n\nСм. `{GHOST}`.\n")
         self.commit()
         result = self.run_linkcheck()
         self.assertEqual(result.returncode, 1)
         self.assertIn(GHOST, result.stdout)
+
+    def test_process_path_mention_is_checked(self):
+        self.write(A, f"# A\n\nСм. `{PROCESS_GHOST}`.\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(PROCESS_GHOST, result.stdout)
+
+    def test_links_and_paths_inside_code_fences_are_examples(self):
+        self.write(A, f"# A\n\nПример:\n\n```md\n[пример](missing.md) и `{GHOST}`\n```\n\n~~~\n[ещё](missing2.md)\n~~~\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_links_after_a_code_fence_are_still_checked(self):
+        self.write(A, "# A\n\n```md\nпример\n```\n\n[gone](missing.md)\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"{A}:7", result.stdout)
+
+    def test_heading_inside_a_tilde_fence_is_not_an_anchor(self):
+        self.write(A, "# A\n\n~~~\n## Пример заголовка\n~~~\n\n[self](#пример-заголовка)\n")
+        self.commit()
+        self.assertEqual(self.run_linkcheck().returncode, 1)
 
 
 if __name__ == "__main__":

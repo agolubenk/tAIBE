@@ -42,7 +42,7 @@ case "$mode" in
   internet | full) route=full ;;
   *) die "режим — internal, internet, split или full, не «$mode»" ;;
 esac
-if [ "$mode" = internet ]; then
+if [ "$route" = full ]; then
   grep -q "restricted_ips" "$RULES" 2>/dev/null ||
     die "правила $RULES старые (нет restricted_ips) — обновите wg-setup.sh, иначе доступ к ops/admin/queue/d4dev не закроется"
 fi
@@ -113,11 +113,11 @@ psk="$(wg genpsk)"
 backup
 printf '\n[Peer]\n# %s (%s)\nPublicKey = %s\nPresharedKey = %s\nAllowedIPs = %s/32\n' \
   "$label" "$mode" "$public" "$psk" "$peer_ip" >>"$CONF"
-# internet-пиры (OPS-85) не пускаются к внутренним сервисам хоста — список читает t-boards-rules.sh.
+# full-tunnel пиры (internet и full, OPS-85) не пускаются к внутренним сервисам хоста — список читает t-boards-rules.sh.
 if [ -f "$RESTRICTED" ]; then
   awk -v l="$label" '$1 != l' "$RESTRICTED" >"$RESTRICTED.tmp" && mv "$RESTRICTED.tmp" "$RESTRICTED"
 fi
-if [ "$mode" = internet ]; then
+if [ "$route" = full ]; then
   printf '%s %s\n' "$label" "$peer_ip" >>"$RESTRICTED"
   chmod 0600 "$RESTRICTED"
 fi

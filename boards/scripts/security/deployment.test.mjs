@@ -6,6 +6,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -578,4 +579,73 @@ test("install.sh applies roles and a pg_hba subnet that matches compose before t
     /GRANT\s+ALL[^;]*TO t_boards_app/i,
     "the app role must keep no DDL",
   );
+});
+
+test("every deploy script is executable, as its Usage line invokes it", () => {
+  const shells = (folder) =>
+    readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
+      const full = path.join(folder, entry.name);
+      if (entry.isDirectory()) return shells(full);
+      return entry.name.endsWith(".sh") ? [full] : [];
+    });
+  const scripts = shells(path.join(root, "deploy"));
+  assert.ok(scripts.length >= 19, `found ${scripts.length} deploy scripts`);
+  for (const script of scripts) {
+    assert.notEqual(
+      statSync(script).mode & 0o111,
+      0,
+      `${path.relative(root, script)} is not executable: selftest.sh, wg-selftest.sh and bundle.sh are run by path`,
+    );
+  }
+});
+
+test("the README Files table names every script the kit ships", () => {
+  const deploy = path.join(root, "deploy");
+  const vps = path.join(deploy, "vps");
+  const readme = readFileSync(path.join(vps, "README.md"), "utf8");
+  const files = readme.slice(
+    readme.indexOf("## Files"),
+    readme.indexOf("## Secrets"),
+  );
+  const listed = new Set(
+    [...files.matchAll(/^\| `([^`]+)` \|/gm)].map((match) => match[1]),
+  );
+  assert.ok(listed.size >= 30, `parsed ${listed.size} listed files`);
+  const shipped = (folder) =>
+    readdirSync(folder, { withFileTypes: true }).flatMap((entry) => {
+      const full = path.join(folder, entry.name);
+      if (entry.isDirectory()) return shipped(full);
+      return /\.(?:sh|mjs)$/.test(entry.name) ? [full] : [];
+    });
+  const names = shipped(deploy).map((file) => path.relative(vps, file));
+  assert.ok(names.includes("../check-dist-esm.mjs"), "kit paths resolved");
+  for (const name of names) {
+    assert.ok(
+      listed.has(name),
+      `${name} runs on the VPS or the Mac but the README Files table does not name it`,
+    );
+  }
+});
+
+test("WireGuard profiles take the mode from its route, so the full alias is restricted too", () => {
+  const vps = path.join(root, "deploy/vps");
+  for (const file of ["wg-setup.sh", "wg-issue.sh"]) {
+    const text = readFileSync(path.join(vps, file), "utf8");
+    // internal|split -> split, internet|full -> full: the alias must not be a
+    // second, unprotected full-tunnel profile (OPS-85).
+    assert.match(text, /internal \| split\) route=split/, file);
+    assert.match(text, /internet \| full\) route=full/, file);
+    assert.doesNotMatch(
+      text,
+      /"\$mode"\s*=\s*internet/,
+      `${file} keys the restriction on one mode name: the full alias bypasses it`,
+    );
+    // `route` holds the mode; reading the routing table into it turns every
+    // full profile into a split one.
+    assert.doesNotMatch(
+      text,
+      /^\s*route="\$\(ip /m,
+      `${file} overwrites the profile mode in $route with the routing table`,
+    );
+  }
 });

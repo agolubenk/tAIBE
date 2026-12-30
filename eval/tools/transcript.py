@@ -29,6 +29,14 @@ def project_prefixes(config=CONFIG, fallback=None):
     return [dir_name(r) for r in roots if r] or ([fallback] if fallback else [])
 
 
+def homes():
+    """Config dirs of Claude Code whose transcripts there are: ~/.claude and the GLM Code home ($CLAUDE_CONFIG_DIR
+    or $GLM_CODE_HOME, default ~/.glm-code), where the roles on GLM keep their sessions."""
+    main = os.path.expanduser('~/.claude')
+    glm = os.path.expanduser(os.environ.get('CLAUDE_CONFIG_DIR') or os.environ.get('GLM_CODE_HOME') or '~/.glm-code')
+    return [main] + ([glm] if glm != main and os.path.isdir(os.path.join(glm, 'projects')) else [])
+
+
 def files(prefixes, home=None):
     """[(путь, субагент?)] — сессии папок проектов с этими префиксами и их субагенты, по времени создания файла:
     оригинал раньше своей копии, поэтому запрос из возобновлённой сессии считается там, где его сделали."""

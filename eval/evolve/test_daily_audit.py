@@ -159,6 +159,14 @@ class AuditReportLineTest(unittest.TestCase):
         for empty in (None, {}, {'usd': 0}, 'skipped', {'exit': 1, 'error': 'x'}):
             self.assertEqual(steps.audit_report_line(empty, REPORT, '2026-12-25'), '')
 
+    def test_zero_money_day_with_sessions_gives_a_line(self):  # SE-112: the roles on GLM spend no Claude money
+        glm = dict(REPORT, usd=0, cold_usd=0.0, cold={'старт': {'n': 18, 'usd': 0.0}})
+        self.assertEqual(steps.audit_report_line(glm, None, '2026-12-30'),
+                         'контекст 2026-12-30, 24 ч: $0; повторы правил 1K; список скиллов 70K; медиана старта 39K '
+                         '(сессий 4); холодные вызовы $0 (0 %): старт 18 $0')
+        self.assertEqual(steps.audit_line(dict(glm, generations={}), '2026-12-30'),
+                         'контекст 2026-12-30, 24 ч: $0; холодные вызовы $0 (0 %), больше всего — старт $0; окна: —')
+
 
 class AuditNerveTest(unittest.TestCase):
     def setUp(self):

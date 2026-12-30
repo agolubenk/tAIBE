@@ -138,7 +138,9 @@ def call(model, msgs, timeout, headers=None, audit=None):
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 out = json.load(r)
         except urllib.error.HTTPError as e:
-            raise RuntimeError(f"шлюз {e.code}: {e.read().decode('utf-8', 'replace')[:300]}") from None
+            status, body = e.code, e.read().decode('utf-8', 'replace')[:300]
+            e.close()  # HTTPError wraps a temp file: an unclosed error object leaks it
+            raise RuntimeError(f"шлюз {status}: {body}") from None
     msg = (out.get("choices") or [{}])[0].get("message") or {}
     return strip_think(msg.get("content") or ""), out.get("model", model), time.time() - t0
 

@@ -2,10 +2,12 @@
 """Висячие ссылки в слое документации (stdlib-only).
 
 Проверяет относительные ссылки Markdown/HTML (`](path)`, `href=`, `src=`), якоря `файл.md#раздел` и `#раздел`
-(по правилам слага заголовков GitHub) и упоминания путей `docs/...`. По умолчанию — слой документации: docs/
+(по правилам слага заголовков GitHub) и упоминания путей `docs/...` и `process/...` (в том числе с якорем
+`#раздел` после файла). По умолчанию — слой документации: docs/
 (кроме plans/archive/), process/, все CLAUDE.md и AGENTS.md, .claude/, .continue/rules/, корневые README.md и
 TARGET_REPO_STRUCTURE.md. `--all` — весь репозиторий, включая комментарии в коде. Строки с явным указателем на
-историю (git log/show, «удалён», «git-история») пропускаются: они намеренно называют прежний путь.
+историю (git log/show, «удалён», «git-история») пропускаются: они намеренно называют прежний путь. Содержимое
+блоков кода (``` / ~~~) не проверяется: ссылка или путь в примере — не ссылка документа.
 
 Существующим считается только файл в индексе git: ссылка на созданный, но не добавленный файл — висячая (так
 её и поймает CI). `--include-untracked` — черновой режим, пока новые файлы ещё не в `git add`.
@@ -30,13 +32,15 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 SKIP = re.compile(r"^(graphify-out/|apps/backend/prisma/migrations/|apps/frontend/src/locales/|docs/plans/archive/)"
-                  r"|package-lock\.json$")
+                  r"|package-lock\.json$|^\.claude/scripts/docs_linkcheck\.host-only\.txt$")
 BINARY = re.compile(r"\.(png|jpe?g|gif|webp|ico|mp4|mov|pdf|zip|gz|woff2?|ttf|otf|eot|jar|so|dylib|onnx|bin|db"
                     r"|sqlite|svg|kt|kts|swift)$", re.I)
 DOC_LAYER = re.compile(r"^(docs/|process/|\.claude/|\.continue/rules/)|(^|/)(CLAUDE|AGENTS)\.md$"
                        r"|^(README|TARGET_REPO_STRUCTURE)\.md$")
 LINK_RE = re.compile(r'\]\((<[^>]+>|[^)\s]+)(?:\s+"[^"]*")?\)|(?:href|src)="([^"]+)"')
-MENTION_RE = re.compile(r"(?<![A-Za-z0-9_\-.:/])(?:\.{1,2}/)*(docs/[A-Za-z0-9_\-./&%]*[A-Za-z0-9_\-/])")
+REF_LINK_RE = re.compile(r'^[ \t]{0,3}\[[^\]\n]+\]:[ \t]*<?([^\s>]+)>?', re.M)
+MENTION_RE = re.compile(r"(?<![A-Za-z0-9_\-.:/])(?:\.{1,2}/)*((?:docs|process)/[A-Za-z0-9_\-./&%]*[A-Za-z0-9_\-/])"
+                        r"(?:#([\w\-%]+))?")
 EXTERNAL = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|#|/|\{|\$|<%)", re.I)
 # Генерируемое и устанавливаемое (скриншоты npm run screenshots:playwright, node_modules) в git не лежит — не висячие.
 GENERATED = re.compile(r"^(artifacts/screenshots/|node_modules/)")
@@ -45,7 +49,27 @@ HISTORY = re.compile(r"git (log|show)|git-истори|удал[её]н|history|
 
 HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
 EXPLICIT_ANCHOR_RE = re.compile(r'<a\s+(?:id|name)="([^"]+)"')
+FENCE_RE = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})([^`\n]*)$")
 _slug_cache = {}
+
+
+def visible(text):
+    """Текст без содержимого блоков кода (``` / ~~~): пример ссылки в блоке — не ссылка.
+    Строки блока заменяются пустыми, номера строк не сдвигаются."""
+    out, fence = [], None
+    for line in text.split("\n"):
+        m = FENCE_RE.match(line)
+        if fence is None:
+            if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+                fence = m.group(1)
+                out.append("")
+                continue
+            out.append(line)
+        else:
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not m.group(2).strip():
+                fence = None
+            out.append("")
+    return "\n".join(out)
 
 
 def tracked_files(include_untracked=False):
@@ -61,16 +85,14 @@ def heading_slugs(rel):
     пробел → `-`, повтор заголовка получает суффикс `-1`, `-2`… Заголовки внутри ``` не считаются."""
     if rel in _slug_cache:
         return _slug_cache[rel]
-    slugs, seen, in_code = set(), Counter(), False
+    slugs, seen = set(), Counter()
     try:
         text = (REPO_ROOT / rel).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         text = ""
-    for line in text.split("\n"):
-        if line.lstrip().startswith("```"):
-            in_code = not in_code
-            continue
-        m = None if in_code else HEADING_RE.match(line)
+    body = visible(text)
+    for line in body.split("\n"):
+        m = HEADING_RE.match(line)
         if not m:
             continue
         title = re.sub(r"!?\[([^\]]*)\]\([^)]*\)", r"\1", m.group(2))
@@ -78,7 +100,7 @@ def heading_slugs(rel):
         n = seen[slug]
         seen[slug] += 1
         slugs.add(slug if n == 0 else f"{slug}-{n}")
-    slugs.update(EXPLICIT_ANCHOR_RE.findall(text))
+    slugs.update(EXPLICIT_ANCHOR_RE.findall(body))
     _slug_cache[rel] = slugs
     return slugs
 
@@ -117,20 +139,23 @@ def main():
         except (UnicodeDecodeError, OSError):
             continue
         lines = text.split("\n")
+        text = visible(text)  # примеры в блоках кода ссылками и путями не считаются
 
         def line_of(pos):
             return text.count("\n", 0, pos) + 1
 
         if f.endswith((".md", ".mdc", ".html")):
-            for m in LINK_RE.finditer(text):
-                target = m.group(1) or m.group(2)
+            targets = [(m.group(1) or m.group(2), m.start()) for m in LINK_RE.finditer(text)]
+            if f.endswith(".md"):  # ссылки-сноски: `[текст][ref]` + определяется `[ref]: path`
+                targets += [(m.group(1), m.start()) for m in REF_LINK_RE.finditer(text)]
+            for target, pos in targets:
                 if not target or "*" in target or "{{" in target or "${" in target:
                     continue
                 target = target[1:-1] if target.startswith("<") else target
                 anchor = urllib.parse.unquote(target.split("#", 1)[1]) if "#" in target else ""
                 if target.startswith("#"):  # якорь в этом же файле
                     if f.endswith(".md") and anchor and anchor not in heading_slugs(f):
-                        ln = line_of(m.start())
+                        ln = line_of(pos)
                         if not HISTORY.search(lines[ln - 1]):
                             problems.append((f, ln, target, f))
                     continue
@@ -147,13 +172,19 @@ def main():
                     ok = anchor in heading_slugs(resolved)
                 if ok:
                     continue
-                ln = line_of(m.start())
+                ln = line_of(pos)
                 if not HISTORY.search(lines[ln - 1]):
                     problems.append((f, ln, target, resolved))
         for m in MENTION_RE.finditer(text):
-            p = m.group(1)
+            p, anchor = m.group(1), urllib.parse.unquote(m.group(2) or "")
             # проверяем только то, что однозначно путь: файл с расширением или каталог со слешем
-            if not re.search(r"(\.[A-Za-z0-9]+|/)$", p) or exists(p) or exists(p.rstrip(".")):
+            if not re.search(r"(\.[A-Za-z0-9]+|/)$", p):
+                continue
+            if exists(p) or exists(p.rstrip(".")):
+                if anchor and p.endswith(".md") and p in fileset and anchor not in heading_slugs(p):
+                    ln = line_of(m.start())
+                    if not HISTORY.search(lines[ln - 1]):
+                        problems.append((f, ln, f"{p}#{anchor}", p))
                 continue
             ln = line_of(m.start())
             if not HISTORY.search(lines[ln - 1]):

@@ -2,8 +2,10 @@
 import copy
 import json
 import os
+import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -336,6 +338,56 @@ class ReapTest(TickerBase):
         self.assertIn(t1, self.fake.interrupted)
         self.assertNotEqual(self.store.item(key)["thread_id"], t1)
 
+    def test_unreachable_thread_stays_running_until_timeout(self):
+        self.tick()
+        t1 = self.fake.created[0][0]
+        key = [it["key"] for it in self.store.items("running") if it["thread_id"] == t1][0]
+        out = {"reaped": [], "errors": []}
+        with mock.patch.object(self.fake, "thread", side_effect=conveyor.CapyError("HTTP 404")):
+            self.ticker.reap(out)
+        self.assertEqual(self.store.item(key)["status"], "running")
+        self.assertTrue(out["errors"])
+
+    def test_idle_without_result_requeues_after_one_nudge(self):
+        self.tick()
+        t1 = self.fake.created[0][0]
+        key = [it["key"] for it in self.store.items("running") if it["thread_id"] == t1][0]
+        self.fake.threads[t1]["status"] = "idle"
+        self.fake.messages_by[t1] = [{"source": "tool", "text": "step"}]
+        self.tick()
+        self.assertEqual(self.store.item(key)["note"], conveyor.NUDGED_NOTE)
+        sent = len(self.fake.sent)
+        self.tick()
+        self.assertEqual(len(self.fake.sent), sent, "напоминание отправляется один раз")
+        it = self.store.item(key)
+        self.assertEqual(it["status"], "running")  # requeued and re-dispatched with a fresh thread
+        self.assertEqual(it["attempts"], 2)
+        self.assertNotEqual(it["thread_id"], t1)
+
+    def test_pr_outcome_without_url_is_requeued_not_pr_open(self):
+        self.tick()
+        t1 = self.fake.created[0][0]
+        key = [it["key"] for it in self.store.items("running") if it["thread_id"] == t1][0]
+        self._finish(t1, "idle", result_line(key, "pr", None))
+        self.tick()
+        it = self.store.item(key)
+        self.assertEqual(it["status"], "running")
+        self.assertIsNone(it["pr_url"])
+        self.assertEqual(it["attempts"], 2)
+
+    def test_unreachable_thread_times_out_and_requeues(self):
+        self.tick()
+        t1 = self.fake.created[0][0]
+        key = [it["key"] for it in self.store.items("running") if it["thread_id"] == t1][0]
+        self.store.update_item(key, started_at="2000-01-01T00:00:00+00:00")
+        out = {"reaped": [], "errors": []}
+        with mock.patch.object(self.fake, "thread", side_effect=conveyor.CapyError("HTTP 404")):
+            self.ticker.reap(out)
+        it = self.store.item(key)
+        self.assertEqual(it["status"], "queued")
+        self.assertIn("недоступен", it["note"])
+        self.assertIsNone(it["thread_id"])
+
 
 class ControllerTest(TickerBase):
     def test_controller_archives_old_conveyor_threads_and_keeps_working_ones(self):
@@ -350,6 +402,18 @@ class ControllerTest(TickerBase):
             res = self.ticker.controller(out, force=True)
         self.assertEqual(res["archived"], 1)
         self.assertEqual(self.fake.archived, ["t-old"])
+
+    def test_controller_caps_kept_threads_and_archive_batch(self):
+        self.cfg["controller"] = {"enabled": True, "every_min": 0, "max_threads": 2, "max_age_hours": 100000,
+                                  "batch": 2, "worktree_root": os.path.join(self.tmp, "wt-cap"), "max_worktrees": 5}
+        self.fake.thread_list = [
+            {"id": "t%d" % i, "title": "Конвейер: %d" % i, "status": "idle", "archived": False,
+             "createdAt": "2026-01-0%dT00:00:00Z" % (i + 1)} for i in range(4)
+        ]
+        res = self.ticker.controller({}, force=True)
+        self.assertEqual(res["ours"], 4)
+        self.assertEqual(res["archived"], 2)
+        self.assertEqual(self.fake.archived, ["t0", "t1"])
 
     def test_controller_removes_archived_worktrees_and_prunes(self):
         wt_root = os.path.join(self.tmp, "worktrees")
@@ -495,6 +559,15 @@ class MatchPrTest(unittest.TestCase):
         self.assertEqual(conveyor.pr_ref(injected), "#7")
         self.assertEqual(conveyor.pr_ref("нет ссылки"), "")
 
+    def test_thread_body_carries_cloud_machine_size_only_for_cloud(self):
+        cfg = {"repo": "agolubenk/taibe", "device": {"id": "dev1"}, "limits": {"cloud_machine_size": "medium"}}
+        cloud = conveyor.thread_body(cfg, "proj", {"key": "module:eval", "title": "eval"}, "p", 1, 1, "cloud")
+        self.assertEqual(cloud["machineSize"], "medium")
+        self.assertNotIn("device", cloud)
+        local = conveyor.thread_body(cfg, "proj", {"key": "card:TB-1", "title": "x"}, "p", 1, 1, "local")
+        self.assertEqual(local["device"]["deviceId"], "dev1")
+        self.assertNotIn("machineSize", local)
+
     def test_parse_ts_accepts_zulu_timestamps(self):
         self.assertIsNotNone(conveyor._parse_ts("2020-01-01T00:00:00Z"))
         self.assertEqual(conveyor._parse_ts("2020-01-01T00:00:00Z"),
@@ -511,6 +584,45 @@ class ReconcileTest(TickerBase):
         it = self.store.item("card:TB-5")
         self.assertEqual(it["status"], "pr_open")
         self.assertEqual(it["pr_url"], "https://github.com/agolubenk/taibe/pull/5")
+
+    def test_reconcile_skips_item_in_glm_rework(self):
+        self.store.insert_item(key="card:TB-6", source="boards", kind="card", title="TB-6 — x", payload={})
+        self.store.update_item("card:TB-6", status="queued", review_state="fail",
+                               pr_url="https://github.com/agolubenk/taibe/pull/6")
+        with mock.patch.object(conveyor, "open_prs", return_value=[
+                {"number": 6, "title": "fix: TB-6", "headRefName": "fix/tb6",
+                 "url": "https://github.com/agolubenk/taibe/pull/6", "body": ""}]):
+            conveyor.cmd_reconcile(self.cfg, mock.Mock())
+        it = self.store.item("card:TB-6")
+        self.assertEqual(it["status"], "queued")
+        self.assertEqual(it["review_state"], "fail")
+
+
+    def test_reconcile_clears_stale_review_state_of_adopted_pr(self):
+        self.store.insert_item(key="card:TB-7", source="boards", kind="card", title="TB-7 — x", payload={})
+        self.store.update_item("card:TB-7", status="blocked", review_state="skipped", review_note="дифф велик",
+                               pr_checked_at="2000-01-01T00:00:00+00:00")
+        with mock.patch.object(conveyor, "open_prs", return_value=[
+                {"number": 7, "title": "fix: TB-7", "headRefName": "fix/tb7",
+                 "url": "https://github.com/agolubenk/taibe/pull/7", "body": ""}]):
+            conveyor.cmd_reconcile(self.cfg, mock.Mock())
+        it = self.store.item("card:TB-7")
+        self.assertEqual(it["status"], "pr_open")
+        self.assertIsNone(it["review_state"])
+        self.assertIsNone(it["review_note"])
+        self.assertIsNone(it["pr_checked_at"])
+
+
+class MoveCardsTest(TickerBase):
+    def test_move_cards_records_owner_approval(self):
+        self.store.insert_item(key="card:TB-8", source="boards", kind="card", title="TB-8 — x",
+                               payload={"task_id": "t8", "project": "TB"})
+        self.store.update_item("card:TB-8", status="done", pr_state="merged",
+                               pr_url="https://github.com/agolubenk/taibe/pull/8")
+        self.move_mock.return_value = {"moved": False, "approval": "ap8", "column": "done"}
+        with mock.patch("sys.stdout"):
+            conveyor.cmd_move_cards(self.cfg, mock.Mock())
+        self.assertIn("card_approval", [e["kind"] for e in self.store.events(10)])
 
 
 class UnblockTest(TickerBase):
@@ -542,6 +654,24 @@ class PrStateTest(TickerBase):
         self.move_mock.assert_called()
         self.assertIn("card_moved", [e["kind"] for e in self.store.events(10)])
 
+    def test_merged_pr_records_owner_approval_for_card(self):
+        self.tick()
+        t1 = self.fake.created[0][0]
+        key = [it["key"] for it in self.store.items("running") if it["thread_id"] == t1][0]
+        self.fake.threads[t1]["status"] = "idle"
+        self.fake.messages_by[t1] = [{"source": "assistant",
+                                      "text": result_line(key, "pr", "https://github.com/agolubenk/taibe/pull/12")}]
+        self.tick()
+        self.assertEqual(self.store.item(key)["status"], "pr_open")
+        self.move_mock.return_value = {"moved": False, "approval": "ap1", "column": "done"}
+        with mock.patch.object(conveyor, "gh_pr_state", return_value={"state": "MERGED", "mergeStateStatus": "CLEAN"}):
+            self.store.update_item(key, pr_checked_at="2000-01-01T00:00:00+00:00")
+            out = {"reaped": []}
+            self.ticker.check_prs(out)
+        self.assertEqual(out.get("card_approvals"), [key])
+        self.assertNotIn("cards_moved", out)
+        self.assertIn("card_approval", [e["kind"] for e in self.store.events(10)])
+
     def test_closed_pr_requeues(self):
         self.cards = [card_item(9)]
         self.store.insert_item(key="card:TB-9", source="boards", kind="card", title="TB-9 — x", payload={})
@@ -552,6 +682,17 @@ class PrStateTest(TickerBase):
         self.assertIsNone(it["pr_url"])
         self.assertEqual(it["status"], "running")  # requeued and picked up again in the same tick
         self.assertIn("pr_closed", [e["kind"] for e in self.store.events(10)])
+
+    def test_open_pr_updates_merge_state(self):
+        self.cards = [card_item(9)]
+        self.store.insert_item(key="card:TB-9", source="boards", kind="card", title="TB-9 — x", payload={})
+        self.store.update_item("card:TB-9", status="pr_open", pr_url="https://github.com/agolubenk/taibe/pull/99")
+        with mock.patch.object(conveyor, "gh_pr_state",
+                               return_value={"state": "OPEN", "mergeStateStatus": "CLEAN"}):
+            self.tick()
+        it = self.store.item("card:TB-9")
+        self.assertEqual(it["status"], "pr_open")
+        self.assertEqual(it["pr_state"], "CLEAN")
 
 
 class CycleTest(TickerBase):
@@ -591,6 +732,34 @@ class CycleTest(TickerBase):
         self.tick()
         self.assertEqual(self.store.counts().get("done"), 1)
 
+    def test_round_does_not_reopen_card_closed_on_board(self):
+        self.store.insert_item(key="module:eval", source="modules", kind="module", title="eval", payload={})
+        self.store.update_item("module:eval", status="done")
+        self.store.insert_item(key="card:TB-9", source="boards", kind="card", title="TB-9 — x", payload={})
+        self.store.update_item("card:TB-9", status="done", note="закрыта на доске")
+        self.store.start_attempt("module:eval", 1, 1, "local", "t1")
+        self.store.finish_attempt("module:eval", 1, 1, "done")
+        out = {}
+        new_cycle = self.ticker.cycle_boundary(out)
+        self.assertEqual(new_cycle, 2)
+        self.assertIn(self.store.item("module:eval")["status"], ("queued", "running"))
+        closed = self.store.item("card:TB-9")
+        self.assertEqual((closed["status"], closed["note"]), ("done", "закрыта на доске"))
+
+    def test_round_does_not_requeue_a_done_card(self):
+        self.tick()
+        for tid, _ in self.fake.created:
+            self.fake.threads[tid]["status"] = "idle"
+            self.fake.messages_by[tid] = [{"source": "assistant", "text": result_line("x", "done")}]
+        self.tick()
+        note = "PR влит: https://github.com/agolubenk/taibe/pull/99"
+        self.store.update_item("card:TB-1", note=note, pr_state="merged")
+        self.tick()  # boundary: a finished card does not come back to work, the audit module does
+        self.assertEqual(self.store.meta("cycle"), 2)
+        done = self.store.item("card:TB-1")
+        self.assertEqual((done["status"], done["note"]), ("done", note))
+        self.assertIn(self.store.item("module:eval")["status"], ("queued", "running"))
+
     def test_round_closes_while_a_pr_waits_for_merge(self):
         self.tick()
         tids = [tid for tid, _ in self.fake.created]
@@ -621,6 +790,23 @@ class GateTest(unittest.TestCase):
         with mock.patch.object(resources, "mem_free_pct", return_value=50), \
                 mock.patch.object(resources, "load_per_core", return_value=1.5):
             self.assertFalse(resources.local_ok(cfg))
+
+    def test_glm_ok_reports_memory_and_load_reasons(self):
+        import resources
+        cfg = {"gates": {"glm_min_mem_free_pct": 25, "glm_max_load_per_core": 1.5}}
+        with mock.patch.object(resources, "mem_free_pct", return_value=10), \
+                mock.patch.object(resources, "load_per_core", return_value=0.2):
+            ok, why = resources.glm_ok(cfg)
+        self.assertFalse(ok)
+        self.assertIn("память", why)
+        with mock.patch.object(resources, "mem_free_pct", return_value=50), \
+                mock.patch.object(resources, "load_per_core", return_value=2.0):
+            ok, why = resources.glm_ok(cfg)
+        self.assertFalse(ok)
+        self.assertIn("нагрузка", why)
+        with mock.patch.object(resources, "mem_free_pct", return_value=50), \
+                mock.patch.object(resources, "load_per_core", return_value=0.5):
+            self.assertEqual(resources.glm_ok(cfg), (True, "ok"))
 
 
 class PromptTest(unittest.TestCase):
@@ -682,6 +868,50 @@ class ReviewTest(TickerBase):
         self.assertEqual(list(states.values()).count("running"), 2)
         self.assertEqual(list(states.values()).count(None), 1)
 
+    def test_maybe_review_drops_a_stale_report_before_starting(self):
+        self.cfg["review"] = {"glm": {"enabled": True, "max_rounds_per_cycle": 1, "max_parallel": 1}}
+        key = self._pr_open(24)
+        reviews_dir = os.path.join(self.tmp, "reviews")
+        os.makedirs(reviews_dir, exist_ok=True)
+        stale = os.path.join(reviews_dir, "pr-24-c1.json")
+        with open(stale, "w", encoding="utf-8") as f:
+            json.dump({"_meta": {"not_passed": []}, "линза": {"parts": [{"ok": True, "verdict": "fail"}],
+                                                               "findings": [{"severity": "high"}]}}, f)
+        out = {"reviews": []}
+        with mock.patch.object(conveyor.resources, "glm_ok", return_value=(True, "ok")), \
+                mock.patch.object(conveyor.review_mod, "pr_diff_chars", return_value=1000), \
+                mock.patch.object(conveyor.review_mod, "quota_can", return_value=(True, "ok")), \
+                mock.patch.object(conveyor.review_mod, "start_review", return_value=mock.Mock(pid=4242)), \
+                mock.patch.object(self.ticker, "review_host_root", return_value=self.tmp):
+            self.ticker.maybe_review(out)
+        self.assertFalse(os.path.exists(stale), "отчёт прошлого запуска не должен читаться как вердикт нового")
+        self.assertEqual(self.store.item(key)["review_state"], "running")
+
+    def test_maybe_review_waits_when_machine_gate_is_closed(self):
+        self.cfg["review"] = {"glm": {"enabled": True, "max_rounds_per_cycle": 1, "max_parallel": 1}}
+        key = self._pr_open(71)
+        out = {"reviews": []}
+        with mock.patch.object(conveyor.resources, "glm_ok", return_value=(False, "память свободна 10% < 25%")), \
+                mock.patch.object(conveyor.review_mod, "start_review") as start:
+            self.ticker.maybe_review(out)
+        start.assert_not_called()
+        self.assertIn("память", out.get("review_wait", ""))
+        self.assertIsNone(self.store.item(key)["review_state"])
+
+    def test_maybe_review_waits_when_glm_quota_is_short(self):
+        self.cfg["review"] = {"glm": {"enabled": True, "max_rounds_per_cycle": 1, "max_parallel": 1}}
+        key = self._pr_open(72)
+        out = {"reviews": []}
+        with mock.patch.object(conveyor.resources, "glm_ok", return_value=(True, "ok")), \
+                mock.patch.object(conveyor.review_mod, "pr_diff_chars", return_value=1000), \
+                mock.patch.object(conveyor.review_mod, "quota_can", return_value=(False, "квота исчерпана")), \
+                mock.patch.object(conveyor.review_mod, "start_review") as start, \
+                mock.patch.object(self.ticker, "review_host_root", return_value=self.tmp):
+            self.ticker.maybe_review(out)
+        start.assert_not_called()
+        self.assertEqual(out.get("review_wait"), "квота исчерпана")
+        self.assertIsNone(self.store.item(key)["review_state"])
+
     def test_maybe_review_skips_diff_over_limit(self):
         self.cfg["review"] = {"glm": {"enabled": True, "max_rounds_per_cycle": 1,
                                       "max_parallel": 2, "max_diff_chars": 5000}}
@@ -728,6 +958,27 @@ class ReviewTest(TickerBase):
         self.assertEqual(len(rework), 1)
         self.assertIn("ошибка", rework[0]["message"])
         self.assertTrue(any(d.get("item") == key and d.get("thread") for d in out["dispatched"]))
+
+    def test_rework_thread_failure_does_not_readopt_the_reviewed_pr(self):
+        self.cards = [card_item(53)]
+        key = self._pr_open(53)
+        self.store.update_item(key, status="queued", review_state="fail", review_rounds=1,
+                               note="GLM-ревью: нужны правки — PR https://github.com/agolubenk/taibe/pull/53",
+                               review_note="[-] [high] a.py — ошибка")
+        self.pr_list = [{"number": 53, "title": "fix: TB-53", "headRefName": "fix/tb53",
+                         "url": "https://github.com/agolubenk/taibe/pull/53", "body": ""}]
+        self.tick()
+        tid = self.store.item(key)["thread_id"]
+        self.store.update_item(key, started_at="2000-01-01T00:00:00+00:00")
+        self.fake.threads[tid]["status"] = "failed"
+        self.fake.messages_by[tid] = [{"source": "assistant", "text": "шаг"}] * 10
+        self.tick()
+        it = self.store.item(key)
+        self.assertEqual(it["status"], "running")  # rework retried, not pr_open on the old PR
+        self.assertEqual(it["attempts"], 2)
+        self.assertNotEqual(it["thread_id"], tid)
+        self.assertEqual(it["review_state"], "fail")
+        self.assertNotIn("item_pr", [e["kind"] for e in self.store.events(20)])
 
     def test_rework_thread_does_not_spawn_twice_while_running(self):
         self.cards = [card_item(52)]
@@ -790,6 +1041,52 @@ class ReviewTest(TickerBase):
         self.assertEqual(it["status"], "pr_open")
         self.assertIn("review_unknown", [e["kind"] for e in self.store.events(10)])
 
+    def test_review_unknown_backs_off_before_retry(self):
+        self.cfg["review"] = {"glm": {"enabled": True, "max_rounds_per_cycle": 1, "max_parallel": 2}}
+        key = self._pr_open(44)
+        self.store.update_item(key, review_state="running")
+        self.store.set_meta("review_jobs", {key: {"pid": 999999, "out": os.path.join(self.tmp, "missing.json"),
+                                                  "pr": 44, "status": "running"}})
+        out = {"reviews": []}
+        with mock.patch.object(conveyor, "_pid_alive", return_value=False), \
+                mock.patch.object(conveyor.resources, "glm_ok", return_value=(True, "ok")), \
+                mock.patch.object(conveyor.review_mod, "pr_diff_chars", return_value=1000), \
+                mock.patch.object(conveyor.review_mod, "quota_can", return_value=(True, "ok")), \
+                mock.patch.object(conveyor.review_mod, "start_review", return_value=mock.Mock(pid=4242)) as start, \
+                mock.patch.object(self.ticker, "review_host_root", return_value=self.tmp):
+            self.ticker.settle_reviews(out)
+            self.assertEqual(self.store.meta("review_failures")[key]["count"], 1)
+            self.ticker.maybe_review(out)
+            self.assertEqual(start.call_count, 0, "после unknown ревью ждёт паузу, а не стартует в том же тике")
+        self.store.set_meta("review_failures", {key: {"pr": 44, "count": 1, "at": 0}})
+        with mock.patch.object(conveyor.resources, "glm_ok", return_value=(True, "ok")), \
+                mock.patch.object(conveyor.review_mod, "pr_diff_chars", return_value=1000), \
+                mock.patch.object(conveyor.review_mod, "quota_can", return_value=(True, "ok")), \
+                mock.patch.object(conveyor.review_mod, "start_review", return_value=mock.Mock(pid=4242)) as start, \
+                mock.patch.object(self.ticker, "review_host_root", return_value=self.tmp):
+            self.ticker.maybe_review(out)
+        self.assertEqual(start.call_count, 1)
+        self.assertEqual(self.store.item(key)["review_state"], "running")
+
+    def test_review_unknown_stops_after_three_failures(self):
+        self.cfg["review"] = {"glm": {"enabled": True, "max_rounds_per_cycle": 1, "max_parallel": 2}}
+        key = self._pr_open(45)
+        self.store.update_item(key, review_state="running")
+        self.store.set_meta("review_failures", {key: {"pr": 45, "count": 2, "at": 0}})
+        self.store.set_meta("review_jobs", {key: {"pid": 999999, "out": os.path.join(self.tmp, "missing.json"),
+                                                  "pr": 45, "status": "running"}})
+        out = {"reviews": []}
+        with mock.patch.object(conveyor, "_pid_alive", return_value=False), \
+                mock.patch.object(conveyor.resources, "glm_ok", return_value=(True, "ok")), \
+                mock.patch.object(conveyor.review_mod, "pr_diff_chars", return_value=1000), \
+                mock.patch.object(conveyor.review_mod, "quota_can", return_value=(True, "ok")), \
+                mock.patch.object(conveyor.review_mod, "start_review") as start, \
+                mock.patch.object(self.ticker, "review_host_root", return_value=self.tmp):
+            self.ticker.settle_reviews(out)
+            self.assertEqual(self.store.meta("review_failures")[key]["count"], 3)
+            self.ticker.maybe_review(out)
+        start.assert_not_called()
+
     def test_maybe_review_retries_after_error_cooldown(self):
         self.cfg["review"] = {"glm": {"enabled": True, "max_rounds_per_cycle": 1, "max_parallel": 1}}
         key = self._pr_open(62)
@@ -831,6 +1128,52 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(it["status"], "queued")
         self.assertEqual(it["cycle"], 2)
         store.close()
+
+
+class MergeTrainCmdTest(unittest.TestCase):
+    def _kwargs(self, token):
+        import merge_train as train_mod
+        args = mock.Mock(dry_run=False, limit=0, no_local_check=False)
+        with mock.patch.object(conveyor.capy_mod, "secret", return_value=token), \
+                mock.patch.object(train_mod, "merge_train", return_value={"merged": []}) as train:
+            conveyor.cmd_merge_train(conveyor.load_config(), args)
+        return train.call_args[1]
+
+    def test_merge_train_without_queue_token_skips_queue_hooks(self):
+        kw = self._kwargs(None)
+        self.assertIsNone(kw["record"])
+        self.assertIsNone(kw["health"])
+
+    def test_merge_train_with_queue_token_records_merge_and_health(self):
+        kw = self._kwargs("tok")
+        self.assertIsNotNone(kw["record"])
+        self.assertIsNotNone(kw["health"])
+
+
+class ShellWrapperTest(unittest.TestCase):
+    def test_start_passes_run_subcommand_without_the_start_word(self):
+        tmp = tempfile.mkdtemp(prefix="conveyor-sh-")
+        bin_dir = os.path.join(tmp, "bin")
+        os.makedirs(bin_dir)
+        stub = os.path.join(bin_dir, "python3")
+        with open(stub, "w", encoding="utf-8") as f:
+            f.write('#!/usr/bin/env bash\nprintf "%s\\n" "$@" >> "$ARGS_OUT"\n')
+        os.chmod(stub, 0o755)
+        args_out = os.path.join(tmp, "args.txt")
+        env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ.get("PATH", ""),
+                   TAIBE_CONVEYOR_STATE=os.path.join(tmp, "state"), ARGS_OUT=args_out)
+        proc = subprocess.run(["bash", os.path.join(HERE, "conveyor.sh"), "start", "--once"],
+                              capture_output=True, text=True, env=env, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        for _ in range(50):
+            if os.path.isfile(args_out):
+                break
+            time.sleep(0.05)
+        with open(args_out, encoding="utf-8") as f:
+            args = [line for line in f.read().splitlines() if line]
+        self.assertIn("run", args)
+        self.assertEqual(args[-1], "--once")
+        self.assertNotIn("start", args)
 
 
 if __name__ == "__main__":

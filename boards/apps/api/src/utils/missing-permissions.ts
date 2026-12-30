@@ -4,7 +4,10 @@ export function missingPermissions(
 ): string[] {
   const missing: string[] = [];
   for (const [resource, actions] of Object.entries(required)) {
-    const granted = statements?.[resource];
+    const granted =
+      statements && Object.hasOwn(statements, resource)
+        ? statements[resource]
+        : undefined;
     for (const action of actions) {
       if (!granted?.includes(action)) missing.push(`${resource}:${action}`);
     }

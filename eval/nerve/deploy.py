@@ -117,6 +117,7 @@ def http_code(url):
         with opener.open(urllib.request.Request(url, method="GET"), timeout=10) as resp:
             return resp.status
     except urllib.error.HTTPError as e:
+        e.close()  # HTTPError wraps a temp file: an unclosed error object leaks it
         return e.code
     except Exception:  # noqa: BLE001 — сеть Mac, тайм-аут: проба не прошла
         return 0

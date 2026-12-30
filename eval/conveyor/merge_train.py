@@ -35,7 +35,7 @@ def run_gh(args, timeout=120):
 def open_prs(repo, runner=run_gh):
     rc, out = runner([
         "pr", "list", "--repo", repo, "--state", "open", "--limit", "200",
-        "--json", "number,title,headRefName,url,body,isDraft,headRefOid,mergeable,mergeStateStatus",
+        "--json", "number,title,headRefName,baseRefName,url,body,isDraft,headRefOid,mergeable,mergeStateStatus",
     ])
     if rc != 0:
         raise RuntimeError("gh pr list: " + out[:300])
@@ -89,6 +89,7 @@ def merge_train(cfg, runner=run_gh, record=None, health=None, local_check=None,
     """One merge-train pass: merge green PRs sorted by number, call health/local hooks periodically."""
     mt = cfg.get("merge_train") or {}
     repo = cfg.get("repo", DEFAULT_REPO)
+    base = cfg.get("base_branch") or "board-agents"
     method = mt.get("merge_method") or "merge"
     health_every = int(mt.get("health_every") or 5)
     check_every = int(mt.get("check_every") or 20)
@@ -97,6 +98,10 @@ def merge_train(cfg, runner=run_gh, record=None, health=None, local_check=None,
     for pr in sorted(open_prs(repo, runner=runner), key=lambda p: int(p.get("number") or 0)):
         number = int(pr.get("number") or 0)
         if not number:
+            continue
+        pr_base = pr.get("baseRefName")
+        if pr_base and pr_base != base:
+            result["skipped"].append({"pr": number, "why": "база PR — %s, не %s" % (pr_base, base)})
             continue
         why = _pr_candidate(pr)
         if why:

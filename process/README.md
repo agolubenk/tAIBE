@@ -6,7 +6,8 @@
 
 | Где | Что |
 |---|---|
-| `prompts/` | Пусковые промпты команды: `SUCCESSOR-PROMPT.md` (мастер-промпт), `1-QUEUE` (Координатор), `2-CONTROL` (Контроль), `3-F5`, `3-OWNER-QUEUE` |
+| `prompts/` | Пусковые промпты команды: `SUCCESSOR-PROMPT.md` (мастер-промпт), `1-QUEUE` (Координатор), `2-CONTROL` (Контроль), `3-F5`, `3-OWNER-QUEUE`; карточки ролей для GLM — `GLM-HELPER.md`, `GLM-ROLE.md`; порядок работы сессии — `WORK-LOOP.md` |
+| `IMPLEMENTER-PROMPT-model-harness-routing.md`, `MAC-ONBOARDING-model-harness-routing.md` | Промпт исполнителя и онбординг Mac по маршрутизации «модель + харнес» — спека [`docs/specs/model-harness-routing.md`](../docs/specs/model-harness-routing.md) |
 | `model/` | Операционная модель живого инстанса (первый хост): `CLAUDE.md` (DAMS L1), `AGENTS.md`, `ACTION-PLAN.md` — эталон настройки |
 | `TRANSFER.md` | Манифест переноса из инкубатора: соответствие путей, исправленные дефекты, инстанс-зависимое |
 | `../.claude/` | Рабочий слой: `rules/` (законы Never/Always, грузятся по `paths:`), `agents/` (субагенты-специалисты), `hooks/` (+ их тесты), `scripts/` (`glm_client.py`, `rag_query.py`, `sync-agent-skills.sh`), `skills/` (канонические скиллы, `VENDORED.md` для вендорных), `memory/` (чанки знаний + `capital.json`), `settings.json` (хуки слоя) |

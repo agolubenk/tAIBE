@@ -305,5 +305,15 @@ class FacadeTest(unittest.TestCase):
         self.assertEqual(self._call("POST", "/mcp", self._list(), auth)[0], 200)
 
 
+class ExampleConfigTest(unittest.TestCase):
+    def test_example_tool_actions_load_and_match_role_actions(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        actions = facade.load_tool_actions(os.path.join(here, "tool_actions.example.json"))
+        self.assertIn("create_merge_request", actions)
+        with open(os.path.join(here, "..", "identity", "roles.example.json"), encoding="utf-8") as f:
+            role_actions = {a for spec in json.load(f)["roles"].values() for a in spec["actions"]}
+        self.assertEqual(sorted(set(actions.values()) - role_actions), [])
+
+
 if __name__ == "__main__":
     unittest.main()

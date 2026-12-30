@@ -133,6 +133,10 @@ def iso(epoch: int) -> str:
     return datetime.fromtimestamp(epoch, timezone.utc).isoformat(timespec="seconds")
 
 
+def _as_dict(value) -> dict:
+    return value if isinstance(value, dict) else {}
+
+
 def _no_duplicate_keys(pairs):
     out = {}
     for key, value in pairs:
@@ -337,14 +341,14 @@ class PolicyService:
         payload = event.get("payload") if isinstance(event.get("payload"), dict) else event
         attrs = payload.get("object_attributes") if isinstance(payload.get("object_attributes"), dict) else {}
         ev_project = event.get("project")
-        project = ev_project if isinstance(ev_project, str) else (ev_project or {}).get("path_with_namespace")
-        project = project or (payload.get("project") or {}).get("path_with_namespace") \
-            or (attrs.get("target_project") or {}).get("path_with_namespace")
+        project = ev_project if isinstance(ev_project, str) else _as_dict(ev_project).get("path_with_namespace")
+        project = project or _as_dict(payload.get("project")).get("path_with_namespace") \
+            or _as_dict(attrs.get("target_project")).get("path_with_namespace")
         project = _validate_project(project)
         iid = _validate_iid(event.get("iid") if event.get("iid") is not None else attrs.get("iid"))
         user = payload.get("user") if isinstance(payload.get("user"), dict) else {}
         author = attrs.get("author_username") or event.get("author") or user.get("username") \
-            or (attrs.get("author") or {}).get("username")
+            or _as_dict(attrs.get("author")).get("username")
         author = _validate_text(author, "author", 100, required=True)
         raw_state = str(attrs.get("state") or "").lower()
         action = str(attrs.get("action") or event.get("action") or "").lower()

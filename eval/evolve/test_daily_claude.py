@@ -5,6 +5,7 @@ artifacts and state, no local model / gateway code, the `abJudgeClaude` switch a
 no test starts Claude, a gateway or a model.
 Run: python3 -I -m unittest discover -s eval/evolve -p 'test_*.py'"""
 import glob
+import io
 import json
 import os
 import re
@@ -201,6 +202,7 @@ class NightTest(unittest.TestCase):
                         mock.patch.object(daily.g, 'main_repo', lambda p: self.root),
                         mock.patch.object(daily.g, 'refresh_worktree', lambda *a: self.head),
                         mock.patch.object(daily.g, 'since_day_ago', lambda *a: self.since),
+                        mock.patch.object(daily.g, 'open_data_cases', lambda *a, **k: {}),
                         mock.patch.object(steps, 'layer_metrics', lambda wt: {}),
                         mock.patch.object(steps, 'post_card', lambda line: 'not posted (test)')]
         self.slept = []   # SE-49: the run waits for a limit reset — on a fixed 05:00 clock, never for real
@@ -432,7 +434,7 @@ class GlmCallTest(unittest.TestCase):
         import urllib.error
 
         def boom(req, timeout=None, context=None):
-            raise urllib.error.HTTPError(req.full_url, 429, 'Too Many Requests', None, None)
+            raise urllib.error.HTTPError(req.full_url, 429, 'Too Many Requests', None, io.BytesIO(b'rate limit'))
         with mock.patch.object(judging.os, 'environ', {'GLM_API_KEY': 'k'}):
             with mock.patch.object(judging.urllib.request, 'urlopen', boom):
                 with self.assertRaises(OSError):

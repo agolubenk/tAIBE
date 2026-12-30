@@ -88,10 +88,12 @@ check-forge:
 	@for dir in forge/*/; do ls "$$dir"test_*.py >/dev/null 2>&1 || continue; echo "== $$dir"; python3 -I -m unittest discover -s "$$dir" -p 'test_*.py' || exit 1; done
 
 check-eval:
+	python3 -I eval/nerve/products.py render --check
 	python3 -I -m unittest discover -s eval/nerve -p 'test_*.py'
 	python3 -I -m unittest discover -s eval/pipeline -p 'test_*.py'
 	python3 -I -m unittest discover -s eval/pipeline/reflex -p 'test_*.py'
 	python3 -I -m unittest discover -s eval/pipeline/genome -p 'test_*.py'
+	cd eval/pipeline/genome && python3 -I build.py --check
 	python3 -I -m unittest discover -s eval/swarm -p 'test_*.py'
 	python3 -I -m unittest discover -s eval/conveyor -p 'test_*.py'
 	python3 -I -m unittest discover -s eval/evolve -p 'test_*.py'
@@ -124,6 +126,7 @@ check-infra:
 	python3 -I infra/agent-bridge/ab-back/test_server.py
 	@if python3 -c "import shutil,sys; sys.exit(0 if shutil.which('go') else 1)"; then cd infra/agent-bridge/ab-pty && go test ./...; else echo "check-infra: go не установлен — тесты ab-pty пропущены (CI их гоняет)"; fi
 	python3 infra/scripts/misc/done-index.py --check
+	python3 -I infra/scripts/misc/test_done_index.py
 	python3 .claude/scripts/docs_linkcheck.py
 	@for f in infra/scripts/dev-ai/*.sh infra/scripts/dev-ai/lib/*.sh infra/scripts/dev/*.sh infra/agent-host/*.sh; do bash -n "$$f" || exit 1; done
 

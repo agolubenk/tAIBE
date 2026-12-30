@@ -74,6 +74,16 @@ RUN_STATUS = {
     "canceled": ("completed", "cancelled"),
     "skipped": ("completed", "skipped"),
 }
+def _check_bucket(conclusion: str | None) -> str:
+    if conclusion in ("SUCCESS", "NEUTRAL"):
+        return "pass"
+    if conclusion == "SKIPPED":
+        return "skipping"
+    if conclusion in ("FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STALE"):
+        return "fail"
+    return "pending"
+
+
 MR_STATE = {"opened": "OPEN", "closed": "CLOSED", "locked": "OPEN", "merged": "MERGED"}
 ISSUE_STATE = {"opened": "OPEN", "closed": "CLOSED"}
 
@@ -546,13 +556,19 @@ def _emit(payload, jq_expr: str | None, raw_string: bool = False) -> None:
     print(json.dumps(payload, ensure_ascii=False, indent=2))
 
 
+def _parse_int_arg(raw, what: str, minimum: int = 1, maximum: int | None = None) -> int:
+    try:
+        value = int(str(raw).strip().lstrip("#"))
+    except (TypeError, ValueError):
+        raise ShimError(f"invalid {what}: {raw}", code=2) from None
+    if value < minimum or (maximum is not None and value > maximum):
+        raise ShimError(f"invalid {what}: {raw}", code=2)
+    return value
+
+
 def _resolve_mr(ctx: Context, pid: int, number: str | None) -> dict:
     if number:
-        ref = str(number).strip().lstrip("#")
-        try:
-            iid = int(ref)
-        except ValueError:
-            raise ShimError(f"invalid pull request number: {number}", code=2)
+        iid = _parse_int_arg(number, "pull request number")
         mr = ctx.gitlab.call(f"/projects/{pid}/merge_requests/{iid}")
         if not isinstance(mr, dict):
             raise ShimError(f"pull request #{iid} not found")
@@ -609,10 +625,7 @@ def cmd_pr(args) -> int:
         for check in rollup:
             conclusion = check.get("conclusion")
             state = conclusion or check.get("status") or ""
-            bucket = ("pass" if conclusion in ("SUCCESS", "NEUTRAL", "SKIPPED")
-                      else "skipping" if conclusion == "SKIPPED"
-                      else "fail" if conclusion in ("FAILURE", "CANCELLED")
-                      else "pending")
+            bucket = _check_bucket(conclusion)
             items.append({"name": check["name"], "state": state, "bucket": bucket,
                           "link": check.get("detailsUrl", ""),
                           "workflow": check.get("workflowName", ""),
@@ -790,9 +803,10 @@ def _pr_merge(ctx: Context, pid: int, project: dict, args) -> int:
     iid = mr["iid"]
     head_sha = mr.get("sha") or ""
     expected = (args.match_head_commit or "").strip()
-    if expected and not (head_sha == expected if len(expected) < 12 else head_sha.startswith(expected)
-                         or head_sha == expected):
-        raise ShimError(f"head sha of MR !{iid} is {head_sha}, expected {expected}")
+    if expected:
+        match = expected.lower()
+        if not re.fullmatch(r"[0-9a-f]{7,64}", match) or not head_sha.lower().startswith(match):
+            raise ShimError(f"head sha of MR !{iid} is {head_sha}, expected {expected}")
     if args.rebase:
         raise ShimError("--rebase is not supported by GitLab merge API", code=2)
     policy_url = os.environ.get("FORGE_POLICY_URL", "").strip()
@@ -837,7 +851,7 @@ def cmd_issue(args) -> int:
         return 0
     if args.issue_cmd == "view":
         fields = _parse_fields(args.json, ISSUE_FIELDS, "issue view")
-        iid = int(str(args.number).strip().lstrip("#"))
+        iid = _parse_int_arg(args.number, "issue number")
         issue = ctx.gitlab.call(f"/projects/{pid}/issues/{iid}")
         if not isinstance(issue, dict):
             raise ShimError(f"issue #{iid} not found")
@@ -847,7 +861,7 @@ def cmd_issue(args) -> int:
             print(f"{issue.get('title', '')}\n#{iid} {issue.get('state')}\n{issue.get('web_url', '')}")
         return 0
     if args.issue_cmd == "comment":
-        iid = int(str(args.number).strip().lstrip("#"))
+        iid = _parse_int_arg(args.number, "issue number")
         note = ctx.gitlab.write("POST", f"/projects/{pid}/issues/{iid}/notes", {"body": _read_body(args)})
         url = (note or {}).get("web_url") if isinstance(note, dict) else None
         print(url or f"{project.get('web_url', '').rstrip('/')}/-/issues/{iid}")
@@ -896,7 +910,7 @@ def cmd_run(args) -> int:
         return 0
     if args.run_cmd == "view":
         fields = _parse_fields(args.json, RUN_FIELDS | {"jobs"}, "run view")
-        pipeline = ctx.gitlab.call(f"/projects/{pid}/pipelines/{int(args.run_id)}")
+        pipeline = ctx.gitlab.call(f"/projects/{pid}/pipelines/{_parse_int_arg(args.run_id, 'run id')}")
         if not isinstance(pipeline, dict):
             raise ShimError(f"run {args.run_id} not found")
         data = _run_json(pipeline, [f for f in fields if f != "jobs"])
@@ -950,7 +964,7 @@ def cmd_api(args) -> int:
         repo = f"{parts[1]}/{parts[2]}"
         ctx = Context(repo)
         project = ctx.project()
-        iid = int(parts[4])
+        iid = _parse_int_arg(parts[4], "issue number")
         notes = ctx.gitlab.call(f"/projects/{project['id']}/issues/{iid}/notes",
                                 {"per_page": query.get("per_page", 100), "sort": "asc"})
         comments = [_note_json(n) for n in notes if isinstance(n, dict)] if isinstance(notes, list) else []
@@ -962,7 +976,7 @@ def cmd_api(args) -> int:
         pid = ctx.project_id()
         project = ctx.project()
         state = {"open": "opened", "closed": "closed"}.get(query.get("state", "open"), "all")
-        limit = int(query.get("per_page", 50))
+        limit = _parse_int_arg(query.get("per_page", 50), "per_page", minimum=1, maximum=100)
         mrs = ctx.gitlab.paginate(f"/projects/{pid}/merge_requests", {"state": state, "scope": "all"}, limit=limit)
         pulls = [_pull_rest(project, mr) for mr in mrs if isinstance(mr, dict)]
         _emit(pulls, args.jq)

@@ -46,6 +46,10 @@ for c in py:
           c.startswith('/bin/sh "$CLAUDE_PROJECT_DIR/.claude/hooks/hook-python.sh" '), c)
 check("settings: python3 из PATH не вызывается", not any(BARE_PYTHON.search(c) for c in cmds),
       str([c for c in cmds if BARE_PYTHON.search(c)]))
+# Файл хука переименовали или опечатались в пути — команда молча не срабатывает; сверяем, что каждый путь есть.
+for c in cmds:
+    for rel in re.findall(r"\$CLAUDE_PROJECT_DIR/([^\s\"']+)", c):
+        check(f"settings: файл хука на месте — {rel}", (SETTINGS.parent.parent / rel).is_file(), c)
 
 # Хук-скрипт на shell тоже зовёт python только через hook-python.sh.
 sh = (HERE / "pre-tool-use-wt-limit.sh").read_text(encoding="utf-8")

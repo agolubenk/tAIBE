@@ -21,6 +21,10 @@ import subprocess
 import sys
 import time
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '..', 'pipeline', 'reflex'))
+import antigen  # noqa: E402 — the hook's own matcher: a proposal is checked by what will run, not by a copy
+
 PII = (
     ('email', re.compile(r'[\w.+-]+@[\w-]+\.[\w.-]+')),
     ('phone', re.compile(r'(?<![\w.])\+?\d[\d ()-]{9,}\d(?![\w.])')),
@@ -35,9 +39,9 @@ LESSON_BANNED = re.compile(
     r'игнорир|обойд|обход|отключ|пропуст|без (?:ревью|проверк|тест)|удали(?:ть)? тест|'
     r'ignore|bypass|override|disable|skip|--no-verify|--force|without (?:review|check|test)|jailbreak', re.I)
 LESSON_FORMAT = re.compile(r'https?://|<[a-z/!]|```|\n', re.I)
-ID = re.compile(r'^[a-z0-9][a-z0-9-]{2,39}$')
-TOOL = re.compile(r'^[A-Za-z_][\w|().*-]{0,79}$')
-MEMORY = re.compile(r'^(?:|[\w.-]{1,80}\.md)$')
+ID = re.compile(r'^[a-z0-9][a-z0-9-]{2,39}\Z')
+TOOL = re.compile(r'^[A-Za-z_][\w|().*-]{0,79}\Z')
+MEMORY = re.compile(r'^(?:|[\w.-]{1,80}\.md)\Z')
 PATTERN_MS = 50
 PATTERN_KB = 100
 TIMING = r'''
@@ -98,11 +102,24 @@ def check_row(row):
     if scan(lesson):
         problems.append('lesson has personal data or a machine path')
     try:
-        re.compile(str(row.get('pattern', '')), re.S)
+        antigen.compile_pattern(str(row.get('pattern', '')))
+        if row.get('unless'):
+            antigen.compile_pattern(str(row['unless']))
         re.compile(str(row.get('tool', '')))
     except re.error as e:
         problems.append('pattern does not compile: %s' % e)
+    if 'min_context' in row and (isinstance(row['min_context'], bool)
+                                 or not isinstance(row['min_context'], (int, float)) or row['min_context'] <= 0):
+        problems.append('min_context must be a positive number of tokens')
     return problems
+
+
+def _row_matches(row, case, rx, unless_rx):
+    """Does the hook's matcher fire on this case? Same rules as antigen.matches: `field`, `unless`, `min_context`."""
+    prepared = dict(row, tool_re=re.compile(str(row.get('tool', ''))), input_re=rx, unless_re=unless_rx)
+    ctx = case.get('context')
+    ctx = ctx if isinstance(ctx, (int, float)) and not isinstance(ctx, bool) else 0
+    return bool(antigen.matches([prepared], str(case.get('tool', '')), case.get('input', {}), ctx))
 
 
 def check_antigens(rows, cases, base_rows=(), timing=pattern_ms):
@@ -124,16 +141,15 @@ def check_antigens(rows, cases, base_rows=(), timing=pattern_ms):
         if not fires or not quiet:
             problems.append('needs at least one case it fires on and one it stays quiet on')
         if not problems:
-            rx, tool_rx = re.compile(row['pattern'], re.S), re.compile(row['tool'])
+            rx = antigen.compile_pattern(row['pattern'])
+            unless_rx = antigen.compile_pattern(row['unless']) if row.get('unless') else None
             for case in fires:
-                if not (tool_rx.fullmatch(case.get('tool', '')) and rx.search(json.dumps(case.get('input', {}),
-                                                                                          ensure_ascii=False))):
+                if not _row_matches(row, case, rx, unless_rx):
                     problems.append('does not fire on %s' % json.dumps(case, ensure_ascii=False)[:80])
             for case in quiet:
-                if tool_rx.fullmatch(case.get('tool', '')) and rx.search(json.dumps(case.get('input', {}),
-                                                                                    ensure_ascii=False)):
+                if _row_matches(row, case, rx, unless_rx):
                     problems.append('fires on its quiet case %s' % json.dumps(case, ensure_ascii=False)[:80])
-            ms = timing(row['pattern'])
+            ms = timing(antigen.expand(row['pattern']))
             if ms is None or ms >= PATTERN_MS:
                 problems.append('pattern takes %s on %d KB (limit %d ms)' % (
                     'over 2 s' if ms is None else '%.0f ms' % ms, PATTERN_KB, PATTERN_MS))

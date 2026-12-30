@@ -26,8 +26,13 @@ export function parseVersionSpec(
   if (value === undefined || value === "latest" || value === "")
     return "latest";
   if (value === "-1" || value === -1) return "-1";
-  const parsed = typeof value === "number" ? value : Number.parseInt(value, 10);
-  if (Number.isNaN(parsed) || parsed < 1) {
+  const parsed =
+    typeof value === "number"
+      ? value
+      : /^\d+$/.test(value)
+        ? Number(value)
+        : Number.NaN;
+  if (!Number.isSafeInteger(parsed) || parsed < 1) {
     throw new HTTPException(400, {
       message: "version must be 'latest', '-1' or a positive number",
     });

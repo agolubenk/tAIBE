@@ -51,7 +51,7 @@ VERDICT_RE = re.compile(
     r"|перенес[её]н|переносится|переношу|оста[её]тся|сохраняется|holds|stays|на|по|at|on|голов[еау]|head|коммит\w*"
     r"|commit)(?!\w)){0,4}"
     + _P + r"([0-9a-f]{7,40})(?!\w)", re.I)
-AFTER_RE = re.compile(r"[\s*_`.,)\]]*(?:(отмен\w*|отозв\w*|отзыв\w*|снима\w*|снят\w*|withdr\w*|revok\w*|retract\w*)"
+AFTER_RE = re.compile(r"[\s*_`.,)\]—–:;(]*(?:(отмен\w*|отозв\w*|отзыв\w*|снима\w*|снят\w*|withdr\w*|revok\w*|retract\w*)"
                       r"|(закрыт\w*|учт[её]н\w*|исправлен\w*|resolved|addressed|fixed))", re.I)
 # Слово «линза» или название линзы: три базовые (.claude/memory/chunks/process/adversarial-review.md) и «инструмент»
 # (роль 6). Без них подпись «ресурсы (роль 4): approve на <sha>» не считалась линзой (SE-74: 28 из 134 вердиктов).
@@ -281,9 +281,14 @@ def author_role(files, path_roles, default="coord"):
 
 
 def body_author(body, team_roles):
-    """Роль из строки тела PR «роль N — автор» (N — номер в team.roles), иначе None. Цитата «>» не в счёт."""
+    """Роль из строки тела PR «роль N — автор» (N — номер в team.roles), иначе None. Цитата «>» и код в ``` не в счёт."""
+    fence = False
     for line in (body or "").splitlines():
-        if line.lstrip().startswith(">"):
+        s = line.strip()
+        if s.startswith(("```", "~~~")):
+            fence = not fence
+            continue
+        if fence or s.startswith(">"):
             continue
         m = AUTHOR_LINE_RE.search(line)
         if m and 1 <= int(m.group(1)) <= len(team_roles):

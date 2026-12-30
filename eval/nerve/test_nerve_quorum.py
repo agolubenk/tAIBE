@@ -167,6 +167,9 @@ class QuorumTest(unittest.TestCase):
         self.assertTrue(quorum.quorum(vs, head, ["SUCCESS"])[0])
         vs.append(pv("Поправка к линзе корректности (роль 4) — мой ACCEPT на 76183ab0d отменяю"))
         self.assertFalse(quorum.quorum(vs, head, ["SUCCESS"])[0], "отозванный ACCEPT не считается")
+        for sep in (" — ", ": ", "; ", " ("):
+            v = pv(f"Линза корректности (роль 4): ACCEPT на 76183ab0d{sep}отменяю")
+            self.assertEqual((v["verdict"], v["sha"]), ("withdrawn", "76183ab0d"), sep)
 
     def test_quoted_line_is_skipped(self):
         """Ответ с цитатой: вердикт — первая строка вне «>»."""
@@ -314,7 +317,9 @@ class QuorumTest(unittest.TestCase):
                            ("роль 4 — автора не считаем", None), ("> роль 4 — автор\nтекст", None),
                            ("роль 9 — автор", "backend-3"), ("роль 10 — автор", None), ("роль 0 — автор", None),
                            ("Нужны 3 линзы ролей не автора", None), ("", None),
-                           (None, None), ("строка\nроль 2 — автор\nроль 5 — автор", "plan")):
+                           (None, None), ("строка\nроль 2 — автор\nроль 5 — автор", "plan"),
+                           ("Формат:\n```\nроль 4 — автор\n```\n", None),
+                           ("~~~\nроль 4 — автор\n~~~", None)):
             self.assertEqual(quorum.body_author(body, roles), want, body)
         paths = CFG["github"]["path_roles"]
         backend_files = ["apps/backend/src/a.ts", "apps/backend/src/b.ts"]

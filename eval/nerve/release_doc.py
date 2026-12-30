@@ -133,10 +133,7 @@ def build(known, decisions, mode, ci_of, min_lenses, key, deploy=None):
             if text:
                 found[0]["deploy"] = text
             continue
-        row = {"pr": n}
-        if text:
-            row["deploy"] = text
-        rows.append(row)
+        rows.append({"pr": n, "deploy": text})  # даже пустой текст: строка не входит в порядок мёржа
     kept = {num: dict(d) for num, d in decisions.items() if num in known}
     return {"mode": mode, "order": order(rows, kept, known), "rows": rows, "decisions": kept}
 

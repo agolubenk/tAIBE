@@ -41,6 +41,14 @@ class FakeGitLab:
         self.token = token
         self.requests: list[str] = []
         self.writes: list[tuple] = []
+        self.jobs = [
+            {"id": 1, "name": "unittest", "status": "success",
+             "started_at": "2026-12-29T10:05:10.000Z", "finished_at": "2026-12-29T10:09:00.000Z",
+             "web_url": "http://gitlab/forge/taibe/-/jobs/1"},
+            {"id": 2, "name": "lint", "status": "failed",
+             "started_at": "2026-12-29T10:05:10.000Z", "finished_at": "2026-12-29T10:06:00.000Z",
+             "web_url": "http://gitlab/forge/taibe/-/jobs/2"},
+        ]
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -113,14 +121,7 @@ class FakeGitLab:
                                       "updated_at": "2026-12-29T10:10:00.000Z"})
                     return self._send(200, items)
                 if len(rest) == 5 and rest[0] == "projects" and rest[2] == "pipelines" and rest[4] == "jobs":
-                    return self._send(200, [
-                        {"id": 1, "name": "unittest", "status": "success",
-                         "started_at": "2026-12-29T10:05:10.000Z", "finished_at": "2026-12-29T10:09:00.000Z",
-                         "web_url": "http://gitlab/forge/taibe/-/jobs/1"},
-                        {"id": 2, "name": "lint", "status": "failed",
-                         "started_at": "2026-12-29T10:05:10.000Z", "finished_at": "2026-12-29T10:06:00.000Z",
-                         "web_url": "http://gitlab/forge/taibe/-/jobs/2"},
-                    ])
+                    return self._send(200, fake.jobs)
                 if len(rest) == 3 and rest[0] == "projects" and rest[2] == "issues":
                     return self._send(200, [ISSUE])
                 if len(rest) == 4 and rest[0] == "projects" and rest[2] == "issues":
@@ -323,6 +324,29 @@ class ShimTest(unittest.TestCase):
         buckets = {i["name"]: i["bucket"] for i in items}
         self.assertEqual(buckets, {"unittest": "pass", "lint": "fail"})
 
+    def test_pr_checks_skipped_job_bucket(self):
+        self.gitlab.jobs = [
+            {"id": 3, "name": "optional", "status": "skipped",
+             "started_at": "2026-12-29T10:05:10.000Z", "finished_at": "2026-12-29T10:05:11.000Z",
+             "web_url": "http://gitlab/forge/taibe/-/jobs/3"},
+        ]
+        code, out, err = self.run_gh(["pr", "checks", "7", "--json", "name,state,bucket"])
+        self.assertEqual(code, 0, err)
+        items = json.loads(out)
+        self.assertEqual(items, [{"name": "optional", "state": "SKIPPED", "bucket": "skipping"}])
+        self.assertEqual(gh_shim._check_bucket("TIMED_OUT"), "fail")
+        self.assertEqual(gh_shim._check_bucket(None), "pending")
+
+    def test_invalid_numeric_arguments_are_clean_errors(self):
+        for argv in (["issue", "view", "abc"], ["issue", "comment", "0", "--body", "x"],
+                     ["run", "view", "nope"], ["pr", "view", "not-a-number"],
+                     ["api", "repos/forge/taibe/issues/abc/comments"],
+                     ["api", "repos/forge/taibe/pulls?per_page=nope"]):
+            code, out, err = self.run_gh(argv)
+            self.assertEqual(code, 2, (argv, out, err))
+            self.assertNotIn("Traceback", err)
+            self.assertIn("invalid ", err)
+
     def test_pr_checks_json_with_jq(self):
         code, out, err = self.run_gh(["pr", "checks", "7", "--json", "name,bucket",
                                       "-q", ".[0].name"])
@@ -468,6 +492,19 @@ class ShimTest(unittest.TestCase):
         code, _, err = self.run_gh(["pr", "merge", "7", "--match-head-commit", "deadbeefdeadbeef"])
         self.assertEqual(code, 1)
         self.assertIn("expected deadbeefdeadbeef", err)
+        self.assertEqual(self.gitlab.writes, [])
+
+    def test_pr_merge_short_sha_prefix_matches(self):
+        code, out, err = self.run_gh(["pr", "merge", "7", "--match-head-commit", "abc123d"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("Merged pull request #7", out)
+        self.assertEqual(self.gitlab.writes[-1][2]["sha"], "abc123def456")
+
+    def test_pr_merge_mismatched_or_invalid_head_prefix_refused(self):
+        for expected in ("abc1239", "not-a-sha"):
+            code, _, err = self.run_gh(["pr", "merge", "7", "--match-head-commit", expected])
+            self.assertEqual(code, 1)
+            self.assertIn(f"expected {expected}", err)
         self.assertEqual(self.gitlab.writes, [])
 
     def test_pr_merge_blocked_by_policy(self):

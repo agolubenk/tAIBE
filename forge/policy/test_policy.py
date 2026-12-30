@@ -104,6 +104,34 @@ class PolicyServiceTest(unittest.TestCase):
             self.svc.ingest_event({"object_kind": "merge_request", "project": {"path_with_namespace": "bad"},
                                    "object_attributes": {"iid": 1, "author_username": "x"}})
 
+    def test_ingest_survives_non_dict_event_shapes(self):
+        with self.assertRaises(policy.PolicyError):
+            self.svc.ingest_event({"kind": "merge_request",
+                                   "payload": {"object_kind": "merge_request", "project": "taibe/forge",
+                                               "object_attributes": {"iid": 12, "author_username": "x"}}})
+        mr = self.svc.ingest_event({
+            "kind": "merge_request", "project": PROJECT, "iid": 20,
+            "payload": {"object_kind": "merge_request", "object_attributes": {
+                "iid": 20, "author": {"username": "human-dev"}, "target_branch": "board-agents",
+                "last_commit": {"id": SHA1}}},
+        })
+        self.assertEqual(mr["author"], "human-dev")
+        self.assertEqual(mr["head_sha"], SHA1)
+
+    def test_ingest_state_transitions_close_and_merge(self):
+        self.svc.ingest_event(mr_event(author="forge-bot-executor"))
+        self.svc.record_approval(PROJECT, 12, "owner")
+        self.assertTrue(self.svc.merge_status(PROJECT, 12)["eligible"])
+        merged = self.svc.ingest_event(mr_event(action="merge", state="merged"))
+        self.assertEqual(merged["state"], "merged")
+        status = self.svc.merge_status(PROJECT, 12)
+        self.assertFalse(status["eligible"])
+        self.assertIn("merge request is merged", status["reasons"])
+        self.svc.ingest_event(mr_event(iid=13, author="forge-bot-executor"))
+        closed = self.svc.ingest_event(mr_event(iid=13, action="close", state="closed"))
+        self.assertEqual(closed["state"], "closed")
+        self.assertIn("merge request is closed", self.svc.merge_status(PROJECT, 13)["reasons"])
+
     def test_approvals_rules_and_sha_binding(self):
         self.svc.ingest_event(mr_event(author="forge-bot-executor"))
         status = self.svc.merge_status(PROJECT, 12)
@@ -191,6 +219,8 @@ class PolicyServiceTest(unittest.TestCase):
         first = self.mq.enqueue(PROJECT, 12)
         self.assertEqual((first["state"], first["position"]), ("queued", 1))
         self.assertEqual(self.mq.enqueue(PROJECT, 12)["id"], first["id"])
+        self.assertEqual([(e["mr_iid"], e["position"]) for e in self.mq.entries(PROJECT, active_only=True)],
+                         [(12, 1)])
         self.svc.ingest_event(mr_event(iid=13, author="forge-bot-executor"))
         self.svc.record_approval(PROJECT, 13, "owner")
         second = self.mq.enqueue(PROJECT, 13)
@@ -421,6 +451,16 @@ class HttpTest(unittest.TestCase):
             ro.server_close()
         code, body = self._call("POST", "/approvals", {"project": PROJECT, "mr_iid": 99, "reviewer": "owner"}, auth)
         self.assertEqual(code, 404)
+
+
+class ExampleConfigTest(unittest.TestCase):
+    def test_example_config_loads_and_marks_all_role_bots_as_agents(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        cfg = policy.load_rules(os.path.join(here, "policy.example.json"))
+        with open(os.path.join(here, "..", "identity", "roles.example.json"), encoding="utf-8") as f:
+            usernames = {spec["username"] for spec in json.load(f)["roles"].values()}
+        self.assertTrue(usernames)
+        self.assertEqual(sorted(usernames - set(cfg.agents)), [])
 
 
 if __name__ == "__main__":

@@ -121,6 +121,36 @@ class ContextAuditAllTest(unittest.TestCase):
         self.assertEqual(bands['≤ 250K']['with_handoff'], 0)   # the fork has no ack and no handoff write
 
 
+class GlmHomeTest(unittest.TestCase):
+    """SE-112: the roles on GLM Code keep their sessions in their own config dir (~/.glm-code) — the daily audit
+    reads them too, and a whole-context call there (billed input, no cache write) is a cold call."""
+
+    def test_glm_home_is_read(self):
+        with tempfile.TemporaryDirectory() as home:
+            with open(CONFIG, encoding='utf-8') as f:
+                cfg = json.load(f)
+            layer = project_dir(os.path.dirname(cfg['layer_home'].rstrip('/')))
+            path = os.path.join(home, '.glm-code', 'projects', layer, 'g.jsonl')
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            rows = [prompt('Наследник сессии. Handoff: x', 0),
+                    {'type': 'assistant', 'requestId': 'g1',
+                     'timestamp': (T0 + timedelta(minutes=0)).isoformat(),
+                     'message': {'id': 'm-g1', 'model': 'glm-5.3', 'content': [{'type': 'text', 'text': 'x'}],
+                                 'usage': {'input_tokens': 58_000, 'cache_creation_input_tokens': 0,
+                                           'cache_read_input_tokens': 2_000, 'output_tokens': 100}}}]
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write('\n'.join(json.dumps(r, ensure_ascii=False) for r in rows) + '\n')
+            out = os.path.join(home, 'out.json')
+            env = {k: v for k, v in os.environ.items() if k not in ('CLAUDE_CONFIG_DIR', 'GLM_CODE_HOME')}
+            res = subprocess.run([sys.executable, '-I', TOOL, '--hours', '24', '--all', '--json', out],
+                                 capture_output=True, text=True, env=dict(env, HOME=home), timeout=60)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            with open(out, encoding='utf-8') as f:
+                data = json.load(f)
+            self.assertEqual((data['sessions'], data['calls']), (1, 1))
+            self.assertEqual({k: v['n'] for k, v in data['cold'].items()}, {'старт': 1})
+
+
 def product_project_dir(slug):
     sys.path.insert(0, os.path.join(HERE, '..', 'nerve'))
     import products

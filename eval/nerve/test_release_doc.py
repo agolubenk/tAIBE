@@ -148,6 +148,13 @@ class BuildTest(unittest.TestCase):
         doc = release_doc.build(known, {}, "owner_item", lambda p: p["ci"], 3, "k")
         self.assertEqual(doc["rows"][0]["ci"], "pending")
 
+    def test_merged_deploy_row_without_text_stays_out_of_order(self):
+        """S60-3: строка итога деплоя — не повод снова ставить влитый PR в порядок мёржа."""
+        known = {"5": {"head": H, "ready": True}}
+        doc = release_doc.build(known, {}, "control", lambda p: "ok", 3, "k", {"7": {"text": "", "outcome": "ok"}})
+        self.assertEqual(doc["order"], [5])
+        self.assertIn({"pr": 7, "deploy": ""}, doc["rows"])
+
 
 class VersionTest(unittest.TestCase):
     def test_changed_ignores_version(self):

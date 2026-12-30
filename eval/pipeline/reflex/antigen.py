@@ -38,13 +38,20 @@ _PREFIX = (r"(?:(?:[A-Za-z_]\w{0,60}=\S{0,200}|time|" + _SUDO + r"|command|env|n
 CMD = r"(?:(?:^|(?<=[;&|(\n{])|\$\(|\b(?:then|do|else|elif)\b)[ \t]*|" + _WRAP + ")" + _PREFIX
 
 
+def expand(pattern):
+    """Pattern with every `{CMD}` replaced by the command-start matcher."""
+    return pattern.replace('{CMD}', CMD)
+
+
+def compile_pattern(pattern):
+    return re.compile(expand(pattern), FLAGS)
+
+
 def load_table(path=TABLE):
     with open(path, encoding='utf-8') as f:
         rows = json.load(f)
-    def rx(p):
-        return re.compile(p.replace('{CMD}', CMD), FLAGS)
-    return [dict(row, tool_re=re.compile(row['tool']), input_re=rx(row['pattern']),
-                 unless_re=rx(row['unless']) if row.get('unless') else None) for row in rows]
+    return [dict(row, tool_re=re.compile(row['tool']), input_re=compile_pattern(row['pattern']),
+                 unless_re=compile_pattern(row['unless']) if row.get('unless') else None) for row in rows]
 
 
 def subject(row, tool_input):

@@ -396,17 +396,17 @@ def spend_nerve(repo, summary):
 
 def audit_line(audit, date):
     """The night's one line for the owner (card SE-49): money of 24 h, cold calls with the top cause, and per window
-    band the handoff share, the call price and the life; '' when the audit gave no money."""
-    if not isinstance(audit, dict) or not audit.get('usd'):
+    band the handoff share, the call price and the life; '' when the audit gave neither money nor sessions."""
+    if not isinstance(audit, dict) or not (audit.get('usd') or audit.get('start_sessions')):
         return ''
-    usd, cold = audit['usd'], audit.get('cold') or {}
+    usd, cold = audit['usd'] or 0, audit.get('cold') or {}
     cold_usd = sum(v['usd'] for v in cold.values())
     top = max(cold.items(), key=lambda kv: kv[1]['usd'], default=(None, None))
     bands = '; '.join('%s — передача %s, ход $%.2f, жизнь %.0f мин' % (
         k, '—' if v.get('handoff_share') is None else '%.0f %%' % (v['handoff_share'] * 100), v['call_usd'],
         v['life_min']) for k, v in (audit.get('generations') or {}).items())
     return 'контекст %s, 24 ч: $%.0f; холодные вызовы $%.0f (%.0f %%)%s; окна: %s' % (
-        date, usd, cold_usd, cold_usd / usd * 100,
+        date, usd, cold_usd, cold_usd / usd * 100 if usd else 0,
         ', больше всего — %s $%.0f' % (top[0], top[1]['usd']) if top[0] else '', bands or '—')
 
 
@@ -444,9 +444,10 @@ def audit_growth(cur, prev):
 def audit_report_line(audit, prev, date):
     """The day's context audit for the coordinator (SE-112): money, rule repeats, skill list, cold calls by cause
     and the start median; growth against the previous day's audit by AUDIT_SIGNAL_PCT or more is named a signal;
-    '' without money."""
-    if not isinstance(audit, dict) or not audit.get('usd'):
+    '' without money and without sessions (the roles on GLM spend no Claude money)."""
+    if not isinstance(audit, dict) or not (audit.get('usd') or audit.get('start_sessions')):
         return ''
+    usd = audit.get('usd') or 0
     def k(x):
         return '%.0fK' % (x / 1000) if isinstance(x, (int, float)) and not isinstance(x, bool) else '—'
     cold = audit.get('cold') or {}
@@ -455,8 +456,8 @@ def audit_report_line(audit, prev, date):
     cold_usd = audit.get('cold_usd', 0.0)
     line = ('контекст %s, 24 ч: $%.0f; повторы правил %s; список скиллов %s; медиана старта %s (сессий %s); '
             'холодные вызовы $%.0f (%.0f %%): %s') % (
-        date, audit['usd'], k(audit.get('repeats')), k(audit.get('skill_list')), k(audit.get('start_median')),
-        audit.get('start_sessions', 0), cold_usd, cold_usd / audit['usd'] * 100, causes)
+        date, usd, k(audit.get('repeats')), k(audit.get('skill_list')), k(audit.get('start_median')),
+        audit.get('start_sessions', 0), cold_usd, cold_usd / usd * 100 if usd else 0, causes)
     grown = ['%s +%.0f %%' % (label, pct) for label, pct in audit_growth(audit, prev).items()
              if pct >= AUDIT_SIGNAL_PCT]
     if grown:
