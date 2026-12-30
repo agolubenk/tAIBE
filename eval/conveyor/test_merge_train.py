@@ -191,6 +191,12 @@ class MergeTrainTest(unittest.TestCase):
         self.assertEqual(out["skipped"][0]["why"], "проверки не зелёные")
         self.assertFalse([c for c in fake.calls if c[:2] == ["pr", "merge"]])
 
+    def test_a_cut_list_of_checks_is_not_green(self):
+        run = {"name": "ci", "status": "completed", "conclusion": "success"}
+        for total, ok in ((1, True), (101, False)):
+            answer = json.dumps({"total_count": total, "check_runs": [run]})
+            self.assertEqual(merge_train.pr_checks("o/r", HEAD % 1, runner=lambda args: (0, answer))[0], ok)
+
     def test_dry_run_lists_eligible_without_merging(self):
         fake = FakeGh([pr(7)])
         out = merge_train.merge_train(CFG, runner=fake, dry=True, log=lambda *a: None)

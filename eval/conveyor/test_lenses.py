@@ -24,7 +24,8 @@ class ApproveTest(unittest.TestCase):
     def test_exact_lines_approve(self):
         for line in (FIVE, "**%s**" % FIVE, "**Отказы (роль 5):** approve на `%s`." % HEAD, "### " + FIVE,
                      "Отказы (роль 5) — approve на " + HEAD, "Роль 5: approve на " + HEAD.upper(),
-                     "«Отказы» (роль 5): approve на " + HEAD, FIVE + "\n\nchanges в тексте ниже не мешает"):
+                     "«Отказы» (роль 5): approve на " + HEAD, "Выпуск, безопасность (роль 5): approve на " + HEAD,
+                     "Линза «корректность и отказы» (роль 5): approve на " + HEAD,FIVE + "\n\nchanges в тексте ниже не мешает"):
             with self.subTest(line):
                 self.assertIsNone(gap(line, SIX))
 
@@ -40,7 +41,10 @@ class ApproveTest(unittest.TestCase):
                      "Роль 5, роль 4: approve на " + HEAD, "Роль 9: approve на " + HEAD,
                      "> " + FIVE, "```\n%s\n```" % FIVE, "`%s`" % FIVE, "<!-- %s -->" % FIVE,
                      "<blockquote>%s</blockquote>" % FIVE, "Сводка, роль 5: approve на " + HEAD,
-                     "Автор (роль 5): approve на " + HEAD):
+                     "Автор (роль 5): approve на " + HEAD, "Координатор: роль 5: approve на " + HEAD,
+                     "Если CI зелёный, роль 5: approve на " + HEAD, "Роль 5 и 6: approve на " + HEAD,
+                     "Если CI зелёный (роль 5): approve на " + HEAD, "После CI (роль 5): approve на " + HEAD,
+                     "Роль 4 и отказы (роль 5): approve на " + HEAD, "Отказы (роль 5) ждут: approve на " + HEAD):
             with self.subTest(line):
                 self.assertIsNotNone(gap(line, SIX))
 
@@ -61,7 +65,9 @@ class StopTest(unittest.TestCase):
     def test_changes_stop_with_and_without_a_sha(self):
         for line in ("Бэкенд (роль 4): changes на " + HEAD, "Бэкенд (роль 4): changes, см. ниже",
                      "Бэкенд (роль 4): changes\n\nна " + HEAD, "**Бэкенд (роль 4)**\n\n**changes** на " + HEAD,
-                     "Бэкенд: changes на " + HEAD, "Бэкенд (роль 4): changes на " + OLD,
+                     "Бэкенд (роль 4): CHANGES_REQUESTED на " + HEAD, "Бэкенд (роль 4): request_changes",
+                     "## Бэкенд (роль 4)\n\nВердикт: changes на " + HEAD, "Бэкенд (роль 4)\n\n- changes: п. 1",
+                     "Бэкенд: changes на " + HEAD,"Бэкенд (роль 4): changes на " + OLD,
                      "> цитата\n\nБэкенд (роль 4): changes", "<b>Бэкенд (роль 4): changes</b>",
                      "Бэкенд (роль 4): approve на %s отзываю" % HEAD, "Бэкенд (роль 4): отзываю approve"):
             with self.subTest(line):

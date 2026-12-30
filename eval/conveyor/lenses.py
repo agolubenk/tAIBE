@@ -21,13 +21,16 @@ import quorum  # noqa: E402
 MARKS = " \t*_#`"
 ROLE_RE = re.compile(r"(?<!\w)(?:роль|role)\s+(\d{1,2})(?!\w)", re.I)
 AUTHOR_RE = re.compile(r"(?<!\w)(?:роль|role)\s+(\d{1,2})\s*[—–-]\s*(?:со-?|co-?)?(?:автор|author)", re.I)
-APPROVE_RE = re.compile(r"(?P<label>[^\W\d_][^<>`]*|«[^<>`]*)(?::|\s[—–-])[\s*_]*approve[\s*_]+на[\s*_`]+"
-                        r"(?P<sha>[0-9a-f]{40})[\s*_`.]*", re.I)
-_STOP = (r"changes|request(?:ed)?\s+changes|reject(?:ed)?|отмен\w*|отозв\w*|отзыв\w*|снима\w*|снят\w*|withdr\w*"
-         r"|revok\w*|retract\w*")
-STOP_RE = re.compile(r"(?<!\w)(?:%s)(?!\w)" % _STOP, re.I)
-WORD_RE = re.compile(r"(?<!\w)(?:approved?|accept(?:ed)?|%s)(?!\w)" % _STOP, re.I)
-NOT_RE = re.compile(r"(?<!\w)(?:не|нет|без|not|no)(?!\w)", re.I)
+# «Роль N» или «<название> (роль N)»: в названии только буквы, пробел, запятая, дефис и «».
+APPROVE_RE = re.compile(r"(?:(?P<label>(?:[^\W\d_]|[ «»,-]){1,60})\((?:роль|role)\s+(?P<n>\d{1,2})\)"
+                        r"|(?:роль|role)\s+(?P<bare>\d{1,2}))[\s*_]*(?::|\s[—–-])[\s*_]*"
+                        r"approve[\s*_]+на[\s*_`]+(?P<sha>[0-9a-f]{40})[\s*_`.]*", re.I)
+_STOP = r"changes|reject(?:ed)?|отмен\w*|отозв\w*|отзыв\w*|снима\w*|снят\w*|withdr\w*|revok\w*|retract\w*"
+# Граница слова — и подчёркивание: CHANGES_REQUESTED, request_changes.
+STOP_RE = re.compile(r"(?<![^\W_])(?:%s)(?![^\W_])" % _STOP, re.I)
+WORD_RE = re.compile(r"(?<![^\W_])(?:approved?|accept(?:ed)?|%s)(?![^\W_])" % _STOP, re.I)
+NOT_RE = re.compile(r"(?<!\w)(?:не|нет|без|если|когда|пока|после|до|кроме|роль|not|no|if|when|after|until|unless|role)"
+                    r"(?!\w)", re.I)
 TAG_RE = re.compile(r"<!--.*?(?:-->|\Z)|<[a-z/][^>]*>", re.I | re.S)
 
 
@@ -100,16 +103,16 @@ def _signers(line, rules):
 def strict_verdict(body, rules):
     """(lenses, "approve" | "stop", SHA or None) of a comment, or None when it is not a verdict.
 
-    approve — the first line is exactly «<lens> (роль N): approve на <40-digit SHA>»: one team role, no negation, nothing
-    after the SHA. stop — a signed changes or withdrawal, with or without a SHA, and any other line that names a role and
-    has a verdict word: a guess about such a line must never permit a merge.
+    approve — the first line is exactly «<lens> (роль N): approve на <40-digit SHA>»: one team role, no negation or
+    condition in the lens name, nothing after the SHA. stop — any other signed comment with changes or a withdrawal in
+    any of its own lines, with or without a SHA, or with a verdict word next to the role in the first line: a guess
+    about such a comment must never permit a merge.
     """
     first = next((x.strip() for x in (body or "").splitlines() if x.strip()), "").strip(" \t*_#")
     exact = APPROVE_RE.fullmatch(first)
     if exact:
-        label = exact.group("label")
-        numbers = ROLE_RE.findall(label)
-        role = _role(numbers[0], rules["team_roles"]) if len(numbers) == 1 else None
+        label = exact.group("label") or ""
+        role = _role(exact.group("n") or exact.group("bare"), rules["team_roles"])
         if role and not any(r.search(label) for r in (WORD_RE, NOT_RE, quorum.NOT_LENS_RE)):
             return {role}, "approve", exact.group("sha").lower()
     lines = list(_own_lines(body))
@@ -117,7 +120,7 @@ def strict_verdict(body, rules):
         return None   # ответ автора и сводка — не голос
     signers = _signers(lines[0], rules)
     unclear = WORD_RE.search(lines[0]) and ROLE_RE.search(lines[0])
-    if signers and (unclear or STOP_RE.search(lines[0]) or any(STOP_RE.match(x) for x in lines[1:])):
+    if signers and (unclear or any(STOP_RE.search(x) for x in lines)):
         return signers, "stop", None
     return None
 

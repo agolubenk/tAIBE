@@ -71,7 +71,10 @@ def pr_checks(repo, sha, runner=run_gh):
         data = json.loads(out or "{}")
     except ValueError:
         return False, [("checks parse error", "unknown", None)]
-    return checks_state(data.get("check_runs") or [])
+    runs = data.get("check_runs") or []
+    if int(data.get("total_count") or 0) > len(runs):
+        return False, [("прочитаны не все проверки", "%d из %d" % (len(runs), data["total_count"]), None)]
+    return checks_state(runs)
 
 
 def merge_pr(repo, number, sha, method="merge", runner=run_gh):
