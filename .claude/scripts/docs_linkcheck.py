@@ -2,7 +2,8 @@
 """Висячие ссылки в слое документации (stdlib-only).
 
 Проверяет относительные ссылки Markdown/HTML (`](path)`, `href=`, `src=`), якоря `файл.md#раздел` и `#раздел`
-(по правилам слага заголовков GitHub) и упоминания путей `docs/...` и `process/...`. По умолчанию — слой документации: docs/
+(по правилам слага заголовков GitHub) и упоминания путей `docs/...` и `process/...` (в том числе с якорем
+`#раздел` после файла). По умолчанию — слой документации: docs/
 (кроме plans/archive/), process/, все CLAUDE.md и AGENTS.md, .claude/, .continue/rules/, корневые README.md и
 TARGET_REPO_STRUCTURE.md. `--all` — весь репозиторий, включая комментарии в коде. Строки с явным указателем на
 историю (git log/show, «удалён», «git-история») пропускаются: они намеренно называют прежний путь. Содержимое
@@ -38,7 +39,8 @@ DOC_LAYER = re.compile(r"^(docs/|process/|\.claude/|\.continue/rules/)|(^|/)(CLA
                        r"|^(README|TARGET_REPO_STRUCTURE)\.md$")
 LINK_RE = re.compile(r'\]\((<[^>]+>|[^)\s]+)(?:\s+"[^"]*")?\)|(?:href|src)="([^"]+)"')
 REF_LINK_RE = re.compile(r'^[ \t]{0,3}\[[^\]\n]+\]:[ \t]*<?([^\s>]+)>?', re.M)
-MENTION_RE = re.compile(r"(?<![A-Za-z0-9_\-.:/])(?:\.{1,2}/)*((?:docs|process)/[A-Za-z0-9_\-./&%]*[A-Za-z0-9_\-/])")
+MENTION_RE = re.compile(r"(?<![A-Za-z0-9_\-.:/])(?:\.{1,2}/)*((?:docs|process)/[A-Za-z0-9_\-./&%]*[A-Za-z0-9_\-/])"
+                        r"(?:#([\w\-%]+))?")
 EXTERNAL = re.compile(r"^(?:[a-z][a-z0-9+.-]*:|#|/|\{|\$|<%)", re.I)
 # Генерируемое и устанавливаемое (скриншоты npm run screenshots:playwright, node_modules) в git не лежит — не висячие.
 GENERATED = re.compile(r"^(artifacts/screenshots/|node_modules/)")
@@ -174,9 +176,15 @@ def main():
                 if not HISTORY.search(lines[ln - 1]):
                     problems.append((f, ln, target, resolved))
         for m in MENTION_RE.finditer(text):
-            p = m.group(1)
+            p, anchor = m.group(1), urllib.parse.unquote(m.group(2) or "")
             # проверяем только то, что однозначно путь: файл с расширением или каталог со слешем
-            if not re.search(r"(\.[A-Za-z0-9]+|/)$", p) or exists(p) or exists(p.rstrip(".")):
+            if not re.search(r"(\.[A-Za-z0-9]+|/)$", p):
+                continue
+            if exists(p) or exists(p.rstrip(".")):
+                if anchor and p.endswith(".md") and p in fileset and anchor not in heading_slugs(p):
+                    ln = line_of(m.start())
+                    if not HISTORY.search(lines[ln - 1]):
+                        problems.append((f, ln, f"{p}#{anchor}", p))
                 continue
             ln = line_of(m.start())
             if not HISTORY.search(lines[ln - 1]):

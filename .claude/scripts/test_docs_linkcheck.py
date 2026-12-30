@@ -81,6 +81,21 @@ class DocsLinkcheckTest(unittest.TestCase):
         self.commit()
         self.assertEqual(self.run_linkcheck().returncode, 1)
 
+    def test_path_mention_anchor_is_checked(self):
+        self.write(B, "# B\n")
+        self.write(A, f"# A\n\nРаздел — `{D}/b.md#нет-такого`.\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(f"{D}/b.md#нет-такого", result.stdout)
+
+    def test_path_mention_with_valid_anchor_passes(self):
+        self.write(B, "# B\n\n## Sub title\n")
+        self.write(A, f"# A\n\nРаздел — `{D}/b.md#sub-title`.\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_history_line_is_skipped(self):
         self.write(A, f"# A\n\nФайл удалён: `{GHOST}`.\n")
         self.commit()

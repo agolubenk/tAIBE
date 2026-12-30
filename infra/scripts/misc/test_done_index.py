@@ -42,6 +42,23 @@ class JournalFormatTest(unittest.TestCase):
     def test_entries_outside_journal_are_not_checked(self):
         self.assertEqual(self.journal_problems("## Другое\n- **x** свободный текст\n"), [])
 
+    def test_months_go_newest_first(self):
+        self.assertEqual(
+            self.journal_problems(
+                "## Журнал\n### 2026-12\n- **TB-1 — x** (2026-12-28 · `abc`) — y\n"
+                "### 2026-11\n- **TB-2 — z** (2026-11-01 · `def`) — y\n"
+            ),
+            [],
+        )
+
+    def test_older_month_above_newer_month_is_reported(self):
+        problems = self.journal_problems(
+            "## Журнал\n### 2026-11\n- **TB-1 — x** (2026-11-01 · `abc`) — y\n"
+            "### 2026-12\n- **TB-2 — z** (2026-12-01 · `def`) — y\n"
+        )
+        self.assertEqual(len(problems), 1)
+        self.assertIn("2026-12", problems[0])
+
 
 class ModuleLimitTest(unittest.TestCase):
     def test_too_many_entries_is_reported(self):

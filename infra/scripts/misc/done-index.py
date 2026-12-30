@@ -28,6 +28,7 @@ TAG = re.compile(r"(?<![A-Za-z0-9])\[([A-Z][A-Z0-9]*(?:-[A-Z][A-Z0-9]*)*)\]")  #
 LEAD = re.compile(r"^([A-Z][A-Z0-9]*(?:-[A-Z][A-Z0-9]*)*)\s+—")  # ID без номера в начале: «WFC — …»
 # `- **<ID> — <заголовок>** (YYYY-MM-DD · `sha` · [Notion](url)) — что сделано` — скобки ссылки внутри допустимы
 JOURNAL_ENTRY = re.compile(r"^- \*\*.+?\*\* \(20\d\d-\d\d-\d\d(?:[^()]|\([^()]*\))*\) — \S")
+MONTH_HEADING = re.compile(r"^### (20\d\d-\d\d)$")
 MAX_ENTRIES, MAX_BYTES, MAX_PREFIXES = 400, 300 * 1024, 8
 
 
@@ -49,12 +50,22 @@ def module_parts(module_file: Path) -> list:
 
 
 def journal_problems(path: Path) -> list:
-    out, in_journal = [], False
+    out, in_journal, months = [], False, []
+    rel = path.relative_to(ROOT)
     for lineno, line in enumerate(path.read_text(encoding="utf-8").split("\n"), start=1):
         if line.startswith("## "):
             in_journal = line.strip() == "## Журнал"
-        elif in_journal and line.startswith("- **") and not JOURNAL_ENTRY.match(line):
-            out.append(f"{path.relative_to(ROOT)}:{lineno}: запись «Журнала» не по формату DONE.md §«Как добавить запись»")
+        elif not in_journal:
+            continue
+        elif line.startswith("### "):
+            m = MONTH_HEADING.match(line.strip())
+            if m:
+                if months and m.group(1) >= months[-1]:
+                    out.append(f"{rel}:{lineno}: месяц {m.group(1)} не выше предыдущего {months[-1]} "
+                               "— новый месяц ставится выше (DONE.md §«Как добавить запись»)")
+                months.append(m.group(1))
+        elif line.startswith("- **") and not JOURNAL_ENTRY.match(line):
+            out.append(f"{rel}:{lineno}: запись «Журнала» не по формату DONE.md §«Как добавить запись»")
     return out
 
 
