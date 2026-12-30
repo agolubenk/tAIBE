@@ -27,6 +27,11 @@ MERGED_MR = {
     "merged_at": "2026-12-28T09:00:00.000Z", "closed_at": None,
     "source_branch": "fix/old", "sha": "def456abc789", "changes_count": "1",
 }
+NO_SHA_MR = {
+    **{k: v for k, v in MR.items() if k != "sha"},
+    "iid": 10, "title": "feat: no sha field", "source_branch": "feat/no-sha",
+    "diff_refs": {"head_sha": MR["sha"], "base_sha": "def456abc789"},
+}
 ISSUE = {
     "id": 9001, "iid": 12, "title": "issue title", "description": "issue body",
     "state": "opened", "author": {"username": "bob"}, "labels": ["infra"],
@@ -92,7 +97,7 @@ class FakeGitLab:
                     return self._send(200, items)
                 if len(rest) == 4 and rest[0] == "projects" and rest[2] == "merge_requests":
                     iid = int(rest[3])
-                    for mr in (MR, MERGED_MR):
+                    for mr in (MR, MERGED_MR, NO_SHA_MR):
                         if mr["iid"] == iid:
                             return self._send(200, mr)
                     return self._send(404, {"message": "404 Not found"})
@@ -170,7 +175,7 @@ class FakeGitLab:
                 payload = self._body()
                 fake.writes.append(("PUT", "/".join(rest), payload))
                 if len(rest) == 4 and rest[0] == "projects" and rest[2] == "merge_requests":
-                    for mr in (MR, MERGED_MR):
+                    for mr in (MR, MERGED_MR, NO_SHA_MR):
                         if mr["iid"] == int(rest[3]):
                             updated = {**mr, **{k: v for k, v in payload.items()
                                                 if k in ("title", "description")}}
@@ -180,9 +185,10 @@ class FakeGitLab:
                     return self._send(404, {"message": "404 Not found"})
                 if len(rest) == 5 and rest[0] == "projects" and rest[2] == "merge_requests" \
                         and rest[4] == "merge":
-                    for mr in (MR, MERGED_MR):
+                    for mr in (MR, MERGED_MR, NO_SHA_MR):
                         if mr["iid"] == int(rest[3]):
-                            if payload.get("sha") and payload["sha"] != mr["sha"]:
+                            head = mr.get("sha") or (mr.get("diff_refs") or {}).get("head_sha")
+                            if payload.get("sha") and payload["sha"] != head:
                                 return self._send(409, {"message": "SHA does not match HEAD"})
                             return self._send(200, {**mr, "state": "merged",
                                                     "merged_at": "2026-12-29T12:00:00.000Z"})
@@ -353,6 +359,22 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(code, 1, err)
         self.assertEqual(out.strip(), "unittest")
 
+    def test_mr_without_sha_field_uses_diff_refs_head_sha(self):
+        code, out, err = self.run_gh(["pr", "view", "10", "--json", "headRefOid,statusCheckRollup"])
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertEqual(data["headRefOid"], MR["sha"])
+        self.assertEqual([c["name"] for c in data["statusCheckRollup"]], ["unittest", "lint"])
+        code, out, err = self.run_gh(["pr", "checks", "10", "--json", "name,bucket"])
+        self.assertEqual(code, 1, err)
+        self.assertEqual({i["name"]: i["bucket"] for i in json.loads(out)},
+                         {"unittest": "pass", "lint": "fail"})
+
+    def test_mr_without_sha_field_merges_with_diff_refs_sha(self):
+        code, out, err = self.run_gh(["pr", "merge", "10", "--match-head-commit", MR["sha"], "--squash"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.gitlab.writes[-1][2]["sha"], MR["sha"])
+
     def test_pr_diff(self):
         code, out, err = self.run_gh(["pr", "diff", "7"])
         self.assertEqual(code, 0, err)
@@ -487,6 +509,23 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(payload["sha"], "abc123def456")
         self.assertTrue(payload["squash"])
         self.assertEqual(payload["squash_commit_message"], "feat: demo")
+        self.assertNotIn("merge_commit_message", payload)
+
+    def test_pr_merge_squash_keeps_subject_and_body(self):
+        code, _, err = self.run_gh(["pr", "merge", "7", "--squash",
+                                    "--subject", "feat: demo", "--body", "details here"])
+        self.assertEqual(code, 0, err)
+        payload = self.gitlab.writes[-1][2]
+        self.assertEqual(payload["squash_commit_message"], "feat: demo\n\ndetails here")
+        self.assertNotIn("merge_commit_message", payload)
+
+    def test_pr_merge_merge_commit_keeps_subject_and_body(self):
+        code, _, err = self.run_gh(["pr", "merge", "7",
+                                    "--subject", "feat: demo", "--body", "details here"])
+        self.assertEqual(code, 0, err)
+        payload = self.gitlab.writes[-1][2]
+        self.assertEqual(payload["merge_commit_message"], "feat: demo\n\ndetails here")
+        self.assertNotIn("squash_commit_message", payload)
 
     def test_pr_merge_head_mismatch_refused(self):
         code, _, err = self.run_gh(["pr", "merge", "7", "--match-head-commit", "deadbeefdeadbeef"])
@@ -529,6 +568,53 @@ class ShimTest(unittest.TestCase):
             policy.close()
             os.environ.pop("FORGE_POLICY_URL", None)
         self.assertEqual(code, 0, err)
+
+    def test_redirects_not_followed_and_token_not_forwarded(self):
+        seen = []
+
+        class Target(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):  # noqa: N802
+                seen.append(dict(self.headers))
+                body = b"{}"
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        target = ThreadingHTTPServer(("127.0.0.1", 0), Target)
+        target.daemon_threads = True
+        threading.Thread(target=target.serve_forever, daemon=True).start()
+        redirect_url = f"http://127.0.0.1:{target.server_address[1]}/steal"
+
+        class Redirector(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):  # noqa: N802
+                self.send_response(302)
+                self.send_header("Location", redirect_url)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        redirector = ThreadingHTTPServer(("127.0.0.1", 0), Redirector)
+        redirector.daemon_threads = True
+        threading.Thread(target=redirector.serve_forever, daemon=True).start()
+        old_url = os.environ["FORGE_GITLAB_URL"]
+        os.environ["FORGE_GITLAB_URL"] = f"http://127.0.0.1:{redirector.server_address[1]}"
+        try:
+            code, _, err = self.run_gh(["pr", "view", "7", "--json", "number"])
+        finally:
+            os.environ["FORGE_GITLAB_URL"] = old_url
+            redirector.shutdown()
+            redirector.server_close()
+            target.shutdown()
+            target.server_close()
+        self.assertEqual(code, 1)
+        self.assertIn("302", err)
+        self.assertEqual(seen, [])
 
     def test_jq_each(self):
         value = [{"name": "a"}, {"name": "b"}]
