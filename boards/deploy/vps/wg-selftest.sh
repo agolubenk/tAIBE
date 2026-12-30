@@ -412,5 +412,25 @@ echo "ok: first-kit wg0 upgraded, mac kept without a new key, phone added as 10.
 left="$(iptables-save | grep -c -E "TB-WG|10\.77\.0" || true)"
 [ "$left" = 0 ] || { iptables-save | grep -E "TB-WG|10\.77\.0"; fail "rules left after down: $left"; }
 echo "ok: down removes every rule"
+
+# Подставной iptables отказывает на DROP internet-профиля (OPS-160): wg-setup.sh
+# обязан упасть с названием правила, а не молча оставить цепочку без запрета.
+real_ipt="$(command -v iptables)"
+mkdir -p /failbin
+cat >/failbin/iptables <<EOF
+#!/bin/sh
+case " \$* " in
+  *" -A TB-WG-IN "*" -j DROP "*) echo "iptables: simulated failure" >&2; exit 1 ;;
+esac
+exec $real_ipt "\$@"
+EOF
+chmod +x /failbin/iptables
+k3=CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC=
+if PATH="/failbin:$PATH" bash /kit/wg-setup.sh "$k3" blocked full >/tmp/out 2>&1 </dev/null; then
+  cat /tmp/out; fail "wg-setup.sh passed with a failed DROP rule"
+fi
+grep -q "СТОП: правило не добавилось: iptables -A TB-WG-IN .* -j DROP" /tmp/out || { cat /tmp/out; fail "wg-setup.sh did not name the failed rule"; }
+grep -q "правила туннеля не применились" /tmp/out || fail "wg-setup.sh did not report failed rules"
+echo "ok: a failed DROP rule stops wg-setup.sh and names the rule"
 echo "wg-selftest: all checks passed"
 '

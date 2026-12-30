@@ -93,7 +93,7 @@ if [ -n "$revoke" ]; then
     awk -v l="$label" '$1 != l' "$RESTRICTED" >"$RESTRICTED.tmp" && mv "$RESTRICTED.tmp" "$RESTRICTED"
   fi
   apply
-  [ ! -x "$RULES" ] || "$RULES" up "$WG_IF"
+  [ ! -x "$RULES" ] || "$RULES" up "$WG_IF" || die "правила туннеля не применились — строка СТОП выше называет правило"
   log "устройство $label отозвано, туннель с его ключом больше не пускает"
   exit 0
 fi
@@ -122,7 +122,7 @@ if [ "$route" = full ]; then
   chmod 0600 "$RESTRICTED"
 fi
 # Сначала правила (DROP для internet-пира), потом живой пир: иначе окно без запрета.
-[ ! -x "$RULES" ] || "$RULES" up "$WG_IF"
+[ ! -x "$RULES" ] || "$RULES" up "$WG_IF" || die "правила туннеля не применились — строка СТОП выше называет правило"
 apply
 wg show "$WG_IF" peers | grep -qxF "$public" || die "пир не появился в $WG_IF; отзыв: wg-issue.sh --revoke $label"
 wg show "$WG_IF" preshared-keys | awk -v k="$public" '$1 == k && $2 != "(none)" { found = 1 } END { exit !found }' ||
