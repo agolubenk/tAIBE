@@ -627,6 +627,21 @@ test("the README Files table names every script the kit ships", () => {
   }
 });
 
+test("wg-setup.sh applies the rules before it syncs the live WireGuard peers", () => {
+  const text = readFileSync(path.join(root, "deploy/vps/wg-setup.sh"), "utf8");
+  // The branch that brings an active tunnel to the written config.
+  const start = text.indexOf('systemctl enable "wg-quick@$WG_IF"');
+  assert.ok(start > 0, "wg-setup.sh no longer enables wg-quick");
+  const live = text.slice(start);
+  const sync = live.indexOf('wg syncconf "$WG_IF"');
+  const rules = live.indexOf('"$RULES" up "$WG_IF"');
+  assert.ok(sync > 0, "wg-setup.sh no longer calls wg syncconf");
+  assert.ok(
+    rules > 0 && rules < sync,
+    "wg-setup.sh brings the peer up before it applies the rules: a full-profile device stays unrestricted between the two calls (OPS-159)",
+  );
+});
+
 test("WireGuard profiles take the mode from its route, so the full alias is restricted too", () => {
   const vps = path.join(root, "deploy/vps");
   for (const file of ["wg-setup.sh", "wg-issue.sh"]) {

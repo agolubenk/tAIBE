@@ -313,8 +313,9 @@ fi
 
 systemctl enable "wg-quick@$WG_IF" >/dev/null 2>&1
 if systemctl is-active --quiet "wg-quick@$WG_IF"; then
-  wg syncconf "$WG_IF" <(wg-quick strip "$WG_IF")
+  # Сначала правила (DROP для internet-пира), потом живой пир: иначе окно без запрета.
   "$RULES" up "$WG_IF"
+  wg syncconf "$WG_IF" <(wg-quick strip "$WG_IF")
 else
   systemctl start "wg-quick@$WG_IF"
 fi
