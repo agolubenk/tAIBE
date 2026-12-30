@@ -41,7 +41,7 @@ services:
       POSTGRES_DB: t_boards
       POSTGRES_USER: t_boards_owner
       POSTGRES_PASSWORD_FILE: /run/tb-secrets/postgres_owner_password
-    command: ["node", "--enable-source-maps", "dist/migrate-database.js"]
+    command: ["node", "--enable-source-maps", "/app/apps/api/dist/migrate-database.js"]
     volumes:
       - ./secrets/postgres_owner_password:/run/tb-secrets/postgres_owner_password:ro
     mem_limit: 256m

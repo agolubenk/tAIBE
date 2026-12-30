@@ -230,10 +230,31 @@ ensure_db_roles() {
   log "роли БД готовы: t_boards_owner (миграции), t_boards_app (приложение)"
 }
 
+# TB-150: the migrator (t_boards_owner) and the app (t_boards_app) log in with
+# their own roles, and pg_hba lets only t_boards in from the tb subnet
+# (docs/ops/owner-queue-move-runbook.md). Without these lines the migrate
+# service is refused with «no encryption».
+ensure_pg_hba() {
+  local hba=/var/lib/postgresql/data/pg_hba.conf role line
+  for role in t_boards_owner t_boards_app; do
+    line="host t_boards $role 10.78.0.0/28 scram-sha-256"
+    if ! "${compose[@]}" exec -T postgres grep -qxF "$line" "$hba"; then
+      if "${compose[@]}" exec -T postgres grep -q '^host all all all reject' "$hba"; then
+        "${compose[@]}" exec -T postgres sed -i "/^host all all all reject/i $line" "$hba"
+      else
+        "${compose[@]}" exec -T postgres sh -c "printf '%s\n' '$line' >> $hba"
+      fi
+      log "pg_hba: добавлена строка роли $role"
+    fi
+  done
+  "${compose[@]}" exec -T postgres psql -q -U t_boards -d t_boards -c 'SELECT pg_reload_conf()' >/dev/null
+}
+
 start_and_wait() {
   # Postgres first: the roles must exist before the migrate service connects.
   "${compose[@]}" up -d postgres >/dev/null
   wait_postgres
+  ensure_pg_hba
   ensure_db_roles
   # up waits for app health (backup depends on it) and fails if the app never
   # gets there; the loop below then prints the logs and the reason.
