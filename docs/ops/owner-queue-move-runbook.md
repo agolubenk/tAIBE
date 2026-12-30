@@ -43,10 +43,10 @@ docker network create --internal --subnet 10.79.0.0/28 oq_net
 
 Подключить к сети:
 
-- Postgres досок — сервис `postgres` в `/opt/t-boards/compose.yml`: добавить внешнюю сеть `oq_net` (в `networks`
-  сервиса и в корневой блок `networks: oq_net: external: true`); применить `docker compose -p t-boards up -d postgres`
-  (короткий простой досок — окно и «да» на деплой досок) или `docker network connect oq_net t-boards-postgres-1` до
-  ближайшего пересоздания.
+- Postgres досок — сервис `postgres` в `/opt/t-boards/compose.yml`: внешняя сеть `oq_net` с адресом `10.79.0.2`
+  объявлена в `boards/deploy/vps/compose.yml` (ветка `board-agents`); `install.sh` создаёт сеть, если её нет, и
+  освобождает адрес, если его занял `queue-rust`. До выкладки с этим `compose.yml` — `docker network connect --ip
+  10.79.0.2 oq_net t-boards-postgres-1` до ближайшего пересоздания.
 - `ops-console` — сервис в `infra/docker/docker-compose.contabo.yml` (репозиторий HR): та же внешняя сеть `oq_net`;
   проброс `OQ_STORE`, `OQ_PG_URL`, `OQ_STORE_FORCE` в `environment` из `.env.contabo`.
 

@@ -27,6 +27,7 @@ cleanup() {
   "${compose[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
   docker rm -f tb-selftest-tls >/dev/null 2>&1 || true
   docker volume rm "$le_volume" >/dev/null 2>&1 || true
+  [ -n "${created_oq_net:-}" ] && docker network rm oq_net >/dev/null 2>&1 || true
   rm -rf "$root"
 }
 trap cleanup EXIT
@@ -56,6 +57,12 @@ docker run --rm -v "$le_volume:/le" -v "$root/cert:/src:ro" --entrypoint sh ngin
 
 "${compose[@]}" config --quiet || fail "compose config"
 log "compose config: ok"
+# postgres joins the owner queue's oq_net at a fixed address; install.sh makes
+# the network when it is missing, and so does this kit.
+if ! docker network inspect oq_net >/dev/null 2>&1; then
+  docker network create --internal --subnet 10.79.0.0/28 oq_net >/dev/null
+  created_oq_net=1
+fi
 # backup starts after the seeds, so its first dump carries the seeded data.
 # TB-150: roles first, then the migrator, then the app.
 "${compose[@]}" up -d postgres >/dev/null

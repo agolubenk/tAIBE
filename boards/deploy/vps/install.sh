@@ -12,6 +12,11 @@ ROOT=/opt/t-boards
 DOMAIN=d4dev.admin.hrhelper.space
 WG_ADDR=10.77.0.1
 TLS_PORT=8443
+# The owner queue's schema lives in this database and points at postgres by this
+# address on the shared oq_net (OQ_PG_URL in the HR stack's .env.contabo).
+OQ_NET=oq_net
+OQ_PG_IP=10.79.0.2
+OQ_MOVED=""
 compose=(docker compose -p t-boards --project-directory "$ROOT" -f "$ROOT/compose.yml")
 
 log() { printf '[%s] %s\n' "$(date '+%H:%M:%S')" "$*"; }
@@ -250,9 +255,45 @@ ensure_pg_hba() {
   "${compose[@]}" exec -T postgres psql -q -U t_boards -d t_boards -c 'SELECT pg_reload_conf()' >/dev/null
 }
 
+# The owner queue stack joins oq_net and keeps its connection string in
+# .env.contabo; on a recreate it can grab the address postgres is pinned to, so
+# free the address before compose up and put the tenant back afterwards.
+ensure_oq_net() {
+  docker network inspect "$OQ_NET" >/dev/null 2>&1 && return 0
+  docker network create --internal --subnet 10.79.0.0/28 "$OQ_NET" >/dev/null
+  log "сеть $OQ_NET создана"
+}
+
+free_oq_net_ip() {
+  docker network inspect "$OQ_NET" >/dev/null 2>&1 || return 0
+  local name ip
+  while read -r name ip; do
+    [ -n "$name" ] || continue
+    case "$name" in t-boards-*) continue ;; esac
+    [ "${ip%%/*}" = "$OQ_PG_IP" ] || continue
+    docker network disconnect "$OQ_NET" "$name"
+    OQ_MOVED="$OQ_MOVED $name"
+    log "адрес $OQ_PG_IP освобождён: $name отключён от $OQ_NET до подъёма postgres"
+  done < <(docker network inspect "$OQ_NET" --format '{{range .Containers}}{{.Name}} {{.IPv4Address}}{{println}}{{end}}')
+}
+
+restore_oq_net() {
+  local name
+  for name in $OQ_MOVED; do
+    docker network connect "$OQ_NET" "$name" || die "$name не вернулся в $OQ_NET"
+  done
+  OQ_MOVED=""
+}
+
 start_and_wait() {
   # Postgres first: the roles must exist before the migrate service connects.
-  "${compose[@]}" up -d postgres >/dev/null
+  ensure_oq_net
+  free_oq_net_ip
+  if ! "${compose[@]}" up -d postgres >/dev/null; then
+    restore_oq_net
+    die "postgres не поднялся"
+  fi
+  restore_oq_net
   wait_postgres
   ensure_pg_hba
   ensure_db_roles
