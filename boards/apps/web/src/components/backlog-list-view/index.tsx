@@ -40,6 +40,7 @@ function BacklogListView({
   const { t } = useTranslation();
   const reduceMotion = useReducedMotion();
   const { mutate: updateTask } = useUpdateTask();
+  const storedProject = useProjectStore((state) => state.project);
   const setProject = useProjectStore((state) => state.setProject);
   const setAvailableTasks = useBacklogBulkSelectionStore(
     (state) => state.setAvailableTasks,
@@ -121,8 +122,10 @@ function BacklogListView({
   const moveTask = (activeTaskId: string, overId: string) => {
     if (!project) return;
 
-    const plannedTasks = project.plannedTasks || [];
-    const archivedTasks = project.archivedTasks || [];
+    const canonicalProject =
+      storedProject?.id === project.id ? storedProject : project;
+    const plannedTasks = canonicalProject.plannedTasks || [];
+    const archivedTasks = canonicalProject.archivedTasks || [];
     const activeTask = [...plannedTasks, ...archivedTasks].find(
       (task) => task.id === activeTaskId,
     );
@@ -140,7 +143,7 @@ function BacklogListView({
       }
     }
 
-    const updatedProject = produce(project, (draft) => {
+    const updatedProject = produce(canonicalProject, (draft) => {
       const sourceSection =
         activeTask.status === "planned"
           ? draft.plannedTasks || []
@@ -187,6 +190,7 @@ function BacklogListView({
             : draft.archivedTasks || [];
 
         finalTasks.forEach((t, index) => {
+          t.position = index;
           updateTask({
             ...t,
             position: index,
@@ -207,6 +211,7 @@ function BacklogListView({
             : draft.archivedTasks || [];
 
         updatedTasks.forEach((t, index) => {
+          t.position = index;
           updateTask({
             ...t,
             status: targetSection,
@@ -220,6 +225,7 @@ function BacklogListView({
             : draft.archivedTasks || [];
 
         sourceTasks.forEach((t, index) => {
+          t.position = index;
           updateTask({
             ...t,
             position: index,
