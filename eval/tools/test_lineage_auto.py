@@ -477,6 +477,9 @@ class LauncherIntegrationTest(unittest.TestCase):
                 time.sleep(enter_after)
                 proc.stdin.write("\n")
                 proc.stdin.flush()
+                # `script` переносит ввод в pty асинхронно: закрытый сразу после записи stdin доносит до read
+                # EOF раньше Enter, и отсчёт уходит на автозакрытие (флак 30.12).
+                time.sleep(0.3)
             out, err = proc.communicate(timeout=60)
             run = subprocess.CompletedProcess(proc.args, proc.returncode, out, err)
             expect = claude_bin.endswith("true") and enter_after is None
