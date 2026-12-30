@@ -6,12 +6,10 @@ vi.mock("../../../../../apps/api/src/plugins/gitea/utils/gitea-api", () => ({
   getRepo: vi.fn(),
 }));
 
-const { getLabelColor } = await import(
-  "../../../../../apps/api/src/plugins/gitea/utils/labels"
-);
-const { toHexColor } = await import(
-  "../../../../../apps/api/src/plugins/gitea/utils/sync-label-to-gitea"
-);
+const { getLabelColor } =
+  await import("../../../../../apps/api/src/plugins/gitea/utils/labels");
+const { toHexColor } =
+  await import("../../../../../apps/api/src/plugins/gitea/utils/sync-label-to-gitea");
 
 describe("Gitea label colors", () => {
   it("returns explicit and fallback colors", () => {

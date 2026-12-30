@@ -5,9 +5,8 @@ vi.mock("../../../apps/api/src/billing/config", () => ({
   planForProductId: () => null,
 }));
 
-const { buildSubscriptionUpdates } = await import(
-  "../../../apps/api/src/billing/controllers/handle-webhook"
-);
+const { buildSubscriptionUpdates } =
+  await import("../../../apps/api/src/billing/controllers/handle-webhook");
 
 describe("buildSubscriptionUpdates", () => {
   it("maps a known subscription event when the object carries no status", () => {
