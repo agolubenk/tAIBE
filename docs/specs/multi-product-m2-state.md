@@ -1,6 +1,13 @@
 # M2 — состояние по продуктам: `state/<slug>/` в tAIBE и один Нерв на все продукты
 
-> **Статус (2026-11-04):** 🔲 спека v1.3 на утверждение. Развилки Р3, Р4 решены владельцем 04.11 18:55
+> **Статус (2026-12-31):** ✅ сделано частично как OPS-25 (сверено с `board-agents@2698109d6c`): один процесс Нерва
+> обходит продукты (`eval/nerve/nerve.py` — `load_products`, `peer_contexts`, `other_product_passes`, `run_products`),
+> состояние продукта по умолчанию остаётся в `eval/nerve/state/`, другие продукты — в
+> `eval/nerve/state/products/<slug>/` (`products.py::product_dir`), `tap`/`emit`/`status` понимают `--product` и
+> `TAIBE_PRODUCT`; тесты — `eval/nerve/test_nerve_products.py`. Переноса `eval/tools/state_migrate.py` нет (R-6 — не
+> сделано), переключения плиста (R-7) не было. Построчные пометки — в правилах и приёмке ниже.
+>
+> **Статус на 04.11 (история):** 🔲 спека v1.3 на утверждение. Развилки Р3, Р4 решены владельцем 04.11 18:55
 > (`d-taibe-m1m2-0411`, «всё по рекомендации»): один процесс Нерва, база консилиума — в M5. Переключение демона —
 > отдельным пунктом очереди с «да» владельца. Фаза M2 дорожной карты
 > [`multi-product.md`](../plans/roadmap/multi-product.md), зависит от M1
@@ -71,12 +78,24 @@
     и пишется в `errors` своего продукта.
   - На каждый проход — строка в `nerve.log`: длительность, число вызовов `gh` и пропущенные источники. Сейчас этих
     цифр нет, поэтому их видно только после M2.
+  - **Сверено 31.12.2026 — сделано частично:** один процесс и изоляция сбоя продукта есть (`other_product_passes`,
+    `run_products` в `eval/nerve/nerve.py`, сбой продукта — в его `errors`); общего дедлайна прохода и строки
+    `nerve.log` с вызовами `gh` и пропущенными источниками нет.
 - **R-2. `nerveWakes` — по продукту.** `wakes_on(slug)` читает настройки этого продукта. В `pipeline_settings`
   явно передаются продукт и путь кэша; без них поведение как сейчас (копии модуля в папках продуктов до M4).
+  - **Сверено 31.12.2026 — частично:** `pipeline_settings` читает переключатели продукта этого инстанса
+    (`T_BOARDS_PRODUCT`/`boards.product`), но в Нерве один `wakes_on()` на проход (`eval/nerve/nerve.py:47`), не по
+    продукту.
 - **R-3. Первый запуск продукта — seed.** Нет `state/<slug>/nerve/journal.jsonl` → проход по нему только пишет
   журнал и никого не будит (как сейчас `seed`). Остальные продукты при этом будят как обычно.
+  - **Сделано:** отметка `seeded` в `state.json` продукта (`peer_contexts`, `other_product_passes` в
+    `eval/nerve/nerve.py`); тесты `test_nerve_products.py` — `test_seed_then_delivery_only_to_own_product`,
+    `test_reactivation_is_a_new_seed`, `test_seed_survives_emit_before_first_pass_and_failed_github`.
 - **R-4. `tap <роль> [--product <slug>]`.** Журнал и курсор берутся из папки продукта, `mode.json` и heartbeat — из
   `_shared`. Без флага — `default_product` из M1, так что сегодняшние команды Monitor работают.
+  - **Сделано:** `--product` или `TAIBE_PRODUCT`, иначе продукт по умолчанию (`resolve_product` в
+    `eval/nerve/nerve.py`); общие `mode.json` и пульс — в папке по умолчанию; тесты `test_nerve_products.py` —
+    `test_product_from_env_and_fallback_line`, `test_flag_beats_env_of_other_product`, `test_taibe_tap_sees_shared_pause`.
 - **R-5. Совместимость до M3.**
   - Ссылка `eval/nerve/state` → `../../state/hr-helper/nerve`.
   - В папке продукта — ссылки только на настоящие файлы `_shared`: `mode.json`, `heartbeat`, `nerve.lock`
@@ -86,9 +105,14 @@
     `state.json` своей папки (`nerve.py:196`), и без копии роль-наблюдатель получила бы ложное «НЕРВ МОЛЧИТ».
   - Так `tap`, запущенные до переключения, и пути через ссылки HR продолжают работать и видят ночь, паузу и
     пульс (`nerve.py:167,196`).
+  - **Сверено 31.12.2026 — заменено OPS-25:** переноса и ссылок нет. Продукт по умолчанию остаётся в
+    `eval/nerve/state/`, другие продукты — в `eval/nerve/state/products/<slug>/` (`products.py::product_dir`).
 - **R-5a. Код M2 до переключения.** Код вливается и попадает в основной checkout по `git pull` раньше переноса
   (R-7). Пока нет `state/_shared/`, код работает в режиме одного продукта из `eval/nerve/state`, как сейчас.
+  - **Сделано:** без `instances/` `load_products()` возвращает `(None, {})`, Нерв работает с одним продуктом из
+    `eval/nerve/config.json` (`test_broken_instances_keeps_default_tap_alive` в `test_nerve_products.py`).
 - **R-6. Скрипт переноса** `eval/tools/state_migrate.py --product hr-helper --check|--apply|--rollback`, только stdlib:
+  **сверено 31.12.2026 — не сделано:** файла `eval/tools/state_migrate.py` нет, переноса не было (сужение OPS-25).
   - **Полусостояние.** Каждый режим сначала ищет след сбоя между двумя rename шага 3: есть `eval/nerve/state.m2new`,
     а `eval/nerve/state` нет. Тогда скрипт доигрывает второй rename и только потом идёт дальше. `--check` это лишь
     сообщает (fail с командой). Откат из этого состояния тоже начинается с доигрывания, потому что обратный rename
@@ -137,6 +161,7 @@
 - **R-7. Переключение** — после влива кода M2, в ночной фазе, по «да» владельца на пункт очереди с точной
   командой и откатом. Новый плист меняет `ROOT` модуля настроек с HR на tAIBE: кэш переезжает в
   `state/hr-helper/pipeline-settings.json` (R-2), `HR/.claude/pipeline-settings.json` больше не пишется.
+  **Сверено 31.12.2026 — не делалось:** переноса не было. Плист слоя — `eval/nerve/space.hrhelper.nerve.plist`.
 - **Сквозные инварианты:**
   - снаружи ничего не меняется (PR, карточки, очередь, бот);
   - Нерв будит роли HR так же, как до M2;
@@ -152,17 +177,24 @@
 ## Приёмка
 
 - **AC-1.** `state_migrate.py --check` на Mac — без fail.
+  - **Сверено 31.12.2026 — не сделано:** скрипта нет (R-6). Без переноса: состояние продукта по умолчанию —
+    `eval/nerve/state/`, другие продукты — `eval/nerve/state/products/<slug>/` (`test_products.py::ProductDirTest`,
+    `test_nerve_products.py`).
 - **AC-2.** После `--apply`:
   - heartbeat в `_shared` свежее 2 мин;
   - `nerve.py status` показывает пульс, режим и бюджет как до переноса (`used5`, `quota5` в пределах одного прохода);
   - `launchctl print gui/$UID/space.hrhelper.nerve` — путь программы в tAIBE;
   - RSS демона (`ps -o rss=` по `lsof -t nerve.lock`) — не больше 1,5 × замера до переноса.
+  - **Сверено 31.12.2026 — не применимо:** переноса не было.
 - **AC-3.** Роли HR будятся как до M2. За 30 мин до и 30 мин после переключения те же виды событий доходят до
   `tap coord|plan|release`. Счётчики по `kind` из `journal.jsonl` за оба окна — в отчёт PR. По строкам прохода
   (R-1) за 30 мин после переключения: максимум длительности меньше `interval_seconds`, пропусков по дедлайну нет,
   вызовов `gh` в час меньше 10 % потолка.
+  - **Сверено 31.12.2026:** не проверялось — переключения не было (R-7), дедлайна прохода нет (R-1).
 - **AC-4.** Пустой продукт `demo` из AC-5 M1, добавленный в фикстуру и на Mac, не меняет журнал HR: записи HR за
   проход до и после добавления совпадают, `demo` в seed (R-3) не будит никого.
+  **Сверено 31.12.2026:** покрыто `test_products.py::RenderTest::test_taibe_is_active_since_f4` и
+  `test_products.py::ProductDirTest` (вместо `demo` — продукт `taibe` из `instances/`).
 - **AC-5.** `--rollback` после `--apply`:
   - набор файлов `eval/nerve/state` тот же, что до apply, и это настоящий каталог, а не ссылка;
   - у `journal.jsonl` и `nerve.log` состояние до apply — префикс байт-в-байт, хвост после apply сохранён;
@@ -171,14 +203,19 @@
   - остальные файлы, кроме `heartbeat`, — `sha256` как до apply;
   - `state/_shared` и `state/hr-helper` нет, плист — прежний (путь через HR);
   - повторный `--check` — без fail.
+  - **Сверено 31.12.2026 — не сделано:** скрипта переноса и отката нет (R-6).
 - **AC-6.** `test_nerve.py` зелёный с двумя продуктами в фикстуре. Новые тесты:
   - R-2 — `nerveWakes` выключен у одного продукта, будится только другой;
   - R-3;
   - R-4 — `--product` и `default_product`;
   - событие аккаунта попадает в оба журнала с одним ключом.
+  - **Сверено 31.12.2026:** `eval/nerve/test_nerve_products.py` покрывает R-3, R-4 и событие аккаунта в оба журнала
+    (`test_account_events_reach_every_product`, `test_product_from_env_and_fallback_line`,
+    `test_flag_beats_env_of_other_product`); R-2 по продукту — нет (см. R-2).
 - **AC-7.** `tap plan`, запущенный **до** переключения, после него продолжает получать события и видит ночь (R-5).
   `tap` роли-наблюдателя пульса (`tap.heartbeat_watchers`), запущенный до переключения, за 10 мин после него не
   печатает «НЕРВ МОЛЧИТ».
+  - **Сверено 31.12.2026:** переключения не было (R-7), откат и совместимость со старым плистом не проверялись.
 
 ## Не входит
 
