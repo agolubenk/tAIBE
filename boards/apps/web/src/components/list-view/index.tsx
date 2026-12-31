@@ -49,9 +49,7 @@ function ListView({
     (state) => state.setAvailableTasks,
   );
   const clearFocus = useBulkSelectionStore((state) => state.clearFocus);
-  const clearSelection = useBulkSelectionStore(
-    (state) => state.clearSelection,
-  );
+  const clearSelection = useBulkSelectionStore((state) => state.clearSelection);
   const { mutate: updateTask } = useUpdateTask();
   const { commitMove } = useBoardReorder({
     projectId: project.id,

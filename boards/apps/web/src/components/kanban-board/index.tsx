@@ -50,9 +50,7 @@ function KanbanBoard({
     (state) => state.setAvailableTasks,
   );
   const clearFocus = useBulkSelectionStore((state) => state.clearFocus);
-  const clearSelection = useBulkSelectionStore(
-    (state) => state.clearSelection,
-  );
+  const clearSelection = useBulkSelectionStore((state) => state.clearSelection);
   const [activeIsFinal, setActiveIsFinal] = useState<boolean | undefined>();
   const [activeId, setActiveId] = useState<UniqueIdentifier | null>(null);
   const [sortHintColumnId, setSortHintColumnId] = useState<string | null>(null);
