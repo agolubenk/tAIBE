@@ -642,6 +642,21 @@ test("the README Files table names every script the kit ships", () => {
   }
 });
 
+test("wg-setup.sh applies the rules before it syncs the live WireGuard peers", () => {
+  const text = readFileSync(path.join(root, "deploy/vps/wg-setup.sh"), "utf8");
+  // The branch that brings an active tunnel to the written config.
+  const start = text.indexOf('systemctl enable "wg-quick@$WG_IF"');
+  assert.ok(start > 0, "wg-setup.sh no longer enables wg-quick");
+  const live = text.slice(start);
+  const sync = live.indexOf('wg syncconf "$WG_IF"');
+  const rules = live.indexOf('"$RULES" up "$WG_IF"');
+  assert.ok(sync > 0, "wg-setup.sh no longer calls wg syncconf");
+  assert.ok(
+    rules > 0 && rules < sync,
+    "wg-setup.sh brings the peer up before it applies the rules: a full-profile device stays unrestricted between the two calls (OPS-159)",
+  );
+});
+
 test("WireGuard profiles take the mode from its route, so the full alias is restricted too", () => {
   const vps = path.join(root, "deploy/vps");
   for (const file of ["wg-setup.sh", "wg-issue.sh"]) {
@@ -743,6 +758,42 @@ test("wg-issue.sh drops a revoked device address from WG_MAC_SSH_FROM (OPS-161)"
     const last = run("10.77.0.3");
     assert.equal(last.status, 0, last.stderr);
     assert.match(readFileSync(env, "utf8"), /^WG_MAC_SSH_FROM= # phone$/m);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("wg-issue.sh leaves .env alone when the new one cannot be written (OPS-164)", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "tb-wg-ssh-full-"));
+  try {
+    const env = path.join(dir, ".env");
+    const text = `KEEP=${"x".repeat(16384)}\nWG_MAC_SSH_FROM=10.77.0.4\n`;
+    writeFileSync(env, text, { mode: 0o600 });
+    const drop = shellFunction("wg-issue.sh", "drop_ssh_from");
+    // A file size limit stands in for a full disk; the call sits in a condition,
+    // as in the script, where set -e does not stop a failed write.
+    const run = (limit) =>
+      spawnSync(
+        "bash",
+        [
+          "-c",
+          `set -euo pipefail\nTB_ENV="$1"\n${drop}\n${limit}\nrc=0; drop_ssh_from 10.77.0.4 || rc=$?; echo "rc=$rc"`,
+          "t",
+          env,
+        ],
+        { encoding: "utf8" },
+      );
+
+    const full = run("trap '' XFSZ; ulimit -S -f 4");
+    assert.equal(readFileSync(env, "utf8"), text);
+    assert.equal(full.stdout.trim(), "rc=2");
+    assert.deepEqual(readdirSync(dir), [".env"]);
+
+    const ok = run("");
+    assert.equal(ok.stdout.trim(), "rc=0", ok.stderr);
+    assert.match(readFileSync(env, "utf8"), /^WG_MAC_SSH_FROM=$/m);
+    assert.equal(statSync(env).mode & 0o777, 0o600);
+    assert.deepEqual(readdirSync(dir), [".env"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
