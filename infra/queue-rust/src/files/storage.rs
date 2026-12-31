@@ -2,7 +2,7 @@
 
 use std::{
     fs,
-    io::Read,
+    io::{ErrorKind, Read},
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -70,23 +70,34 @@ pub fn list_disk(dir: &Path, sub: &str) -> Vec<DiskFile> {
     try_list_disk(dir, sub).unwrap_or_default()
 }
 
-/// То же, но нечитаемый каталог — ошибка: уборка не должна принять его за пустой и удалить строки (OPS-166).
+/// То же, но сбой чтения каталога или свойств файла — ошибка: пропустить файл молча значит объявить его пропавшим и
+/// удалить живую строку (OPS-166). Файл, удалённый между чтениями, пропускается.
 pub fn try_list_disk(dir: &Path, sub: &str) -> std::io::Result<Vec<DiskFile>> {
     let base = if sub.is_empty() { dir.to_path_buf() } else { dir.join(sub) };
-    let rd = fs::read_dir(&base)?;
     let mut out = Vec::new();
-    for ent in rd.flatten() {
+    for ent in fs::read_dir(&base)? {
+        let ent = ent?;
         let name = ent.file_name().to_string_lossy().to_string();
         if sub.is_empty() && name == "tmp" {
             continue;
         }
-        if let Ok(meta) = ent.metadata() {
-            if meta.is_file() {
-                out.push(DiskFile { name, size: meta.len(), mtime_ms: mtime_ms(&meta) });
-            }
+        match ent.metadata() {
+            Ok(meta) if meta.is_file() => out.push(DiskFile { name, size: meta.len(), mtime_ms: mtime_ms(&meta) }),
+            Ok(_) => {}
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
         }
     }
     Ok(out)
+}
+
+/// Точно ли файла нет: «нет» — только ответ NotFound, любой другой сбой — ошибка.
+pub fn is_absent(path: &Path) -> std::io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(false),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(true),
+        Err(e) => Err(e),
+    }
 }
 
 /// Свободное место на томе каталога (statvfs); ошибка — None.

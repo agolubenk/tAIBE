@@ -1,7 +1,7 @@
 //! Уборка вложений (раз в сутки; tmp — раз в час): срок хранения после закрытия пункта, сироты на диске и в базе,
 //! оборванные загрузки, фактический объём каталога против потолка и свободного места.
 
-use super::storage::{final_path, free_bytes, list_disk, remove_quiet, tmp_path, try_list_disk, DiskFile};
+use super::storage::{final_path, free_bytes, is_absent, list_disk, remove_quiet, tmp_path, try_list_disk, DiskFile};
 use super::store::{all_file_rows, delete_rows, load_docs, mark_expired, FileRow};
 use super::config;
 use crate::store::Store;
@@ -82,7 +82,8 @@ fn remove_stale(store: &Store, dir: &Path, now: i64, report: &mut SweepReport) -
     let item_ids: Vec<String> = rows.iter().map(|r| r.item_id.clone()).collect::<HashSet<_>>().into_iter().collect();
     let items = load_docs(store, "items", &item_ids).map_err(read_err("пункты"))?;
     let checks = load_docs(store, "checks", &item_ids).map_err(read_err("ответы"))?;
-    let disk = try_list_disk(dir, "").map_err(|e| format!("не прочитан каталог {} ({e}), ничего не удалено", dir.display()))?;
+    let disk_err = |e: std::io::Error| format!("не прочитан каталог {} ({e}), ничего не удалено", dir.display());
+    let disk = try_list_disk(dir, "").map_err(disk_err)?;
     let on_disk: HashSet<&str> = disk.iter().map(|f| f.name.as_str()).collect();
 
     let mut drop_ids: Vec<String> = Vec::new();
@@ -107,7 +108,7 @@ fn remove_stale(store: &Store, dir: &Path, now: i64, report: &mut SweepReport) -
             if now - closed_at_ms.max(r.created_at) > retention_ms {
                 expire_ids.push(r.id.clone());
             }
-        } else if old && !on_disk.contains(r.id.as_str()) {
+        } else if old && !on_disk.contains(r.id.as_str()) && is_absent(&final_path(dir, &r.id)).map_err(disk_err)? {
             missing.push(r.id.clone());
         }
     }
@@ -135,7 +136,7 @@ fn remove_stale(store: &Store, dir: &Path, now: i64, report: &mut SweepReport) -
         .iter()
         .filter(|r| r.deleted_at.is_none() && items.contains_key(&r.item_id) && now - r.created_at > DAY)
         .count();
-    if missing.len() > 5 && missing.len() * 2 > live_old {
+    if is_mass(missing.len(), live_old) {
         report.suspicious = Some(missing.len());
         return Err(format!(
             "у {} из {live_old} вложений нет файла на диске — каталог {} пуст или подменён? Ничего не удалено, проверьте OQ_FILES_DIR",
@@ -143,11 +144,10 @@ fn remove_stale(store: &Store, dir: &Path, now: i64, report: &mut SweepReport) -
             dir.display()
         ));
     }
-    let orphan_rows = no_item + missing.len();
-    drop_ids.extend(missing);
-
-    delete_rows(store, &drop_ids).map_err(|e| format!("строки не удалены ({}), файлы оставлены", e.message))?;
-    report.orphan_rows = orphan_rows;
+    // У `missing` файла нет по условию — удаляется только строка.
+    let gone_rows: Vec<String> = drop_ids.iter().chain(missing.iter()).cloned().collect();
+    delete_rows(store, &gone_rows).map_err(|e| format!("строки не удалены ({}), файлы оставлены", e.message))?;
+    report.orphan_rows = no_item + missing.len();
     remove_files(dir, &drop_ids);
     mark_expired(store, &expire_ids, now).map_err(|e| format!("срок не отмечен ({}), файлы оставлены", e.message))?;
     report.expired = expire_ids.len();

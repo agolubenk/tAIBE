@@ -167,6 +167,45 @@ fn empty_database_does_not_wipe_a_small_directory() {
 }
 
 #[test]
+fn unreadable_file_state_deletes_nothing() {
+    let env = setup_env(&[]);
+    let db = temp_db();
+    add_item(&db, "i-open", true, false);
+    let live = add_file(&db, &env.dir, 1, "i-open", 3);
+    let gone = add_file(&db, &env.dir, 2, "i-gone", 3);
+    let odd = add_file(&db, &env.dir, 3, "i-open", 3);
+    // имя длиннее предела ФС: свойства файла возвращают ошибку, а не «нет такого файла»
+    exec(&db, &format!("update oq_files set id = '{}' where id = '{odd}'", "a".repeat(300)));
+    sweep::sweep_files(&store_of(&db), now_ms());
+    assert_eq!(row_ids(&db).len(), 3, "строка удалена, хотя состояние файла неизвестно");
+    assert_eq!(on_disk(&env.dir, &[live, gone]), 2);
+}
+
+#[test]
+fn empty_directory_keeps_a_few_live_rows() {
+    let env = setup_env(&[]);
+    let db = temp_db();
+    add_item(&db, "i-open", true, false);
+    let ids: Vec<String> = (1..=3).map(|n| add_file(&db, &env.dir, n, "i-open", 3)).collect();
+    ids.iter().for_each(|id| std::fs::remove_file(env.dir.join(id)).unwrap());
+    sweep::sweep_files(&store_of(&db), now_ms());
+    assert_eq!(row_ids(&db), ids, "каталог пуст, строки живых вложений удалены");
+}
+
+#[test]
+fn single_missing_file_drops_only_its_row() {
+    let env = setup_env(&[]);
+    let db = temp_db();
+    add_item(&db, "i-open", true, false);
+    let ids: Vec<String> = (1..=2).map(|n| add_file(&db, &env.dir, n, "i-open", 3)).collect();
+    std::fs::remove_file(env.dir.join(&ids[1])).unwrap();
+    let report = sweep::sweep_files(&store_of(&db), now_ms());
+    assert_eq!(report.orphan_rows, 1, "report: {report:?}");
+    assert_eq!(row_ids(&db), ids[..1].to_vec());
+    assert_eq!(on_disk(&env.dir, &ids[..1]), 1);
+}
+
+#[test]
 fn fresh_row_without_item_waits_a_day() {
     let env = setup_env(&[]);
     let db = temp_db();
