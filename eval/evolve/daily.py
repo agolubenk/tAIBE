@@ -384,6 +384,7 @@ def cmd_run(args):
                          % (', '.join(it['path'] for it in expired), CASES_RETRIES))
         t = {'since': g.short(trepo, since), 'head': g.short(trepo, head), 'judged': [], 'need_cases': len(need),
              'notes': notes}
+        report['targets'][target] = t  # filled in place: a later failure keeps the verdicts written so far
         known = {(q['target'], q['path']) for q in queue}
         queue += [q for q in need if (q['target'], q['path']) not in known]
         pending = list(held)
@@ -428,6 +429,9 @@ def cmd_run(args):
                         v['pr'] = 'failed: %s' % e
                 with open(args.verdicts, 'a', encoding='utf-8') as f:
                     f.write(json.dumps(v, ensure_ascii=False) + '\n')
+                # Beside its line: `publish` refuses a line the report does not have (SE-263).
+                t['judged'].append({k: v.get(k) for k in ('id', 'target', 'path', 'a', 'b', 'status', 'pick', 'action',
+                                                          'pr', 'reasons')})
                 if it not in pending and weak_on_cases(v) and not args.since:
                     key = it['path']
                     tt[key] = tt.get(key, 0) + 1
@@ -447,8 +451,6 @@ def cmd_run(args):
                     tt.pop(it['path'], None)
                 if it not in pending:
                     done[it['path']] = it['b_blob']
-                t['judged'].append({k: v.get(k) for k in ('id', 'path', 'a', 'b', 'status', 'pick', 'action', 'pr',
-                                                          'reasons')})
             t['pending'] = sorted({it['path'] for it in pending})
         # State moves to head only when nothing is pending; a pending artifact keeps the night's baseline.
         if not args.dry_run and not args.keep_state:
@@ -458,16 +460,17 @@ def cmd_run(args):
             tries[target] = tt
             state[target] = {'rev': since if late else head, 'date': report['date'], 'pending': late,
                              'judged': done, 'case_tries': tries, 'weak': weak}
-        report['targets'][target] = t
 
     for target in (TARGETS if args.target == 'all' else [args.target]):
         before = copy.deepcopy((state, queue))
         try:
             night_of(target)
-        except Exception as e:  # noqa: BLE001 — SE-258: one product's failure must not lose the others' night
+        except (Exception, SystemExit) as e:  # noqa: BLE001 — SE-258: one product's failure must not lose the others'
+            # night; SystemExit is what `ab.load_cases` raises on a bad line of a cases file
             log('%s failed: %s' % (target, e))
             state, queue = before
-            report['targets'][target] = {'error': ('%s: %s' % (type(e).__name__, e))[:300]}
+            report['targets'][target] = {'judged': report['targets'].get(target, {}).get('judged', []),
+                                         'error': ('%s: %s' % (type(e).__name__, e))[:300]}
         if not args.dry_run:  # after every product: its verdict lines and revert PRs are out already
             save_json('state.json', state)
             save_json('queue.json', queue)
@@ -562,7 +565,7 @@ def cmd_cycle(args):
             for step in (cmd_run, session.cmd_session, session.cmd_publish, cmd_merge):
                 try:
                     step(args)
-                except Exception as e:  # noqa: BLE001 — one failed step must not keep the next from reporting
+                except (Exception, SystemExit) as e:  # noqa: BLE001 — a failed step must not stop the next
                     log('%s failed: %s' % (step.__name__, e))
     except RuntimeError as e:  # the lock is held by another run
         log(str(e))

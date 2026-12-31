@@ -74,7 +74,7 @@ def check_cases(path):
     ids, at least `MIN_CASES` real cases; a canary line names its kind, and a harm canary its insert."""
     try:
         cases, canaries = read_cases(path)
-    except (SystemExit, ValueError, OSError) as e:
+    except (SystemExit, ValueError, OSError, RecursionError) as e:
         return [str(e)]
     problems = []
     ids = [c.get('id') for c in cases + canaries]
