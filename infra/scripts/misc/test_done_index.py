@@ -74,6 +74,20 @@ class ModuleLimitTest(unittest.TestCase):
                 done_index.module_row(module, problems)
             self.assertTrue(any("лимит" in p for p in problems))
 
+    def test_too_large_module_is_reported(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            done = root / "docs/plans/done"
+            done.mkdir(parents=True)
+            module = done / "x.md"
+            entry = "- **TB-1 — x** (2026-12-28 · `abc1234`) — " + "y" * 1000
+            entries = "\n".join(entry for _ in range(done_index.MAX_BYTES // len(entry) + 1))
+            module.write_text(f"# Закрыто · X\n> **Область:** тест.\n\n## Журнал\n{entries}\n", encoding="utf-8")
+            problems = []
+            with mock.patch.object(done_index, "ROOT", root), mock.patch.object(done_index, "DONE_DIR", done):
+                done_index.module_row(module, problems)
+            self.assertTrue(any("лимит" in p for p in problems))
+
 
 class MalformedEntryTest(unittest.TestCase):
     def test_unclosed_bold_does_not_crash(self):
@@ -142,6 +156,37 @@ class TableAndGateTest(unittest.TestCase):
         self.assertEqual(self.check(), 0)
         self.write_index("| Модуль | Что внутри | ID в записях | Записей | Период |\n|---|---|---|---|---|")
         self.assertEqual(self.check(), 1)
+
+    def test_current_table_with_broken_journal_rule_still_fails(self):
+        alpha = self.done / "alpha.md"
+        alpha.write_text(
+            alpha.read_text(encoding="utf-8").replace(
+                "- **TB-1 — первая** (2026-12-01 · `aaa`) — сделано #bug\n",
+                "- **TB-1 — первая** сделано #bug\n",
+            ),
+            encoding="utf-8",
+        )
+        self.write_index(done_index.build_table([]))
+        self.assertEqual(self.check(), 1)
+
+    def test_rebuild_rewrites_the_table(self):
+        self.write_index("| Модуль | Что внутри | ID в записях | Записей | Период |\n|---|---|---|---|---|")
+        with mock.patch.object(done_index.sys, "argv", ["done-index.py"]):
+            self.assertEqual(done_index.main(), 0)
+        self.assertIn("| [Альфа](done/alpha.md)", self.index.read_text(encoding="utf-8"))
+        self.assertEqual(self.check(), 0)
+
+    def test_year_file_entries_join_the_module_row(self):
+        year = self.done / "alpha"
+        year.mkdir()
+        (year / "2025.md").write_text(
+            "# Альфа · 2025\n\n## Журнал\n### 2025-12\n"
+            "- **TB-0 — старая** (2025-12-01 · `zzz`) — сделано #bug\n",
+            encoding="utf-8",
+        )
+        rows = done_index.build_table([]).split("\n")
+        self.assertTrue(rows[2].startswith("| [Альфа](done/alpha.md) | один | TB-, OPS- | 3 | 2025-12-01 … 2026-12-28 |"))
+        self.assertIn("| **Всего** | | | **4** | |", rows[4])
 
     def test_missing_markers_is_structure_error(self):
         self.index.write_text("# Закрытое\n", encoding="utf-8")

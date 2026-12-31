@@ -35,6 +35,15 @@ die() {
   log "СТОП: $*"
   exit 1
 }
+# The chains are cleared before they are filled, so a rule that fails leaves a running
+# tunnel without a part of its denials: say so and name the way to close it.
+rules_failed() {
+  local open=""
+  if ip link show "$WG_IF" >/dev/null 2>&1; then
+    open=". Туннель $WG_IF работает без части запретов: internet-устройства могут попасть на сервер. Закрыть до исправления: systemctl stop wg-quick@$WG_IF"
+  fi
+  die "правила туннеля не применились — строка СТОП выше называет правило${1:-}$open"
+}
 # Список internet-профилей (OPS-85): метка и адрес пира, которого не пускают внутрь.
 set_restricted() {
   local l="$1" ip="${2:-}"
@@ -108,12 +117,12 @@ for ip in $ssh_from; do
     log "WG_MAC_SSH_FROM: $ip — не адрес устройства в $WG_NET.0/24, пропускаю"
     continue
   fi
-  ssh_rules+="  iptables -A \"\$CHAIN\" -i \"\$wg_if\" -o \"\$wg_if\" -s $ip -d $mem_host -p tcp --dport 22 -j ACCEPT"$'\n'
-  ssh_rules+="  iptables -A \"\$CHAIN\" -i \"\$wg_if\" -o \"\$wg_if\" -s $mem_host -d $ip -p tcp --sport 22 -m conntrack --ctstate ESTABLISHED -j ACCEPT"$'\n'
+  ssh_rules+="  ipt -A \"\$CHAIN\" -i \"\$wg_if\" -o \"\$wg_if\" -s $ip -d $mem_host -p tcp --dport 22 -j ACCEPT"$'\n'
+  ssh_rules+="  ipt -A \"\$CHAIN\" -i \"\$wg_if\" -o \"\$wg_if\" -s $mem_host -d $ip -p tcp --sport 22 -m conntrack --ctstate ESTABLISHED -j ACCEPT"$'\n'
   log "SSH к Mac ($mem_host:22) с $ip"
 done
 if [ -n "$ssh_rules" ]; then
-  ssh_out="  iptables -A \"\$CHAIN-OUT\" -o \"\$wg_if\" -d $mem_host -p tcp --dport 22 -j DROP"$'\n'
+  ssh_out="  ipt -A \"\$CHAIN-OUT\" -o \"\$wg_if\" -d $mem_host -p tcp --dport 22 -j DROP"$'\n'
 elif [ -n "$ssh_line" ]; then
   log "WG_MAC_SSH_FROM задан, но адресов устройств в нём нет — SSH к Mac закрыт"
 fi
@@ -152,11 +161,24 @@ restricted_ips() {
     esac
   done < "\$RESTRICTED_FILE"
 }
+failed=""
+# up: сбой правила копится и даёт ненулевой код выхода; down отсутствующим правилам рад.
+ipt() {
+  iptables -w 10 "\$@" && return 0
+  if [ "\$action" = up ]; then
+    printf 'СТОП: правило не добавилось: iptables %s\n' "\$*" >&2
+    failed=1
+  fi
+  return 1
+}
+chain() {
+  iptables -w 10 -N "\$1" 2>/dev/null || ipt -F "\$1" || true
+}
 rule() {
   if [ "\$action" = up ]; then
-    iptables "\$@" -C "\${spec[@]}" 2>/dev/null || iptables "\$@" -I "\${spec[@]}"
+    iptables -w 10 "\$@" -C "\${spec[@]}" 2>/dev/null || ipt "\$@" -I "\${spec[@]}"
   else
-    while iptables "\$@" -D "\${spec[@]}" 2>/dev/null; do :; done
+    while iptables -w 10 "\$@" -D "\${spec[@]}" 2>/dev/null; do :; done
   fi
 }
 spec=(PREROUTING -i "\$wg_if" -d $WG_NET.1 -p tcp --dport 443 -j REDIRECT --to-ports $TLS_PORT)
@@ -167,26 +189,26 @@ spec=(INPUT -i "\$ext_if" -d $WG_NET.0/24 -j DROP)
 rule -t filter
 
 if [ "\$action" = up ]; then
-  iptables -N "\$CHAIN" 2>/dev/null || iptables -F "\$CHAIN"
-  iptables -A "\$CHAIN" -i "\$wg_if" -o "\$ext_if" -j ACCEPT
+  chain "\$CHAIN"
+  ipt -A "\$CHAIN" -i "\$wg_if" -o "\$ext_if" -j ACCEPT
   # internet-профили (OPS-85): выход в интернет есть, доступа к внутренним сервисам и хосту нет.
   while read -r _rip; do
-    [ -n "\$_rip" ] && iptables -A "\$CHAIN" -i "\$wg_if" -s "\$_rip" -j DROP
+    [ -n "\$_rip" ] && ipt -A "\$CHAIN" -i "\$wg_if" -s "\$_rip" -j DROP
   done < <(restricted_ips)
-  iptables -A "\$CHAIN" -i "\$ext_if" -o "\$wg_if" -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
-  iptables -A "\$CHAIN" -i $TB_BRIDGE -o "\$wg_if" -s $TB_APP_IP -d $mem_host -p tcp --dport $mem_port -m conntrack --ctstate NEW -j RETURN
-${ssh_rules}  iptables -A "\$CHAIN" -o "\$wg_if" -m conntrack ! --ctstate RELATED,ESTABLISHED -j DROP
-  iptables -A "\$CHAIN" -i "\$wg_if" -o $TB_BRIDGE -d $TB_APP_IP -s $mem_host -p tcp --sport $mem_port -m conntrack --ctstate ESTABLISHED -j RETURN
-  iptables -A "\$CHAIN" -i "\$wg_if" -m conntrack --ctstate DNAT -j RETURN
-  iptables -A "\$CHAIN" -i "\$wg_if" -j DROP
+  ipt -A "\$CHAIN" -i "\$ext_if" -o "\$wg_if" -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+  ipt -A "\$CHAIN" -i $TB_BRIDGE -o "\$wg_if" -s $TB_APP_IP -d $mem_host -p tcp --dport $mem_port -m conntrack --ctstate NEW -j RETURN
+${ssh_rules}  ipt -A "\$CHAIN" -o "\$wg_if" -m conntrack ! --ctstate RELATED,ESTABLISHED -j DROP
+  ipt -A "\$CHAIN" -i "\$wg_if" -o $TB_BRIDGE -d $TB_APP_IP -s $mem_host -p tcp --sport $mem_port -m conntrack --ctstate ESTABLISHED -j RETURN
+  ipt -A "\$CHAIN" -i "\$wg_if" -m conntrack --ctstate DNAT -j RETURN
+  ipt -A "\$CHAIN" -i "\$wg_if" -j DROP
   # Its own chain too: a changed memory address must not leave the old rule.
-  iptables -N "\$CHAIN-OUT" 2>/dev/null || iptables -F "\$CHAIN-OUT"
-  iptables -A "\$CHAIN-OUT" -o "\$wg_if" -d $mem_host -p tcp --dport $mem_port -j DROP
+  chain "\$CHAIN-OUT"
+  ipt -A "\$CHAIN-OUT" -o "\$wg_if" -d $mem_host -p tcp --dport $mem_port -j DROP
 ${ssh_out}
   # internet-профили не пускают на этот хост: ни на 10.77.0.1, ни на опубликованные порты edge-nginx.
-  iptables -N "\$CHAIN-IN" 2>/dev/null || iptables -F "\$CHAIN-IN"
+  chain "\$CHAIN-IN"
   while read -r _rip; do
-    [ -n "\$_rip" ] && iptables -A "\$CHAIN-IN" -i "\$wg_if" -s "\$_rip" -j DROP
+    [ -n "\$_rip" ] && ipt -A "\$CHAIN-IN" -i "\$wg_if" -s "\$_rip" -j DROP
   done < <(restricted_ips)
 fi
 spec=(FORWARD -j "\$CHAIN")
@@ -199,17 +221,18 @@ rule -t filter
 # up first (boot), the chain is made here: Docker keeps it and jumps to it ahead of its accepts.
 # down leaves the chain itself, it belongs to Docker.
 if [ "\$action" = up ]; then
-  iptables -N DOCKER-USER 2>/dev/null || true
+  iptables -w 10 -N DOCKER-USER 2>/dev/null || true
 fi
 spec=(DOCKER-USER -j "\$CHAIN")
 rule -t filter
 if [ "\$action" = up ]; then
   sysctl -q -w net.ipv4.ip_forward=1
 else
-  iptables -F "\$CHAIN" 2>/dev/null && iptables -X "\$CHAIN" 2>/dev/null
-  iptables -F "\$CHAIN-OUT" 2>/dev/null && iptables -X "\$CHAIN-OUT" 2>/dev/null
-  iptables -F "\$CHAIN-IN" 2>/dev/null && iptables -X "\$CHAIN-IN" 2>/dev/null
+  iptables -w 10 -F "\$CHAIN" 2>/dev/null && iptables -w 10 -X "\$CHAIN" 2>/dev/null
+  iptables -w 10 -F "\$CHAIN-OUT" 2>/dev/null && iptables -w 10 -X "\$CHAIN-OUT" 2>/dev/null
+  iptables -w 10 -F "\$CHAIN-IN" 2>/dev/null && iptables -w 10 -X "\$CHAIN-IN" 2>/dev/null
 fi
+[ -z "\$failed" ] || exit 1
 exit 0
 EOF
   chmod 0755 "$tmp"
@@ -246,7 +269,7 @@ printf 'net.ipv4.ip_forward = 1\n' >"$SYSCTL"
 if [ "$rules_only" = 1 ]; then
   [ -f "$CONF" ] || die "нет $CONF — сначала wg-setup.sh с ключом устройства"
   ip link show "$WG_IF" >/dev/null 2>&1 || die "$WG_IF не поднят — правила применятся при его старте"
-  "$RULES" up "$WG_IF"
+  "$RULES" up "$WG_IF" || rules_failed
   log "правила применены: SSH к Mac — $(printf '%s' "$ssh_rules" | grep -c -- '--dport 22' || true) устройств"
   exit 0
 fi
@@ -271,7 +294,7 @@ else
   if ! grep -q "^PostUp = $RULES up %i\$" "$CONF"; then
     # wg0 from the first kit: its 443 redirect matched any destination.
     log "обновляю правила $CONF"
-    iptables -t nat -D PREROUTING -i "$WG_IF" -p tcp --dport 443 -j REDIRECT --to-ports "$TLS_PORT" 2>/dev/null || true
+    iptables -w 10 -t nat -D PREROUTING -i "$WG_IF" -p tcp --dport 443 -j REDIRECT --to-ports "$TLS_PORT" 2>/dev/null || true
     sed -i -e '/^PostUp = /d' -e '/^PostDown = /d' -e '/^# The edge nginx of the product owns/d' \
       -e '/^# goes to the t-boards TLS terminator/d' "$CONF"
     sed -i "/^PrivateKey = /a PostUp = $RULES up %i\nPostDown = $RULES down %i" "$CONF"
@@ -308,21 +331,27 @@ if ufw status 2>/dev/null | grep -q "Status: active"; then
   ufw allow in on "$WG_IF" >/dev/null
   log "ufw: открыт $WG_PORT/udp и вход через $WG_IF"
 else
-  log "ufw не активен; политика INPUT: $(iptables -S INPUT 2>&1 | head -1)"
+  log "ufw не активен; политика INPUT: $(iptables -w 10 -S INPUT 2>&1 | head -1)"
 fi
 
 systemctl enable "wg-quick@$WG_IF" >/dev/null 2>&1
+# Правила ставятся до подъёма wg0: PostUp с ненулевым кодом не даст wg0 подняться,
+# и туннель без запретов (недобавленный DROP) лучше не поднимать вовсе.
+"$RULES" up "$WG_IF" || rules_failed
 if systemctl is-active --quiet "wg-quick@$WG_IF"; then
   wg syncconf "$WG_IF" <(wg-quick strip "$WG_IF")
-  "$RULES" up "$WG_IF"
 else
   systemctl start "wg-quick@$WG_IF"
 fi
 
 ip -4 -o addr show "$WG_IF" | grep -q " $WG_NET.1/" || die "$WG_IF не поднялся: systemctl status wg-quick@$WG_IF"
-iptables -t nat -C PREROUTING -i "$WG_IF" -d "$WG_NET.1" -p tcp --dport 443 -j REDIRECT --to-ports "$TLS_PORT" ||
+iptables -w 10 -t nat -C PREROUTING -i "$WG_IF" -d "$WG_NET.1" -p tcp --dport 443 -j REDIRECT --to-ports "$TLS_PORT" ||
   die "нет правила 443 → $TLS_PORT на $WG_IF"
-iptables -t nat -C POSTROUTING -s "$WG_NET.0/24" -o "$ext_if" -j MASQUERADE || die "нет NAT для туннеля"
+iptables -w 10 -t nat -C POSTROUTING -s "$WG_NET.0/24" -o "$ext_if" -j MASQUERADE || die "нет NAT для туннеля"
+iptables -w 10 -C FORWARD -j TB-WG || die "нет цепочки правил TB-WG в FORWARD"
+iptables -w 10 -C OUTPUT -j TB-WG-OUT || die "нет цепочки правил TB-WG-OUT в OUTPUT"
+iptables -w 10 -C INPUT -j TB-WG-IN || die "нет цепочки правил TB-WG-IN в INPUT"
+iptables -w 10 -C TB-WG -i "$WG_IF" -j DROP || die "нет запрета по умолчанию в TB-WG"
 [ "$(sysctl -n net.ipv4.ip_forward)" = 1 ] || die "ip_forward выключен"
 if [ -n "$psk" ]; then
   wg show "$WG_IF" preshared-keys | awk -v k="$peer_pub" '$1 == k && $2 != "(none)" { found = 1 } END { exit !found }' ||

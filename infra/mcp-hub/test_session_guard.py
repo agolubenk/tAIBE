@@ -4,9 +4,11 @@ python3 -I -m unittest discover -s infra/mcp-hub -p 'test_*.py'"""
 from __future__ import annotations
 
 import http.client
+import importlib.util
 import json
 import os
 import socket
+import socketserver
 import subprocess
 import sys
 import threading
@@ -16,6 +18,20 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GUARD = os.path.join(HERE, "session_guard.py")
+
+
+class BindWithoutReverseDns(HTTPServer):
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name, self.server_port = host, port
+
+
+def load_guard_module():
+    spec = importlib.util.spec_from_file_location("session_guard", GUARD)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def free_port() -> int:
@@ -63,7 +79,7 @@ class Upstream:
                 outer.calls.append(("DELETE", self.path, self.headers.get("mcp-session-id", "")))
                 self._send(200, {})
 
-        self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.server = BindWithoutReverseDns(("127.0.0.1", 0), Handler)
         self.port = self.server.server_address[1]
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -115,9 +131,11 @@ class SessionGuardTest(unittest.TestCase):
                     return
             except OSError:
                 time.sleep(0.05)
-        self.fail("сторож не поднял порт")
+        self._terminate()
+        err = self.proc.stderr.read().decode("utf-8", "replace").strip()
+        self.fail(f"сторож не поднял порт за 5 с, stderr: {err or '<пусто>'}")
 
-    def _stop(self):
+    def _terminate(self):
         if self.proc.poll() is None:
             self.proc.terminate()
             try:
@@ -125,6 +143,9 @@ class SessionGuardTest(unittest.TestCase):
             except subprocess.TimeoutExpired:
                 self.proc.kill()
                 self.proc.wait()
+
+    def _stop(self):
+        self._terminate()
         self.proc.stderr.close()
         self.proc.stdout.close()
 
@@ -162,6 +183,31 @@ class SessionGuardTest(unittest.TestCase):
         status, _, raw = request(self.port, "GET", "/health?x=1")
         self.assertEqual((status, json.loads(raw)["ok"]), (200, True))
         self.assertEqual(self.up.calls[-1], ("GET", "/health?x=1", ""))
+
+
+class SlowReverseDnsTest(unittest.TestCase):
+    def test_server_bind_does_not_wait_for_reverse_dns(self):
+        guard = load_guard_module()
+        asked: list[str] = []
+        original = socket.getfqdn
+
+        def slow(host):
+            asked.append(host)
+            time.sleep(6)
+            return original(host)
+
+        server = None
+        socket.getfqdn = slow
+        try:
+            started = time.monotonic()
+            server = guard.Server(("127.0.0.1", 0), guard.Guard(2, 1), "127.0.0.1", 1)
+            elapsed = time.monotonic() - started
+        finally:
+            socket.getfqdn = original
+            if server is not None:
+                server.server_close()
+        self.assertEqual(asked, [], "server_bind не должен резолвить обратный DNS")
+        self.assertLess(elapsed, 2, f"bind занял {elapsed:.1f} с — ждал обратный DNS")
 
 
 if __name__ == "__main__":

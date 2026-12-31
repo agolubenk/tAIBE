@@ -138,12 +138,12 @@ class GuardTest(unittest.TestCase):
     def test_verdicts_keep_the_past_and_take_only_own_lines(self):
         base = '{"id": "old"}\n'
         mine = json.dumps({'id': 'v1', 'status': 'brak'})
-        self.assertEqual(session.verdict_lines_ok(base, base + mine + '\n', {'v1'}, {'v1'}), [])
+        self.assertEqual(session.verdict_lines_ok(base, base + mine + '\n', [json.loads(mine)]), [])
         review = json.dumps({'supersedes': 'v1', 'status': 'brak', 'reasons': ['session review']})
-        self.assertEqual(session.verdict_lines_ok(base, base + mine + '\n' + review + '\n', {'v1'}, {'v1'}), [])
-        self.assertTrue(session.verdict_lines_ok(base, '{"id": "edited"}\n', {'v1'}, {'v1'}))
+        self.assertEqual(session.verdict_lines_ok(base, base + mine + '\n' + review + '\n', [json.loads(mine)]), [])
+        self.assertTrue(session.verdict_lines_ok(base, '{"id": "edited"}\n', [json.loads(mine)]))
         upgrade = json.dumps({'supersedes': 'v1', 'status': 'accepted'})
-        self.assertTrue(session.verdict_lines_ok(base, base + upgrade + '\n', {'v1'}, {'v1'}))
+        self.assertTrue(session.verdict_lines_ok(base, base + upgrade + '\n', [json.loads(mine)]))
 
     def test_verdict_lines_hold_labels_not_raw_answers(self):
         judged = quality.judge_artifact(lambda s, u: 'long reasoning text\nX', [{'id': 'c', 'task': 't', 'expect': 'e'}],

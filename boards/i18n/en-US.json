@@ -443,6 +443,8 @@
 				"project": "First project",
 				"projectValue_one": "{{name}}, with {{count}} starter task",
 				"projectValue_other": "{{name}}, with {{count}} starter tasks",
+				"projectFailed": "The project couldn't be created. You can add one inside the workspace.",
+				"tasksCreated": "Starter tasks created: {{created}} of {{total}}.",
 				"invitations": "Invitations",
 				"invitationsValue_one": "Sent to {{count}} person",
 				"invitationsValue_other": "Sent to {{count}} people",
@@ -3244,6 +3246,7 @@
 			"noActivity": "No activity found",
 			"openInFullPage": "Open in full page",
 			"titlePlaceholder": "Click to add a title",
+			"titleSaveFailed": "Title could not be saved",
 			"addDescription": "Add a description...",
 			"editor": {
 				"ariaLabel": "Task description editor",

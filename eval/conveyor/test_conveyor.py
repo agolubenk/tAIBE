@@ -224,6 +224,34 @@ class DispatchTest(TickerBase):
         self.assertEqual(self.store.item("card:TB-1")["pr_url"], "https://github.com/agolubenk/taibe/pull/31")
         self.assertTrue(any(d.get("item") == "card:TB-1" for d in out["reaped"]))
 
+    def _pr31(self, title="fix: TB-2 (card:TB-2)"):
+        return {"number": 31, "title": title, "headRefName": "fix/x",
+                "url": "https://github.com/agolubenk/taibe/pull/31", "body": "Не входит: TB-1"}
+
+    def test_dispatch_gives_the_pr_to_its_card_not_to_the_mentioned_one(self):
+        self.pr_list = [self._pr31()]
+        self.tick()
+        self.assertEqual(self.store.item("card:TB-2")["pr_url"], self.pr_list[0]["url"])
+        self.assertEqual(self.store.item("card:TB-1")["status"], "running")
+        self.assertFalse(self.store.item("card:TB-1")["pr_url"])
+
+    def test_failed_threads_give_the_pr_to_its_card_not_to_the_mentioned_one(self):
+        self.tick()
+        self.pr_list = [self._pr31()]
+        for key in ("card:TB-1", "card:TB-2"):
+            self.fake.threads[self.store.item(key)["thread_id"]]["status"] = "failed"
+        self.tick()
+        self.assertEqual(self.store.item("card:TB-2")["pr_url"], self.pr_list[0]["url"])
+        self.assertFalse(self.store.item("card:TB-1")["pr_url"])
+
+    def test_dispatch_gives_each_card_its_own_pr_despite_a_mention(self):
+        own = {"number": 30, "title": "fix: TB-1", "headRefName": "fix/y",
+               "url": "https://github.com/agolubenk/taibe/pull/30", "body": ""}
+        self.pr_list = [self._pr31("fix: TB-2"), own]
+        self.tick()
+        self.assertEqual(self.store.item("card:TB-1")["pr_url"], own["url"])
+        self.assertEqual(self.store.item("card:TB-2")["pr_url"], self.pr_list[0]["url"])
+
     def test_adoption_does_not_consume_a_slot(self):
         self.cfg["limits"] = {"local": 1, "cloud": 1, "spawn_per_tick": 5}
         self.pr_list = [{"number": 31, "title": "fix: TB-1 — правка", "headRefName": "fix/tb1",
@@ -363,6 +391,36 @@ class ReapTest(TickerBase):
             self.fake.threads[it["thread_id"]]["status"] = "idle"
             self.tick()
         self.assertEqual(self.store.item(key)["status"], "blocked")
+
+    def test_old_item_with_large_spawns_gets_its_free_infra_retry(self):
+        # spawns копятся за все круги и сами по себе бесплатный повтор не тратят
+        self.cfg["cycle"]["infra_fail_max_sec"] = 300
+        self.tick()
+        key = "module:eval"
+        self.store.update_item(key, spawns=4)
+        before = self.store.item(key)
+        self.fake.threads[before["thread_id"]]["status"] = "idle"
+        self.tick()
+        after = self.store.item(key)
+        self.assertEqual(after["attempts"], before["attempts"])
+        self.assertEqual(after["infra_retries"], 1)
+        self.assertNotEqual(after["thread_id"], before["thread_id"])
+        self.assertIn("item_infra_retry", [e["kind"] for e in self.store.events(10)])
+
+    def test_infra_retries_reset_with_attempts_on_new_round(self):
+        self.cfg["cycle"]["infra_fail_max_sec"] = 300
+        self.tick()
+        key = "module:eval"
+        self.fake.threads[self.store.item(key)["thread_id"]]["status"] = "idle"
+        self.tick()
+        self.assertEqual(self.store.item(key)["infra_retries"], 1)
+        for tid, _ in self.fake.created:
+            self.fake.threads[tid]["status"] = "idle"
+            self.fake.messages_by[tid] = [{"source": "assistant", "text": result_line("x", "done")}]
+        self.tick()
+        self.tick()  # граница круга
+        self.assertEqual(self.store.meta("cycle"), 2)
+        self.assertEqual(self.store.item(key)["infra_retries"], 0)
 
     def test_idle_without_result_adopts_open_pr(self):
         self.cfg["cycle"]["infra_fail_max_sec"] = 300  # молчаливый поток не уходит в инфра-повтор, пока PR в работе
@@ -559,6 +617,75 @@ class ControllerTest(TickerBase):
         close.assert_not_called()
         self.assertIn("pr_duplicate_kept", [e["kind"] for e in self.store.events(10)])
 
+    def test_close_duplicate_prs_keeps_pr_mentioning_another_cards_key(self):
+        self.store.insert_item(key="card:SE-255", source="boards", kind="card", title="SE-255 — x", payload={})
+        self.store.update_item("card:SE-255", status="pr_open",
+                               pr_url="https://github.com/agolubenk/taibe/pull/1321")
+        self.pr_list = [
+            {"number": 1321, "title": "fix(conveyor): SE-255 — счётчик", "headRefName": "capy/se-255-counter",
+             "url": "u1321", "body": "card:SE-255"},
+            {"number": 1324, "title": "fix(conveyor): SE-254 — второй закрытый PR",
+             "headRefName": "fix/se-254-closed-pr-limit", "url": "u1324",
+             "body": "card:SE-254\n\nне входит: повторные попытки (SE-255)"},
+        ]
+        out = {}
+        files = {1321: ["eval/conveyor/conveyor.py"], 1324: ["eval/conveyor/conveyor.py"]}
+        with mock.patch.object(conveyor, "gh_pr_files", side_effect=lambda repo, n: files.get(int(n))), \
+                mock.patch.object(conveyor, "gh_pr_close", return_value=True) as close:
+            closes = self.ticker.close_duplicate_prs(out)
+        self.assertEqual(closes, [])
+        close.assert_not_called()
+        self.assertEqual([p["number"] for p in conveyor.matching_prs(self.pr_list, "card:SE-255")], [1321])
+        self.assertEqual(conveyor.match_pr(self.pr_list, "card:SE-255")["number"], 1321)
+
+    def test_close_duplicate_prs_keeps_pr_naming_card_only_in_body_text(self):
+        self.store.insert_item(key="card:TB-1", source="boards", kind="card", title="TB-1 — x", payload={})
+        self.store.update_item("card:TB-1", status="pr_open",
+                               pr_url="https://github.com/agolubenk/taibe/pull/12")
+        self.pr_list = [
+            {"number": 12, "title": "fix: TB-1", "headRefName": "fix/tb1", "url": "u12", "body": ""},
+            {"number": 13, "title": "fix: чужая правка", "headRefName": "fix/other", "url": "u13",
+             "body": "не трогает TB-1"},
+        ]
+        out = {}
+        with mock.patch.object(conveyor, "gh_pr_files", side_effect=lambda repo, n: ["eval/x.py"]), \
+                mock.patch.object(conveyor, "gh_pr_close", return_value=True) as close:
+            closes = self.ticker.close_duplicate_prs(out)
+        self.assertEqual(closes, [])
+        close.assert_not_called()
+        self.assertIn("pr_duplicate_kept", [e["kind"] for e in self.store.events(10)])
+
+    def test_close_duplicate_prs_never_closes_the_cards_pr_in_favour_of_a_mention(self):
+        self.store.insert_item(key="card:TB-1", source="boards", kind="card", title="TB-1 — x", payload={})
+        self.pr_list = [
+            {"number": 12, "title": "fix: правка", "headRefName": "fix/other", "url": "u12", "body": "после TB-1"},
+            {"number": 13, "title": "fix: TB-1", "headRefName": "fix/tb1", "url": "u13", "body": ""},
+        ]
+        for linked in (12, 99):
+            self.store.update_item("card:TB-1", status="pr_open",
+                                   pr_url="https://github.com/agolubenk/taibe/pull/%d" % linked)
+            with mock.patch.object(conveyor, "gh_pr_files", side_effect=lambda repo, n: ["eval/x.py"]), \
+                    mock.patch.object(conveyor, "gh_pr_close", return_value=True) as close:
+                self.assertEqual(self.ticker.close_duplicate_prs({}), [], linked)
+            close.assert_not_called()
+
+    def test_close_duplicate_prs_closes_real_duplicate_with_same_card_marker(self):
+        self.store.insert_item(key="card:TB-1", source="boards", kind="card", title="TB-1 — x", payload={})
+        self.store.update_item("card:TB-1", status="pr_open",
+                               pr_url="https://github.com/agolubenk/taibe/pull/12")
+        self.pr_list = [
+            {"number": 12, "title": "fix: TB-1", "headRefName": "fix/tb1", "url": "u12", "body": "card:TB-1"},
+            {"number": 13, "title": "fix: TB-1 повтор", "headRefName": "fix/tb1-again", "url": "u13",
+             "body": "card:TB-1"},
+        ]
+        out = {}
+        with mock.patch.object(conveyor, "gh_pr_files", side_effect=lambda repo, n: ["eval/x.py"]), \
+                mock.patch.object(conveyor, "gh_pr_close", return_value=True) as close:
+            closes = self.ticker.close_duplicate_prs(out)
+        self.assertEqual(closes[0]["closed"], 13)
+        self.assertEqual(closes[0]["kept"], 12)
+        close.assert_called_once()
+
     def test_close_duplicate_prs_never_closes_pr_linked_to_another_item(self):
         self.store.insert_item(key="card:TB-1", source="boards", kind="card", title="TB-1 — x", payload={})
         self.store.insert_item(key="card:TB-2", source="boards", kind="card", title="TB-2 — y", payload={})
@@ -630,6 +757,41 @@ class MatchPrTest(unittest.TestCase):
         self.assertEqual(conveyor.match_pr(prs, "card:IDEA-45")["url"], "u45")
         self.assertEqual(conveyor.match_pr(prs, "card:TB-9")["url"], "u9")
         self.assertIsNone(conveyor.match_pr(prs, "card:TB-90"))
+
+    def test_mention_does_not_bind_a_pr_that_names_another_item(self):
+        for pr in ({"title": "fix: TB-2 (card:TB-2)", "headRefName": "fix/x"},
+                   {"title": "fix: TB-2", "headRefName": "fix/x"},
+                   {"title": "fix: правка", "headRefName": "capy/se-254-closed-pr"},
+                   {"title": "fix: правка (module:conveyor)", "headRefName": "fix/x"}):
+            pr = dict(pr, number=31, url="u31", body="Не входит: TB-1")
+            self.assertIsNone(conveyor.match_pr([pr], "card:TB-1"), pr)
+
+    def test_pr_naming_the_card_wins_over_an_earlier_mention(self):
+        prs = [{"title": "fix: правка", "headRefName": "fix/x", "url": "mention", "body": "после TB-1"},
+               {"title": "fix: TB-1", "headRefName": "fix/y", "url": "title", "body": ""},
+               {"title": "fix: правка", "headRefName": "fix/z", "url": "marker", "body": "card: TB-1"}]
+        self.assertEqual([p["url"] for p in conveyor.matching_prs(prs, "card:TB-1")], ["marker", "title", "mention"])
+        self.assertEqual(conveyor.match_pr(prs, "card:TB-1")["url"], "marker")
+
+    def test_marker_accepts_a_space_and_needs_a_card_key(self):
+        spaced = [{"title": "fix: правка", "headRefName": "fix/x", "url": "u", "body": "card: SE-257, не SE-255"}]
+        self.assertEqual(conveyor.match_pr(spaced, "card:SE-257")["url"], "u")
+        self.assertIsNone(conveyor.match_pr(spaced, "card:SE-255"))
+        prose = [{"title": "fix: TB-1", "headRefName": "fix/x", "url": "u", "body": "card: see the board"}]
+        self.assertEqual(conveyor.match_pr(prose, "card:TB-1")["url"], "u")
+
+    def test_quoted_marker_is_a_mention_and_plain_markers_bind_every_card(self):
+        quoting = [{"title": "docs: SE-259", "headRefName": "capy/se-259-x", "url": "u",
+                    "body": "card:SE-259\n\nконвейер привязал PR к `card:SE-253` по упоминанию"}]
+        self.assertIsNone(conveyor.match_pr(quoting, "card:SE-253"))
+        self.assertEqual(conveyor.match_pr(quoting, "card:SE-259")["url"], "u")
+        several = [{"title": "fix: OPS-160", "headRefName": "fix/x", "url": "u", "body": "card:OPS-160 · card:OPS-159"}]
+        self.assertEqual(conveyor.match_pr(several, "card:OPS-159")["url"], "u")
+
+    def test_words_with_digits_are_not_another_card(self):
+        for title in ("fix: UTF-8 в логах", "chore: bump ws-8", "fix: base-64"):
+            prs = [{"title": title, "headRefName": "fix/x", "url": "u", "body": "closes TB-9"}]
+            self.assertEqual(conveyor.match_pr(prs, "card:TB-9")["url"], "u", title)
 
     def test_module_key_matches_only_the_explicit_marker(self):
         prs = [{"title": "fix(eval): чужая правка", "headRefName": "fix/eval-x", "url": "other",
@@ -906,6 +1068,57 @@ class PrStateTest(TickerBase):
         it = self.store.item("card:TB-9")
         self.assertEqual(it["status"], "running")
         self.assertEqual(it["attempts"], 1)
+
+    def close_pr(self, key, number):
+        self.store.update_item(key, status="pr_open", pr_checked_at=None,
+                               pr_url="https://github.com/agolubenk/taibe/pull/%d" % number)
+        with mock.patch.object(conveyor, "gh_pr_state", return_value={"state": "CLOSED", "mergeStateStatus": "UNKNOWN"}):
+            self.tick()
+        return self.store.item(key)
+
+    def test_pr_closed_again_blocks_the_card(self):
+        """SE-254: a person closes the PR on purpose — one new try, then no new thread for the same card."""
+        self.cards = [card_item(9)]
+        self.store.insert_item(key="card:TB-9", source="boards", kind="card", title="TB-9 — x", payload={})
+        self.assertEqual(self.close_pr("card:TB-9", 98)["status"], "running")
+        self.assertIn("pull/98", [b["message"] for _, b in self.fake.created if "TB-9" in b["title"]][-1])
+        self.store.update_item("card:TB-9", status="queued", note="поток упал")
+        self.tick()   # ссылка на закрытый PR переживает неудачный поток
+        self.assertIn("pull/98", [b["message"] for _, b in self.fake.created if "TB-9" in b["title"]][-1])
+        before = len(self.fake.created)
+        it = self.close_pr("card:TB-9", 99)
+        self.assertEqual(it["status"], "blocked")
+        self.assertIn("pull/99", it["note"])
+        self.assertEqual(len(self.fake.created), before)
+        self.assertIn("item_blocked", [e["kind"] for e in self.store.events(10)])
+
+    def test_new_cycle_keeps_a_rejected_card_and_restarts_a_module(self):
+        # card:TB-8 — поток после первого закрытого PR сам ответил blocked, как просит промпт
+        for key, kind, closed in (("card:TB-8", "card", 1), ("card:TB-9", "card", 2), ("module:eval", "module", 2)):
+            self.store.insert_item(key=key, source="boards", kind=kind, title=key, payload={})
+            self.store.update_item(key, status="blocked", closed_prs=closed, note="PR закрыт")
+        self.store.start_attempt("module:eval", self.ticker.ensure_cycle(), 1, "local", "t1")
+        self.assertIsNotNone(self.ticker.cycle_boundary({}))
+        for key, closed in (("card:TB-8", 1), ("card:TB-9", 2)):
+            it = self.store.item(key)
+            self.assertEqual((it["status"], it["closed_prs"]), ("blocked", closed))
+        module = self.store.item("module:eval")
+        self.assertEqual((module["status"], module["closed_prs"]), ("queued", 0))
+
+    def test_new_cycle_keeps_the_closed_pr_count_of_a_card(self):
+        self.store.insert_item(key="card:TB-9", source="boards", kind="card", title="TB-9 — x", payload={})
+        self.store.update_item("card:TB-9", status="pr_open", pr_url=None, closed_prs=1, closed_pr_url="u/pull/98")
+        self.store.start_attempt("card:TB-9", self.ticker.ensure_cycle(), 1, "local", "t1")
+        self.assertIsNotNone(self.ticker.cycle_boundary({}))
+        it = self.store.item("card:TB-9")
+        self.assertEqual((it["status"], it["closed_prs"], it["closed_pr_url"]), ("queued", 1, "u/pull/98"))
+
+    def test_unblock_gives_a_rejected_card_a_new_try(self):
+        self.store.insert_item(key="card:TB-9", source="boards", kind="card", title="TB-9 — x", payload={})
+        self.store.update_item("card:TB-9", status="blocked", closed_prs=2, note="PR закрыт")
+        conveyor.cmd_unblock(self.cfg, mock.Mock(note="PR закрыт"))
+        it = self.store.item("card:TB-9")
+        self.assertEqual((it["status"], it["closed_prs"]), ("queued", 0))
 
     def test_closed_pr_clears_rework_state_for_the_next_attempt(self):
         self.cards = [card_item(9)]
