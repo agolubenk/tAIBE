@@ -224,6 +224,34 @@ class DispatchTest(TickerBase):
         self.assertEqual(self.store.item("card:TB-1")["pr_url"], "https://github.com/agolubenk/taibe/pull/31")
         self.assertTrue(any(d.get("item") == "card:TB-1" for d in out["reaped"]))
 
+    def _pr31(self, title="fix: TB-2 (card:TB-2)"):
+        return {"number": 31, "title": title, "headRefName": "fix/x",
+                "url": "https://github.com/agolubenk/taibe/pull/31", "body": "Не входит: TB-1"}
+
+    def test_dispatch_gives_the_pr_to_its_card_not_to_the_mentioned_one(self):
+        self.pr_list = [self._pr31()]
+        self.tick()
+        self.assertEqual(self.store.item("card:TB-2")["pr_url"], self.pr_list[0]["url"])
+        self.assertEqual(self.store.item("card:TB-1")["status"], "running")
+        self.assertFalse(self.store.item("card:TB-1")["pr_url"])
+
+    def test_failed_threads_give_the_pr_to_its_card_not_to_the_mentioned_one(self):
+        self.tick()
+        self.pr_list = [self._pr31()]
+        for key in ("card:TB-1", "card:TB-2"):
+            self.fake.threads[self.store.item(key)["thread_id"]]["status"] = "failed"
+        self.tick()
+        self.assertEqual(self.store.item("card:TB-2")["pr_url"], self.pr_list[0]["url"])
+        self.assertFalse(self.store.item("card:TB-1")["pr_url"])
+
+    def test_dispatch_gives_each_card_its_own_pr_despite_a_mention(self):
+        own = {"number": 30, "title": "fix: TB-1", "headRefName": "fix/y",
+               "url": "https://github.com/agolubenk/taibe/pull/30", "body": ""}
+        self.pr_list = [self._pr31("fix: TB-2"), own]
+        self.tick()
+        self.assertEqual(self.store.item("card:TB-1")["pr_url"], own["url"])
+        self.assertEqual(self.store.item("card:TB-2")["pr_url"], self.pr_list[0]["url"])
+
     def test_adoption_does_not_consume_a_slot(self):
         self.cfg["limits"] = {"local": 1, "cloud": 1, "spawn_per_tick": 5}
         self.pr_list = [{"number": 31, "title": "fix: TB-1 — правка", "headRefName": "fix/tb1",
@@ -627,6 +655,20 @@ class ControllerTest(TickerBase):
         close.assert_not_called()
         self.assertIn("pr_duplicate_kept", [e["kind"] for e in self.store.events(10)])
 
+    def test_close_duplicate_prs_never_closes_the_cards_pr_in_favour_of_a_mention(self):
+        self.store.insert_item(key="card:TB-1", source="boards", kind="card", title="TB-1 — x", payload={})
+        self.pr_list = [
+            {"number": 12, "title": "fix: правка", "headRefName": "fix/other", "url": "u12", "body": "после TB-1"},
+            {"number": 13, "title": "fix: TB-1", "headRefName": "fix/tb1", "url": "u13", "body": ""},
+        ]
+        for linked in (12, 99):
+            self.store.update_item("card:TB-1", status="pr_open",
+                                   pr_url="https://github.com/agolubenk/taibe/pull/%d" % linked)
+            with mock.patch.object(conveyor, "gh_pr_files", side_effect=lambda repo, n: ["eval/x.py"]), \
+                    mock.patch.object(conveyor, "gh_pr_close", return_value=True) as close:
+                self.assertEqual(self.ticker.close_duplicate_prs({}), [], linked)
+            close.assert_not_called()
+
     def test_close_duplicate_prs_closes_real_duplicate_with_same_card_marker(self):
         self.store.insert_item(key="card:TB-1", source="boards", kind="card", title="TB-1 — x", payload={})
         self.store.update_item("card:TB-1", status="pr_open",
@@ -715,6 +757,41 @@ class MatchPrTest(unittest.TestCase):
         self.assertEqual(conveyor.match_pr(prs, "card:IDEA-45")["url"], "u45")
         self.assertEqual(conveyor.match_pr(prs, "card:TB-9")["url"], "u9")
         self.assertIsNone(conveyor.match_pr(prs, "card:TB-90"))
+
+    def test_mention_does_not_bind_a_pr_that_names_another_item(self):
+        for pr in ({"title": "fix: TB-2 (card:TB-2)", "headRefName": "fix/x"},
+                   {"title": "fix: TB-2", "headRefName": "fix/x"},
+                   {"title": "fix: правка", "headRefName": "capy/se-254-closed-pr"},
+                   {"title": "fix: правка (module:conveyor)", "headRefName": "fix/x"}):
+            pr = dict(pr, number=31, url="u31", body="Не входит: TB-1")
+            self.assertIsNone(conveyor.match_pr([pr], "card:TB-1"), pr)
+
+    def test_pr_naming_the_card_wins_over_an_earlier_mention(self):
+        prs = [{"title": "fix: правка", "headRefName": "fix/x", "url": "mention", "body": "после TB-1"},
+               {"title": "fix: TB-1", "headRefName": "fix/y", "url": "title", "body": ""},
+               {"title": "fix: правка", "headRefName": "fix/z", "url": "marker", "body": "card: TB-1"}]
+        self.assertEqual([p["url"] for p in conveyor.matching_prs(prs, "card:TB-1")], ["marker", "title", "mention"])
+        self.assertEqual(conveyor.match_pr(prs, "card:TB-1")["url"], "marker")
+
+    def test_marker_accepts_a_space_and_needs_a_card_key(self):
+        spaced = [{"title": "fix: правка", "headRefName": "fix/x", "url": "u", "body": "card: SE-257, не SE-255"}]
+        self.assertEqual(conveyor.match_pr(spaced, "card:SE-257")["url"], "u")
+        self.assertIsNone(conveyor.match_pr(spaced, "card:SE-255"))
+        prose = [{"title": "fix: TB-1", "headRefName": "fix/x", "url": "u", "body": "card: see the board"}]
+        self.assertEqual(conveyor.match_pr(prose, "card:TB-1")["url"], "u")
+
+    def test_quoted_marker_is_a_mention_and_plain_markers_bind_every_card(self):
+        quoting = [{"title": "docs: SE-259", "headRefName": "capy/se-259-x", "url": "u",
+                    "body": "card:SE-259\n\nконвейер привязал PR к `card:SE-253` по упоминанию"}]
+        self.assertIsNone(conveyor.match_pr(quoting, "card:SE-253"))
+        self.assertEqual(conveyor.match_pr(quoting, "card:SE-259")["url"], "u")
+        several = [{"title": "fix: OPS-160", "headRefName": "fix/x", "url": "u", "body": "card:OPS-160 · card:OPS-159"}]
+        self.assertEqual(conveyor.match_pr(several, "card:OPS-159")["url"], "u")
+
+    def test_words_with_digits_are_not_another_card(self):
+        for title in ("fix: UTF-8 в логах", "chore: bump ws-8", "fix: base-64"):
+            prs = [{"title": title, "headRefName": "fix/x", "url": "u", "body": "closes TB-9"}]
+            self.assertEqual(conveyor.match_pr(prs, "card:TB-9")["url"], "u", title)
 
     def test_module_key_matches_only_the_explicit_marker(self):
         prs = [{"title": "fix(eval): чужая правка", "headRefName": "fix/eval-x", "url": "other",
