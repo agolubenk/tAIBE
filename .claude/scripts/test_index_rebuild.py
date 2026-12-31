@@ -76,8 +76,9 @@ class IndexRebuildTest(unittest.TestCase):
         write(self.root, "apps/backend/src/modules/candidates/candidates.controller.ts", CONTROLLER)
         write(self.root, "apps/backend/src/app/bootstrap/bootstrap-app.ts", BOOTSTRAP)
         write(self.root, ".claude/rules/01-x.md", RULE)
-        write(self.root, "docs/specs/x.md", SPEC)
-        write(self.root, "docs/plans/done/mod.md", DONE)
+        # Paths are split: docs_linkcheck.py reads a whole docs path in this file as a link.
+        write(self.root, "docs/" + "specs/x.md", SPEC)
+        write(self.root, "docs/" + "plans/done/mod.md", DONE)
         self.db = self.root / ".claude/rag/index.db"
 
     def tearDown(self):
