@@ -13,6 +13,7 @@ interface BacklogBulkSelectionState {
   setSelectionAnchor: (taskId: string) => void;
   selectRange: (taskId: string) => void;
   clearSelection: () => void;
+  setSelection: (taskIds: string[]) => void;
   selectAll: () => void;
   selectTasks: (taskIds: string[]) => void;
   setAvailableTasks: (taskIds: string[]) => void;
@@ -84,6 +85,13 @@ const useBacklogBulkSelectionStore = create<BacklogBulkSelectionState>(
       set({
         selectedTaskIds: new Set(),
         isSelectMode: false,
+        selectionAnchorId: null,
+      }),
+
+    setSelection: (taskIds: string[]) =>
+      set({
+        selectedTaskIds: new Set(taskIds),
+        isSelectMode: taskIds.length > 0,
         selectionAnchorId: null,
       }),
 

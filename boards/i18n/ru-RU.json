@@ -3789,6 +3789,7 @@
 			"deleteConfirmTitle_other": "Удалить {{count}} задачи?",
 			"deleteConfirmDescription": "Выбранные задачи и все их данные будут безвозвратно удалены. Это действие нельзя отменить.",
 			"deleteSuccess": "{{count}} задач удалено",
+			"deletePartial": "Удалено {{deleted}}, не удалось {{failed}}",
 			"archiveSuccess": "{{count}} задач архивировано",
 			"updateSuccess": "{{count}} задач обновлено",
 			"assignSuccess": "{{count}} задач назначено",

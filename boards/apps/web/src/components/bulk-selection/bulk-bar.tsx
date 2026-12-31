@@ -36,6 +36,7 @@ type BulkBarProps = {
   variant: "board" | "backlog";
   selectedTaskIds: Set<string>;
   clearSelection: () => void;
+  setSelection: (taskIds: string[]) => void;
   selectAll: () => void;
   getFocusedTaskId: () => string | null;
 };
@@ -56,11 +57,12 @@ export function BulkBar({
   variant,
   selectedTaskIds,
   clearSelection,
+  setSelection,
   selectAll,
   getFocusedTaskId,
 }: BulkBarProps) {
   const { t } = useTranslation();
-  const actions = useBulkActions(selectedTaskIds, clearSelection);
+  const actions = useBulkActions(selectedTaskIds, clearSelection, setSelection);
   const options = useBulkOptions(actions);
   const { mounted, hidden, displayCount } = useToolbarPresence(actions.count);
   const [commandOpen, setCommandOpen] = useState(false);
