@@ -55,8 +55,8 @@ export function ReadyStep({
       {project ? (
         missingTasks > 0 ? (
           <p className="text-muted-foreground text-sm">
-            {t("auth:onboarding.ready.tasksFailed", {
-              count: project.taskCount,
+            {t("auth:onboarding.ready.tasksCreated", {
+              created: project.taskCount,
               total: requestedTaskCount,
             })}
           </p>

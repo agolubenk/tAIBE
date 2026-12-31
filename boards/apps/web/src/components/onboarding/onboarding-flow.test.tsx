@@ -278,7 +278,7 @@ describe("OnboardingFlow steps", () => {
       screen.getByText("auth:onboarding.ready.project"),
     ).toBeInTheDocument();
     expect(
-      screen.getByText("auth:onboarding.ready.tasksFailed"),
+      screen.getByText("auth:onboarding.ready.tasksCreated"),
     ).toBeInTheDocument();
   });
 

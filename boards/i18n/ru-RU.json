@@ -452,7 +452,7 @@
 				"projectValue_one": "{{name}}, {{count}} стартовая задача",
 				"projectValue_other": "{{name}}, {{count}} стартовой задачи",
 				"projectFailed": "Проект не создан. Его можно добавить внутри продукта.",
-				"tasksFailed": "Стартовые задачи не созданы ({{count}} из {{total}}).",
+				"tasksCreated": "Создано стартовых задач: {{created}} из {{total}}.",
 				"invitations": "Приглашения",
 				"invitationsValue_few": "Отправлено {{count}} приглашения",
 				"invitationsValue_many": "Отправлено {{count}} приглашений",
