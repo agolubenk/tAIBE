@@ -141,7 +141,8 @@ beforeAll(async () => {
   reader = (await createToken('reader', ['read'])).token
 })
 
-beforeEach(() => {
+beforeEach(async () => {
+  await getDb().delete(oqFiles)
   dir = mkdtempSync(join(tmpdir(), 'oq-files-'))
   setEnvForTests({ oqFiles: { ...getEnv().oqFiles, dir, maxBytes: 64 * 1024, maxPerItem: 3, totalCapBytes: 1024 * 1024, freeReserveBytes: 0, retentionDays: 90 } })
 })
@@ -305,6 +306,8 @@ describe('вложения: удаление и уборка', () => {
     const past = (Date.now() - 2 * 86_400_000) / 1000
     utimesSync(orphan, past, past)
     utimesSync(staleTmp, past, past)
+    // Живой файл тоже старше суток: одиночный старый файл без строки — больше половины старого каталога (OPS-167).
+    utimesSync(join(dir, keep.json.file.id), past, past)
     const report = await sweepFiles()
     expect(report).toMatchObject({ expired: 1, orphanFiles: 1, tmpRemoved: 1 })
     expect(existsSync(join(dir, old.json.file.id))).toBe(false)
@@ -512,3 +515,73 @@ describe('вложения: продукт (v3)', () => {
   })
 })
 
+describe('вложения: уборка не удаляет при сомнительном ответе (OPS-167)', () => {
+  const DAY_MS = 86_400_000
+  const fid = (n: number) => n.toString(16).padStart(32, '0')
+  const oldFile = (name: string) => {
+    const p = join(dir, name)
+    writeFileSync(p, 'x')
+    const past = (Date.now() - 3 * DAY_MS) / 1000
+    utimesSync(p, past, past)
+  }
+  const fileCount = async (where = sql`1=1`) => {
+    const rows = (await getDb().all(sql`SELECT count(*) AS n FROM oq_files WHERE ${where}`)) as Array<{ n: number }>
+    return Number(rows[0]?.n)
+  }
+  const addRow = (id: string, itemId: string, createdAt: Date, sha: string) =>
+    getDb().insert(oqFiles).values({ id, itemId, name: `${id}.png`, kind: 'image', mime: 'image/png', size: 1, sha256: sha.padEnd(64, '0'), createdAt, createdBy: 'test' })
+
+  it('пустая база не стирает каталог: файлы старше суток остаются', async () => {
+    const ids = [1, 2, 3].map(fid)
+    ids.forEach(oldFile)
+    const report = await sweepFiles()
+    expect(report.suspicious).toBe(3)
+    for (const id of ids) expect(existsSync(join(dir, id))).toBe(true)
+  })
+
+  it('массовые строки без пункта: 6 из 7 — не удалены ни строки, ни файлы', async () => {
+    const itemId = await newItem()
+    const live = await upload(owner, itemId, PNG, 'live.png')
+    const old = new Date(Date.now() - 2 * DAY_MS)
+    await getDb().update(oqFiles).set({ createdAt: old }).where(eq(oqFiles.id, live.json.file.id))
+    for (let i = 0; i < 6; i++) await addRow(fid(100 + i), `i-gone-${i}`, old, String(i + 1))
+    const report = await sweepFiles()
+    expect(report.suspicious).toBe(6)
+    expect(await fileCount()).toBe(7)
+    expect(existsSync(join(dir, live.json.file.id))).toBe(true)
+  })
+
+  it('массовые сироты на диске: 6 из 7 файлов — не удалены', async () => {
+    const itemId = await newItem()
+    const live = await upload(owner, itemId, PDF, 'live.pdf')
+    const ids = [live.json.file.id]
+    for (let i = 0; i < 6; i++) {
+      const id = fid(200 + i)
+      oldFile(id)
+      ids.push(id)
+    }
+    const report = await sweepFiles()
+    expect(report.suspicious).toBe(6)
+    for (const id of ids) expect(existsSync(join(dir, id))).toBe(true)
+  })
+
+  it('свежая строка без пункта ждёт сутки', async () => {
+    const id = fid(300)
+    writeFileSync(join(dir, id), 'x')
+    await addRow(id, 'i-later', new Date(), 'f')
+    const report = await sweepFiles()
+    expect(report.orphanRows).toBe(0)
+    expect(existsSync(join(dir, id))).toBe(true)
+    expect(await fileCount()).toBe(1)
+  })
+
+  it('нечитаемый каталог останавливает уборку: строки не удалены', async () => {
+    const { rmSync } = await import('node:fs')
+    const itemId = await newItem()
+    const up = await upload(owner, itemId, PNG, 'a.png')
+    await getDb().update(oqFiles).set({ createdAt: new Date(Date.now() - 2 * DAY_MS) }).where(eq(oqFiles.id, up.json.file.id))
+    rmSync(dir, { recursive: true, force: true })
+    await sweepFiles()
+    expect(await fileCount(sql`deleted_at IS NULL`)).toBe(1)
+  })
+})
