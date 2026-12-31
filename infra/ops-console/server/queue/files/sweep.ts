@@ -66,68 +66,127 @@ function closedAt(item: DocLite, check: DocLite | undefined): number | null {
   return Math.max(item.updatedAt.getTime(), check?.updatedAt.getTime() ?? 0)
 }
 
+/** Больше половины проверенного: вероятнее неверная база или каталог, чем настоящие сироты. Лишний файл лучше потерянного. */
+const isMass = (count: number, checked: number): boolean => count * 2 > checked
+
+/**
+ * Сначала всё читается и планируется, потом удаляется. Любая ошибка чтения или неправдоподобный план завершают уборку
+ * без единого удаления (кроме tmp), файл удаляется только после успешной записи в базу (OPS-166, OPS-167).
+ */
 export async function sweepFiles(now = Date.now()): Promise<SweepReport> {
   const cfg = getEnv().oqFiles
   const report: SweepReport = { expired: 0, orphanRows: 0, orphanFiles: 0, tmpRemoved: await sweepTmp(now), usedBytes: 0, warn: false }
   if (!cfg.dir) return report
   const dir = cfg.dir
-  const rows: FileRow[] = []
-  for (let page = await allFileRows(); page.length; page = await allFileRows(page[page.length - 1]!.id)) rows.push(...page)
-  const itemIds = [...new Set(rows.map((r) => r.itemId))]
-  const [items, checks] = await Promise.all([loadDocs('items', itemIds), loadDocs('checks', itemIds)])
-  const disk = new Map((await listDisk(dir)).map((f) => [f.name, f]))
+  try {
+    await removeStale(dir, now, report)
+  } catch (err) {
+    console.warn(`[oq-files] уборка вложений остановлена: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  await measure(dir, report)
+  return report
+}
 
-  const drop: FileRow[] = []
-  const expire: FileRow[] = []
-  const missing: FileRow[] = []
+function fail(what: string, err: unknown): Error {
+  return new Error(`не прочитаны ${what} (${err instanceof Error ? err.message : String(err)}), ничего не удалено`)
+}
+
+async function removeStale(dir: string, now: number, report: SweepReport): Promise<void> {
+  const cfg = getEnv().oqFiles
+  const rows: FileRow[] = []
+  try {
+    for (let page = await allFileRows(); page.length; page = await allFileRows(page[page.length - 1]!.id)) rows.push(...page)
+  } catch (err) {
+    throw fail('строки вложений', err)
+  }
+  const itemIds = [...new Set(rows.map((r) => r.itemId))]
+  let items: Map<string, DocLite>
+  let checks: Map<string, DocLite>
+  try {
+    ;[items, checks] = await Promise.all([loadDocs('items', itemIds), loadDocs('checks', itemIds)])
+  } catch (err) {
+    throw fail('пункты и ответы', err)
+  }
+  let disk: Array<{ name: string; size: number; mtimeMs: number }>
+  try {
+    disk = await listDisk(dir, '', { strict: true })
+  } catch (err) {
+    throw fail(`каталог ${dir}`, err)
+  }
+  const onDisk = new Set(disk.map((f) => f.name))
+
+  const dropIds: string[] = []
+  const expireIds: string[] = []
+  const missingIds: string[] = []
+  let noItem = 0
+  let checked = 0
   for (const r of rows) {
+    const old = now - r.createdAt.getTime() > DAY
     const item = items.get(r.itemId)
-    const closed = item ? closedAt(item, checks.get(r.itemId)) : null
-    const onDisk = disk.has(r.id)
     if (!item) {
-      drop.push(r)
-      report.orphanRows++
-    } else if (r.deletedAt) {
-      if (now - r.deletedAt.getTime() > TOMBSTONE_KEEP_DAYS * DAY) drop.push(r)
+      // Пункт свежей загрузки мог ещё не появиться — ждём сутки.
+      if (old) {
+        dropIds.push(r.id)
+        noItem++
+      }
       continue
-    } else if (closed !== null && now - Math.max(closed, r.createdAt.getTime()) > cfg.retentionDays * DAY) {
+    }
+    if (r.deletedAt) {
+      if (now - r.deletedAt.getTime() > TOMBSTONE_KEEP_DAYS * DAY) dropIds.push(r.id)
+      continue
+    }
+    const closed = closedAt(item, checks.get(r.itemId))
+    if (closed !== null && now - Math.max(closed, r.createdAt.getTime()) > cfg.retentionDays * DAY) {
       // Срок — от закрытия, а у файла, докреплённого к уже закрытому пункту, — от его загрузки: иначе он исчез бы
       // на следующей уборке (линза GLM #313).
-      expire.push(r)
-      report.expired++
-    } else if (!onDisk && now - r.createdAt.getTime() > DAY) {
+      expireIds.push(r.id)
+    } else if (old) {
+      checked++
       // Вставка идёт после rename — у строки без файла законного окна нет; сутки — запас на сбой часов.
-      missing.push(r)
+      if (!onDisk.has(r.id)) missingIds.push(r.id)
     }
   }
-  // Страховка от неверного каталога (подменили том или OQ_FILES_DIR): если без файла больше половины живых строк
-  // старше суток (только их и проверяем), это не сироты, а пустой каталог — строки не трогаем, пишем в журнал.
-  const live = rows.filter((r) => !r.deletedAt && items.has(r.itemId) && now - r.createdAt.getTime() > DAY).length
-  if (missing.length > 5 && missing.length * 2 > live) {
-    report.suspicious = missing.length
-    console.warn(`[oq-files] у ${missing.length} из ${live} файлов нет файла на диске — каталог ${dir} пуст или подменён? Строки не удалены, проверьте OQ_FILES_DIR`)
-  } else {
-    drop.push(...missing)
-    report.orphanRows += missing.length
-  }
-  await deleteRows(drop.map((r) => r.id))
-  await markExpired(expire.map((r) => r.id), new Date(now))
-  await Promise.all([...drop, ...expire].map((r) => removeQuiet(finalPath(dir, r.id))))
+  const live = new Set(rows.filter((r) => !r.deletedAt).map((r) => r.id))
+  const planned = new Set(dropIds)
+  const orphans = disk.filter((f) => !live.has(f.name) && !planned.has(f.name) && now - f.mtimeMs > DAY)
 
-  const gone = new Set([...drop, ...expire].map((r) => r.id))
-  const known = new Set(rows.filter((r) => !r.deletedAt && !gone.has(r.id)).map((r) => r.id))
-  for (const f of disk.values()) {
-    if (!known.has(f.name) && now - f.mtimeMs > DAY) {
-      console.warn(`[oq-files] файл без строки в oq_files удалён: ${f.name} (${f.size} байт)`)
-      await removeQuiet(finalPath(dir, f.name))
-      report.orphanFiles++
-    }
+  // Доля — только от проверенного (старше суток): свежая загрузка её бы разбавила.
+  const oldRows = rows.filter((r) => now - r.createdAt.getTime() > DAY).length
+  if (isMass(noItem, oldRows)) {
+    report.suspicious = noItem
+    throw new Error(`у ${noItem} из ${oldRows} строк старше суток нет пункта — та ли база? Ничего не удалено`)
+  }
+  const oldFiles = disk.filter((f) => now - f.mtimeMs > DAY).length
+  if (isMass(orphans.length, oldFiles)) {
+    report.suspicious = orphans.length
+    throw new Error(`${orphans.length} из ${oldFiles} файлов каталога ${dir} старше суток без строки в базе — та ли база, тот ли каталог? Ничего не удалено`)
+  }
+  if (isMass(missingIds.length, checked)) {
+    report.suspicious = missingIds.length
+    throw new Error(`у ${missingIds.length} из ${checked} вложений нет файла на диске — каталог ${dir} пуст или подменён? Ничего не удалено, проверьте OQ_FILES_DIR`)
   }
 
+  // У `missing` файла нет по условию — удаляется только строка.
+  await deleteRows([...dropIds, ...missingIds])
+  report.orphanRows = noItem + missingIds.length
+  await Promise.all(dropIds.map((id) => removeQuiet(finalPath(dir, id))))
+  if (expireIds.length) {
+    await markExpired(expireIds, new Date(now))
+    report.expired = expireIds.length
+    await Promise.all(expireIds.map((id) => removeQuiet(finalPath(dir, id))))
+  }
+  for (const f of orphans) {
+    console.warn(`[oq-files] файл без строки в oq_files удалён: ${f.name} (${f.size} байт)`)
+    await removeQuiet(finalPath(dir, f.name))
+    report.orphanFiles++
+  }
+}
+
+async function measure(dir: string, report: SweepReport): Promise<void> {
+  const cfg = getEnv().oqFiles
   const left = (await listDisk(dir)).reduce((s, f) => s + f.size, 0) + (await listDisk(dir, 'tmp')).reduce((s, f) => s + f.size, 0)
   report.usedBytes = left
   const limit = Math.min(cfg.totalCapBytes, left + (await freeBytes(dir).catch(() => Infinity)))
   report.warn = left >= limit * 0.8
   if (report.warn) console.warn(`[oq-files] вложения занимают ${Math.round(left / 1024 / 1024)} МБ — больше 80 % доступного`)
-  return report
 }

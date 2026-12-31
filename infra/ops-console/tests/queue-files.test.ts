@@ -141,9 +141,11 @@ beforeAll(async () => {
   reader = (await createToken('reader', ['read'])).token
 })
 
-beforeEach(() => {
+beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'oq-files-'))
   setEnvForTests({ oqFiles: { ...getEnv().oqFiles, dir, maxBytes: 64 * 1024, maxPerItem: 3, totalCapBytes: 1024 * 1024, freeReserveBytes: 0, retentionDays: 90 } })
+  // База одна на файл тестов, а каталог вложений у каждого свой: строки прошлых тестов выглядели бы пропавшими.
+  await getDb().delete(oqFiles)
 })
 
 describe('вложения: права и отдача', () => {
@@ -305,6 +307,8 @@ describe('вложения: удаление и уборка', () => {
     const past = (Date.now() - 2 * 86_400_000) / 1000
     utimesSync(orphan, past, past)
     utimesSync(staleTmp, past, past)
+    // файлы вложений того же возраста, что и сирота: одна сирота из трёх — не массовая пропажа (OPS-167)
+    for (const id of [old.json.file.id, keep.json.file.id]) utimesSync(join(dir, id), past, past)
     const report = await sweepFiles()
     expect(report).toMatchObject({ expired: 1, orphanFiles: 1, tmpRemoved: 1 })
     expect(existsSync(join(dir, old.json.file.id))).toBe(false)
@@ -509,6 +513,129 @@ describe('вложения: продукт (v3)', () => {
   it('хранилище не настроено — сводка говорит «выключено», а не 503: страница прячет «📎»', async () => {
     setEnvForTests({ oqFiles: { ...getEnv().oqFiles, dir: null } })
     expect(await (await get(reader, '/files/summary')).json()).toEqual({ enabled: false })
+  })
+})
+
+describe('вложения: предохранители уборки (OPS-167)', () => {
+  const DAY = 86_400_000
+  const rowCount = async (itemId: string, aliveOnly = false) => {
+    const where = aliveOnly
+      ? sql`SELECT count(*) AS n FROM oq_files WHERE item_id = ${itemId} AND deleted_at IS NULL`
+      : sql`SELECT count(*) AS n FROM oq_files WHERE item_id = ${itemId}`
+    const rows = (await getDb().all(where)) as Array<{ n: number }>
+    return Number(rows[0]?.n ?? 0)
+  }
+  const rowById = async (id: string) => {
+    const rows = (await getDb().all(sql`SELECT count(*) AS n FROM oq_files WHERE id = ${id} AND deleted_at IS NULL`)) as Array<{ n: number }>
+    return Number(rows[0]?.n ?? 0)
+  }
+  const seed = (id: string, itemId: string, ageDays: number) =>
+    getDb().insert(oqFiles).values({
+      id, itemId, name: `${id}.txt`, kind: 'text', mime: 'text/plain', size: 1, sha256: id.repeat(2),
+      createdAt: new Date(Date.now() - ageDays * DAY), createdBy: 'test',
+    })
+
+  it('пустая база (не та база): файлы старше суток не удаляются, отчёт «подозрительно»', async () => {
+    const itemId = await newItem()
+    const up = await upload(owner, itemId, PNG, 'a.png')
+    const file = join(dir, up.json.file.id)
+    const past = (Date.now() - 2 * DAY) / 1000
+    utimesSync(file, past, past)
+    await getDb().delete(oqFiles).where(eq(oqFiles.itemId, itemId))
+    const report = await sweepFiles()
+    expect(report.suspicious).toBe(1)
+    expect(existsSync(file)).toBe(true)
+  })
+
+  it('массовые строки без пункта старше суток — ни строки, ни файла не удалено', async () => {
+    const past = (Date.now() - 2 * DAY) / 1000
+    const ids: string[] = []
+    for (let i = 0; i < 7; i++) {
+      const id = (0x100 + i).toString(16).padStart(32, '7')
+      ids.push(id)
+      await seed(id, `i-gone-${i}`, 2)
+      writeFileSync(join(dir, id), 'x')
+      utimesSync(join(dir, id), past, past)
+    }
+    const report = await sweepFiles()
+    expect(report).toMatchObject({ suspicious: 7, orphanRows: 0 })
+    for (const id of ids) {
+      expect(existsSync(join(dir, id))).toBe(true)
+      expect(await rowById(id)).toBe(1)
+    }
+  })
+
+  it('массовые файлы без строк старше суток — каталог не чистится больше чем наполовину', async () => {
+    const itemId = await newItem()
+    const keep = await upload(owner, itemId, PNG, 'keep.png')
+    const past = (Date.now() - 2 * DAY) / 1000
+    utimesSync(join(dir, keep.json.file.id), past, past)
+    const orphans: string[] = []
+    for (let i = 0; i < 3; i++) {
+      const id = (0x200 + i).toString(16).padStart(32, '8')
+      orphans.push(id)
+      writeFileSync(join(dir, id), 'x')
+      utimesSync(join(dir, id), past, past)
+    }
+    const report = await sweepFiles()
+    expect(report).toMatchObject({ suspicious: 3, orphanFiles: 0 })
+    for (const id of [...orphans, keep.json.file.id]) expect(existsSync(join(dir, id))).toBe(true)
+  })
+
+  it('свежая строка без пункта ждёт сутки, а потом удаляется', async () => {
+    const itemId = await newItem()
+    const keep = await upload(owner, itemId, PNG, 'keep.png')
+    const past = (Date.now() - 2 * DAY) / 1000
+    utimesSync(join(dir, keep.json.file.id), past, past)
+    const freshId = 'b'.repeat(32)
+    await seed(freshId, 'i-not-yet', 0)
+    writeFileSync(join(dir, freshId), 'x')
+
+    const first = await sweepFiles()
+    expect(first.orphanRows).toBe(0)
+    expect(first.suspicious).toBeUndefined()
+    expect(existsSync(join(dir, freshId))).toBe(true)
+    expect(await rowCount('i-not-yet')).toBe(1)
+
+    const second = await sweepFiles(Date.now() + 2 * DAY)
+    expect(second.orphanRows).toBe(1)
+    expect(existsSync(join(dir, freshId))).toBe(false)
+    expect(await rowCount('i-not-yet')).toBe(0)
+    expect(existsSync(join(dir, keep.json.file.id))).toBe(true)
+  })
+
+  it('нечитаемый каталог останавливает уборку — ни одна строка не удалена', async () => {
+    const itemId = await newItem()
+    await getDb().update(oqDocs).set({ dataJson: JSON.stringify({ ...inbox(), archived: true }), updatedAt: new Date(Date.now() - 91 * DAY) })
+      .where(and(eq(oqDocs.collection, 'items'), eq(oqDocs.id, itemId)))
+    const up = await upload(owner, itemId, PNG, 'a.png')
+    await getDb().update(oqFiles).set({ createdAt: new Date(Date.now() - 95 * DAY) }).where(eq(oqFiles.id, up.json.file.id))
+    const notDir = join(dir, 'not-a-dir')
+    writeFileSync(notDir, 'x')
+    setEnvForTests({ oqFiles: { ...getEnv().oqFiles, dir: notDir } })
+    const report = await sweepFiles()
+    expect(report.expired).toBe(0)
+    expect(await rowCount(itemId, true)).toBe(1)
+    expect(existsSync(join(dir, up.json.file.id))).toBe(true)
+  })
+
+  it('OQ_RUST_PROXY=full — Node-уборка уступает каталог queue-rust', async () => {
+    const { runTick } = await import('../server/scheduler/tick')
+    const itemId = await newItem()
+    await getDb().update(oqDocs).set({ dataJson: JSON.stringify({ ...inbox(), archived: true }), updatedAt: new Date(Date.now() - 91 * DAY) })
+      .where(and(eq(oqDocs.collection, 'items'), eq(oqDocs.id, itemId)))
+    const up = await upload(owner, itemId, PNG, 'a.png')
+    await getDb().update(oqFiles).set({ createdAt: new Date(Date.now() - 95 * DAY) }).where(eq(oqFiles.id, up.json.file.id))
+    setEnvForTests({ queueRustUrl: 'http://127.0.0.1:1', queueRustProxy: 'full' })
+    try {
+      const summary = await runTick()
+      expect(summary.tasks.oqFiles).toContain('skipped')
+      expect(summary.tasks.oqFilesTmp).toContain('skipped')
+    } finally {
+      setEnvForTests({ queueRustUrl: undefined, queueRustProxy: 'off' })
+    }
+    expect(existsSync(join(dir, up.json.file.id))).toBe(true)
+    expect(await rowCount(itemId, true)).toBe(1)
   })
 })
 

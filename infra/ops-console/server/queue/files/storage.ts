@@ -30,15 +30,34 @@ export async function removeQuiet(path: string): Promise<void> {
   await rm(path, { force: true }).catch(() => undefined)
 }
 
-/** Файлы каталога (без tmp) и их возраст — для уборки и фактического объёма. */
-export async function listDisk(dir: string, sub = ''): Promise<Array<{ name: string; size: number; mtimeMs: number }>> {
+/**
+ * Файлы каталога (без tmp) и их возраст — для уборки и фактического объёма. `strict` — для уборки: ошибка чтения
+ * каталога или свойств файла (кроме «файла нет») выходит наружу, а не превращается в пустой список.
+ */
+export async function listDisk(
+  dir: string,
+  sub = '',
+  opts: { strict?: boolean } = {},
+): Promise<Array<{ name: string; size: number; mtimeMs: number }>> {
   const base = sub ? join(dir, sub) : dir
-  const names = await readdir(base).catch(() => [] as string[])
+  let names: string[]
+  try {
+    names = await readdir(base)
+  } catch (err) {
+    if (!opts.strict) return []
+    throw err
+  }
   const out: Array<{ name: string; size: number; mtimeMs: number }> = []
   for (const name of names) {
     if (!sub && name === 'tmp') continue
-    const s = await stat(join(base, name)).catch(() => null)
-    if (s?.isFile()) out.push({ name, size: s.size, mtimeMs: s.mtimeMs })
+    let s: Awaited<ReturnType<typeof stat>>
+    try {
+      s = await stat(join(base, name))
+    } catch (err) {
+      if (opts.strict && (err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+      continue
+    }
+    if (s.isFile()) out.push({ name, size: s.size, mtimeMs: s.mtimeMs })
   }
   return out
 }
