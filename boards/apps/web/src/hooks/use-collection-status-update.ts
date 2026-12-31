@@ -21,7 +21,9 @@ type CollectionUpdateOutcome = {
 // reported neither as moved nor as archived, and its refusal names why (TB-343).
 // A call during a running one sends nothing and returns null.
 export function useCollectionStatusUpdate() {
-  const { mutateAsync: updateTask } = useUpdateTask();
+  // Offline a paused mutation would leave the bulk action silent and forever
+  // busy (TB-356): send the request so the refusal reaches the person at once.
+  const { mutateAsync: updateTask } = useUpdateTask({ networkMode: "always" });
   const { t } = useTranslation();
   const runningRef = useRef(false);
   const [isUpdating, setIsUpdating] = useState(false);
