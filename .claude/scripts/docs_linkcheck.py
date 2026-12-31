@@ -73,12 +73,14 @@ def visible(text):
     return "\n".join(out)
 
 
+INLINE_CODE_RE = re.compile(r"(?<!\\)(?<!`)(`+)(?!`)(?:[^\n]|\n(?!\s*\n))+?(?<!`)\1(?!`)")
+
+
 def without_inline_code(text):
-    """Маска инлайн-кода (`…`): `[x](path)` внутри не — пример, а не ссылка; номера строк не сдвигаются."""
+    """Маска инлайн-кода (`…`): `[x](path)` внутри не — пример, а не ссылка; номера строк не сдвигаются.
+    Пара кавычек ищется внутри одного абзаца; экранированная обратной косой чертой кавычка код не открывает."""
     chars = list(text)
-    for m in re.finditer(r"(`+).+?\1", text, re.S):
-        if "\n\n" in m.group(0):
-            continue
+    for m in INLINE_CODE_RE.finditer(text):
         for i in range(m.start(), m.end()):
             if chars[i] != "\n":
                 chars[i] = " "
