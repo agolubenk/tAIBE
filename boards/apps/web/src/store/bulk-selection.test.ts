@@ -53,4 +53,24 @@ describe.each(stores)("%s range selection", (_name, store) => {
     store.getState().selectRange("d");
     expect(store.getState().selectedTaskIds).toEqual(new Set(["d"]));
   });
+
+  it("drops selected tasks that are no longer visible after a filter", () => {
+    store.getState().toggleSelection("a");
+    store.getState().toggleSelection("b");
+    store.getState().toggleSelection("c");
+    store.getState().setAvailableTasks(["b", "c"]);
+
+    expect(store.getState().selectedTaskIds).toEqual(new Set(["b", "c"]));
+    expect(store.getState().isSelectMode).toBe(true);
+  });
+
+  it("clears the selection when the visible list belongs to another project", () => {
+    store.getState().toggleSelection("a");
+    store.getState().toggleSelection("b");
+    store.getState().setAvailableTasks(["x", "y"]);
+
+    expect(store.getState().selectedTaskIds).toEqual(new Set());
+    expect(store.getState().isSelectMode).toBe(false);
+    expect(store.getState().selectionAnchorId).toBeNull();
+  });
 });
