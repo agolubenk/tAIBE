@@ -57,6 +57,7 @@ import quorum  # noqa: E402
 ROOT = str(Path(HERE).parents[1])
 CONFIG_PATH = os.path.join(HERE, "config.json")
 PR_CHECK_SECONDS = 300
+MAX_CLOSED_PRS = 1   # столько закрытых PR подряд пункт переживает; дальше blocked (SE-254)
 REVIEW_ERROR_COOLDOWN = 600
 REVIEW_ERROR_LIMIT = 3
 REWORK_QUOTE_CHARS = 600
@@ -641,12 +642,20 @@ class Ticker:
                     except Exception as err:  # noqa: BLE001 — a boards outage must not break the tick
                         out["errors"].append("карточка %s: %s" % (it["key"], err))
             elif value == "CLOSED":
-                self.store.update_item(it["key"], status="queued", pr_state="closed", pr_url=None,
-                                       note="PR закрыт без мёржа — нужна новая попытка", attempts=0, infra_retries=0,
+                closed = int(it.get("closed_prs") or 0) + 1
+                rejected = closed > MAX_CLOSED_PRS
+                note = "PR закрыт без мёржа (%d-й раз): %s — %s" % (
+                    closed, it.get("pr_url"),
+                    "нового потока не будет, вернуть: unblock" if rejected else "нужна новая попытка")
+                self.store.update_item(it["key"], status="blocked" if rejected else "queued", pr_state="closed",
+                                       pr_url=None, note=note, attempts=0, infra_retries=0,
+                                       closed_prs=closed, closed_pr_url=it.get("pr_url"), thread_id=None,
                                        review_state=None, review_note=None, rework_head=None, rework_rounds=0,
                                        rework_note=None)
-                self.store.event("pr_closed", it["key"], {"pr": it.get("pr_url")})
-                out["reaped"].append({"item": it["key"], "outcome": "pr_closed"})
+                self.store.event("pr_closed", it["key"], {"pr": it.get("pr_url"), "closed": closed})
+                if rejected:
+                    self.store.event("item_blocked", it["key"], {"note": note})
+                out["reaped"].append({"item": it["key"], "outcome": "blocked" if rejected else "pr_closed"})
             elif value == "OPEN":
                 self.store.update_item(it["key"], pr_state=state.get("mergeStateStatus") or "open")
                 self.rework_from_head(it, state, out)
@@ -1067,6 +1076,8 @@ class Ticker:
         for it in items:
             if it.get("note") == "закрыта на доске":
                 continue
+            if it.get("kind") == "card" and it.get("status") == "blocked" and int(it.get("closed_prs") or 0):
+                continue   # PR карточки отклонили, и она остановилась (SE-254): вернуть её может только unblock
             if it.get("kind") == "card" and it.get("status") == "done":
                 # законченная карточка не возвращается в работу кругом: вернуть её может только доска (sources.sync)
                 continue
@@ -1074,6 +1085,8 @@ class Ticker:
                 # A PR waiting for its merge does not hold the round: keep it waiting in the new cycle.
                 self.store.update_item(it["key"], cycle=new_cycle)
                 continue
+            if it.get("kind") != "card":   # у модуля каждый круг новая задача, у карточки счёт отказов остаётся
+                self.store.update_item(it["key"], closed_prs=0, closed_pr_url=None)
             self.store.update_item(it["key"], status="queued", attempts=0, infra_retries=0, cycle=new_cycle, note=None,
                                    pr_url=None, pr_state=None, pr_checked_at=None, thread_id=None, machine=None,
                                    review_state=None, review_note=None, review_rounds=0, rework_head=None,
@@ -1218,7 +1231,8 @@ def cmd_unblock(cfg, args):
     for it in store.items("blocked"):
         if fragment and fragment not in (it.get("note") or "").lower():
             continue
-        store.update_item(it["key"], status="queued", attempts=0, infra_retries=0, thread_id=None, note=None)
+        store.update_item(it["key"], status="queued", attempts=0, infra_retries=0, thread_id=None, note=None,
+                          closed_prs=0, closed_pr_url=None)
         store.event("item_unblock", it["key"])
         count += 1
     store.close()

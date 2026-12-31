@@ -38,6 +38,10 @@ def _history(item, last_note, review_note, rework_note=None):
     blocks = []
     if last_note:
         blocks.append("## Контекст прошлой попытки\n%s" % last_note)
+    if item.get("closed_pr_url"):
+        blocks.append("## Прошлый PR закрыли без мёржа — %s\nПрочитай в нём, почему (`gh pr view <номер> --comments`), и "
+                      "не открывай такой же. Если его закрыли как ненужный — верни outcome \"blocked\" с причиной."
+                      % item["closed_pr_url"])
     if review_note:
         blocks.append("## Замечания ревью (GLM) — исправь их\n%s" % review_note)
     if rework_note:
