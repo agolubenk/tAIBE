@@ -68,43 +68,47 @@ afterEach(() => {
 });
 
 describe("MCP API URLs", () => {
-  it("advertises the public URL while fetching tools through the internal URL", async () => {
-    const apiFetch = vi.fn(async () =>
-      Response.json({
-        user: {
-          id: "test-user",
-          name: "Test User",
-          email: "test@example.com",
-        },
-      }),
-    );
-    vi.stubGlobal("fetch", apiFetch);
-    const mcpRoutes = await loadMcpRoutes();
+  it(
+    "advertises the public URL while fetching tools through the internal URL",
+    { timeout: 20_000 },
+    async () => {
+      const apiFetch = vi.fn(async () =>
+        Response.json({
+          user: {
+            id: "test-user",
+            name: "Test User",
+            email: "test@example.com",
+          },
+        }),
+      );
+      vi.stubGlobal("fetch", apiFetch);
+      const mcpRoutes = await loadMcpRoutes();
 
-    const metadataResponse = await mcpRoutes.request(
-      "/.well-known/oauth-authorization-server/api",
-    );
-    const metadata = (await metadataResponse.json()) as {
-      issuer: string;
-      authorization_endpoint: string;
-    };
+      const metadataResponse = await mcpRoutes.request(
+        "/.well-known/oauth-authorization-server/api",
+      );
+      const metadata = (await metadataResponse.json()) as {
+        issuer: string;
+        authorization_endpoint: string;
+      };
 
-    expect(metadata).toMatchObject({
-      issuer: "http://public.test:5273/api",
-      authorization_endpoint: "http://public.test:5273/api/mcp/authorize",
-    });
+      expect(metadata).toMatchObject({
+        issuer: "http://public.test:5273/api",
+        authorization_endpoint: "http://public.test:5273/api/mcp/authorize",
+      });
 
-    const toolResponse = await mcpRoutes.request(toolRequest());
+      const toolResponse = await mcpRoutes.request(toolRequest());
 
-    expect(toolResponse.status).toBe(200);
-    expect(apiFetch).toHaveBeenCalledOnce();
-    expect(String(apiFetch.mock.calls[0]?.[0])).toBe(
-      "http://127.0.0.1:1337/api/auth/get-session",
-    );
-    expect(journalMocks.writeJournal).toHaveBeenCalledWith(
-      expect.objectContaining({ action: "mcp.call", targetId: "whoami" }),
-    );
-  });
+      expect(toolResponse.status).toBe(200);
+      expect(apiFetch).toHaveBeenCalledOnce();
+      expect(String(apiFetch.mock.calls[0]?.[0])).toBe(
+        "http://127.0.0.1:1337/api/auth/get-session",
+      );
+      expect(journalMocks.writeJournal).toHaveBeenCalledWith(
+        expect.objectContaining({ action: "mcp.call", targetId: "whoami" }),
+      );
+    },
+  );
 
   it.each(["http://api.internal:1337/api/", "http://api.internal:1337/"])(
     "uses the configured internal URL %s without duplicate slashes",

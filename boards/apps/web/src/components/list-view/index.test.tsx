@@ -20,7 +20,21 @@ const m = vi.hoisted(() => ({
     taskCount?: number;
   },
   mutate: vi.fn(),
+  reorder: vi.fn(),
+  setQueryData: vi.fn(),
+  getQueryData: vi.fn(),
   setProject: vi.fn(),
+  canonical: null as unknown as ProjectWithTasks,
+  mutationOptions: null as unknown as {
+    onError?: (
+      error: unknown,
+      variables: {
+        projectId: string;
+        tasks: { id: string; position: number; status?: string }[];
+      },
+      context?: { previousBoard: ProjectWithTasks },
+    ) => void;
+  },
 }));
 vi.mock("@dnd-kit/core", async (original) => ({
   ...(await original<typeof import("@dnd-kit/core")>()),
@@ -30,11 +44,27 @@ vi.mock("@dnd-kit/core", async (original) => ({
   },
 }));
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => vi.fn() }));
+vi.mock("@tanstack/react-query", () => ({
+  useQueryClient: () => ({
+    setQueryData: m.setQueryData,
+    getQueryData: m.getQueryData,
+    getQueryState: () => undefined,
+    invalidateQueries: vi.fn(),
+  }),
+  useMutation: (options: typeof m.mutationOptions) => {
+    m.mutationOptions = options;
+    return { mutate: m.reorder, isPending: false };
+  },
+}));
+vi.mock("@kaneo/libs", () => ({ client: {} }));
 vi.mock("@/hooks/mutations/task/use-update-task", () => ({
   useUpdateTask: () => ({ mutate: m.mutate }),
 }));
 vi.mock("@/store/project", () => ({
-  default: () => ({ setProject: m.setProject }),
+  default: Object.assign(
+    () => ({ project: m.canonical, setProject: m.setProject }),
+    { getState: () => ({ project: m.canonical }) },
+  ),
 }));
 vi.mock("./task-row", () => ({ default: () => null }));
 vi.mock("../bulk-selection/bulk-toolbar", () => ({ default: () => null }));
@@ -48,6 +78,9 @@ vi.mock("../shared/modals/archive-tasks-modal", () => ({
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  m.canonical = null as unknown as ProjectWithTasks;
+  m.getQueryData.mockReset();
+  m.mutationOptions = null as unknown as typeof m.mutationOptions;
 });
 it("disables keyboard sensors and rejects drag completion on a partial board", () => {
   const project = {
@@ -120,4 +153,129 @@ it("blocks archive-all during pagination or errors, including an already-open co
   act(() => m.archive.onConfirm?.());
   expect(m.mutate).toHaveBeenCalledTimes(2);
   expect(m.setProject).toHaveBeenCalledOnce();
+});
+
+const fourCards = (visible: string[]) => {
+  const all = [
+    { id: "a", status: "todo", position: 0 },
+    { id: "b", status: "todo", position: 1 },
+    { id: "c", status: "todo", position: 2 },
+    { id: "d", status: "todo", position: 3 },
+  ];
+  const column = { id: "todo", slug: "todo", name: "To do", tasks: all };
+  return {
+    canonical: {
+      id: "p",
+      workspaceId: "w",
+      columns: [column],
+      plannedTasks: [],
+      archivedTasks: [],
+    } as unknown as ProjectWithTasks,
+    filtered: {
+      id: "p",
+      workspaceId: "w",
+      columns: [
+        {
+          ...column,
+          tasks: all.filter((task) => visible.includes(task.id)),
+        },
+      ],
+      plannedTasks: [],
+      archivedTasks: [],
+    } as unknown as ProjectWithTasks,
+  };
+};
+
+it("keeps hidden cards in order when a card is dragged in a filtered list", () => {
+  const { canonical, filtered } = fourCards(["b", "d"]);
+  m.canonical = canonical;
+  m.getQueryData.mockReturnValue(canonical);
+  render(<ListView project={filtered} />);
+  act(() =>
+    m.props.onDragEnd?.({
+      active: { id: "d" },
+      over: { id: "b" },
+    } as DragEndEvent),
+  );
+  const saved = m.setQueryData.mock.calls.at(-1)?.[1] as ProjectWithTasks;
+  const tasks = saved.columns[0].tasks;
+  expect(tasks.map((task) => task.id)).toEqual(["a", "d", "b", "c"]);
+  expect(tasks.map((task) => task.position)).toEqual([0, 1, 2, 3]);
+  expect(tasks.findIndex((t) => t.id === "a")).toBeLessThan(
+    tasks.findIndex((t) => t.id === "c"),
+  );
+  expect(m.reorder).toHaveBeenCalledOnce();
+  expect(m.mutate).not.toHaveBeenCalled();
+});
+
+it("archives only visible cards from a filtered list and keeps hidden ones", () => {
+  const tasks = ["a", "b", "c", "d"].map((id, position) => ({
+    id,
+    status: "done",
+    position,
+  }));
+  const column = {
+    id: "done",
+    slug: "done",
+    name: "Done",
+    isFinal: true,
+    tasks,
+  };
+  const canonical = {
+    id: "p",
+    workspaceId: "w",
+    columns: [column],
+    plannedTasks: [],
+    archivedTasks: [],
+  } as unknown as ProjectWithTasks;
+  const filtered = {
+    ...canonical,
+    columns: [
+      {
+        ...column,
+        tasks: tasks.filter((task) => ["b", "d"].includes(task.id)),
+      },
+    ],
+  } as unknown as ProjectWithTasks;
+  m.canonical = canonical;
+  render(<ListView project={filtered} />);
+  fireEvent.click(screen.getByTitle(/archiveAllTooltip/));
+  act(() => m.archive.onConfirm?.());
+  expect(m.mutate.mock.calls.map((call) => call[0].id)).toEqual(["b", "d"]);
+  const saved = m.setProject.mock.calls.at(-1)?.[0] as ProjectWithTasks;
+  expect(saved.columns[0].tasks.map((task) => task.id)).toEqual(["a", "c"]);
+});
+
+it("returns the board to the previous order when the reorder is refused", () => {
+  const { canonical, filtered } = fourCards(["b", "d"]);
+  m.canonical = canonical;
+  m.getQueryData.mockReturnValue(canonical);
+  render(<ListView project={filtered} />);
+  act(() =>
+    m.props.onDragEnd?.({
+      active: { id: "d" },
+      over: { id: "b" },
+    } as DragEndEvent),
+  );
+  const moved = m.setQueryData.mock.calls.at(-1)?.[1] as ProjectWithTasks;
+  const request = m.reorder.mock.calls[0][0];
+  m.getQueryData.mockReturnValue(moved);
+  m.setQueryData.mockClear();
+  m.setProject.mockClear();
+  act(() =>
+    m.mutationOptions.onError?.(new Error("refused"), request, {
+      previousBoard: canonical,
+    }),
+  );
+  const restored = m.setQueryData.mock.calls.at(-1)?.[1] as ProjectWithTasks;
+  expect(restored.columns[0].tasks.map((task) => task.id)).toEqual([
+    "a",
+    "b",
+    "c",
+    "d",
+  ]);
+  expect(restored.columns[0].tasks.map((task) => task.position)).toEqual([
+    0, 1, 2, 3,
+  ]);
+  expect(m.setProject).toHaveBeenCalledWith(restored);
 });

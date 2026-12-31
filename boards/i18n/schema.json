@@ -62,9 +62,12 @@
 					"properties": {
 						"toggleSidebar": {
 							"type": "string"
+						},
+						"toggleTheme": {
+							"type": "string"
 						}
 					},
-					"required": ["toggleSidebar"]
+					"required": ["toggleSidebar", "toggleTheme"]
 				},
 				"sidebar": {
 					"type": "object",
@@ -20004,6 +20007,9 @@
 				"readOnly": {
 					"type": "string"
 				},
+				"emptyColumn": {
+					"type": "string"
+				},
 				"error": {
 					"type": "object",
 					"additionalProperties": false,
@@ -20122,6 +20128,7 @@
 				"pageTitle",
 				"badge",
 				"readOnly",
+				"emptyColumn",
 				"error",
 				"taskCard",
 				"taskDetail",

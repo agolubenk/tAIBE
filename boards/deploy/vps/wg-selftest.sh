@@ -289,6 +289,26 @@ backups="$(ls /etc/wireguard | grep -c "^wg0.conf.bak-" || true)"
 ls /etc/wireguard | grep -q "^wg0.conf.bak-20200101-00000[123]$" && fail "oldest backups kept"
 echo "ok: wg-issue.sh PresharedKey in peer and profile, others untouched, three backups"
 
+# OPS-161: revoke takes the device address out of WG_MAC_SSH_FROM and rebuilds the
+# rules; the next device gets that address again and must not inherit SSH to the Mac.
+mkdir -p /opt/t-boards
+issue sshbox split
+ssh_ip="$(sed -n "s/^Address = \(.*\)\/32$/\1/p" /tmp/conf)"
+printf "WG_MAC_SSH_FROM=%s\n" "$ssh_ip" >/opt/t-boards/.env
+bash /kit/wg-setup.sh --rules >/tmp/out 2>&1 </dev/null || { cat /tmp/out; fail "wg-setup.sh --rules for the SSH address"; }
+iptables -S TB-WG | grep -qF -- "-s $ssh_ip/32 -d 10.77.0.2/32 -i wg0 -o wg0 -p tcp -m tcp --dport 22 -j ACCEPT" ||
+  fail "SSH admission for $ssh_ip missing before the revoke"
+bash /kit/wg-issue.sh --revoke sshbox >/tmp/out 2>&1 </dev/null || { cat /tmp/out; fail "revoke sshbox"; }
+grep -qF "$ssh_ip" /opt/t-boards/.env && fail "revoke kept $ssh_ip in WG_MAC_SSH_FROM"
+iptables -S TB-WG | grep -- "--dport 22" | grep -qF -- "-s $ssh_ip/32" &&
+  fail "revoke left the SSH ACCEPT for $ssh_ip"
+issue successor split
+[ "$(sed -n "s/^Address = \(.*\)\/32$/\1/p" /tmp/conf)" = "$ssh_ip" ] || fail "successor did not take the revoked address $ssh_ip"
+iptables -S TB-WG | grep -- "--dport 22" | grep -qF -- "-s $ssh_ip/32" &&
+  fail "the successor at $ssh_ip inherited SSH to the Mac"
+rm -r /opt/t-boards
+echo "ok: revoke drops the address from WG_MAC_SSH_FROM and the rules, the successor at the same address gets no SSH"
+
 # Backups: a re-run that changes nothing keeps the last real state; edits within one
 # second or after the clock went back keep the newest three; both scripts share one backup().
 sed -n "/^backup() {/,/^}/p" /kit/wg-setup.sh >/tmp/backup.setup
@@ -412,5 +432,53 @@ echo "ok: first-kit wg0 upgraded, mac kept without a new key, phone added as 10.
 left="$(iptables-save | grep -c -E "TB-WG|10\.77\.0" || true)"
 [ "$left" = 0 ] || { iptables-save | grep -E "TB-WG|10\.77\.0"; fail "rules left after down: $left"; }
 echo "ok: down removes every rule"
+
+# Подставной iptables отказывает на DROP internet-профиля (OPS-160): wg-setup.sh
+# обязан упасть с названием правила, а не молча оставить цепочку без запрета.
+real_ipt="$(command -v iptables)"
+mkdir -p /failbin
+cat >/failbin/iptables <<EOF
+#!/bin/sh
+case " \$* " in
+  *" -A TB-WG-IN "*" -j DROP "*) echo "iptables: simulated failure" >&2; exit 1 ;;
+esac
+exec $real_ipt "\$@"
+EOF
+chmod +x /failbin/iptables
+k3=CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC=
+if PATH="/failbin:$PATH" bash /kit/wg-setup.sh "$k3" blocked full >/tmp/out 2>&1 </dev/null; then
+  cat /tmp/out; fail "wg-setup.sh passed with a failed DROP rule"
+fi
+grep -q "СТОП: правило не добавилось: iptables -A TB-WG-IN .* -j DROP" /tmp/out || { cat /tmp/out; fail "wg-setup.sh did not name the failed rule"; }
+grep -q "правила туннеля не применились" /tmp/out || fail "wg-setup.sh did not report failed rules"
+grep -q "systemctl stop wg-quick@wg0" /tmp/out && fail "wg-setup.sh calls a tunnel that is down open"
+echo "ok: a failed DROP rule stops wg-setup.sh and names the rule"
+
+# The same failure while wg0 is up: the tunnel works without the denial, so the message says how to close it.
+/stub/systemctl start
+ip link show wg0 >/dev/null 2>&1 || fail "wg0 is down, the open tunnel case is not covered"
+if PATH="/failbin:$PATH" bash /kit/wg-setup.sh "$k3" blocked full >/tmp/out 2>&1 </dev/null; then
+  cat /tmp/out; fail "wg-setup.sh passed with a failed DROP rule on a running tunnel"
+fi
+grep -q "systemctl stop wg-quick@wg0" /tmp/out || { cat /tmp/out; fail "wg-setup.sh did not say how to close the open tunnel"; }
+/stub/systemctl stop
+echo "ok: a failed DROP rule on a running tunnel tells how to close it"
+
+# Занятая блокировка xtables (код 4 без -w) не должна валить настоящие правила.
+mkdir -p /waitbin
+cat >/waitbin/iptables <<EOF
+#!/bin/sh
+case " \$* " in
+  *" -w "*) ;;
+  *) echo "iptables: xtables lock busy" >&2; exit 4 ;;
+esac
+exec $real_ipt "\$@"
+EOF
+chmod +x /waitbin/iptables
+k4=DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD=
+if ! PATH="/waitbin:$PATH" bash /kit/wg-setup.sh "$k4" waiter full >/tmp/out 2>&1 </dev/null; then
+  cat /tmp/out; fail "wg-setup.sh fails while the xtables lock is busy"
+fi
+echo "ok: iptables rules wait for the xtables lock with -w"
 echo "wg-selftest: all checks passed"
 '

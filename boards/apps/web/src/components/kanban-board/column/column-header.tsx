@@ -34,20 +34,23 @@ export function ColumnHeader({
   const handleConfirmArchive = () => {
     if (disableCollectionActions || !column.isFinal || !project) return;
 
+    const archivedIds = new Set(column.tasks.map((task) => task.id));
+    for (const task of column.tasks) {
+      updateTask({
+        ...task,
+        status: "archived",
+      });
+    }
+
     const updatedProject = produce(project, (draft) => {
       const archivedColumn = draft?.columns?.find(
         (col) => col.id === column.id,
       );
       if (!archivedColumn) return;
 
-      for (const task of archivedColumn.tasks) {
-        updateTask({
-          ...task,
-          status: "archived",
-        });
-      }
-
-      archivedColumn.tasks = [];
+      archivedColumn.tasks = archivedColumn.tasks.filter(
+        (task) => !archivedIds.has(task.id),
+      );
     });
 
     setProject(updatedProject);

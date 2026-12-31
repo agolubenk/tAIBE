@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -9,13 +10,28 @@ import {
   readFileSync,
   rmSync,
   statSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { listCorpus } from "../../deploy/vps/mac/ssr-sync.mjs";
 
 const root = path.resolve(import.meta.dirname, "../..");
+const gitRun = (cwd, ...args) =>
+  spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...args], {
+    cwd,
+    encoding: "utf8",
+  });
+const shellFunction = (file, name) => {
+  const text = readFileSync(path.join(root, "deploy/vps", file), "utf8");
+  const start = text.indexOf(`${name}() {`);
+  assert.ok(start >= 0, `${file} has no ${name}()`);
+  const end = text.indexOf("\n}\n", start);
+  assert.ok(end > start, `${file}: ${name}() has no end`);
+  return text.slice(start, end + 3);
+};
 const entrypoint = readFileSync(
   path.join(root, "deploy/kaneo-entrypoint.sh"),
   "utf8",
@@ -312,6 +328,146 @@ test("install.sh keeps every VPS compose variable across an update", () => {
       keep.test(`${name}=value`),
       `${name} is dropped from .env when install.sh rewrites it`,
     );
+  }
+});
+
+// Runs the real write_files of install.sh against a temporary root.
+function writeFilesStand(prefix) {
+  const vps = path.join(root, "deploy/vps");
+  const dir = mkdtempSync(path.join(tmpdir(), prefix));
+  const here = path.join(dir, "bundle");
+  const target = path.join(dir, "root");
+  mkdirSync(here);
+  mkdirSync(target);
+  for (const name of [
+    "compose.yml",
+    "backup.sh",
+    "db-roles.sql",
+    "backup-key.sh",
+    "wg-setup.sh",
+    "wg-issue.sh",
+    "wg-psk.sh",
+    "mirror-setup.sh",
+    "mem-stats.sh",
+    "render-tls.sh",
+    "tls.conf.template",
+  ]) {
+    cpSync(path.join(vps, name), path.join(here, name));
+  }
+  const install = readFileSync(path.join(vps, "install.sh"), "utf8");
+  const functions = install.slice(
+    install.indexOf("log() {"),
+    install.indexOf("# The app's fixed address"),
+  );
+  const run = (tag, before = "") =>
+    spawnSync(
+      "bash",
+      [
+        "-c",
+        `set -euo pipefail
+ROOT="$1"; here="$2"; TB_TAG="$3"
+DOMAIN=t-boards.test; WG_ADDR=10.77.0.1; TLS_PORT=8443; LE_VOLUME=tb-test-le
+${functions}
+# CI is not root: the owner flags would fail, the files and modes stay real.
+install() {
+  local args=()
+  while [ $# -gt 0 ]; do
+    case "$1" in -o | -g) shift 2 ;; *) args+=("$1"); shift ;; esac
+  done
+  command install "\${args[@]}"
+}
+${before}
+write_files`,
+        "test",
+        target,
+        here,
+        tag,
+      ],
+      { encoding: "utf8" },
+    );
+  return {
+    run,
+    read: (name) => readFileSync(path.join(target, name), "utf8"),
+    write: (name, text) => writeFileSync(path.join(target, name), text),
+    remove: (name) => rmSync(path.join(target, name)),
+    mode: (name) => statSync(path.join(target, name)).mode & 0o777,
+    envFiles: () =>
+      readdirSync(target).filter((name) => name.startsWith(".env")),
+    cleanup: () => rmSync(dir, { recursive: true, force: true }),
+  };
+}
+
+test("install.sh keeps the previous release .env across a rerun of the same tag", () => {
+  const stand = writeFilesStand("tb-env-prev-");
+  try {
+    stand.write(
+      ".env",
+      "TB_IMAGE=t-boards:OLD\nTB_DOMAIN=t-boards.test\nTB_LE_VOLUME=tb-test-le\nNOTION_MIRROR_WORKSPACE_ID=ws-owner\n",
+    );
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const result = stand.run("NEW");
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(
+        stand.read(".env.prev").split("\n")[0],
+        "TB_IMAGE=t-boards:OLD",
+      );
+    }
+    assert.match(stand.read(".env"), /^TB_IMAGE=t-boards:NEW$/m);
+    assert.match(stand.read(".env"), /^NOTION_MIRROR_WORKSPACE_ID=ws-owner$/m);
+  } finally {
+    stand.cleanup();
+  }
+});
+
+test("install.sh takes the owner settings from .env.prev when .env is broken (OPS-162)", () => {
+  const stand = writeFilesStand("tb-env-broken-");
+  try {
+    const prev = "TB_IMAGE=t-boards:OLD\nNOTION_MIRROR_WORKSPACE_ID=ws-owner\n";
+    stand.write(".env.prev", prev);
+    for (const broken of ["", "TB_DOMAIN=t-boards.test\n", null]) {
+      if (broken === null) stand.remove(".env");
+      else stand.write(".env", broken);
+      const result = stand.run("NEW");
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /\.env\.prev/);
+      assert.match(stand.read(".env"), /^TB_IMAGE=t-boards:NEW$/m);
+      assert.match(
+        stand.read(".env"),
+        /^NOTION_MIRROR_WORKSPACE_ID=ws-owner$/m,
+      );
+      assert.equal(stand.read(".env.prev"), prev);
+      assert.equal(stand.mode(".env"), 0o600);
+      assert.deepEqual(stand.envFiles().sort(), [".env", ".env.prev"]);
+    }
+  } finally {
+    stand.cleanup();
+  }
+});
+
+test("install.sh leaves .env alone when the new one cannot be written whole (OPS-162)", () => {
+  const stand = writeFilesStand("tb-env-full-disk-");
+  try {
+    // The settings alone fit the limit below, the whole file does not. The last
+    // two are kept ones: the write used to end on a grep that succeeds, so an
+    // echo that failed before it went unnoticed.
+    const last =
+      "CLAUDE_MEM_WORKER_HOST=10.77.0.2\nCLAUDE_MEM_WORKER_PORT=37702\n";
+    const name = "NOTION_MIRROR_WORKSPACE_ID=";
+    const long = "x".repeat(8192 - 8 - name.length - last.length);
+    const env = `TB_IMAGE=t-boards:OLD\n${name}${long}\n${last}`;
+    stand.write(".env", env);
+    // A file size limit of 8 KiB stands in for a full disk. It starts after the
+    // copy to .env.prev, the last write before the new .env.
+    const result = stand.run(
+      "NEW",
+      `trap '' XFSZ
+cp() { command cp "$@"; ulimit -S -f 8; }`,
+    );
+    assert.equal(stand.read(".env"), env);
+    assert.notEqual(result.status, 0);
+    assert.deepEqual(stand.envFiles().sort(), [".env", ".env.prev"]);
+  } finally {
+    stand.cleanup();
   }
 });
 
@@ -629,6 +785,21 @@ test("the README Files table names every script the kit ships", () => {
   }
 });
 
+test("wg-setup.sh applies the rules before it syncs the live WireGuard peers", () => {
+  const text = readFileSync(path.join(root, "deploy/vps/wg-setup.sh"), "utf8");
+  // The branch that brings an active tunnel to the written config.
+  const start = text.indexOf('systemctl enable "wg-quick@$WG_IF"');
+  assert.ok(start > 0, "wg-setup.sh no longer enables wg-quick");
+  const live = text.slice(start);
+  const sync = live.indexOf('wg syncconf "$WG_IF"');
+  const rules = live.indexOf('"$RULES" up "$WG_IF"');
+  assert.ok(sync > 0, "wg-setup.sh no longer calls wg syncconf");
+  assert.ok(
+    rules > 0 && rules < sync,
+    "wg-setup.sh brings the peer up before it applies the rules: a full-profile device stays unrestricted between the two calls (OPS-159)",
+  );
+});
+
 test("WireGuard profiles take the mode from its route, so the full alias is restricted too", () => {
   const vps = path.join(root, "deploy/vps");
   for (const file of ["wg-setup.sh", "wg-issue.sh"]) {
@@ -650,6 +821,176 @@ test("WireGuard profiles take the mode from its route, so the full alias is rest
       `${file} overwrites the profile mode in $route with the routing table`,
     );
   }
+});
+
+test("backup.sh keeps the newest five pre-update dumps, drops old .part files and rolling dumps past their days (OPS-161)", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "tb-backup-prune-"));
+  try {
+    const now = Date.now();
+    const ago = (hours) => new Date(now - hours * 3600 * 1000);
+    const plant = (name, hours) => {
+      const file = path.join(dir, name);
+      writeFileSync(file, "PGDMP");
+      utimesSync(file, ago(hours), ago(hours));
+    };
+    const pre = (n) => `pre-abc123-2026122${n}-00000${n}.dump`;
+    // Seven pre-update dumps: pre(1) the oldest, pre(7) the newest by mtime.
+    for (let n = 1; n <= 7; n++) plant(pre(n), 8 - n);
+    plant("t-boards-20261225T000000Z.dump", 120); // past keep_days: gone
+    plant("t-boards-20261230T000000Z.dump", 0); // fresh: stays
+    plant("t-boards-20261229T000000Z.dump.part", 48); // interrupted a day ago: gone
+    plant("t-boards-20261230T010000Z.dump.part", 0); // being written: stays
+    plant("latest.dump", 0);
+
+    const prune = shellFunction("backup.sh", "prune_backups");
+    const result = spawnSync(
+      "sh",
+      ["-c", `${prune}\nprune_backups "$1"`, "prune", dir],
+      { encoding: "utf8" },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(readdirSync(dir).sort(), [
+      "latest.dump",
+      ...[3, 4, 5, 6, 7].map(pre),
+      "t-boards-20261230T000000Z.dump",
+      "t-boards-20261230T010000Z.dump.part",
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("wg-issue.sh drops a revoked device address from WG_MAC_SSH_FROM (OPS-161)", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "tb-wg-ssh-"));
+  const env = path.join(dir, ".env");
+  try {
+    const drop = shellFunction("wg-issue.sh", "drop_ssh_from");
+    const run = (ip) =>
+      spawnSync(
+        "bash",
+        [
+          "-c",
+          `set -u\nTB_ENV="$1"\n${drop}\ndrop_ssh_from "$2"`,
+          "t",
+          env,
+          ip,
+        ],
+        { encoding: "utf8" },
+      );
+    writeFileSync(
+      env,
+      "CLAUDE_MEM_WORKER_HOST=10.77.0.2\nWG_MAC_SSH_FROM=10.77.0.3 10.77.0.4 # phone\nOTHER=1\n",
+    );
+
+    const dropped = run("10.77.0.4");
+    assert.equal(dropped.status, 0, dropped.stderr);
+    assert.equal(
+      readFileSync(env, "utf8"),
+      "CLAUDE_MEM_WORKER_HOST=10.77.0.2\nWG_MAC_SSH_FROM=10.77.0.3 # phone\nOTHER=1\n",
+    );
+
+    // An address that is not in the list leaves the file alone.
+    const absent = run("10.77.0.5");
+    assert.notEqual(absent.status, 0);
+    assert.match(
+      readFileSync(env, "utf8"),
+      /^WG_MAC_SSH_FROM=10\.77\.0\.3 # phone$/m,
+    );
+
+    // The last address leaves the line empty, not a stale admission.
+    const last = run("10.77.0.3");
+    assert.equal(last.status, 0, last.stderr);
+    assert.match(readFileSync(env, "utf8"), /^WG_MAC_SSH_FROM= # phone$/m);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("wg-issue.sh leaves .env alone when the new one cannot be written (OPS-164)", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "tb-wg-ssh-full-"));
+  try {
+    const env = path.join(dir, ".env");
+    const text = `KEEP=${"x".repeat(16384)}\nWG_MAC_SSH_FROM=10.77.0.4\n`;
+    writeFileSync(env, text, { mode: 0o600 });
+    const drop = shellFunction("wg-issue.sh", "drop_ssh_from");
+    // A file size limit stands in for a full disk; the call sits in a condition,
+    // as in the script, where set -e does not stop a failed write.
+    const run = (limit) =>
+      spawnSync(
+        "bash",
+        [
+          "-c",
+          `set -euo pipefail\nTB_ENV="$1"\n${drop}\n${limit}\nrc=0; drop_ssh_from 10.77.0.4 || rc=$?; echo "rc=$rc"`,
+          "t",
+          env,
+        ],
+        { encoding: "utf8" },
+      );
+
+    const full = run("trap '' XFSZ; ulimit -S -f 4");
+    assert.equal(readFileSync(env, "utf8"), text);
+    assert.equal(full.stdout.trim(), "rc=2");
+    assert.deepEqual(readdirSync(dir), [".env"]);
+
+    const ok = run("");
+    assert.equal(ok.stdout.trim(), "rc=0", ok.stderr);
+    assert.match(readFileSync(env, "utf8"), /^WG_MAC_SSH_FROM=$/m);
+    assert.equal(statSync(env).mode & 0o777, 0o600);
+    assert.deepEqual(readdirSync(dir), [".env"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("ssr-sync.mjs lists the corpus from HEAD only, so a staged uncommitted file cannot stop the sync (OPS-161)", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "tb-ssr-head-"));
+  try {
+    assert.equal(gitRun(dir, "init", "-q").status, 0);
+    mkdirSync(path.join(dir, ".claude/rules"), { recursive: true });
+    writeFileSync(path.join(dir, ".claude/rules/base.md"), "# Правило\n");
+    assert.equal(gitRun(dir, "add", "-A").status, 0);
+    assert.equal(gitRun(dir, "commit", "-q", "-m", "base").status, 0);
+    writeFileSync(path.join(dir, ".claude/rules/staged.md"), "# Черновик\n");
+    assert.equal(gitRun(dir, "add", ".claude/rules/staged.md").status, 0);
+
+    assert.deepEqual(listCorpus(dir), [".claude/rules/base.md"]);
+
+    // A path removed from the index but still at HEAD comes with the commit, not the index.
+    assert.equal(
+      gitRun(dir, "rm", "-q", "--cached", ".claude/rules/base.md").status,
+      0,
+    );
+    assert.deepEqual(listCorpus(dir), [".claude/rules/base.md"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("selftest.sh checks both published ports and gives the app the product registry (OPS-161)", () => {
+  const selftest = readFileSync(
+    path.join(root, "deploy/vps/selftest.sh"),
+    "utf8",
+  );
+  assert.match(
+    selftest,
+    /for port in 5180 5181; do/,
+    "selftest.sh checks 5180 and 5181",
+  );
+  assert.match(
+    selftest,
+    /cp "\$instances"\/\*\.json "\$root\/instances\/"/,
+    "selftest.sh copies the instances/ registry into the kit",
+  );
+  assert.match(
+    selftest,
+    /instances\/ registry not found/,
+    "a missing registry fails with a clear line",
+  );
+  assert.match(
+    selftest,
+    /\/app\/instances/,
+    "selftest.sh proves the app sees the registry",
+  );
 });
 
 test("install.sh puts a foreign oq_net container back when an update is interrupted", () => {

@@ -13,7 +13,8 @@
 			"filter": "Filter"
 		},
 		"a11y": {
-			"toggleSidebar": "Toggle sidebar"
+			"toggleSidebar": "Toggle sidebar",
+			"toggleTheme": "Toggle theme"
 		},
 		"sidebar": {
 			"title": "Sidebar",
@@ -4819,6 +4820,7 @@
 		"pageTitle": "Public View",
 		"badge": "Public",
 		"readOnly": "Read-only",
+		"emptyColumn": "No tasks in {{column}}",
 		"error": {
 			"title": "Project Not Found",
 			"description": "This project doesn't exist or is not publicly accessible."

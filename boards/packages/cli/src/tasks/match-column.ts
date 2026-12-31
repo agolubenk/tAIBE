@@ -47,7 +47,7 @@ export function matchColumn<C extends ColumnRef>(
     columns.filter((column) => compactOf(column).includes(key)),
   );
   if (loose) return loose;
-  const targets = ALIASES[key];
+  const targets = Object.hasOwn(ALIASES, key) ? ALIASES[key] : undefined;
   if (!targets) return undefined;
   return only(
     columns.filter((column) =>

@@ -162,6 +162,18 @@ describe("sortTasks", () => {
     ).toEqual(["b", "d", "a", "c"]);
   });
 
+  it("ranks an unknown priority word as no priority", () => {
+    const tasks = [
+      task({ id: "a", priority: "constructor" }),
+      task({ id: "b", priority: "no-priority" }),
+    ];
+    expect(
+      sortTasks(tasks, { sortBy: "priority", sortOrder: "desc" }).map(
+        (item) => item.id,
+      ),
+    ).toEqual(["a", "b"]);
+  });
+
   it("puts tasks without a due date last when ascending, like the API", () => {
     const tasks = [
       task({ id: "a" }),

@@ -112,6 +112,7 @@ describe("mapPriority", () => {
     expect(mapPriority(4)).toBe("low");
     expect(mapPriority(null)).toBe("no-priority");
     expect(mapPriority(7)).toBe("no-priority");
+    expect(mapPriority("constructor" as unknown as number)).toBe("no-priority");
   });
 });
 

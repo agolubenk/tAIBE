@@ -71,6 +71,15 @@ describe("describeActivity", () => {
     ).toBe("changed priority from No priority to High");
   });
 
+  it("keeps unknown priority words, including prototype keys, as they are", () => {
+    expect(
+      summary({
+        type: "priority_changed",
+        eventData: { oldPriority: "constructor", newPriority: "toString" },
+      }),
+    ).toBe("changed priority from constructor to toString");
+  });
+
   it("describes assignments", () => {
     expect(
       summary({
