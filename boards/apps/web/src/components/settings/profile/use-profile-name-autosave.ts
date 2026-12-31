@@ -68,9 +68,8 @@ export function useProfileNameAutosave({
       try {
         await updateProfile({ name: nextName });
 
-        form.reset({ name: nextName }, { keepDirty: false });
+        form.reset({ name: nextName }, { keepValues: true });
         lastSavedRef.current = nextName;
-        queuedSaveRef.current = null;
 
         await refetchUser();
       } catch (error) {
@@ -91,6 +90,25 @@ export function useProfileNameAutosave({
     },
     [t, updateProfile, refetchUser, form],
   );
+
+  const saveNameRef = useRef(saveName);
+  const formRef = useRef(form);
+  saveNameRef.current = saveName;
+  formRef.current = form;
+
+  const flushPendingSave = useCallback(async () => {
+    if (debounceTimeoutRef.current) {
+      clearTimeout(debounceTimeoutRef.current);
+      debounceTimeoutRef.current = null;
+    }
+
+    const latest = formRef.current.getValues();
+    if (lastSavedRef.current === latest.name.trim()) return;
+
+    if (!(await formRef.current.trigger())) return;
+
+    await saveNameRef.current(latest);
+  }, []);
 
   const debouncedSave = useCallback(() => {
     if (debounceTimeoutRef.current) {
@@ -115,11 +133,9 @@ export function useProfileNameAutosave({
 
   useEffect(() => {
     return () => {
-      if (debounceTimeoutRef.current) {
-        clearTimeout(debounceTimeoutRef.current);
-      }
+      void flushPendingSave();
     };
-  }, []);
+  }, [flushPendingSave]);
 
   return form;
 }
