@@ -354,7 +354,7 @@ class NightTest(unittest.TestCase):
         verdicts = os.path.join(self.state, 'verdicts.jsonl')
         argv = ['run', '--target', 'all', '--cases', os.path.join(self.root, 'cases'), '--verdicts', verdicts,
                 '--worktree', '.', '--calibration-cases', os.path.join(self.root, 'cases/grill-task.jsonl'),
-                '--no-card', '--no-pr']
+                '--no-card', '--no-pr', '--judges', 'claude:claude-sonnet-5-5,claude:claude-haiku-5-5']
 
         def boom(*a, **k):
             raise RuntimeError('git fetch: no answer in 60 s')
