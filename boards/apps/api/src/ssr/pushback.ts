@@ -73,9 +73,16 @@ export type PushResult = {
 // push (TB-116), not once per GitHub call.
 type PushCall = PushTarget & { token: string };
 
+// TB-336: a hung GitHub call must not hold a push for Node's own fetch deadline.
+// The ref is PATCHed last, so a timeout before it leaves the branch untouched;
+// only a timed-out ref PATCH has an unknown outcome.
+const GITHUB_TIMEOUT_MS = 10_000;
+
 function github(call: PushCall, path: string, init: RequestInit = {}) {
+  const deadline = AbortSignal.timeout(GITHUB_TIMEOUT_MS);
   return fetch(`${API}${path}`, {
     ...init,
+    signal: init.signal ? AbortSignal.any([init.signal, deadline]) : deadline,
     headers: {
       Authorization: `Bearer ${call.token}`,
       Accept: "application/vnd.github+json",

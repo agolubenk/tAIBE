@@ -176,7 +176,7 @@ describe("owner queue deploy wiring", () => {
   it("hands OQ_PUBLIC_URL to the app and keeps it in .env", () => {
     expect(app).toBeDefined();
     expect(app).toContain(`OQ_PUBLIC_URL: $\{OQ_PUBLIC_URL:-}`);
-    const kept = install.match(/grep -E '([^']+)' "\$ROOT\/\.env\.prev"/)?.[1];
+    const kept = install.match(/grep -E '([^']+)' "\$env_src"/)?.[1];
     expect(kept).toBeDefined();
     expect(new RegExp(kept ?? "$^").test("OQ_PUBLIC_URL=https://q.test")).toBe(
       true,

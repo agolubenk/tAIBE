@@ -10,6 +10,7 @@ import { useWorkspacePermission } from "@/hooks/use-workspace-permission";
 import { cn } from "@/lib/cn";
 import debounce from "@/lib/debounce";
 import { stripLineBreaks } from "@/lib/strip-line-breaks";
+import { toast } from "@/lib/toast";
 import type Task from "@/types/task";
 
 type TaskTitleProps = {
@@ -61,9 +62,10 @@ export default function TaskTitle({ taskId, size = "md" }: TaskTitleProps) {
           });
         } catch (error) {
           console.error("Failed to update title:", error);
+          toast.error(t("tasks:detail.titleSaveFailed"));
         }
       }, 800),
-    [],
+    [t],
   );
 
   const title = form.watch("title");

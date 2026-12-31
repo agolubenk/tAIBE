@@ -1,6 +1,12 @@
 # M1 — продукт как сущность инстанса: `instances/<slug>.json` и команда `taibe products`
 
-> **Статус (2026-11-04):** 🔲 спека v1.3 на утверждение. Развилки Р1, Р2 решены владельцем 04.11 18:55
+> **Статус (2026-12-31):** ✅ сделано частично как OPS-25 Ф1 (сверено с `board-agents@2698109d6c`):
+> `instances/_shared.json`, `instances/hr-helper.json`, `instances/taibe.json` и `eval/nerve/products.py` с командами
+> `list`, `render [--check]`, `get <slug|default> <поле>`; `render --check` — шаг `eval-ci.yml`; тесты —
+> `eval/nerve/test_products.py`. Команд `add` и `check` нет (сужение OPS-25 — до третьего продукта); `eval/tools/taibe.py`
+> и `./taibe` не создавались. Построчные пометки — в правилах и приёмке ниже.
+>
+> **Статус на 04.11 (история):** 🔲 спека v1.3 на утверждение. Развилки Р1, Р2 решены владельцем 04.11 18:55
 > (`d-taibe-m1m2-0411`, «всё по рекомендации»): `instances/` — в git tAIBE, slug HR — `hr-helper`. Код M1
 > разблокирован. Фаза M1 дорожной карты
 > [`multi-product.md`](../plans/roadmap/multi-product.md). Сверено с кодом `board-agents@25d73636` и Mac владельца
@@ -50,6 +56,10 @@ tAIBE знает ровно один продукт. Всё, что относи
    `check`». С `--default` при fail `default_product` не меняется. `--offline` передаётся в `check`.
 4. `taibe products render [--check]` — собирает `eval/nerve/config.json`; `--check` только сравнивает.
 
+**Сверено 31.12.2026 (OPS-25 Ф1):** сделано `list` (`slug`, `active`, папка, репо, `*` у продукта по умолчанию) и
+`render [--check]`; `check` и `add` не сделаны. Команды — `python3 -I eval/nerve/products.py list|render|get`, а не
+`taibe products` (см. R-4).
+
 ## Модель
 
 | Файл | Что в нём | Кто пишет |
@@ -57,6 +67,7 @@ tAIBE знает ровно один продукт. Всё, что относи
 | `instances/<slug>.json` | поля продукта (список выше) + `slug`, `title` | человек или `products add` |
 | `instances/_shared.json` | поля Mac и аккаунта + `default_product` | человек |
 | `instances/schema.json` | JSON Schema обоих видов файлов | PR |
+| — | **не сделано:** файла `schema.json` нет — поля и роли проверяет `load()` в `eval/nerve/products.py` | — |
 | `eval/nerve/config.json` | **генерируется**: `_shared` ⊕ продукт по умолчанию, байт-в-байт равен нынешнему | только `render` |
 
 - **slug** — `^[a-z][a-z0-9-]{1,30}[a-z0-9]$`, неизменяем после `add`; HR → `hr-helper` (Р2, решено 04.11).
@@ -84,6 +95,9 @@ tAIBE знает ровно один продукт. Всё, что относи
 - **R-3.** `add` не трогает `default_product` без `--default`; не перезаписывает существующий slug.
 - **R-4.** Команды — только stdlib Python, `python3 -I eval/tools/taibe.py …`, плюс sh-обёртка `./taibe` в корне
   tAIBE. Обёртка ищет интерпретатор так же, как плист Нерва.
+  - **Сверено 31.12.2026 — заменено:** `eval/tools/taibe.py` и `./taibe` нет; команды живут в
+    `eval/nerve/products.py` (stdlib): `python3 -I eval/nerve/products.py list|render [--check]|get <slug|default> <поле>`.
+    `add` и `check` не сделаны (OPS-25).
 - **R-5.** Роли продукта ⊂ `eval/pipeline/genome/roles.json`; `path_roles`, `lens_roles`, `source_roles` ссылаются только
   на роли продукта.
 - **R-6.** `check` ничего не пишет и проверяет:
@@ -96,7 +110,12 @@ tAIBE знает ровно один продукт. Всё, что относи
     владельца сейчас SSL (ОШИБКИ #634, фикс — tAIBE #38). Fail — только когда сервер ответил, а доски нет;
   - `build.py --check` зелёный — только для продукта по умолчанию. Для остальных warn «`build.py --product` — M3»:
     в M1 сборщик видит один инстанс из `config.json`.
-- **R-7.** `render --check` — шаг в `eval-ci.yml` перед `build.py --check`.
+  - **Сверено 31.12.2026 — не сделано:** команды `check` нет. Часть проверок (поле не в своём файле, похожее на ключ,
+    дубль листа, slug, `default_product`, обязательные поля, роли, `queue.match`) выполняет `load()` в
+    `eval/nerve/products.py` при каждом запуске и в тестах `eval/nerve/test_products.py`; проверок папки, `product_tree`,
+    доски по сети и `build.py --check` нет.
+- **R-7.** `render --check` — шаг в `eval-ci.yml` перед `build.py --check`. **Сделано:** `.github/workflows/eval-ci.yml`
+  (`python3 -I eval/nerve/products.py render --check`, перед `build.py --check`).
 - **Сквозные инварианты:** снаружи ничего не меняется (PR, карточки, очередь, бот, Нерв, геномы); мёрж в
   `board-agents` прод не деплоит; основной checkout tAIBE получает изменения только по `git pull` владельца.
 - **Стоимость:**
@@ -110,9 +129,12 @@ tAIBE знает ровно один продукт. Всё, что относи
   `render` пуст. Байт-в-байт с `25d73636` — разовая проверка в отчёт PR M1, в checkout с полной историей:
   `git show 25d73636:eval/nerve/config.json | cmp - eval/nerve/config.json`. В CI её нет: checkout там мелкий
   (depth 1), `git show` по старому коммиту не работает. Постоянная проверка в CI — R-7.
-- **AC-2.** `python3 -I eval/pipeline/genome/build.py --check` → exit 0.
+  - **Сверено 31.12.2026 — заменено:** `python3 -I eval/nerve/products.py render --check` → exit 0 (и шаг в
+    `eval-ci.yml`); байт-в-байт — `test_products.py::RenderTest::test_config_is_rendered_byte_for_byte`.
+- **AC-2.** `python3 -I eval/pipeline/genome/build.py --check` → exit 0. **Сделано:** шаг в `eval-ci.yml` (в одном
+  блоке с тестами геномов).
 - **AC-3.** `./taibe products check hr-helper` на Mac владельца — без fail; warn только с объяснением (до tAIBE #38
-  это warn шага «доска» по SSL).
+  это warn шага «доска» по SSL). **Сверено 31.12.2026 — не сделано:** команды `check` нет.
 - **AC-4.** Негативы → exit 1 и строка с причиной:
   - чужая роль в `path_roles`;
   - slug `HR_Helper`;
@@ -120,13 +142,19 @@ tAIBE знает ровно один продукт. Всё, что относи
   - поле Mac в файле продукта;
   - строка `ghp_…` в файле;
   - один и тот же лист (`team.projects_root`) в `_shared` и в продукте.
+  - **Сверено 31.12.2026:** чужая роль, slug, поле Mac, строка-ключ и дубль листа — в `test_products.py`
+    (`ErrorsTest`); ручную правку `config.json` ловит `render --check` в CI.
 - **AC-5.** `add demo --dir <временная папка> --repo o/demo --from hr-helper --offline`, где папка — `git init`,
   `remote.origin.url` → `o/demo` и пустой `product_tree`. Итог: `list` показывает 2 продукта, отчёт `check` без
   fail (`build.py` — warn «M3»), `config.json` байт-в-байт прежний, `default_product` не изменился. `test_taibe.py`
   работает во временной копии `instances/`. На Mac после проверки `instances/demo.json` удаляется, и
   `git status --porcelain instances/` пуст: тестовые продукты в git не попадают.
+  - **Сверено 31.12.2026 — не сделано:** команды `add` нет (OPS-25).
 - **AC-6.** `python3 -I eval/nerve/test_nerve.py` и тесты геномов зелёные; новые тесты `test_taibe.py`
   покрывают AC-4 и AC-5 без сети.
+  - **Сверено 31.12.2026 — заменено:** тесты — `eval/nerve/test_products.py` (вместо `test_taibe.py`; прогоняются
+    `python3 -I -m unittest discover -s eval/nerve -p 'test_*.py'`, без сети, на временной копии `instances/`);
+    AC-5 не покрыт, потому что `add` нет.
 - **Откат:** revert PR; `config.json` байт-в-байт прежний (AC-1), данных M1 не переносит.
 
 ## Не входит

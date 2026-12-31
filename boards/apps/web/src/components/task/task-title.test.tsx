@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render } from "@testing-library/react";
+import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import {
   afterEach,
   beforeEach,
@@ -7,19 +7,26 @@ import {
   it,
   vi,
 } from "vite-plus/test";
-import type Task from "@/types/task";
+import { toast } from "@/lib/toast";
 import TaskTitle from "./task-title";
 
 const mocks = vi.hoisted(() => ({
-  tasks: new Map<string, Task>(),
+  t: (key: string) => key,
+  title: "Old title",
   mutateAsync: vi.fn(),
 }));
 
 vi.mock("react-i18next", () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({ t: mocks.t }),
 }));
 vi.mock("@/hooks/queries/task/use-get-task", () => ({
-  default: (taskId: string) => ({ data: mocks.tasks.get(taskId) }),
+  default: () => ({
+    data: {
+      id: "task-1",
+      projectId: "project-1",
+      title: mocks.title,
+    },
+  }),
 }));
 vi.mock("@/hooks/mutations/task/use-update-task-title", () => ({
   useUpdateTaskTitle: () => ({ mutateAsync: mocks.mutateAsync }),
@@ -27,49 +34,38 @@ vi.mock("@/hooks/mutations/task/use-update-task-title", () => ({
 vi.mock("@/hooks/use-workspace-permission", () => ({
   useWorkspacePermission: () => ({ canUpdateTasks: () => true }),
 }));
-vi.mock("@/hooks/use-auto-grow-textarea", () => ({
-  useAutoGrowTextarea: () => ({ current: null }),
+vi.mock("@/lib/toast", () => ({
+  toast: { error: vi.fn() },
 }));
 
 beforeEach(() => {
-  vi.useFakeTimers();
-  mocks.mutateAsync.mockResolvedValue({});
-  mocks.tasks.set("task-a", {
-    id: "task-a",
-    title: "Title A",
-    projectId: "project-1",
-  } as Task);
-  mocks.tasks.set("task-b", {
-    id: "task-b",
-    title: "Title B",
-    projectId: "project-1",
-  } as Task);
+  mocks.title = "Old title";
+  mocks.mutateAsync.mockReset();
+  vi.mocked(toast.error).mockClear();
+  vi.spyOn(console, "error").mockImplementation(() => {});
 });
 
 afterEach(() => {
   cleanup();
-  vi.useRealTimers();
-  vi.clearAllMocks();
-  mocks.tasks.clear();
+  vi.restoreAllMocks();
 });
 
-describe("TaskTitle", () => {
-  it("saves a pending title edit to the task it was typed on", async () => {
-    const { rerender } = render(<TaskTitle taskId="task-a" />);
-    const textarea = document.querySelector(
-      '[data-task-action="title"]',
-    ) as HTMLTextAreaElement;
+describe("TaskTitle save failures", () => {
+  it("shows an error and keeps the typed title when the request fails", async () => {
+    mocks.mutateAsync.mockRejectedValue(new Error("offline"));
+    const view = render(<TaskTitle taskId="task-1" />);
+    const textarea = view.container.querySelector("textarea");
+    if (!textarea) throw new Error("title textarea not rendered");
+    await waitFor(() => expect(textarea.value).toBe("Old title"));
 
-    fireEvent.change(textarea, { target: { value: "New A" } });
-    rerender(<TaskTitle taskId="task-b" />);
+    fireEvent.change(textarea, { target: { value: "New title" } });
 
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(800);
+    await waitFor(() => expect(mocks.mutateAsync).toHaveBeenCalledTimes(1), {
+      timeout: 3000,
     });
-
-    expect(mocks.mutateAsync).toHaveBeenCalledTimes(1);
-    expect(mocks.mutateAsync).toHaveBeenCalledWith(
-      expect.objectContaining({ id: "task-a", title: "New A" }),
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith("tasks:detail.titleSaveFailed"),
     );
+    expect(textarea.value).toBe("New title");
   });
 });

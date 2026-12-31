@@ -8,7 +8,8 @@
 TARGET_REPO_STRUCTURE.md. `--all` — весь репозиторий, включая комментарии в коде. Строки с явным указателем на
 историю (git log/show, «удалён», «git-история») пропускаются: они намеренно называют прежний путь. Содержимое
 блоков кода (``` / ~~~) не проверяется: ссылка или путь в примере — не ссылка документа; Markdown-ссылка внутри
-инлайн-кода (`[x](path)`) тоже пример, а не ссылка (упоминания путей в инлайн-коде проверяются как обычно).
+инлайн-кода (`[x](path)`) тоже пример, а не ссылка, а экранированная скобка (`\\[x](path)`) — обычный текст
+(упоминания путей в инлайн-коде проверяются как обычно).
 
 Существующим считается только файл в индексе git: ссылка на созданный, но не добавленный файл — висячая (так
 её и поймает CI). `--include-untracked` — черновой режим, пока новые файлы ещё не в `git add`.
@@ -38,7 +39,8 @@ BINARY = re.compile(r"\.(png|jpe?g|gif|webp|ico|mp4|mov|pdf|zip|gz|woff2?|ttf|ot
                     r"|sqlite|svg|kt|kts|swift)$", re.I)
 DOC_LAYER = re.compile(r"^(docs/|process/|\.claude/|\.continue/rules/)|(^|/)(CLAUDE|AGENTS)\.md$"
                        r"|^(README|TARGET_REPO_STRUCTURE)\.md$")
-LINK_RE = re.compile(r'\]\((<[^>]+>|[^)\s]+)(?:\s+"[^"]*")?\)|(?:href|src)="([^"]+)"')
+LINK_RE = re.compile(r'(?<!\\)(!?)\[((?:\\.|[^\[\]\\]|\[(?:\\.|[^\[\]\\])*\])*)\]\(\s*(<[^>]+>|[^)\s]+)'
+                     r'''(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)|(?:href|src)="([^"]+)"''')
 REF_LINK_RE = re.compile(r'^[ \t]{0,3}\[[^\]\n]+\]:[ \t]*<?([^\s>]+)>?', re.M)
 MENTION_RE = re.compile(r"(?<![A-Za-z0-9_\-.:/])(?:\.{1,2}/)*((?:docs|process)/[A-Za-z0-9_\-./&%]*[A-Za-z0-9_\-/])"
                         r"(?:#([\w\-%]+))?")
@@ -73,12 +75,14 @@ def visible(text):
     return "\n".join(out)
 
 
+INLINE_CODE_RE = re.compile(r"(?<!\\)(?<!`)(`+)(?!`)(?:[^\n]|\n(?!\s*\n))+?(?<!`)\1(?!`)")
+
+
 def without_inline_code(text):
-    """Маска инлайн-кода (`…`): `[x](path)` внутри не — пример, а не ссылка; номера строк не сдвигаются."""
+    """Маска инлайн-кода (`…`): `[x](path)` внутри не — пример, а не ссылка; номера строк не сдвигаются.
+    Пара кавычек ищется внутри одного абзаца; экранированная обратной косой чертой кавычка код не открывает."""
     chars = list(text)
-    for m in re.finditer(r"(`+).+?\1", text, re.S):
-        if "\n\n" in m.group(0):
-            continue
+    for m in INLINE_CODE_RE.finditer(text):
         for i in range(m.start(), m.end()):
             if chars[i] != "\n":
                 chars[i] = " "
@@ -159,7 +163,8 @@ def main():
 
         if f.endswith((".md", ".mdc", ".html")):
             links_text = without_inline_code(text)
-            targets = [(m.group(1) or m.group(2), m.start()) for m in LINK_RE.finditer(links_text)]
+            targets = [(m.group(3) or m.group(4), m.start(3) if m.group(3) else m.start(4))
+                       for m in LINK_RE.finditer(links_text)]
             if f.endswith(".md"):  # ссылки-сноски: `[текст][ref]` + определяется `[ref]: path`
                 targets += [(m.group(1), m.start()) for m in REF_LINK_RE.finditer(links_text)]
             for target, pos in targets:
