@@ -5,6 +5,7 @@ use super::storage::{final_path, free_bytes, list_disk, remove_quiet, tmp_path};
 use super::store::{all_file_rows, delete_rows, load_docs, mark_expired, FileRow};
 use super::config;
 use crate::store::Store;
+use crate::write::WriteError;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -49,18 +50,46 @@ fn closed_at(item: &(i64, Value), check: Option<&(i64, Value)>) -> Option<i64> {
 
 pub fn sweep_files(store: &Store, now: i64) -> SweepReport {
     let cfg = config();
-    let dir = cfg.dir.clone();
-    let mut report = SweepReport { tmp_removed: sweep_tmp(&dir, now), ..Default::default() };
+    let mut report = SweepReport { tmp_removed: sweep_tmp(&cfg.dir, now), ..Default::default() };
+    if let Err(e) = sweep_rows(store, now, &cfg, &mut report) {
+        eprintln!(
+            "[queue-rust][files] уборка остановлена на чтении базы, строки и файлы не тронуты: {}",
+            e.message
+        );
+    }
+    let main_bytes: u64 = list_disk(&cfg.dir, "").iter().map(|f| f.size).sum();
+    let tmp_bytes: u64 = list_disk(&cfg.dir, "tmp").iter().map(|f| f.size).sum();
+    let left = main_bytes + tmp_bytes;
+    report.used_bytes = left;
+    let free = free_bytes(&cfg.dir).unwrap_or(u64::MAX);
+    let limit = cfg.total_cap_bytes.min(left.saturating_add(free));
+    report.warn = (left as f64) >= (limit as f64) * 0.8;
+    if report.warn {
+        eprintln!(
+            "[queue-rust][files] вложения занимают {} МБ — больше 80 % доступного",
+            left / 1024 / 1024
+        );
+    }
+    report
+}
+
+fn load_all_rows(store: &Store) -> Result<Vec<FileRow>, WriteError> {
     let mut rows: Vec<FileRow> = Vec::new();
     let mut after = String::new();
     loop {
-        let page = all_file_rows(store, &after).unwrap_or_default();
+        let page = all_file_rows(store, &after)?;
         if page.is_empty() {
             break;
         }
         after = page.last().map(|r| r.id.clone()).unwrap_or_default();
         rows.extend(page);
     }
+    Ok(rows)
+}
+
+fn sweep_rows(store: &Store, now: i64, cfg: &super::FileCfg, report: &mut SweepReport) -> Result<(), WriteError> {
+    let dir = cfg.dir.clone();
+    let rows = load_all_rows(store)?;
     let mut item_ids: Vec<String> = Vec::new();
     let mut seen_items: HashSet<String> = HashSet::new();
     for r in &rows {
@@ -68,8 +97,8 @@ pub fn sweep_files(store: &Store, now: i64) -> SweepReport {
             item_ids.push(r.item_id.clone());
         }
     }
-    let items = load_docs(store, "items", &item_ids);
-    let checks = load_docs(store, "checks", &item_ids);
+    let items = load_docs(store, "items", &item_ids)?;
+    let checks = load_docs(store, "checks", &item_ids)?;
     let disk_map: HashMap<String, super::storage::DiskFile> = list_disk(&dir, "").into_iter().map(|f| (f.name.clone(), f)).collect();
 
     let mut drop_rows: Vec<FileRow> = Vec::new();
@@ -116,15 +145,25 @@ pub fn sweep_files(store: &Store, now: i64) -> SweepReport {
 
     let drop_ids: Vec<String> = drop_rows.iter().map(|r| r.id.clone()).collect();
     let expire_ids: Vec<String> = expire.iter().map(|r| r.id.clone()).collect();
-    let _ = delete_rows(store, &drop_ids);
+    let mut gone: HashSet<String> = HashSet::new();
+    if !drop_ids.is_empty() {
+        match delete_rows(store, &drop_ids) {
+            Ok(ids) => gone.extend(ids),
+            Err(e) => eprintln!("[queue-rust][files] строки-сироты не удалены, файлы оставлены: {}", e.message),
+        }
+    }
     if !expire_ids.is_empty() {
-        let _ = mark_expired(store, &expire_ids, now);
+        match mark_expired(store, &expire_ids, now) {
+            Ok(()) => gone.extend(expire_ids.iter().cloned()),
+            Err(e) => eprintln!("[queue-rust][files] просроченные строки не отмечены, файлы оставлены: {}", e.message),
+        }
     }
     for r in drop_rows.iter().chain(expire.iter()) {
-        remove_quiet(&final_path(&dir, &r.id));
+        if gone.contains(&r.id) {
+            remove_quiet(&final_path(&dir, &r.id));
+        }
     }
 
-    let gone: HashSet<String> = drop_rows.iter().chain(expire.iter()).map(|r| r.id.clone()).collect();
     let known: HashSet<String> = rows
         .iter()
         .filter(|r| r.deleted_at.is_none() && !gone.contains(&r.id))
@@ -137,19 +176,5 @@ pub fn sweep_files(store: &Store, now: i64) -> SweepReport {
             report.orphan_files += 1;
         }
     }
-
-    let main_bytes: u64 = list_disk(&dir, "").iter().map(|f| f.size).sum();
-    let tmp_bytes: u64 = list_disk(&dir, "tmp").iter().map(|f| f.size).sum();
-    let left = main_bytes + tmp_bytes;
-    report.used_bytes = left;
-    let free = free_bytes(&dir).unwrap_or(u64::MAX);
-    let limit = cfg.total_cap_bytes.min(left.saturating_add(free));
-    report.warn = (left as f64) >= (limit as f64) * 0.8;
-    if report.warn {
-        eprintln!(
-            "[queue-rust][files] вложения занимают {} МБ — больше 80 % доступного",
-            left / 1024 / 1024
-        );
-    }
-    report
+    Ok(())
 }

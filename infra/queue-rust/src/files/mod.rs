@@ -1122,6 +1122,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sweep_stops_on_db_read_error_and_keeps_live_files() {
+        let env = setup_env(&[]);
+        let db = temp_db();
+        let state = state_of(&db);
+        add_token(&db, "owner", "oq_owner", "owner", "[\"hr-helper\"]");
+        add_item(&db, "i-open", true, false);
+        let r = upload(State(state.clone()), upload_req("oq_owner", "i-open", PNG, "keep.png")).await;
+        let (_, j) = body_json(r).await;
+        let keep_id = j["file"]["id"].as_str().unwrap().to_string();
+        let old_time = SystemTime::now() - Duration::from_secs(2 * 86_400);
+        let f = std::fs::OpenOptions::new().write(true).open(env.dir.join(&keep_id)).unwrap();
+        f.set_modified(old_time).unwrap();
+        {
+            let conn = Connection::open(&db).unwrap();
+            let old_created = now_ms() - 95 * 86_400_000;
+            conn.execute("update oq_files set created_at = ?1", rusqlite::params![old_created]).unwrap();
+            conn.execute("alter table oq_files rename to oq_files_gone", []).unwrap();
+        }
+        let report = sweep::sweep_files(&state.store, now_ms());
+        assert_eq!(report.expired + report.orphan_rows + report.orphan_files, 0, "report: {report:?}");
+        assert!(env.dir.join(&keep_id).exists(), "файл удалён, когда строки oq_files не прочитались");
+
+        {
+            let conn = Connection::open(&db).unwrap();
+            conn.execute("alter table oq_files_gone rename to oq_files", []).unwrap();
+            conn.execute("alter table oq_docs rename to oq_docs_gone", []).unwrap();
+        }
+        let report = sweep::sweep_files(&state.store, now_ms());
+        assert_eq!(report.expired + report.orphan_rows + report.orphan_files, 0, "report: {report:?}");
+        assert!(env.dir.join(&keep_id).exists(), "файл удалён, когда документы oq_docs не прочитались");
+        let conn = Connection::open(&db).unwrap();
+        let deleted_at: Option<i64> = conn
+            .query_row("select deleted_at from oq_files where id = ?1", [&keep_id], |r| r.get(0))
+            .unwrap();
+        assert!(deleted_at.is_none());
+    }
+
+    #[tokio::test]
     async fn sweep_expires_old_closed_cleans_tmp_and_orphans_and_delete_item_hook() {
         let env = setup_env(&[]);
         let db = temp_db();

@@ -688,7 +688,11 @@ pub fn all_file_rows(store: &Store, after_id: &str) -> Result<Vec<FileRow>, Writ
             let sql = format!("select {COLS} from oq_files where id > ?1 order by id asc limit 500");
             let mut stmt = conn.prepare(&sql).map_err(db_err)?;
             let rows = stmt.query_map([after_id], row_from_sqlite).map_err(db_err)?;
-            Ok(rows.filter_map(Result::ok).collect())
+            let mut out = Vec::new();
+            for r in rows {
+                out.push(r.map_err(db_err)?);
+            }
+            Ok(out)
         }
         Conn::Pg { client, .. } => {
             let sql = format!("select {COLS} from oq.files where id > $1 order by id asc limit 500");
@@ -698,10 +702,11 @@ pub fn all_file_rows(store: &Store, after_id: &str) -> Result<Vec<FileRow>, Writ
     }
 }
 
-/// Документы коллекции для уборки: id → (updated_at, data).
-pub fn load_docs(store: &Store, collection: &str, ids: &[String]) -> HashMap<String, (i64, Value)> {
+/// Документы коллекции для уборки: id → (updated_at, data). Ошибка чтения — Err, а не пустая карта:
+/// иначе вызывающий примет живые документы за отсутствующие.
+pub fn load_docs(store: &Store, collection: &str, ids: &[String]) -> Result<HashMap<String, (i64, Value)>, WriteError> {
     let mut out = HashMap::new();
-    let Ok(mut conn) = store.connect_ro() else { return out };
+    let mut conn = store.connect_ro()?;
     for chunk in ids.chunks(200) {
         match &mut conn {
             Conn::Sqlite { conn, .. } => {
@@ -709,16 +714,16 @@ pub fn load_docs(store: &Store, collection: &str, ids: &[String]) -> HashMap<Str
                 let sql = format!(
                     "select id, updated_at, data_json from oq_docs where collection = ? and id in ({ph})"
                 );
-                let Ok(mut stmt) = conn.prepare(&sql) else { continue };
+                let mut stmt = conn.prepare(&sql).map_err(db_err)?;
                 let mut params: Vec<SqlValue> = vec![SqlValue::Text(collection.to_string())];
                 params.extend(chunk.iter().map(|id| SqlValue::Text(id.clone())));
-                let collected: Vec<(String, i64, String)> = match stmt.query_map(rusqlite::params_from_iter(params), |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?))
-                }) {
-                    Ok(rows) => rows.filter_map(Result::ok).collect(),
-                    Err(_) => Vec::new(),
-                };
-                for (id, updated_at, data_json) in collected {
+                let mut rows = stmt
+                    .query_map(rusqlite::params_from_iter(params), |r| {
+                        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?))
+                    })
+                    .map_err(db_err)?;
+                while let Some(row) = rows.next() {
+                    let (id, updated_at, data_json) = row.map_err(db_err)?;
                     let data = serde_json::from_str(&data_json).unwrap_or_else(|_| serde_json::json!({}));
                     out.insert(id, (updated_at, data));
                 }
@@ -731,19 +736,18 @@ pub fn load_docs(store: &Store, collection: &str, ids: &[String]) -> HashMap<Str
                     params.push(Box::new(id.clone()));
                 }
                 let pref: Vec<&(dyn postgres::types::ToSql + Sync)> = params.iter().map(|p| p.as_ref()).collect();
-                if let Ok(rows) = client.query(&sql, &pref) {
-                    for r in rows {
-                        let id: String = r.get(0);
-                        let updated_at: i64 = r.get(1);
-                        let data_json: String = r.get(2);
-                        let data = serde_json::from_str(&data_json).unwrap_or_else(|_| serde_json::json!({}));
-                        out.insert(id, (updated_at, data));
-                    }
+                let rows = client.query(&sql, &pref).map_err(db_err)?;
+                for r in rows {
+                    let id: String = r.get(0);
+                    let updated_at: i64 = r.get(1);
+                    let data_json: String = r.get(2);
+                    let data = serde_json::from_str(&data_json).unwrap_or_else(|_| serde_json::json!({}));
+                    out.insert(id, (updated_at, data));
                 }
             }
         }
     }
-    out
+    Ok(out)
 }
 
 /// Для сводки: пункты и их продукты (только чтение) — не используется напрямую, но удобно в тестах.
