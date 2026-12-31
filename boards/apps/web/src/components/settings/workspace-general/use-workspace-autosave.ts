@@ -33,6 +33,7 @@ export function useWorkspaceAutosave({
   const isSavingRef = useRef(false);
   const queuedSaveRef = useRef<WorkspaceFormValues | null>(null);
   const lastSavedRef = useRef<NormalizedWorkspaceValues | null>(null);
+  const activeWorkspaceIdRef = useRef(workspaceId);
 
   const form = useForm<WorkspaceFormValues>({
     resolver: standardSchemaResolver(schema),
@@ -43,17 +44,30 @@ export function useWorkspaceAutosave({
   useEffect(() => {
     if (!workspaceId) return;
 
+    const workspaceChanged = activeWorkspaceIdRef.current !== workspaceId;
+    activeWorkspaceIdRef.current = workspaceId;
+
+    if (workspaceChanged && debounceTimeoutRef.current) {
+      clearTimeout(debounceTimeoutRef.current);
+      debounceTimeoutRef.current = null;
+      queuedSaveRef.current = null;
+    }
+
     const nextValues = { name: name || "", description };
     lastSavedRef.current = normalizeWorkspaceValues(nextValues);
 
-    if (!form.formState.isDirty) {
-      form.reset(nextValues);
+    if (workspaceChanged || !form.formState.isDirty) {
+      form.reset(nextValues, {
+        keepDirty: false,
+        keepTouched: false,
+        keepIsValid: true,
+      });
     }
   }, [workspaceId, name, description, form]);
 
   const saveWorkspace = useCallback(
     async (data: WorkspaceFormValues) => {
-      if (!workspaceId) return;
+      if (!workspaceId || activeWorkspaceIdRef.current !== workspaceId) return;
 
       const normalizedData = normalizeWorkspaceValues(data);
       const nameChanged = lastSavedRef.current?.name !== normalizedData.name;
@@ -77,6 +91,8 @@ export function useWorkspaceAutosave({
             ? { description: normalizedData.description }
             : {}),
         });
+
+        if (activeWorkspaceIdRef.current !== workspaceId) return;
 
         form.reset(normalizedData, { keepDirty: false });
         lastSavedRef.current = normalizedData;

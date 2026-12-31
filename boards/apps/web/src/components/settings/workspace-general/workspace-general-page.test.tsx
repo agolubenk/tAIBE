@@ -21,6 +21,17 @@ const m = vi.hoisted(() => ({
   error: vi.fn(),
   isOwner: true,
   canDelete: true,
+  workspace: {
+    id: "w1",
+    name: "Studio",
+    description: "",
+    metadata: null,
+  } as {
+    id: string;
+    name: string;
+    description: string;
+    metadata: null;
+  },
   members: [] as Array<{
     id: string;
     role: string;
@@ -41,9 +52,7 @@ vi.mock("@/components/providers/auth-provider/hooks/use-auth", () => ({
   default: () => ({ user: { id: "u1" } }),
 }));
 vi.mock("@/hooks/queries/workspace/use-active-workspace", () => ({
-  default: () => ({
-    data: { id: "w1", name: "Studio", description: "", metadata: null },
-  }),
+  default: () => ({ data: m.workspace }),
 }));
 vi.mock("@/hooks/queries/workspace/use-get-full-workspace", () => ({
   default: () => ({ data: { members: m.members } }),
@@ -83,6 +92,7 @@ describe("WorkspaceGeneralPage", () => {
     m.update.mockResolvedValue(undefined);
     m.isOwner = true;
     m.canDelete = true;
+    m.workspace = { id: "w1", name: "Studio", description: "", metadata: null };
     m.members = [owner];
   });
 
@@ -138,5 +148,27 @@ describe("WorkspaceGeneralPage", () => {
       { timeout: 3000 },
     );
     expect(m.success).not.toHaveBeenCalled();
+  });
+
+  it("drops unsaved fields when the active workspace changes", async () => {
+    const { rerender } = render(<WorkspaceGeneralPage />);
+    const nameInput = screen.getByLabelText(
+      "settings:workspaceGeneral.nameLabel",
+    ) as HTMLInputElement;
+
+    expect(nameInput.value).toBe("Studio");
+    fireEvent.change(nameInput, { target: { value: "Studio North" } });
+
+    m.workspace = {
+      id: "w2",
+      name: "Other",
+      description: "",
+      metadata: null,
+    };
+    rerender(<WorkspaceGeneralPage />);
+
+    await waitFor(() => expect(nameInput.value).toBe("Other"));
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    expect(m.update).not.toHaveBeenCalled();
   });
 });
