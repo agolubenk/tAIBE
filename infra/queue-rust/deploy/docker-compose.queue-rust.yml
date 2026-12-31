@@ -30,6 +30,13 @@ services:
     tmpfs:
       - /tmp
     restart: unless-stopped
+    healthcheck:
+      # Образный --healthcheck (/healthz проверяет БД) падает при недоступной базе; проверяем живой TCP-порт процесса.
+      test: ['CMD', '/usr/bin/bash', '-c', 'exec 3<>/dev/tcp/127.0.0.1/8798']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
     # Память: 28.12 контейнер убит OOM-киллером на потолке 128m (RSS 127/128, пик 128/128, swap 1 МБ).
     # 384m — как у redis-queue, у ops-console 512m; memswap_limit 512m = 384m памяти + 128m swap-подушки.
     deploy:

@@ -46,6 +46,13 @@ describe("getTaskPath", () => {
         taskNumber: 42,
       }),
     ).toBe(full);
+    expect(
+      getTaskPath({
+        ...base,
+        workspace: { id: "ws-1", slug: "account" },
+        taskNumber: 42,
+      }),
+    ).toBe(full);
   });
 
   it("keeps the full dashboard path without a number or unique project key", () => {

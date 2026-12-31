@@ -120,11 +120,29 @@ def _labels(names) -> list[dict]:
     return [{"name": n} for n in names or [] if isinstance(n, str)]
 
 
+def _mr_sha(mr: dict) -> str:
+    sha = mr.get("sha")
+    if isinstance(sha, str) and sha:
+        return sha
+    refs = mr.get("diff_refs")
+    if isinstance(refs, dict):
+        head = refs.get("head_sha")
+        if isinstance(head, str):
+            return head
+    return ""
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 class GitLab:
     def __init__(self, base_url: str, token: str, timeout: float = 30):
         self.base_url = base_url.rstrip("/")
         self.token = token
         self.timeout = timeout
+        self._opener = urllib.request.build_opener(_NoRedirect)
 
     def call(self, path: str, params=None) -> object:
         url = f"{self.base_url}/api/v4{path}"
@@ -136,7 +154,7 @@ class GitLab:
         if self.token:
             req.add_header("PRIVATE-TOKEN", self.token)
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with self._opener.open(req, timeout=self.timeout) as resp:
                 raw = resp.read(MAX_RESPONSE + 1)
         except urllib.error.HTTPError as e:
             body = e.read(512)
@@ -173,7 +191,7 @@ class GitLab:
         if data is not None:
             req.add_header("Content-Type", "application/json")
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            with self._opener.open(req, timeout=self.timeout) as resp:
                 raw = resp.read(MAX_RESPONSE + 1)
         except urllib.error.HTTPError as e:
             body = e.read(512)
@@ -416,7 +434,7 @@ def _pr_json(ctx: Context, project: dict, mr: dict, wanted: list[str], pipeline_
     if "headRefName" in wanted:
         data["headRefName"] = mr.get("source_branch") or ""
     if "headRefOid" in wanted:
-        data["headRefOid"] = mr.get("sha") or (mr.get("diff_refs") or {}).get("head_sha") or ""
+        data["headRefOid"] = _mr_sha(mr)
     if "baseRefName" in wanted:
         data["baseRefName"] = mr.get("target_branch") or ""
     if "url" in wanted:
@@ -434,7 +452,7 @@ def _pr_json(ctx: Context, project: dict, mr: dict, wanted: list[str], pipeline_
     if "files" in wanted:
         data["files"] = _mr_files(ctx, pid, iid)
     if "statusCheckRollup" in wanted:
-        data["statusCheckRollup"] = _check_runs(ctx, pid, mr.get("sha") or "", pipeline_cache)
+        data["statusCheckRollup"] = _check_runs(ctx, pid, _mr_sha(mr), pipeline_cache)
     if "mergeable" in wanted or "mergeStateStatus" in wanted:
         mergeable, state_status = _mergeable(mr)
         if "mergeable" in wanted:
@@ -620,7 +638,7 @@ def cmd_pr(args) -> int:
         return 0
     if args.pr_cmd == "checks":
         mr = _resolve_mr(ctx, pid, args.number)
-        rollup = _check_runs(ctx, pid, mr.get("sha") or "", pipeline_cache)
+        rollup = _check_runs(ctx, pid, _mr_sha(mr), pipeline_cache)
         items = []
         for check in rollup:
             conclusion = check.get("conclusion")
@@ -785,7 +803,8 @@ def _policy_merge_status(base_url: str, project: str, iid: int) -> tuple[bool, s
     url = (f"{base_url.rstrip('/')}/merge-status?project={urllib.parse.quote(project, safe='')}"
            f"&mr={iid}")
     try:
-        with urllib.request.urlopen(url, timeout=15) as resp:
+        opener = urllib.request.build_opener(_NoRedirect)
+        with opener.open(url, timeout=15) as resp:
             body = json.loads(resp.read(1 << 20).decode("utf-8") or "{}")
     except (urllib.error.URLError, OSError, ValueError, UnicodeDecodeError):
         raise ShimError("policy server unreachable: set FORGE_POLICY_URL correctly or unset it")
@@ -801,7 +820,7 @@ def _policy_merge_status(base_url: str, project: str, iid: int) -> tuple[bool, s
 def _pr_merge(ctx: Context, pid: int, project: dict, args) -> int:
     mr = _resolve_mr(ctx, pid, args.number)
     iid = mr["iid"]
-    head_sha = mr.get("sha") or ""
+    head_sha = _mr_sha(mr)
     expected = (args.match_head_commit or "").strip()
     if expected:
         match = expected.lower()
@@ -820,12 +839,11 @@ def _pr_merge(ctx: Context, pid: int, project: dict, args) -> int:
         payload["squash"] = True
     if args.delete_branch:
         payload["should_remove_source_branch"] = True
-    message = (args.subject or args.body or "").strip()
+    subject = (args.subject or "").strip()
+    body = (args.body or "").strip()
+    message = f"{subject}\n\n{body}" if subject and body else (subject or body)
     if message:
-        key = "squash_commit_message" if args.squash else "merge_commit_message"
-        payload[key] = message
-        if args.subject:
-            payload["merge_commit_message"] = args.subject
+        payload["squash_commit_message" if args.squash else "merge_commit_message"] = message
     merged = ctx.gitlab.write("PUT", f"/projects/{pid}/merge_requests/{iid}/merge", payload)
     if not isinstance(merged, dict) or merged.get("state") != "merged":
         state = merged.get("state") if isinstance(merged, dict) else "?"
@@ -998,7 +1016,7 @@ def _pull_rest(project: dict, mr: dict) -> dict:
         "created_at": _iso(mr.get("created_at")),
         "updated_at": _iso(mr.get("updated_at")),
         "html_url": _mr_url(project, mr),
-        "head": {"ref": mr.get("source_branch") or "", "sha": mr.get("sha") or ""},
+        "head": {"ref": mr.get("source_branch") or "", "sha": _mr_sha(mr)},
         "base": {"ref": mr.get("target_branch") or ""},
         "repository_url": project.get("web_url") or "",
         "_owner": owner,

@@ -6,6 +6,7 @@ const RESERVED_WORKSPACE_SLUGS = new Set([
   ".",
   "..",
   ".well-known",
+  "account",
   "api",
   "assets",
   "auth",

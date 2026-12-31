@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { ArrowUp, Paperclip, MessageSquareIcon } from "lucide-react";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import CommentEditor from "@/components/activity/comment-editor";
 import { Button } from "@/components/ui/button";
@@ -26,26 +26,32 @@ export default function CommentInput({ taskId, projectId }: CommentInputProps) {
   const [attachAction, setAttachAction] = useState<(() => void) | null>(null);
   const { mutateAsync: createComment, isPending } = useCreateComment();
   const queryClient = useQueryClient();
+  const submittingRef = useRef(false);
 
   const handleSubmit = useCallback(async () => {
+    if (submittingRef.current) return;
     if (!content.trim()) {
       toast.error(t("activity:comment.cannotBeEmpty"));
       return;
     }
 
+    const submitted = content;
+    submittingRef.current = true;
     try {
       await createComment({
         taskId,
-        comment: content,
+        comment: submitted,
       });
 
-      setContent("");
+      setContent((current) => (current === submitted ? "" : current));
       await queryClient.invalidateQueries({ queryKey: ["activities", taskId] });
 
       toast.success(t("activity:comment.added"), { icon: MessageSquareIcon });
     } catch (error) {
       console.error("Failed to create comment:", error);
       toast.error(t("activity:comment.failedToAdd"));
+    } finally {
+      submittingRef.current = false;
     }
   }, [content, createComment, queryClient, t, taskId]);
 

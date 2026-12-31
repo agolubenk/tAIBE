@@ -163,7 +163,12 @@ function handle(req, res) {
     return deny(res, 401, "");
   }
   if (req.method !== "GET") return deny(res, 405, "read-only");
-  const url = new URL(req.url ?? "/", "http://proxy");
+  let url;
+  try {
+    url = new URL(req.url ?? "/", "http://proxy");
+  } catch {
+    return deny(res, 400, "bad request");
+  }
   if (url.pathname === CARD_MEMORY_PATH) {
     answerCardMemory(url, res).catch(() => {
       if (!res.headersSent) sendJson(res, 503, { error: "unavailable" });

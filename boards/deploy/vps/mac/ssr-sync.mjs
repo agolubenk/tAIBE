@@ -68,13 +68,29 @@ const HOME_CORPUS = {
   "eval/nerve/": "supertick-eval/nerve/",
 };
 
-function listCorpus(repoRoot, git = "git", pathspecs = PATHSPECS) {
+// OPS-161: the list and the content both come from HEAD. A file `git add`ed
+// but not committed is in the index and not in HEAD: its content cannot be
+// read from HEAD, so it stays out instead of stopping the whole sync.
+export function listCorpus(repoRoot, git = "git", pathspecs = PATHSPECS) {
   const out = execFileSync(
     git,
-    ["ls-files", "--cached", "-z", "--", ...pathspecs],
+    ["ls-files", "--cached", "--with-tree=HEAD", "-z", "--", ...pathspecs],
     { cwd: repoRoot, maxBuffer: 16 * 1024 * 1024 },
   );
-  return out.toString("utf8").split("\0").filter(Boolean).sort();
+  const atHead = new Set(
+    execFileSync(git, ["ls-tree", "-r", "-z", "--name-only", "HEAD"], {
+      cwd: repoRoot,
+      maxBuffer: 16 * 1024 * 1024,
+    })
+      .toString("utf8")
+      .split("\0")
+      .filter(Boolean),
+  );
+  return out
+    .toString("utf8")
+    .split("\0")
+    .filter((path) => path && atHead.has(path))
+    .sort();
 }
 
 function headCommit(repoRoot, git = "git") {

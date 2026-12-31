@@ -7,7 +7,7 @@ import {
   z,
 } from "../../openapi";
 import { requireWorkspacePermission } from "../../utils/require-workspace-permission";
-import { maskForTokenCaller } from "../../utils/token-caller-text";
+import { maskLinePacketForTokenCaller } from "../../utils/token-caller-text";
 import { workspaceAccess } from "../../utils/workspace-access-middleware";
 import { resolveForestActor } from "../actor";
 import { ackLinePacket, buildLinePacket } from "../line-packet/line-packet";
@@ -165,7 +165,7 @@ export const linePacketRoutes = apiRouter<
     const { workspaceId } = c.req.valid("param");
     const { line } = c.req.valid("query");
     return c.json(
-      maskForTokenCaller(
+      maskLinePacketForTokenCaller(
         c,
         await buildLinePacket({
           workspaceId,
@@ -180,7 +180,7 @@ export const linePacketRoutes = apiRouter<
     const { workspaceId } = c.req.valid("param");
     const body = c.req.valid("json");
     return c.json(
-      maskForTokenCaller(
+      maskLinePacketForTokenCaller(
         c,
         await ackLinePacket({
           workspaceId,
