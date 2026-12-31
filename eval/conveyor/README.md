@@ -62,7 +62,8 @@
 6. **Контроллер** (`controller`, раз в `controller.every_min`): архивирует старые потоки `Конвейер: …`,
    удаляет папки ворктри архивных тредов из `controller.worktree_root` (`~/.capy/worktrees`), держит
    `controller.max_worktrees` (10) и делает `git worktree prune` хоста.
-7. **Мёрж-поезд** (`merge-train`, явная команда, не тик): вливает зелёные PR (все проверки
+7. **Мёрж-поезд** (`merge-train`; тик конвейера не вливает — мёрж идёт явной командой или отдельной службой
+   `com.taibe.conveyor.merge-train`): вливает зелёные PR (все проверки
    success/skipped/neutral, без конфликтов и черновиков) в `board-agents` с `--match-head-commit`, пишет
    пункт `taibe-c-merge-<N>-<ддмм>` в очередь; каждые `merge_train.health_every` (5) мёржей снимает
    здоровье (CI базы, доска, очередь) пунктом `taibe-c-health-<N>-<ддмм>`, каждые `check_every` (20) —
@@ -106,7 +107,31 @@ python3 -I eval/conveyor/conveyor.py merge-train             # влить зел
 
 bash eval/conveyor/conveyor.sh start|stop|status|logs   # то же в фоне (pid-файл, лог в state)
 bash eval/conveyor/install-launchd.sh            # LaunchAgent com.taibe.conveyor: цикл живёт вне нитей Capy
+bash eval/conveyor/install-launchd.sh merge-train            # служба мёрж-поезда — только явным параметром
+bash eval/conveyor/install-launchd.sh merge-train --uninstall  # снять службу мёрж-поезда
 ```
+
+## Служба мёрж-поезда
+
+`com.taibe.conveyor.merge-train` — отдельный LaunchAgent Mac: запускает `conveyor.py merge-train` каждые 600 с
+(`StartInterval`) и сразу при загрузке (`RunAtLoad`), лог — `~/.local/state/taibe/conveyor/merge-train.log`.
+Установщик создаёт её только явным параметром `merge-train`; без параметра ставится лишь цикл конвейера, а plist
+мёрж-службы не создаётся.
+
+```bash
+bash eval/conveyor/install-launchd.sh merge-train              # поставить и включить службу
+bash eval/conveyor/install-launchd.sh merge-train --uninstall  # остановить и снять
+launchctl print "gui/$(id -u)/com.taibe.conveyor.merge-train"  # запущена ли и когда работала
+launchctl print-disabled "gui/$(id -u)" | grep merge-train     # не выключена ли она (disabled)
+tail -n 50 ~/.local/state/taibe/conveyor/merge-train.log       # что сделал последний проход
+```
+
+Выключенная служба (`disabled` в `launchctl print-disabled`) после перезагрузки не поднимается — установка
+вызывает `launchctl enable` для своего label. Вливает поезд только зелёные PR (все проверки
+success/skipped/neutral, без конфликтов, черновиков и метки `do-not-merge`) в `board-agents` с
+`--match-head-commit` и при кворуме ролей на той же голове (`github.min_lenses`, `lenses.py`); прямо перед
+вливанием PR читается заново, конфликты поезд не разрешает. После мёржа — пункт `taibe-c-merge-…` в очереди и
+отметки здоровья/`make check`. Живое состояние — по командам выше.
 
 ## Ключи и окружение
 
@@ -170,8 +195,10 @@ python3 -I -m unittest discover -s eval/conveyor -p 'test_*.py'
 
 ## Ограничения
 
-- Тик конвейера не вливает PR: мёрж — только явной командой `merge-train` (решение владельца) и без
-  разрешения конфликтов; конфликтные PR остаются в `skipped`. Деплой — по-прежнему вручную.
+- Тик конвейера не вливает PR: мёрж делает только мёрж-поезд (`merge-train`) — явной командой или отдельной
+  службой `com.taibe.conveyor.merge-train` (каждые 600 с; ставится лишь параметром `merge-train`, решение
+  владельца 30.12), и без разрешения конфликтов; конфликтные PR остаются в `skipped`. Деплой — по-прежнему
+  вручную.
 - Гейты исполняет сам поток Capy в своём worktree; конвейер проверяет по его отчёту и по PR.
 - Если на доске карточка закрыта (или исчезла из нефинальных колонок), пункт закрывается как «закрыта на
   доске» — следующий круг её не берёт.
