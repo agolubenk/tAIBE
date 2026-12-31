@@ -1,7 +1,9 @@
 # Локальные модели Ollama
 
-> **Статус (2026-12-16, сверено 2026-12-31):** на Mac — одна модель Ollama, `qwen3-embedding:0.6b`: все эмбеддинги работы (консилиум
-> `embed_url`, Continue, `llm-gateway` `GW_CONTINUE_EMBED`, прогрев `ollama-warmup.sh`). Удалены 16.12 (решение
+> **Статус (2026-12-31, `GET /api/tags` на Mac):** моделей Ollama три. Эмбеддинги — одна, `qwen3-embedding:0.6b`: все
+> эмбеддинги работы (консилиум `embed_url`, Continue, `llm-gateway` `GW_CONTINUE_EMBED`, прогрев `ollama-warmup.sh`).
+> Текстовая — `claude-mem-qwythos9b:latest` (8,5 ГБ, с 25.12): claude-mem и `infra/agent-loop` (`core/model.py`); рядом
+> её исходник `hf.co/huihui-ai/Huihui-Qwythos-9B-Claude-Mythos-5-1M-abliterated-GGUF:Q6_K`. Удалены 16.12 (решение
 > владельца): `huihui_ai/Qwen4-abliterated` с алиасом `qwen4-uncensored-367k` и `nomic-embed-text` (диск 42 → 76 ГБ
 > свободно). Чат-модели консилиума, ревью и листьев — сервис `ai.hrhrm-v2.com` (таблица и предложение ниже). Блокнот
 > t-boards (`boards/apps/api/src/notebook/notebook-config.ts`, воркер Mac) ещё называет `nomic-embed-text` — смена
