@@ -22,7 +22,12 @@ type CommentInputProps = {
 
 export default function CommentInput({ taskId, projectId }: CommentInputProps) {
   const { t } = useTranslation();
-  const [content, setContent] = useState("");
+  const [draft, setDraft] = useState({ taskId, content: "" });
+  const content = draft.taskId === taskId ? draft.content : "";
+  const setContent = useCallback(
+    (value: string) => setDraft({ taskId, content: value }),
+    [taskId],
+  );
   const [attachAction, setAttachAction] = useState<(() => void) | null>(null);
   const { mutateAsync: createComment, isPending } = useCreateComment();
   const queryClient = useQueryClient();
@@ -47,7 +52,7 @@ export default function CommentInput({ taskId, projectId }: CommentInputProps) {
       console.error("Failed to create comment:", error);
       toast.error(t("activity:comment.failedToAdd"));
     }
-  }, [content, createComment, queryClient, t, taskId]);
+  }, [content, createComment, queryClient, setContent, t, taskId]);
 
   const handleAttachActionChange = useCallback(
     (nextAttachAction: (() => void) | null) => {

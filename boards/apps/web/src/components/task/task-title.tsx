@@ -10,6 +10,7 @@ import { useWorkspacePermission } from "@/hooks/use-workspace-permission";
 import { cn } from "@/lib/cn";
 import debounce from "@/lib/debounce";
 import { stripLineBreaks } from "@/lib/strip-line-breaks";
+import type Task from "@/types/task";
 
 type TaskTitleProps = {
   taskId: string;
@@ -50,10 +51,9 @@ export default function TaskTitle({ taskId, size = "md" }: TaskTitleProps) {
 
   const debouncedUpdate = useMemo(
     () =>
-      debounce(async (title: string) => {
+      debounce(async (currentTask: Task | undefined, title: string) => {
         if (!isInitializedRef.current) return;
 
-        const currentTask = taskRef.current;
         const updateTaskFn = updateTaskRef.current;
 
         if (!currentTask || !updateTaskFn) return;
@@ -77,7 +77,7 @@ export default function TaskTitle({ taskId, size = "md" }: TaskTitleProps) {
     (value: string) => {
       if (!isInitializedRef.current) return;
 
-      debouncedUpdate(value);
+      debouncedUpdate(taskRef.current, value);
     },
     [debouncedUpdate],
   );
