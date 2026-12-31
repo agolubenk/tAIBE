@@ -13291,6 +13291,9 @@
 						"titlePlaceholder": {
 							"type": "string"
 						},
+						"titleSaveFailed": {
+							"type": "string"
+						},
 						"addDescription": {
 							"type": "string"
 						},
@@ -13725,6 +13728,7 @@
 						"noActivity",
 						"openInFullPage",
 						"titlePlaceholder",
+						"titleSaveFailed",
 						"addDescription",
 						"editor"
 					]
