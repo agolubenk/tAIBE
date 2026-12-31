@@ -193,6 +193,52 @@ fn empty_directory_keeps_a_few_live_rows() {
 }
 
 #[test]
+fn closed_items_do_not_dilute_the_missing_limit() {
+    let env = setup_env(&[]);
+    let db = temp_db();
+    add_item(&db, "i-open", true, false);
+    add_item(&db, "i-closed", true, true);
+    let ids: Vec<String> = (1..=4)
+        .map(|n| add_file(&db, &env.dir, n, if n == 4 { "i-closed" } else { "i-open" }, 3))
+        .collect();
+    ids.iter().for_each(|id| std::fs::remove_file(env.dir.join(id)).unwrap());
+    let report = sweep::sweep_files(&store_of(&db), now_ms());
+    assert_eq!(row_ids(&db), ids, "каталог пуст, строки живых вложений удалены");
+    assert_eq!((report.expired, report.suspicious), (0, Some(3)), "report: {report:?}");
+}
+
+#[test]
+fn new_upload_does_not_open_the_orphan_file_limit() {
+    for age in [0, 3] {
+        let env = setup_env(&[]);
+        let db = temp_db();
+        add_item(&db, "i-open", true, false);
+        let mut ids: Vec<String> = (1..=3).map(fid).collect();
+        ids.iter().for_each(|id| old_file(&env.dir, id));
+        ids.push(add_file(&db, &env.dir, 4, "i-open", age));
+        if age == 0 {
+            std::fs::write(env.dir.join(&ids[3]), b"x").unwrap();
+        }
+        sweep::sweep_files(&store_of(&db), now_ms());
+        assert_eq!(on_disk(&env.dir, &ids), 4, "возраст загрузки {age} сут.: файлы чужой базы удалены");
+    }
+}
+
+#[test]
+fn new_upload_does_not_open_the_rows_without_item_limit() {
+    for age in [0, 3] {
+        let env = setup_env(&[]);
+        let db = temp_db();
+        add_item(&db, "i-open", true, false);
+        let mut ids: Vec<String> = (1..=3).map(|n| add_file(&db, &env.dir, n, "i-gone", 3)).collect();
+        ids.push(add_file(&db, &env.dir, 4, "i-open", age));
+        sweep::sweep_files(&store_of(&db), now_ms());
+        assert_eq!(row_ids(&db), ids, "возраст загрузки {age} сут.: строки удалены");
+        assert_eq!(on_disk(&env.dir, &ids), 4);
+    }
+}
+
+#[test]
 fn single_missing_file_drops_only_its_row() {
     let env = setup_env(&[]);
     let db = temp_db();

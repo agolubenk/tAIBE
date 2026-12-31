@@ -48,10 +48,10 @@ fn closed_at(item: &(i64, Value), check: Option<&(i64, Value)>) -> Option<i64> {
     Some(item.0.max(check.map(|c| c.0).unwrap_or(0)))
 }
 
-/// Столько удалений, что вероятнее неверная база или каталог, чем настоящие сироты: всё разом либо больше пяти и
-/// больше половины. Единственный файл без строки при пустой базе тоже остаётся: лучше лишний файл, чем потеря.
-fn is_mass(count: usize, total: usize) -> bool {
-    count > 0 && (count >= total || (count > 5 && count * 2 > total))
+/// Больше половины проверенного: вероятнее неверная база или каталог, чем настоящие сироты. `checked` — только то, что
+/// могло попасть в `count` (старше суток), иначе одна новая загрузка снимает защиту. Лишний файл лучше потерянного.
+fn is_mass(count: usize, checked: usize) -> bool {
+    count * 2 > checked
 }
 
 /// Полная уборка. Сначала всё читается и планируется, потом удаляется; любая ошибка чтения или неправдоподобный
@@ -90,6 +90,7 @@ fn remove_stale(store: &Store, dir: &Path, now: i64, report: &mut SweepReport) -
     let mut expire_ids: Vec<String> = Vec::new();
     let mut missing: Vec<String> = Vec::new();
     let mut no_item = 0;
+    let mut checked = 0;
     for r in &rows {
         let old = now - r.created_at > DAY;
         let Some(item) = items.get(&r.item_id) else {
@@ -108,8 +109,11 @@ fn remove_stale(store: &Store, dir: &Path, now: i64, report: &mut SweepReport) -
             if now - closed_at_ms.max(r.created_at) > retention_ms {
                 expire_ids.push(r.id.clone());
             }
-        } else if old && !on_disk.contains(r.id.as_str()) && is_absent(&final_path(dir, &r.id)).map_err(disk_err)? {
-            missing.push(r.id.clone());
+        } else if old {
+            checked += 1;
+            if !on_disk.contains(r.id.as_str()) && is_absent(&final_path(dir, &r.id)).map_err(disk_err)? {
+                missing.push(r.id.clone());
+            }
         }
     }
     let live: HashSet<&str> = rows.iter().filter(|r| r.deleted_at.is_none()).map(|r| r.id.as_str()).collect();
@@ -119,27 +123,25 @@ fn remove_stale(store: &Store, dir: &Path, now: i64, report: &mut SweepReport) -
         .filter(|f| !live.contains(f.name.as_str()) && !planned.contains(f.name.as_str()) && now - f.mtime_ms > DAY)
         .collect();
 
-    if is_mass(no_item, rows.len()) {
+    // Доля — только от проверенного (старше суток): свежая загрузка её бы разбавила.
+    let old_rows = rows.iter().filter(|r| now - r.created_at > DAY).count();
+    if is_mass(no_item, old_rows) {
         report.suspicious = Some(no_item);
-        return Err(format!("у {no_item} из {} строк нет пункта — та ли база? Ничего не удалено", rows.len()));
+        return Err(format!("у {no_item} из {old_rows} строк старше суток нет пункта — та ли база? Ничего не удалено"));
     }
-    if is_mass(orphans.len(), disk.len()) {
+    let old_files = disk.iter().filter(|f| now - f.mtime_ms > DAY).count();
+    if is_mass(orphans.len(), old_files) {
         report.suspicious = Some(orphans.len());
         return Err(format!(
-            "{} из {} файлов каталога {} без строки в базе — та ли база, тот ли каталог? Ничего не удалено",
+            "{} из {old_files} файлов каталога {} старше суток без строки в базе — та ли база, тот ли каталог? Ничего не удалено",
             orphans.len(),
-            disk.len(),
             dir.display()
         ));
     }
-    let live_old = rows
-        .iter()
-        .filter(|r| r.deleted_at.is_none() && items.contains_key(&r.item_id) && now - r.created_at > DAY)
-        .count();
-    if is_mass(missing.len(), live_old) {
+    if is_mass(missing.len(), checked) {
         report.suspicious = Some(missing.len());
         return Err(format!(
-            "у {} из {live_old} вложений нет файла на диске — каталог {} пуст или подменён? Ничего не удалено, проверьте OQ_FILES_DIR",
+            "у {} из {checked} вложений нет файла на диске — каталог {} пуст или подменён? Ничего не удалено, проверьте OQ_FILES_DIR",
             missing.len(),
             dir.display()
         ));
