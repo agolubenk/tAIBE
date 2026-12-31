@@ -65,10 +65,15 @@ fn mtime_ms(meta: &fs::Metadata) -> i64 {
         .unwrap_or(0)
 }
 
-/// Файлы каталога (без tmp) и их возраст — для уборки и фактического объёма.
+/// Файлы каталога (без tmp) и их возраст — для фактического объёма и tmp; нечитаемый каталог — пустой список.
 pub fn list_disk(dir: &Path, sub: &str) -> Vec<DiskFile> {
+    try_list_disk(dir, sub).unwrap_or_default()
+}
+
+/// То же, но нечитаемый каталог — ошибка: уборка не должна принять его за пустой и удалить строки (OPS-166).
+pub fn try_list_disk(dir: &Path, sub: &str) -> std::io::Result<Vec<DiskFile>> {
     let base = if sub.is_empty() { dir.to_path_buf() } else { dir.join(sub) };
-    let Ok(rd) = fs::read_dir(&base) else { return Vec::new() };
+    let rd = fs::read_dir(&base)?;
     let mut out = Vec::new();
     for ent in rd.flatten() {
         let name = ent.file_name().to_string_lossy().to_string();
@@ -81,7 +86,7 @@ pub fn list_disk(dir: &Path, sub: &str) -> Vec<DiskFile> {
             }
         }
     }
-    out
+    Ok(out)
 }
 
 /// Свободное место на томе каталога (statvfs); ошибка — None.

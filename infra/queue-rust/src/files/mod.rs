@@ -750,6 +750,8 @@ mod tests {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
     use tokio::sync::broadcast;
 
+    mod sweep_safety;
+
     static LOCK: Mutex<()> = Mutex::new(());
 
     fn temp_dir() -> PathBuf {
