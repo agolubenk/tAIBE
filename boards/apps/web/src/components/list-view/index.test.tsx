@@ -7,6 +7,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vite-plus/test";
 import type { DragEndEvent } from "@dnd-kit/core";
+import useBulkSelectionStore from "@/store/bulk-selection";
 import type { ProjectWithTasks } from "@/types/project";
 import ListView from "./index";
 const m = vi.hoisted(() => ({
@@ -208,6 +209,44 @@ it("keeps hidden cards in order when a card is dragged in a filtered list", () =
   expect(m.mutate).not.toHaveBeenCalled();
 });
 
+it("archives only visible cards from a filtered list and keeps hidden ones", () => {
+  const tasks = ["a", "b", "c", "d"].map((id, position) => ({
+    id,
+    status: "done",
+    position,
+  }));
+  const column = {
+    id: "done",
+    slug: "done",
+    name: "Done",
+    isFinal: true,
+    tasks,
+  };
+  const canonical = {
+    id: "p",
+    workspaceId: "w",
+    columns: [column],
+    plannedTasks: [],
+    archivedTasks: [],
+  } as unknown as ProjectWithTasks;
+  const filtered = {
+    ...canonical,
+    columns: [
+      {
+        ...column,
+        tasks: tasks.filter((task) => ["b", "d"].includes(task.id)),
+      },
+    ],
+  } as unknown as ProjectWithTasks;
+  m.canonical = canonical;
+  render(<ListView project={filtered} />);
+  fireEvent.click(screen.getByTitle(/archiveAllTooltip/));
+  act(() => m.archive.onConfirm?.());
+  expect(m.mutate.mock.calls.map((call) => call[0].id)).toEqual(["b", "d"]);
+  const saved = m.setProject.mock.calls.at(-1)?.[0] as ProjectWithTasks;
+  expect(saved.columns[0].tasks.map((task) => task.id)).toEqual(["a", "c"]);
+});
+
 it("returns the board to the previous order when the reorder is refused", () => {
   const { canonical, filtered } = fourCards(["b", "d"]);
   m.canonical = canonical;
@@ -240,4 +279,25 @@ it("returns the board to the previous order when the reorder is refused", () => 
     0, 1, 2, 3,
   ]);
   expect(m.setProject).toHaveBeenCalledWith(restored);
+});
+
+it("drops the selection when the page is left (TB-345)", () => {
+  const leftProject = {
+    id: "p1",
+    workspaceId: "w1",
+    columns: [
+      { id: "todo", slug: "todo", name: "To do", tasks: [{ id: "a" }] },
+    ],
+    plannedTasks: [],
+    archivedTasks: [],
+  } as unknown as ProjectWithTasks;
+  const { unmount } = render(<ListView project={leftProject} />);
+  act(() => {
+    useBulkSelectionStore.getState().selectTask("a");
+  });
+  expect(useBulkSelectionStore.getState().selectedTaskIds.size).toBe(1);
+
+  unmount();
+  expect(useBulkSelectionStore.getState().selectedTaskIds.size).toBe(0);
+  expect(useBulkSelectionStore.getState().isSelectMode).toBe(false);
 });

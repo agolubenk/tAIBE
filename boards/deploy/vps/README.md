@@ -329,7 +329,11 @@ edited to the plan (journaled under `seed:products`, undone from the card's hist
 
 ## Rollback
 
-- **Release:** `cd /opt/t-boards && cp .env.prev .env && docker compose -p t-boards up -d`. A dump taken before every
+- **Release:** `cd /opt/t-boards && cp .env.prev .env && docker compose -p t-boards up -d`. `.env.prev` keeps the `.env`
+  of the last release whose install ran to the end: `install.sh` writes that tag to `/opt/t-boards/.release-ok` at its
+  last step and copies `.env` to `.env.prev` only when `.env` carries that tag (OPS-163). A release that fails after
+  `write_files` never becomes `.env.prev`, and neither does the next failed release. A stand installed before OPS-163 has
+  no `.release-ok`; its first update copies `.env` to `.env.prev` as before and the log says so. A dump taken before every
   update lies in `backups/pre-<tag>-*.dump`.
 - **Stop everything:** `docker compose -p t-boards down`. Never add `-v`: the database volume is the only live copy.
 - **WireGuard:** `systemctl disable --now wg-quick@wg0 && mv /etc/wireguard/wg0.conf /etc/wireguard/wg0.conf.off && rm -f /etc/sysctl.d/99-t-boards-wg.conf`.

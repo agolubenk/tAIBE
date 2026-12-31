@@ -119,6 +119,33 @@ const TIMEOUT_MS = 15_000;
 export const LIST_PAGE = 500;
 const LIST_PAGES_MAX = 20;
 
+// TB-355: a cut, timed-out or non-JSON body read as {} looked like a real
+// empty answer ([] history, a doc without version, an empty list). A success
+// must be readable JSON: otherwise the call fails and the pass retries.
+async function readBody(response: Response): Promise<unknown> {
+  return response.json().catch(() => undefined);
+}
+
+function objectOf(parsed: unknown): Record<string, unknown> {
+  return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+    ? (parsed as Record<string, unknown>)
+    : {};
+}
+
+// A successful answer of the queue names its field: no field is the same
+// broken answer as a body that did not parse.
+function fieldOf<T>(
+  json: Record<string, unknown>,
+  field: string,
+  what: string,
+) {
+  const value = json[field];
+  if (!Array.isArray(value)) {
+    throw new Error(`owner queue ${what}: no ${field} in the answer`);
+  }
+  return value as T[];
+}
+
 export type ListResult = {
   docs: QueueDoc[];
   truncated: boolean;
@@ -177,12 +204,20 @@ export function httpQueueClient(
     });
   }
 
+  // A document of a successful get/put/patch answer; one without version and
+  // data is the same broken answer as a body that did not parse.
+  function docOf(json: Record<string, unknown>, what: string): QueueDoc {
+    const data = json.data;
+    if (typeof json.version !== "number" || !data || typeof data !== "object") {
+      throw new Error(`owner queue ${what}: no document in the answer`);
+    }
+    return json as unknown as QueueDoc;
+  }
+
   async function call(method: string, path: string, body?: unknown) {
     const response = await request(method, path, body);
-    const json = (await response.json().catch(() => ({}))) as Record<
-      string,
-      unknown
-    >;
+    const parsed = await readBody(response);
+    const json = objectOf(parsed);
     // The console answers an unknown path with a 404 and JSON error too
     // (code «not_found», TB-335): that is a wrong address, not a missing doc.
     const wrongAddress = response.status === 404 && json.code === "not_found";
@@ -206,6 +241,9 @@ export function httpQueueClient(
       if (response.status === 429) throw new QueueThrottled(message);
       throw new Error(message);
     }
+    if (parsed === undefined) {
+      throw new Error(`owner queue ${method} ${path}: unreadable answer body`);
+    }
     return json;
   }
 
@@ -214,26 +252,31 @@ export function httpQueueClient(
 
   return {
     async get(collection, id) {
-      return (await call("GET", docPath(collection, id))) as QueueDoc | null;
+      const doc = await call("GET", docPath(collection, id));
+      return doc === null ? null : docOf(doc, `GET ${docPath(collection, id)}`);
     },
     async put(collection, id, data, ifVersion) {
-      return (await call("PUT", docPath(collection, id), {
+      const json = await call("PUT", docPath(collection, id), {
         data,
         ifVersion,
-      })) as QueueDoc;
+      });
+      return docOf(json ?? {}, `PUT ${docPath(collection, id)}`);
     },
     async patch(collection, id, data, ifVersion) {
-      return (await call("PATCH", docPath(collection, id), {
+      const json = await call("PATCH", docPath(collection, id), {
         data,
         ...(ifVersion === undefined ? {} : { ifVersion }),
-      })) as QueueDoc;
+      });
+      return docOf(json ?? {}, `PATCH ${docPath(collection, id)}`);
     },
     async history(collection, id) {
+      const what = `history ${collection}/${id}`;
       const json = await call(
         "GET",
         `/history/${collection}/${encodeURIComponent(id)}`,
       );
-      return ((json?.events as QueueEvent[] | undefined) ?? []).slice(0, 50);
+      if (json === null) return [];
+      return fieldOf<QueueEvent>(json, "events", what).slice(0, 50);
     },
     async list(collection, offset, options = {}) {
       const query = new URLSearchParams({
@@ -260,10 +303,8 @@ export function httpQueueClient(
           notModified: true,
         };
       }
-      const json = (await response.json().catch(() => ({}))) as Record<
-        string,
-        unknown
-      >;
+      const parsed = await readBody(response);
+      const json = objectOf(parsed);
       if (!response.ok) {
         throw new Error(
           `owner queue GET ${path}: HTTP ${response.status} ${String(json.error ?? "")}`.trim(),
@@ -275,7 +316,7 @@ export function httpQueueClient(
       }
       const next = json.next_offset;
       return {
-        docs: (json.docs as QueueDoc[] | undefined) ?? [],
+        docs: fieldOf<QueueDoc>(json, "docs", `GET ${path}`),
         nextOffset: typeof next === "number" ? next : null,
         truncated: json.truncated === true,
         total: typeof json.total === "number" ? json.total : undefined,
@@ -283,11 +324,13 @@ export function httpQueueClient(
       };
     },
     async files(itemId) {
+      const what = `files ${itemId}`;
       const json = await call(
         "GET",
         `/files?item=${encodeURIComponent(itemId)}`,
       );
-      const files = (json?.files as QueueFile[] | undefined) ?? [];
+      if (json === null) return [];
+      const files = fieldOf<QueueFile>(json, "files", what);
       return files.map(({ id, name, kind, size, createdAt }) => ({
         id,
         name,
