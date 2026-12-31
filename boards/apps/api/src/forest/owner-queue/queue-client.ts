@@ -177,12 +177,27 @@ export function httpQueueClient(
     });
   }
 
+  // TB-355: a body cut short, a read timeout or a non-JSON answer is not «an
+  // empty answer». Only an error status may go without a body (the error text
+  // is optional); an ok status without one throws like a 5xx, so the pass
+  // retries and the request stays pending.
+  async function readBody(
+    response: Response,
+  ): Promise<Record<string, unknown> | null> {
+    try {
+      const body: unknown = await response.json();
+      return body !== null && typeof body === "object" && !Array.isArray(body)
+        ? (body as Record<string, unknown>)
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
   async function call(method: string, path: string, body?: unknown) {
     const response = await request(method, path, body);
-    const json = (await response.json().catch(() => ({}))) as Record<
-      string,
-      unknown
-    >;
+    const parsed = await readBody(response);
+    const json = parsed ?? {};
     // The console answers an unknown path with a 404 and JSON error too
     // (code «not_found», TB-335): that is a wrong address, not a missing doc.
     const wrongAddress = response.status === 404 && json.code === "not_found";
@@ -206,15 +221,43 @@ export function httpQueueClient(
       if (response.status === 429) throw new QueueThrottled(message);
       throw new Error(message);
     }
-    return json;
+    if (parsed === null) {
+      throw new Error(
+        `owner queue ${method} ${path}: HTTP ${response.status} with unreadable body`,
+      );
+    }
+    return parsed;
   }
 
   const docPath = (collection: QueueCollection, id: string) =>
     `/db/${collection}/${encodeURIComponent(id)}`;
 
+  const expectDoc = (value: unknown, what: string) => {
+    const doc = value as Partial<QueueDoc> | null;
+    if (
+      !doc ||
+      typeof doc !== "object" ||
+      typeof doc.version !== "number" ||
+      !doc.data ||
+      typeof doc.data !== "object"
+    ) {
+      throw new Error(`owner queue ${what}: answer is not a document`);
+    }
+    return doc as QueueDoc;
+  };
+
+  const expectArray = (value: unknown, what: string, field: string) => {
+    if (!Array.isArray(value)) {
+      throw new Error(`owner queue ${what}: answer has no ${field} list`);
+    }
+    return value;
+  };
+
   return {
     async get(collection, id) {
-      return (await call("GET", docPath(collection, id))) as QueueDoc | null;
+      const doc = await call("GET", docPath(collection, id));
+      if (doc === null) return null;
+      return expectDoc(doc, `GET ${docPath(collection, id)}`);
     },
     async put(collection, id, data, ifVersion) {
       return (await call("PUT", docPath(collection, id), {
@@ -229,11 +272,11 @@ export function httpQueueClient(
       })) as QueueDoc;
     },
     async history(collection, id) {
-      const json = await call(
-        "GET",
-        `/history/${collection}/${encodeURIComponent(id)}`,
-      );
-      return ((json?.events as QueueEvent[] | undefined) ?? []).slice(0, 50);
+      const path = `/history/${collection}/${encodeURIComponent(id)}`;
+      const json = await call("GET", path);
+      return (
+        expectArray(json?.events, `GET ${path}`, "events") as QueueEvent[]
+      ).slice(0, 50);
     },
     async list(collection, offset, options = {}) {
       const query = new URLSearchParams({
@@ -260,13 +303,16 @@ export function httpQueueClient(
           notModified: true,
         };
       }
-      const json = (await response.json().catch(() => ({}))) as Record<
-        string,
-        unknown
-      >;
+      const parsed = await readBody(response);
+      const json = parsed ?? {};
       if (!response.ok) {
         throw new Error(
           `owner queue GET ${path}: HTTP ${response.status} ${String(json.error ?? "")}`.trim(),
+        );
+      }
+      if (parsed === null) {
+        throw new Error(
+          `owner queue GET ${path}: HTTP ${response.status} with unreadable body`,
         );
       }
       // An old console does not know ?open=1 and answers the whole list.
@@ -275,7 +321,7 @@ export function httpQueueClient(
       }
       const next = json.next_offset;
       return {
-        docs: (json.docs as QueueDoc[] | undefined) ?? [],
+        docs: expectArray(json.docs, `GET ${path}`, "docs") as QueueDoc[],
         nextOffset: typeof next === "number" ? next : null,
         truncated: json.truncated === true,
         total: typeof json.total === "number" ? json.total : undefined,
@@ -283,11 +329,13 @@ export function httpQueueClient(
       };
     },
     async files(itemId) {
-      const json = await call(
-        "GET",
-        `/files?item=${encodeURIComponent(itemId)}`,
-      );
-      const files = (json?.files as QueueFile[] | undefined) ?? [];
+      const path = `/files?item=${encodeURIComponent(itemId)}`;
+      const json = await call("GET", path);
+      const files = expectArray(
+        json?.files,
+        `GET ${path}`,
+        "files",
+      ) as QueueFile[];
       return files.map(({ id, name, kind, size, createdAt }) => ({
         id,
         name,
