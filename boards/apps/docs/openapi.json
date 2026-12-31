@@ -15912,7 +15912,7 @@
           "Projects"
         ],
         "summary": "Update project",
-        "description": "Replace a project's name, icon, slug, description, and visibility.",
+        "description": "Change a project's name, icon, slug, description, or visibility. An absent field keeps its value. Making a private project public must be a request of its own: together with another change it answers 409 and saves nothing.",
         "parameters": [
           {
             "schema": {
@@ -15945,14 +15945,7 @@
                   "isPublic": {
                     "type": "boolean"
                   }
-                },
-                "required": [
-                  "name",
-                  "icon",
-                  "slug",
-                  "description",
-                  "isPublic"
-                ]
+                }
               }
             }
           }
@@ -16009,7 +16002,7 @@
             }
           },
           "409": {
-            "description": "Another project in the workspace uses the new key",
+            "description": "Another project in the workspace uses the new key, or a private project is made public together with another change",
             "content": {
               "application/json": {
                 "schema": {

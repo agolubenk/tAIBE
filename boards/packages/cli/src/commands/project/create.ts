@@ -105,13 +105,7 @@ export const runProjectCreate = Effect.fn("command.project.create")(
       text.trim() === ""
         ? created
         : yield* withSpinner("Saving the description")(
-            updateProject(created.id, {
-              name: created.name,
-              icon: created.icon ?? icon,
-              slug: created.slug,
-              description: text,
-              isPublic: created.isPublic ?? false,
-            }),
+            updateProject(created.id, { description: text }),
           ).pipe(
             Effect.mapError(
               (error) =>
