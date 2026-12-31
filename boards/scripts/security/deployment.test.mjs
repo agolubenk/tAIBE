@@ -417,6 +417,51 @@ test("install.sh keeps the previous release .env across a rerun of the same tag"
   }
 });
 
+test("install.sh keeps .env.prev on the last release whose install finished (OPS-163)", () => {
+  const stand = writeFilesStand("tb-env-release-ok-");
+  try {
+    const env = (tag) =>
+      stand.write(
+        ".env",
+        `TB_IMAGE=t-boards:${tag}\nNOTION_MIRROR_WORKSPACE_ID=ws-owner\n`,
+      );
+    const mark = (tag) => stand.write(".release-ok", `${tag}\n`);
+    const deploy = (tag) => {
+      const result = stand.run(tag);
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout;
+    };
+    const target = () => stand.read(".env.prev").split("\n")[0];
+
+    // OLD finished, BAD did not: FIX must still roll back to OLD.
+    env("OLD");
+    mark("OLD");
+    deploy("BAD");
+    assert.equal(target(), "TB_IMAGE=t-boards:OLD");
+    deploy("FIX");
+    assert.equal(target(), "TB_IMAGE=t-boards:OLD");
+    assert.match(stand.read(".env"), /^TB_IMAGE=t-boards:FIX$/m);
+    assert.match(stand.read(".env"), /^NOTION_MIRROR_WORKSPACE_ID=ws-owner$/m);
+
+    // A second install of a finished release is not its own rollback target.
+    mark("FIX");
+    deploy("FIX");
+    assert.equal(target(), "TB_IMAGE=t-boards:OLD");
+
+    // The next release rolls back to the finished one.
+    deploy("NEXT");
+    assert.equal(target(), "TB_IMAGE=t-boards:FIX");
+
+    // A stand without the mark keeps the old behaviour and says so.
+    stand.remove(".release-ok");
+    env("LEGACY");
+    assert.match(deploy("NEW"), /отметки успешного релиза нет/);
+    assert.equal(target(), "TB_IMAGE=t-boards:LEGACY");
+  } finally {
+    stand.cleanup();
+  }
+});
+
 test("install.sh takes the owner settings from .env.prev when .env is broken (OPS-162)", () => {
   const stand = writeFilesStand("tb-env-broken-");
   try {
