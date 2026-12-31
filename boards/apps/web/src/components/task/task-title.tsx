@@ -10,6 +10,7 @@ import { useWorkspacePermission } from "@/hooks/use-workspace-permission";
 import { cn } from "@/lib/cn";
 import debounce from "@/lib/debounce";
 import { stripLineBreaks } from "@/lib/strip-line-breaks";
+import type Task from "@/types/task";
 
 type TaskTitleProps = {
   taskId: string;
@@ -23,13 +24,11 @@ export default function TaskTitle({ taskId, size = "md" }: TaskTitleProps) {
   const { canUpdateTasks } = useWorkspacePermission();
   const canEdit = canUpdateTasks();
   const isInitializedRef = useRef(false);
-  const taskRef = useRef(task);
   const updateTaskRef = useRef(updateTaskTitle);
 
   useEffect(() => {
-    taskRef.current = task;
     updateTaskRef.current = updateTaskTitle;
-  }, [task, updateTaskTitle]);
+  }, [updateTaskTitle]);
 
   // eslint-disable-next-line react-hooks/exhaustive-deps -- taskId is not needed here
   useEffect(() => {
@@ -50,17 +49,14 @@ export default function TaskTitle({ taskId, size = "md" }: TaskTitleProps) {
 
   const debouncedUpdate = useMemo(
     () =>
-      debounce(async (title: string) => {
-        if (!isInitializedRef.current) return;
-
-        const currentTask = taskRef.current;
+      debounce(async (taskSnapshot: Task, title: string) => {
         const updateTaskFn = updateTaskRef.current;
 
-        if (!currentTask || !updateTaskFn) return;
+        if (!updateTaskFn) return;
 
         try {
           await updateTaskFn({
-            ...currentTask,
+            ...taskSnapshot,
             title,
           });
         } catch (error) {
@@ -75,11 +71,11 @@ export default function TaskTitle({ taskId, size = "md" }: TaskTitleProps) {
 
   const handleTitleChange = useCallback(
     (value: string) => {
-      if (!isInitializedRef.current) return;
+      if (!isInitializedRef.current || !task) return;
 
-      debouncedUpdate(value);
+      debouncedUpdate(task, value);
     },
-    [debouncedUpdate],
+    [debouncedUpdate, task],
   );
 
   return (
