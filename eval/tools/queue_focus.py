@@ -108,7 +108,8 @@ def holder(card):
 
 
 def workable(card):
-    return _status(card) not in FINAL and not card.get('halfBaked') and not card.get('report')
+    return (_status(card) not in FINAL and not card.get('halfBaked') and not card.get('report')
+            and not card.get('permanence'))
 
 
 def focus(cards, top=7, wip=3, session=None):

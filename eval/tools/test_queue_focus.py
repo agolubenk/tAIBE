@@ -215,6 +215,12 @@ class PlanTest(unittest.TestCase):
         self.assertEqual([i['key'] for i in res['next']], ['TB-1'])
         self.assertEqual(res['deferred'], 0)
 
+    def test_goal_with_only_a_permanent_child_stays_in_focus(self):
+        """SE-247: a permanent child is not work, so it must not hide its parent as a container."""
+        got = q.focus(cards(card('GL-5'), card('GL-5-1', parent='GL-5', permanence='check')), wip=5)
+        self.assertEqual([i['key'] for i in got['focus']], ['GL-5'])
+        self.assertEqual((got['skipped']['container'], got['skipped']['permanent']), (0, 1))
+
     def test_permanent_cards_are_not_work_but_their_episodes_are(self):
         """SE-247: a card with a permanence category cannot change status (R-100) — never proposed."""
         board = card('GL-2', s='high', permanence='check'), card('GL-3', s='high', permanence='periodic'), \
