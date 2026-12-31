@@ -9,6 +9,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import type { DragEndEvent } from "@dnd-kit/core";
 import { HttpError } from "@/lib/http-error";
 import { toast } from "@/lib/toast";
+import useBulkSelectionStore from "@/store/bulk-selection";
 import type { ProjectWithTasks } from "@/types/project";
 import ListView from "./index";
 const m = vi.hoisted(() => ({
@@ -389,4 +390,25 @@ it("sends each card once when archive is confirmed twice before the answer", asy
   expect(m.archive.open).toBe(false);
   expect(m.archive.pending).toBe(false);
   expect(toast.success).toHaveBeenCalledOnce();
+});
+
+it("drops the selection when the page is left (TB-345)", () => {
+  const leftProject = {
+    id: "p1",
+    workspaceId: "w1",
+    columns: [
+      { id: "todo", slug: "todo", name: "To do", tasks: [{ id: "a" }] },
+    ],
+    plannedTasks: [],
+    archivedTasks: [],
+  } as unknown as ProjectWithTasks;
+  const { unmount } = render(<ListView project={leftProject} />);
+  act(() => {
+    useBulkSelectionStore.getState().selectTask("a");
+  });
+  expect(useBulkSelectionStore.getState().selectedTaskIds.size).toBe(1);
+
+  unmount();
+  expect(useBulkSelectionStore.getState().selectedTaskIds.size).toBe(0);
+  expect(useBulkSelectionStore.getState().isSelectMode).toBe(false);
 });

@@ -1733,6 +1733,12 @@
 								"projectValue_other": {
 									"type": "string"
 								},
+								"projectFailed": {
+									"type": "string"
+								},
+								"tasksCreated": {
+									"type": "string"
+								},
 								"invitations": {
 									"type": "string"
 								},
@@ -1764,6 +1770,8 @@
 								"description",
 								"workspace",
 								"project",
+								"projectFailed",
+								"tasksCreated",
 								"invitations",
 								"open"
 							]
@@ -13283,6 +13291,9 @@
 						"titlePlaceholder": {
 							"type": "string"
 						},
+						"titleSaveFailed": {
+							"type": "string"
+						},
 						"addDescription": {
 							"type": "string"
 						},
@@ -13717,6 +13728,7 @@
 						"noActivity",
 						"openInFullPage",
 						"titlePlaceholder",
+						"titleSaveFailed",
 						"addDescription",
 						"editor"
 					]

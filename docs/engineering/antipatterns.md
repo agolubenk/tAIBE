@@ -1,8 +1,12 @@
 # Антипаттерны — что ломают и где правило
 
-> **Статус (2026-10-30):** сверено с `.claude/rules/*` на `origin/main` `3b846e6a6`. Для разработчика и агента: зачем
-> существует каждый запрет. Примеры ❌/✅ — в правилах, здесь не повторяются. Статья попадает в блокнот t-boards
-> (`t-boards/app/deploy/vps/mac/notebook-sync.mjs`, глоб `docs/**/*.md`) и ищется через `notebook_search`.
+> **Статус (2026-12-31):** статья о **host-проекте** (HR_Helper-v2): пути `apps/**`, команды `npm run …`, номера строк
+> и срезы ниже — его; в tAIBE их нет (кроме общих правил `.claude/rules/*`). Сверено 30.10 с `.claude/rules/*` на
+> `origin/main` HR `3b846e6a6`; путь блокнота исправлен 31.12 на `boards/deploy/vps/mac/`.
+>
+> Для разработчика и агента: зачем существует каждый запрет. Примеры ❌/✅ — в правилах, здесь не повторяются. Статья
+> попадает в блокнот t-boards (`boards/deploy/vps/mac/notebook-sync.mjs`, глоб `docs/**/*.md`) и ищется через
+> `notebook_search`.
 
 ## Как устроены слои
 
@@ -42,8 +46,8 @@
 |---|---|---|
 | `dangerouslySetInnerHTML` без DOMPurify | XSS из HTML сервера или пользователя | `03-frontend`, `05-security` |
 | Новый объект в `value` у `Context.Provider` | Каждый рендер провайдера перерисовывает всех потребителей | `03-frontend` |
-| Статический импорт `exceljs`, `pdfjs-dist`, `mammoth` в entry-чанк | Сотни КБ в главном бандле, холодный старт на 3G. Внутри компонента под `lazy()` со своим чанком импорт допустим. Проверка — `npm run bundle:check`, потолок entry 266 240 Б gzip | `03-frontend` |
-| `shared/` импортирует из `features/` или `pages/` | Слой тянет вверх, `shared/` перестаёт быть переиспользуемым. Автоматически ловится только как цикл (`npm run deps:circular`); lint-зона есть лишь для `features/` → `pages/` (`eslint.config.js:73`) | `03-frontend` |
+| Статический импорт `exceljs`, `pdfjs-dist`, `mammoth` в entry-чанк | Сотни КБ в главном бандле, холодный старт на 3G. Внутри компонента под `lazy()` со своим чанком импорт допустим. Проверка — в host-проекте `npm run bundle:check`, потолок entry 266 240 Б gzip | `03-frontend` |
+| `shared/` импортирует из `features/` или `pages/` | Слой тянет вверх, `shared/` перестаёт быть переиспользуемым. Автоматически ловится только как цикл (в host-проекте `npm run deps:circular`); lint-зона есть лишь для `features/` → `pages/` (в host-проекте `eslint.config.js:73`) | `03-frontend` |
 | Один `queryKey` для разных параметров | Два запроса делят кэш React Query и затирают друг друга | `03-frontend` |
 | `exhaustive-deps: off`, `noUnusedLocals: false` глобально | Прячет устаревшие замыкания и мёртвый код | `03-frontend` |
 | Список больше 50 элементов без виртуализации | DOM растёт с данными, на слабом Android прокрутка рвётся | `03-frontend` |

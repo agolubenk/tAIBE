@@ -141,6 +141,25 @@ ensure_secrets() {
     log "push-back SSR выключен: нет secrets/ssr_push_github_token (TB-116, README «SSR push-back»)"
 }
 
+# .env.prev is the rollback target (README «Rollback»): it takes the .env of
+# the last release whose install ran to the end (OPS-163). main marks that tag
+# in .release-ok; a stand from before OPS-163 has no mark and keeps the old
+# behaviour, with a line in the log.
+save_prev_env() {
+  local cur last_ok
+  cur="$(sed -n 's/^TB_IMAGE=t-boards://p' "$ROOT/.env" | tail -1)"
+  # A re-run of the same tag, after a failure or a success, must not make a
+  # release its own rollback target.
+  [ "$cur" != "$TB_TAG" ] || return 0
+  last_ok="$(cat "$ROOT/.release-ok" 2>/dev/null || true)"
+  if [ -n "$last_ok" ] && [ "$cur" != "$last_ok" ]; then
+    log "ОТКАТ: последний завершённый релиз — $last_ok, а в .env ${cur:-нет тега}: .env.prev не меняю"
+    return 0
+  fi
+  [ -n "$last_ok" ] || log "ОТКАТ: отметки успешного релиза нет — .env.prev обновлён как раньше"
+  cp -a "$ROOT/.env" "$ROOT/.env.prev"
+}
+
 write_files() {
   install -d -m 0755 "$ROOT"
   install -d -m 0750 -o 70 -g 70 "$ROOT/backups"
@@ -163,13 +182,10 @@ write_files() {
   # Keep the mirror, notebook, claude-mem, owner-queue, mail, sign-in limit,
   # edge entry, workspace products and SSR push-back target settings the
   # owner already filled in.
-  local kept="" env_src="" env_tag="" env_new tmp_env
+  local kept="" env_src="" env_new tmp_env
   if [ -f "$ROOT/.env" ] && grep -q '^TB_IMAGE=' "$ROOT/.env"; then
     env_src="$ROOT/.env"
-    env_tag="$(sed -n 's/^TB_IMAGE=t-boards://p' "$ROOT/.env" | tail -1)"
-    # Rollback stays on the last release that differs from this one: a re-run
-    # of the same tag after a failure must not overwrite .env.prev.
-    [ "$env_tag" = "$TB_TAG" ] || cp -a "$ROOT/.env" "$ROOT/.env.prev"
+    save_prev_env
   elif [ -f "$ROOT/.env.prev" ]; then
     env_src="$ROOT/.env.prev"
     log "настройки владельца читаю из .env.prev: в .env нет TB_IMAGE"
@@ -410,6 +426,7 @@ main() {
   seed_admin
   seed_products
   smoke
+  printf '%s\n' "$TB_TAG" >"$ROOT/.release-ok"
   log "готово: https://$DOMAIN (через WireGuard; без него — если задан TB_EDGE_BIND и edge-nginx продукта), вход admin / admin"
   log "откат: cd $ROOT && cp .env.prev .env && docker compose -p t-boards up -d"
 }

@@ -48,6 +48,7 @@ function ListView({
     (state) => state.setAvailableTasks,
   );
   const clearFocus = useBulkSelectionStore((state) => state.clearFocus);
+  const clearSelection = useBulkSelectionStore((state) => state.clearSelection);
   const { updateCollection, isUpdating } = useCollectionStatusUpdate();
   const { commitMove } = useBoardReorder({
     projectId: project.id,
@@ -84,7 +85,9 @@ function ListView({
 
   useEffect(() => {
     clearFocus();
-  }, [clearFocus]);
+    // The store outlives the page: a selection left behind would reach bulk actions elsewhere (TB-345).
+    return clearSelection;
+  }, [clearFocus, clearSelection]);
 
   const sensors = useSensors(
     useSensor(MouseSensor, {

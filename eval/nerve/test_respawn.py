@@ -143,6 +143,46 @@ class RespawnTest(unittest.TestCase):
         req.assert_not_called()
         self.assertEqual(len(events(self.ctx, "nerve.error")), 1)
 
+    def test_dead_products_get_attempts_in_turn(self):
+        a = Ctx(self.root.name, os.path.join(self.root.name, "a"), slug="alpha")
+        b = Ctx(self.root.name, os.path.join(self.root.name, "b"), slug="beta")
+        for c in (a, b):
+            os.makedirs(c.cfg["repo_root"], exist_ok=True)
+        with mock.patch.object(wake, "all_ctxs", return_value=[a, b]), \
+                mock.patch.object(respawn, "owner_paused", return_value=False), \
+                mock.patch.object(respawn, "coord_live", return_value=False), \
+                mock.patch.object(respawn, "request_up", side_effect=OSError("запуск падает")) as req:
+            got1 = respawn.tick(self.ctx, self.st, NOW)
+            got2 = respawn.tick(self.ctx, self.st, NOW + timedelta(seconds=respawn.CHECK_S + 1))
+            got3 = respawn.tick(self.ctx, self.st, NOW + timedelta(seconds=2 * (respawn.CHECK_S + 1)))
+        self.assertFalse(got1)
+        self.assertFalse(got2)
+        self.assertFalse(got3)
+        self.assertEqual([c.args[0] for c in req.call_args_list],
+                         [a.cfg["repo_root"], b.cfg["repo_root"], a.cfg["repo_root"]],
+                         "неудача первого продукта не отнимает попытку у второго")
+
+    def test_one_spawn_per_tick_and_pending_failure_moves_to_next_product(self):
+        a = Ctx(self.root.name, os.path.join(self.root.name, "a"), slug="alpha")
+        b = Ctx(self.root.name, os.path.join(self.root.name, "b"), slug="beta")
+        for c in (a, b):
+            os.makedirs(c.cfg["repo_root"], exist_ok=True)
+        with mock.patch.object(wake, "all_ctxs", return_value=[a, b]), \
+                mock.patch.object(respawn, "owner_paused", return_value=False), \
+                mock.patch.object(respawn, "coord_live", return_value=False), \
+                mock.patch.object(respawn, "request_up") as req:
+            self.assertTrue(respawn.tick(self.ctx, self.st, NOW))
+            req.assert_called_once_with(a.cfg["repo_root"])
+            got = respawn.tick(self.ctx, self.st, NOW + timedelta(seconds=respawn.CONFIRM_S + 1))
+            self.assertFalse(got)
+            req.assert_called_once()
+            self.assertNotIn("pending", self.st["respawn"])
+            later = NOW + timedelta(seconds=respawn.CONFIRM_S + respawn.CHECK_S + 2)
+            self.assertTrue(respawn.tick(self.ctx, self.st, later))
+            self.assertEqual([c.args[0] for c in req.call_args_list],
+                             [a.cfg["repo_root"], b.cfg["repo_root"]],
+                             "после несостоявшегося подъёма первого продукта попытку получает второй")
+
     def test_reset_forces_the_check_in_the_same_pass(self):
         self.st = {"respawn": {"last": respawn._iso(NOW)}}
         respawn.on_reset(self.ctx, self.st, LIM)

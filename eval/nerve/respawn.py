@@ -66,7 +66,11 @@ def _emit(ctx, key, text, to=("coord", "release"), kind="limit.respawn"):
 
 
 def tick(ctx, st, now):
-    """Один проход: подтвердить висящий подъём или (по плану) найти мёртвый coord и позвать сторожа."""
+    """Один проход: подтвердить висящий подъём или (по плану) найти мёртвый coord и позвать сторожа.
+
+    Продукты обходятся по очереди (`respawn.next`): запуск идёт не больше одного за тик, но первым пробуется
+    следующий по кругу продукт, а не всегда первый в списке (SE-256).
+    """
     r = st.setdefault("respawn", {})
     pend = r.get("pending")
     if isinstance(pend, dict) and pend.get("root") and pend.get("slug") is not None:
@@ -100,11 +104,18 @@ def tick(ctx, st, now):
         ctxs = wake.all_ctxs(ctx)
     except Exception:  # noqa: BLE001
         ctxs = [ctx]
+    prods = []
     for c in ctxs:
         root = str(c.cfg.get("repo_root") or "")
         slug = str(c.cfg.get("slug") or "")
-        if not root or not os.path.isdir(root):
-            continue
+        if root and os.path.isdir(root):
+            prods.append((f"{slug}\t{root}", root, slug))
+    start = r.get("next") or ""
+    keys = [p[0] for p in prods]
+    if start in keys:  # SE-256: продукты обходятся по очереди, неудача одного не отнимает попытку у других
+        at = keys.index(start)
+        prods = prods[at:] + prods[:at]
+    for i, (key, root, slug) in enumerate(prods):
         try:
             if coord_live(slug, root):
                 continue
@@ -112,6 +123,7 @@ def tick(ctx, st, now):
             _emit(ctx, f"limit:respawn:err:{slug}:{_iso(now)}", f"{slug or 'продукт'}: жив ли coord не проверить "
                   f"({type(e).__name__}: {e})", ("release",), "nerve.error")
             continue
+        r["next"] = prods[(i + 1) % len(prods)][0]
         if hasattr(ctx, "save"):  # team_plan читает state.json: лимит должен быть уже снят
             ctx.save()
         try:
