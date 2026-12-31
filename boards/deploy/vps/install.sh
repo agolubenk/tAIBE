@@ -141,6 +141,25 @@ ensure_secrets() {
     log "push-back SSR выключен: нет secrets/ssr_push_github_token (TB-116, README «SSR push-back»)"
 }
 
+# .env.prev is the rollback target (README «Rollback»): it takes the .env of
+# the last release whose install ran to the end (OPS-163). main marks that tag
+# in .release-ok; a stand from before OPS-163 has no mark and keeps the old
+# behaviour, with a line in the log.
+save_prev_env() {
+  local cur last_ok
+  cur="$(sed -n 's/^TB_IMAGE=t-boards://p' "$ROOT/.env" | tail -1)"
+  # A re-run of the same tag, after a failure or a success, must not make a
+  # release its own rollback target.
+  [ "$cur" != "$TB_TAG" ] || return 0
+  last_ok="$(cat "$ROOT/.release-ok" 2>/dev/null || true)"
+  if [ -n "$last_ok" ] && [ "$cur" != "$last_ok" ]; then
+    log "ОТКАТ: последний завершённый релиз — $last_ok, а в .env ${cur:-нет тега}: .env.prev не меняю"
+    return 0
+  fi
+  [ -n "$last_ok" ] || log "ОТКАТ: отметки успешного релиза нет — .env.prev обновлён как раньше"
+  cp -a "$ROOT/.env" "$ROOT/.env.prev"
+}
+
 write_files() {
   install -d -m 0755 "$ROOT"
   install -d -m 0750 -o 70 -g 70 "$ROOT/backups"
@@ -163,12 +182,18 @@ write_files() {
   # Keep the mirror, notebook, claude-mem, owner-queue, mail, sign-in limit,
   # edge entry, workspace products and SSR push-back target settings the
   # owner already filled in.
-  [ -f "$ROOT/.env" ] && cp -a "$ROOT/.env" "$ROOT/.env.prev"
-  local kept=""
-  if [ -f "$ROOT/.env.prev" ]; then
-    kept="$(grep -E '^((NOTION_MIRROR|NOTEBOOK_LLM|CLAUDE_MEM|OQ|WG_MAC_SSH|SMTP)_|(DISABLE_AUTH_RATE_LIMIT|TB_EDGE_BIND|SSR_PUSH_TARGETS|WORKSPACE_PRODUCTS)=)' "$ROOT/.env.prev" || true)"
+  local kept="" env_src="" env_new tmp_env
+  if [ -f "$ROOT/.env" ] && grep -q '^TB_IMAGE=' "$ROOT/.env"; then
+    env_src="$ROOT/.env"
+    save_prev_env
+  elif [ -f "$ROOT/.env.prev" ]; then
+    env_src="$ROOT/.env.prev"
+    log "настройки владельца читаю из .env.prev: в .env нет TB_IMAGE"
   fi
-  {
+  if [ -n "$env_src" ]; then
+    kept="$(grep -E '^((NOTION_MIRROR|NOTEBOOK_LLM|CLAUDE_MEM|OQ|WG_MAC_SSH|SMTP)_|(DISABLE_AUTH_RATE_LIMIT|TB_EDGE_BIND|SSR_PUSH_TARGETS|WORKSPACE_PRODUCTS)=)' "$env_src" || true)"
+  fi
+  env_new="$(
     echo "TB_IMAGE=t-boards:$TB_TAG"
     echo "TB_DOMAIN=$DOMAIN"
     echo "TB_LE_VOLUME=$LE_VOLUME"
@@ -176,11 +201,20 @@ write_files() {
     for var in NOTION_MIRROR_WORKSPACE_ID NOTION_MIRROR_DATABASES SSR_PUSH_TARGETS WORKSPACE_PRODUCTS; do
       grep -q "^$var=" <<<"$kept" || echo "$var="
     done
-    # The Mac's read-only claude-mem proxy listens on its tunnel address.
+    # The read-only claude-mem proxy of the Mac listens on its tunnel address
+    # (no apostrophe here: bash 3.2 on the Mac cannot parse one inside $( )).
     grep -q "^CLAUDE_MEM_WORKER_HOST=" <<<"$kept" || echo "CLAUDE_MEM_WORKER_HOST=10.77.0.2"
     grep -q "^CLAUDE_MEM_WORKER_PORT=" <<<"$kept" || echo "CLAUDE_MEM_WORKER_PORT=37702"
-  } >"$ROOT/.env"
-  chmod 0600 "$ROOT/.env"
+  )"
+  # One write with one exit code: a disk that fills up halfway must not leave
+  # a cut file that then replaces .env.
+  tmp_env="$(mktemp "$ROOT/.env.XXXXXX")"
+  if ! printf '%s\n' "$env_new" >"$tmp_env"; then
+    rm -f "$tmp_env"
+    die ".env не записался во временный файл"
+  fi
+  chmod 0600 "$tmp_env"
+  mv -f "$tmp_env" "$ROOT/.env"
 }
 
 # The app's fixed address and its bridge, the pair the tunnel lets through to the memory proxy.
@@ -392,6 +426,7 @@ main() {
   seed_admin
   seed_products
   smoke
+  printf '%s\n' "$TB_TAG" >"$ROOT/.release-ok"
   log "готово: https://$DOMAIN (через WireGuard; без него — если задан TB_EDGE_BIND и edge-nginx продукта), вход admin / admin"
   log "откат: cd $ROOT && cp .env.prev .env && docker compose -p t-boards up -d"
 }

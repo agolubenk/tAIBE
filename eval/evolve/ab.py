@@ -71,7 +71,7 @@ def load_cases(path):
         for n, line in enumerate(f, 1):
             if line.strip():
                 case = json.loads(line)
-                if not case.get('task') or not case.get('expect'):
+                if not isinstance(case, dict) or not case.get('task') or not case.get('expect'):
                     raise SystemExit('ab: %s:%d needs task and expect' % (path, n))
                 cases.append(case)
     return cases

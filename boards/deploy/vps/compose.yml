@@ -54,6 +54,10 @@ services:
     mem_limit: 256m
     networks: [tb]
     restart: "no"
+    # Одноразовая задача: HEALTHCHECK образа после выхода остаётся «unhealthy» и держит
+    # ложный алерт «Контейнер unhealthy», пока контейнер не удалят.
+    healthcheck:
+      disable: true
 
   app:
     image: ${TB_IMAGE:?TB_IMAGE is not set}
