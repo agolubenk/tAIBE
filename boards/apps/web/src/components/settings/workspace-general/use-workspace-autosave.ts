@@ -78,9 +78,8 @@ export function useWorkspaceAutosave({
             : {}),
         });
 
-        form.reset(normalizedData, { keepDirty: false });
+        form.reset(normalizedData, { keepValues: true });
         lastSavedRef.current = normalizedData;
-        queuedSaveRef.current = null;
 
         await queryClient.invalidateQueries({
           queryKey: ["active-organization"],
@@ -126,13 +125,28 @@ export function useWorkspaceAutosave({
     return () => subscription.unsubscribe();
   }, [form, debouncedSave, canEdit]);
 
+  const saveWorkspaceRef = useRef(saveWorkspace);
+  const formRef = useRef(form);
+  saveWorkspaceRef.current = saveWorkspace;
+  formRef.current = form;
+
+  const flushPendingSave = useCallback(async () => {
+    if (debounceTimeoutRef.current) {
+      clearTimeout(debounceTimeoutRef.current);
+      debounceTimeoutRef.current = null;
+    }
+
+    if (!formRef.current.formState.isDirty) return;
+    if (!(await formRef.current.trigger())) return;
+
+    await saveWorkspaceRef.current(formRef.current.getValues());
+  }, []);
+
   useEffect(() => {
     return () => {
-      if (debounceTimeoutRef.current) {
-        clearTimeout(debounceTimeoutRef.current);
-      }
+      void flushPendingSave();
     };
-  }, []);
+  }, [flushPendingSave]);
 
   return form;
 }
