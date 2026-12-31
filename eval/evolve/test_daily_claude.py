@@ -348,6 +348,30 @@ class NightTest(unittest.TestCase):
         self.assertEqual(saved['hr'], other['hr'])
         self.assertEqual(list(saved['taibe']['weak']['taibe']), ['.claude/skills/grill-task/SKILL.md'])
 
+    def test_a_failed_second_target_keeps_the_first_ones_night(self):  # SE-258
+        targets = {'taibe': daily.TARGETS['taibe'],
+                   'hr': {'base': 'main', 'auto_merge': False, 'repo': self.root}}
+        verdicts = os.path.join(self.state, 'verdicts.jsonl')
+        argv = ['run', '--target', 'all', '--cases', os.path.join(self.root, 'cases'), '--verdicts', verdicts,
+                '--worktree', '.', '--calibration-cases', os.path.join(self.root, 'cases/grill-task.jsonl'),
+                '--no-card', '--no-pr']
+
+        def boom(*a, **k):
+            raise RuntimeError('git fetch: no answer in 60 s')
+
+        reports = []
+        for night in range(2):
+            with mock.patch.object(daily, 'TARGETS', targets), mock.patch.object(daily.g, 'fetch', boom), \
+                    mock.patch.object(daily, 'print', lambda *a, **k: None, create=True):
+                daily.main(argv, factory=lambda n: judge())
+            reports.append(steps.load_json('runs/latest.json', {}))
+        saved = steps.load_json('state.json', {})
+        self.assertEqual(saved['taibe']['rev'], self.head)  # the first target's night is not lost
+        self.assertEqual(reports[0]['targets']['hr'], {'error': 'git fetch: no answer in 60 s'})
+        self.assertEqual([j['status'] for j in reports[0]['targets']['taibe']['judged']], ['accepted'])
+        with open(verdicts, encoding='utf-8') as f:
+            self.assertEqual(len(f.readlines()), 1)  # not judged or reverted a second night
+
     def test_legacy_flat_state_is_migrated_to_the_target(self):  # SE-222 review 5
         self.assertEqual(daily.migrate_weak({'.claude/skills/grill-task/SKILL.md': {'b': 'x', 'cases_hash': 'h', 'nights': 1}}, 'taibe'),
                          {'taibe': {'.claude/skills/grill-task/SKILL.md': {'b': 'x', 'cases_hash': 'h', 'nights': 1}}})
