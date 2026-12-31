@@ -47,7 +47,7 @@ function runBoard(base, args = []) {
   });
 }
 
-function boardRoutes({ status, meta429 = 0 }) {
+function boardRoutes({ status, meta429 = 0, metaStatus = 200 }) {
   let metaRequests = 0;
   const requests = [];
   const handler = (req, res, url) => {
@@ -88,13 +88,18 @@ function boardRoutes({ status, meta429 = 0 }) {
         res.end(JSON.stringify({ message: "Too many requests" }));
         return;
       }
-      res.writeHead(200, { "content-type": "application/json" });
+      res.writeHead(metaStatus, { "content-type": "application/json" });
       res.end(JSON.stringify({ backlogId: planCard.key }));
       return;
     }
     if (req.method === "GET" && url.pathname === "/api/task/t1") {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ description: planCard.description }));
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/task/p1") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ id: "new" }));
       return;
     }
     if (req.method === "PUT") {
@@ -134,5 +139,22 @@ test("apply-plan waits out a 429 on a card metadata read", async () => {
     assert.equal(result.code, 0, result.stderr);
     assert.equal(board.metaCount(), 2);
     assert.match(result.stdout, /429/);
+  });
+});
+
+test("apply-plan creates nothing in a project with an unread card", async () => {
+  const board = boardRoutes({ status: "in-progress", metaStatus: 500 });
+  await withBoard(board.handler, async (base) => {
+    const result = await runBoard(base, [
+      "--apply",
+      "--product",
+      "hr-helper-lavaeon",
+    ]);
+    assert.deepEqual(
+      board.requests.filter((request) => request.method !== "GET"),
+      [],
+    );
+    assert.equal(result.code, 1, result.stdout);
+    assert.match(result.stderr, /HRH-001: не прочитаны поля карточек/);
   });
 });

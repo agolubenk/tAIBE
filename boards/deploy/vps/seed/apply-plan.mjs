@@ -114,18 +114,27 @@ for (const product of plan.products) {
       continue;
     }
     const byKey = new Map();
+    let unread = 0;
     for (const task of await boardTasks(project.id)) {
       try {
         const meta = await api(`/api/forest/${ws.id}/cards/${task.id}/meta`);
         if (meta?.backlogId) byKey.set(meta.backlogId, task);
       } catch (error) {
         failed++;
+        unread++;
         console.error(`! ${task.id}: ${error.message}`);
       }
     }
     for (const card of planned.cards) {
       const task = byKey.get(card.key);
       try {
+        if (!task && unread) {
+          // The card may be on the board among the unread ones: adding it
+          // would make a duplicate with the same plan key.
+          throw new Error(
+            `не прочитаны поля карточек проекта (${unread}) — не создаю, чтобы не сделать дубль`,
+          );
+        }
         if (!task) {
           console.log(`+ ${card.key} ${card.status} «${card.title}»`);
           if (!apply) continue;
