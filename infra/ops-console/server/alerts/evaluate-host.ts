@@ -193,7 +193,9 @@ export async function evaluateContainers(ctx: HostContext): Promise<void> {
     const healthUnknown = planned || c.health === 'starting'
     for (const rule of healthUnknown ? [] : unhealthyRules.filter((r) => appliesTo(r, ctx.agentId))) {
       const fingerprint = `rule:${rule.id}:${ctx.agentId}:${c.name}`
-      const unhealthy = c.health === 'unhealthy'
+      // Docker хранит последний статус healthcheck и после выхода контейнера: у одноразовой задачи
+      // (migrate), завершившейся кодом 0, он остаётся «unhealthy» от образа, и алерт не закрывался бы никогда.
+      const unhealthy = c.state === 'running' && c.health === 'unhealthy'
       const busy = await busyFor(rule, fingerprint, c, now, object, route)
       await observe({
         // Соседний стек — предупреждение: виден в ленте и Telegram, но инцидента по продукту не открывает.
@@ -215,7 +217,9 @@ export async function evaluateContainers(ctx: HostContext): Promise<void> {
         // Алерт горел (не отвечал при низком CPU), теперь контейнер снова считает: что он не висел, это не доказывает.
         recovery: unhealthy
           ? `контейнер снова занят (CPU ${(c.cpuPct ?? 0).toFixed(0)}%) — тревога снята; до этого он не отвечал при низком CPU, проверьте, что задача идёт`
-          : 'healthcheck снова проходит',
+          : c.state === 'running'
+            ? 'healthcheck снова проходит'
+            : `контейнер ${c.state} — healthcheck не выполняется`,
       })
     }
     const applicableRestart = restartRules.filter((r) => appliesTo(r, ctx.agentId))
