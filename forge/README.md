@@ -331,7 +331,9 @@ python3 -m unittest discover -s forge/bus -p 'test_*.py'
 `FORGE_BUS_SUBSCRIBERS` событие публикуется в шину: дедуп по `X-Gitlab-Event-UUID`, доставка подписчикам (вид и
 проект из `subscribers.json`), подпись `X-Forge-Signature: sha256=<hmac(secret, "<X-Forge-Timestamp>." + body)>`,
 ретраи с backoff, после 5 попыток — DLQ (`bus.py retry-dead`), чистка старых событий — `bus.py prune --days 90`.
-Секрет подписчика задаётся именем переменной (`secret_env`), само значение — только в окружении.
+Секрет подписчика задаётся именем переменной (`secret_env`), само значение — только в окружении; `auth_env` (по
+желанию) добавляет к доставке `Authorization: Bearer <значение>`, которым закрыт `/events` у `policy`
+(в `subscribers.example.json` подписчик `policy` уже настроен на `http://policy:8092/events`).
 
 ## Политика апрувов и проверок (P2, FORGE-5)
 
