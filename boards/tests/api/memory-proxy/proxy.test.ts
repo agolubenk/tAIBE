@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
@@ -50,6 +51,32 @@ describe("memory-proxy.mjs token", () => {
     return { status: res.status, body: await res.text() };
   }
 
+  // fetch normalises the path; `//` reaches the proxy only through a raw request.
+  function rawGet(
+    path: string,
+    token: string,
+  ): Promise<{ status: number; body: string }> {
+    return new Promise((done, fail) => {
+      const req = request(
+        {
+          host: "127.0.0.1",
+          port: proxy?.port,
+          path,
+          method: "GET",
+          headers: { [TOKEN_HEADER]: token },
+        },
+        (res) => {
+          let body = "";
+          res.setEncoding("utf8");
+          res.on("data", (chunk: string) => (body += chunk));
+          res.on("end", () => done({ status: res.statusCode ?? 0, body }));
+        },
+      );
+      req.on("error", fail);
+      req.end();
+    });
+  }
+
   it("answers 401 without the header or with a wrong token, 200 with the right one", async () => {
     writeToken(home, TOKEN);
     proxy = await startProxy(home);
@@ -79,6 +106,22 @@ describe("memory-proxy.mjs token", () => {
     expect(proxy.output()).toContain("token required");
     expect(proxy.output()).not.toContain(TOKEN);
     expect(proxy.output()).not.toContain(WRONG);
+  });
+
+  it("answers 400 on a path it cannot parse and keeps serving (OPS-158)", async () => {
+    writeToken(home, TOKEN);
+    proxy = await startProxy(home);
+
+    expect(await rawGet("//", TOKEN)).toEqual({
+      status: 400,
+      body: "bad request",
+    });
+    expect(proxy.child.exitCode).toBeNull();
+    expect(await call("/api/health", { token: TOKEN })).toEqual({
+      status: 200,
+      body: JSON.stringify({ status: "ok" }),
+    });
+    expect(proxy.child.exitCode).toBeNull();
   });
 
   it("keeps the peer allowlist ahead of the token", async () => {

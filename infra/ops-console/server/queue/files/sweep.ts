@@ -5,7 +5,7 @@
 import { and, eq, inArray } from 'drizzle-orm'
 import { qDocs, queueDb } from '../qstore'
 import { getEnv } from '../../env'
-import { finalPath, freeBytes, listDisk, removeQuiet, tmpPath } from './storage'
+import { finalPath, freeBytes, isAbsent, listDisk, readDisk, removeQuiet, tmpPath, type DiskFile } from './storage'
 import { allFileRows, deleteRows, markExpired, type FileRow } from './store'
 
 const HOUR = 3_600_000
@@ -20,7 +20,7 @@ export interface SweepReport {
   tmpRemoved: number
   usedBytes: number
   warn: boolean
-  /** Строк без файла столько, что каталог, похоже, неверный: их уборка пропущена. */
+  /** Сирот столько, что база или каталог, похоже, не те: уборка остановлена, ничего не удалено. */
   suspicious?: number
 }
 
@@ -66,68 +66,127 @@ function closedAt(item: DocLite, check: DocLite | undefined): number | null {
   return Math.max(item.updatedAt.getTime(), check?.updatedAt.getTime() ?? 0)
 }
 
-export async function sweepFiles(now = Date.now()): Promise<SweepReport> {
-  const cfg = getEnv().oqFiles
-  const report: SweepReport = { expired: 0, orphanRows: 0, orphanFiles: 0, tmpRemoved: await sweepTmp(now), usedBytes: 0, warn: false }
-  if (!cfg.dir) return report
-  const dir = cfg.dir
+/**
+ * Больше половины проверенного: вероятнее неверная база или каталог, чем настоящие сироты. `checked` — только то, что
+ * могло попасть в `count` (старше суток), иначе одна новая загрузка снимает защиту. Лишний файл лучше потерянного.
+ */
+const isMass = (count: number, checked: number) => count * 2 > checked
+
+interface SweepPlan {
+  /** Строки к удалению вместе с файлом: без пункта или надгробие старше года. */
+  drop: string[]
+  /** Срок хранения истёк: файл удаляется, строка остаётся надгробием. */
+  expire: string[]
+  /** Файла нет на диске: удаляется только строка. */
+  missing: string[]
+  orphans: DiskFile[]
+  noItem: number
+  /** Почему удалять нельзя. */
+  refusal?: { count: number; reason: string }
+}
+
+/** Только чтение. Любая ошибка (база, каталог, файл) — исключение до первого удаления. */
+async function planSweep(dir: string, retentionDays: number, now: number): Promise<SweepPlan> {
   const rows: FileRow[] = []
   for (let page = await allFileRows(); page.length; page = await allFileRows(page[page.length - 1]!.id)) rows.push(...page)
   const itemIds = [...new Set(rows.map((r) => r.itemId))]
   const [items, checks] = await Promise.all([loadDocs('items', itemIds), loadDocs('checks', itemIds)])
-  const disk = new Map((await listDisk(dir)).map((f) => [f.name, f]))
+  // Каталог создаёт первая загрузка: пока строк нет, его отсутствие — не сбой.
+  const disk = !rows.length && (await isAbsent(dir)) ? [] : await readDisk(dir)
+  const onDisk = new Set(disk.map((f) => f.name))
+  const isOld = (ms: number) => now - ms > DAY
 
-  const drop: FileRow[] = []
-  const expire: FileRow[] = []
-  const missing: FileRow[] = []
+  const plan: SweepPlan = { drop: [], expire: [], missing: [], orphans: [], noItem: 0 }
+  let checked = 0
   for (const r of rows) {
+    const created = r.createdAt.getTime()
     const item = items.get(r.itemId)
-    const closed = item ? closedAt(item, checks.get(r.itemId)) : null
-    const onDisk = disk.has(r.id)
     if (!item) {
-      drop.push(r)
-      report.orphanRows++
-    } else if (r.deletedAt) {
-      if (now - r.deletedAt.getTime() > TOMBSTONE_KEEP_DAYS * DAY) drop.push(r)
+      // Пункт свежей загрузки мог ещё не появиться — ждём сутки.
+      if (isOld(created)) {
+        plan.drop.push(r.id)
+        plan.noItem++
+      }
       continue
-    } else if (closed !== null && now - Math.max(closed, r.createdAt.getTime()) > cfg.retentionDays * DAY) {
+    }
+    if (r.deletedAt) {
+      if (now - r.deletedAt.getTime() > TOMBSTONE_KEEP_DAYS * DAY) plan.drop.push(r.id)
+      continue
+    }
+    const closed = closedAt(item, checks.get(r.itemId))
+    if (closed !== null) {
       // Срок — от закрытия, а у файла, докреплённого к уже закрытому пункту, — от его загрузки: иначе он исчез бы
       // на следующей уборке (линза GLM #313).
-      expire.push(r)
-      report.expired++
-    } else if (!onDisk && now - r.createdAt.getTime() > DAY) {
+      if (now - Math.max(closed, created) > retentionDays * DAY) plan.expire.push(r.id)
+    } else if (isOld(created)) {
       // Вставка идёт после rename — у строки без файла законного окна нет; сутки — запас на сбой часов.
-      missing.push(r)
+      checked++
+      if (!onDisk.has(r.id) && (await isAbsent(finalPath(dir, r.id)))) plan.missing.push(r.id)
     }
   }
-  // Страховка от неверного каталога (подменили том или OQ_FILES_DIR): если без файла больше половины живых строк
-  // старше суток (только их и проверяем), это не сироты, а пустой каталог — строки не трогаем, пишем в журнал.
-  const live = rows.filter((r) => !r.deletedAt && items.has(r.itemId) && now - r.createdAt.getTime() > DAY).length
-  if (missing.length > 5 && missing.length * 2 > live) {
-    report.suspicious = missing.length
-    console.warn(`[oq-files] у ${missing.length} из ${live} файлов нет файла на диске — каталог ${dir} пуст или подменён? Строки не удалены, проверьте OQ_FILES_DIR`)
+  const known = new Set([...rows.filter((r) => !r.deletedAt).map((r) => r.id), ...plan.drop])
+  plan.orphans = disk.filter((f) => !known.has(f.name) && isOld(f.mtimeMs))
+
+  const oldRows = rows.filter((r) => isOld(r.createdAt.getTime())).length
+  const oldFiles = disk.filter((f) => isOld(f.mtimeMs)).length
+  if (isMass(plan.noItem, oldRows)) {
+    plan.refusal = { count: plan.noItem, reason: `у ${plan.noItem} из ${oldRows} строк старше суток нет пункта — та ли база?` }
+  } else if (isMass(plan.orphans.length, oldFiles)) {
+    plan.refusal = { count: plan.orphans.length, reason: `${plan.orphans.length} из ${oldFiles} файлов каталога ${dir} старше суток без строки в базе — та ли база, тот ли каталог?` }
+  } else if (isMass(plan.missing.length, checked)) {
+    plan.refusal = { count: plan.missing.length, reason: `у ${plan.missing.length} из ${checked} вложений нет файла на диске — каталог ${dir} пуст или подменён? Проверьте OQ_FILES_DIR` }
+  }
+  return plan
+}
+
+/** Удаление по плану: файл — только после успешной записи в базу. */
+async function applySweep(dir: string, plan: SweepPlan, now: number, report: SweepReport): Promise<void> {
+  const removeFiles = (ids: string[]) => Promise.all(ids.map((id) => removeQuiet(finalPath(dir, id))))
+  const rows = [...plan.drop, ...plan.missing]
+  await deleteRows(rows)
+  report.orphanRows = plan.noItem + plan.missing.length
+  if (rows.length) {
+    console.warn(
+      `[oq-files] удалено строк: ${rows.length} (без пункта — ${plan.noItem}, без файла на диске — ${plan.missing.length}, надгробий старше года — ${plan.drop.length - plan.noItem})`,
+    )
+  }
+  await removeFiles(plan.drop)
+  await markExpired(plan.expire, new Date(now))
+  report.expired = plan.expire.length
+  await removeFiles(plan.expire)
+  for (const f of plan.orphans) {
+    console.warn(`[oq-files] файл без строки в oq_files удалён: ${f.name} (${f.size} байт)`)
+    await removeQuiet(finalPath(dir, f.name))
+    report.orphanFiles++
+  }
+}
+
+/** Объём каталога и предупреждение о месте. */
+async function measure(dir: string, totalCapBytes: number, report: SweepReport): Promise<void> {
+  const files = [...(await listDisk(dir)), ...(await listDisk(dir, 'tmp'))]
+  const used = files.reduce((s, f) => s + f.size, 0)
+  report.usedBytes = used
+  const limit = Math.min(totalCapBytes, used + (await freeBytes(dir).catch(() => Infinity)))
+  report.warn = used >= limit * 0.8
+  if (report.warn) console.warn(`[oq-files] вложения занимают ${Math.round(used / 1024 / 1024)} МБ — больше 80 % доступного`)
+}
+
+/**
+ * Полная уборка: сначала всё читается и планируется, потом удаляется. Ошибка чтения — исключение (его пишет
+ * планировщик), неправдоподобный план — `suspicious`; в обоих случаях не удалено ничего, кроме tmp (OPS-167).
+ * Те же правила — в infra/queue-rust/src/files/sweep.rs (OPS-166): каталог общий, менять вместе.
+ */
+export async function sweepFiles(now = Date.now()): Promise<SweepReport> {
+  const cfg = getEnv().oqFiles
+  const report: SweepReport = { expired: 0, orphanRows: 0, orphanFiles: 0, tmpRemoved: await sweepTmp(now), usedBytes: 0, warn: false }
+  if (!cfg.dir) return report
+  const plan = await planSweep(cfg.dir, cfg.retentionDays, now)
+  if (plan.refusal) {
+    report.suspicious = plan.refusal.count
+    console.warn(`[oq-files] уборка вложений остановлена: ${plan.refusal.reason} Ничего не удалено`)
   } else {
-    drop.push(...missing)
-    report.orphanRows += missing.length
+    await applySweep(cfg.dir, plan, now, report)
   }
-  await deleteRows(drop.map((r) => r.id))
-  await markExpired(expire.map((r) => r.id), new Date(now))
-  await Promise.all([...drop, ...expire].map((r) => removeQuiet(finalPath(dir, r.id))))
-
-  const gone = new Set([...drop, ...expire].map((r) => r.id))
-  const known = new Set(rows.filter((r) => !r.deletedAt && !gone.has(r.id)).map((r) => r.id))
-  for (const f of disk.values()) {
-    if (!known.has(f.name) && now - f.mtimeMs > DAY) {
-      console.warn(`[oq-files] файл без строки в oq_files удалён: ${f.name} (${f.size} байт)`)
-      await removeQuiet(finalPath(dir, f.name))
-      report.orphanFiles++
-    }
-  }
-
-  const left = (await listDisk(dir)).reduce((s, f) => s + f.size, 0) + (await listDisk(dir, 'tmp')).reduce((s, f) => s + f.size, 0)
-  report.usedBytes = left
-  const limit = Math.min(cfg.totalCapBytes, left + (await freeBytes(dir).catch(() => Infinity)))
-  report.warn = left >= limit * 0.8
-  if (report.warn) console.warn(`[oq-files] вложения занимают ${Math.round(left / 1024 / 1024)} МБ — больше 80 % доступного`)
+  await measure(cfg.dir, cfg.totalCapBytes, report)
   return report
 }

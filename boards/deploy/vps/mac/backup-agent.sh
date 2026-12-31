@@ -10,6 +10,24 @@ home="$HOME/.t-boards-backup"
 label="space.hrhelper.t-boards-backup"
 plist="$HOME/Library/LaunchAgents/$label.plist"
 
+# bootout returns before launchd lets go of a running job, and a bootstrap
+# right after it fails with "Bootstrap failed: 5: Input/output error" — the
+# old job is gone and the new one never starts (05.11). Wait until the label
+# is gone (≤ 10 s), then load; one retry after 2 s.
+reload_agent() { # label
+  domain="gui/$(id -u)"
+  launchctl bootout "$domain/$1" 2>/dev/null || true
+  waited=0
+  while launchctl print "$domain/$1" >/dev/null 2>&1 && [ "$waited" -lt 20 ]; do
+    sleep 0.5
+    waited=$((waited + 1))
+  done
+  launchctl bootstrap "$domain" "$plist" 2>/dev/null || {
+    sleep 2
+    launchctl bootstrap "$domain" "$plist"
+  }
+}
+
 case "${1:-}" in
   key)
     mkdir -p "$home"
@@ -40,8 +58,7 @@ case "${1:-}" in
 </dict>
 </plist>
 EOF
-    launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
-    launchctl bootstrap "gui/$(id -u)" "$plist"
+    reload_agent "$label"
     sleep 3
     tail -2 "$HOME/t-boards-backups/pull.log" 2>&1 || true
     ;;

@@ -45,7 +45,9 @@ export function bulkHeadline(
     case "status":
       return { text: `Moved ${all} to ${change.columnName}`, aside: null };
     case "priority": {
-      const label = PRIORITY_LABELS[change.priority];
+      const label = Object.hasOwn(PRIORITY_LABELS, change.priority)
+        ? PRIORITY_LABELS[change.priority]
+        : undefined;
       return label
         ? { text: `Set priority to ${label} on ${all}`, aside: null }
         : { text: `Cleared the priority on ${all}`, aside: null };

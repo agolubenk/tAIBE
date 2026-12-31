@@ -146,6 +146,109 @@ describe("memory-agent.sh token and check (OPS-19)", () => {
   });
 });
 
+describe("launchctl reload after bootout (OPS-154)", () => {
+  let dir: string;
+  let home: string;
+  let bin: string;
+  let worker: FakeWorker;
+  let proxy: RunningProxy | undefined;
+
+  beforeEach(async () => {
+    dir = mkdtempSync(join(tmpdir(), "tb-agent-reload-"));
+    worker = await startWorker();
+    home = makeHome(dir, worker.port);
+    bin = join(dir, "bin");
+    mkdirSync(bin, { recursive: true });
+    mkdirSync(join(home, "Library", "LaunchAgents"), { recursive: true });
+    // A stand-in launchctl: the first bootstrap fails with 5, as it does
+    // right after bootout while launchd still holds a running job; the
+    // second one loads the label. Every call is counted.
+    writeFileSync(
+      join(bin, "launchctl"),
+      `#!/bin/sh
+state="${dir}/launchctl.state"
+count="${dir}/launchctl.bootstrap"
+log="${dir}/launchctl.log"
+printf '%s\\n' "$*" >>"$log"
+case "$1" in
+  bootout)
+    echo down >"$state"
+    ;;
+  print)
+    [ "$(cat "$state" 2>/dev/null)" = up ]
+    ;;
+  bootstrap)
+    n=$(cat "$count" 2>/dev/null || echo 0)
+    n=$((n + 1))
+    echo "$n" >"$count"
+    if [ "$n" -eq 1 ]; then
+      echo "Bootstrap failed: 5: Input/output error" >&2
+      exit 5
+    fi
+    echo up >"$state"
+    ;;
+esac
+`,
+    );
+    chmodSync(join(bin, "launchctl"), 0o755);
+  });
+
+  afterEach(async () => {
+    await proxy?.stop();
+    proxy = undefined;
+    await worker.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  const env = () => scriptEnv(home, { PATH: `${bin}:${process.env.PATH}` });
+  const bootstraps = () =>
+    Number(readFileSync(join(dir, "launchctl.bootstrap"), "utf8"));
+
+  it("memory-agent.sh install retries bootstrap once after error 5 and exits 0", async () => {
+    const result = await sh("memory-agent.sh", ["install"], env());
+
+    expect(result.code).toBe(0);
+    expect(bootstraps()).toBe(2);
+  }, 20_000);
+
+  it("memory-agent.sh install keeps a running proxy answering after reinstall", async () => {
+    const token = await sh("memory-agent.sh", ["token"], env());
+    expect(token.code).toBe(0);
+    proxy = await startProxy(home);
+
+    const result = await sh(
+      "memory-agent.sh",
+      ["install"],
+      scriptEnv(home, {
+        PATH: `${bin}:${process.env.PATH}`,
+        CMEM_PROXY_PORT: String(proxy.port),
+      }),
+    );
+
+    expect(result.code).toBe(0);
+    expect(bootstraps()).toBe(2);
+    expect(result.out).toContain("с токеном 200");
+
+    const check = await sh(
+      "memory-agent.sh",
+      ["check"],
+      scriptEnv(home, { CMEM_PROXY_PORT: String(proxy.port) }),
+    );
+    expect(check.code).toBe(0);
+    expect(check.out).toContain("с токеном 200");
+  }, 20_000);
+
+  it("backup-agent.sh install retries bootstrap once after error 5 and exits 0", async () => {
+    mkdirSync(join(home, ".t-boards-backup"), { recursive: true });
+    writeFileSync(join(home, ".t-boards-backup", "id_ed25519"), "test key\n");
+
+    const result = await sh("backup-agent.sh", ["install"], env());
+
+    expect(result.code).toBe(0);
+    expect(bootstraps()).toBe(2);
+  }, 20_000);
+});
+
 describe("memory-token-push.sh (OPS-19)", () => {
   let dir: string;
   let home: string;

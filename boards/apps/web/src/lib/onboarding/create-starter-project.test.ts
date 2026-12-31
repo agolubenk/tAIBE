@@ -23,19 +23,25 @@ const tasks = [{ title: "First", status: "to-do" }];
 beforeEach(() => {
   m.createProject.mockReset();
   m.importTasks.mockReset();
-  m.createProject.mockResolvedValue({ id: "project-1" });
-  m.importTasks.mockResolvedValue({ imported: 1 });
+  m.createProject.mockResolvedValue({ id: "project-1", name: "Alpha Beta" });
+  m.importTasks.mockResolvedValue({
+    results: { total: 1, successful: 1, failed: 0 },
+  });
 });
 
 describe("createStarterProject", () => {
   it("creates the project with a generated slug and imports the starter tasks", async () => {
-    const projectId = await createStarterProject({
+    const project = await createStarterProject({
       workspaceId: "workspace-1",
       name: "Alpha Beta",
       tasks,
     });
 
-    expect(projectId).toBe("project-1");
+    expect(project).toEqual({
+      projectId: "project-1",
+      projectName: "Alpha Beta",
+      taskCount: 1,
+    });
     expect(m.createProject).toHaveBeenCalledWith({
       name: "Alpha Beta",
       slug: "AB",
@@ -66,6 +72,28 @@ describe("createStarterProject", () => {
         name: "Alpha Beta",
         tasks,
       }),
-    ).resolves.toBe("project-1");
+    ).resolves.toEqual({
+      projectId: "project-1",
+      projectName: "Alpha Beta",
+      taskCount: 0,
+    });
+  });
+
+  it("reports the successful count when only some starter tasks were imported", async () => {
+    m.importTasks.mockResolvedValue({
+      results: { total: 3, successful: 2, failed: 1 },
+    });
+
+    await expect(
+      createStarterProject({
+        workspaceId: "workspace-1",
+        name: "Alpha Beta",
+        tasks,
+      }),
+    ).resolves.toEqual({
+      projectId: "project-1",
+      projectName: "Alpha Beta",
+      taskCount: 2,
+    });
   });
 });

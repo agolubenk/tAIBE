@@ -44,11 +44,12 @@ function ListView({
 }: ListViewProps) {
   const { t } = useTranslation();
   const reduceMotion = useReducedMotion();
-  const { setProject } = useProjectStore();
+  const { project: storedProject, setProject } = useProjectStore();
   const setAvailableTasks = useBulkSelectionStore(
     (state) => state.setAvailableTasks,
   );
   const clearFocus = useBulkSelectionStore((state) => state.clearFocus);
+  const clearSelection = useBulkSelectionStore((state) => state.clearSelection);
   const { mutate: updateTask } = useUpdateTask();
   const { commitMove } = useBoardReorder({
     projectId: project.id,
@@ -86,7 +87,9 @@ function ListView({
 
   useEffect(() => {
     clearFocus();
-  }, [clearFocus]);
+    // The store outlives the page: a selection left behind would reach bulk actions elsewhere (TB-345).
+    return clearSelection;
+  }, [clearFocus, clearSelection]);
 
   const sensors = useSensors(
     useSensor(MouseSensor, {
@@ -190,20 +193,25 @@ function ListView({
   const handleConfirmArchive = () => {
     if (disableCollectionActions || !archiveColumn?.isFinal) return;
 
-    const updatedProject = produce(project, (draft) => {
+    const archivedIds = new Set(archiveColumn.tasks.map((task) => task.id));
+    for (const task of archiveColumn.tasks) {
+      updateTask({
+        ...task,
+        status: "archived",
+      });
+    }
+
+    const canonicalProject =
+      storedProject?.id === project.id ? storedProject : project;
+    const updatedProject = produce(canonicalProject, (draft) => {
       const archivedColumn = draft?.columns?.find(
         (col) => col.id === columnToArchive,
       );
       if (!archivedColumn) return;
 
-      for (const task of archivedColumn.tasks) {
-        updateTask({
-          ...task,
-          status: "archived",
-        });
-      }
-
-      archivedColumn.tasks = [];
+      archivedColumn.tasks = archivedColumn.tasks.filter(
+        (task) => !archivedIds.has(task.id),
+      );
     });
 
     setProject(updatedProject);
