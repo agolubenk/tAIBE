@@ -443,6 +443,8 @@
 				"project": "First project",
 				"projectValue_one": "{{name}}, with {{count}} starter task",
 				"projectValue_other": "{{name}}, with {{count}} starter tasks",
+				"projectFailed": "The project couldn't be created. You can add one inside the workspace.",
+				"tasksCreated": "Starter tasks created: {{created}} of {{total}}.",
 				"invitations": "Invitations",
 				"invitationsValue_one": "Sent to {{count}} person",
 				"invitationsValue_other": "Sent to {{count}} people",
