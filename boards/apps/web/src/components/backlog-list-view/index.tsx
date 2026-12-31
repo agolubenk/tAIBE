@@ -45,6 +45,9 @@ function BacklogListView({
     (state) => state.setAvailableTasks,
   );
   const clearFocus = useBacklogBulkSelectionStore((state) => state.clearFocus);
+  const clearSelection = useBacklogBulkSelectionStore(
+    (state) => state.clearSelection,
+  );
   const [activeId, setActiveId] = useState<UniqueIdentifier | null>(null);
   const [overColumnId, setOverColumnId] = useState<string | null>(null);
   const [expandedSections, setExpandedSections] = useState<
@@ -75,7 +78,9 @@ function BacklogListView({
 
   useEffect(() => {
     clearFocus();
-  }, [clearFocus]);
+    // The store outlives the page: a selection left behind would reach bulk actions elsewhere (TB-345).
+    return clearSelection;
+  }, [clearFocus, clearSelection]);
 
   const sensors = useSensors(
     useSensor(MouseSensor, {

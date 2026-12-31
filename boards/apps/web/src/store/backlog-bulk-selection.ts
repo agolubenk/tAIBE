@@ -113,6 +113,9 @@ const useBacklogBulkSelectionStore = create<BacklogBulkSelectionState>(
           selectionAnchorId: available.has(state.selectionAnchorId ?? "")
             ? state.selectionAnchorId
             : null,
+          focusedTaskId: available.has(state.focusedTaskId ?? "")
+            ? state.focusedTaskId
+            : null,
         };
       }),
 

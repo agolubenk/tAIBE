@@ -112,6 +112,9 @@ const useBulkSelectionStore = create<BulkSelectionState>((set, get) => ({
         selectionAnchorId: available.has(state.selectionAnchorId ?? "")
           ? state.selectionAnchorId
           : null,
+        focusedTaskId: available.has(state.focusedTaskId ?? "")
+          ? state.focusedTaskId
+          : null,
       };
     }),
 
