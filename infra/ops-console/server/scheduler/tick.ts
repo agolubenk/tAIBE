@@ -40,6 +40,7 @@ import { httpRequest } from '../lib/http'
 import { getEgressAllowlist } from '../settings/store'
 import { pruneTelegramTables, sweepSsoSubscriptions, telegramTick } from '../telegram/bot'
 import { sweepFiles, sweepTmp } from '../queue/files/sweep'
+import { rustFullProxyEnabled } from '../queue/rust-proxy'
 import { hasMirror } from '../queue/qstore'
 import { kickMirror, reconcileQueue } from '../queue/oq-mirror'
 import { captureException } from '../lib/sentry'
@@ -218,8 +219,14 @@ export async function runTick(opts: { light?: boolean } = {}): Promise<TickSumma
       })
       tasks.tls = await every('tls', 6 * 3_600_000, now, checkTlsCertificates)
       tasks.cleanup = await every('cleanup', DAY, now, cleanup)
-      tasks.oqFiles = await every('oq-files', DAY, now, () => sweepFiles(now))
-      tasks.oqFilesTmp = await every('oq-files-tmp', 3_600_000, now, () => sweepTmp(now))
+      if (rustFullProxyEnabled()) {
+        // Очередь целиком обслуживает queue-rust — каталог вложений один и убирает его он (OPS-167).
+        tasks.oqFiles = 'skipped: queue-rust'
+        tasks.oqFilesTmp = 'skipped: queue-rust'
+      } else {
+        tasks.oqFiles = await every('oq-files', DAY, now, () => sweepFiles(now))
+        tasks.oqFilesTmp = await every('oq-files-tmp', 3_600_000, now, () => sweepTmp(now))
+      }
       if (hasMirror()) {
         // Зеркало очереди (TB-28, §5.3–5.4): догон по журналу событий, сверка окна раз в 15 мин, полная — раз в сутки.
         tasks.oqMirror = await every('oq-mirror', 5_000, now, () => kickMirror())

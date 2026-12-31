@@ -30,10 +30,15 @@ export async function removeQuiet(path: string): Promise<void> {
   await rm(path, { force: true }).catch(() => undefined)
 }
 
-/** Файлы каталога (без tmp) и их возраст — для уборки и фактического объёма. */
+/** Файлы каталога (без tmp) и их возраст — для фактического объёма и tmp; нечитаемый каталог — пустой список. */
 export async function listDisk(dir: string, sub = ''): Promise<Array<{ name: string; size: number; mtimeMs: number }>> {
+  return listDiskStrict(dir, sub).catch(() => [])
+}
+
+/** То же, но нечитаемый каталог — ошибка: уборка не должна принять его за пустой и удалить строки (OPS-167). */
+export async function listDiskStrict(dir: string, sub = ''): Promise<Array<{ name: string; size: number; mtimeMs: number }>> {
   const base = sub ? join(dir, sub) : dir
-  const names = await readdir(base).catch(() => [] as string[])
+  const names = await readdir(base)
   const out: Array<{ name: string; size: number; mtimeMs: number }> = []
   for (const name of names) {
     if (!sub && name === 'tmp') continue
