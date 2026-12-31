@@ -1,11 +1,11 @@
 // Вложения входящих (files-plan v2): права, тип по содержимому, ZIP без макросов и подмены, имена, лимиты без гонок,
 // удаление вместе с пунктом, уборка по сроку и сирот.
-import { existsSync, mkdtempSync, readdirSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { crc32, deflateRawSync } from 'node:zlib'
 import { createHash } from 'node:crypto'
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { freshApp, login } from './helpers'
 import { createToken } from '../server/queue/auth'
 import { deleteDoc, importDoc } from '../server/queue/store'
@@ -141,8 +141,10 @@ beforeAll(async () => {
   reader = (await createToken('reader', ['read'])).token
 })
 
-beforeEach(() => {
+beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'oq-files-'))
+  // Каталог у каждого теста свой: строки прошлых тестов уборка сочла бы пропавшими.
+  await getDb().delete(oqFiles)
   setEnvForTests({ oqFiles: { ...getEnv().oqFiles, dir, maxBytes: 64 * 1024, maxPerItem: 3, totalCapBytes: 1024 * 1024, freeReserveBytes: 0, retentionDays: 90 } })
 })
 
@@ -305,6 +307,8 @@ describe('вложения: удаление и уборка', () => {
     const past = (Date.now() - 2 * 86_400_000) / 1000
     utimesSync(orphan, past, past)
     utimesSync(staleTmp, past, past)
+    // Настоящий сирота — один среди старых файлов со строкой, а не весь каталог.
+    for (const f of [old, keep]) utimesSync(join(dir, f.json.file.id), past, past)
     const report = await sweepFiles()
     expect(report).toMatchObject({ expired: 1, orphanFiles: 1, tmpRemoved: 1 })
     expect(existsSync(join(dir, old.json.file.id))).toBe(false)
@@ -342,7 +346,6 @@ describe('вложения: линза GLM «корректность» #313', (
   })
 
   it('каталог пуст или подменён — строки не удаляются пачкой, в отчёте «подозрительно»', async () => {
-    const { rmSync } = await import('node:fs')
     const itemId = await newItem()
     setEnvForTests({ oqFiles: { ...getEnv().oqFiles, maxPerItem: 10 } })
     const ids: string[] = []
@@ -357,7 +360,6 @@ describe('вложения: линза GLM «корректность» #313', (
   })
 
   it('дубль, когда у прежней записи файл пропал с диска, — новая копия встаёт на место, а не стирается', async () => {
-    const { rmSync } = await import('node:fs')
     const itemId = await newItem()
     const first = await upload(owner, itemId, PDF, 'отчёт.pdf')
     rmSync(join(dir, first.json.file.id))
@@ -512,3 +514,115 @@ describe('вложения: продукт (v3)', () => {
   })
 })
 
+describe('уборка не удаляет при сбое или чужой базе (OPS-167)', () => {
+  const DAY = 86_400_000
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  /** Вложения с файлом; age — возраст строки и файла в днях. */
+  async function attach(itemId: string, count: number, age: number): Promise<string[]> {
+    setEnvForTests({ oqFiles: { ...getEnv().oqFiles, maxPerItem: 20 } })
+    const at = new Date(Date.now() - age * DAY)
+    const ids: string[] = []
+    for (let i = 0; i < count; i++) {
+      const up = await upload(owner, itemId, Buffer.from(`${itemId} ${age} ${i}`), `f${i}.txt`)
+      expect(up.status).toBe(201)
+      const id = up.json.file.id as string
+      utimesSync(join(dir, id), at, at)
+      await getDb().update(oqFiles).set({ createdAt: at }).where(eq(oqFiles.id, id))
+      ids.push(id)
+    }
+    return ids
+  }
+
+  const rowIds = async () => (await getDb().select({ id: oqFiles.id }).from(oqFiles)).map((r) => r.id).sort()
+  const diskIds = () => readdirSync(dir).filter((n) => n !== 'tmp').sort()
+  const dropItem = (itemId: string) =>
+    getDb().delete(oqDocs).where(and(eq(oqDocs.collection, 'items'), eq(oqDocs.id, itemId)))
+
+  it.each([1, 2, 3, 4, 5])('пустой каталог, живых строк: %i — все строки остаются', async (count) => {
+    const ids = await attach(await newItem(), count, 2)
+    for (const id of ids) rmSync(join(dir, id))
+    const report = await sweepFiles()
+    expect(await rowIds()).toEqual([...ids].sort())
+    expect(report).toMatchObject({ orphanRows: 0, suspicious: count })
+  })
+
+  it('строки закрытых пунктов и свежие загрузки не разбавляют предел', async () => {
+    const closed = await newItem()
+    await attach(closed, 8, 2)
+    await getDb().update(oqDocs).set({ dataJson: JSON.stringify({ ...inbox(), archived: true }) })
+      .where(and(eq(oqDocs.collection, 'items'), eq(oqDocs.id, closed)))
+    const open = await newItem()
+    const lost = await attach(open, 3, 2)
+    await attach(open, 5, 0)
+    for (const id of lost) rmSync(join(dir, id))
+    const before = await rowIds()
+    const report = await sweepFiles()
+    expect(await rowIds()).toEqual(before)
+    expect(report.suspicious).toBe(3)
+  })
+
+  it('база без строк (не та база) — файлы остаются', async () => {
+    const ids = await attach(await newItem(), 3, 2)
+    await getDb().delete(oqFiles)
+    const report = await sweepFiles()
+    expect(diskIds()).toEqual([...ids].sort())
+    expect(report).toMatchObject({ orphanFiles: 0, suspicious: 3 })
+  })
+
+  it('у большинства строк нет пункта — ни строки, ни файлы не удаляются', async () => {
+    const gone = await newItem()
+    const ids = [...(await attach(gone, 3, 2)), ...(await attach(await newItem(), 2, 2))].sort()
+    await dropItem(gone)
+    const report = await sweepFiles()
+    expect(await rowIds()).toEqual(ids)
+    expect(diskIds()).toEqual(ids)
+    expect(report.suspicious).toBe(3)
+  })
+
+  it('свежая строка без пункта ждёт сутки', async () => {
+    await attach(await newItem(), 3, 2)
+    const gone = await newItem()
+    const [fresh] = await attach(gone, 1, 0)
+    await dropItem(gone)
+    const report = await sweepFiles()
+    expect(await rowIds()).toContain(fresh)
+    expect(diskIds()).toContain(fresh)
+    expect(report.suspicious).toBeUndefined()
+  })
+
+  it('каталог не читается — уборка падает, строки остаются', async () => {
+    const ids = await attach(await newItem(), 3, 2)
+    // Файл вместо каталога: ENOTDIR под любым пользователем, chmod под root не сработал бы.
+    const broken = join(dir, 'not-a-dir')
+    writeFileSync(broken, 'x')
+    setEnvForTests({ oqFiles: { ...getEnv().oqFiles, dir: broken } })
+    const error = await sweepFiles().then(() => null, (err: unknown) => err)
+    expect(await rowIds()).toEqual([...ids].sort())
+    expect(error).toMatchObject({ code: 'ENOTDIR' })
+  })
+
+  it('каталога ещё нет и строк нет — уборка проходит', async () => {
+    setEnvForTests({ oqFiles: { ...getEnv().oqFiles, dir: join(dir, 'not-created') } })
+    await expect(sweepFiles()).resolves.toMatchObject({ orphanRows: 0, orphanFiles: 0 })
+  })
+
+  it('обычные сироты удаляются, число строк — в журнале', async () => {
+    const open = await newItem()
+    const kept = await attach(open, 5, 2)
+    const lost = kept.pop()!
+    rmSync(join(dir, lost))
+    const gone = await newItem()
+    await attach(gone, 1, 2)
+    await dropItem(gone)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const report = await sweepFiles()
+    expect(report).toMatchObject({ orphanRows: 2, orphanFiles: 0 })
+    expect(report.suspicious).toBeUndefined()
+    expect(await rowIds()).toEqual([...kept].sort())
+    expect(diskIds()).toEqual([...kept].sort())
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('удалено строк: 2 (без пункта — 1, без файла на диске — 1'))
+  })
+})

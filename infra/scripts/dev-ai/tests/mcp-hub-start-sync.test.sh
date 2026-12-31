@@ -10,7 +10,9 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HUB_SH="$(cd "$HERE/.." && pwd)/mcp-hub.sh"
 ROOT="$(cd "$HERE/../../../.." && pwd)"
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/mcp-hub-start-sync.XXXXXX")"
+# TMPDIR на macOS кончается слэшем: путь вида .../T//mcp-... не равен тому, что хаб пишет в живой конфиг.
+TMP_BASE="${TMPDIR:-/tmp}"
+TMP="$(mktemp -d "${TMP_BASE%/}/mcp-hub-start-sync.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 fail() { echo "mcp-hub-start-sync: $*" >&2; exit 1; }
 
