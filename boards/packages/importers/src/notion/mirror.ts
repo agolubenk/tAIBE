@@ -4,6 +4,7 @@ import type { NotionDatabase, NotionPage } from "./api-types.js";
 import { type BodyGaps, blocksToMarkdown, bodyGaps } from "./body.js";
 import type { NotionClient } from "./client.js";
 import { resolveAuthorNames, toImportedComments } from "./comments.js";
+import { incrementCount } from "./counts.js";
 import { mapDatabase } from "./mapping.js";
 
 export type NotionMirrorRead = {
@@ -90,6 +91,6 @@ function addCounts(
   from: Readonly<Record<string, number>>,
 ) {
   for (const [type, count] of Object.entries(from)) {
-    into[type] = (into[type] ?? 0) + count;
+    incrementCount(into, type, count);
   }
 }

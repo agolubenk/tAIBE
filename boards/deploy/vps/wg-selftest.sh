@@ -432,5 +432,53 @@ echo "ok: first-kit wg0 upgraded, mac kept without a new key, phone added as 10.
 left="$(iptables-save | grep -c -E "TB-WG|10\.77\.0" || true)"
 [ "$left" = 0 ] || { iptables-save | grep -E "TB-WG|10\.77\.0"; fail "rules left after down: $left"; }
 echo "ok: down removes every rule"
+
+# Подставной iptables отказывает на DROP internet-профиля (OPS-160): wg-setup.sh
+# обязан упасть с названием правила, а не молча оставить цепочку без запрета.
+real_ipt="$(command -v iptables)"
+mkdir -p /failbin
+cat >/failbin/iptables <<EOF
+#!/bin/sh
+case " \$* " in
+  *" -A TB-WG-IN "*" -j DROP "*) echo "iptables: simulated failure" >&2; exit 1 ;;
+esac
+exec $real_ipt "\$@"
+EOF
+chmod +x /failbin/iptables
+k3=CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC=
+if PATH="/failbin:$PATH" bash /kit/wg-setup.sh "$k3" blocked full >/tmp/out 2>&1 </dev/null; then
+  cat /tmp/out; fail "wg-setup.sh passed with a failed DROP rule"
+fi
+grep -q "СТОП: правило не добавилось: iptables -A TB-WG-IN .* -j DROP" /tmp/out || { cat /tmp/out; fail "wg-setup.sh did not name the failed rule"; }
+grep -q "правила туннеля не применились" /tmp/out || fail "wg-setup.sh did not report failed rules"
+grep -q "systemctl stop wg-quick@wg0" /tmp/out && fail "wg-setup.sh calls a tunnel that is down open"
+echo "ok: a failed DROP rule stops wg-setup.sh and names the rule"
+
+# The same failure while wg0 is up: the tunnel works without the denial, so the message says how to close it.
+/stub/systemctl start
+ip link show wg0 >/dev/null 2>&1 || fail "wg0 is down, the open tunnel case is not covered"
+if PATH="/failbin:$PATH" bash /kit/wg-setup.sh "$k3" blocked full >/tmp/out 2>&1 </dev/null; then
+  cat /tmp/out; fail "wg-setup.sh passed with a failed DROP rule on a running tunnel"
+fi
+grep -q "systemctl stop wg-quick@wg0" /tmp/out || { cat /tmp/out; fail "wg-setup.sh did not say how to close the open tunnel"; }
+/stub/systemctl stop
+echo "ok: a failed DROP rule on a running tunnel tells how to close it"
+
+# Занятая блокировка xtables (код 4 без -w) не должна валить настоящие правила.
+mkdir -p /waitbin
+cat >/waitbin/iptables <<EOF
+#!/bin/sh
+case " \$* " in
+  *" -w "*) ;;
+  *) echo "iptables: xtables lock busy" >&2; exit 4 ;;
+esac
+exec $real_ipt "\$@"
+EOF
+chmod +x /waitbin/iptables
+k4=DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD=
+if ! PATH="/waitbin:$PATH" bash /kit/wg-setup.sh "$k4" waiter full >/tmp/out 2>&1 </dev/null; then
+  cat /tmp/out; fail "wg-setup.sh fails while the xtables lock is busy"
+fi
+echo "ok: iptables rules wait for the xtables lock with -w"
 echo "wg-selftest: all checks passed"
 '

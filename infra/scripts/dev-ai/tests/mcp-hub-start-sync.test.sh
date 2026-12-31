@@ -16,9 +16,9 @@ if [ -f "$ROOT/.git" ]; then
   main="$(sed -n 's|^gitdir: \(.*\)/\.git/worktrees/.*|\1|p' "$ROOT/.git" 2>/dev/null || true)"
   [ -n "$main" ] && [ -d "$main" ] && SERVE_ROOT="$main"
 fi
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/mcp-hub-start-sync.XXXXXX")"
-# TMPDIR на macOS кончается «/»: без приведения пути к нормальному «T//…» не совпадает с путём из render_config.
-TMP="$(cd "$TMP" && pwd)"
+# TMPDIR на macOS кончается слэшем: путь вида .../T//mcp-... не равен тому, что хаб пишет в живой конфиг.
+TMP_BASE="${TMPDIR:-/tmp}"
+TMP="$(mktemp -d "${TMP_BASE%/}/mcp-hub-start-sync.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 fail() { echo "mcp-hub-start-sync: $*" >&2; exit 1; }
 

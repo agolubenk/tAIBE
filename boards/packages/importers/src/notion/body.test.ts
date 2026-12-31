@@ -76,4 +76,12 @@ describe("bodyGaps", () => {
       files: { file: 1 },
     });
   });
+
+  it("counts block types that collide with Object prototype keys", () => {
+    const gaps = bodyGaps([block("constructor"), block("toString")]);
+
+    expect(Object.hasOwn(gaps.unrendered, "constructor")).toBe(true);
+    expect(Object.hasOwn(gaps.unrendered, "toString")).toBe(true);
+    expect({ ...gaps.unrendered }).toEqual({ constructor: 1, toString: 1 });
+  });
 });

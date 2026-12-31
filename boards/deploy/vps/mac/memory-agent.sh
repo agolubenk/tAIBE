@@ -19,6 +19,24 @@ log="$HOME/Library/Logs/t-boards-memory-proxy.log"
 url="http://127.0.0.1:${CMEM_PROXY_PORT:-37702}"
 token_file="${CMEM_PROXY_TOKEN_FILE:-$home/proxy_token}"
 
+# bootout returns before launchd lets go of a running KeepAlive job, and a
+# bootstrap right after it fails with "Bootstrap failed: 5: Input/output
+# error" — the old job is gone and the new one never starts (05.11).
+# Wait until the label is gone (≤ 10 s), then load; one retry after 2 s.
+reload_agent() { # label
+  domain="gui/$(id -u)"
+  launchctl bootout "$domain/$1" 2>/dev/null || true
+  waited=0
+  while launchctl print "$domain/$1" >/dev/null 2>&1 && [ "$waited" -lt 20 ]; do
+    sleep 0.5
+    waited=$((waited + 1))
+  done
+  launchctl bootstrap "$domain" "$plist" 2>/dev/null || {
+    sleep 2
+    launchctl bootstrap "$domain" "$plist"
+  }
+}
+
 code() { curl -s -o /dev/null -w '%{http_code}' -m 5 "$@" || true; }
 # The header reaches curl through stdin, so the token stays out of argv and the output.
 with_token() { sed 's/^/x-cmem-proxy-token: /' "$token_file" | code -H @- "$@"; }
@@ -92,8 +110,7 @@ case "${1:-}" in
 </dict>
 </plist>
 EOF
-    launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
-    launchctl bootstrap "gui/$(id -u)" "$plist"
+    reload_agent "$label"
     sleep 2
     tail -1 "$log" 2>&1 || true
     check || echo "не отвечает: туннель поднят? лог — $log" >&2

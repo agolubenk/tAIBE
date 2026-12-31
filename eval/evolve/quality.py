@@ -78,7 +78,7 @@ def check_cases(path):
         return [str(e)]
     problems = []
     ids = [c.get('id') for c in cases + canaries]
-    if None in ids or len(set(ids)) != len(ids):
+    if None in ids or len({str(i) for i in ids}) != len(ids) or any(isinstance(i, (list, dict)) for i in ids):
         problems.append('every line needs its own id')
     if len(cases) < MIN_CASES:
         problems.append('%d cases (need %d besides canaries)' % (len(cases), MIN_CASES))

@@ -41,6 +41,23 @@ export function maskPageForTokenCaller<T extends CursorPage>(
   return { ...redactDeep(page), nextCursor: page.nextCursor };
 }
 
+/**
+ * A line packet: every string in the mask, except the section hashes and the
+ * fingerprint. They are sha256 hex; redact takes a hash that starts with
+ * digits for a phone, and a masked fingerprint never matches on ack, so the
+ * line stays stale until a section changes (TB-344).
+ */
+export function maskLinePacketForTokenCaller<
+  T extends { sections?: unknown; fingerprint: string },
+>(c: Context, packet: T): T {
+  if (!isTokenCaller(c)) return packet;
+  return {
+    ...redactDeep(packet),
+    fingerprint: packet.fingerprint,
+    ...(packet.sections === undefined ? {} : { sections: packet.sections }),
+  };
+}
+
 const KEEP_BLOCKS =
   "Send each block (paragraph) with a [REDACTED:…] marker back exactly as you read it and edit the other blocks; a person removes a secret in the web app.";
 

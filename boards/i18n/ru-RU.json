@@ -451,6 +451,8 @@
 				"projectValue_many": "{{name}}, {{count}} стартовых задач",
 				"projectValue_one": "{{name}}, {{count}} стартовая задача",
 				"projectValue_other": "{{name}}, {{count}} стартовой задачи",
+				"projectFailed": "Проект не создан. Его можно добавить внутри продукта.",
+				"tasksCreated": "Создано стартовых задач: {{created}} из {{total}}.",
 				"invitations": "Приглашения",
 				"invitationsValue_few": "Отправлено {{count}} приглашения",
 				"invitationsValue_many": "Отправлено {{count}} приглашений",
@@ -3359,6 +3361,7 @@
 			"noActivity": "Активность не найдена",
 			"openInFullPage": "Открыть на полной странице",
 			"titlePlaceholder": "Нажмите, чтобы добавить название",
+			"titleSaveFailed": "Не удалось сохранить заголовок",
 			"addDescription": "Добавить описание...",
 			"editor": {
 				"ariaLabel": "Редактор описания задачи",
