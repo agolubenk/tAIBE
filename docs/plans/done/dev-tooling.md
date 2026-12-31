@@ -11,6 +11,10 @@
 
 <!-- Новые записи: ### YYYY-MM (новый месяц — выше предыдущего), запись — одной строкой в конец месяца. -->
 
+### 2027-01
+
+- **OPS-165 — сторож MCP-хаба не ждёт обратный DNS при старте** (2027-01-01 · `a9561915fd` (#1327) · OPS-165) — `session_guard.py` привязывает порт без `getfqdn`; job `hub` на macOS снова зелёный (был красным с 28.12). #bug
+
 ### 2026-12
 - **OPS-106 — glm_pr_review.py разделён: разбор диффа и вызовов линз — в glm_review_plan.py** (2026-12-27 · `53990e32f` · OPS-106) — `glm_pr_review.py` 527 → 380 строк: `file_group`, `split_diff`, `plan_parts`, `plan_calls`, `build_prompt`, `Part`, `Call`, `normalize_lenses` вынесены, имена реэкспортируются; dry-run и selftest зелёные. #ai-council
 - **OPS-145 — ai-council: политика keep_alive переопределяется на хосте и проверяется** (2026-12-27 · `967d1273c` · OPS-145) — `AICOUNCIL_KEEP_ALIVE_ACTIVE` поверх `models.keep_alive_active` (`ollama.keep_alive_value`): `0`/`-1`/длительности, опечатка вроде `0min` — дефолт 10m, а не 5m Ollama; раздел 33 `selftest_keep_alive.py`. #ai-council
