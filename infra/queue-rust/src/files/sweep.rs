@@ -1,12 +1,13 @@
 //! Уборка вложений (раз в сутки; tmp — раз в час): срок хранения после закрытия пункта, сироты на диске и в базе,
 //! оборванные загрузки, фактический объём каталога против потолка и свободного места.
 
-use super::storage::{final_path, free_bytes, list_disk, remove_quiet, tmp_path};
+use super::storage::{final_path, free_bytes, is_absent, list_disk, remove_quiet, tmp_path, try_list_disk, DiskFile};
 use super::store::{all_file_rows, delete_rows, load_docs, mark_expired, FileRow};
 use super::config;
 use crate::store::Store;
+use crate::write::WriteError;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::Path;
 
 const HOUR: i64 = 3_600_000;
@@ -47,103 +48,134 @@ fn closed_at(item: &(i64, Value), check: Option<&(i64, Value)>) -> Option<i64> {
     Some(item.0.max(check.map(|c| c.0).unwrap_or(0)))
 }
 
+/// Больше половины проверенного: вероятнее неверная база или каталог, чем настоящие сироты. `checked` — только то, что
+/// могло попасть в `count` (старше суток), иначе одна новая загрузка снимает защиту. Лишний файл лучше потерянного.
+fn is_mass(count: usize, checked: usize) -> bool {
+    count * 2 > checked
+}
+
+/// Полная уборка. Сначала всё читается и планируется, потом удаляется; любая ошибка чтения или неправдоподобный
+/// план завершает уборку без единого удаления (кроме tmp), файл удаляется только после успешной записи в базу (OPS-166).
 pub fn sweep_files(store: &Store, now: i64) -> SweepReport {
-    let cfg = config();
-    let dir = cfg.dir.clone();
+    let dir = config().dir;
     let mut report = SweepReport { tmp_removed: sweep_tmp(&dir, now), ..Default::default() };
+    if let Err(reason) = remove_stale(store, &dir, now, &mut report) {
+        eprintln!("[queue-rust][files] уборка вложений остановлена: {reason}");
+    }
+    measure(&dir, &mut report);
+    report
+}
+
+fn remove_stale(store: &Store, dir: &Path, now: i64, report: &mut SweepReport) -> Result<(), String> {
+    let retention_ms = config().retention_days * DAY;
+    let read_err = |what: &'static str| move |e: WriteError| format!("не прочитаны {what} ({}), ничего не удалено", e.message);
+
     let mut rows: Vec<FileRow> = Vec::new();
-    let mut after = String::new();
     loop {
-        let page = all_file_rows(store, &after).unwrap_or_default();
+        let after = rows.last().map(|r| r.id.clone()).unwrap_or_default();
+        let page = all_file_rows(store, &after).map_err(read_err("строки вложений"))?;
         if page.is_empty() {
             break;
         }
-        after = page.last().map(|r| r.id.clone()).unwrap_or_default();
         rows.extend(page);
     }
-    let mut item_ids: Vec<String> = Vec::new();
-    let mut seen_items: HashSet<String> = HashSet::new();
-    for r in &rows {
-        if seen_items.insert(r.item_id.clone()) {
-            item_ids.push(r.item_id.clone());
-        }
-    }
-    let items = load_docs(store, "items", &item_ids);
-    let checks = load_docs(store, "checks", &item_ids);
-    let disk_map: HashMap<String, super::storage::DiskFile> = list_disk(&dir, "").into_iter().map(|f| (f.name.clone(), f)).collect();
+    let item_ids: Vec<String> = rows.iter().map(|r| r.item_id.clone()).collect::<HashSet<_>>().into_iter().collect();
+    let items = load_docs(store, "items", &item_ids).map_err(read_err("пункты"))?;
+    let checks = load_docs(store, "checks", &item_ids).map_err(read_err("ответы"))?;
+    let disk_err = |e: std::io::Error| format!("не прочитан каталог {} ({e}), ничего не удалено", dir.display());
+    let disk = try_list_disk(dir, "").map_err(disk_err)?;
+    let on_disk: HashSet<&str> = disk.iter().map(|f| f.name.as_str()).collect();
 
-    let mut drop_rows: Vec<FileRow> = Vec::new();
-    let mut expire: Vec<FileRow> = Vec::new();
-    let mut missing: Vec<FileRow> = Vec::new();
+    let mut drop_ids: Vec<String> = Vec::new();
+    let mut expire_ids: Vec<String> = Vec::new();
+    let mut missing: Vec<String> = Vec::new();
+    let mut no_item = 0;
+    let mut checked = 0;
     for r in &rows {
-        let item = items.get(&r.item_id);
-        let closed = item.map(|it| closed_at(it, checks.get(&r.item_id))).unwrap_or(None);
-        let on_disk = disk_map.contains_key(&r.id);
-        if item.is_none() {
-            drop_rows.push(r.clone());
-            report.orphan_rows += 1;
-        } else if let Some(deleted_at) = r.deleted_at {
+        let old = now - r.created_at > DAY;
+        let Some(item) = items.get(&r.item_id) else {
+            // Пункт свежей загрузки мог ещё не появиться — ждём сутки.
+            if old {
+                drop_ids.push(r.id.clone());
+                no_item += 1;
+            }
+            continue;
+        };
+        if let Some(deleted_at) = r.deleted_at {
             if now - deleted_at > TOMBSTONE_KEEP_DAYS * DAY {
-                drop_rows.push(r.clone());
+                drop_ids.push(r.id.clone());
             }
-        } else if let Some(closed_at_ms) = closed {
-            if now - closed_at_ms.max(r.created_at) > cfg.retention_days * DAY {
-                expire.push(r.clone());
-                report.expired += 1;
+        } else if let Some(closed_at_ms) = closed_at(item, checks.get(&r.item_id)) {
+            if now - closed_at_ms.max(r.created_at) > retention_ms {
+                expire_ids.push(r.id.clone());
             }
-        } else if !on_disk && now - r.created_at > DAY {
-            missing.push(r.clone());
+        } else if old {
+            checked += 1;
+            if !on_disk.contains(r.id.as_str()) && is_absent(&final_path(dir, &r.id)).map_err(disk_err)? {
+                missing.push(r.id.clone());
+            }
         }
     }
-    let live_old = rows
+    let live: HashSet<&str> = rows.iter().filter(|r| r.deleted_at.is_none()).map(|r| r.id.as_str()).collect();
+    let planned: HashSet<&str> = drop_ids.iter().map(String::as_str).collect();
+    let orphans: Vec<&DiskFile> = disk
         .iter()
-        .filter(|r| r.deleted_at.is_none() && items.contains_key(&r.item_id) && now - r.created_at > DAY)
-        .count();
-    if missing.len() > 5 && missing.len() * 2 > live_old {
-        report.suspicious = Some(missing.len());
-        eprintln!(
-            "[queue-rust][files] у {} из {} файлов нет файла на диске — каталог {} пуст или подменён? Строки не удалены, проверьте OQ_FILES_DIR",
-            missing.len(),
-            live_old,
-            dir.display()
-        );
-    } else {
-        for r in &missing {
-            drop_rows.push(r.clone());
-            report.orphan_rows += 1;
-        }
-    }
-
-    let drop_ids: Vec<String> = drop_rows.iter().map(|r| r.id.clone()).collect();
-    let expire_ids: Vec<String> = expire.iter().map(|r| r.id.clone()).collect();
-    let _ = delete_rows(store, &drop_ids);
-    if !expire_ids.is_empty() {
-        let _ = mark_expired(store, &expire_ids, now);
-    }
-    for r in drop_rows.iter().chain(expire.iter()) {
-        remove_quiet(&final_path(&dir, &r.id));
-    }
-
-    let gone: HashSet<String> = drop_rows.iter().chain(expire.iter()).map(|r| r.id.clone()).collect();
-    let known: HashSet<String> = rows
-        .iter()
-        .filter(|r| r.deleted_at.is_none() && !gone.contains(&r.id))
-        .map(|r| r.id.clone())
+        .filter(|f| !live.contains(f.name.as_str()) && !planned.contains(f.name.as_str()) && now - f.mtime_ms > DAY)
         .collect();
-    for f in disk_map.values() {
-        if !known.contains(&f.name) && now - f.mtime_ms > DAY {
-            eprintln!("[queue-rust][files] файл без строки в oq_files удалён: {} ({} байт)", f.name, f.size);
-            remove_quiet(&final_path(&dir, &f.name));
-            report.orphan_files += 1;
-        }
-    }
 
-    let main_bytes: u64 = list_disk(&dir, "").iter().map(|f| f.size).sum();
-    let tmp_bytes: u64 = list_disk(&dir, "tmp").iter().map(|f| f.size).sum();
+    // Доля — только от проверенного (старше суток): свежая загрузка её бы разбавила.
+    let old_rows = rows.iter().filter(|r| now - r.created_at > DAY).count();
+    if is_mass(no_item, old_rows) {
+        report.suspicious = Some(no_item);
+        return Err(format!("у {no_item} из {old_rows} строк старше суток нет пункта — та ли база? Ничего не удалено"));
+    }
+    let old_files = disk.iter().filter(|f| now - f.mtime_ms > DAY).count();
+    if is_mass(orphans.len(), old_files) {
+        report.suspicious = Some(orphans.len());
+        return Err(format!(
+            "{} из {old_files} файлов каталога {} старше суток без строки в базе — та ли база, тот ли каталог? Ничего не удалено",
+            orphans.len(),
+            dir.display()
+        ));
+    }
+    if is_mass(missing.len(), checked) {
+        report.suspicious = Some(missing.len());
+        return Err(format!(
+            "у {} из {checked} вложений нет файла на диске — каталог {} пуст или подменён? Ничего не удалено, проверьте OQ_FILES_DIR",
+            missing.len(),
+            dir.display()
+        ));
+    }
+    // У `missing` файла нет по условию — удаляется только строка.
+    let gone_rows: Vec<String> = drop_ids.iter().chain(missing.iter()).cloned().collect();
+    delete_rows(store, &gone_rows).map_err(|e| format!("строки не удалены ({}), файлы оставлены", e.message))?;
+    report.orphan_rows = no_item + missing.len();
+    remove_files(dir, &drop_ids);
+    mark_expired(store, &expire_ids, now).map_err(|e| format!("срок не отмечен ({}), файлы оставлены", e.message))?;
+    report.expired = expire_ids.len();
+    remove_files(dir, &expire_ids);
+    for f in orphans {
+        eprintln!("[queue-rust][files] файл без строки в oq_files удалён: {} ({} байт)", f.name, f.size);
+        remove_quiet(&final_path(dir, &f.name));
+        report.orphan_files += 1;
+    }
+    Ok(())
+}
+
+fn remove_files(dir: &Path, ids: &[String]) {
+    for id in ids {
+        remove_quiet(&final_path(dir, id));
+    }
+}
+
+/// Объём каталога и предупреждение о месте.
+fn measure(dir: &Path, report: &mut SweepReport) {
+    let main_bytes: u64 = list_disk(dir, "").iter().map(|f| f.size).sum();
+    let tmp_bytes: u64 = list_disk(dir, "tmp").iter().map(|f| f.size).sum();
     let left = main_bytes + tmp_bytes;
     report.used_bytes = left;
-    let free = free_bytes(&dir).unwrap_or(u64::MAX);
-    let limit = cfg.total_cap_bytes.min(left.saturating_add(free));
+    let free = free_bytes(dir).unwrap_or(u64::MAX);
+    let limit = config().total_cap_bytes.min(left.saturating_add(free));
     report.warn = (left as f64) >= (limit as f64) * 0.8;
     if report.warn {
         eprintln!(
@@ -151,5 +183,4 @@ pub fn sweep_files(store: &Store, now: i64) -> SweepReport {
             left / 1024 / 1024
         );
     }
-    report
 }
