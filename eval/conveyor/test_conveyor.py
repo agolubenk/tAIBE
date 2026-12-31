@@ -364,6 +364,36 @@ class ReapTest(TickerBase):
             self.tick()
         self.assertEqual(self.store.item(key)["status"], "blocked")
 
+    def test_old_item_with_large_spawns_gets_its_free_infra_retry(self):
+        # spawns копятся за все круги и сами по себе бесплатный повтор не тратят
+        self.cfg["cycle"]["infra_fail_max_sec"] = 300
+        self.tick()
+        key = "module:eval"
+        self.store.update_item(key, spawns=4)
+        before = self.store.item(key)
+        self.fake.threads[before["thread_id"]]["status"] = "idle"
+        self.tick()
+        after = self.store.item(key)
+        self.assertEqual(after["attempts"], before["attempts"])
+        self.assertEqual(after["infra_retries"], 1)
+        self.assertNotEqual(after["thread_id"], before["thread_id"])
+        self.assertIn("item_infra_retry", [e["kind"] for e in self.store.events(10)])
+
+    def test_infra_retries_reset_with_attempts_on_new_round(self):
+        self.cfg["cycle"]["infra_fail_max_sec"] = 300
+        self.tick()
+        key = "module:eval"
+        self.fake.threads[self.store.item(key)["thread_id"]]["status"] = "idle"
+        self.tick()
+        self.assertEqual(self.store.item(key)["infra_retries"], 1)
+        for tid, _ in self.fake.created:
+            self.fake.threads[tid]["status"] = "idle"
+            self.fake.messages_by[tid] = [{"source": "assistant", "text": result_line("x", "done")}]
+        self.tick()
+        self.tick()  # граница круга
+        self.assertEqual(self.store.meta("cycle"), 2)
+        self.assertEqual(self.store.item(key)["infra_retries"], 0)
+
     def test_idle_without_result_adopts_open_pr(self):
         self.cfg["cycle"]["infra_fail_max_sec"] = 300  # молчаливый поток не уходит в инфра-повтор, пока PR в работе
         self.tick()
@@ -961,6 +991,57 @@ class PrStateTest(TickerBase):
         it = self.store.item("card:TB-9")
         self.assertEqual(it["status"], "running")
         self.assertEqual(it["attempts"], 1)
+
+    def close_pr(self, key, number):
+        self.store.update_item(key, status="pr_open", pr_checked_at=None,
+                               pr_url="https://github.com/agolubenk/taibe/pull/%d" % number)
+        with mock.patch.object(conveyor, "gh_pr_state", return_value={"state": "CLOSED", "mergeStateStatus": "UNKNOWN"}):
+            self.tick()
+        return self.store.item(key)
+
+    def test_pr_closed_again_blocks_the_card(self):
+        """SE-254: a person closes the PR on purpose — one new try, then no new thread for the same card."""
+        self.cards = [card_item(9)]
+        self.store.insert_item(key="card:TB-9", source="boards", kind="card", title="TB-9 — x", payload={})
+        self.assertEqual(self.close_pr("card:TB-9", 98)["status"], "running")
+        self.assertIn("pull/98", [b["message"] for _, b in self.fake.created if "TB-9" in b["title"]][-1])
+        self.store.update_item("card:TB-9", status="queued", note="поток упал")
+        self.tick()   # ссылка на закрытый PR переживает неудачный поток
+        self.assertIn("pull/98", [b["message"] for _, b in self.fake.created if "TB-9" in b["title"]][-1])
+        before = len(self.fake.created)
+        it = self.close_pr("card:TB-9", 99)
+        self.assertEqual(it["status"], "blocked")
+        self.assertIn("pull/99", it["note"])
+        self.assertEqual(len(self.fake.created), before)
+        self.assertIn("item_blocked", [e["kind"] for e in self.store.events(10)])
+
+    def test_new_cycle_keeps_a_rejected_card_and_restarts_a_module(self):
+        # card:TB-8 — поток после первого закрытого PR сам ответил blocked, как просит промпт
+        for key, kind, closed in (("card:TB-8", "card", 1), ("card:TB-9", "card", 2), ("module:eval", "module", 2)):
+            self.store.insert_item(key=key, source="boards", kind=kind, title=key, payload={})
+            self.store.update_item(key, status="blocked", closed_prs=closed, note="PR закрыт")
+        self.store.start_attempt("module:eval", self.ticker.ensure_cycle(), 1, "local", "t1")
+        self.assertIsNotNone(self.ticker.cycle_boundary({}))
+        for key, closed in (("card:TB-8", 1), ("card:TB-9", 2)):
+            it = self.store.item(key)
+            self.assertEqual((it["status"], it["closed_prs"]), ("blocked", closed))
+        module = self.store.item("module:eval")
+        self.assertEqual((module["status"], module["closed_prs"]), ("queued", 0))
+
+    def test_new_cycle_keeps_the_closed_pr_count_of_a_card(self):
+        self.store.insert_item(key="card:TB-9", source="boards", kind="card", title="TB-9 — x", payload={})
+        self.store.update_item("card:TB-9", status="pr_open", pr_url=None, closed_prs=1, closed_pr_url="u/pull/98")
+        self.store.start_attempt("card:TB-9", self.ticker.ensure_cycle(), 1, "local", "t1")
+        self.assertIsNotNone(self.ticker.cycle_boundary({}))
+        it = self.store.item("card:TB-9")
+        self.assertEqual((it["status"], it["closed_prs"], it["closed_pr_url"]), ("queued", 1, "u/pull/98"))
+
+    def test_unblock_gives_a_rejected_card_a_new_try(self):
+        self.store.insert_item(key="card:TB-9", source="boards", kind="card", title="TB-9 — x", payload={})
+        self.store.update_item("card:TB-9", status="blocked", closed_prs=2, note="PR закрыт")
+        conveyor.cmd_unblock(self.cfg, mock.Mock(note="PR закрыт"))
+        it = self.store.item("card:TB-9")
+        self.assertEqual((it["status"], it["closed_prs"]), ("queued", 0))
 
     def test_closed_pr_clears_rework_state_for_the_next_attempt(self):
         self.cards = [card_item(9)]

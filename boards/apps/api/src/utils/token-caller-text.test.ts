@@ -5,6 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { ApiError } from "../errors/api-error";
 import { encodeCursor } from "../forest/read/page-cursor";
 import {
+  maskLinePacketForTokenCaller,
   maskPageForTokenCaller,
   refuseMarkerForTokenCaller,
   restoreEachForTokenCaller,
@@ -178,5 +179,33 @@ describe("maskPageForTokenCaller (TB-204)", () => {
 
   it("answers a caller without a token as it is", async () => {
     expect(await read({})).toEqual(page);
+  });
+});
+
+// TB-344: a sha256 hex that starts with digits looks like a phone to redact;
+// masking it made every ack of that packet stale until a section changed.
+describe("maskLinePacketForTokenCaller (TB-344)", () => {
+  const secret = ["gh", "p_", "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"].join("");
+  const fingerprint = `89001234567f${"4a".repeat(26)}`;
+  const packet = {
+    state: { step: `key ${secret}` },
+    sections: { total: fingerprint },
+    fingerprint,
+  };
+  const app = new Hono().get("/", (c) =>
+    c.json(maskLinePacketForTokenCaller(c, packet)),
+  );
+  const read = async (headers: Record<string, string>) =>
+    (await app.request("/", { headers })).json();
+
+  it("masks the text and keeps the hashes for a caller with a token", async () => {
+    const body = await read({ "x-api-key": "key" });
+    expect(body.fingerprint).toBe(fingerprint);
+    expect(body.sections).toEqual(packet.sections);
+    expect(JSON.stringify(body.state)).not.toContain(secret);
+  });
+
+  it("answers a caller without a token as it is", async () => {
+    expect(await read({})).toEqual(packet);
   });
 });
