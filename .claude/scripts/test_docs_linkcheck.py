@@ -146,6 +146,40 @@ class DocsLinkcheckTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn(PROCESS_GHOST, result.stdout)
 
+    def test_markdown_link_inside_inline_code_is_an_example(self):
+        self.write(A, "# A\n\nПример: `[x](missing.md)`.\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_link_with_code_span_in_its_text_is_still_checked(self):
+        self.write(A, "# A\n\nСм. [`b`](missing.md).\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing.md", result.stdout)
+
+    def test_single_backtick_does_not_hide_links_after_it(self):
+        self.write(A, "# A\n\nКлавиша ` слева.\n\nСм. `a` и [x](missing.md) и `b`.\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing.md", result.stdout)
+
+    def test_escaped_backtick_does_not_hide_links_after_it(self):
+        self.write(A, "# A\n\nКлавиша \\` слева.\n\nСм. `a` и [x](missing.md) и `b`.\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing.md", result.stdout)
+
+    def test_escaped_backticks_are_not_an_inline_code_span(self):
+        self.write(A, "# A\n\nСм. \\`a\\` и [x](missing.md).\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing.md", result.stdout)
+
     def test_links_and_paths_inside_code_fences_are_examples(self):
         self.write(A, f"# A\n\nПример:\n\n```md\n[пример](missing.md) и `{GHOST}`\n```\n\n~~~\n[ещё](missing2.md)\n~~~\n")
         self.commit()
@@ -163,6 +197,46 @@ class DocsLinkcheckTest(unittest.TestCase):
         self.write(A, "# A\n\n~~~\n## Пример заголовка\n~~~\n\n[self](#пример-заголовка)\n")
         self.commit()
         self.assertEqual(self.run_linkcheck().returncode, 1)
+
+    def test_duplicate_heading_anchor_gets_a_numeric_suffix(self):
+        self.write(A, "# A\n\n## Повтор\n\n## Повтор\n\n[first](#повтор) [second](#повтор-1)\n")
+        self.commit()
+        self.assertEqual(self.run_linkcheck().returncode, 0)
+        self.write(A, "# A\n\n## Повтор\n\n## Повтор\n\n[third](#повтор-2)\n")
+        self.commit()
+        self.assertEqual(self.run_linkcheck().returncode, 1)
+
+    def test_explicit_html_anchor_is_valid(self):
+        self.write(A, '# A\n\n<a id="custom"></a>\n\n[here](#custom)\n')
+        self.commit()
+        self.assertEqual(self.run_linkcheck().returncode, 0)
+
+    def test_image_links_are_checked(self):
+        self.write(A, "# A\n\n![pic](missing.png)\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing.png", result.stdout)
+
+    def test_percent_encoded_link_target_is_decoded(self):
+        self.write(B, "# B\n")
+        self.write(A, "# A\n\n[b](b%2Emd)\n")
+        self.commit()
+        self.assertEqual(self.run_linkcheck().returncode, 0)
+
+    def test_relative_link_to_a_directory_with_tracked_file_passes(self):
+        self.write(os.path.join(D, "sub", "c.md"), "# C\n")
+        self.write(A, "# A\n\n[sub](sub/)\n")
+        self.commit()
+        self.assertEqual(self.run_linkcheck().returncode, 0)
+
+    def test_all_flag_reaches_files_outside_the_doc_layer(self):
+        self.write(os.path.join("src", "note.md"), f"# Note\n\nСм. `{GHOST}`.\n")
+        self.commit()
+        self.assertEqual(self.run_linkcheck().returncode, 0)
+        result = self.run_linkcheck("--all")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(GHOST, result.stdout)
 
 
 if __name__ == "__main__":

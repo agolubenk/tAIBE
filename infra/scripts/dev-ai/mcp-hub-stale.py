@@ -36,28 +36,31 @@ def read(path):
 
 
 def stale_owner(cfg, now_boot):
-    """pid прошлой загрузки из server.pid или runtime.owner/owner.json; None — замков прошлой загрузки нет."""
+    """(замки прошлой загрузки есть, pid владельца или None). Замок с чужим bootId — прошлый и без pid:
+    убирать его надо, иначе 1mcp не стартует; admin-замки без pid не трогаем — их владелец неизвестен."""
     for f in (cfg / "server.pid", cfg / "runtime.owner" / "owner.json"):
         d = read(f)
         boot = str(((d or {}).get("processIdentity") or {}).get("bootId") or "").upper()
         if boot and now_boot and boot != now_boot.upper():
-            return (d or {}).get("pid")
-    return None
+            return True, (d or {}).get("pid")
+    return False, None
 
 
 def main(argv):
     cfg = Path(argv[1] if len(argv) > 1 else Path.home() / ".config" / "hr-helper-mcp-hub")
-    pid = stale_owner(cfg, boot_id())
-    if pid is None:
+    stale, pid = stale_owner(cfg, boot_id())
+    if not stale:
         return 0
     tag = ".stale-boot-" + time.strftime("%Y%m%d-%H%M")
     moves = [cfg / "server.pid", cfg / "runtime.owner"]
-    moves += [f for f in (cfg / "admin").glob("runtime-scope-admin-*.lock") if (read(f) or {}).get("pid") == pid]
+    if pid is not None:
+        moves += [f for f in (cfg / "admin").glob("runtime-scope-admin-*.lock") if (read(f) or {}).get("pid") == pid]
+    who = f"pid {pid}" if pid is not None else "pid неизвестен"
     for f in moves:
         if f.exists():
             dst = f.with_name(f.name + tag)
             f.rename(dst)
-            print(f"mcp-hub: замок прошлой загрузки (pid {pid}) → {dst.name}")
+            print(f"mcp-hub: замок прошлой загрузки ({who}) → {dst.name}")
     return 0
 
 

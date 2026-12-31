@@ -65,6 +65,8 @@ jobs:
           python3 infra/scripts/misc/done-index.py --check
           python3 -I infra/scripts/dev/test_merged_branches.py
           python3 .claude/scripts/docs_linkcheck.py
+      - name: mcp-hub stale-boot locks (OPS-82)
+        run: python3 -I infra/scripts/dev-ai/tests/test_mcp_hub_stale.py
       - name: fix-gate (opencode small-fix limit)
         run: bash infra/scripts/dev-ai/tests/fix-gate.test.sh
       - name: dev-ai scripts parse

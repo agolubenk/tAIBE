@@ -32,7 +32,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-lsof -nP -iTCP:5180 -sTCP:LISTEN >/dev/null 2>&1 && fail "port 5180 is busy"
+for port in 5180 5181; do
+  lsof -nP -iTCP:"$port" -sTCP:LISTEN >/dev/null 2>&1 && fail "port $port is busy"
+done
 
 for script in "$vps"/*.sh "$vps"/mac/*.sh "$vps/../kaneo-entrypoint.sh"; do bash -n "$script"; done
 log "bash -n: ok"
@@ -41,6 +43,12 @@ log "bash -n: ok"
 mkdir -p "$root/secrets" "$root/backups"
 chmod 777 "$root/backups"
 cp "$vps/compose.yml" "$vps/backup.sh" "$vps/db-roles.sql" "$root/"
+# TB-207: the product registry the app derives its settings from; bundle.sh ships
+# it next to the kit, so the kit stands in the repo at ../instances.
+instances="$app/../instances"
+[ -d "$instances" ] || fail "instances/ registry not found at $instances (TB-207: the app reads it)"
+mkdir -p "$root/instances"
+cp "$instances"/*.json "$root/instances/"
 for name in postgres_password postgres_owner_password postgres_app_password auth_secret settings_key; do
   od -An -N32 -tx1 /dev/urandom | tr -d ' \n' >"$root/secrets/$name"
 done
@@ -122,6 +130,13 @@ done
   fail "app is $status"
 }
 log "app healthy"
+# TB-207: the app reads the product registry from /app/instances; a kit without
+# it starts but derives no product settings.
+want="$(ls -1 "$root/instances"/*.json | grep -c . || true)"
+seen="$("${compose[@]}" exec -T app node -e \
+  'const fs = require("node:fs"); console.log(fs.readdirSync("/app/instances").filter((f) => f.endsWith(".json")).length)')"
+[ "$seen" = "$want" ] || fail "app sees $seen of $want product registry files in /app/instances (TB-207)"
+log "product registry: $seen files in /app/instances"
 
 # TB-124: the memory sampler reads this project's containers and their limits.
 mem="$(TB_COMPOSE_PROJECT="$project" TB_MEM_STATS_DIR="$root/mem-stats" bash "$vps/mem-stats.sh" sample 0 2>/dev/null)"

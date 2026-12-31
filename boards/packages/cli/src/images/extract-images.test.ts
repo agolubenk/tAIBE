@@ -35,6 +35,12 @@ describe("extractImages", () => {
     ]);
   });
 
+  it("leaves prototype-key entities in alt text as written", () => {
+    expect(
+      extractImages('<img src="/api/asset/a1" alt="&constructor;">'),
+    ).toEqual([{ url: "/api/asset/a1", alt: "&constructor;" }]);
+  });
+
   it("includes image attachments and skips other files", () => {
     expect(
       extractImages(

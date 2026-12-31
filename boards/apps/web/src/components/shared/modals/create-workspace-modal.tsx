@@ -35,7 +35,8 @@ function CreateWorkspaceModal({ open, onClose }: CreateWorkspaceModalProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const { mutateAsync } = useCreateWorkspace();
+  const { mutateAsync, isPending } = useCreateWorkspace();
+  const submittingRef = useRef(false);
 
   useEffect(() => {
     if (open && inputRef.current) {
@@ -53,7 +54,8 @@ function CreateWorkspaceModal({ open, onClose }: CreateWorkspaceModalProps) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) return;
+    if (!name.trim() || isPending || submittingRef.current) return;
+    submittingRef.current = true;
 
     try {
       const createdWorkspace = await mutateAsync({ name, description });
@@ -80,6 +82,8 @@ function CreateWorkspaceModal({ open, onClose }: CreateWorkspaceModalProps) {
           ? error.message
           : t("common:modals.createWorkspace.errorToast"),
       );
+    } finally {
+      submittingRef.current = false;
     }
   };
 
@@ -140,7 +144,7 @@ function CreateWorkspaceModal({ open, onClose }: CreateWorkspaceModalProps) {
             </Button>
             <Button
               type="submit"
-              disabled={!name.trim()}
+              disabled={!name.trim() || isPending}
               size="sm"
               className="disabled:opacity-50"
             >
