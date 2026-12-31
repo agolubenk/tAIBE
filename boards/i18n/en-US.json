@@ -3244,6 +3244,7 @@
 			"noActivity": "No activity found",
 			"openInFullPage": "Open in full page",
 			"titlePlaceholder": "Click to add a title",
+			"titleSaveFailed": "Title could not be saved",
 			"addDescription": "Add a description...",
 			"editor": {
 				"ariaLabel": "Task description editor",
