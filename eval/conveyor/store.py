@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS items (
     rework_rounds INTEGER NOT NULL DEFAULT 0,
     rework_note TEXT,
     spawns INTEGER NOT NULL DEFAULT 0,
+    infra_retries INTEGER NOT NULL DEFAULT 0,
     started_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
@@ -88,7 +89,8 @@ class Store:
     def _migrate(self):
         """Additive columns for state files created by earlier versions (stdlib SQLite ALTER TABLE)."""
         cols = {r["name"] for r in self.conn.execute("PRAGMA table_info(items)")}
-        for name, ddl in (("spawns", "INTEGER NOT NULL DEFAULT 0"), ("rework_head", "TEXT"),
+        for name, ddl in (("spawns", "INTEGER NOT NULL DEFAULT 0"),
+                          ("infra_retries", "INTEGER NOT NULL DEFAULT 0"), ("rework_head", "TEXT"),
                           ("rework_rounds", "INTEGER NOT NULL DEFAULT 0"), ("rework_note", "TEXT")):
             if name not in cols:
                 self.conn.execute("ALTER TABLE items ADD COLUMN %s %s" % (name, ddl))

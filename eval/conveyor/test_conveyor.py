@@ -364,6 +364,36 @@ class ReapTest(TickerBase):
             self.tick()
         self.assertEqual(self.store.item(key)["status"], "blocked")
 
+    def test_old_item_with_large_spawns_gets_its_free_infra_retry(self):
+        # spawns копятся за все круги и сами по себе бесплатный повтор не тратят
+        self.cfg["cycle"]["infra_fail_max_sec"] = 300
+        self.tick()
+        key = "module:eval"
+        self.store.update_item(key, spawns=4)
+        before = self.store.item(key)
+        self.fake.threads[before["thread_id"]]["status"] = "idle"
+        self.tick()
+        after = self.store.item(key)
+        self.assertEqual(after["attempts"], before["attempts"])
+        self.assertEqual(after["infra_retries"], 1)
+        self.assertNotEqual(after["thread_id"], before["thread_id"])
+        self.assertIn("item_infra_retry", [e["kind"] for e in self.store.events(10)])
+
+    def test_infra_retries_reset_with_attempts_on_new_round(self):
+        self.cfg["cycle"]["infra_fail_max_sec"] = 300
+        self.tick()
+        key = "module:eval"
+        self.fake.threads[self.store.item(key)["thread_id"]]["status"] = "idle"
+        self.tick()
+        self.assertEqual(self.store.item(key)["infra_retries"], 1)
+        for tid, _ in self.fake.created:
+            self.fake.threads[tid]["status"] = "idle"
+            self.fake.messages_by[tid] = [{"source": "assistant", "text": result_line("x", "done")}]
+        self.tick()
+        self.tick()  # граница круга
+        self.assertEqual(self.store.meta("cycle"), 2)
+        self.assertEqual(self.store.item(key)["infra_retries"], 0)
+
     def test_idle_without_result_adopts_open_pr(self):
         self.cfg["cycle"]["infra_fail_max_sec"] = 300  # молчаливый поток не уходит в инфра-повтор, пока PR в работе
         self.tick()
