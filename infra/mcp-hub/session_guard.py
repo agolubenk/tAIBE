@@ -19,6 +19,7 @@ import argparse
 import http.client
 import json
 import signal
+import socketserver
 import subprocess
 import sys
 import threading
@@ -257,6 +258,13 @@ class Handler(BaseHTTPRequestHandler):
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+
+    def server_bind(self) -> None:
+        # HTTPServer.server_bind зовёт socket.getfqdn(host): на медленном обратном DNS порт не обслуживается
+        # всё время резолва (OPS-165). server_name здесь никому не нужен — берём адрес как есть.
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name, self.server_port = host, port
 
     def __init__(self, addr, guard: Guard, up_host: str, up_port: int) -> None:
         super().__init__(addr, Handler)
