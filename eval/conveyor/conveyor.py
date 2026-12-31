@@ -203,6 +203,35 @@ def _fold(text):
     return text.lower().replace("-", "").replace("_", "")
 
 
+CARD_MARKER_RE = re.compile(r"(?<![a-z0-9])card:([a-z0-9]+)")
+
+
+def _folded(pr, fields):
+    return _fold(" ".join(str(pr.get(field) or "") for field in fields))
+
+
+def _card_pattern(token):
+    return re.compile(r"(?<![a-z0-9])%s(?![0-9])" % re.escape(token))
+
+
+def pr_card_markers(pr):
+    """Card keys the PR names with the explicit `card:<key>` marker (folded)."""
+    return set(CARD_MARKER_RE.findall(_folded(pr, ("title", "headRefName", "body"))))
+
+
+def pr_names_card(pr, key):
+    """The PR names this card itself: the key in its title or head branch, or its `card:<key>` marker.
+
+    A key that appears only in the body text is a mention, not a sign that the PR belongs to the card.
+    """
+    token = _fold(key.split(":", 1)[-1])
+    if not token:
+        return False
+    if token in pr_card_markers(pr):
+        return True
+    return bool(_card_pattern(token).search(_folded(pr, ("title", "headRefName"))))
+
+
 def matching_prs(prs, key):
     """All open PRs whose title, head branch or body names this item key.
 
@@ -210,7 +239,10 @@ def matching_prs(prs, key):
     explicit `module:<key>` marker, because the bare module word (eval, docs, infra) appears in
     unrelated PRs and would bind/close other items' work. Both keys are compared after folding
     case, dashes and underscores, so `module:owner-queue` matches `module:owner_queue`.
+    A PR carrying explicit `card:<key>` markers belongs only to the cards it marks: a mention of
+    another card key in its text does not bind it to that card.
     """
+    token = ""
     if key.startswith("module:"):
         marker = _fold(key)
         if marker == "module:":
@@ -220,11 +252,14 @@ def matching_prs(prs, key):
         token = _fold(key.split(":", 1)[-1])
         if not token:
             return []
-        pattern = re.compile(r"(?<![a-z0-9])%s(?![0-9])" % re.escape(token))
+        pattern = _card_pattern(token)
     found = []
     for pr in prs or []:
-        text = _fold(" ".join(str(pr.get(field) or "") for field in ("title", "headRefName", "body")))
-        if pattern.search(text):
+        if token:
+            markers = pr_card_markers(pr)
+            if markers and token not in markers:
+                continue
+        if pattern.search(_folded(pr, ("title", "headRefName", "body"))):
             found.append(pr)
     return found
 
@@ -515,7 +550,8 @@ class Ticker:
         `module:*` items are never deduplicated: one module audit yields several independent fixes
         that all name `module:<key>`. A card's extra PR is closed only on an explicit duplicate sign —
         the same head branch or the exact same set of changed files; otherwise it stays open and the
-        tick records `pr_duplicate_kept`.
+        tick records `pr_duplicate_kept`. A PR whose body only mentions the card key is never closed
+        as its duplicate: the key must be in the title, the head branch or the `card:<key>` marker.
         """
         prs = self._open_pr_list()
         if len(prs) < 2:
@@ -544,6 +580,10 @@ class Ticker:
             for pr in matches:
                 number = pr.get("number")
                 if number == keep or number not in numbers:
+                    continue
+                if not pr_names_card(pr, it["key"]):
+                    self.store.event("pr_duplicate_kept", it["key"],
+                                     {"pr": number, "kept": keep, "why": "ключ только упомянут в тексте"})
                     continue
                 if not self._same_work(repo, keep_pr, pr):
                     self.store.event("pr_duplicate_kept", it["key"],

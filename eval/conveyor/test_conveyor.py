@@ -559,6 +559,61 @@ class ControllerTest(TickerBase):
         close.assert_not_called()
         self.assertIn("pr_duplicate_kept", [e["kind"] for e in self.store.events(10)])
 
+    def test_close_duplicate_prs_keeps_pr_mentioning_another_cards_key(self):
+        self.store.insert_item(key="card:SE-255", source="boards", kind="card", title="SE-255 — x", payload={})
+        self.store.update_item("card:SE-255", status="pr_open",
+                               pr_url="https://github.com/agolubenk/taibe/pull/1321")
+        self.pr_list = [
+            {"number": 1321, "title": "fix(conveyor): SE-255 — счётчик", "headRefName": "capy/se-255-counter",
+             "url": "u1321", "body": "card:SE-255"},
+            {"number": 1324, "title": "fix(conveyor): SE-254 — второй закрытый PR",
+             "headRefName": "fix/se-254-closed-pr-limit", "url": "u1324",
+             "body": "card:SE-254\n\nне входит: повторные попытки (SE-255)"},
+        ]
+        out = {}
+        files = {1321: ["eval/conveyor/conveyor.py"], 1324: ["eval/conveyor/conveyor.py"]}
+        with mock.patch.object(conveyor, "gh_pr_files", side_effect=lambda repo, n: files.get(int(n))), \
+                mock.patch.object(conveyor, "gh_pr_close", return_value=True) as close:
+            closes = self.ticker.close_duplicate_prs(out)
+        self.assertEqual(closes, [])
+        close.assert_not_called()
+        self.assertEqual([p["number"] for p in conveyor.matching_prs(self.pr_list, "card:SE-255")], [1321])
+        self.assertEqual(conveyor.match_pr(self.pr_list, "card:SE-255")["number"], 1321)
+
+    def test_close_duplicate_prs_keeps_pr_naming_card_only_in_body_text(self):
+        self.store.insert_item(key="card:TB-1", source="boards", kind="card", title="TB-1 — x", payload={})
+        self.store.update_item("card:TB-1", status="pr_open",
+                               pr_url="https://github.com/agolubenk/taibe/pull/12")
+        self.pr_list = [
+            {"number": 12, "title": "fix: TB-1", "headRefName": "fix/tb1", "url": "u12", "body": ""},
+            {"number": 13, "title": "fix: чужая правка", "headRefName": "fix/other", "url": "u13",
+             "body": "не трогает TB-1"},
+        ]
+        out = {}
+        with mock.patch.object(conveyor, "gh_pr_files", side_effect=lambda repo, n: ["eval/x.py"]), \
+                mock.patch.object(conveyor, "gh_pr_close", return_value=True) as close:
+            closes = self.ticker.close_duplicate_prs(out)
+        self.assertEqual(closes, [])
+        close.assert_not_called()
+        self.assertIn("pr_duplicate_kept", [e["kind"] for e in self.store.events(10)])
+
+    def test_close_duplicate_prs_closes_real_duplicate_with_same_card_marker(self):
+        self.store.insert_item(key="card:TB-1", source="boards", kind="card", title="TB-1 — x", payload={})
+        self.store.update_item("card:TB-1", status="pr_open",
+                               pr_url="https://github.com/agolubenk/taibe/pull/12")
+        self.pr_list = [
+            {"number": 12, "title": "fix: TB-1", "headRefName": "fix/tb1", "url": "u12", "body": "card:TB-1"},
+            {"number": 13, "title": "fix: TB-1 повтор", "headRefName": "fix/tb1-again", "url": "u13",
+             "body": "card:TB-1"},
+        ]
+        out = {}
+        with mock.patch.object(conveyor, "gh_pr_files", side_effect=lambda repo, n: ["eval/x.py"]), \
+                mock.patch.object(conveyor, "gh_pr_close", return_value=True) as close:
+            closes = self.ticker.close_duplicate_prs(out)
+        self.assertEqual(closes[0]["closed"], 13)
+        self.assertEqual(closes[0]["kept"], 12)
+        close.assert_called_once()
+
     def test_close_duplicate_prs_never_closes_pr_linked_to_another_item(self):
         self.store.insert_item(key="card:TB-1", source="boards", kind="card", title="TB-1 — x", payload={})
         self.store.insert_item(key="card:TB-2", source="boards", kind="card", title="TB-2 — y", payload={})
