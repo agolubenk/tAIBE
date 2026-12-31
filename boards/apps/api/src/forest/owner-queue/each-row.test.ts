@@ -245,4 +245,83 @@ describe("httpQueueClient status mapping (TB-110)", () => {
       expect(error instanceof QueueThrottled).toBe(status === 429);
     }
   });
+
+  // TB-355: a cut body, a read timeout or a non-JSON answer on 200 is a
+  // failure, not an empty answer.
+  const respondRaw = (status: number, body: string) => {
+    globalThis.fetch = vi.fn(
+      async () =>
+        new Response(body, {
+          status,
+          headers: { "Content-Type": "application/json" },
+        }),
+    ) as typeof fetch;
+  };
+
+  it("200 with a broken or non-JSON body throws for every call", async () => {
+    const calls = [
+      () => client().get("items", "d1"),
+      () => client().put("items", "d1", {}, 0),
+      () => client().patch("items", "d1", {}),
+      () => client().history("items", "d1"),
+      () => client().list("items", 0),
+      () => client().files("d1"),
+    ];
+    for (const body of ['{"docs":', "", "<html>", "[1,2]"]) {
+      for (const run of calls) {
+        respondRaw(200, body);
+        const error = await run().catch((e: unknown) => e);
+        expect(error).toBeInstanceOf(Error);
+        expect(error).not.toBeInstanceOf(QueueRejected);
+        expect(error).not.toBeInstanceOf(QueueConflict);
+        expect(error).not.toBeInstanceOf(QueueThrottled);
+      }
+    }
+  });
+
+  it("a 200 without the expected field throws", async () => {
+    respond(200, {});
+    for (const run of [
+      () => client().get("items", "d1"),
+      () => client().history("items", "d1"),
+      () => client().list("items", 0),
+      () => client().files("d1"),
+    ]) {
+      await expect(run()).rejects.toBeInstanceOf(Error);
+    }
+    respond(200, { events: null, docs: {}, files: "x" });
+    for (const run of [
+      () => client().history("items", "d1"),
+      () => client().list("items", 0),
+      () => client().files("d1"),
+    ]) {
+      await expect(run()).rejects.toBeInstanceOf(Error);
+    }
+  });
+
+  it("a 200 with the expected fields still reads", async () => {
+    respond(200, {
+      id: "d1",
+      version: 1,
+      data: { a: 1 },
+      updatedAt: 5,
+      events: [{ at: 1, actor: "t", action: "create", after: null }],
+      docs: [{ id: "d1", version: 1, data: {}, updatedAt: 5 }],
+      files: [
+        { id: "f1", name: "a.txt", kind: "text", size: 1, createdAt: "t" },
+      ],
+    });
+    const c = client();
+    expect((await c.get("items", "d1"))?.version).toBe(1);
+    expect(await c.history("items", "d1")).toHaveLength(1);
+    expect((await c.list("items", 0)).docs).toHaveLength(1);
+    expect(await c.files("d1")).toHaveLength(1);
+  });
+
+  it("an error status still reads without a body", async () => {
+    respondRaw(503, "");
+    await expect(client().get("items", "d1")).rejects.toThrow("HTTP 503");
+    respondRaw(404, "");
+    expect(await client().get("items", "d1")).toBeNull();
+  });
 });
