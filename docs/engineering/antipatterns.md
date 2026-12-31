@@ -1,8 +1,13 @@
 # Антипаттерны — что ломают и где правило
 
-> **Статус (2026-10-30):** сверено с `.claude/rules/*` на `origin/main` `3b846e6a6`. Для разработчика и агента: зачем
-> существует каждый запрет. Примеры ❌/✅ — в правилах, здесь не повторяются. Статья попадает в блокнот t-boards
-> (`t-boards/app/deploy/vps/mac/notebook-sync.mjs`, глоб `docs/**/*.md`) и ищется через `notebook_search`.
+> **Статус (2026-12-31):** для разработчика и агента: зачем существует каждый запрет. Примеры ❌/✅ — в правилах,
+> здесь не повторяются. Статья попадает в блокнот t-boards (`boards/deploy/vps/mac/notebook-sync.mjs`, глоб
+> `docs/**/*.md`) и ищется через `notebook_search`.
+>
+> **Что чьё.** Правила `.claude/rules/*` — законы слоя (общие для дома и host-проекта). Пути вне tAIBE в этой статье
+> (`apps/…`, `packages/…`, `scripts/…`, `shared/…`, `features/…`, `eslint.config.js`, `frontend/conventions.md`),
+> команды `npm run bundle:check`, `npm run deps:circular`, `npm audit` и срезы ниже — **host-проекта (HR_Helper-v2)**:
+> в tAIBE их нет. Статус v1 (2026-10-30) сверялся с `.claude/rules/*` на `origin/main` host-проекта `3b846e6a6`.
 
 ## Как устроены слои
 
@@ -42,14 +47,14 @@
 |---|---|---|
 | `dangerouslySetInnerHTML` без DOMPurify | XSS из HTML сервера или пользователя | `03-frontend`, `05-security` |
 | Новый объект в `value` у `Context.Provider` | Каждый рендер провайдера перерисовывает всех потребителей | `03-frontend` |
-| Статический импорт `exceljs`, `pdfjs-dist`, `mammoth` в entry-чанк | Сотни КБ в главном бандле, холодный старт на 3G. Внутри компонента под `lazy()` со своим чанком импорт допустим. Проверка — `npm run bundle:check`, потолок entry 266 240 Б gzip | `03-frontend` |
-| `shared/` импортирует из `features/` или `pages/` | Слой тянет вверх, `shared/` перестаёт быть переиспользуемым. Автоматически ловится только как цикл (`npm run deps:circular`); lint-зона есть лишь для `features/` → `pages/` (`eslint.config.js:73`) | `03-frontend` |
+| Статический импорт `exceljs`, `pdfjs-dist`, `mammoth` в entry-чанк | Сотни КБ в главном бандле, холодный старт на 3G. Внутри компонента под `lazy()` со своим чанком импорт допустим. Проверка (host-проект) — `npm run bundle:check`, потолок entry 266 240 Б gzip | `03-frontend` |
+| `shared/` импортирует из `features/` или `pages/` | Слой тянет вверх, `shared/` перестаёт быть переиспользуемым. Автоматически ловится только как цикл (host-проект: `npm run deps:circular`); lint-зона есть лишь для `features/` → `pages/` (host-проект: `eslint.config.js:73`) | `03-frontend` |
 | Один `queryKey` для разных параметров | Два запроса делят кэш React Query и затирают друг друга | `03-frontend` |
 | `exhaustive-deps: off`, `noUnusedLocals: false` глобально | Прячет устаревшие замыкания и мёртвый код | `03-frontend` |
 | Список больше 50 элементов без виртуализации | DOM растёт с данными, на слабом Android прокрутка рвётся | `03-frontend` |
 | `${var}` в `defaultValue` у i18next | Экстрактор пропускает шаблоны с `${…}` (`scripts/lib/extractTranslationDefaults.mjs`): строка не попадает в RU-бандл и локали, её нельзя перевести. До 2026-09-21 плейсхолдер был виден буквально, а соседний ключ получал чужой текст | `03-frontend` (§`${var}`) |
 
-## Размер кода (срез 2026-10-30)
+## Размер кода host-проекта (срез 2026-10-30)
 
 Лимиты — `01-base` и `03-frontend`:
 
@@ -74,7 +79,7 @@
 
 - Проверка: `find apps/backend/src -name '*.service.ts' | xargs wc -l | awk '$2!="total" && $1>300' | wc -l`.
 
-## Зависимости и `npm audit` (срез 2026-10-30)
+## Зависимости и `npm audit` host-проекта (срез 2026-10-30)
 
 - **`npm audit --json` → 43 находки:** 3 critical, 16 high, 17 moderate, 7 low.
   - Critical: `dompurify`, `vitest`, `tinypool`.
@@ -92,4 +97,4 @@
     кодом не резолвится.
 
 **Связи:** индекс правил — `.claude/rules/00-antipatterns.md` · закон безопасности — `.claude/rules/05-security.md` ·
-конвенции фронтенда — [`frontend/conventions.md`](frontend/conventions.md)
+конвенции фронтенда (host-проект) — [`frontend/conventions.md`](frontend/conventions.md)

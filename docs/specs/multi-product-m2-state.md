@@ -1,5 +1,9 @@
 # M2 — состояние по продуктам: `state/<slug>/` в tAIBE и один Нерв на все продукты
 
+> **Статус (2026-12-31):** 🟡 реализовано частично по OPS-25 — см. «Сверка с кодом (31.12.2026)» ниже. Один Нерв
+> обходит все продукты (`eval/nerve/nerve.py`), состояние других продуктов — `eval/nerve/state/products/<slug>/`;
+> переноса `state_migrate.py` и `nerveWakes` по продукту нет. Статус v1.3 (2026-11-04, на утверждение) — история:
+>
 > **Статус (2026-11-04):** 🔲 спека v1.3 на утверждение. Развилки Р3, Р4 решены владельцем 04.11 18:55
 > (`d-taibe-m1m2-0411`, «всё по рекомендации»): один процесс Нерва, база консилиума — в M5. Переключение демона —
 > отдельным пунктом очереди с «да» владельца. Фаза M2 дорожной карты
@@ -12,6 +16,8 @@
 > состояние продукта по умолчанию остаётся в `eval/nerve/state/`, другие продукты — в `eval/nerve/state/products/<slug>/`; переноса `state_migrate.py` нет.
 
 ## Проблема
+
+*(Состояние до M2 на 04.11; пути `HR/…`, `HR_Helper-v2/…` — host-проекта, в tAIBE их нет; итог — «Сверка с кодом (31.12.2026)».)*
 
 Состояние автоматики лежит одной кучей под одним продуктом:
 
@@ -89,6 +95,7 @@
 - **R-5a. Код M2 до переключения.** Код вливается и попадает в основной checkout по `git pull` раньше переноса
   (R-7). Пока нет `state/_shared/`, код работает в режиме одного продукта из `eval/nerve/state`, как сейчас.
 - **R-6. Скрипт переноса** `eval/tools/state_migrate.py --product hr-helper --check|--apply|--rollback`, только stdlib:
+  *(31.12.2026: не сделано — файла `eval/tools/state_migrate.py` нет; по OPS-25 перенос не нужен, состояние продукта по умолчанию остаётся в `eval/nerve/state/`.)*
   - **Полусостояние.** Каждый режим сначала ищет след сбоя между двумя rename шага 3: есть `eval/nerve/state.m2new`,
     а `eval/nerve/state` нет. Тогда скрипт доигрывает второй rename и только потом идёт дальше. `--check` это лишь
     сообщает (fail с командой). Откат из этого состояния тоже начинается с доигрывания, потому что обратный rename
@@ -151,7 +158,7 @@
 
 ## Приёмка
 
-- **AC-1.** `state_migrate.py --check` на Mac — без fail.
+- **AC-1.** `state_migrate.py --check` на Mac — без fail. *(31.12.2026: не сделано — скрипта нет.)*
 - **AC-2.** После `--apply`:
   - heartbeat в `_shared` свежее 2 мин;
   - `nerve.py status` показывает пульс, режим и бюджет как до переноса (`used5`, `quota5` в пределах одного прохода);
@@ -189,6 +196,31 @@
 - Кэш настроек в копиях слоя внутри продуктов — через синк M4.
 - Починка fetch настроек на Mac — карточка ОШИБКИ #634.
 - Сессии и геномы по продукту — M3.
+
+## Сверка с кодом (31.12.2026)
+
+Код — `eval/nerve/nerve.py` (`load_products`, `peer_contexts`, `other_product_passes`, `run_products`,
+`resolve_product`), `eval/nerve/products.py` (`product_dir`), `eval/nerve/pass_watch.py` (`close_pass`, `slow_pass`);
+тесты — `eval/nerve/test_nerve_products.py`.
+
+| Требование | Статус | Где |
+|---|---|---|
+| R-1 — один процесс обходит все продукты, ошибка продукта — в его `errors` | сделано | `eval/nerve/nerve.py`: `peer_contexts`, `other_product_passes`, `run_products`; `test_nerve_products.py::test_failing_peer_does_not_break_default_events` |
+| R-1 — общий дедлайн прохода и пропуск источника по нему, строка прохода в `nerve.log` | не сделано | дедлайна нет; длительности источников и прохода пишутся в `state.json` (`durations`), медленный проход — событием `nerve.slow` (`pass_watch.py`) |
+| R-2 — `nerveWakes` по продукту | не сделано | `wakes_on()` читает один флаг установки (`pipeline_settings.enabled("nerveWakes")`) на все продукты |
+| R-3 — первый запуск продукта — seed | заменено | отметка `seeded` в `state.json` продукта (а не отсутствие `journal.jsonl`), снимается у выключенного продукта: `peer_contexts`, `_unseed`; `test_seed_then_delivery_only_to_own_product`, `test_reactivation_is_a_new_seed` |
+| R-4 — `tap <роль> [--product <slug>]` | сделано | `resolve_product` (`--product` → `TAIBE_PRODUCT` → `default_product`), `product_dir`; `test_product_from_env_and_fallback_line`, `test_flag_beats_env_of_other_product` |
+| R-5 — совместимость до M3: ссылки `eval/nerve/state` и копия `heartbeat` | заменено | по OPS-25 переноса нет: продукт по умолчанию остаётся в `eval/nerve/state/`, другие — в `eval/nerve/state/products/<slug>/`; общие режим, замок, бюджет — в `state/`, пульс пишется в папку продукта по умолчанию (`peer.pulse_dir`) |
+| R-5a — без `state/_shared/` код работает как один продукт | сделано | `load_products` без `instances/` → один продукт из `config.json` |
+| R-6 — `eval/tools/state_migrate.py` | не сделано | файла нет (OPS-25) |
+| R-7 — переключение демона и кэша настроек | заменено | плист `eval/nerve/space.hrhelper.nerve.plist` уже запускает `nerve.py` из tAIBE; кэш настроек — `.claude/pipeline-settings.json` |
+
+| Приёмка | Статус | Где |
+|---|---|---|
+| AC-1 — `state_migrate.py --check` | не сделано | скрипта нет |
+| AC-2…AC-5 — перенос и откат | не сделано | переноса нет (OPS-25); проверяется `test_nerve_products.py` на фикстурах продуктов |
+| AC-6 — тесты с двумя продуктами | сделано частично | `eval/nerve/test_nerve_products.py`: seed, `--product` и `default_product`, событие аккаунта в оба журнала (`test_account_events_reach_every_product`); теста `nerveWakes` по продукту нет — R-2 не сделан |
+| AC-7 — `tap` до/после переключения | заменено | переключения не было; общая пауза и фолбэк без продукта — `test_taibe_tap_sees_shared_pause`, `test_broken_instances_keeps_default_tap_alive` |
 
 ## Решения владельца (04.11 18:55, `d-taibe-m1m2-0411` — «всё по рекомендации»)
 

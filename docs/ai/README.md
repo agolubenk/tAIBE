@@ -2,7 +2,7 @@
 
 | Файл | Содержание |
 |------|------------|
-| [`LOCAL_OLLAMA_MODELS.md`](./LOCAL_OLLAMA_MODELS.md) | Роли локальных моделей, установка (`infra/scripts/dev-ai/ollama-setup-*.sh`), agent pipeline |
+| [`LOCAL_OLLAMA_MODELS.md`](./LOCAL_OLLAMA_MODELS.md) | Модели сервиса ai.hrhrm-v2.com и их роли, локальные эмбеддинги на Mac |
 | [`TOON_PROMPT_FORMAT.md`](./TOON_PROMPT_FORMAT.md) | TOON-формат промптов и ответов MCP (дешевле JSON) |
 | [`COUNCIL-DRIFT-DESIGN.md`](./COUNCIL-DRIFT-DESIGN.md) | ИИ-консилиум: разбор дрейфа рубрики 14.10 и механизмы M1–M11 |
 | [`DRIFT-47.md`](./DRIFT-47.md) | ИИ-консилиум: 47 предложений дрейфа — каким механизмом закрыто каждое |
