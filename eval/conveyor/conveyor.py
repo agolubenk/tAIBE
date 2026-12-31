@@ -185,34 +185,64 @@ def _fold(text):
     return text.lower().replace("-", "").replace("_", "")
 
 
+# Project keys of the boards: only these make «LETTERS-NUMBER» a card, so UTF-8 or ws-8 is not one.
+CARD_PREFIXES = ("OPS", "OPSP", "TB", "SE", "IDEA", "GL", "FORGE", "HRH")
+CARD_MARKER_RE = re.compile(r"(?<![a-z0-9])card:[ \t]*([a-z]+[-_]?[0-9]+)(?![a-z0-9])", re.I)
+CARD_KEY_RE = re.compile(r"(?<![a-z0-9])(?:%s)[-_]?[0-9]+" % "|".join(CARD_PREFIXES), re.I)
+INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
+MODULE_MARKER_RE = re.compile(r"(?<![a-z0-9_-])module:[a-z0-9]", re.I)
+
+# How strongly a PR belongs to a card; 0 — it does not.
+CLAIM_MENTION, CLAIM_NAME, CLAIM_MARKER = 1, 2, 3
+
+
+def _pr_text(pr, *fields):
+    return " ".join(str(pr.get(field) or "") for field in fields)
+
+
+def card_claim(pr, key):
+    """How the PR claims a card: `card:<key>` marker, then the key in its title or branch, then a mention.
+
+    Markers are exclusive: a PR with markers belongs only to the cards it marks. A marker in `inline code`
+    is a quote (PRs about the conveyor cite other cards' markers), so it counts as a mention. A mention in the body
+    counts only when the PR names no other item itself (a card in its title or branch, a `module:` marker).
+    """
+    token = _fold(key.split(":", 1)[-1])
+    if not token:
+        return 0
+    name = _pr_text(pr, "title", "headRefName")
+    text = _pr_text(pr, "title", "headRefName", "body")
+    markers = {_fold(found) for found in CARD_MARKER_RE.findall(INLINE_CODE_RE.sub(" ", text))}
+    if markers:
+        return CLAIM_MARKER if token in markers else 0
+    pattern = re.compile(r"(?<![a-z0-9])%s(?![0-9])" % re.escape(token))
+    if pattern.search(_fold(name)):
+        return CLAIM_NAME
+    if CARD_KEY_RE.search(name) or MODULE_MARKER_RE.search(text):
+        return 0
+    return CLAIM_MENTION if pattern.search(_fold(text)) else 0
+
+
 def matching_prs(prs, key):
-    """All open PRs whose title, head branch or body names this item key.
+    """All open PRs that belong to this item, the strongest claim first (see `card_claim`).
 
     Card keys match their code with a digit boundary (TB-260 ≠ TB-26); module keys match only the
     explicit `module:<key>` marker, because the bare module word (eval, docs, infra) appears in
     unrelated PRs and would bind/close other items' work. Both keys are compared after folding
     case, dashes and underscores, so `module:owner-queue` matches `module:owner_queue`.
     """
-    if key.startswith("module:"):
-        marker = _fold(key)
-        if marker == "module:":
-            return []
-        pattern = re.compile(r"(?<![a-z0-9])%s(?![a-z0-9])" % re.escape(marker))
-    else:
-        token = _fold(key.split(":", 1)[-1])
-        if not token:
-            return []
-        pattern = re.compile(r"(?<![a-z0-9])%s(?![0-9])" % re.escape(token))
-    found = []
-    for pr in prs or []:
-        text = _fold(" ".join(str(pr.get(field) or "") for field in ("title", "headRefName", "body")))
-        if pattern.search(text):
-            found.append(pr)
-    return found
+    if not key.startswith("module:"):
+        claims = [(card_claim(pr, key), pr) for pr in prs or []]
+        return [pr for claim, pr in sorted(claims, key=lambda pair: -pair[0]) if claim]
+    marker = _fold(key)
+    if marker == "module:":
+        return []
+    pattern = re.compile(r"(?<![a-z0-9])%s(?![a-z0-9])" % re.escape(marker))
+    return [pr for pr in prs or [] if pattern.search(_fold(_pr_text(pr, "title", "headRefName", "body")))]
 
 
 def match_pr(prs, key):
-    """The open PR that names this item key in its title, head branch or body; None when none does."""
+    """The open PR with the strongest claim to this item; None when no PR belongs to it."""
     found = matching_prs(prs, key)
     return found[0] if found else None
 
@@ -496,7 +526,8 @@ class Ticker:
         `module:*` items are never deduplicated: one module audit yields several independent fixes
         that all name `module:<key>`. A card's extra PR is closed only on an explicit duplicate sign —
         the same head branch or the exact same set of changed files; otherwise it stays open and the
-        tick records `pr_duplicate_kept`.
+        tick records `pr_duplicate_kept`. A PR that only mentions the card key takes no part in closing:
+        it is neither closed nor a reason to close the card's own PR.
         """
         prs = self._open_pr_list()
         if len(prs) < 2:
@@ -520,11 +551,17 @@ class Ticker:
                        if p.get("number") and attached.get(p.get("number"), it["key"]) == it["key"]]
             if not numbers:
                 continue
-            keep = linked if linked in numbers else min(numbers)
+            named = [p.get("number") for p in matches
+                     if p.get("number") in numbers and card_claim(p, it["key"]) >= CLAIM_NAME]
+            keep = linked if linked in numbers else min(named or numbers)
             keep_pr = next(p for p in matches if p.get("number") == keep)
             for pr in matches:
                 number = pr.get("number")
                 if number == keep or number not in numbers:
+                    continue
+                if number not in named or keep not in named:
+                    self.store.event("pr_duplicate_kept", it["key"],
+                                     {"pr": number, "kept": keep, "why": "ключ только упомянут в тексте"})
                     continue
                 if not self._same_work(repo, keep_pr, pr):
                     self.store.event("pr_duplicate_kept", it["key"],
