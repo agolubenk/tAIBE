@@ -92,14 +92,10 @@ export function useProjectAutosave({
         try {
           await updateProject({
             id: project.id,
-            name: changes.name ? normalizedData.name : project.name,
-            slug: changes.slug ? normalizedData.slug : project.slug,
-            description: changes.description
-              ? normalizedData.description
-              : (project.description ?? ""),
-            icon: changes.icon
-              ? normalizedData.icon
-              : (project.icon ?? "Layout"),
+            name: normalizedData.name,
+            slug: normalizedData.slug,
+            description: normalizedData.description,
+            icon: normalizedData.icon,
             isPublic: !!project.isPublic,
           });
 
@@ -149,10 +145,6 @@ export function useProjectAutosave({
     [
       project?.id,
       project?.isPublic,
-      project?.name,
-      project?.slug,
-      project?.description,
-      project?.icon,
       updateProject,
       queryClient,
       workspaceId,

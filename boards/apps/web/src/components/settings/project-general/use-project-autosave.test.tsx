@@ -182,4 +182,76 @@ describe("useProjectAutosave (TB-351)", () => {
       expect.objectContaining({ name: "Альфа 2" }),
     );
   });
+
+  it("sends the new name together with a queued description edit", async () => {
+    vi.useFakeTimers();
+    const first = deferred();
+    m.updateProject
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue(undefined);
+
+    const { result } = renderHook(() =>
+      useProjectAutosave({ project, workspaceId: "w1", canEdit: true }),
+    );
+
+    act(() => {
+      result.current.form.setValue("name", "Beta", { shouldDirty: true });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(800);
+    });
+    expect(m.updateProject).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      result.current.form.setValue("description", "Brief", {
+        shouldDirty: true,
+      });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(800);
+    });
+
+    await act(async () => {
+      first.resolve();
+      await first.promise;
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(m.updateProject).toHaveBeenCalledTimes(2);
+    expect(m.updateProject.mock.calls[1]?.[0]).toMatchObject({
+      name: "Beta",
+      slug: "alpha",
+      description: "Brief",
+    });
+  });
+
+  it("keeps the saved name when a later save updates only the description", async () => {
+    vi.useFakeTimers();
+    const { result } = renderHook(() =>
+      useProjectAutosave({ project, workspaceId: "w1", canEdit: true }),
+    );
+
+    act(() => {
+      result.current.form.setValue("name", "Beta", { shouldDirty: true });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(800);
+    });
+    expect(m.updateProject).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      result.current.form.setValue("description", "Brief", {
+        shouldDirty: true,
+      });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(800);
+    });
+
+    expect(m.updateProject).toHaveBeenCalledTimes(2);
+    expect(m.updateProject.mock.calls[1]?.[0]).toMatchObject({
+      name: "Beta",
+      description: "Brief",
+    });
+  });
 });
