@@ -283,6 +283,12 @@ psk=""
 if grep -q "^PublicKey = $peer_pub\$" "$CONF"; then
   peer_ip="$(awk -v k="$peer_pub" '$1 == "PublicKey" && $3 == k {found = 1} found && $1 == "AllowedIPs" {split($3, a, "/"); print a[1]; exit}' "$CONF")"
   log "устройство уже есть: $peer_ip"
+  # Имя устройства — то, что записано в wg0.conf: по нему устройство отзывают (OPS-157).
+  conf_label="$(awk -v k="$peer_pub" '/^\[/ {name = ""} /^# / {name = $2} $1 == "PublicKey" && $3 == k {print name; exit}' "$CONF")"
+  if [ -n "$conf_label" ] && [ "$conf_label" != "$label" ]; then
+    log "имя «$label» не применено: в $CONF устройство записано как «$conf_label»"
+    label="$conf_label"
+  fi
   # Повторный запуск с тем же ключом тоже приводит запрет в соответствие с режимом.
   set_restricted "$label" "$peer_ip" "$([ "$route" = full ] && echo 1)"
   # A key added here would cut off a device that does not have it yet; wg-psk.sh changes it.

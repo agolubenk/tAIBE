@@ -392,6 +392,21 @@ rm /etc/wireguard/wg0.conf.bak-psk.peer
 [ -z "$(psk_of mac)" ] || fail "rollback from bak-psk did not restore the mac peer"
 echo "ok: wg-psk.sh waits for the lock, sets and removes one peer live, refuses bad input and keeps the backup of a failed run"
 
+# OPS-157: a full device re-run under another name keeps its own name in the ban list, so a
+# new device that takes that name, and its revoke, leave the ban of the first one alone.
+banned() {
+  grep -qx "phone 10.77.0.3" /etc/wireguard/t-boards-restricted || fail "$1: phone left the ban list"
+  iptables -C TB-WG -s 10.77.0.3/32 -i wg0 -j DROP || fail "$1: no DROP for phone"
+}
+setup "$k2" tablet full
+grep -q "записано как «phone»" /tmp/out || fail "re-run under another name: not reported"
+banned "re-run under another name"
+issue tablet internal
+banned "new device with that name"
+bash /kit/wg-issue.sh --revoke tablet >/dev/null 2>&1 </dev/null || fail "revoke the new tablet"
+banned "revoke of the new device"
+echo "ok: the ban follows the peer address through renames, issue and revoke"
+
 # wg0 from the first kit: redirect for any destination, rules inline.
 /stub/systemctl stop
 cat >/etc/wireguard/wg0.conf <<"EOF"

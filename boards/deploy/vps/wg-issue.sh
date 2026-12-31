@@ -53,6 +53,11 @@ umask 077
 exec 9>"$CONF.lock"
 flock -w 60 9 || die "$CONF занят другим скриптом дольше минуты"
 tag="# $label ("
+# The ban belongs to the peer address, not to the label (OPS-157), as in wg-setup.sh.
+unrestrict() {
+  [ -n "$1" ] && [ -f "$RESTRICTED" ] || return 0
+  awk -v ip="$1" '$2 != ip' "$RESTRICTED" >"$RESTRICTED.tmp" && mv "$RESTRICTED.tmp" "$RESTRICTED"
+}
 has_label() { grep -qF -- "$tag" "$CONF"; }
 apply() { wg syncconf "$WG_IF" <(wg-quick strip "$WG_IF"); }
 # Backups hold the server PrivateKey: only the newest three stay.
@@ -78,6 +83,11 @@ backup() {
 
 if [ -n "$revoke" ]; then
   has_label || die "устройства «$label» нет в $CONF"
+  revoked_ip="$(awk -v tag="$tag" '
+    /^\[/ { found = 0 }
+    index($0, tag) == 1 { found = 1 }
+    found && $1 == "AllowedIPs" { split($3, a, "/"); print a[1]; exit }
+  ' "$CONF")"
   backup
   # Drops the [Peer] block whose first line is the device comment.
   awk -v tag="$tag" '
@@ -89,9 +99,7 @@ if [ -n "$revoke" ]; then
   ' "$CONF" >"$CONF.new"
   mv "$CONF.new" "$CONF"
   ! has_label || die "блок «$label» не удалился, $CONF не тронут сверх бэкапа"
-  if [ -f "$RESTRICTED" ]; then
-    awk -v l="$label" '$1 != l' "$RESTRICTED" >"$RESTRICTED.tmp" && mv "$RESTRICTED.tmp" "$RESTRICTED"
-  fi
+  unrestrict "$revoked_ip"
   apply
   [ ! -x "$RULES" ] || "$RULES" up "$WG_IF"
   log "устройство $label отозвано, туннель с его ключом больше не пускает"
@@ -114,9 +122,7 @@ backup
 printf '\n[Peer]\n# %s (%s)\nPublicKey = %s\nPresharedKey = %s\nAllowedIPs = %s/32\n' \
   "$label" "$mode" "$public" "$psk" "$peer_ip" >>"$CONF"
 # full-tunnel пиры (internet и full, OPS-85) не пускаются к внутренним сервисам хоста — список читает t-boards-rules.sh.
-if [ -f "$RESTRICTED" ]; then
-  awk -v l="$label" '$1 != l' "$RESTRICTED" >"$RESTRICTED.tmp" && mv "$RESTRICTED.tmp" "$RESTRICTED"
-fi
+unrestrict "$peer_ip"
 if [ "$route" = full ]; then
   printf '%s %s\n' "$label" "$peer_ip" >>"$RESTRICTED"
   chmod 0600 "$RESTRICTED"
