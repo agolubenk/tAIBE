@@ -141,14 +141,7 @@ export function useProjectAutosave({
         }
       }
     },
-    [
-      project?.id,
-      updateProject,
-      queryClient,
-      workspaceId,
-      form,
-      t,
-    ],
+    [project?.id, updateProject, queryClient, workspaceId, form, t],
   );
 
   const saveProjectRef = useRef(saveProject);
