@@ -47,6 +47,7 @@ import resources  # noqa: E402
 import review as review_mod  # noqa: E402
 import sources  # noqa: E402
 from capy import CapyClient, CapyError, api_key, parse_result, pr_number  # noqa: E402
+from lenses import instance_roles, trusted_authors  # noqa: E402
 from store import OPEN_STATUSES, Store, now_iso  # noqa: E402
 
 NERVE = os.path.join(os.path.dirname(HERE), "nerve")
@@ -57,6 +58,7 @@ import quorum  # noqa: E402
 ROOT = str(Path(HERE).parents[1])
 CONFIG_PATH = os.path.join(HERE, "config.json")
 PR_CHECK_SECONDS = 300
+MAX_CLOSED_PRS = 1   # столько закрытых PR подряд пункт переживает; дальше blocked (SE-254)
 REVIEW_ERROR_COOLDOWN = 600
 REVIEW_ERROR_LIMIT = 3
 REWORK_QUOTE_CHARS = 600
@@ -117,16 +119,6 @@ def gh_pr_state(repo, number):
         return None
 
 
-def trusted_authors(cfg):
-    """GitHub logins whose comments count as lens verdicts: `rework.trusted_authors`, else the repo owner (the
-    team's sessions write under the owner's account). Comments of anyone else are ignored."""
-    listed = {str(a).lower() for a in ((cfg.get("rework") or {}).get("trusted_authors") or []) if a}
-    if listed:
-        return listed
-    owner = str(cfg.get("repo") or "").split("/", 1)[0].lower()
-    return {owner} if owner else set()
-
-
 def check_states(rollup):
     return [str(c.get("conclusion") or c.get("status") or c.get("state") or "").upper() for c in rollup or []]
 
@@ -169,16 +161,6 @@ def rework_note(pr_url, head, changes, failed):
         lines.append("- красный CI: %s" % ", ".join(failed))
     lines.append("Правь ветку того же PR %s — второй PR не открывай." % ref)
     return "\n".join(lines)
-
-
-def instance_roles(root, product):
-    """(github.lens_roles, team.roles) of the product from instances/ — the same lens signatures the Nerve reads."""
-    try:
-        with open(Path(root) / "instances" / ("%s.json" % product), encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, ValueError):
-        return [], ()
-    return (data.get("github") or {}).get("lens_roles") or [], tuple((data.get("team") or {}).get("roles") or ())
 
 
 def open_prs(repo):
@@ -291,10 +273,9 @@ def _cloud_capacity_error(message):
 
 
 def _infra_retries_left(cfg, it):
-    """Has this item free infra retries left? Spawns that did not count as attempts are its infra retries."""
+    """Has this item free infra retries left? Only infra failures spend them; a new round or rework resets them."""
     max_attempts = int((cfg.get("cycle") or {}).get("max_attempts") or 3)
-    spent = int(it.get("spawns") or 0) - int(it.get("attempts") or 0)
-    return spent < max_attempts
+    return int(it.get("infra_retries") or 0) < max_attempts
 
 
 def thread_body(cfg, project_id, item, prompt, cycle, attempt, machine, spawn=0):
@@ -587,7 +568,9 @@ class Ticker:
         """Infrastructure failure (cloud machine could not start, VM died early) does not consume an attempt."""
         attempt = int(it.get("attempts") or 0)
         cycle = int(it.get("cycle") or 1)
-        self.store.update_item(it["key"], status="queued", attempts=max(0, attempt - 1), note=note, thread_id=None)
+        retries = int(it.get("infra_retries") or 0) + 1
+        self.store.update_item(it["key"], status="queued", attempts=max(0, attempt - 1), infra_retries=retries,
+                               note=note, thread_id=None)
         self.store.finish_attempt(it["key"], cycle, attempt, "infra_retry", note=note)
         self.store.event("item_infra_retry", it["key"], {"note": note})
         out["reaped"].append({"item": it["key"], "outcome": "infra_retry", "note": note})
@@ -640,12 +623,20 @@ class Ticker:
                     except Exception as err:  # noqa: BLE001 — a boards outage must not break the tick
                         out["errors"].append("карточка %s: %s" % (it["key"], err))
             elif value == "CLOSED":
-                self.store.update_item(it["key"], status="queued", pr_state="closed", pr_url=None,
-                                       note="PR закрыт без мёржа — нужна новая попытка", attempts=0,
+                closed = int(it.get("closed_prs") or 0) + 1
+                rejected = closed > MAX_CLOSED_PRS
+                note = "PR закрыт без мёржа (%d-й раз): %s — %s" % (
+                    closed, it.get("pr_url"),
+                    "нового потока не будет, вернуть: unblock" if rejected else "нужна новая попытка")
+                self.store.update_item(it["key"], status="blocked" if rejected else "queued", pr_state="closed",
+                                       pr_url=None, note=note, attempts=0, infra_retries=0,
+                                       closed_prs=closed, closed_pr_url=it.get("pr_url"), thread_id=None,
                                        review_state=None, review_note=None, rework_head=None, rework_rounds=0,
                                        rework_note=None)
-                self.store.event("pr_closed", it["key"], {"pr": it.get("pr_url")})
-                out["reaped"].append({"item": it["key"], "outcome": "pr_closed"})
+                self.store.event("pr_closed", it["key"], {"pr": it.get("pr_url"), "closed": closed})
+                if rejected:
+                    self.store.event("item_blocked", it["key"], {"note": note})
+                out["reaped"].append({"item": it["key"], "outcome": "blocked" if rejected else "pr_closed"})
             elif value == "OPEN":
                 self.store.update_item(it["key"], pr_state=state.get("mergeStateStatus") or "open")
                 self.rework_from_head(it, state, out)
@@ -676,8 +667,9 @@ class Ticker:
             out.setdefault("rework_limits", []).append({"item": it["key"], "head": head[:9]})
             return None
         note = rework_note(it.get("pr_url"), head, changes, failed)
-        self.store.update_item(it["key"], status="queued", attempts=0, rework_head=head, rework_rounds=rounds + 1,
-                               rework_note=note, review_state=None, review_note=None, thread_id=None)
+        self.store.update_item(it["key"], status="queued", attempts=0, infra_retries=0, rework_head=head,
+                               rework_rounds=rounds + 1, rework_note=note, review_state=None, review_note=None,
+                               thread_id=None)
         self.store.event("pr_rework", it["key"], {"head": head, "changes": sorted(changes), "ci": ci,
                                                   "checks": failed})
         out.setdefault("reworked", []).append({"item": it["key"], "head": head[:9],
@@ -843,7 +835,7 @@ class Ticker:
                 if ref:
                     note += " — PR %s" % ref
                 self.store.update_item(key, review_state="fail", review_note=summary[:2000],
-                                       review_rounds=rounds + 1, status="queued", note=note, attempts=0)
+                                       review_rounds=rounds + 1, status="queued", note=note, attempts=0, infra_retries=0)
                 self.store.event("review_fail_requeue", key, {"verdict": verdict})
                 out["reviews"].append({"item": key, "verdict": verdict, "action": "requeue"})
             else:
@@ -1065,6 +1057,8 @@ class Ticker:
         for it in items:
             if it.get("note") == "закрыта на доске":
                 continue
+            if it.get("kind") == "card" and it.get("status") == "blocked" and int(it.get("closed_prs") or 0):
+                continue   # PR карточки отклонили, и она остановилась (SE-254): вернуть её может только unblock
             if it.get("kind") == "card" and it.get("status") == "done":
                 # законченная карточка не возвращается в работу кругом: вернуть её может только доска (sources.sync)
                 continue
@@ -1072,7 +1066,9 @@ class Ticker:
                 # A PR waiting for its merge does not hold the round: keep it waiting in the new cycle.
                 self.store.update_item(it["key"], cycle=new_cycle)
                 continue
-            self.store.update_item(it["key"], status="queued", attempts=0, cycle=new_cycle, note=None,
+            if it.get("kind") != "card":   # у модуля каждый круг новая задача, у карточки счёт отказов остаётся
+                self.store.update_item(it["key"], closed_prs=0, closed_pr_url=None)
+            self.store.update_item(it["key"], status="queued", attempts=0, infra_retries=0, cycle=new_cycle, note=None,
                                    pr_url=None, pr_state=None, pr_checked_at=None, thread_id=None, machine=None,
                                    review_state=None, review_note=None, review_rounds=0, rework_head=None,
                                    rework_rounds=0, rework_note=None)
@@ -1216,7 +1212,8 @@ def cmd_unblock(cfg, args):
     for it in store.items("blocked"):
         if fragment and fragment not in (it.get("note") or "").lower():
             continue
-        store.update_item(it["key"], status="queued", attempts=0, thread_id=None, note=None)
+        store.update_item(it["key"], status="queued", attempts=0, infra_retries=0, thread_id=None, note=None,
+                          closed_prs=0, closed_pr_url=None)
         store.event("item_unblock", it["key"])
         count += 1
     store.close()
@@ -1290,7 +1287,7 @@ def cmd_merge_train(cfg, args):
     local_check = None if args.no_local_check else (lambda: train_mod.local_check(ROOT))
     result = train_mod.merge_train(cfg, runner=train_mod.run_gh, record=record, health=health,
                                    local_check=local_check, dry=args.dry_run,
-                                   limit=args.limit)
+                                   limit=args.limit, root=ROOT)
     print(json.dumps(result, ensure_ascii=False, indent=1))
     return 0
 
