@@ -91,9 +91,15 @@ describe("ImportTasksDialog", () => {
     fireEvent.drop(dropZone(), { dataTransfer: { files: [jsonFile()] } });
 
     await vi.waitFor(() => expect(mocks.importTasks).toHaveBeenCalledTimes(1));
-    expect(dropZone()).toHaveAttribute("aria-disabled", "true");
+    expect(dropZone()).toHaveAttribute("aria-busy", "true");
 
-    fireEvent.drop(dropZone(), { dataTransfer: { files: [jsonFile()] } });
+    // jsdom ignores pointer-events, so the class is checked by name: with it the
+    // zone gets no drag events and the browser opens the dropped file.
+    expect(dropZone()).not.toHaveClass("pointer-events-none");
+    expect(fireEvent.dragOver(dropZone())).toBe(false);
+    expect(
+      fireEvent.drop(dropZone(), { dataTransfer: { files: [jsonFile()] } }),
+    ).toBe(false);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(mocks.importTasks).toHaveBeenCalledTimes(1);
 

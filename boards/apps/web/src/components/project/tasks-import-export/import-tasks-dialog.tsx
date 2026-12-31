@@ -146,10 +146,11 @@ export function ImportTasksDialog({
             </pre>
           </div>
           <div
-            aria-disabled={isBusy}
+            aria-busy={isBusy}
             className={`flex flex-col items-center gap-3 rounded-lg border border-border bg-muted/30 px-6 py-8 text-center transition-colors ${
-              isBusy ? "pointer-events-none opacity-50" : "hover:border-ring"
+              isBusy ? "opacity-50" : "hover:border-ring"
             }`}
+            // Stays a drop target while busy: otherwise the browser opens the file itself.
             onDrop={handleDrop}
             onDragOver={(event) => event.preventDefault()}
           >
