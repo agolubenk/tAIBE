@@ -1,7 +1,5 @@
 import { PROTOTYPES_ICONS_DESIGN } from './prototypes-icons-design'
 import { PROTOTYPES_ICONS_UPDATES } from './prototypes-icons-updates'
-import { PROTOTYPES_ICONS_DESIGN } from './prototypes-icons-design'
-import { PROTOTYPES_ICONS_UPDATES } from './prototypes-icons-updates'
 // Прототипы grilling-карточек очереди. Публичная выдача: /api/public/prototypes/<name>.
 export const PROTOTYPES: Record<string, string> = {
   ...PROTOTYPES_ICONS_DESIGN,
