@@ -13,6 +13,8 @@
   (12ч TTL, `takeover`/`release`, наследники линии), `answerCmdHash`/`cmdChangedAt`, идемпотентный `systemd-run`,
   `b64`, grilling-оценка, `planEnd` (`dueRef`/`dueRefs`/`basePlanEnd`), смена продукта, `?open=1`.
 - Вложения: `oq_files` + файлы на диске, лимиты, дедупликация sha256, sniff типа, срок хранения.
+  Уборка (при старте и раз в сутки) сначала читает и планирует, потом удаляет: ошибка чтения базы или каталога и
+  неправдоподобно массовый план останавливают её без удалений, файл удаляется только после записи в базу (OPS-166).
 - 2FA-notify с дедупликацией и Telegram-доставкой; GitHub merge/redeploy/prs.
 - Авторизация: токены `oq_…`, cookie `ops_session` владельца консоли (SSO-перепроверка), CSRF.
 - Хранилище: SQLite (`OQ_DB_PATH`) или Postgres схемы `oq` (`OQ_STORE=pg` + `OQ_PG_URL`).
