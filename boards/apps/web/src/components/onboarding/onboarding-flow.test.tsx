@@ -25,6 +25,7 @@ const m = vi.hoisted(() => ({
   config: vi.fn(),
   authUser: vi.fn(),
   getSession: vi.fn(),
+  setActive: vi.fn(),
   getBilling: vi.fn(),
   inviteMember: vi.fn(),
   checkout: vi.fn(),
@@ -40,7 +41,7 @@ vi.mock("@/hooks/queries/config/use-get-config", () => ({
 }));
 vi.mock("@/lib/auth-client", () => ({
   authClient: {
-    organization: { setActive: vi.fn() },
+    organization: { setActive: (input: unknown) => m.setActive(input) },
     getSession: (options: unknown) => m.getSession(options),
     signOut: () => m.signOut(),
   },
@@ -72,7 +73,14 @@ vi.mock("react-i18next", () => ({
 
 beforeEach(() => {
   m.createWorkspace.mockResolvedValue({ id: "workspace-1" });
-  m.createStarterProject.mockResolvedValue("project-1");
+  m.createStarterProject.mockImplementation(({ tasks }: { tasks: unknown[] }) =>
+    Promise.resolve({
+      projectId: "project-1",
+      projectName: "auth:onboarding.projectNameDefault",
+      taskCount: tasks.length,
+    }),
+  );
+  m.setActive.mockResolvedValue({});
   m.authUser.mockReturnValue({
     id: "u1",
     name: "Sam Lee",
@@ -228,6 +236,68 @@ describe("OnboardingFlow steps", () => {
       screen.getByText("auth:onboarding.project.title"),
     ).toBeInTheDocument();
     expect(m.createStarterProject).not.toHaveBeenCalled();
+  });
+
+  it("reports a project that was not created on Ready instead of claiming it exists", async () => {
+    m.createStarterProject.mockRejectedValueOnce(new Error("project denied"));
+    await createWorkspace();
+
+    expect(
+      await screen.findByText("auth:onboarding.ready.title"),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("auth:onboarding.ready.project")).toBeNull();
+    expect(screen.queryByText("auth:onboarding.ready.projectValue")).toBeNull();
+    expect(
+      screen.getByText("auth:onboarding.ready.projectFailed"),
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "auth:onboarding.ready.open" }),
+    );
+    await waitFor(() =>
+      expect(m.navigate).toHaveBeenCalledWith({
+        to: "/dashboard/workspace/$workspaceId",
+        params: { workspaceId: "workspace-1" },
+        replace: true,
+      }),
+    );
+  });
+
+  it("reports starter tasks that were not created", async () => {
+    m.createStarterProject.mockResolvedValueOnce({
+      projectId: "project-1",
+      projectName: "Default",
+      taskCount: 0,
+    });
+    await createWorkspace();
+
+    expect(
+      await screen.findByText("auth:onboarding.ready.title"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("auth:onboarding.ready.project"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("auth:onboarding.ready.tasksFailed"),
+    ).toBeInTheDocument();
+  });
+
+  it("keeps the created workspace when a follow-up request fails and is retried", async () => {
+    m.setActive.mockRejectedValueOnce(new Error("network"));
+    await createWorkspace();
+
+    expect(
+      screen.getByText("auth:onboarding.project.title"),
+    ).toBeInTheDocument();
+    expect(m.createWorkspace).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(continueButton());
+
+    expect(
+      await screen.findByText("auth:onboarding.ready.title"),
+    ).toBeInTheDocument();
+    expect(m.createWorkspace).toHaveBeenCalledTimes(1);
+    expect(m.setActive).toHaveBeenCalledTimes(2);
   });
 
   it("signs out from the footer", async () => {

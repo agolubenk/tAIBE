@@ -1733,6 +1733,30 @@
 								"projectValue_other": {
 									"type": "string"
 								},
+								"projectFailed": {
+									"type": "string"
+								},
+								"tasksFailed": {
+									"type": "string"
+								},
+								"tasksFailed_zero": {
+									"type": "string"
+								},
+								"tasksFailed_one": {
+									"type": "string"
+								},
+								"tasksFailed_two": {
+									"type": "string"
+								},
+								"tasksFailed_few": {
+									"type": "string"
+								},
+								"tasksFailed_many": {
+									"type": "string"
+								},
+								"tasksFailed_other": {
+									"type": "string"
+								},
 								"invitations": {
 									"type": "string"
 								},
@@ -1764,6 +1788,7 @@
 								"description",
 								"workspace",
 								"project",
+								"projectFailed",
 								"invitations",
 								"open"
 							]

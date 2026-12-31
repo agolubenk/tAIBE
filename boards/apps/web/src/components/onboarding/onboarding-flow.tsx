@@ -25,6 +25,7 @@ import generateProjectSlug from "@/lib/generate-project-id";
 import {
   createStarterProject,
   FALLBACK_PROJECT_SLUG,
+  type StarterProject,
 } from "@/lib/onboarding/create-starter-project";
 import { starterTasks } from "@/lib/onboarding/starter-tasks";
 import { toast } from "@/lib/toast";
@@ -46,7 +47,11 @@ import { ReadyStep } from "./ready-step";
 import { UsageStep } from "./usage-step";
 import { WorkspaceStep } from "./workspace-step";
 
-type CreatedWorkspace = { workspaceId: string; projectId: string | null };
+type CreatedWorkspace = {
+  workspaceId: string;
+  project: StarterProject | null;
+  requestedTaskCount: number;
+};
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -76,6 +81,9 @@ export function OnboardingFlow() {
   );
   const [inviteEmails, setInviteEmails] = useState<string[]>([]);
   const [invitedCount, setInvitedCount] = useState(0);
+  const [createdWorkspaceId, setCreatedWorkspaceId] = useState<string | null>(
+    null,
+  );
   const [created, setCreated] = useState<CreatedWorkspace | null>(null);
   const [trial, setTrial] = useState<TrialState | null>(null);
   const [isCreating, setIsCreating] = useState(false);
@@ -109,12 +117,12 @@ export function OnboardingFlow() {
 
   const goToWorkspace = useCallback(() => {
     if (!created) return;
-    if (created.projectId) {
+    if (created.project) {
       navigate({
         to: "/dashboard/workspace/$workspaceId/project/$projectId/board",
         params: {
           workspaceId: created.workspaceId,
-          projectId: created.projectId,
+          projectId: created.project.projectId,
         },
         replace: true,
       });
@@ -130,18 +138,26 @@ export function OnboardingFlow() {
   const createWorkspaceAndProject = async () => {
     setIsCreating(true);
     try {
-      const workspace = await createWorkspace({
-        name,
-        description: "",
-        userId: user?.id,
+      let workspaceId = createdWorkspaceId;
+      if (!workspaceId) {
+        const workspace = await createWorkspace({
+          name,
+          description: "",
+          userId: user?.id,
+        });
+        workspaceId = workspace.id;
+        setCreatedWorkspaceId(workspaceId);
+        track("Workspace Created", { props: { usage } });
+        await queryClient.invalidateQueries({ queryKey: ["workspaces"] });
+      }
+      await authClient.organization.setActive({
+        organizationId: workspaceId,
       });
-      track("Workspace Created", { props: { usage } });
-      await queryClient.invalidateQueries({ queryKey: ["workspaces"] });
-      await authClient.organization.setActive({ organizationId: workspace.id });
-      const projectId = await createStarterProject({
-        workspaceId: workspace.id,
+      const starterProjectTasks = starterTasks(t, usage);
+      const project = await createStarterProject({
+        workspaceId,
         name: projectName.trim(),
-        tasks: starterTasks(t, usage),
+        tasks: starterProjectTasks,
       }).catch(() => null);
       await queryClient.invalidateQueries({ queryKey: ["projects"] });
 
@@ -149,14 +165,18 @@ export function OnboardingFlow() {
       if (isCloud) {
         try {
           const billing = await queryClient.fetchQuery({
-            queryKey: ["billing", workspace.id],
-            queryFn: () => getBilling(workspace.id),
+            queryKey: ["billing", workspaceId],
+            queryFn: () => getBilling(workspaceId),
           });
           trialState = getTrialState(billing);
         } catch {}
       }
 
-      setCreated({ workspaceId: workspace.id, projectId });
+      setCreated({
+        workspaceId,
+        project,
+        requestedTaskCount: starterProjectTasks.length,
+      });
       setTrial(trialState);
       setStep(
         getNextStep(
@@ -259,8 +279,8 @@ export function OnboardingFlow() {
         return (
           <ReadyStep
             workspaceName={name}
-            projectName={projectName.trim()}
-            taskCount={tasks.length}
+            project={created?.project ?? null}
+            requestedTaskCount={created?.requestedTaskCount ?? tasks.length}
             invitedCount={invitedCount}
             opening={opening}
             onOpen={() => setOpening(true)}
