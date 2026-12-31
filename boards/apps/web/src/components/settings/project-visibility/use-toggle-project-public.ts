@@ -20,14 +20,7 @@ export function useToggleProjectPublic(
     savingRef.current = true;
 
     try {
-      await updateProject({
-        id: project.id,
-        name: project.name,
-        slug: project.slug,
-        description: project.description || "",
-        icon: project.icon || "Layout",
-        isPublic: !project.isPublic,
-      });
+      await updateProject({ id: project.id, isPublic: !project.isPublic });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["projects"] }),
         queryClient.invalidateQueries({ queryKey: ["projects", workspaceId] }),

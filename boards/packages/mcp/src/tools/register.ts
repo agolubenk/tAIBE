@@ -169,49 +169,27 @@ export function registerTools(
     async (args) => {
       const { id, approvalId, ...patch } = args;
       return run(async () => {
-        const existing = (await client.json(
-          `/api/project/${encodeURIComponent(id)}`,
-          { method: "GET" },
-        )) as Record<string, unknown>;
-        const name =
-          patch.name ??
-          (typeof existing.name === "string" ? existing.name : "");
-        if (!name) {
-          throw new Error("Cannot update project: missing name.");
-        }
-        const icon =
-          patch.icon !== undefined
-            ? patch.icon
-            : typeof existing.icon === "string"
-              ? existing.icon
-              : "Layout";
-        const slug =
-          patch.slug ??
-          (typeof existing.slug === "string" ? existing.slug : "");
-        if (!slug) {
-          throw new Error("Cannot update project: missing slug.");
-        }
-        const description =
-          patch.description !== undefined
-            ? patch.description
-            : typeof existing.description === "string"
-              ? existing.description
-              : "";
-        const isPublic =
-          patch.isPublic !== undefined
-            ? patch.isPublic
-            : typeof existing.isPublic === "boolean"
-              ? existing.isPublic
-              : false;
+        const update = (body: object) =>
+          withHeaders(
+            client,
+            approvalId ? { [APPROVAL_HEADER]: approvalId } : {},
+          ).json(`/api/project/${encodeURIComponent(id)}`, {
+            method: "PUT",
+            body: JSON.stringify(body),
+          });
 
-        const body = { name, icon, slug, description, isPublic };
+        // The API publishes a project only in a request of its own (TB-368).
+        const { isPublic, ...details } = patch;
+        const changesDetails = Object.values(details).some(
+          (value) => value !== undefined,
+        );
+        if (!isPublic || !changesDetails || approvalId) return update(patch);
 
-        return withHeaders(
-          client,
-          approvalId ? { [APPROVAL_HEADER]: approvalId } : {},
-        ).json(`/api/project/${encodeURIComponent(id)}`, {
-          method: "PUT",
-          body: JSON.stringify(body),
+        await update(details);
+        return update({ isPublic }).catch((error: unknown) => {
+          throw new Error(
+            `The other fields are saved, but the visibility is not changed: ${error instanceof Error ? error.message : String(error)}`,
+          );
         });
       });
     },

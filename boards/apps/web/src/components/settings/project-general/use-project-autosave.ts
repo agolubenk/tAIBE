@@ -96,7 +96,6 @@ export function useProjectAutosave({
             slug: normalizedData.slug,
             description: normalizedData.description,
             icon: normalizedData.icon,
-            isPublic: !!project.isPublic,
           });
 
           form.reset(normalizedData, { keepValues: true });
@@ -144,7 +143,6 @@ export function useProjectAutosave({
     },
     [
       project?.id,
-      project?.isPublic,
       updateProject,
       queryClient,
       workspaceId,
