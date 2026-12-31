@@ -6,7 +6,7 @@ import {
   Trash2,
   MessageSquareIcon,
 } from "lucide-react";
-import { useCallback, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import CommentEditor from "@/components/activity/comment-editor";
 import { GithubIcon } from "@/components/icons/github-icon";
@@ -114,7 +114,10 @@ export default function CommentCard({
     setIsEditing(false);
   }, [content]);
 
+  const savingRef = useRef(false);
+
   const handleSave = useCallback(async () => {
+    if (savingRef.current) return;
     if (!editedContent.trim()) {
       toast.error(t("activity:comment.cannotBeEmpty"));
       return;
@@ -125,6 +128,7 @@ export default function CommentCard({
       return;
     }
 
+    savingRef.current = true;
     try {
       await updateComment({
         activityId: commentId,
@@ -137,6 +141,8 @@ export default function CommentCard({
     } catch (error) {
       console.error("Failed to update comment:", error);
       toast.error(t("activity:comment.failedToUpdate"));
+    } finally {
+      savingRef.current = false;
     }
   }, [
     commentId,
