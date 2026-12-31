@@ -203,6 +203,15 @@ def _fold(text):
     return text.lower().replace("-", "").replace("_", "")
 
 
+CARD_MARKER_RE = re.compile(r"(?i)(?<![a-z0-9])card:\s*([a-z0-9]+[-_][0-9]+)")
+
+
+def pr_card_markers(pr):
+    """Folded card codes a PR declares with an explicit `card:<KEY>` marker."""
+    text = " ".join(str(pr.get(field) or "") for field in ("title", "headRefName", "body"))
+    return {_fold(code) for code in CARD_MARKER_RE.findall(text)}
+
+
 def matching_prs(prs, key):
     """All open PRs whose title, head branch or body names this item key.
 
@@ -210,8 +219,12 @@ def matching_prs(prs, key):
     explicit `module:<key>` marker, because the bare module word (eval, docs, infra) appears in
     unrelated PRs and would bind/close other items' work. Both keys are compared after folding
     case, dashes and underscores, so `module:owner-queue` matches `module:owner_queue`.
+
+    An explicit `card:<KEY>` marker in a PR wins over any mention: the PR belongs only to the
+    cards it declares, so "(SE-255) — не входит" in a SE-254 PR never binds it to SE-255.
     """
-    if key.startswith("module:"):
+    card_key = not key.startswith("module:")
+    if not card_key:
         marker = _fold(key)
         if marker == "module:":
             return []
@@ -223,6 +236,10 @@ def matching_prs(prs, key):
         pattern = re.compile(r"(?<![a-z0-9])%s(?![0-9])" % re.escape(token))
     found = []
     for pr in prs or []:
+        if card_key:
+            markers = pr_card_markers(pr)
+            if markers and token not in markers:
+                continue
         text = _fold(" ".join(str(pr.get(field) or "") for field in ("title", "headRefName", "body")))
         if pattern.search(text):
             found.append(pr)
@@ -513,9 +530,10 @@ class Ticker:
         fresh PR must not be closed as a duplicate. A PR bound to another live item is never closed.
 
         `module:*` items are never deduplicated: one module audit yields several independent fixes
-        that all name `module:<key>`. A card's extra PR is closed only on an explicit duplicate sign —
-        the same head branch or the exact same set of changed files; otherwise it stays open and the
-        tick records `pr_duplicate_kept`.
+        that all name `module:<key>`. A card's extra PR is closed only when it carries the card's
+        explicit `card:<key>` marker and an explicit duplicate sign — the same head branch or the
+        exact same set of changed files; a PR that merely mentions the key in its text, or differs
+        in work, stays open and the tick records `pr_duplicate_kept`.
         """
         prs = self._open_pr_list()
         if len(prs) < 2:
@@ -544,6 +562,10 @@ class Ticker:
             for pr in matches:
                 number = pr.get("number")
                 if number == keep or number not in numbers:
+                    continue
+                if _fold(it["key"].split(":", 1)[-1]) not in pr_card_markers(pr):
+                    self.store.event("pr_duplicate_kept", it["key"],
+                                     {"pr": number, "kept": keep, "why": "нет маркера card:<ключ>"})
                     continue
                 if not self._same_work(repo, keep_pr, pr):
                     self.store.event("pr_duplicate_kept", it["key"],
