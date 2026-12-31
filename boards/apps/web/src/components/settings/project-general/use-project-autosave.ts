@@ -103,8 +103,9 @@ export function useProjectAutosave({
             isPublic: !!project.isPublic,
           });
 
+          form.reset(normalizedData, { keepDirty: false });
           lastSavedRef.current = normalizedData;
-          form.reset(normalizedData, { keepValues: true });
+          queuedSaveRef.current = null;
 
           await Promise.all([
             queryClient.invalidateQueries({ queryKey: ["projects"] }),
