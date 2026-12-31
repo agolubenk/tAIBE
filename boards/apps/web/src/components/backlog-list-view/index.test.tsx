@@ -238,3 +238,26 @@ describe("backlog row lifecycle", () => {
     expect(unmountRow).not.toHaveBeenCalled();
   });
 });
+
+it("drops the selection when the page is left (TB-345)", () => {
+  const leftProject = {
+    id: "p1",
+    workspaceId: "w1",
+    columns: [
+      { id: "todo", slug: "todo", name: "To do", tasks: [{ id: "a" }] },
+    ],
+    plannedTasks: [{ id: "a", status: "planned" }],
+    archivedTasks: [],
+  } as unknown as ProjectWithTasks;
+  const { unmount } = render(<BacklogListView project={leftProject} />, {
+    wrapper: ShortcutTestWrapper,
+  });
+  act(() => {
+    useBacklogBulkSelectionStore.getState().selectTask("a");
+  });
+  expect(useBacklogBulkSelectionStore.getState().selectedTaskIds.size).toBe(1);
+
+  unmount();
+  expect(useBacklogBulkSelectionStore.getState().selectedTaskIds.size).toBe(0);
+  expect(useBacklogBulkSelectionStore.getState().isSelectMode).toBe(false);
+});
