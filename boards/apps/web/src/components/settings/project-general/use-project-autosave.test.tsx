@@ -102,4 +102,84 @@ describe("useProjectAutosave (TB-351)", () => {
       name: "Альфа 2",
     });
   });
+
+  it("keeps typed text when the response lands before the next debounce fires", async () => {
+    vi.useFakeTimers();
+    const first = deferred();
+    m.updateProject
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue(undefined);
+
+    const savedProject = { ...project, name: "Альфа" };
+    const { result, rerender } = renderHook(
+      ({ current }: { current: typeof project }) =>
+        useProjectAutosave({
+          project: current,
+          workspaceId: "w1",
+          canEdit: true,
+        }),
+      { initialProps: { current: project } },
+    );
+
+    act(() => {
+      result.current.form.setValue("name", "Альфа", { shouldDirty: true });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(800);
+    });
+    expect(m.updateProject).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      result.current.form.setValue("name", "Альфа 2", { shouldDirty: true });
+    });
+    await act(async () => {
+      first.resolve();
+      await first.promise;
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    rerender({ current: savedProject });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(result.current.form.getValues("name")).toBe("Альфа 2");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(800);
+    });
+    expect(m.updateProject).toHaveBeenCalledTimes(2);
+    expect(m.updateProject.mock.calls[1]?.[0]).toMatchObject({
+      name: "Альфа 2",
+    });
+  });
+
+  it("keeps the typed text when the server rejects the save", async () => {
+    vi.useFakeTimers();
+    m.updateProject.mockRejectedValueOnce(new Error("boom"));
+
+    const { result } = renderHook(() =>
+      useProjectAutosave({ project, workspaceId: "w1", canEdit: true }),
+    );
+
+    act(() => {
+      result.current.form.setValue("name", "Альфа", { shouldDirty: true });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(800);
+    });
+
+    expect(m.toastError).toHaveBeenCalledWith("boom");
+    expect(result.current.form.getValues("name")).toBe("Альфа");
+
+    m.updateProject.mockResolvedValue(undefined);
+    act(() => {
+      result.current.form.setValue("name", "Альфа 2", { shouldDirty: true });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(800);
+    });
+    expect(m.updateProject).toHaveBeenLastCalledWith(
+      expect.objectContaining({ name: "Альфа 2" }),
+    );
+  });
 });

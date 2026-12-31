@@ -100,4 +100,66 @@ describe("useProfileNameAutosave (TB-351)", () => {
 
     expect(m.updateProfile).toHaveBeenCalledWith({ name: "Andrew 2" });
   });
+
+  it("keeps typed text when the response lands before the next debounce fires", async () => {
+    vi.useFakeTimers();
+    const first = deferred();
+    m.updateProfile
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue(undefined);
+
+    const { result, rerender } = renderHook(
+      ({ name }: { name: string }) =>
+        useProfileNameAutosave({ name, refetchUser }),
+      { initialProps: { name: "Andrew" } },
+    );
+
+    act(() => {
+      result.current.setValue("name", "Альфа", { shouldDirty: true });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(m.updateProfile).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      result.current.setValue("name", "Альфа 2", { shouldDirty: true });
+    });
+    await act(async () => {
+      first.resolve();
+      await first.promise;
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    rerender({ name: "Альфа" });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(result.current.getValues("name")).toBe("Альфа 2");
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(m.updateProfile).toHaveBeenCalledTimes(2);
+    expect(m.updateProfile.mock.calls[1]?.[0]).toEqual({ name: "Альфа 2" });
+  });
+
+  it("keeps the typed text when the server rejects the save", async () => {
+    vi.useFakeTimers();
+    m.updateProfile.mockRejectedValueOnce(new Error("boom"));
+
+    const { result } = renderHook(() =>
+      useProfileNameAutosave({ name: "Andrew", refetchUser }),
+    );
+
+    act(() => {
+      result.current.setValue("name", "Andrew 2", { shouldDirty: true });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+
+    expect(m.toastError).toHaveBeenCalledWith("boom");
+    expect(result.current.getValues("name")).toBe("Andrew 2");
+  });
 });
