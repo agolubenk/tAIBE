@@ -238,6 +238,26 @@ class DocsLinkcheckTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn(GHOST, result.stdout)
 
+    def test_escaped_link_is_plain_text(self):
+        self.write(A, "# A\n\nЭкранированная скобка: \\[x](missing.md).\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_link_text_with_nested_brackets_is_checked(self):
+        self.write(A, "# A\n\nСм. [a [b]](missing.md).\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing.md", result.stdout)
+
+    def test_link_with_single_quoted_title_is_checked(self):
+        self.write(A, "# A\n\nСм. [x](missing.md 'title').\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing.md", result.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
