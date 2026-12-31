@@ -111,6 +111,18 @@ export function OnboardingFlow() {
       })),
     [t, usage, projectKey],
   );
+  const draftPreview = reachedProject
+    ? { projectName: projectName.trim() || null, tasks }
+    : { projectName: null, tasks: null };
+  // Once the server has answered, the preview shows what exists, not the answers (TB-354).
+  const preview = created
+    ? {
+        projectName: created.project?.projectName ?? null,
+        tasks: created.project
+          ? tasks.slice(0, created.project.taskCount)
+          : null,
+      }
+    : draftPreview;
   const invitedInitials = inviteEmails
     .filter((email) => EMAIL_PATTERN.test(email.trim()))
     .map(getInitials);
@@ -355,8 +367,8 @@ export function OnboardingFlow() {
                 : t("auth:onboarding.preview.liveNoName")
           }
           workspaceName={name || t("auth:onboarding.preview.untitled")}
-          projectName={reachedProject ? projectName.trim() || null : null}
-          tasks={reachedProject ? tasks : null}
+          projectName={preview.projectName}
+          tasks={preview.tasks}
           focus={
             step === "usage"
               ? usage === "team"

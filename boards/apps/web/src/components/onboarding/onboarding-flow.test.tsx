@@ -120,6 +120,7 @@ function render(ui: ReactNode) {
 }
 
 const settled = () => act(async () => {});
+const starterTaskTitle = /^auth:onboarding\.starterTasks\.\w+\.title$/;
 const continueButton = () =>
   screen.getByRole("button", { name: "auth:onboarding.continue" });
 const creationForm = () =>
@@ -250,6 +251,9 @@ describe("OnboardingFlow steps", () => {
     expect(
       screen.getByText("auth:onboarding.ready.projectFailed"),
     ).toBeInTheDocument();
+    // The preview shows neither the project nor its cards.
+    expect(screen.queryByText("auth:onboarding.projectNameDefault")).toBeNull();
+    expect(screen.queryByText(starterTaskTitle)).toBeNull();
 
     fireEvent.click(
       screen.getByRole("button", { name: "auth:onboarding.ready.open" }),
@@ -261,6 +265,18 @@ describe("OnboardingFlow steps", () => {
         replace: true,
       }),
     );
+  });
+
+  it("shows as many preview cards as the server created", async () => {
+    m.createStarterProject.mockResolvedValueOnce({
+      projectId: "project-1",
+      projectName: "Default",
+      taskCount: 3,
+    });
+    await createWorkspace();
+
+    await screen.findByText("auth:onboarding.ready.title");
+    expect(screen.getAllByText(starterTaskTitle)).toHaveLength(3);
   });
 
   it("reports starter tasks that were not created", async () => {
@@ -280,6 +296,7 @@ describe("OnboardingFlow steps", () => {
     expect(
       screen.getByText("auth:onboarding.ready.tasksCreated"),
     ).toBeInTheDocument();
+    expect(screen.queryByText(starterTaskTitle)).toBeNull();
   });
 
   it("keeps the created workspace when a follow-up request fails and is retried", async () => {
