@@ -159,6 +159,27 @@ class DocsLinkcheckTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("missing.md", result.stdout)
 
+    def test_single_backtick_does_not_hide_links_after_it(self):
+        self.write(A, "# A\n\nКлавиша ` слева.\n\nСм. `a` и [x](missing.md) и `b`.\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing.md", result.stdout)
+
+    def test_escaped_backtick_does_not_hide_links_after_it(self):
+        self.write(A, "# A\n\nКлавиша \\` слева.\n\nСм. `a` и [x](missing.md) и `b`.\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing.md", result.stdout)
+
+    def test_escaped_backticks_are_not_an_inline_code_span(self):
+        self.write(A, "# A\n\nСм. \\`a\\` и [x](missing.md).\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing.md", result.stdout)
+
     def test_links_and_paths_inside_code_fences_are_examples(self):
         self.write(A, f"# A\n\nПример:\n\n```md\n[пример](missing.md) и `{GHOST}`\n```\n\n~~~\n[ещё](missing2.md)\n~~~\n")
         self.commit()
@@ -216,6 +237,26 @@ class DocsLinkcheckTest(unittest.TestCase):
         result = self.run_linkcheck("--all")
         self.assertEqual(result.returncode, 1)
         self.assertIn(GHOST, result.stdout)
+
+    def test_escaped_link_is_plain_text(self):
+        self.write(A, "# A\n\nЭкранированная скобка: \\[x](missing.md).\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_link_text_with_nested_brackets_is_checked(self):
+        self.write(A, "# A\n\nСм. [a [b]](missing.md).\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing.md", result.stdout)
+
+    def test_link_with_single_quoted_title_is_checked(self):
+        self.write(A, "# A\n\nСм. [x](missing.md 'title').\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing.md", result.stdout)
 
 
 if __name__ == "__main__":

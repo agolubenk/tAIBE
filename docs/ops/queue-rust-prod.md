@@ -13,7 +13,7 @@
 | `OQ_STORE=pg`, `OQ_PG_URL` — та же Postgres досок (`oq.*`, роль `oq_console`) | env сервиса `queue-rust` |
 | Токены/продукты — SQLite консоли `hr_helper_v2_ops_data:/app/data` | том в overlay |
 | `QUEUE_RUST_URL`, `QUEUE_RUST_INTERNAL_TOKEN`, `OQ_RUST_PROXY` | env сервиса `ops-console` в `.env.contabo` + его `environment:` |
-| Healthcheck | `docker` HEALTHCHECK образа → `queue-rust --healthcheck` → `GET /healthz` (проверяет БД) |
+| Healthcheck | compose-оверлей проверяет живой TCP-порт `127.0.0.1:8798`; образный `queue-rust --healthcheck` → `GET /healthz` (проверяет БД) как liveness не годится — падает при недоступной базе |
 | Прокси `/api/oq/v1/rpc`, `/api/oq/v1/ws` и перевод `/api/oq/v1/db/*` | код ops-console (`OQ_RUST_PROXY=off|rpc|read|all|full`); сам Rust отдаёт полный `/api/oq/v1/*` (db, changes, products, history, files, relay/team/sessions, merge/redeploy/prs, notify 2FA) |
 | Сессия владельца консоли (cookie/CSRF) и расшифровка секретов | `OPS_SSO_PRODUCT_URL`, `OPS_SSO_API_URL`, `OPS_SSO_CLIENT_SECRET`, `OPS_ENCRYPTION_KEY` — те же, что у `ops-console` |
 
@@ -68,7 +68,7 @@ $C -f docker-compose.contabo.yml -f docker-compose.queue-rust.yml up -d queue-ru
 ```bash
 C=/opt/hr-helper/infra/scripts/prod/contabo-compose.sh
 $C ps queue-rust                                   # healthy
-$C exec -T queue-rust /usr/local/bin/queue-rust --healthcheck; echo $?
+$C exec -T queue-rust /usr/local/bin/queue-rust --healthcheck; echo $?   # HTTP /healthz с проверкой БД (healthcheck в compose — только TCP-порт)
 $C logs --tail=20 queue-rust                      # [queue-rust] listening on 8798 store=pg
 curl -sS -X POST http://127.0.0.1:8797/api/oq/v1/rpc \
   -H "Authorization: Bearer $OQ_TOKEN" -H 'Content-Type: application/json' \
