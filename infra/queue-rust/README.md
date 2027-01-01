@@ -6,7 +6,7 @@ JSON-RPC 2.0, WebSocket и HTTP API `/api/oq/v1` поверх базы очер�
 
 Запуск: `OQ_DB_PATH=../ops-console/data/ops.db QUEUE_RUST_PORT=8798 cargo run`
 
-- `POST /rpc` — JSON-RPC 2.0, Bearer-токен `oq_…` (внутренние вызовы консоли — по `QUEUE_RUST_INTERNAL_TOKEN`): `queue.ping`, `queue.list`, `queue.get`, `queue.put`, `queue.patch`, `queue.delete`, `queue.filesSweep` (итог последней уборки вложений: время, отказ, причина, счётчики).
+- `POST /rpc` — JSON-RPC 2.0, Bearer-токен `oq_…` (внутренние вызовы консоли — по `QUEUE_RUST_INTERNAL_TOKEN`): `queue.ping`, `queue.list`, `queue.get`, `queue.put`, `queue.patch`, `queue.delete`, `queue.filesSweep` (итог последней уборки вложений: время, отказ, причина, счётчики; только по `QUEUE_RUST_INTERNAL_TOKEN` или владельцу).
 - `GET /ws` (и `/api/oq/v1/ws`) — WebSocket, `Authorization: Bearer …` или `?token=`; присылает `queue.ready` и `queue.changed`.
 - `POST /notify` — внутренний вход для Node: `Authorization: Bearer <QUEUE_RUST_INTERNAL_TOKEN>` или owner-токен.
 - `GET /api/oq/v1/db/{col}` — список (`?open=1`, `?product=<slug>`), ETag/304; `GET|PUT|PATCH|DELETE /db/{col}/{id}`.

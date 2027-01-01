@@ -197,7 +197,8 @@ async fn rpc(
     if method == "queue.ping" {
         return ok(json!({"jsonrpc":"2.0","id":id,"result":{"pong":true}}));
     }
-    let actor = if is_internal_rpc(&headers) {
+    let internal = method == "queue.filesSweep" && is_internal_rpc(&headers);
+    let actor = if internal {
         Actor { name: "internal".into(), scopes: vec!["owner".into()], products: vec!["*".into()] }
     } else {
         match actor_for_request(&headers, &state.store, true) {
@@ -233,10 +234,15 @@ async fn rpc(
                 Err(e) => ok(api_error(id, &e)),
             }
         }
-        "queue.filesSweep" => match files::last_files_sweep(&state.store) {
-            Some(v) => ok(json!({"jsonrpc":"2.0","id":id,"result":v})),
-            None => ok(json!({"jsonrpc":"2.0","id":id,"result":null})),
-        },
+        "queue.filesSweep" => {
+            if !internal && !actor.is_owner() {
+                return ok(rpc_error(id, -32003, "forbidden"));
+            }
+            match files::last_files_sweep(&state.store) {
+                Some(v) => ok(json!({"jsonrpc":"2.0","id":id,"result":v})),
+                None => ok(json!({"jsonrpc":"2.0","id":id,"result":null})),
+            }
+        }
         "queue.put" | "queue.patch" | "queue.delete" => {
             let col = match params.get("collection").and_then(|v| v.as_str()).and_then(collection_ok) {
                 Some(c) => c,
@@ -1161,6 +1167,53 @@ mod tests {
         assert!(done["data"].get("body").is_none());
         assert!(done["data"].get("cmd").is_none());
         assert_eq!(done["data"]["lean"], true);
+        let _ = fs::remove_file(path);
+    }
+
+    async fn rpc_call(state: &Arc<AppState>, auth: &str, method: &str, params: Value) -> (StatusCode, Value) {
+        let mut headers = HeaderMap::new();
+        headers.insert("authorization", axum::http::HeaderValue::from_str(&format!("Bearer {auth}")).unwrap());
+        let res = rpc(State(state.clone()), headers, Json(json!({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}))).await;
+        let status = res.status();
+        let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+        (status, serde_json::from_slice::<Value>(&bytes).unwrap())
+    }
+
+    #[tokio::test]
+    async fn internal_token_only_opens_files_sweep() {
+        let path = temp_db();
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch("create table settings (key text primary key, value text not null, updated_at integer not null default 0);").unwrap();
+        let read_token = "oq_read_only_test_token";
+        let hash = hex::encode(Sha256::digest(read_token.as_bytes()));
+        conn.execute(
+            "insert into oq_tokens(name, hash, scopes, products, created_at) values ('reader', ?1, 'read', '[\"hr-helper\"]', 1)",
+            [&hash],
+        ).unwrap();
+        let store = Store { backend: store::Backend::Sqlite(path.clone().into()), token_db: path.clone() };
+        settings::write_setting(&store, "oq-files-sweep-last", &json!({"at": 7, "refused": true, "reason": "проверка", "suspicious": 3})).unwrap();
+        let (tx, _rx) = broadcast::channel(8);
+        let state = Arc::new(AppState { store, tx });
+        let secret = "internal-secret-test";
+        env::set_var("QUEUE_RUST_INTERNAL_TOKEN", secret);
+
+        let (status, body) = rpc_call(&state, secret, "queue.list", json!({"collection": "items"})).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "queue.list по внутреннему секрету: {body}");
+        assert_eq!(body["error"]["code"], -32001);
+
+        let (status, _) = rpc_call(&state, secret, "queue.delete", json!({"collection": "items", "id": "x"})).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "queue.delete по внутреннему секрету");
+
+        let (status, body) = rpc_call(&state, secret, "queue.filesSweep", json!({})).await;
+        assert_eq!(status, StatusCode::OK, "queue.filesSweep: {body}");
+        assert_eq!(body["result"]["refused"], true);
+        assert_eq!(body["result"]["suspicious"], 3);
+
+        let (status, body) = rpc_call(&state, read_token, "queue.filesSweep", json!({})).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["error"]["code"], -32003, "токен чтения не видит итог уборки: {body}");
+
+        env::remove_var("QUEUE_RUST_INTERNAL_TOKEN");
         let _ = fs::remove_file(path);
     }
 }
