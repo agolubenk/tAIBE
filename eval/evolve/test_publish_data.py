@@ -19,8 +19,8 @@ import daily_session as session  # noqa: E402
 import daily_steps as steps  # noqa: E402
 
 BASE = '{"id": "old"}\n'
-MINE = {'id': 'v1', 'target': 'taibe', 'path': 'x.md', 'a': 'a1', 'b': 'b1', 'status': 'insufficient', 'pick': None, 'action': 'none',
-        'reasons': ['few cases'], 'cases': 6}
+MINE = {'id': 'v1', 'target': 'taibe', 'path': 'x.md', 'a': 'a1', 'b': 'b1', 'status': 'insufficient', 'pick': None,
+        'action': 'none', 'reasons': ['few cases'], 'cases': 6}
 REPORT = {'started': 'run-1', 'date': '2026-12-31', 'targets': {
     'taibe': {'judged': [dict({k: v for k, v in MINE.items() if k != 'cases'}, pr=None),
                          {'path': 'y.md', 'status': 'not measured', 'reasons': ['no judge']}]},
@@ -60,8 +60,8 @@ class PublishDataTest(unittest.TestCase):
         self.assertEqual(self.refused(line() + '{"supersedes": "v1", "status": "brak"}\n'), [])
 
     def test_a_changed_verdict_under_a_known_id_is_refused(self):
-        for changes in ({'status': 'accepted'}, {'pick': 'b'}, {'action': 'pin'}, {'path': 'z.md'}, {'b': 'b2'}, {'target': 'hr'},
-                        {'reasons': ['B wins 6 of 6 decisive']}):
+        for changes in ({'status': 'accepted'}, {'pick': 'b'}, {'action': 'pin'}, {'path': 'z.md'}, {'b': 'b2'},
+                        {'target': 'hr'}, {'reasons': ['B wins 6 of 6 decisive']}):
             with self.subTest(changes):
                 self.assertTrue(self.refused(line(**changes)))
 
