@@ -7,9 +7,14 @@ import { qDocs, queueDb } from '../qstore'
 import { getEnv } from '../../env'
 import { finalPath, freeBytes, isAbsent, listDisk, readDisk, removeQuiet, tmpPath, type DiskFile } from './storage'
 import { allFileRows, deleteRows, markExpired, type FileRow } from './store'
+import { captureMessage } from '../../lib/sentry'
+import { readMarker, writeMarker } from '../../settings/store'
+import { rustRpc } from '../rust-proxy'
 
 const HOUR = 3_600_000
 const DAY = 24 * HOUR
+/** Отметка последнего сигнала об остановке уборки: не чаще раза в сутки. */
+const REFUSAL_MARKER = 'oq-files-suspicious'
 /** Надгробие («удалено по сроку») держится год: дольше подпись в карточке не нужна, а строки копились бы без конца. */
 const TOMBSTONE_KEEP_DAYS = 365
 
@@ -171,9 +176,76 @@ async function measure(dir: string, totalCapBytes: number, report: SweepReport):
   if (report.warn) console.warn(`[oq-files] вложения занимают ${Math.round(used / 1024 / 1024)} МБ — больше 80 % доступного`)
 }
 
+/** Причина остановки уборки и счётчики плана: без имён файлов и текста пунктов. */
+export interface SweepRefusal {
+  reason: string
+  suspicious: number
+  expired: number
+  orphanRows: number
+  orphanFiles: number
+  tmpRemoved: number
+}
+
+/** Сигнал владельцу об остановленной уборке: какая уборка, причина и счётчики. */
+export function captureSweepRefusal(refusal: SweepRefusal): void {
+  captureMessage(`Уборка вложений остановлена: ${refusal.reason}`, {
+    level: 'warning',
+    tags: { where: 'queue.files.sweep', sweep: 'files' },
+    extra: { sweep: 'files', ...refusal },
+    target: 'queue',
+  })
+}
+
+/**
+ * Сигнал об остановленной уборке — не чаще раза в сутки (отметка в настройках).
+ * Сбой отметки не прячет отказ: сигнал важнее лимита.
+ */
+export async function alertSweepRefusal(refusal: SweepRefusal, now = Date.now()): Promise<void> {
+  try {
+    if (now - (await readMarker(REFUSAL_MARKER)) < DAY) return
+    await writeMarker(REFUSAL_MARKER, now).catch(() => undefined)
+  } catch {
+    console.warn('[oq-files] отметка сигнала об остановке уборки не прочитана')
+  }
+  captureSweepRefusal(refusal)
+}
+
+interface RustSweepLast {
+  refused?: boolean
+  reason?: string
+  suspicious?: number
+  expired?: number
+  orphanRows?: number
+  orphanFiles?: number
+  tmpRemoved?: number
+}
+
+/**
+ * Сигнал об остановке уборки, которую в режиме OQ_RUST_PROXY=full ведёт queue-rust (OPS-172): консоль
+ * спрашивает итог последней уборки по внутреннему RPC. Нет ответа — ошибка (её пишет тик), ложного сигнала нет.
+ */
+export async function signalRustFilesSweep(now = Date.now()): Promise<void> {
+  const { queueRustInternalToken } = getEnv()
+  if (!queueRustInternalToken) throw new Error('QUEUE_RUST_INTERNAL_TOKEN не задан — итог уборки queue-rust не прочитан')
+  const last = (await rustRpc(queueRustInternalToken, 'queue.filesSweep', {})) as RustSweepLast | null
+  if (!last?.refused) return
+  await alertSweepRefusal(
+    {
+      reason: last.reason ?? 'причина не записана',
+      suspicious: last.suspicious ?? 0,
+      expired: last.expired ?? 0,
+      orphanRows: last.orphanRows ?? 0,
+      orphanFiles: last.orphanFiles ?? 0,
+      tmpRemoved: last.tmpRemoved ?? 0,
+    },
+    now,
+  )
+}
+
 /**
  * Полная уборка: сначала всё читается и планируется, потом удаляется. Ошибка чтения — исключение (его пишет
  * планировщик), неправдоподобный план — `suspicious`; в обоих случаях не удалено ничего, кроме tmp (OPS-167).
+ * Об остановке уборка сообщает сигналом в Sentry (OPS-172).
  * Те же правила — в infra/queue-rust/src/files/sweep.rs (OPS-166): каталог общий, менять вместе.
  */
 export async function sweepFiles(now = Date.now()): Promise<SweepReport> {
@@ -184,6 +256,17 @@ export async function sweepFiles(now = Date.now()): Promise<SweepReport> {
   if (plan.refusal) {
     report.suspicious = plan.refusal.count
     console.warn(`[oq-files] уборка вложений остановлена: ${plan.refusal.reason} Ничего не удалено`)
+    await alertSweepRefusal(
+      {
+        reason: plan.refusal.reason,
+        suspicious: plan.refusal.count,
+        expired: plan.expire.length,
+        orphanRows: plan.noItem + plan.missing.length,
+        orphanFiles: plan.orphans.length,
+        tmpRemoved: report.tmpRemoved,
+      },
+      now,
+    )
   } else {
     await applySweep(cfg.dir, plan, now, report)
   }

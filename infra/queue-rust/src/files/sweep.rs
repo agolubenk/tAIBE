@@ -4,8 +4,10 @@
 use super::storage::{final_path, free_bytes, is_absent, list_disk, remove_quiet, tmp_path, try_list_disk, DiskFile};
 use super::store::{all_file_rows, delete_rows, load_docs, mark_expired, FileRow};
 use super::config;
+use crate::settings;
 use crate::store::Store;
 use crate::write::WriteError;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashSet;
 use std::path::Path;
@@ -13,6 +15,8 @@ use std::path::Path;
 const HOUR: i64 = 3_600_000;
 const DAY: i64 = 24 * HOUR;
 const TOMBSTONE_KEEP_DAYS: i64 = 365;
+/// Итог последней уборки вложений для консоли (OPS-172): время, отказ, причина, счётчики.
+pub const SWEEP_LAST_KEY: &str = "oq-files-sweep-last";
 
 #[derive(Default, Debug)]
 pub struct SweepReport {
@@ -23,6 +27,45 @@ pub struct SweepReport {
     pub used_bytes: u64,
     pub warn: bool,
     pub suspicious: Option<usize>,
+    /// Причина остановки уборки; в отчёт консоли уходит как есть, без имён файлов и текста пунктов.
+    pub refusal: Option<String>,
+}
+
+/// Итог последней уборки для консоли: время, признак отказа, причина и счётчики.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SweepLast {
+    pub at: i64,
+    pub refused: bool,
+    pub reason: Option<String>,
+    pub suspicious: Option<usize>,
+    pub expired: usize,
+    pub orphan_rows: usize,
+    pub orphan_files: usize,
+    pub tmp_removed: usize,
+}
+
+/// Запомнить итог последней уборки вложений в настройках (SQLite консоли) для чтения по внутреннему RPC.
+pub fn record_last_sweep(store: &Store, now: i64, report: &SweepReport) {
+    let last = SweepLast {
+        at: now,
+        refused: report.refusal.is_some(),
+        reason: report.refusal.clone(),
+        suspicious: report.suspicious,
+        expired: report.expired,
+        orphan_rows: report.orphan_rows,
+        orphan_files: report.orphan_files,
+        tmp_removed: report.tmp_removed,
+    };
+    let Ok(value) = serde_json::to_value(&last) else { return };
+    if let Err(e) = settings::write_setting(store, SWEEP_LAST_KEY, &value) {
+        eprintln!("[queue-rust][files] итог уборки не сохранён: {}", e.message);
+    }
+}
+
+/// Итог последней уборки для консоли; нет записи — None.
+pub fn last_sweep(store: &Store) -> Option<Value> {
+    settings::read_raw(store, SWEEP_LAST_KEY)
 }
 
 /// Оборванные загрузки старше часа.
@@ -61,6 +104,7 @@ pub fn sweep_files(store: &Store, now: i64) -> SweepReport {
     let mut report = SweepReport { tmp_removed: sweep_tmp(&dir, now), ..Default::default() };
     if let Err(reason) = remove_stale(store, &dir, now, &mut report) {
         eprintln!("[queue-rust][files] уборка вложений остановлена: {reason}");
+        report.refusal = Some(reason);
     }
     measure(&dir, &mut report);
     report

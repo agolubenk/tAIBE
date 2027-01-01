@@ -39,7 +39,8 @@ import { notifyStableFlaps } from '../alerts/store'
 import { httpRequest } from '../lib/http'
 import { getEgressAllowlist } from '../settings/store'
 import { pruneTelegramTables, sweepSsoSubscriptions, telegramTick } from '../telegram/bot'
-import { sweepFiles, sweepTmp } from '../queue/files/sweep'
+import { signalRustFilesSweep, sweepFiles, sweepTmp } from '../queue/files/sweep'
+import { rustFullProxyEnabled } from '../queue/rust-proxy'
 import { hasMirror } from '../queue/qstore'
 import { kickMirror, reconcileQueue } from '../queue/oq-mirror'
 import { captureException } from '../lib/sentry'
@@ -226,6 +227,9 @@ export async function runTick(opts: { light?: boolean } = {}): Promise<TickSumma
         tasks.oqReconcile = await every('oq-reconcile', 15 * 60_000, now, () => reconcileQueue('window'))
         tasks.oqReconcileFull = await every('oq-reconcile-full', DAY, now, () => reconcileQueue('full'))
       }
+      tasks.oqFilesSignal = rustFullProxyEnabled()
+        ? await every('oq-files-signal', 5 * 60_000, now, () => signalRustFilesSweep(now))
+        : 'skipped'
       tasks.telegram = await every('telegram', 5 * 60_000, now, telegramTick)
       tasks.telegramSso = await every('telegram-sso', 15 * 60_000, now, sweepSsoSubscriptions)
       const hourOk = new Date(now).getUTCHours() >= (await getReportSettings()).hourUtc

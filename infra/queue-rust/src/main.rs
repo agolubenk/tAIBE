@@ -197,9 +197,13 @@ async fn rpc(
     if method == "queue.ping" {
         return ok(json!({"jsonrpc":"2.0","id":id,"result":{"pong":true}}));
     }
-    let actor = match actor_for_request(&headers, &state.store, true) {
-        Ok(a) => a,
-        Err(e) => return (e.status, Json(rpc_error(id, -32001, &e.message))).into_response(),
+    let actor = if is_internal_rpc(&headers) {
+        Actor { name: "internal".into(), scopes: vec!["owner".into()], products: vec!["*".into()] }
+    } else {
+        match actor_for_request(&headers, &state.store, true) {
+            Ok(a) => a,
+            Err(e) => return (e.status, Json(rpc_error(id, -32001, &e.message))).into_response(),
+        }
     };
     if !actor.can_read() {
         return ok(rpc_error(id, -32003, "forbidden"));
@@ -229,6 +233,10 @@ async fn rpc(
                 Err(e) => ok(api_error(id, &e)),
             }
         }
+        "queue.filesSweep" => match files::last_files_sweep(&state.store) {
+            Some(v) => ok(json!({"jsonrpc":"2.0","id":id,"result":v})),
+            None => ok(json!({"jsonrpc":"2.0","id":id,"result":null})),
+        },
         "queue.put" | "queue.patch" | "queue.delete" => {
             let col = match params.get("collection").and_then(|v| v.as_str()).and_then(collection_ok) {
                 Some(c) => c,
@@ -271,6 +279,14 @@ async fn rpc(
     }
 
     }).await
+}
+
+/// Внутренний вызов консоли по общему секрету QUEUE_RUST_INTERNAL_TOKEN (как POST /notify).
+fn is_internal_rpc(headers: &HeaderMap) -> bool {
+    match env::var("QUEUE_RUST_INTERNAL_TOKEN") {
+        Ok(secret) if !secret.is_empty() => token_from_headers(headers).as_deref() == Some(secret.as_str()),
+        _ => false,
+    }
 }
 
 async fn notify(

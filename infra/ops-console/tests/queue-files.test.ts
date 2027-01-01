@@ -11,6 +11,8 @@ import { createToken } from '../server/queue/auth'
 import { deleteDoc, importDoc } from '../server/queue/store'
 import { getEnv, setEnvForTests } from '../server/env'
 import { sweepFiles } from '../server/queue/files/sweep'
+import { configureSentry, resetSentry } from '../server/lib/sentry'
+import { writeMarker } from '../server/settings/store'
 import { contentDisposition } from '../server/queue/files/names'
 import { deleteRows, listAllFiles, markExpired, usedBytes } from '../server/queue/files/store'
 import { getDb } from '../server/db/client'
@@ -521,12 +523,12 @@ describe('уборка не удаляет при сбое или чужой б�
   })
 
   /** Вложения с файлом; age — возраст строки и файла в днях. */
-  async function attach(itemId: string, count: number, age: number): Promise<string[]> {
+  async function attach(itemId: string, count: number, age: number, token = owner): Promise<string[]> {
     setEnvForTests({ oqFiles: { ...getEnv().oqFiles, maxPerItem: 20 } })
     const at = new Date(Date.now() - age * DAY)
     const ids: string[] = []
     for (let i = 0; i < count; i++) {
-      const up = await upload(owner, itemId, Buffer.from(`${itemId} ${age} ${i}`), `f${i}.txt`)
+      const up = await upload(token, itemId, Buffer.from(`${itemId} ${age} ${i}`), `f${i}.txt`)
       expect(up.status).toBe(201)
       const id = up.json.file.id as string
       utimesSync(join(dir, id), at, at)
@@ -624,5 +626,81 @@ describe('уборка не удаляет при сбое или чужой б�
     expect(await rowIds()).toEqual([...kept].sort())
     expect(diskIds()).toEqual([...kept].sort())
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('удалено строк: 2 (без пункта — 1, без файла на диске — 1'))
+  })
+
+  describe('остановка уборки видна в мониторинге (OPS-172)', () => {
+    const DSN = 'https://abc123@o4511898867204096.ingest.de.sentry.io/4512668073132112'
+
+    function mockSentry(): string[] {
+      const bodies: string[] = []
+      const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
+        bodies.push(String(init?.body ?? ''))
+        return new Response('{}', { status: 200 })
+      }) as unknown as typeof fetch
+      configureSentry({ dsn: DSN, fetchImpl, tracesSampleRate: 0 })
+      return bodies
+    }
+
+    const eventOf = (body: string) => JSON.parse(body.split('\n').filter(Boolean)[2]!) as Record<string, any>
+    const freshOwner = async () => (await createToken(`queue-bot-172-${seq++}`, ['owner'])).token
+
+    afterEach(() => {
+      resetSentry()
+    })
+
+    it('неправдоподобный план — один сигнал с причиной и счётчиками, ничего не удалено', async () => {
+      const ids = await attach(await newItem(), 3, 2, await freshOwner())
+      for (const id of ids) rmSync(join(dir, id))
+      await writeMarker('oq-files-suspicious', 0)
+      const bodies = mockSentry()
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+      const report = await sweepFiles()
+      expect(await rowIds()).toEqual([...ids].sort())
+      expect(report.suspicious).toBe(3)
+      expect(bodies).toHaveLength(1)
+      const event = eventOf(bodies[0]!)
+      expect(event.level).toBe('warning')
+      expect(event.tags).toMatchObject({ where: 'queue.files.sweep', sweep: 'files' })
+      expect(event.logentry.formatted).toContain('Уборка вложений остановлена')
+      expect(event.extra).toMatchObject({ sweep: 'files', suspicious: 3, expired: 0, orphanRows: 3, orphanFiles: 0 })
+      expect(event.extra.reason).toContain('нет файла на диске')
+    })
+
+    it('не чаще раза в сутки: повторный отказ в тот же день второго сигнала не даёт', async () => {
+      const ids = await attach(await newItem(), 3, 2, await freshOwner())
+      for (const id of ids) rmSync(join(dir, id))
+      await writeMarker('oq-files-suspicious', 0)
+      const bodies = mockSentry()
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+      await sweepFiles()
+      await sweepFiles()
+      expect(bodies).toHaveLength(1)
+    })
+
+    it('обычная уборка сигнала не даёт', async () => {
+      const open = await newItem()
+      const kept = await attach(open, 5, 2, await freshOwner())
+      rmSync(join(dir, kept.pop()!))
+      await writeMarker('oq-files-suspicious', 0)
+      const bodies = mockSentry()
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+      const report = await sweepFiles()
+      expect(report.suspicious).toBeUndefined()
+      expect(bodies).toHaveLength(0)
+    })
+
+    it('в сигнале нет имён файлов и текста пунктов', async () => {
+      const itemId = await newItem()
+      const ids = await attach(itemId, 3, 2, await freshOwner())
+      for (const id of ids) rmSync(join(dir, id))
+      await writeMarker('oq-files-suspicious', 0)
+      const bodies = mockSentry()
+      vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+      await sweepFiles()
+      expect(bodies).toHaveLength(1)
+      expect(bodies[0]).not.toContain(itemId)
+      expect(bodies[0]).not.toContain('f0.txt')
+      expect(bodies[0]).not.toContain('Задача с файлом')
+    })
   })
 })

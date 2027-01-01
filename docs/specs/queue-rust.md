@@ -4,7 +4,7 @@
 
 `infra/queue-rust` — рабочий сервис очереди, который читает и пишет ту же базу, что Node-консоль.
 
-- `POST /rpc` — JSON-RPC 2.0: `queue.ping`, `queue.list`, `queue.get`, `queue.put`, `queue.patch`, `queue.delete`.
+- `POST /rpc` — JSON-RPC 2.0: `queue.ping`, `queue.list`, `queue.get`, `queue.put`, `queue.patch`, `queue.delete`, `queue.filesSweep` (итог последней уборки вложений; внутренний вызов консоли по `QUEUE_RUST_INTERNAL_TOKEN`).
 - `GET /ws` и `GET /api/oq/v1/ws` — `queue.ready`, `queue.changed`; Bearer-токен, `?token=` или cookie сессии владельца.
 - `POST /notify` — внутренний вход Node → Rust (и публичный `/api/oq/v1/notify` 2FA).
 - `GET /api/oq/v1/*` — полный HTTP API: `db`, `changes`, `products`, `history`, `items|work/:id/product`, `prs`,

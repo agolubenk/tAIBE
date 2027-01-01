@@ -707,6 +707,11 @@ pub fn remove_item_files(store: &Store, item_id: &str) {
     }
 }
 
+/// Итог последней уборки вложений для консоли (OPS-172); нет записи — None.
+pub fn last_files_sweep(store: &Store) -> Option<Value> {
+    sweep::last_sweep(store)
+}
+
 /// Периодическая уборка: tmp — раз в час, файлы — раз в сутки; цикл просыпается раз в 30 минут.
 pub async fn sweep_loop(store: Store) {
     let mut last_files_sweep: i64 = 0;
@@ -726,6 +731,7 @@ pub async fn sweep_loop(store: Store) {
         if do_files {
             last_files_sweep = now;
             let r = report.0;
+            sweep::record_last_sweep(&store, now, &r);
             if r.expired + r.orphan_rows + r.orphan_files + r.tmp_removed > 0 {
                 eprintln!(
                     "[queue-rust][files] уборка: истекло {}, сирот-строк {}, сирот-файлов {}, tmp {}, занято {} байт",
