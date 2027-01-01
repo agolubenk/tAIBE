@@ -16,8 +16,10 @@ export function ExportTasksRow({ project }: ExportTasksRowProps) {
   const { mutateAsync: exportTasks, isPending } = useExportTasks();
 
   const handleExport = async () => {
+    const loadingToast = toast.loading(
+      t("settings:tasksImportExport.exporting"),
+    );
     try {
-      toast.loading(t("settings:tasksImportExport.exporting"));
       const exportData = await exportTasks(project.id);
       const blob = new Blob([JSON.stringify(exportData, null, 2)], {
         type: "application/json",
@@ -25,12 +27,12 @@ export function ExportTasksRow({ project }: ExportTasksRowProps) {
 
       saveAs(blob, `${project.slug}-tasks-export.json`);
 
-      toast.dismiss();
+      toast.dismiss(loadingToast);
       toast.success(t("settings:tasksImportExport.exportSuccess"), {
         icon: DownloadIcon,
       });
     } catch (error) {
-      toast.dismiss();
+      toast.dismiss(loadingToast);
       toast.error(t("settings:tasksImportExport.exportError"));
       console.error(error);
     }

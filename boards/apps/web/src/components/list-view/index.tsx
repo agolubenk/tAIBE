@@ -18,11 +18,10 @@ import { useCallback, useEffect, useState } from "react";
 import { useReducedMotion } from "framer-motion";
 import { useTranslation } from "react-i18next";
 import { priorityColorsTaskCard } from "@/constants/priority-colors";
-import { useUpdateTask } from "@/hooks/mutations/task/use-update-task";
+import { useCollectionStatusUpdate } from "@/hooks/use-collection-status-update";
 import { useBoardReorder } from "@/hooks/use-board-reorder";
 import { useTaskViewShortcuts } from "@/components/project/task-view-keys/use-task-view-shortcuts";
 import { cn } from "@/lib/cn";
-import { toast } from "@/lib/toast";
 import useBulkSelectionStore from "@/store/bulk-selection";
 import useProjectStore from "@/store/project";
 import type { ProjectWithTasks } from "@/types/project";
@@ -44,13 +43,13 @@ function ListView({
 }: ListViewProps) {
   const { t } = useTranslation();
   const reduceMotion = useReducedMotion();
-  const { project: storedProject, setProject } = useProjectStore();
+  const { setProject } = useProjectStore();
   const setAvailableTasks = useBulkSelectionStore(
     (state) => state.setAvailableTasks,
   );
   const clearFocus = useBulkSelectionStore((state) => state.clearFocus);
   const clearSelection = useBulkSelectionStore((state) => state.clearSelection);
-  const { mutate: updateTask } = useUpdateTask();
+  const { updateCollection, isUpdating } = useCollectionStatusUpdate();
   const { commitMove } = useBoardReorder({
     projectId: project.id,
     disabled: disableDragDrop,
@@ -70,7 +69,6 @@ function ListView({
   });
   const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
   const [activeColumn, setActiveColumn] = useState<string | null>(null);
-  const [isArchiveModalOpen, setIsArchiveModalOpen] = useState(false);
   const [columnToArchive, setColumnToArchive] = useState<string | null>(null);
   const archiveColumn = project.columns.find(
     (column) => column.id === columnToArchive,
@@ -185,43 +183,44 @@ function ListView({
       )
         return;
       setColumnToArchive(column.id);
-      setIsArchiveModalOpen(true);
     },
     [disableCollectionActions],
   );
 
-  const handleConfirmArchive = () => {
+  const handleConfirmArchive = async () => {
     if (disableCollectionActions || !archiveColumn?.isFinal) return;
 
-    const archivedIds = new Set(archiveColumn.tasks.map((task) => task.id));
-    for (const task of archiveColumn.tasks) {
-      updateTask({
-        ...task,
-        status: "archived",
+    const tasks = archiveColumn.tasks;
+    if (tasks.length === 0) return;
+
+    const outcome = await updateCollection(tasks, "archived", {
+      success: (count) => t("tasks:archive.success", { count }),
+      error: t("tasks:archive.error"),
+      icon: ArchiveIcon,
+    });
+    if (!outcome) return;
+    const { updated } = outcome;
+
+    if (updated.length > 0) {
+      const archivedIds = new Set(updated.map((task) => task.id));
+      const current = useProjectStore.getState().project ?? project;
+      const updatedProject = produce(current, (draft) => {
+        const archivedColumn = draft?.columns?.find(
+          (col) => col.id === columnToArchive,
+        );
+        if (!archivedColumn) return;
+
+        archivedColumn.tasks = archivedColumn.tasks.filter(
+          (task) => !archivedIds.has(task.id),
+        );
       });
+
+      setProject(updatedProject);
     }
 
-    const canonicalProject =
-      storedProject?.id === project.id ? storedProject : project;
-    const updatedProject = produce(canonicalProject, (draft) => {
-      const archivedColumn = draft?.columns?.find(
-        (col) => col.id === columnToArchive,
-      );
-      if (!archivedColumn) return;
-
-      archivedColumn.tasks = archivedColumn.tasks.filter(
-        (task) => !archivedIds.has(task.id),
-      );
-    });
-
-    setProject(updatedProject);
-    toast.success(
-      t("tasks:archive.success", { count: archiveColumn.tasks.length }),
-      { icon: ArchiveIcon },
+    setColumnToArchive((current) =>
+      current === archiveColumn.id ? null : current,
     );
-
-    setIsArchiveModalOpen(false);
-    setColumnToArchive(null);
   };
 
   if (!project?.columns) {
@@ -305,12 +304,12 @@ function ListView({
         status={activeColumn ?? "done"}
       />
       <ArchiveTasksModal
-        open={isArchiveModalOpen}
+        open={columnToArchive !== null}
         onClose={() => {
-          setIsArchiveModalOpen(false);
           setColumnToArchive(null);
         }}
         disabled={disableCollectionActions}
+        pending={isUpdating}
         onConfirm={handleConfirmArchive}
         taskCount={archiveColumn?.tasks.length ?? 0}
       />

@@ -95,7 +95,27 @@ if [[ "${REVIEW_CHAIN_FORCE:-}" != glm ]]; then
   if [[ -s "$out" ]]; then
     resume=(--resume "$out")
   fi
-  review opencode "${OPENCODE_REVIEW_MODEL:-}" ${resume[@]+"${resume[@]}"} "$@"
+  # OPS-171: модель из окружения могли снять — её нет в `opencode models`. Такой шаг падает на каждом PR, поэтому
+  # предупреждаем и берём модель по умолчанию (та же, что в glm_pr_review.py). Список не получен или запрос повис
+  # (OPENCODE_MODELS_TIMEOUT, по умолчанию 30 с) — модель как есть: проверка совещательная и цепочку не держит.
+  oc_model="${OPENCODE_REVIEW_MODEL:-}"
+  oc_default="opencode-go/glm-5.3"
+  if [[ -n "$oc_model" ]]; then
+    oc_models="$(NO_COLOR=1 python3 -I -c '
+import os, subprocess
+try:
+    r = subprocess.run(["opencode", "models"], capture_output=True, text=True,
+                       timeout=float(os.environ.get("OPENCODE_MODELS_TIMEOUT", "30")))
+    print(r.stdout.replace("\r", ""), end="")
+except (OSError, ValueError, subprocess.TimeoutExpired):
+    pass
+' 2>/dev/null)"
+    if [[ -n "$oc_models" ]] && ! grep -Fxq -- "$oc_model" <<<"$oc_models"; then
+      echo "review_chain: модели $oc_model нет в opencode models — беру $oc_default" >&2
+      oc_model="$oc_default"
+    fi
+  fi
+  review opencode "$oc_model" ${resume[@]+"${resume[@]}"} "$@"
   rc=$?
   if [[ $rc -eq 0 ]]; then
     exit 0

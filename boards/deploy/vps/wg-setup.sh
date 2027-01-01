@@ -45,10 +45,11 @@ rules_failed() {
   die "правила туннеля не применились — строка СТОП выше называет правило${1:-}$open"
 }
 # Список internet-профилей (OPS-85): метка и адрес пира, которого не пускают внутрь.
+# Запрет привязан к адресу пира, а не к метке (OPS-157).
 set_restricted() {
-  local l="$1" ip="${2:-}"
-  [ ! -f "$RESTRICTED" ] || { awk -v l="$l" '$1 != l' "$RESTRICTED" >"$RESTRICTED.tmp" && mv "$RESTRICTED.tmp" "$RESTRICTED"; }
-  [ -z "$ip" ] || printf '%s %s\n' "$l" "$ip" >>"$RESTRICTED"
+  local l="$1" ip="$2" on="${3:-}"
+  [ ! -f "$RESTRICTED" ] || { awk -v ip="$ip" '$2 != ip' "$RESTRICTED" >"$RESTRICTED.tmp" && mv "$RESTRICTED.tmp" "$RESTRICTED"; }
+  [ -z "$on" ] || printf '%s %s\n' "$l" "$ip" >>"$RESTRICTED"
   [ ! -f "$RESTRICTED" ] || chmod 0600 "$RESTRICTED"
 }
 
@@ -305,8 +306,14 @@ psk=""
 if grep -q "^PublicKey = $peer_pub\$" "$CONF"; then
   peer_ip="$(awk -v k="$peer_pub" '$1 == "PublicKey" && $3 == k {found = 1} found && $1 == "AllowedIPs" {split($3, a, "/"); print a[1]; exit}' "$CONF")"
   log "устройство уже есть: $peer_ip"
+  # Имя устройства — то, что записано в wg0.conf: по нему устройство отзывают (OPS-157).
+  conf_label="$(awk -v k="$peer_pub" '/^\[/ {name = ""} /^# / {name = $2} $1 == "PublicKey" && $3 == k {print name; exit}' "$CONF")"
+  if [ -n "$conf_label" ] && [ "$conf_label" != "$label" ]; then
+    log "имя «$label» не применено: в $CONF устройство записано как «$conf_label»"
+    label="$conf_label"
+  fi
   # Повторный запуск с тем же ключом тоже приводит запрет в соответствие с режимом.
-  if [ "$route" = full ]; then set_restricted "$label" "$peer_ip"; else set_restricted "$label"; fi
+  set_restricted "$label" "$peer_ip" "$([ "$route" = full ] && echo 1)"
   # A key added here would cut off a device that does not have it yet; wg-psk.sh changes it.
   if awk -v k="$peer_pub" '/^\[/ {found = 0} $1 == "PublicKey" {found = ($3 == k)} found && $1 == "PresharedKey" {exit 1}' "$CONF"; then
     log "PresharedKey у устройства нет. Добавить: ssh -t root@<VPS> 'bash /opt/t-boards/wg-psk.sh $peer_ip' (ввод ключа скрыт)"
@@ -315,6 +322,7 @@ if grep -q "^PublicKey = $peer_pub\$" "$CONF"; then
     log "PresharedKey у устройства уже есть: строку PresharedKey на устройстве не трогайте"
   fi
 else
+  grep -qF "# $label (" "$CONF" && die "устройство «$label» уже есть — другое имя или сначала wg-issue.sh --revoke $label"
   last="$({ grep -E "^AllowedIPs = $WG_NET\.[0-9]+/32" "$CONF" || true; } | sed -E 's|.*\.([0-9]+)/32|\1|' | sort -n | tail -1)"
   next=$((${last:-1} + 1))
   [ "$next" -le 254 ] || die "в $WG_NET.0/24 кончились адреса"
@@ -322,7 +330,7 @@ else
   psk="$(wg genpsk)"
   printf '\n[Peer]\n# %s (%s)\nPublicKey = %s\nPresharedKey = %s\nAllowedIPs = %s/32\n' \
     "$label" "$mode" "$peer_pub" "$psk" "$peer_ip" >>"$CONF"
-  if [ "$route" = full ]; then set_restricted "$label" "$peer_ip"; else set_restricted "$label"; fi
+  set_restricted "$label" "$peer_ip" "$([ "$route" = full ] && echo 1)"
   log "добавлено устройство $label ($mode): $peer_ip"
 fi
 

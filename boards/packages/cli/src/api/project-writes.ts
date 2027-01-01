@@ -38,11 +38,11 @@ export const MovedProject = Schema.Struct({
 export type MovedProject = typeof MovedProject.Type;
 
 export type ProjectUpdateBody = {
-  readonly name: string;
-  readonly icon: string;
-  readonly slug: string;
-  readonly description: string;
-  readonly isPublic: boolean;
+  readonly name?: string;
+  readonly icon?: string;
+  readonly slug?: string;
+  readonly description?: string;
+  readonly isPublic?: boolean;
 };
 
 function projectPath(id: string, suffix = ""): string {

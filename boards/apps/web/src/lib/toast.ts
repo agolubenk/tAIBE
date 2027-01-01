@@ -61,8 +61,7 @@ const loading: ToastFn = (title, options) =>
     description: options?.description,
     type: "loading",
   });
-const dismiss = (id?: ToastId) => {
-  if (!id) return;
+const dismiss = (id: ToastId) => {
   toastManager.close(id);
 };
 

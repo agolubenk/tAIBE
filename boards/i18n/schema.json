@@ -14198,6 +14198,9 @@
 						"moveAllSuccess_other": {
 							"type": "string"
 						},
+						"moveAllError": {
+							"type": "string"
+						},
 						"plan": {
 							"type": "string"
 						},
@@ -14246,6 +14249,7 @@
 					"required": [
 						"pageTitle",
 						"noTasksToMove",
+						"moveAllError",
 						"plan",
 						"moveAllTooltip",
 						"moveAll",
@@ -14626,6 +14630,9 @@
 						"success_other": {
 							"type": "string"
 						},
+						"error": {
+							"type": "string"
+						},
 						"confirmTitle_one": {
 							"type": "string"
 						},
@@ -14648,7 +14655,7 @@
 							"type": "string"
 						}
 					},
-					"required": ["confirmDescription"]
+					"required": ["error", "confirmDescription"]
 				},
 				"listView": {
 					"type": "object",

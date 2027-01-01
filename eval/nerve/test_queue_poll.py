@@ -131,6 +131,26 @@ class QueuePollTest(unittest.TestCase):
         ev = [e for e in self.events() if e["kind"] == "owner.answer"]
         self.assertEqual(sorted(ev[0]["to"]), ["coord", "release"])
 
+    @unittest.skipUnless(os.path.isdir(os.path.join(HERE, "..", "..", "instances")),
+                         "нет instances/ — выгрузка только eval")
+    def test_surplus_mark_of_the_default_product_is_seen_with_the_initialized_slug(self):  # SE-265
+        """Контекст по умолчанию знает slug продукта (instances/), а метка surplus пишет ключ генома — '' у продукта
+        по умолчанию: сравнивать имя с ключом нельзя, ответ владельца ушёл бы одной роли без копии координатору."""
+        self.ctx.cfg = dict(self.ctx.cfg, slug="hr-helper")
+        os.makedirs(os.environ["TAIBE_LINEAGE_DIR"], exist_ok=True)
+        with open(os.path.join(os.environ["TAIBE_LINEAGE_DIR"], "r.ab.surplus"), "w", encoding="utf-8") as f:
+            json.dump({"line": "r.ab", "role": "release", "product": ""}, f)
+        now = self.ctx.now.timestamp()
+        os.utime(os.path.join(os.environ["TAIBE_LINEAGE_DIR"], "r.ab.surplus"), (now - 3600, now - 3600))
+        check = {"id": "d-1", "version": 2, "data": {"choice": "yes", "done": True, "at": "2026-10-28T07:00:00Z"}}
+        sources.run = FakeCurl({"items": [_item(1)], "checks": [check]})
+        real = sources.map_roles
+        self.addCleanup(setattr, sources, "map_roles", real)
+        sources.map_roles = lambda ctx: {"release": ("x", 0), "coord": ("y", 0)}
+        sources.poll_queue(self.ctx)
+        ev = [e for e in self.events() if e["kind"] == "owner.answer"]
+        self.assertEqual(sorted(ev[0]["to"]), ["coord", "release"])
+
     def test_answer_to_item_with_source_line_id_goes_to_the_line_role(self):
         """SE-144: source = id линии Контроля (r.6brn) без имени роли в тексте — ответ идёт роли release."""
         os.makedirs(os.environ["TAIBE_LINEAGE_DIR"], exist_ok=True)

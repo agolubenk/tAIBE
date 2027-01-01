@@ -83,6 +83,8 @@ async function pingHeartbeat(): Promise<void> {
 
 const DAY = 86_400_000
 const TICK_LEASE_MS = 55_000
+/** При OQ_RUST_PROXY=full каталог вложений и tmp убирает queue-rust (files::sweep_loop) — правила одни, у Node своих нет. */
+const OQ_FILES_SWEEP_IN_RUST = 'skipped: уборку вложений ведёт queue-rust (OQ_RUST_PROXY=full)'
 
 export interface TickSummary {
   ran: boolean
@@ -219,8 +221,8 @@ export async function runTick(opts: { light?: boolean } = {}): Promise<TickSumma
       })
       tasks.tls = await every('tls', 6 * 3_600_000, now, checkTlsCertificates)
       tasks.cleanup = await every('cleanup', DAY, now, cleanup)
-      tasks.oqFiles = await every('oq-files', DAY, now, () => sweepFiles(now))
-      tasks.oqFilesTmp = await every('oq-files-tmp', 3_600_000, now, () => sweepTmp(now))
+      tasks.oqFiles = rustFullProxyEnabled() ? OQ_FILES_SWEEP_IN_RUST : await every('oq-files', DAY, now, () => sweepFiles(now))
+      tasks.oqFilesTmp = rustFullProxyEnabled() ? OQ_FILES_SWEEP_IN_RUST : await every('oq-files-tmp', 3_600_000, now, () => sweepTmp(now))
       if (hasMirror()) {
         // Зеркало очереди (TB-28, §5.3–5.4): догон по журналу событий, сверка окна раз в 15 мин, полная — раз в сутки.
         tasks.oqMirror = await every('oq-mirror', 5_000, now, () => kickMirror())

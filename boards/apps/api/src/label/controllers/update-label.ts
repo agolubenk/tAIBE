@@ -1,13 +1,15 @@
 import { and, eq, isNotNull, isNull } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { HTTPException } from "hono/http-exception";
 import db from "../../database";
 import { labelTable, projectTable, taskTable } from "../../database/schema";
+import { isUniqueViolation } from "../../database/unique-violation";
 
 import { publishEvent } from "../../events";
 import { notifySyncWorkspaceLabelChanged } from "../../plugins/sync/workspace-label-changed";
 
-async function updateLabel(id: string, name: string, color: string) {
-  const result = await db.transaction(async (tx) => {
+function renameLabel(id: string, name: string, color: string) {
+  return db.transaction(async (tx) => {
     const label = await tx.query.labelTable.findFirst({
       where: (label, { eq }) => eq(label.id, id),
     });
@@ -22,6 +24,60 @@ async function updateLabel(id: string, name: string, color: string) {
       throw new HTTPException(409, {
         message: "This label is being deleted; resume its deletion instead",
       });
+
+    if (label.name !== name) {
+      if (label.taskId) {
+        const takenOnTask = await tx.query.labelTable.findFirst({
+          where: and(
+            eq(labelTable.taskId, label.taskId),
+            eq(labelTable.name, name),
+          ),
+        });
+        if (takenOnTask)
+          throw new HTTPException(409, {
+            message: "This task already has a label with this name",
+          });
+      } else {
+        const takenInWorkspace = await tx.query.labelTable.findFirst({
+          where: and(
+            eq(labelTable.workspaceId, label.workspaceId ?? ""),
+            eq(labelTable.name, name),
+            isNull(labelTable.taskId),
+          ),
+        });
+        if (takenInWorkspace)
+          throw new HTTPException(409, {
+            message: "A label with this name already exists in the workspace",
+          });
+        // The cascade below renames every task copy of this label; a task that
+        // already carries a label with the new name would break the pair's
+        // (task_id, name) uniqueness.
+        const otherCopy = alias(labelTable, "other_copy");
+        const [collidingCopy] = await tx
+          .select({ id: labelTable.id })
+          .from(labelTable)
+          .innerJoin(
+            otherCopy,
+            and(
+              eq(otherCopy.taskId, labelTable.taskId),
+              eq(otherCopy.name, name),
+            ),
+          )
+          .where(
+            and(
+              eq(labelTable.workspaceId, label.workspaceId ?? ""),
+              eq(labelTable.name, label.name),
+              isNotNull(labelTable.taskId),
+            ),
+          )
+          .limit(1);
+        if (collidingCopy)
+          throw new HTTPException(409, {
+            message:
+              "A task already has a label with this name: rename or remove that label first",
+          });
+      }
+    }
 
     const [updatedLabel] = await tx
       .update(labelTable)
@@ -73,6 +129,21 @@ async function updateLabel(id: string, name: string, color: string) {
             );
     return { updatedLabel, projects, original: label };
   });
+}
+
+async function updateLabel(id: string, name: string, color: string) {
+  let result: Awaited<ReturnType<typeof renameLabel>>;
+  try {
+    result = await renameLabel(id, name, color);
+  } catch (error) {
+    // A concurrent rename can still land on the unique indexes after the
+    // checks above; the person gets the same refusal instead of a 500.
+    if (isUniqueViolation(error))
+      throw new HTTPException(409, {
+        message: "A label with this name already exists",
+      });
+    throw error;
+  }
   for (const { projectId } of result.projects) {
     await publishEvent("project.updated", { projectId });
   }
