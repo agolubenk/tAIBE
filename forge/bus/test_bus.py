@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import sqlite3
 import sys
 import tempfile
@@ -130,6 +131,23 @@ class SubscribersTest(unittest.TestCase):
         self.assertEqual(subs[1].secret, "")
         with self.assertRaises(ValueError):
             bus_mod.load_subscribers(path, env={})
+
+    def test_load_auth_env(self):
+        path = self._write({"subscribers": [
+            {"name": "policy", "url": "http://127.0.0.1:8092/events", "kinds": ["merge_request"],
+             "project": "*", "auth_env": "POLICY_TOKEN"},
+        ]})
+        subs = bus_mod.load_subscribers(path, env={"POLICY_TOKEN": "ptok"})
+        self.assertEqual(subs[0].auth, "ptok")
+        self.assertEqual(subs[0].secret, "")
+        with self.assertRaises(ValueError):
+            bus_mod.load_subscribers(path, env={})
+        for bad in ("", 5):
+            bad_path = self._write({"subscribers": [
+                {"name": "policy", "url": "http://127.0.0.1:8092/events", "kinds": ["issue"],
+                 "auth_env": bad}]})
+            with self.assertRaises(ValueError):
+                bus_mod.load_subscribers(bad_path, env={"POLICY_TOKEN": "ptok"})
 
     def test_rejects_bad_config(self):
         bad = [
@@ -300,6 +318,22 @@ class BusTest(unittest.TestCase):
         small.run_due()
         self.assertEqual(small.stats()["dead"], 1)
 
+    def test_delivery_sends_bearer_from_auth_env(self):
+        auth_sink = Sink()
+        try:
+            subs = [bus_mod.Subscriber("policy", auth_sink.url, ("merge_request",), "*", "", "ptok")]
+            small = bus_mod.Bus(self.state, subs, clock=self.clock)
+            small.publish(mr_payload(), delivery_id="uuid-auth")
+            self.assertEqual(small.run_due(), {"delivered": 1, "retried": 0, "dead": 0})
+            headers = auth_sink.requests[0]["headers"]
+            self.assertEqual(headers.get("Authorization"), "Bearer ptok")
+            self.assertNotIn("X-Forge-Signature", headers)
+            for name in os.listdir(self.state):
+                with open(os.path.join(self.state, name), "rb") as f:
+                    self.assertNotIn(b"ptok", f.read())
+        finally:
+            auth_sink.close()
+
     def test_audit_event_written_to_shared_journal(self):
         self.bus.publish(issue_payload(), delivery_id="uuid-audit")
         conn = sqlite3.connect(os.path.join(self.state, "forge.db"))
@@ -394,17 +428,36 @@ class ExampleSubscribersTest(unittest.TestCase):
         with open(path, encoding="utf-8") as f:
             raw = json.load(f)
         secret_envs = {spec["secret_env"] for spec in raw["subscribers"] if spec.get("secret_env")}
+        auth_envs = {spec["auth_env"] for spec in raw["subscribers"] if spec.get("auth_env")}
         self.assertTrue(secret_envs)
-        subs = bus_mod.load_subscribers(path, {name: "s3cret" for name in secret_envs})
+        self.assertTrue(auth_envs)
+        subs = bus_mod.load_subscribers(path, {name: "s3cret" for name in secret_envs | auth_envs})
         self.assertEqual(len(subs), len(raw["subscribers"]))
         root = os.path.dirname(here)
         with open(os.path.join(root, ".env.example"), encoding="utf-8") as f:
             env_example = f.read()
         with open(os.path.join(root, "compose.layer.yml"), encoding="utf-8") as f:
             compose = f.read()
-        for name in secret_envs:
+        for name in secret_envs | auth_envs:
             self.assertIn(f"{name}=", env_example)
             self.assertIn(name, compose)
+
+    def test_example_subscribers_point_at_layer_services(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        root = os.path.dirname(here)
+        with open(os.path.join(here, "subscribers.example.json"), encoding="utf-8") as f:
+            raw = json.load(f)
+        with open(os.path.join(root, "compose.layer.yml"), encoding="utf-8") as f:
+            compose = f.read()
+        for spec in raw["subscribers"]:
+            match = re.fullmatch(r"http://([a-z0-9-]+):(\d+)(/\S*)", spec["url"])
+            self.assertIsNotNone(match, spec["url"])
+            host, port, route = match.groups()
+            self.assertIn(f"container_name: forge-{host}", compose)
+            self.assertIn(f'--port", "{port}"', compose)
+            with open(os.path.join(root, host, "server.py"), encoding="utf-8") as f:
+                server = f.read()
+            self.assertIn(f'["{route.strip("/")}"]', server)
 
 
 if __name__ == "__main__":
