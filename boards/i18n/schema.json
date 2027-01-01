@@ -14934,6 +14934,9 @@
 						"deleteError": {
 							"type": "string"
 						},
+						"deletePartial": {
+							"type": "string"
+						},
 						"archive": {
 							"type": "string"
 						},
@@ -15093,6 +15096,7 @@
 						"delete",
 						"deleteConfirmDescription",
 						"deleteError",
+						"deletePartial",
 						"archive",
 						"archiveError",
 						"updateError",

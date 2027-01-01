@@ -24,6 +24,7 @@ import useProjectStore from "@/store/project";
 export function useBulkActions(
   selectedTaskIds: Set<string>,
   clearSelection: () => void,
+  setSelection: (taskIds: string[]) => void,
 ) {
   const { t } = useTranslation();
   const { project } = useProjectStore();
@@ -154,14 +155,29 @@ export function useBulkActions(
         if (!open) setDeleteCount(null);
       },
       confirm: async () => {
-        const deleted = deleteCount ?? count;
         try {
-          await operations.bulkDelete(taskIds());
-          toast.success(t("tasks:bulk.deleteSuccess", { count: deleted }), {
-            icon: Trash2Icon,
-          });
+          const { deletedIds, failedIds } =
+            await operations.bulkDelete(taskIds());
           setDeleteCount(null);
-          clearSelection();
+          if (failedIds.length === 0) {
+            toast.success(
+              t("tasks:bulk.deleteSuccess", { count: deletedIds.length }),
+              { icon: Trash2Icon },
+            );
+            clearSelection();
+            return;
+          }
+          if (deletedIds.length === 0) {
+            toast.error(t("tasks:bulk.deleteError"));
+            return;
+          }
+          toast.error(
+            t("tasks:bulk.deletePartial", {
+              deleted: deletedIds.length,
+              failed: failedIds.length,
+            }),
+          );
+          setSelection(failedIds);
         } catch (_error) {
           toast.error(t("tasks:bulk.deleteError"));
         }
