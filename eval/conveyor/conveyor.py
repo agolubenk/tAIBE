@@ -16,7 +16,7 @@
 
 Один тик: снять завершённые потоки → проверить PR → GLM-ревью, если Mac и квота позволяют → синхронизация
 источников (открытые карточки t-boards всех проектов + аудит модулей) → досыпка работников в свободные слоты
-(до 12 на этом Mac, device-потоки Capy; до 36 в облаке). Когда открытых пунктов не осталось, раунд закрывается
+(до 3 на этом Mac, device-потоки Capy; до 36 в облаке). Когда открытых пунктов не осталось, раунд закрывается
 отчётом в state/cycles/ и начинается следующий — пункты снова проходятся по кругу.
 
 Главный контур разработки — Capy (потоки Capy API). Дополнительный ревьюер — GLM (Z.AI) через
@@ -285,6 +285,30 @@ def gh_pr_close(repo, number, comment=None):
     except (OSError, subprocess.TimeoutExpired):
         return False
     return out.returncode == 0
+
+
+def unsaved_work(thread_dir):
+    """True if a Capy thread dir holds work that exists nowhere else: changes, untracked files, unpushed commits, files
+    outside a git worktree. A failed git call counts as unsaved (SE-266)."""
+    def git_out(repo, *args):
+        out = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=60)
+        if out.returncode != 0:
+            raise OSError(out.stderr.strip()[:200])
+        return out.stdout.strip()
+
+    try:
+        for path in Path(thread_dir).iterdir():
+            if path.name == ".capy-managed.json":
+                continue
+            if not (path / ".git").exists():
+                if not path.is_dir() or any(path.iterdir()):
+                    return True
+            elif (git_out(path, "status", "--porcelain")
+                  or git_out(path, "rev-list", "--count", "HEAD", "--not", "--remotes") != "0"):
+                return True
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+    return False
 
 
 def git_prune(repo_root):
@@ -768,38 +792,31 @@ class Ticker:
         return result
 
     def cleanup_worktrees(self, threads, archived_ids, out):
-        """Remove worktree dirs of archived Capy threads, keep <= controller.max_worktrees, prune git."""
+        """Remove worktree dirs of this project's archived threads; a dir is named by the full thread id (`jam_…`).
+
+        ~/.capy/worktrees is shared by all projects: a dir of a live thread, of a thread this project does not list or
+        with work that exists nowhere else stays, even above controller.max_worktrees (SE-266)."""
         ctl = self.cfg.get("controller") or {}
         root = Path(os.path.expanduser(ctl.get("worktree_root") or "~/.capy/worktrees"))
         if not root.is_dir():
             return {"removed": 0, "kept": 0}
-        keep_max = int(ctl.get("max_worktrees") or 10)
+        keep_max = int(ctl.get("max_worktrees") or 5)
         running = {i.get("thread_id") for i in self.store.items("running") if i.get("thread_id")}
-        archived = set(archived_ids or []) | {t["id"] for t in threads
-                                              if t.get("archived") and t.get("id")}
-        live = {t["id"] for t in threads if not t.get("archived") and t.get("id") not in archived}
-        entries = [p for p in root.iterdir() if p.is_dir() and p.name.startswith("jam_")]
-        removed = []
-        kept = []
-        for path in sorted(entries, key=lambda x: x.stat().st_mtime):
-            tid = path.name[4:]
-            if tid in archived and tid not in running and tid not in live:
+        archived = (set(archived_ids or []) | {t["id"] for t in threads if t.get("archived") and t.get("id")}) - running
+        removed, kept = [], 0
+        for path in sorted(p for p in root.iterdir() if p.is_dir() and p.name.startswith("jam_")):
+            if path.name in archived and not unsaved_work(path):
                 shutil.rmtree(path, ignore_errors=True)
                 removed.append(path.name)
             else:
-                kept.append(path)
-        while len(kept) > keep_max:
-            victim = next((p for p in kept
-                           if p.name[4:] not in running and p.name[4:] not in live), None)
-            if victim is None:
-                break
-            kept.remove(victim)
-            shutil.rmtree(victim, ignore_errors=True)
-            removed.append(victim.name)
+                kept += 1
         if removed:
             git_prune(self.host_root())
-            self.store.event("worktrees_cleaned", data={"removed": removed, "kept": len(kept)})
-        return {"removed": len(removed), "kept": len(kept)}
+            self.store.event("worktrees_cleaned", data={"removed": removed, "kept": kept})
+        if kept > keep_max:
+            out.setdefault("notes", []).append(
+                "папок worktree %d при пределе %d: живые, чужие и с правками не удаляю" % (kept, keep_max))
+        return {"removed": len(removed), "kept": kept}
 
     def _project_threads(self):
         threads, cursor = [], None
@@ -968,7 +985,7 @@ class Ticker:
     # ── dispatch ───────────────────────────────────────────────────────────────────────────────────
     def dispatch(self, out, dry=False):
         limits = self.cfg.get("limits") or {}
-        local_max = int(limits["local"]) if limits.get("local") is not None else 12
+        local_max = int(limits["local"]) if limits.get("local") is not None else 3
         cloud_max = int(limits["cloud"]) if limits.get("cloud") is not None else 36
         running = self.store.items("running")
         local_active = sum(1 for i in running if i.get("machine") == "local")

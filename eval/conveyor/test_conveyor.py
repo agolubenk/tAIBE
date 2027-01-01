@@ -534,36 +534,51 @@ class ControllerTest(TickerBase):
         self.assertEqual(res["archived"], 2)
         self.assertEqual(self.fake.archived, ["t0", "t1"])
 
+    def controller_worktrees(self, names, threads, max_worktrees=5):
+        """The controller over thread dirs `names`, each a clone with everything pushed. The API gives a thread id with
+        the same `jam_` prefix as its dir."""
+        wt_root, origin = os.path.join(self.tmp, "wt-dirs"), os.path.join(self.tmp, "wt-origin")
+
+        def git(*args):
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], check=True,
+                           capture_output=True)
+        git("init", "-q", origin)
+        git("-C", origin, "commit", "-q", "--allow-empty", "-m", "base")
+        for name in names:
+            git("clone", "-q", origin, os.path.join(wt_root, name, "taibe"))
+            open(os.path.join(wt_root, name, ".capy-managed.json"), "w").close()
+        self.cfg["controller"] = {"enabled": True, "every_min": 0, "max_threads": 30, "max_age_hours": 6,
+                                  "worktree_root": wt_root, "max_worktrees": max_worktrees}
+        self.fake.thread_list = [{"id": i, "title": "Конвейер: " + i, "status": "idle", "archived": archived,
+                                  "createdAt": "2099-01-01T00:00:00Z"} for i, archived in threads]
+        return wt_root, git
+
     def test_controller_removes_archived_worktrees_and_prunes(self):
-        wt_root = os.path.join(self.tmp, "worktrees")
-        os.makedirs(os.path.join(wt_root, "jam_t-old", "taibe"))
-        os.makedirs(os.path.join(wt_root, "jam_t-live", "taibe"))
-        self.cfg["controller"] = {"enabled": True, "every_min": 0, "max_threads": 30,
-                                  "max_age_hours": 6, "worktree_root": wt_root, "max_worktrees": 5}
-        self.fake.thread_list = [
-            {"id": "t-old", "title": "Конвейер: old", "status": "idle", "archived": True, "createdAt": "2020-01-01T00:00:00Z"},
-            {"id": "t-live", "title": "Конвейер: live", "status": "idle", "archived": False, "createdAt": "2099-01-01T00:00:00Z"},
-        ]
+        wt_root, _ = self.controller_worktrees(["jam_old", "jam_live"], [("jam_old", True), ("jam_live", False)])
         with mock.patch.object(conveyor, "git_prune") as prune:
             res = self.ticker.controller({}, force=True)
+        self.assertEqual(os.listdir(wt_root), ["jam_live"])
         self.assertEqual(res["worktrees"], {"removed": 1, "kept": 1})
-        self.assertFalse(os.path.exists(os.path.join(wt_root, "jam_t-old")))
-        self.assertTrue(os.path.exists(os.path.join(wt_root, "jam_t-live")))
         prune.assert_called_once()
 
-    def test_controller_enforces_max_worktrees_keeping_live(self):
-        wt_root = os.path.join(self.tmp, "worktrees2")
-        for name in ("jam_t1", "jam_t2", "jam_t3"):
-            os.makedirs(os.path.join(wt_root, name, "taibe"))
-        self.cfg["controller"] = {"enabled": True, "every_min": 0, "max_threads": 30,
-                                  "max_age_hours": 6, "worktree_root": wt_root, "max_worktrees": 1}
-        self.fake.thread_list = [
-            {"id": "t1", "title": "Конвейер: 1", "status": "idle", "archived": False, "createdAt": "2099-01-01T00:00:00Z"},
-        ]
+    def test_controller_over_the_limit_keeps_live_and_foreign_dirs(self):  # SE-266
+        """jam_other is a thread of another project: this project's thread list does not have it."""
+        wt_root, _ = self.controller_worktrees(["jam_live", "jam_other"], [("jam_live", False)], max_worktrees=1)
+        out = {}
         with mock.patch.object(conveyor, "git_prune"):
-            res = self.ticker.controller({}, force=True)
-        self.assertEqual(len(os.listdir(wt_root)), 1)
-        self.assertEqual(res["worktrees"]["kept"], 1)
+            self.ticker.controller(out, force=True)
+        self.assertEqual(sorted(os.listdir(wt_root)), ["jam_live", "jam_other"])
+        self.assertIn("папок worktree 2 при пределе 1", " ".join(out.get("notes", [])))
+
+    def test_controller_keeps_archived_dirs_with_unsaved_work(self):  # SE-266
+        names = ["jam_clean", "jam_commit", "jam_edit", "jam_loose"]
+        wt_root, git = self.controller_worktrees(names, [(n, True) for n in names], max_worktrees=1)
+        git("-C", os.path.join(wt_root, "jam_commit", "taibe"), "commit", "-q", "--allow-empty", "-m", "not pushed")
+        for path in (("jam_edit", "taibe", "new.txt"), ("jam_loose", "notes.txt")):
+            open(os.path.join(wt_root, *path), "w").close()
+        with mock.patch.object(conveyor, "git_prune"):
+            self.ticker.controller({}, force=True)
+        self.assertEqual(sorted(os.listdir(wt_root)), ["jam_commit", "jam_edit", "jam_loose"])
 
     def test_close_duplicate_prs_keeps_linked_and_closes_extra(self):
         self.store.insert_item(key="card:TB-1", source="boards", kind="card", title="TB-1 — x", payload={})
@@ -1581,7 +1596,7 @@ class ConfigTest(unittest.TestCase):
         mod = next(m for m in cfg["modules"] if m["key"] == "conveyor")
         self.assertIn("eval/conveyor", mod["paths"])
         self.assertIn("merge_train", cfg)
-        self.assertEqual(cfg["controller"]["max_worktrees"], 10)
+        self.assertEqual(cfg["controller"]["max_worktrees"], 5)
         self.assertGreaterEqual(cfg["review"]["glm"].get("max_parallel", 1), 1)
         self.assertGreater(cfg["review"]["glm"].get("max_diff_chars", 0), 0)
 

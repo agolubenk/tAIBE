@@ -112,14 +112,14 @@ class SweepTest(unittest.TestCase):
         self.assertIn("fix/x", text)
 
     def test_overlimit_notice_once_a_day(self):
-        """worktree больше предела 10 (владелец 25.12) — координатору раз в сутки, при полном списке открытых PR."""
+        """worktree больше предела 5 (владелец 01.01.2027) — координатору раз в сутки, при полном списке открытых PR."""
         run = Sweeper([], [], [], [], count="12")
         for h in range(3):
             self.sweep(run, timedelta(hours=1) if h else timedelta(0), {"fix/open"}, complete=True)
         self.sweep(run, timedelta(days=1), {"fix/open"}, complete=True)
         keys = [k for k, to, _ in self.events() if to == ["coord"]]
         self.assertEqual(keys, ["wt:overlimit::2026-10-28", "wt:overlimit::2026-10-29"])
-        self.assertIn("worktree 12 при открытых PR 1 — предел 10",
+        self.assertIn("worktree 12 при открытых PR 1 — предел 5",
                       next(t for k, _, t in self.events() if k.startswith("wt:overlimit:")))
         off = Sweeper([], count="12")
         self.sweep(off, timedelta(days=1), {"fix/open"})
