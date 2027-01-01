@@ -5,6 +5,7 @@ import { ConfirmDialog } from "@/components/settings/confirm-dialog";
 type ArchiveTasksModalProps = {
   open: boolean;
   disabled?: boolean;
+  pending?: boolean;
   onClose: () => void;
   onConfirm: () => void;
   taskCount: number;
@@ -13,6 +14,7 @@ type ArchiveTasksModalProps = {
 export function ArchiveTasksModal({
   open,
   disabled = false,
+  pending = false,
   onClose,
   onConfirm,
   taskCount,
@@ -25,13 +27,14 @@ export function ArchiveTasksModal({
     <ConfirmDialog
       open={open}
       onOpenChange={(next) => {
+        // Closing stays possible while the server answers: offline it may never do.
         if (!next) onClose();
       }}
       title={t("tasks:archive.confirmTitle", { count: shownCount })}
       description={t("tasks:archive.confirmDescription")}
       confirmLabel={t("tasks:actions.archive")}
       destructive={false}
-      confirmDisabled={disabled}
+      confirmDisabled={disabled || pending}
       onConfirm={onConfirm}
     />
   );
