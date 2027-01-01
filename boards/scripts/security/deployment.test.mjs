@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -1034,4 +1036,81 @@ test("selftest.sh checks both published ports and gives the app the product regi
     /\/app\/instances/,
     "selftest.sh proves the app sees the registry",
   );
+});
+
+test("install.sh puts a foreign oq_net container back when an update is interrupted", () => {
+  const vps = path.join(root, "deploy/vps");
+  const install = readFileSync(path.join(vps, "install.sh"), "utf8");
+  const block = install.slice(
+    install.indexOf("oq_net_has() {"),
+    install.indexOf("start_and_wait() {"),
+  );
+  assert.match(block, /trap 'restore_oq_net' EXIT/);
+  assert.match(block, /trap 'exit 130' INT TERM/);
+
+  const dir = mkdtempSync(path.join(tmpdir(), "tb-oq-net-trap-"));
+  const bin = path.join(dir, "bin");
+  const state = path.join(dir, "attached");
+  const log = path.join(dir, "docker.log");
+  try {
+    mkdirSync(bin);
+    writeFileSync(state, "");
+    writeFileSync(
+      path.join(bin, "docker"),
+      [
+        "#!/bin/sh",
+        'printf "%s\\n" "$*" >>"$DOCKER_LOG"',
+        'case "$1 $2" in',
+        '  "network inspect") if printf "%s" "$*" | grep -q -- --format; then cat "$DOCKER_STATE"; fi ;;',
+        '  "network connect") printf "%s\\n" "$4" >>"$DOCKER_STATE" ;;',
+        "esac",
+        "exit 0",
+        "",
+      ].join("\n"),
+    );
+    chmodSync(path.join(bin, "docker"), 0o755);
+    const run = (body) =>
+      spawnSync(
+        "bash",
+        [
+          "-c",
+          [
+            "set -euo pipefail",
+            "OQ_NET=oq_net",
+            "OQ_PG_IP=10.79.0.2",
+            'OQ_MOVED=""',
+            'log() { echo "LOG $*"; }',
+            block,
+            body,
+          ].join("\n"),
+        ],
+        {
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            PATH: `${bin}:${process.env.PATH}`,
+            DOCKER_LOG: log,
+            DOCKER_STATE: state,
+          },
+        },
+      );
+
+    const clean = run("exit 0");
+    assert.equal(clean.status, 0, clean.stderr);
+    assert.equal(
+      existsSync(log) ? readFileSync(log, "utf8") : "",
+      "",
+      "an exit with nothing to restore must not touch docker",
+    );
+
+    const interrupted = run(
+      'OQ_MOVED="foreign"\nkill -TERM $$\necho unreachable',
+    );
+    assert.notEqual(interrupted.status, 0);
+    assert.doesNotMatch(interrupted.stdout, /unreachable/);
+    assert.match(interrupted.stdout, /foreign возвращён в oq_net/);
+    assert.equal(readFileSync(state, "utf8").trim(), "foreign");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
