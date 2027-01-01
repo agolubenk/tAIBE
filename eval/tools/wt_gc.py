@@ -31,7 +31,7 @@ import subprocess
 import sys
 import time
 
-DEFAULT_LIMIT = 10
+DEFAULT_LIMIT = 5   # владелец 01.01.2027, раньше 10; то же число — WT_LIMIT в eval/nerve/wt_sweep.py
 
 
 def _limit():
