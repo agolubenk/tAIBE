@@ -280,6 +280,13 @@ class DocsLinkcheckTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("missing.md", result.stdout)
 
+    def test_html_like_text_in_a_link_title_is_not_a_link(self):
+        self.write(B, "# B\n")
+        self.write(A, "# A\n\nСм. [x](b.md 'Example href=\"missing.md\"').\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_many_open_brackets_parse_fast(self):
         import importlib.util
         import time

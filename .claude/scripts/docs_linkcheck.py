@@ -108,12 +108,13 @@ def destination(text, j):
     return None
 
 
-def markdown_links(text):
-    """Цели Markdown-ссылок и картинок: `](путь)` (и `(href|src)="…"` не здесь). Вложенная картинка
-    (`[![alt](img.png)](page.md)`) и любая вложенность скобок в тексте проверяются — открывающие скобки
-    считаются стеком, поэтому разбор линейный. Экранированная скобка (`\\[x](y)`) — обычный текст,
-    а ссылка после экранированной обратной косой черты (`\\\\[x](y)`) — настоящая."""
-    links, open_brackets, i, n = [], [], 0, len(text)
+def scan_links(text):
+    """Цели Markdown-ссылок и картинок: `](путь)`, — и участки назначений `(…)` (в них `href="…"` из
+    заголовка ссылки не HTML-атрибут). Вложенная картинка (`[![alt](img.png)](page.md)`) и любая
+    вложенность скобок в тексте проверяются — открывающие скобки считаются стеком, поэтому разбор
+    линейный. Экранированная скобка (`\\[x](y)`) — обычный текст, а ссылка после экранированной
+    обратной косой черты (`\\\\[x](y)`) — настоящая."""
+    links, spans, open_brackets, i, n = [], [], [], 0, len(text)
     while i < n:
         c = text[i]
         if c == "\\":
@@ -125,11 +126,18 @@ def markdown_links(text):
             open_brackets.pop()
             link = destination(text, i + 1)
             if link:
-                target, pos, i = link
+                target, pos, end = link
                 links.append((target, pos))
+                spans.append((i + 1, end))
+                i = end
                 continue
         i += 1
-    return links
+    return links, spans
+
+
+def markdown_links(text):
+    """Только цели Markdown-ссылок и картинок (см. `scan_links`)."""
+    return scan_links(text)[0]
 
 
 def tracked_files(include_untracked=False):
@@ -206,8 +214,9 @@ def main():
 
         if f.endswith((".md", ".mdc", ".html")):
             links_text = without_inline_code(text)
-            targets = markdown_links(links_text)
-            targets += [(m.group(1), m.start(1)) for m in HTML_LINK_RE.finditer(links_text)]
+            targets, destinations = scan_links(links_text)
+            targets += [(m.group(1), m.start(1)) for m in HTML_LINK_RE.finditer(links_text)
+                        if not any(start <= m.start(1) < end for start, end in destinations)]
             if f.endswith(".md"):  # ссылки-сноски: `[текст][ref]` + определяется `[ref]: path`
                 targets += [(m.group(1), m.start()) for m in REF_LINK_RE.finditer(links_text)]
             for target, pos in targets:
