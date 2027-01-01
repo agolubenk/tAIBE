@@ -39,8 +39,10 @@ BINARY = re.compile(r"\.(png|jpe?g|gif|webp|ico|mp4|mov|pdf|zip|gz|woff2?|ttf|ot
                     r"|sqlite|svg|kt|kts|swift)$", re.I)
 DOC_LAYER = re.compile(r"^(docs/|process/|\.claude/|\.continue/rules/)|(^|/)(CLAUDE|AGENTS)\.md$"
                        r"|^(README|TARGET_REPO_STRUCTURE)\.md$")
-LINK_RE = re.compile(r'(?<!\\)(!?)\[((?:\\.|[^\[\]\\]|\[(?:\\.|[^\[\]\\])*\])*)\]\(\s*(<[^>]+>|[^)\s]+)'
-                     r'''(?:\s+(?:"[^"]*"|'[^']*'))?\s*\)|(?:href|src)="([^"]+)"''')
+HTML_LINK_RE = re.compile(r'(?:href|src)="([^"]+)"')
+DEST_RE = re.compile(r"<[^>]+>|[^)\s]+")
+WS_RE = re.compile(r"\s*")
+TITLE_RE = re.compile(r'"[^"]*"|\'[^\']*\'')
 REF_LINK_RE = re.compile(r'^[ \t]{0,3}\[[^\]\n]+\]:[ \t]*<?([^\s>]+)>?', re.M)
 MENTION_RE = re.compile(r"(?<![A-Za-z0-9_\-.:/])(?:\.{1,2}/)*((?:docs|process)/[A-Za-z0-9_\-./&%]*[A-Za-z0-9_\-/])"
                         r"(?:#([\w\-%]+))?")
@@ -87,6 +89,47 @@ def without_inline_code(text):
             if chars[i] != "\n":
                 chars[i] = " "
     return "".join(chars)
+
+
+def destination(text, j):
+    """`(<путь> "заголовок")` начиная с `(` в позиции j: (путь, позиция пути, конец) или None."""
+    if j >= len(text) or text[j] != "(":
+        return None
+    k = WS_RE.match(text, j + 1).end()
+    m = DEST_RE.match(text, k)
+    if not m:
+        return None
+    after = WS_RE.match(text, m.end()).end()
+    title = TITLE_RE.match(text, after)
+    if title:
+        after = WS_RE.match(text, title.end()).end()
+    if after < len(text) and text[after] == ")":
+        return m.group(0), m.start(), after + 1
+    return None
+
+
+def markdown_links(text):
+    """Цели Markdown-ссылок и картинок: `](путь)` (и `(href|src)="…"` не здесь). Вложенная картинка
+    (`[![alt](img.png)](page.md)`) и любая вложенность скобок в тексте проверяются — открывающие скобки
+    считаются стеком, поэтому разбор линейный. Экранированная скобка (`\\[x](y)`) — обычный текст,
+    а ссылка после экранированной обратной косой черты (`\\\\[x](y)`) — настоящая."""
+    links, open_brackets, i, n = [], [], 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c == "[":
+            open_brackets.append(i)
+        elif c == "]" and open_brackets:
+            open_brackets.pop()
+            link = destination(text, i + 1)
+            if link:
+                target, pos, i = link
+                links.append((target, pos))
+                continue
+        i += 1
+    return links
 
 
 def tracked_files(include_untracked=False):
@@ -163,8 +206,8 @@ def main():
 
         if f.endswith((".md", ".mdc", ".html")):
             links_text = without_inline_code(text)
-            targets = [(m.group(3) or m.group(4), m.start(3) if m.group(3) else m.start(4))
-                       for m in LINK_RE.finditer(links_text)]
+            targets = markdown_links(links_text)
+            targets += [(m.group(1), m.start(1)) for m in HTML_LINK_RE.finditer(links_text)]
             if f.endswith(".md"):  # ссылки-сноски: `[текст][ref]` + определяется `[ref]: path`
                 targets += [(m.group(1), m.start()) for m in REF_LINK_RE.finditer(links_text)]
             for target, pos in targets:
