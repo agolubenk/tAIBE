@@ -492,7 +492,7 @@
   }
 
   function renderWorkspace(){
-    var vis = visible();
+    var vis = orderedVisible(visible());
     if (LIVE.loaded && currentId && !vis.some(function(it){ return it.id === currentId; })) currentId = null;
     if (LIVE.loaded) try { if (currentId) localStorage.setItem('pult-current-id', currentId); else localStorage.removeItem('pult-current-id'); } catch (e) {}
     if (drawerOpen && (!isMobile() || state.view !== 'split' || !currentId)) closeDrawerState();
@@ -545,12 +545,7 @@
         return '<div class="sec-h">' + k.label + ' <span class="n">' + items.length + '</span></div>' + items.map(rowHtml).join('');
       }).join('');
     }
-    var ordered = vis.slice().sort(function(a, b){
-      var pa = PRIO_ORDER.indexOf(prioOf(a)), pb = PRIO_ORDER.indexOf(prioOf(b));
-      if (pa !== pb) return pa - pb;
-      return (a.ord || 99) - (b.ord || 99);
-    });
-    return '<div class="sec-h">по порядку выполнения <span class="n">' + ordered.length + '</span></div>' + ordered.map(rowHtml).join('');
+    return '<div class="sec-h">по порядку выполнения <span class="n">' + vis.length + '</span></div>' + vis.map(rowHtml).join('');
   }
   function rowHtml(it){
     return '<div class="row k-' + it.kind + '" role="button" tabindex="0" data-id="' + esc(it.id) + '" aria-current="' + (it.id === currentId) + '">' +
@@ -764,7 +759,7 @@
         var prevDone = state.done[it.id];
         state.done[it.id] = { done:true, choice:chosen, note: note ? note.value.trim() : '', at:Date.now() };
         chosen = null; save();
-        var vis = visible();
+        var vis = orderedVisible(visible());
         if (it.id === currentId) currentId = vis.length ? vis[0].id : null;
         renderAll();
         notify({ kind:'success', title: it.kindLabel + ' · отмечено', desc: it.title });
@@ -777,7 +772,7 @@
     wsEl.querySelectorAll('[data-later]').forEach(function(btn){
       btn.addEventListener('click', function(){
         var host = btn.closest('[data-id]');
-        var vis = visible(); var i = vis.findIndex(function(x){ return x.id === host.dataset.id; });
+        var vis = orderedVisible(visible()); var i = vis.findIndex(function(x){ return x.id === host.dataset.id; });
         if (vis.length > 1){ currentId = vis[(i + 1) % vis.length].id; renderWorkspace(); }
         toast('Оставили на потом', { kind:'info', desc:'Пункт вернётся в очередь.' });
       });
@@ -1044,7 +1039,7 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     scrollRowIntoView('nearest');
   }
   function activeCard(){
-    var vis = visible();
+    var vis = orderedVisible(visible());
     if (!vis.length) return null;
     if (!currentId || !vis.some(function(x){ return x.id === currentId; })) currentId = vis[0].id;
     var nodes = wsEl.querySelectorAll('.dwrap[data-id], .feed-item[data-id]');
@@ -1976,6 +1971,7 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     var src = String(d.source || d.from || '').slice(0, 60);
     var item = {
       id: doc.id, ord: 0, kind: kind || 'inbox', kindLabel: meta.single, icon: meta.icon,
+      added: typeof d.added === 'string' ? d.added : '', createdAt: ts || 0,
       age: fmtAge(ts), product: doc.product || '', from: src || '—',
       title: String(d.title || doc.id), text: String(d.body || ''),
       meta: [], scheduled: scheduled, confirm: meta.confirm, comment: true
@@ -4698,19 +4694,22 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
 
   function isMobile(){ return window.innerWidth <= MOBILE_BP; }
 
+  // Порядок пунктов — как в классической /queue (orderItems): от старых к новым по added, затем по createdAt,
+  // затем по id; в «одной очереди» выполненные — после открытых. Время правки пункта порядок не меняет.
   function orderedVisible(vis){
+    function cmp(a, b){ return a < b ? -1 : a > b ? 1 : 0; }
+    function doneOf(it){ return it.state === 'done' || done(it) ? 1 : 0; }
+    var sorted = vis.slice().sort(function(a, b){
+      return doneOf(a) - doneOf(b) || cmp(a.added || '', b.added || '') || (a.createdAt || 0) - (b.createdAt || 0) || cmp(String(a.id), String(b.id));
+    });
     if (state.order === 'sections'){
       var out = [];
       KINDS.forEach(function(k){
-        vis.forEach(function(it){ if (it.kind === k.id) out.push(it); });
+        sorted.forEach(function(it){ if (it.kind === k.id) out.push(it); });
       });
       return out;
     }
-    return vis.slice().sort(function(a, b){
-      var pa = PRIO_ORDER.indexOf(prioOf(a)), pb = PRIO_ORDER.indexOf(prioOf(b));
-      if (pa !== pb) return pa - pb;
-      return (a.ord || 99) - (b.ord || 99);
-    });
+    return sorted;
   }
 
   function drawerHtml(vis){
