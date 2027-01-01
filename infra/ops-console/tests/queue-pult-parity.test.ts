@@ -395,10 +395,17 @@ describe('«Пульт»: клавиатура карточки и цвета', 
       { id: 'old', kind: 'check', state: 'open', added: '2026-12-27', createdAt: 5 },
       { id: 'done', kind: 'check', state: 'done', added: '2026-10-01', createdAt: 1 },
       { id: 'no-date', kind: 'check', state: 'open', createdAt: 9 },
+      { id: 'permit', kind: 'permit', state: 'open', added: '2026-12-28', createdAt: 1 },
+      { id: 'prompt', kind: 'prompt', state: 'open', added: '2026-12-28', createdAt: 2 },
     ]
-    expect(orderedVisible(items).map((x) => x.id)).toEqual(['no-date', 'old', 'a', 'b', 'done'])
+    expect(orderedVisible(items).map((x) => x.id)).toEqual(['no-date', 'old', 'a', 'b', 'done', 'permit', 'prompt'])
     state.order = 'queue'
-    expect(orderedVisible(items).map((x) => x.id)).toEqual(['no-date', 'old', 'a', 'b', 'done'])
+    expect(orderedVisible(items).map((x) => x.id)).toEqual(['no-date', 'old', 'permit', 'prompt', 'a', 'b', 'done'])
+  })
+
+  it('после ответа фокус идёт на следующий открытый пункт, а не на предыдущий', () => {
+    expect(clientJs).toContain('nextQueueItem(it, orderBefore)')
+    expect(clientJs).toContain('var orderBefore = orderedVisible(visible())')
   })
 
   it('сверка PR с GitHub: кнопка, запрос к api.github.com, чипы «влито/ещё нет»', () => {

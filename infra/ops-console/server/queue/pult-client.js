@@ -4087,12 +4087,13 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
       chosen = null;
       delete state.done[it.id];
       LIVE.checks[it.id] = Object.assign({}, LIVE.checks[it.id] || {}, data);
+      var orderBefore = orderedVisible(visible());
       it.state = 'done';
       delete HELD[it.id];
       MELT[it.id] = Date.now();
       startMelt();
       toast(it.kindLabel + ' · отмечено', { kind: 'success', desc: it.title, action: { label: 'Отменить', fn: function () { undoQueueAnswer(it, data.at); } } });
-      nextQueueItem(it);
+      nextQueueItem(it, orderBefore);
       renderAll();
       scrollRowIntoView('center');
       loadLive();
@@ -4119,13 +4120,17 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     });
   }
 
-  function nextQueueItem(it) {
-    var order = orderedVisible(visible());
+  function nextQueueItem(it, orderBefore) {
+    var order = orderBefore || orderedVisible(visible());
     var idx = order.findIndex(function (x) { return x.id === it.id; });
     var target = null;
-    if (order.length > 1) {
-      if (idx >= 0 && idx < order.length - 1) target = order[idx + 1];
-      else if (idx > 0) target = order[idx - 1];
+    if (idx >= 0) {
+      for (var j = idx + 1; j < order.length; j++) {
+        if (order[j].state !== 'done' && !done(order[j])) { target = order[j]; break; }
+      }
+      if (!target) for (var k = idx - 1; k >= 0; k--) {
+        if (order[k].state !== 'done' && !done(order[k])) { target = order[k]; break; }
+      }
     }
     if (target && target.id !== it.id) currentId = target.id;
     renderWorkspace();
@@ -4706,6 +4711,9 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
       var out = [];
       KINDS.forEach(function(k){
         sorted.forEach(function(it){ if (it.kind === k.id) out.push(it); });
+      });
+      sorted.forEach(function(it){
+        if (!KINDS.some(function(k){ return k.id === it.kind; })) out.push(it);
       });
       return out;
     }
