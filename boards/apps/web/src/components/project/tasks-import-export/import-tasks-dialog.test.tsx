@@ -71,6 +71,7 @@ describe("ImportTasksDialog", () => {
   beforeEach(() => {
     mocks.importTasks.mockReset();
     for (const fn of Object.values(mocks.toast)) fn.mockReset();
+    mocks.toast.loading.mockReturnValue("loading-id");
   });
 
   afterEach(() => {
@@ -105,6 +106,38 @@ describe("ImportTasksDialog", () => {
 
     resolveImport({ results: { successful: 1, failed: 0 } });
     await Promise.resolve();
+  });
+
+  it("dismisses the loading toast by its id after a successful import", async () => {
+    mocks.importTasks.mockResolvedValue({
+      results: { successful: 1, failed: 0 },
+    });
+
+    renderDialog();
+    fireEvent.drop(dropZone(), { dataTransfer: { files: [jsonFile()] } });
+
+    await vi.waitFor(() =>
+      expect(mocks.toast.success).toHaveBeenCalledWith(
+        "settings:tasksImportExport.importSuccess",
+        expect.anything(),
+      ),
+    );
+    expect(mocks.toast.dismiss).toHaveBeenCalledWith("loading-id");
+  });
+
+  it("dismisses the loading toast by its id after a failed import", async () => {
+    mocks.importTasks.mockRejectedValue(new Error("network"));
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    renderDialog();
+    fireEvent.drop(dropZone(), { dataTransfer: { files: [jsonFile()] } });
+
+    await vi.waitFor(() =>
+      expect(mocks.toast.error).toHaveBeenCalledWith(
+        "settings:tasksImportExport.importError",
+      ),
+    );
+    expect(mocks.toast.dismiss).toHaveBeenCalledWith("loading-id");
   });
 
   it("allows another import after a failed one", async () => {
