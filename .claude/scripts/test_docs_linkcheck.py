@@ -258,6 +258,47 @@ class DocsLinkcheckTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("missing.md", result.stdout)
 
+    def test_image_inside_a_link_is_checked(self):
+        self.write(B, "# B\n")
+        self.write(A, "# A\n\n[![alt](missing.png)](b.md)\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing.png", result.stdout)
+
+    def test_link_text_with_two_levels_of_brackets_is_checked(self):
+        self.write(A, "# A\n\nСм. [a [b [c]]](missing.md).\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing.md", result.stdout)
+
+    def test_escaped_backslash_before_a_bracket_keeps_the_link(self):
+        self.write(A, "# A\n\nСм. \\\\[x](missing.md).\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing.md", result.stdout)
+
+    def test_html_like_text_in_a_link_title_is_not_a_link(self):
+        self.write(B, "# B\n")
+        self.write(A, "# A\n\nСм. [x](b.md 'Example href=\"missing.md\"').\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_many_open_brackets_parse_fast(self):
+        import importlib.util
+        import time
+
+        spec = importlib.util.spec_from_file_location("docs_linkcheck_under_test", SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        start = time.monotonic()
+        self.assertEqual(module.markdown_links("[" * 20000), [])
+        self.assertEqual(module.markdown_links("[a](" * 10000), [])
+        self.assertLess(time.monotonic() - start, 1.0)
+
 
 if __name__ == "__main__":
     unittest.main()
