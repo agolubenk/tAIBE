@@ -13,14 +13,38 @@ import {
 } from "../../database/schema";
 import { publishEvent } from "../../events";
 import { runInBackground } from "../../events/in-flight";
-import { removeLabelFromGitea } from "../../plugins/gitea/utils/sync-label-to-gitea";
-import { removeLabelFromGitHub } from "../../plugins/github/utils/sync-label-to-github";
-import { removeLabelFromGitlab } from "../../plugins/gitlab/utils/sync-label-to-gitlab";
+import {
+  removeLabelFromGitea,
+  syncLabelToGitea,
+} from "../../plugins/gitea/utils/sync-label-to-gitea";
+import {
+  removeLabelFromGitHub,
+  syncLabelToGitHub,
+} from "../../plugins/github/utils/sync-label-to-github";
+import {
+  removeLabelFromGitlab,
+  syncLabelToGitlab,
+} from "../../plugins/gitlab/utils/sync-label-to-gitlab";
 import { assertAssignableUser } from "../../utils/assert-assignable-user";
 import { publishTaskMutation } from "./task-mutation-effects";
 import { getSubtaskParentProjects } from "../get-subtask-parent-projects";
 import { assertValidPriority } from "../validate-task-fields";
 import { bulkUpdateStatus } from "./bulk-update-status";
+
+async function syncLabelProviderLanes(
+  lanes: readonly (readonly (() => Promise<unknown>)[])[],
+) {
+  const runLane = async (jobs: readonly (() => Promise<unknown>)[]) => {
+    for (const job of jobs) {
+      try {
+        await job();
+      } catch (error) {
+        console.error("Failed to sync a label to an external provider:", error);
+      }
+    }
+  };
+  await Promise.all(lanes.map(runLane));
+}
 
 type BulkOperation =
   | "updateStatus"
@@ -282,34 +306,102 @@ async function bulkUpdateTasks({
         throw new HTTPException(404, { message: "Label not found" });
       }
 
+      if (label.deletionStartedAt) {
+        throw new HTTPException(409, {
+          message: "This label is being deleted",
+        });
+      }
+
       if (label.workspaceId && label.workspaceId !== workspaceId) {
         throw new HTTPException(400, {
           message: "Label and tasks must belong to the same workspace",
         });
       }
 
-      for (const task of tasks) {
-        const existingAssignment = await db.query.labelTable.findFirst({
-          where: and(
-            eq(labelTable.name, label.name),
-            eq(labelTable.taskId, task.id),
-          ),
-        });
+      const insertedRows = await db.transaction(async (tx) => {
+        const [currentLabel] = await tx
+          .select({
+            name: labelTable.name,
+            color: labelTable.color,
+            workspaceId: labelTable.workspaceId,
+            deletionStartedAt: labelTable.deletionStartedAt,
+          })
+          .from(labelTable)
+          .where(eq(labelTable.id, value))
+          .for("share");
 
-        if (!existingAssignment) {
-          await db
+        if (!currentLabel) {
+          throw new HTTPException(404, { message: "Label not found" });
+        }
+
+        if (currentLabel.deletionStartedAt) {
+          throw new HTTPException(409, {
+            message: "This label is being deleted",
+          });
+        }
+
+        if (
+          currentLabel.workspaceId &&
+          currentLabel.workspaceId !== workspaceId
+        ) {
+          throw new HTTPException(400, {
+            message: "Label and tasks must belong to the same workspace",
+          });
+        }
+
+        const inserted: {
+          label: { name: string; color: string };
+          task: (typeof tasks)[number];
+        }[] = [];
+        for (const task of tasks) {
+          const [row] = await tx
             .insert(labelTable)
             .values({
-              name: label.name,
-              color: label.color,
-              workspaceId: workspaceId,
+              name: currentLabel.name,
+              color: currentLabel.color,
+              workspaceId,
               taskId: task.id,
             })
             .onConflictDoNothing({
               target: [labelTable.taskId, labelTable.name],
+            })
+            .returning({
+              name: labelTable.name,
+              color: labelTable.color,
             });
-          updatedCount++;
+          if (row) inserted.push({ label: row, task });
+        }
+        return inserted;
+      });
 
+      updatedCount = insertedRows.length;
+
+      if (insertedRows.length) {
+        // One lane per provider keeps creation of a missing label serialized
+        // on the same destination; at most three external calls run at once.
+        const lanes = [
+          insertedRows.map(
+            ({ label: row, task }) =>
+              () =>
+                syncLabelToGitHub(task.id, row.name, row.color),
+          ),
+          insertedRows.map(
+            ({ label: row, task }) =>
+              () =>
+                syncLabelToGitea(task.id, row.name, row.color),
+          ),
+          insertedRows.map(
+            ({ label: row, task }) =>
+              () =>
+                syncLabelToGitlab(task.id, row.name, row.color),
+          ),
+        ];
+        runInBackground(
+          "Failed to sync bulk label assignment:",
+          syncLabelProviderLanes(lanes),
+        );
+
+        for (const { task } of insertedRows) {
           await publishEvent("task.label_assigned", {
             projectId: task.projectId,
             taskId: task.id,
