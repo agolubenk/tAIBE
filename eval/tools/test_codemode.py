@@ -349,6 +349,35 @@ class Recipe(unittest.TestCase):
         s = self.summary(body=body, comments=[])
         self.assertEqual(s["on_head"], {"release": "approve"})
 
+    def test_rerun_of_check_counts_only_latest(self):
+        rerun = [{"name": "dependency advisories (ratchet)", "workflowName": "Checks",
+                  "startedAt": "2026-12-31T09:00:00Z", "completedAt": "2026-12-31T09:02:00Z", "conclusion": "FAILURE"},
+                 {"name": "dependency advisories (ratchet)", "workflowName": "Checks",
+                  "startedAt": "2026-12-31T15:37:00Z", "completedAt": "2026-12-31T15:38:00Z", "conclusion": "SUCCESS"}]
+        s = self.summary(statusCheckRollup=rerun)
+        self.assertEqual(s["checks"], {"pass": ["dependency advisories (ratchet)"], "fail": [], "pending": []})
+        self.assertEqual(s["ci"], "ok")
+
+    def test_new_red_run_of_check_stays_failure(self):
+        rerun = [{"name": "dependency advisories (ratchet)", "workflowName": "Checks",
+                  "startedAt": "2026-12-31T09:00:00Z", "conclusion": "SUCCESS"},
+                 {"name": "dependency advisories (ratchet)", "workflowName": "Checks",
+                  "startedAt": "2026-12-31T15:37:00Z", "conclusion": "FAILURE"}]
+        s = self.summary(statusCheckRollup=rerun)
+        self.assertEqual(s["checks"], {"pass": [], "fail": ["dependency advisories (ratchet)"], "pending": []})
+        self.assertEqual(s["ci"], "failure")
+
+    def test_runs_of_different_checks_counted_separately(self):
+        rerun = [{"name": "checks-ci", "workflowName": "Checks",
+                  "startedAt": "2026-12-31T09:00:00Z", "conclusion": "FAILURE"},
+                 {"name": "checks-ci", "workflowName": "Checks",
+                  "startedAt": "2026-12-31T15:37:00Z", "conclusion": "SUCCESS"},
+                 {"name": "eval-ci", "workflowName": "Checks",
+                  "startedAt": "2026-12-31T09:00:00Z", "conclusion": "FAILURE"}]
+        s = self.summary(statusCheckRollup=rerun)
+        self.assertEqual(s["checks"], {"pass": ["checks-ci"], "fail": ["eval-ci"], "pending": []})
+        self.assertEqual(s["ci"], "failure")
+
     def test_many_checks_and_lenses_still_capped(self):
         many = [{"name": f"job-{i}-" + "х" * 30, "conclusion": "FAILURE"} for i in range(40)]
         text = out.cap(pr.render(self.summary(statusCheckRollup=many, title="т" * 300)))
