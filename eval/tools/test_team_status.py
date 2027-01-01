@@ -23,6 +23,7 @@ import team_status as TS  # noqa: E402
 from test_lineage import ST, TERMINAL, Base, FakeSys, P, clean_env  # noqa: E402
 
 NOW = 1.8e9  # часы FakeSys: startedAt/updatedAt в sessions/*.json — мс от эпохи
+INSTANCES = os.path.join(HERE, "..", "..", "instances")
 
 class TeamSys(FakeSys):
     def __init__(self, procs, env=None, launchctl=None):
@@ -76,6 +77,13 @@ class LiveRoleTest(Roles):
         self.assertIn("pid 702", out)
         rc, out, _ = self.run_main("live", "--role", "coord", "--cwd", str(self.root), "--product", "hr-helper")
         self.assertIn("pid 701", out)
+
+    @unittest.skipUnless(os.path.isdir(INSTANCES), "нет instances/ — выгрузка только eval")
+    def test_an_unknown_product_key_is_an_error_not_zero_roles(self):  # SE-265
+        """Ключ продукта не из instances/ (путь, опечатка) — сбой чтения, а не «ролей нет»: иначе ложный пункт."""
+        self.sess(701, "r.a1", "coord")
+        with self.assertRaises(ValueError):
+            TS.role_rows(self.sx(), str(self.root), "/x/HR_Helper-v2")
 
     def test_youngest_without_successor_wins(self):
         self.sess(701, "r.a1.b2.c3.d4", "coord", age_h=30)   # длинная старая линия Координатора

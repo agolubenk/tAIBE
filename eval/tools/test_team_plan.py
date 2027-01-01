@@ -450,6 +450,14 @@ class KeepTest(Base):
         self.assertTrue(self.keep("taibe", "plan")[0])  # пауза — не открывать новые, смена роли — не новая
 
 
+class LiveSetTest(unittest.TestCase):
+    @unittest.skipUnless(os.path.isdir(os.path.join(Path(__file__).resolve().parents[2], "instances")),
+                         "нет instances/ — выгрузка только eval")
+    def test_a_product_key_unknown_to_instances_is_unread_not_zero_roles(self):  # SE-265
+        """Ключ не из instances/ (путь, опечатка) — продукт в bad: «не удалось проверить», а не «живых ролей нет»."""
+        self.assertEqual(TP.live_set({"HR_Helper-v2": "/x/HR_Helper-v2"}), (set(), {"HR_Helper-v2"}))
+
+
 class LimitTest(unittest.TestCase):
     def test_past_limit_ignored(self):
         with tempfile.TemporaryDirectory() as d:
