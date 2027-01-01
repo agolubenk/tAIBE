@@ -178,6 +178,51 @@
   function cmdHtml(text: any): string {
     return '<div class="cmd"><pre><code>' + esc(text) + '</code></pre><button class="copy" type="button">Копировать</button></div>';
   }
+  // Возраст снимка состояния: «3 ч назад», «2 дн назад»; null — дата не разобрана.
+  function hoursAgo(at: any): number | null {
+    var t = Date.parse(String(at || ''));
+    if (!isFinite(t)) return null;
+    return Math.max(0, (Date.now() - t) / 3600000);
+  }
+  function agoLabel(h: number): string {
+    if (h < 1) return Math.max(1, Math.round(h * 60)) + ' мин назад';
+    if (h < 24) return Math.round(h) + ' ч назад';
+    return Math.round(h / 24) + ' дн назад';
+  }
+  // Снимок состояния пункта (state): ключ → значение с тоном и подсказкой. Снимок старше 12 ч притухает и получает
+  // метку «снимок устарел» — цифры на нём уже не про сейчас.
+  function stateHtml(it: any): string {
+    var s = it.state;
+    if (!s || !Array.isArray(s.rows) || !s.rows.length) return '';
+    var h = hoursAgo(s.at), stale = h !== null && h >= 12;
+    var when = s.at ? fmtDT(new Date(String(s.at))) : '';
+    var rows = s.rows.map(function (r: any) {
+      var tone = r.tone === 'ok' || r.tone === 'warn' || r.tone === 'bad' ? ' ' + r.tone : '';
+      return '<div class="state-row"><div class="state-k">' + esc(String(r.k || '')) + '</div><div class="state-v">' +
+        '<span class="state-val' + tone + '">' + esc(String(r.v || '')) + '</span>' +
+        (r.hint ? '<span class="state-hint">' + esc(String(r.hint)) + '</span>' : '') + '</div></div>';
+    }).join('');
+    var right = (when ? 'снимок ' + esc(when) : '') + (h !== null ? (when ? ' · ' : '') + esc(agoLabel(h)) : '');
+    return '<div class="state' + (stale ? ' is-stale' : '') + '">' +
+      '<div class="state-head"><b>' + (when ? 'Состояние на ' + esc(when) : 'Состояние') + '</b>' +
+      '<span>' + right + (stale ? ' <span class="state-stale">снимок устарел</span>' : '') + '</span></div>' +
+      '<div class="state-rows">' + rows + '</div></div>';
+  }
+  // Шаги пункта (steps + stepsDone): список с галочками сделанного и полоской прогресса.
+  function stepsHtml(it: any): string {
+    var list = it.steps;
+    if (!Array.isArray(list) || !list.length) return '';
+    var done = Array.isArray(it.stepsDone) ? it.stepsDone : [];
+    var isDone = function (i: number) { return done.indexOf(i) >= 0; };
+    var n = 0;
+    for (var i = 0; i < list.length; i++) if (isDone(i)) n++;
+    var pct = Math.round(n / list.length * 100);
+    var items = list.map(function (t: any, i: number) {
+      return '<li' + (isDone(i) ? ' class="done"' : '') + '><span class="box" aria-hidden="true">✓</span><span class="txt">' + esc(String(t)) + '</span></li>';
+    }).join('');
+    return '<div class="steps"><div class="steps-head"><b>Шаги · ' + n + ' из ' + list.length + '</b><span>' + pct + '%</span></div>' +
+      '<div class="bar"><i style="width:' + pct + '%"></i></div><ol>' + items + '</ol></div>';
+  }
   // Мини-кнопки карточки: копирование id/ссылки с коротким подтверждением на самой кнопке.
   function copyText(text: any, btn: any): void {
     var ok = function () {
@@ -315,13 +360,20 @@
     var lab = LABELS[it.kind];
     var allChips = (it.chips || []).slice();
     if (it.scheduledAt) allChips.push(['⏳ ждёт до ' + fmtDT(new Date(it.scheduledAt)), 'wait']);
+    // Залежавшийся пункт: без ответа больше суток — метка «висит N дн» (по added), чтобы старое было видно сразу.
+    var addedMs = Date.parse(String(it.added || ''));
+    if (isFinite(addedMs) && !isDone(it, state[it.id] || {})) {
+      var ageH = (Date.now() - addedMs) / 3600000;
+      if (ageH >= 24) allChips.push(['висит ' + Math.round(ageH / 24) + ' дн', 'wait']);
+    }
+    var stateStepsHtml = stateHtml(it) + stepsHtml(it);
     // «от: …» — на третьем уровне справа; остальные метки — рядом с разделом на первом уровне. Оба набора —
     // внутри .chips, их читает бот очереди.
     var srcChips = allChips.filter(function (c: any) { return /^от: /.test(c[0]); });
     var statusChips = allChips.filter(function (c: any) { return !/^от: /.test(c[0]); });
     var chipsHtml = statusChips.map(chipHtml).join('');
     var srcHtml = srcChips.map(chipHtml).join('');
-    var body = (it.body || '') + (it.cmd ? cmdHtml(it.cmd) : '') + (it.after || '') + (it.cmd2 ? cmdHtml(it.cmd2) : '') + (it.after2 || '');
+    var body = stateStepsHtml + (it.body || '') + (it.cmd ? cmdHtml(it.cmd) : '') + (it.after || '') + (it.cmd2 ? cmdHtml(it.cmd2) : '') + (it.after2 || '');
     var protosHtml = (it.prototypes || []).map(function (p: any) {
       return '<a class="proto-btn" href="' + esc(p.href) + '" target="_blank" rel="noopener" data-proto="' + esc(p.href) + '" data-proto-title="' + esc(p.text || it.title) + '">' +
         '<svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>' +

@@ -322,6 +322,24 @@ describe("API integration: batch close_task (TB-108)", () => {
     expect(twice.body.message).toContain("approval_pending");
   });
 
+  // R-100 (TB-45): a permanent question keeps its status, so the «да» would
+  // come back «закрыто 0 из N». Refuse the request before the owner sees it.
+  it("refuses a permanent question before asking the owner", async () => {
+    const forest = await createForest();
+    const card = await addTask(forest.project.id, "Permanent");
+    if (!card) throw new Error("tasks");
+    await db.insert(schema.cardMetaTable).values({
+      taskId: card.id,
+      workspaceId: forest.workspace.id,
+      permanence: "periodic",
+      updatedBy: "test",
+    });
+
+    const refused = await askBatch(forest, [card.id]);
+    expect(refused.status).toBe(400);
+    expect(refused.body.message).toContain("permanent_periodic");
+  });
+
   // Control lens on #160: the limits are checked on real cards, so the 400
   // comes from the limit and not from «not_found».
   it("takes 250 cards in a batch and 20 in a grant, not one more", async () => {

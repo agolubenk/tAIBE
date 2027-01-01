@@ -116,6 +116,20 @@ const itemSchema = z
     // Подписи и подсказки хранятся целиком, страница сама обрезает при показе (label 120, hint 60, метка 40).
     options: z.array(z.object({ id: z.string().regex(/^[A-Za-z0-9_-]{1,40}$/), label: z.string().max(300), hint: z.string().max(300).optional() })).max(5).optional(),
     chips: z.array(z.array(z.string().max(200)).min(1).max(2)).max(8).optional(),
+    // Снимок состояния пункта (kind: check): «ключ → значение» с тоном и подсказкой. Страница рисует таблицу и
+    // метит снимок устаревшим, если at старше 12 часов (page-items.ts, stateHtml).
+    state: z.object({
+      at: z.string().max(40),
+      rows: z.array(z.object({
+        k: z.string().min(1).max(80),
+        v: z.string().max(200),
+        tone: z.enum(['ok', 'warn', 'bad']).optional(),
+        hint: z.string().max(300).optional(),
+      })).min(1).max(12),
+    }).strict().optional(),
+    // Шаги пункта: что делать; stepsDone — индексы уже сделанных шагов (страница показывает «N из M» и полоску).
+    steps: z.array(z.string().min(1).max(300)).min(1).max(12).optional(),
+    stepsDone: z.array(z.number().int().min(0).max(11)).max(12).optional(),
     links: z.array(httpsLink).max(40).optional(),
     // Grilling-карточка: заранее подготовленные прототипы и примеры. Страница открывает их в модальном окне с iframe.
     prototypes: z.array(httpsLink).max(20).optional(),

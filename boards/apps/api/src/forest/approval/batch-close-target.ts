@@ -1,4 +1,4 @@
-import { and, eq, gte, inArray, or, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull, or, sql } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import db from "../../database";
 import {
@@ -153,6 +153,25 @@ export async function batchCloseTarget(
         )
     ).map((row) => row.taskId),
   );
+  // R-100 (TB-45): a permanent question keeps its status — the server refuses
+  // a closing of such a card at the «да» step, so the owner would confirm a
+  // request that cannot be applied. Refuse it before asking.
+  const permanent = new Map(
+    (
+      await db
+        .select({
+          taskId: cardMetaTable.taskId,
+          permanence: cardMetaTable.permanence,
+        })
+        .from(cardMetaTable)
+        .where(
+          and(
+            inArray(cardMetaTable.taskId, ids),
+            isNotNull(cardMetaTable.permanence),
+          ),
+        )
+    ).map((row) => [row.taskId, row.permanence]),
+  );
   const pending = await pendingCloseIds(workspaceId, ids);
 
   const problems = new Map<string, string[]>();
@@ -177,6 +196,8 @@ export async function batchCloseTarget(
       refuse("already_closed", key);
     } else if (halfBaked.has(id)) {
       refuse("half_baked", key);
+    } else if (permanent.has(id)) {
+      refuse(`permanent_${permanent.get(id)}`, key);
     } else if (pending.has(id)) {
       refuse("approval_pending", key);
     } else {
