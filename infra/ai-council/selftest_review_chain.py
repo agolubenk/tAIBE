@@ -367,14 +367,15 @@ def _opencode_model(check, tmp: Path) -> None:
     bin_dir.mkdir()
     oc = bin_dir / "opencode"
     oc.write_text('#!/usr/bin/env bash\nif [ "$1" = models ]; then\n'
+                  '  [ -n "${OC_STUB_HANG:-}" ] && exec sleep 30\n'
                   '  printf "opencode-go/glm-5.3\\nopencode-go/other\\n"\nfi\nexit 0\n')
     oc.chmod(0o755)
 
-    def chain(model):
+    def chain(model, extra=None):
         calls.write_text("")
         env = {k: v for k, v in os.environ.items() if k != "TAIBE_HOST_ROOT"}
         env.update(REVIEW_CHAIN_FORCE="opencode", REVIEW_INKLING="0", TAIBE_HOST_ROOT="/env/host",
-                   OPENCODE_REVIEW_MODEL=model, PATH=f"{bin_dir}:{env.get('PATH', '')}")
+                   OPENCODE_REVIEW_MODEL=model, PATH=f"{bin_dir}:{env.get('PATH', '')}", **(extra or {}))
         p = subprocess.run(["bash", str(root / "infra/ai-council/review_chain.sh"), "1", str(tmp / "model.json")],
                            capture_output=True, text=True, env=env, cwd="/", timeout=30)
         return p.returncode, p.stderr, calls.read_text().split()
@@ -387,6 +388,13 @@ def _opencode_model(check, tmp: Path) -> None:
     check("OPS-171: доступная модель из окружения используется как раньше — без предупреждения",
           code == 0 and "opencode-go/other" in argv and "нет в opencode models" not in err,
           f"{code} {err} {argv}")
+    import time
+    began = time.monotonic()
+    code, err, argv = chain("opencode-go/other", {"OPENCODE_MODELS_TIMEOUT": "1", "OC_STUB_HANG": "1"})
+    elapsed = time.monotonic() - began
+    check("OPS-171: opencode models повис — список не ждём дольше потолка, модель из окружения идёт как есть",
+          code == 0 and elapsed < 10 and "opencode-go/other" in argv and "нет в opencode models" not in err,
+          f"{code} {elapsed:.1f} {err} {argv}")
 
 
 def _timeouts(check, gr) -> None:
