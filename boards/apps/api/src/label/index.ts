@@ -202,7 +202,7 @@ const updateLabelRoute = createRoute({
   responses: {
     200: jsonResponse("Label updated successfully", labelSchema),
     409: errorResponse(
-      "The workspace label is being deleted, or a caller with a token sent [REDACTED:kind] markers that do not match the stored name",
+      "The label is being deleted, a caller with a token sent [REDACTED:kind] markers that do not match the stored name, or another label already has the new name in the workspace or on one of its tasks",
     ),
     400: errorResponse("Invalid body"),
     403: errorResponse(

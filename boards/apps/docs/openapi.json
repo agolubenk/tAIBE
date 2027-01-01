@@ -21940,7 +21940,7 @@
             }
           },
           "409": {
-            "description": "The workspace label is being deleted, or a caller with a token sent [REDACTED:kind] markers that do not match the stored name",
+            "description": "The label is being deleted, a caller with a token sent [REDACTED:kind] markers that do not match the stored name, or another label already has the new name in the workspace or on one of its tasks",
             "content": {
               "application/json": {
                 "schema": {
