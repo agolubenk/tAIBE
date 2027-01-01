@@ -2,6 +2,7 @@
 """SE-258: a failure on one product of the night keeps what the night did for the others — the state, the queue and
 the report — so the next night neither judges the same artifact again nor opens a second revert.
 Run: python3 -I -m unittest discover -s eval/evolve -p 'test_*.py'"""
+import argparse
 import json
 import os
 import sys
@@ -93,6 +94,41 @@ class TargetFailureTest(unittest.TestCase):
         self.assertIn('git rev-parse', steps.load_json('runs/latest.json', {})['targets']['taibe'].get('error', ''))
         self.assertEqual(steps.load_json('state.json', {}), saved)
         self.assertEqual(steps.load_json('queue.json', []), queue)
+
+    def test_failure_after_a_verdict_keeps_the_verdict_in_the_report(self):
+        """SE-263: publish checks the new verdict lines against the report, so a written one must be in it."""
+        with mock.patch.object(daily, 'weak_on_cases', side_effect=RuntimeError('disk full')):
+            self.run_night(target='taibe')
+        t = steps.load_json('runs/latest.json', {})['targets']['taibe']
+        self.assertIn('disk full', t['error'])
+        self.assertEqual([v['id'] for v in self.lines()], [v.get('id') for v in t.get('judged', [])])
+        self.assertEqual([(v.get('pr'), v.get('target')) for v in t.get('judged', [])], [('PR', 'taibe')])
+
+    def test_a_broken_cases_file_fails_its_product_only(self):
+        """`ab.load_cases` raises SystemExit on a bad line: the night ends with a report, not with the process."""
+        with mock.patch.object(daily, 'judge', side_effect=SystemExit('ab: x.jsonl:3 needs task and expect')), \
+                mock.patch.object(daily.g, 'fetch', side_effect=RuntimeError('no answer')):
+            try:
+                self.run_night()
+            except SystemExit:
+                pass
+        targets = steps.load_json('runs/latest.json', {}).get('targets', {})
+        self.assertIn('needs task and expect', targets.get('taibe', {}).get('error', ''))
+        self.assertIn('no answer', targets.get('hr', {}).get('error', ''))
+
+    def test_a_step_that_exits_does_not_stop_the_cycle(self):
+        ran = []
+        with mock.patch.object(daily, 'cmd_run', mock.Mock(side_effect=SystemExit('bad cases'), __name__='cmd_run')), \
+                mock.patch.object(daily.session, 'cmd_session', lambda a: ran.append('session')), \
+                mock.patch.object(daily.session, 'cmd_publish', lambda a: ran.append('publish')), \
+                mock.patch.object(daily, 'cmd_merge', lambda a: ran.append('merge')), \
+                mock.patch.object(daily.resources, 'wait_for_heavy', lambda log: True), \
+                mock.patch.object(daily, 'STATE_DIR', self.state):
+            try:
+                daily.cmd_cycle(argparse.Namespace(force=True, lock_fd=None))
+            except SystemExit:
+                pass
+        self.assertEqual(ran, ['session', 'publish', 'merge'])
 
     def test_dry_run_saves_nothing(self):
         self.run_night('--dry-run')
