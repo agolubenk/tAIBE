@@ -31,15 +31,11 @@ import { getSubtaskParentProjects } from "../get-subtask-parent-projects";
 import { assertValidPriority } from "../validate-task-fields";
 import { bulkUpdateStatus } from "./bulk-update-status";
 
-const MAX_LABEL_SYNC_IN_FLIGHT = 4;
-
-async function syncLabelsWithBoundedConcurrency(
-  jobs: readonly (() => Promise<unknown>)[],
+async function syncLabelProviderLanes(
+  lanes: readonly (readonly (() => Promise<unknown>)[])[],
 ) {
-  let next = 0;
-  const run = async () => {
-    while (next < jobs.length) {
-      const job = jobs[next++]!;
+  const runLane = async (jobs: readonly (() => Promise<unknown>)[]) => {
+    for (const job of jobs) {
       try {
         await job();
       } catch (error) {
@@ -47,12 +43,7 @@ async function syncLabelsWithBoundedConcurrency(
       }
     }
   };
-  await Promise.all(
-    Array.from(
-      { length: Math.min(MAX_LABEL_SYNC_IN_FLIGHT, jobs.length) },
-      run,
-    ),
-  );
+  await Promise.all(lanes.map(runLane));
 }
 
 type BulkOperation =
@@ -386,14 +377,28 @@ async function bulkUpdateTasks({
       updatedCount = insertedRows.length;
 
       if (insertedRows.length) {
-        const jobs = insertedRows.flatMap(({ label: row, task }) => [
-          () => syncLabelToGitHub(task.id, row.name, row.color),
-          () => syncLabelToGitea(task.id, row.name, row.color),
-          () => syncLabelToGitlab(task.id, row.name, row.color),
-        ]);
+        // One lane per provider keeps creation of a missing label serialized
+        // on the same destination; at most three external calls run at once.
+        const lanes = [
+          insertedRows.map(
+            ({ label: row, task }) =>
+              () =>
+                syncLabelToGitHub(task.id, row.name, row.color),
+          ),
+          insertedRows.map(
+            ({ label: row, task }) =>
+              () =>
+                syncLabelToGitea(task.id, row.name, row.color),
+          ),
+          insertedRows.map(
+            ({ label: row, task }) =>
+              () =>
+                syncLabelToGitlab(task.id, row.name, row.color),
+          ),
+        ];
         runInBackground(
           "Failed to sync bulk label assignment:",
-          syncLabelsWithBoundedConcurrency(jobs),
+          syncLabelProviderLanes(lanes),
         );
 
         for (const { task } of insertedRows) {
