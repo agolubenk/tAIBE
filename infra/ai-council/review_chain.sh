@@ -95,7 +95,18 @@ if [[ "${REVIEW_CHAIN_FORCE:-}" != glm ]]; then
   if [[ -s "$out" ]]; then
     resume=(--resume "$out")
   fi
-  review opencode "${OPENCODE_REVIEW_MODEL:-}" ${resume[@]+"${resume[@]}"} "$@"
+  # OPS-171: модель из окружения могли снять — её нет в `opencode models`. Такой шаг падает на каждом PR, поэтому
+  # предупреждаем и берём модель по умолчанию (та же, что в glm_pr_review.py). Список не получен — модель как есть.
+  oc_model="${OPENCODE_REVIEW_MODEL:-}"
+  oc_default="opencode-go/glm-5.3"
+  if [[ -n "$oc_model" ]]; then
+    oc_models="$(NO_COLOR=1 opencode models 2>/dev/null | tr -d '\r')"
+    if [[ -n "$oc_models" ]] && ! grep -Fxq -- "$oc_model" <<<"$oc_models"; then
+      echo "review_chain: модели $oc_model нет в opencode models — беру $oc_default" >&2
+      oc_model="$oc_default"
+    fi
+  fi
+  review opencode "$oc_model" ${resume[@]+"${resume[@]}"} "$@"
   rc=$?
   if [[ $rc -eq 0 ]]; then
     exit 0

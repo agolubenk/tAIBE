@@ -353,6 +353,42 @@ def _host(check, tmp: Path) -> None:
           len(runs_batch) == 1 and "--peak-ok" not in runs_batch[0] and "--peak-ok" in runs[0], f"{runs_batch} {runs}")
 
 
+def _opencode_model(check, tmp: Path) -> None:
+    """OPS-171: снятая модель в OPENCODE_REVIEW_MODEL не останавливает цепочку — предупреждение и умолчание."""
+    import os
+    import shutil
+    root = tmp / "chain-model"
+    (root / "infra/ai-council").mkdir(parents=True)
+    shutil.copy(Path(__file__).with_name("review_chain.sh"), root / "infra/ai-council")
+    calls = tmp / "model-calls.txt"
+    (root / "infra/ai-council/glm_pr_review.py").write_text(
+        f"import sys\nopen({str(calls)!r}, 'a').write(' '.join(sys.argv[1:]) + '\\n')\n")
+    bin_dir = tmp / "oc-bin"
+    bin_dir.mkdir()
+    oc = bin_dir / "opencode"
+    oc.write_text('#!/usr/bin/env bash\nif [ "$1" = models ]; then\n'
+                  '  printf "opencode-go/glm-5.3\\nopencode-go/other\\n"\nfi\nexit 0\n')
+    oc.chmod(0o755)
+
+    def chain(model):
+        calls.write_text("")
+        env = {k: v for k, v in os.environ.items() if k != "TAIBE_HOST_ROOT"}
+        env.update(REVIEW_CHAIN_FORCE="opencode", REVIEW_INKLING="0", TAIBE_HOST_ROOT="/env/host",
+                   OPENCODE_REVIEW_MODEL=model, PATH=f"{bin_dir}:{env.get('PATH', '')}")
+        p = subprocess.run(["bash", str(root / "infra/ai-council/review_chain.sh"), "1", str(tmp / "model.json")],
+                           capture_output=True, text=True, env=env, cwd="/", timeout=30)
+        return p.returncode, p.stderr, calls.read_text().split()
+
+    code, err, argv = chain("opencode-go/beam-free")
+    check("OPS-171: модели нет в opencode models — предупреждение с её именем и вызов с моделью по умолчанию",
+          code == 0 and "opencode-go/beam-free" in err and "opencode-go/glm-5.3" in argv
+          and "opencode-go/beam-free" not in argv, f"{code} {err} {argv}")
+    code, err, argv = chain("opencode-go/other")
+    check("OPS-171: доступная модель из окружения используется как раньше — без предупреждения",
+          code == 0 and "opencode-go/other" in argv and "нет в opencode models" not in err,
+          f"{code} {err} {argv}")
+
+
 def _timeouts(check, gr) -> None:
     import opencode_client as oc
     t = {b: gr._parse_args(["1", "o.json", "--backend", b]).attempt_timeout for b in ("glm", "opencode")}
@@ -372,4 +408,5 @@ def run(tmp: Path, check) -> None:
     _fair_queue(check, tmp)
     _fifo_three(check, tmp)
     _host(check, tmp)
+    _opencode_model(check, tmp)
     _timeouts(check, gr)
