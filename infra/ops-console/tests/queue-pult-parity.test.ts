@@ -380,6 +380,34 @@ describe('«Пульт»: клавиатура карточки и цвета', 
     expect(clientJs).toContain('keepScroll')
   })
 
+  it('порядок «Пульта» — как в классике: от старых к новым, выполненные после открытых', () => {
+    const m = clientJs.match(/function orderedVisible\(vis\)\{[\s\S]*?\n  \}/)
+    expect(m).toBeTruthy()
+    const state = { order: 'sections' }
+    const KINDS = [{ id: 'decision' }, { id: 'merge' }, { id: 'server' }, { id: 'check' }, { id: 'inbox' }]
+    const done = () => false
+    const orderedVisible = new Function('state', 'KINDS', 'done', m![0] + '; return orderedVisible')(
+      state, KINDS, done,
+    ) as (items: Array<Record<string, unknown>>) => Array<{ id: string }>
+    const items = [
+      { id: 'b', kind: 'check', state: 'open', added: '2026-12-30', createdAt: 2 },
+      { id: 'a', kind: 'check', state: 'open', added: '2026-12-30', createdAt: 1 },
+      { id: 'old', kind: 'check', state: 'open', added: '2026-12-27', createdAt: 5 },
+      { id: 'done', kind: 'check', state: 'done', added: '2026-10-01', createdAt: 1 },
+      { id: 'no-date', kind: 'check', state: 'open', createdAt: 9 },
+      { id: 'permit', kind: 'permit', state: 'open', added: '2026-12-28', createdAt: 1 },
+      { id: 'prompt', kind: 'prompt', state: 'open', added: '2026-12-28', createdAt: 2 },
+    ]
+    expect(orderedVisible(items).map((x) => x.id)).toEqual(['no-date', 'old', 'a', 'b', 'done', 'permit', 'prompt'])
+    state.order = 'queue'
+    expect(orderedVisible(items).map((x) => x.id)).toEqual(['no-date', 'old', 'permit', 'prompt', 'a', 'b', 'done'])
+  })
+
+  it('после ответа фокус идёт на следующий открытый пункт, а не на предыдущий', () => {
+    expect(clientJs).toContain('nextQueueItem(it, orderBefore)')
+    expect(clientJs).toContain('var orderBefore = orderedVisible(visible())')
+  })
+
   it('сверка PR с GitHub: кнопка, запрос к api.github.com, чипы «влито/ещё нет»', () => {
     expect(clientJs).toContain('sverkaRun')
     expect(clientJs).toContain('sverka-btn')
