@@ -10,6 +10,10 @@ on:
     paths:
       - "infra/queue-rust/**"
       - ".github/workflows/queue-rust-image.yml"
+  pull_request:
+    paths:
+      - "infra/queue-rust/**"
+      - ".github/workflows/queue-rust-image.yml"
   workflow_dispatch:
 
 permissions:

@@ -207,6 +207,23 @@ test('/v1/models: пулы, локальные модели (без эмбедд
   for (const id of ['auto', 'free', 'cascade', 'duo', 'local/loc:8k', 'local/auto', 'local/code', 'local/fast']) assert.ok(ids.includes(id), id)
 })
 
+test('/stats: ключи замаскированы, очереди и счётчики на месте', async () => {
+  await fetch(`${base}/v1/models`, { headers: { Authorization: `Bearer ${TOKEN}` } })
+  const r = await fetch(`${base}/stats`, { headers: { Authorization: `Bearer ${TOKEN}` } })
+  assert.equal(r.status, 200)
+  const s = await r.json()
+  assert.equal(s.strategy, 'priority')
+  assert.equal(typeof s.uptimeS, 'number')
+  assert.deepEqual(s.keys.map((k) => k.id), ['or1', 'or2'])
+  for (const k of s.keys) assert.equal(k.masked, '…', 'короткие ключи не раскрываются в /stats')
+  assert.doesNotMatch(JSON.stringify(s), /"k1"|"k2"/)
+  for (const q of ['remoteActive', 'remoteWaiting', 'localActive', 'localWaiting']) assert.equal(typeof s.queue[q], 'number', q)
+  for (const n of ['ok', 'failed', 'attempts', 'localFallbacks', 'aborted']) assert.equal(typeof s.counters[n], 'number', n)
+  assert.equal(typeof s.aliases, 'object')
+  assert.ok(s.catalog.models >= 1, 'каталог моделей учтён')
+  assert.equal(typeof s.local.loaded, 'object')
+})
+
 test('cascade: OpenRouter лежит (5xx) → запрос подхватывает GLM-контур', async () => {
   // Отдельный инстанс шлюза: «мёртвый» OpenRouter (503 на всё) и живой фейковый Z.AI.
   const deadOr = createServer((req, res) => {

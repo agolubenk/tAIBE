@@ -80,6 +80,25 @@ test('pruneAudit удаляет строки старше срока и биты
   assert.equal(pruneAudit(join(dir, 'нет-файла'), { retentionDays: 30, now: () => now }), 0)
 })
 
+test('auditLogger чистит по сроку фоном — без перезапуска, свежие строки остаются', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gw-audit-timer-'))
+  const file = join(dir, 'audit.jsonl')
+  const now = 1_800_000_000_000
+  const log = auditLogger(file, { retentionDays: 30, now: () => now, pruneEveryMs: 20 })
+  try {
+    log.write({ task: 'fresh' })
+    appendFileSync(file, `${JSON.stringify({ ts: new Date(now - 40 * DAY_MS).toISOString(), task: 'old' })}\n`)
+    const deadline = Date.now() + 3_000
+    while (Date.now() < deadline && readFileSync(file, 'utf8').includes('"old"')) {
+      await new Promise((r) => setTimeout(r, 20))
+    }
+    const rows = readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+    assert.deepEqual(rows.map((r) => r.task), ['fresh'])
+  } finally {
+    log.close()
+  }
+})
+
 test('auditLogger чистит по сроку на старте, ротирует по размеру и пишет ts', () => {
   const dir = mkdtempSync(join(tmpdir(), 'gw-audit-log-'))
   const file = join(dir, 'audit.jsonl')
