@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   isWorkspaceScoped,
+  parseApiKeyMetadata,
   parseApiKeyWorkspaceScope,
   scopeAllowsWorkspace,
 } from "./api-key-workspace-scope";
@@ -61,5 +62,30 @@ describe("scopeAllowsWorkspace", () => {
     expect(scopeAllowsWorkspace({ kind: "invalid" }, "ws-a")).toBe(false);
     expect(scopeAllowsWorkspace({ kind: "invalid" }, "")).toBe(false);
     expect(isWorkspaceScoped({ kind: "invalid" })).toBe(true);
+  });
+});
+
+describe("parseApiKeyMetadata", () => {
+  it("hands stored and double-stringified metadata back as an object", () => {
+    const stored = JSON.stringify({ workspaceId: "ws-a" });
+    expect(parseApiKeyMetadata(stored)).toEqual({ workspaceId: "ws-a" });
+    expect(parseApiKeyMetadata(JSON.stringify(stored))).toEqual({
+      workspaceId: "ws-a",
+    });
+  });
+
+  it("returns null instead of throwing on unreadable or non-object metadata", () => {
+    for (const metadata of [
+      null,
+      undefined,
+      "",
+      "{not json",
+      "[]",
+      "42",
+      '"text"',
+      "null",
+    ]) {
+      expect(parseApiKeyMetadata(metadata), String(metadata)).toBeNull();
+    }
   });
 });

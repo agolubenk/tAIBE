@@ -14,7 +14,10 @@ import db, { schema } from "../database";
 import { evaluateApiKeyUsage } from "./api-key-usage";
 import { parsePermissions } from "./parse-permissions";
 import { parseApiKeyAccess } from "./api-key-access";
-import { parseApiKeyWorkspaceScope } from "./api-key-workspace-scope";
+import {
+  parseApiKeyMetadata,
+  parseApiKeyWorkspaceScope,
+} from "./api-key-workspace-scope";
 import { notBannedCondition } from "./user-ban";
 
 async function hashApiKey(key: string): Promise<string> {
@@ -187,9 +190,7 @@ export async function verifyApiKey(
         requestCount,
         remaining,
         lastRequest: now,
-        metadata: apiKey.metadata
-          ? (JSON.parse(apiKey.metadata) as Record<string, unknown>)
-          : null,
+        metadata: parseApiKeyMetadata(apiKey.metadata),
         workspaceScope: parseApiKeyWorkspaceScope(apiKey.metadata),
         access: parseApiKeyAccess(apiKey.metadata),
         agent: keyAgent(row),

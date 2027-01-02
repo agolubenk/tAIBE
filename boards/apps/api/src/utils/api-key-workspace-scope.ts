@@ -27,6 +27,20 @@ export function decodeApiKeyMetadata(
   return { ok: true, value };
 }
 
+// The metadata handed to callers as a plain object. Unreadable stored metadata
+// is null here, not a thrown parse, so a key with bad metadata still reaches
+// the scope guard and fails closed with 403.
+export function parseApiKeyMetadata(
+  raw: unknown,
+): Record<string, unknown> | null {
+  const decoded = decodeApiKeyMetadata(raw);
+  if (!decoded.ok) return null;
+  const { value } = decoded;
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
 export function parseApiKeyWorkspaceScope(
   metadata: unknown,
 ): ApiKeyWorkspaceScope {
