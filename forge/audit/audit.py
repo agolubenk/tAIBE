@@ -26,10 +26,10 @@ import threading
 import time
 from datetime import datetime, timezone
 
-_FORGE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if _FORGE_DIR not in sys.path:
-    sys.path.insert(0, _FORGE_DIR)
-from forge_cli import cli_main  # noqa: E402
+_COMMON_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "common")
+if _COMMON_DIR not in sys.path:
+    sys.path.insert(0, _COMMON_DIR)
+from cli import cli_main  # noqa: E402
 
 MAX_FIELD = 255
 MAX_SESSION = 200
