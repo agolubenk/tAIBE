@@ -3,11 +3,11 @@ import { HTTPException } from "hono/http-exception";
 import db from "../../database";
 import { columnTable, taskTable } from "../../database/schema";
 import { publishEvent } from "../../events";
-import { assertStatusMayChange } from "../../forest/permanence/permanent-status";
 import { assertWipEnteringCountForWorkspace } from "../../forest/wip/wip-guard";
 import { raiseRelatedPriorities } from "../../forest/wip/raise-related";
 import { workspaceOfProject } from "../../forest/wip/wip-store";
 import { assertValidTaskStatus } from "../validate-task-fields";
+import { assertTaskStatusTransition } from "./closed-column-guard";
 import { getSubtaskParentProjects } from "../get-subtask-parent-projects";
 import { publishTaskMutation } from "./task-mutation-effects";
 
@@ -53,7 +53,7 @@ export async function bulkUpdateStatus({
       .orderBy(asc(taskTable.id))
       .for("update");
     const beforeById = new Map(before.map((task) => [task.id, task]));
-    await assertStatusMayChange(
+    await assertTaskStatusTransition(
       tx,
       before.map((task) => ({
         taskId: task.id,
@@ -74,25 +74,6 @@ export async function bulkUpdateStatus({
       }
       for (const [workspaceId, count] of enteringByWorkspace) {
         await assertWipEnteringCountForWorkspace(tx, workspaceId, count);
-      }
-    }
-    // Brevna guards (spec R-007, D-011): bulk moves obey the same rules —
-    // into closed only from done, and closed cards never move again.
-    if (value === "closed") {
-      const offender = before.find(
-        (task) => task.status !== "done" && task.status !== "closed",
-      );
-      if (offender) {
-        throw new HTTPException(409, {
-          message: "Брёвна принимают только из Done",
-        });
-      }
-    } else {
-      const offender = before.find((task) => task.status === "closed");
-      if (offender) {
-        throw new HTTPException(409, {
-          message: "Карточка в Брёвнах — терминальный статус",
-        });
       }
     }
     const result: Array<{

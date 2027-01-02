@@ -7,7 +7,7 @@ import {
   publishTaskMutation,
   recordTaskMutation,
 } from "../../task/controllers/task-mutation-effects";
-import { assertClosedColumnChange } from "../../task/controllers/closed-column-guard";
+import { assertTaskStatusTransition } from "../../task/controllers/closed-column-guard";
 import { withLockedTask } from "../../task/controllers/with-locked-task";
 import { assertValidTaskStatus } from "../../task/validate-task-fields";
 import { assertAssignableUser } from "../../utils/assert-assignable-user";
@@ -24,7 +24,6 @@ import {
   setHistoryActor,
   taskFields,
 } from "./history-fields";
-import { assertStatusMayChange } from "../permanence/permanent-status";
 
 export type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
@@ -34,7 +33,7 @@ async function projectColumn(
   restore: { status?: string; columnId?: string | null },
 ) {
   const [column] = await tx
-    .select({ id: columnTable.id })
+    .select({ id: columnTable.id, slug: columnTable.slug })
     .from(columnTable)
     .where(
       and(
@@ -75,15 +74,8 @@ export async function applyTaskRestore(
 
   // The column follows the status, as in kaneo's update; a column restored
   // alone counts only while it is still in the project.
-  if (restore.status !== undefined) {
+  if (restore.status !== undefined)
     await assertValidTaskStatus(restore.status, task.projectId, tx);
-    await assertStatusMayChange(tx, [
-      { taskId: task.id, from: task.status, to: restore.status },
-    ]);
-    // Brevna guards: a rollback restores a status like any edit, so a card
-    // never enters closed except from done and never leaves it.
-    assertClosedColumnChange(task.status, restore.status);
-  }
   const column =
     restore.status !== undefined || restore.columnId
       ? await projectColumn(tx, task.projectId, restore)
@@ -92,6 +84,19 @@ export async function applyTaskRestore(
     restore.status !== undefined || restore.columnId
       ? (column?.id ?? null)
       : restore.columnId;
+  // A rollback restores a status like any edit does, the column alone
+  // included (its slug names the status): the Brevna guards apply first.
+  const to = restore.status ?? column?.slug;
+  if (to !== undefined && task.status === "closed" && to !== "closed") {
+    throw new ForestError(
+      "history_conflict",
+      "откат недоступен: карточка в Брёвнах, статус не меняется",
+    );
+  }
+  if (to !== undefined)
+    await assertTaskStatusTransition(tx, [
+      { taskId: task.id, from: task.status, to },
+    ]);
   if (restore.assigneeId) {
     await assertAssignableUser(
       restore.assigneeId,

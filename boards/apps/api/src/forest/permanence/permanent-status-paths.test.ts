@@ -3,9 +3,11 @@ import { join, relative } from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 
 // Rule 1 of the TB-45 spec: every write of task.status checks the category —
-// a request answers 409 permanent (assertStatusMayChange), a sync keeps the
-// status and logs it (statusFromSync, syncedStatus). A new path that sets status fails here
-// until it does one of them or names why it cannot meet a permanent card.
+// a request answers 409 permanent (assertStatusMayChange, and
+// assertTaskStatusTransition which adds the Brevna guards), a sync keeps the
+// status and logs it (statusFromSync, syncedStatus). A new path that sets
+// status fails here until it does one of them or names why it cannot meet a
+// permanent card.
 const SRC = join(__dirname, "..", "..");
 
 const NO_PERMANENT_CARD: Record<string, string> = {
@@ -19,7 +21,8 @@ const NO_PERMANENT_CARD: Record<string, string> = {
     "updateData gets title and description; the status goes through updateTaskStatus (statusFromSync)",
 };
 
-const CHECKS = /\b(assertStatusMayChange|statusFromSync|syncedStatus)\(/;
+const CHECKS =
+  /\b(assertStatusMayChange|assertTaskStatusTransition|statusFromSync|syncedStatus)\(/;
 
 function sources(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
@@ -73,7 +76,7 @@ describe("rule 1: every status write checks the category", () => {
       const source = readFileSync(join(SRC, file), "utf8");
       expect(
         CHECKS.test(source),
-        `${file} sets task.status without assertStatusMayChange or statusFromSync`,
+        `${file} sets task.status without assertTaskStatusTransition or statusFromSync`,
       ).toBe(true);
     });
   }

@@ -5,8 +5,8 @@ import { columnTable, projectTable, taskTable } from "../../database/schema";
 import { publishEvent } from "../../events";
 import { VIRTUAL_STATUSES } from "../validate-task-fields";
 import { assertTaskPosition } from "./next-task-position";
+import { assertTaskStatusTransition } from "./closed-column-guard";
 import { publishTaskMutation } from "./task-mutation-effects";
-import { assertStatusMayChange } from "../../forest/permanence/permanent-status";
 import { assertWipEnteringCount } from "../../forest/wip/wip-guard";
 import { raiseRelatedPriorities } from "../../forest/wip/raise-related";
 
@@ -102,11 +102,11 @@ export default async function reorderTasks(
       throw new HTTPException(404, {
         message: "Tasks must belong to the requested project",
       });
-    // Brevna guards (spec R-007, D-011) on drag-and-drop moves: same rules as
-    // the status endpoint — into the timber yard only from done, never out.
+    // A drag obeys the Brevna guards and rule 1 (TB-45) as a status move does:
+    // into the timber yard only from done, never out, and a permanent
+    // question keeps its status.
     const priorById = new Map(before.map((task) => [task.id, task]));
-    // Rule 1 (TB-45): a drag does not move a permanent question either.
-    await assertStatusMayChange(
+    await assertTaskStatusTransition(
       tx,
       tasks.flatMap((task) => {
         const prior = priorById.get(task.id);
@@ -115,23 +115,6 @@ export default async function reorderTasks(
           : [{ taskId: task.id, from: prior.status, to: task.status }];
       }),
     );
-    for (const task of tasks) {
-      if (task.status === undefined) continue;
-      const prior = priorById.get(task.id);
-      if (!prior || prior.status === task.status) continue;
-      if (task.status === "closed" && prior.status !== "closed") {
-        if (prior.status !== "done") {
-          throw new HTTPException(409, {
-            message: "Брёвна принимают только из Done",
-          });
-        }
-      }
-      if (prior.status === "closed" && task.status !== "closed") {
-        throw new HTTPException(409, {
-          message: "Карточка в Брёвнах — терминальный статус",
-        });
-      }
-    }
     const enteringTasks = tasks.filter(
       (task) =>
         task.status === "in-progress" &&
