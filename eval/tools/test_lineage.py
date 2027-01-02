@@ -128,8 +128,11 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
+        # NERVE_STATE_DIR (SE-267): тесты lineages доходят до `nerve.py emit` через session_health.record и без
+        # своей папки писали ложные «неизвестные сессии» в живой eval/nerve/state/journal.jsonl
         self.env = mock.patch.dict(os.environ, {"TAIBE_LINEAGE_DIR": str(self.dir / "lin"),
-                                                "CLAUDE_SESSIONS_DIR": str(self.dir / "sess")})
+                                                "CLAUDE_SESSIONS_DIR": str(self.dir / "sess"),
+                                                "NERVE_STATE_DIR": str(self.dir / "nerve")})
         self.env.start()
         # папки выше — из окружения: в живом запуске hand_control на них отказывает (SE-167), тест — свой реестр
         self.home_ok = mock.patch.object(G, "env_problem", lambda: None)
