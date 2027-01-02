@@ -150,6 +150,10 @@ The owner queue's roles (`oq_owner`, `oq_console`) are separate: the app role ha
 existing cluster to these roles, run `install.sh`; the roles step runs before the app and the old app image keeps
 working until then.
 
+Upgrading an instance that predates this split: run `install.sh`, not just `docker compose -p t-boards up -d`. The
+owner of `secrets/postgres_owner_password` on disk changes from `70:1001` to `70:1000`, and the migrate service now
+starts as `1001:1000`; without `install.sh` it gets `EACCES` on that file and the log says to re-run `install.sh`.
+
 ## Card memory route (TB-113)
 
 The proxy answers one route of its own: `GET /api/card-memory?key=<k>&key=<k>`, after the peer, token and GET checks.

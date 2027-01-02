@@ -99,7 +99,11 @@ db_secret_owner() {
   case "$1" in
     postgres_password) echo 70:70 ;;
     postgres_owner_password) echo 70:1000 ;;
-    *) echo 70:1001 ;;
+    postgres_app_password) echo 70:1001 ;;
+    *)
+      echo "db_secret_owner: неизвестный секрет postgres_*: $1" >&2
+      return 1
+      ;;
   esac
 }
 

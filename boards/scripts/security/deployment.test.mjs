@@ -33,6 +33,15 @@ const shellFunction = (file, name) => {
   assert.ok(end > start, `${file}: ${name}() has no end`);
   return text.slice(start, end + 3);
 };
+const serviceBlock = (text, name) => {
+  const lines = text.split("\n");
+  const start = lines.findIndex((line) => line === `  ${name}:`);
+  if (start < 0) return "";
+  const end = lines.findIndex(
+    (line, index) => index > start && /^ {2}\S/.test(line),
+  );
+  return lines.slice(start, end < 0 ? undefined : end).join("\n");
+};
 const envWrite = readFileSync(
   path.join(root, "deploy/vps/env-write.sh"),
   "utf8",
@@ -80,8 +89,7 @@ test("VPS Compose keeps the database private and passes secrets by file only", (
     {
       encoding: "utf8",
       env: {
-        PATH: "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin",
-        HOME: process.env.HOME,
+        ...process.env,
         TB_IMAGE: "t-boards:test",
         TB_DOMAIN: "t-boards.test",
         TB_LE_VOLUME: "tb-test-le",
@@ -271,10 +279,7 @@ test("minimal Compose configuration uses matching DB defaults without a publishe
       ],
       {
         encoding: "utf8",
-        env: {
-          PATH: "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin",
-          HOME: process.env.HOME,
-        },
+        env: process.env,
       },
     );
     assert.equal(result.status, 0, result.stderr);
@@ -754,7 +759,24 @@ for n in postgres_password postgres_owner_password postgres_app_password; do ech
   assert.equal(owners.postgres_app_password, "70:1001");
   assert.match(install, /chown "\$\(db_secret_owner "\$name"\)"/);
   assert.match(install, /chown "\$\(db_secret_owner "\$optional"\)"/);
+  const refused = spawnSync(
+    "bash",
+    [
+      "-c",
+      `set -euo pipefail
+${owner}
+db_secret_owner postgres_future_password`,
+    ],
+    { encoding: "utf8" },
+  );
+  assert.notEqual(
+    refused.status,
+    0,
+    "an unknown postgres_* secret must stop install.sh, not get the app's group",
+  );
+  assert.match(refused.stderr, /postgres_future_password/);
 
+  const composeText = readFileSync(path.join(vps, "compose.yml"), "utf8");
   const config = spawnSync(
     "docker",
     [
@@ -770,25 +792,34 @@ for n in postgres_password postgres_owner_password postgres_app_password; do ech
     {
       encoding: "utf8",
       env: {
-        PATH: "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin",
-        HOME: process.env.HOME,
+        ...process.env,
         TB_IMAGE: "t-boards:test",
         TB_DOMAIN: "t-boards.test",
         TB_LE_VOLUME: "tb-test-le",
       },
     },
   );
-  assert.equal(config.status, 0, config.stderr);
-  const services = JSON.parse(config.stdout).services;
-  assert.equal(services.migrate.user, "1001:1000");
-  assert.equal(
-    services.app.user,
-    undefined,
-    "the app keeps the image user 1001",
-  );
+  let migrateUser;
+  let appUser;
+  if (config.error) {
+    // No Docker CLI on this machine: read the services straight from the file.
+    const userOf = (name) =>
+      serviceBlock(composeText, name).match(
+        /^\s{4}user:\s*"?([^\s"]+)"?\s*$/m,
+      )?.[1];
+    migrateUser = userOf("migrate");
+    appUser = userOf("app");
+  } else {
+    assert.equal(config.status, 0, config.stderr);
+    const services = JSON.parse(config.stdout).services;
+    migrateUser = services.migrate.user;
+    appUser = services.app.user;
+  }
+  assert.equal(migrateUser, "1001:1000");
+  assert.equal(appUser, undefined, "the app keeps the image user 1001");
   assert.equal(
     owners.postgres_owner_password.split(":")[1],
-    services.migrate.user.split(":")[1],
+    migrateUser.split(":")[1],
     "the migrate group must match the owner password's group",
   );
   assert.notEqual(
