@@ -1,6 +1,7 @@
 import { Effect, Option } from "effect";
 import { Argument, Command } from "effect/cli";
 import { ConfigStore } from "../../config/config-store.js";
+import { storedProfile } from "../../config/format.js";
 import { InvalidArgument } from "../../errors/errors.js";
 import { emit, note } from "../../output/emit.js";
 import { Output } from "../../output/output.js";
@@ -70,7 +71,7 @@ export const runProfileUse = Effect.fn("command.profile.use")(
           });
 
     const updated = useProfile(config, name);
-    const profile = updated?.profiles[name];
+    const profile = updated ? storedProfile(updated, name) : undefined;
     if (!updated || !profile) {
       return yield* new InvalidArgument({
         message: `There is no profile named "${name}".`,

@@ -103,4 +103,14 @@ describe("resolveSession", () => {
     expect(session.apiUrl).toBe(DEFAULT_API_URL);
     expect(Option.isNone(session.credentials)).toBe(true);
   });
+
+  it("does not read a prototype key as a stored profile", () => {
+    const session = resolveSession(
+      inputs({
+        flags: { ...inputs().flags, profile: Option.some("constructor") },
+      }),
+    );
+    expect(session.apiUrl).toBe(DEFAULT_API_URL);
+    expect(Option.isNone(session.credentials)).toBe(true);
+  });
 });

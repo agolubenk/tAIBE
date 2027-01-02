@@ -45,4 +45,14 @@ describe("withProfile", () => {
     expect(second.activeProfile).toBe("home");
     expect(Object.keys(second.profiles)).toEqual(["work", "home"]);
   });
+
+  it("treats a prototype key as a new profile, not a stored one", () => {
+    const seen: unknown[] = [];
+    const next = withProfile(emptyConfig, "constructor", (profile) => {
+      seen.push(profile);
+      return { apiUrl: "https://a.test" };
+    });
+    expect(seen).toEqual([undefined]);
+    expect(Object.hasOwn(next.profiles, "constructor")).toBe(true);
+  });
 });

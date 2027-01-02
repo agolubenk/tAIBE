@@ -68,6 +68,17 @@ export function serializeConfig(config: ConfigFile): string {
   return `${JSON.stringify(config, null, 2)}\n`;
 }
 
+// A profile name comes from a flag, an env variable or the config file:
+// `profiles[name]` would read `constructor` or `toString` off the prototype.
+export function storedProfile(
+  config: ConfigFile,
+  name: string,
+): Profile | undefined {
+  return Object.hasOwn(config.profiles, name)
+    ? config.profiles[name]
+    : undefined;
+}
+
 export function withProfile(
   config: ConfigFile,
   name: string,
@@ -76,6 +87,9 @@ export function withProfile(
   return {
     ...config,
     activeProfile: name,
-    profiles: { ...config.profiles, [name]: update(config.profiles[name]) },
+    profiles: {
+      ...config.profiles,
+      [name]: update(storedProfile(config, name)),
+    },
   };
 }

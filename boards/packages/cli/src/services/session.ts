@@ -11,6 +11,7 @@ import {
   DEFAULT_PROFILE,
   emptyConfig,
   type Profile,
+  storedProfile,
 } from "../config/format.js";
 import { findRepoConfig, type RepoConfig } from "../config/repo-config.js";
 import type { ConfigUnreadable } from "../errors/errors.js";
@@ -81,7 +82,7 @@ export function resolveSession(inputs: SessionInputs): SessionShape {
     Option.orElse(flags.profile, () => nonEmpty(env.KANEO_PROFILE)),
     () => config.activeProfile || DEFAULT_PROFILE,
   );
-  const profile = config.profiles[profileName];
+  const profile = storedProfile(config, profileName);
   const apiUrl = normalizeBaseUrl(
     Option.getOrElse(
       Option.orElse(flags.apiUrl, () => nonEmpty(env.KANEO_API_URL)),
