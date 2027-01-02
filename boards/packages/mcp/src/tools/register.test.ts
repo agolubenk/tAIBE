@@ -245,18 +245,11 @@ describe("registerTools", () => {
     expect(result?.isError).toBe(false);
   });
 
-  it("fetches the current project and sends a full body for update_project", async () => {
+  it("sends only the given fields for update_project", async () => {
     const { server, tools } = createServerMock();
     const client = {
-      json: vi
-        .fn()
-        .mockResolvedValueOnce({
-          name: "Roadmap",
-          slug: "roadmap",
-        })
-        .mockResolvedValueOnce({ id: "project-1", name: "Roadmap v2" }),
+      json: vi.fn().mockResolvedValue({ id: "project-1", name: "Roadmap v2" }),
     };
-
     registerTools(server as never, { client: client as never });
 
     const result = await tools.get("update_project")?.handler({
@@ -264,22 +257,51 @@ describe("registerTools", () => {
       name: "Roadmap v2",
     });
 
-    expect(client.json).toHaveBeenNthCalledWith(1, "/api/project/project-1", {
-      method: "GET",
-    });
-    const putCall = client.json.mock.calls[1];
-    expect(putCall?.[0]).toBe("/api/project/project-1");
-    const putBody = JSON.parse(
-      String((putCall?.[1] as { body?: string })?.body ?? "{}"),
-    );
-    expect(putBody).toEqual({
-      name: "Roadmap v2",
-      icon: "Layout",
-      slug: "roadmap",
-      description: "",
-      isPublic: false,
-    });
+    expect(client.json.mock.calls).toEqual([
+      [
+        "/api/project/project-1",
+        { method: "PUT", body: JSON.stringify({ name: "Roadmap v2" }) },
+      ],
+    ]);
     expect(result?.isError).toBe(false);
+  });
+
+  it("publishes in a second request when update_project changes more", async () => {
+    const { server, tools } = createServerMock();
+    const client = { json: vi.fn().mockResolvedValue({ id: "project-1" }) };
+    registerTools(server as never, { client: client as never });
+
+    await tools.get("update_project")?.handler({
+      id: "project-1",
+      name: "Roadmap v2",
+      isPublic: true,
+    });
+
+    expect(
+      client.json.mock.calls.map(([, init]) => JSON.parse(init.body)),
+    ).toEqual([{ name: "Roadmap v2" }, { isPublic: true }]);
+  });
+
+  it("says what was saved when publishing in update_project fails", async () => {
+    const { server, tools } = createServerMock();
+    const client = {
+      json: vi
+        .fn()
+        .mockResolvedValueOnce({ id: "project-1" })
+        .mockRejectedValueOnce(new Error("no project:share")),
+    };
+    registerTools(server as never, { client: client as never });
+
+    const result = await tools.get("update_project")?.handler({
+      id: "project-1",
+      name: "Roadmap v2",
+      isPublic: true,
+    });
+
+    expect(result?.isError).toBe(true);
+    expect(result?.content[0]?.text).toContain(
+      "The other fields are saved, but the visibility is not changed: no project:share",
+    );
   });
 
   it("sends the approval id as a header when update_project or move_project carries one", async () => {
@@ -287,7 +309,6 @@ describe("registerTools", () => {
     const client = {
       json: vi
         .fn()
-        .mockResolvedValueOnce({ name: "Roadmap", slug: "ROADMAP" })
         .mockResolvedValueOnce({ id: "project-1" })
         .mockResolvedValueOnce({ id: "project-1" }),
     };
@@ -305,7 +326,7 @@ describe("registerTools", () => {
       approvalId: "ap-1",
     });
 
-    expect(client.json.mock.calls[1]?.[1]).toMatchObject({
+    expect(client.json.mock.calls[0]?.[1]).toMatchObject({
       method: "PUT",
       headers: { "x-t-boards-approval": "ap-1" },
     });

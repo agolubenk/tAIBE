@@ -404,11 +404,22 @@ def active_roles(ctx):
     return sorted(map_roles(ctx))
 
 
+def _genome_key(slug):
+    """Ключ продукта в метках генома: '' — продукт по умолчанию, slug — другой. У контекста по умолчанию slug — имя
+    продукта из instances/ (SE-265), а метки lineage.py surplus пишутся ключом генома. Без instances/ (копия слоя)
+    или с чужим ключом — сам slug: метки такого продукта не найдутся, но и чужие не подойдут."""
+    try:
+        import team_status as TS
+        return TS.genome_key(slug) or ""
+    except Exception:  # noqa: BLE001 — нет eval/tools (выгрузка слоя) или ключ не из instances/
+        return slug
+
+
 def surplus_roles(ctx):
     """Роли продукта, закончившие смену сверх доли владельца за active_hours (метки eval/tools/lineage.py surplus,
     d-team-surplus-1711): ответы на их пункты нужны и координатору. Продукт метки — ключ генома: '' — по умолчанию."""
     d = os.environ.get("TAIBE_LINEAGE_DIR") or os.path.join(os.path.expanduser("~"), ".claude", "lineage")
-    key, horizon = ctx.cfg.get("slug", ""), ctx.now.timestamp() - ctx.cfg["team"]["active_hours"] * 3600
+    key, horizon = _genome_key(ctx.cfg.get("slug") or ""), ctx.now.timestamp() - ctx.cfg["team"]["active_hours"] * 3600
     out = set()
     for f in glob.glob(os.path.join(d, "*.surplus")):
         try:

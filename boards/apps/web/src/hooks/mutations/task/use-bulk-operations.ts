@@ -3,6 +3,18 @@ import { invalidateMyWork } from "@/lib/invalidate-my-work";
 import bulkOperation from "@/fetchers/task/bulk-operation";
 import deleteTask from "@/fetchers/task/delete-task";
 
+export type BulkDeleteResult = {
+  deletedIds: string[];
+  failedIds: string[];
+};
+
+// A 404 means someone already deleted the task, so it is gone either way.
+const isAlreadyDeleted = (error: unknown) =>
+  typeof error === "object" &&
+  error !== null &&
+  "status" in error &&
+  error.status === 404;
+
 export function useBulkOperations() {
   const queryClientRef = useQueryClient();
 
@@ -13,10 +25,23 @@ export function useBulkOperations() {
   };
 
   const bulkDelete = useMutation({
-    mutationFn: async (taskIds: string[]) => {
-      await Promise.all(taskIds.map((id) => deleteTask(id)));
+    mutationFn: async (taskIds: string[]): Promise<BulkDeleteResult> => {
+      const results = await Promise.allSettled(
+        taskIds.map((id) => deleteTask(id)),
+      );
+      const deletedIds: string[] = [];
+      const failedIds: string[] = [];
+      results.forEach((result, index) => {
+        const id = taskIds[index];
+        if (result.status === "fulfilled" || isAlreadyDeleted(result.reason)) {
+          deletedIds.push(id);
+        } else {
+          failedIds.push(id);
+        }
+      });
+      return { deletedIds, failedIds };
     },
-    onSuccess: invalidateCommon,
+    onSettled: invalidateCommon,
   });
 
   const bulkArchive = useMutation({

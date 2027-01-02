@@ -24,26 +24,29 @@ async function fixture(permissions: Record<string, string[]>) {
   });
   mockAuthenticatedSession(member.user);
   const { app } = createApp();
-  const put = (body: Record<string, unknown>) =>
+  const send = (body: Record<string, unknown>) =>
     app.request(`/api/project/${project.id}`, {
       method: "PUT",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        name: project.name,
-        icon: project.icon ?? "Layout",
-        slug: project.slug,
-        description: project.description ?? "",
-        ...body,
-      }),
+      body: JSON.stringify(body),
     });
-  const stored = async () =>
+  const put = (body: Record<string, unknown>) =>
+    send({
+      name: project.name,
+      icon: project.icon ?? "Layout",
+      slug: project.slug,
+      description: project.description ?? "",
+      ...body,
+    });
+  const row = async () =>
     (
       await db
-        .select({ isPublic: schema.projectTable.isPublic })
+        .select()
         .from(schema.projectTable)
         .where(eq(schema.projectTable.id, project.id))
-    )[0]?.isPublic;
-  return { put, stored, project };
+    )[0];
+  const stored = async () => (await row())?.isPublic;
+  return { put, send, row, stored, project };
 }
 
 describe("project visibility authorization", () => {
@@ -79,6 +82,93 @@ describe("project visibility authorization", () => {
       .where(eq(schema.projectTable.id, project.id));
     expect((await put({ isPublic: false })).status).toBe(403);
     expect(await stored()).toBe(true);
+  });
+
+  // TB-368: a settings save must not touch the visibility.
+  const sharePermissions = { project: ["read", "update", "share"] };
+  const setProject = (
+    id: string,
+    values: Partial<typeof schema.projectTable.$inferInsert>,
+  ) =>
+    db
+      .update(schema.projectTable)
+      .set(values)
+      .where(eq(schema.projectTable.id, id));
+
+  it("keeps the stored visibility when isPublic is absent", async () => {
+    const { put, stored, project } = await fixture({
+      project: ["read", "update"],
+    });
+    expect((await put({ name: "Renamed" })).status).toBe(200);
+    expect(await stored()).toBe(false);
+
+    await setProject(project.id, { isPublic: true });
+    expect((await put({ name: "Renamed again" })).status).toBe(200);
+    expect(await stored()).toBe(true);
+  });
+
+  it("changes only the visibility when the body has only isPublic", async () => {
+    const { send, row, project } = await fixture(sharePermissions);
+    await setProject(project.id, { name: "Fresh", description: "Text" });
+
+    for (const isPublic of [true, false]) {
+      expect((await send({ isPublic })).status).toBe(200);
+      expect(await row()).toMatchObject({
+        name: "Fresh",
+        slug: project.slug,
+        icon: project.icon,
+        description: "Text",
+        isPublic,
+      });
+    }
+  });
+
+  it("accepts an empty body and changes nothing", async () => {
+    const { send, row } = await fixture(sharePermissions);
+    const before = await row();
+    expect((await send({})).status).toBe(200);
+    expect(await row()).toEqual(before);
+  });
+
+  it("refuses to publish a private project together with another change", async () => {
+    const { put, row, project } = await fixture(sharePermissions);
+    const before = await row();
+
+    // An old tab saves a new name with the visibility it loaded earlier.
+    for (const change of [
+      { name: "Renamed" },
+      { slug: `${project.slug}X` },
+      { icon: "Rocket" },
+      { description: "New text" },
+    ]) {
+      const response = await put({ ...change, isPublic: true });
+      expect(response.status).toBe(409);
+      expect(await response.text()).toContain("Reload the page");
+    }
+    expect(await row()).toEqual(before);
+  });
+
+  it("publishes when an old client repeats the stored fields", async () => {
+    const { put, stored, project } = await fixture(sharePermissions);
+    await setProject(project.id, {
+      description: null,
+      icon: null,
+      isPublic: null,
+    });
+    const response = await put({
+      description: "",
+      icon: "Layout",
+      isPublic: true,
+    });
+    expect(response.status).toBe(200);
+    expect(await stored()).toBe(true);
+  });
+
+  it("allows closing a public project together with another change", async () => {
+    const { put, row, project } = await fixture(sharePermissions);
+    await setProject(project.id, { isPublic: true });
+    expect((await put({ name: "Renamed", isPublic: false })).status).toBe(200);
+    expect(await row()).toMatchObject({ name: "Renamed", isPublic: false });
   });
 
   it("applies the same rule to a scoped API key", async () => {

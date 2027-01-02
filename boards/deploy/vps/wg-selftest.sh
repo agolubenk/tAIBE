@@ -124,6 +124,17 @@ EOF
 }
 # phone was added in full mode: it is a full-tunnel peer and stays away from the host.
 grep -qx "phone 10.77.0.3" /etc/wireguard/t-boards-restricted || fail "wg-setup.sh full: $k2 is not restricted (OPS-85)"
+# OPS-157: метка занята другим ключом — отказ; запрет привязан к адресу пира, а не к метке.
+k3=CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC=
+if bash /kit/wg-setup.sh "$k3" phone split >/tmp/out 2>&1; then
+  fail "wg-setup.sh accepted label phone with a new key (OPS-157)"
+fi
+grep -q "СТОП" /tmp/out || fail "busy label: no reason given"
+grep -qx "phone 10.77.0.3" /etc/wireguard/t-boards-restricted || fail "busy label dropped the peer restriction (OPS-157)"
+[ "$(grep -c "^\[Peer\]" /etc/wireguard/wg0.conf)" = 2 ] || fail "busy label added a peer"
+setup "$k2" renamed split
+grep -q " 10.77.0.3$" /etc/wireguard/t-boards-restricted && fail "split re-run did not lift the restriction by address (OPS-157)"
+setup "$k2" phone full
 iptables -S TB-WG | tail -n +2 >/tmp/chain
 chain 10.77.0.2 37702 10.77.0.3 | diff - /tmp/chain || fail "forwarding chain differs"
 # install.sh warns while the rules disagree with .env or with the app address; its own check runs here.
@@ -400,6 +411,21 @@ mv /etc/wireguard/wg0.conf.bak-psk /etc/wireguard/wg0.conf
 rm /etc/wireguard/wg0.conf.bak-psk.peer
 [ -z "$(psk_of mac)" ] || fail "rollback from bak-psk did not restore the mac peer"
 echo "ok: wg-psk.sh waits for the lock, sets and removes one peer live, refuses bad input and keeps the backup of a failed run"
+
+# OPS-157: a full device re-run under another name keeps its own name in the ban list, so a
+# new device that takes that name, and its revoke, leave the ban of the first one alone.
+banned() {
+  grep -qx "phone 10.77.0.3" /etc/wireguard/t-boards-restricted || fail "$1: phone left the ban list"
+  iptables -C TB-WG -s 10.77.0.3/32 -i wg0 -j DROP || fail "$1: no DROP for phone"
+}
+setup "$k2" tablet full
+grep -q "записано как «phone»" /tmp/out || fail "re-run under another name: not reported"
+banned "re-run under another name"
+issue tablet internal
+banned "new device with that name"
+bash /kit/wg-issue.sh --revoke tablet >/dev/null 2>&1 </dev/null || fail "revoke the new tablet"
+banned "revoke of the new device"
+echo "ok: the ban follows the peer address through renames, issue and revoke"
 
 # wg0 from the first kit: redirect for any destination, rules inline.
 /stub/systemctl stop

@@ -269,4 +269,32 @@ describe('шум и контекст алертов (сквозной)', () => {
     const row = await getDb().query.alerts.findFirst({ where: eq(alerts.id, firing.id) })
     expect(row?.resolvedBy).toBe('owner@ops.test')
   })
+
+  it('одноразовая задача завершилась кодом 0 с health=unhealthy — алерта нет', async () => {
+    const before = events.length
+    const migrate = ctr('t-boards-migrate-1', {
+      state: 'exited',
+      exitCode: 0,
+      health: 'unhealthy',
+      healthLog: 'curl: (7) Failed to connect to localhost port 5173',
+      status: 'Exited (0)',
+      restartPolicy: 'no',
+      composeService: 'migrate',
+    })
+    await twice([migrate])
+    expect(events.slice(before).filter((e) => e.event === 'firing')).toHaveLength(0)
+    const firing = await getDb().query.alerts.findMany({ where: eq(alerts.status, 'firing') })
+    expect(firing.filter((a) => a.object.startsWith('t-boards-migrate-1'))).toHaveLength(0)
+  })
+
+  it('цикл перезапуска и падение с ненулевым кодом по-прежнему поднимают алерт', async () => {
+    await twice([
+      ctr('api', { state: 'restarting', health: 'unhealthy' }),
+      ctr('worker', { state: 'exited', exitCode: 137, health: 'none', restartPolicy: 'unless-stopped' }),
+    ])
+    const firing = await getDb().query.alerts.findMany({ where: eq(alerts.status, 'firing') })
+    const down = (name: string) => firing.some((a) => a.object.startsWith(name) && a.title === 'Контейнер остановлен')
+    expect(down('api')).toBe(true)
+    expect(down('worker')).toBe(true)
+  })
 })

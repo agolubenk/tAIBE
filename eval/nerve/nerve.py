@@ -190,6 +190,21 @@ def product_state(slug, default):
     return P.product_dir(slug, STATE_DIR, default)
 
 
+def apply_default_slug(cfg):
+    """SE-265: slug продукта по умолчанию — из instances/ (`default_product`): `render` его в config.json не пишет,
+    и контекст по умолчанию оставался без ключа продукта (`wake._slug` брал repo_root — путь, а не имя). Без
+    instances/ (копия слоя) продукт один: ключ остаётся пустым."""
+    if cfg.get("slug"):
+        return cfg
+    try:
+        default, _ = load_products()
+    except Exception:  # noqa: BLE001 — сломанный instances/ виден в resolve_product и attach_peers
+        return cfg
+    if default:
+        cfg["slug"] = default
+    return cfg
+
+
 _LAST_PRODUCTS = []      # последняя удачная загрузка instances/: сбой файла не отрезает продукты от событий (линза 1)
 
 
@@ -481,6 +496,7 @@ def main():
     if cfg is None:
         print("нет config.json", file=sys.stderr)
         return 2
+    apply_default_slug(cfg)
     p = argparse.ArgumentParser(prog="nerve")
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")

@@ -74,24 +74,30 @@ def product_root(cwd):
 
 
 def genome_key(product):
-    """Ключ продукта в пути генома: '' — продукт по умолчанию, slug — другой, None — без фильтра (копия слоя)."""
+    """Ключ продукта в пути генома: '' — продукт по умолчанию, slug — другой, None — без фильтра (копия слоя).
+    Ключ, которого нет в instances/ (путь, опечатка), — ошибка чтения (SE-265): иначе роли не находились молча и
+    «ноль ролей» читался как «живых ролей нет»."""
     if not product:
         return None
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "nerve"))
     try:
         import products as P
-        default = P.load()[0]["default_product"]
+        shared, items = P.load()
     except Exception:  # noqa: BLE001 — без instances/ продукт один
         return None
-    return "" if product == default else product
+    if product == shared["default_product"]:
+        return ""
+    if product in items:
+        return product
+    raise ValueError(f"нет продукта «{product}»: {', '.join(sorted(items))}")
 
 
 def role_rows(sx, root, product=None):
     """Сессии ролей внутри продукта (scan из lineage_reap: живой pid того же старта, argv0 claude). Корень — realpath:
     under() сравнивает с realpath папки сессии (/var и /private/var на macOS)."""
     root = os.path.realpath(root)
-    _, rows = R.scan(sx, idle_hours=24.0, include_waiting=True, roots=[root])
     key = genome_key(product)
+    _, rows = R.scan(sx, idle_hours=24.0, include_waiting=True, roots=[root])
     return [r for r in rows if r["role"] in NUM and R.under(r["cwd"], [root])
             and (key is None or r.get("product", "") == key)]
 

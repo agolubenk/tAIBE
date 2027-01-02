@@ -3468,6 +3468,7 @@
 			"noTasksToMove": "No planned tasks to move",
 			"moveAllConfirm": "Move all {{count}} planned tasks to To Do?",
 			"moveAllSuccess": "Moved {{count}} tasks to To Do",
+			"moveAllError": "Could not move tasks to To Do",
 			"plan": "Plan",
 			"moveAllTooltip": "Move All Planned to To Do",
 			"moveAll": "Move All",
@@ -3566,6 +3567,7 @@
 		},
 		"archive": {
 			"success": "Archived {{count}} tasks",
+			"error": "Could not archive tasks",
 			"confirmTitle_one": "Archive {{count}} completed task?",
 			"confirmTitle_other": "Archive {{count}} completed tasks?",
 			"confirmDescription": "They leave the board and move to the Archived section of the backlog."
@@ -3627,6 +3629,7 @@
 			"deleteConfirmDescription": "This will permanently remove the selected tasks and all their data. You can't undo this action.",
 			"deleteSuccess": "{{count}} tasks deleted",
 			"deleteError": "Failed to delete tasks",
+			"deletePartial": "{{deleted}} tasks deleted, {{failed}} failed",
 			"archive": "Archive tasks",
 			"archiveSuccess": "{{count}} tasks archived",
 			"archiveError": "Failed to archive tasks",

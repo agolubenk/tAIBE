@@ -168,6 +168,7 @@ function RouteComponent() {
       ) : (
         <>
           <TaskDetailsContent
+            key={taskId}
             taskId={taskId}
             projectId={projectId}
             workspaceId={workspaceId}
