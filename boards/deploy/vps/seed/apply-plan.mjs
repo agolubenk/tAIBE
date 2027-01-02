@@ -34,8 +34,14 @@ const plan = JSON.parse(
 
 const RETRIES = 5;
 const MAX_DELAY_MS = 60_000;
+const MIN_DELAY_MS = 500;
+const MAX_429_STREAK = 10;
+let streak429 = 0;
+
+class RateLimitExhaustedError extends Error {}
 
 async function api(path, init = {}) {
+  const method = init.method ?? "GET";
   for (let attempt = 1; ; attempt++) {
     const res = await fetch(`${base}${path}`, {
       ...init,
@@ -47,21 +53,34 @@ async function api(path, init = {}) {
       signal: AbortSignal.timeout(15_000),
     });
     const text = await res.text();
-    if (res.status === 429 && attempt <= RETRIES) {
+    if (res.status === 429) {
+      streak429++;
+      if (streak429 > MAX_429_STREAK) {
+        throw new RateLimitExhaustedError(
+          `лимит запросов (${streak429} ответов 429 подряд) — прогон остановлен`,
+        );
+      }
+    } else {
+      streak429 = 0;
+    }
+    if (res.status === 429 && method === "GET" && attempt <= RETRIES) {
       const retryAfter = Number.parseFloat(res.headers.get("retry-after"));
+      if (Number.isFinite(retryAfter) && retryAfter * 1000 > MAX_DELAY_MS) {
+        throw new RateLimitExhaustedError(
+          `лимит запросов: сервер просит подождать ${Math.ceil(retryAfter)} с — дольше ${MAX_DELAY_MS / 1000} с, прогон остановлен`,
+        );
+      }
       const delay = Number.isFinite(retryAfter)
-        ? Math.min(Math.max(retryAfter * 1000, 0), MAX_DELAY_MS)
+        ? Math.max(retryAfter * 1000, MIN_DELAY_MS)
         : Math.min(1000 * attempt, MAX_DELAY_MS);
       console.log(
-        `… лимит запросов (429) на ${init.method ?? "GET"} ${path} — пауза ${Math.ceil(delay / 1000)} с`,
+        `… лимит запросов (429) на ${method} ${path} — пауза ${Math.ceil(delay / 1000)} с`,
       );
       await new Promise((resolve) => setTimeout(resolve, delay));
       continue;
     }
     if (!res.ok)
-      throw new Error(
-        `${init.method ?? "GET"} ${path} → ${res.status} ${text.slice(0, 300)}`,
-      );
+      throw new Error(`${method} ${path} → ${res.status} ${text.slice(0, 300)}`);
     return text ? JSON.parse(text) : null;
   }
 }
@@ -120,6 +139,7 @@ for (const product of plan.products) {
         const meta = await api(`/api/forest/${ws.id}/cards/${task.id}/meta`);
         if (meta?.backlogId) byKey.set(meta.backlogId, task);
       } catch (error) {
+        if (error instanceof RateLimitExhaustedError) throw error;
         failed++;
         unread++;
         console.error(`! ${task.id}: ${error.message}`);
@@ -161,6 +181,7 @@ for (const product of plan.products) {
           await extendDescription(task, card);
         }
       } catch (error) {
+        if (error instanceof RateLimitExhaustedError) throw error;
         failed++;
         console.error(`! ${card.key}: ${error.message}`);
       }

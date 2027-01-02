@@ -47,7 +47,12 @@ function runBoard(base, args = []) {
   });
 }
 
-function boardRoutes({ status, meta429 = 0, metaStatus = 200 }) {
+function boardRoutes({
+  status,
+  meta429 = 0,
+  metaStatus = 200,
+  retryAfter = "1",
+}) {
   let metaRequests = 0;
   const requests = [];
   const handler = (req, res, url) => {
@@ -83,7 +88,7 @@ function boardRoutes({ status, meta429 = 0, metaStatus = 200 }) {
       if (metaRequests <= meta429) {
         res.writeHead(429, {
           "content-type": "application/json",
-          "retry-after": "0",
+          "retry-after": retryAfter,
         });
         res.end(JSON.stringify({ message: "Too many requests" }));
         return;
@@ -135,10 +140,29 @@ test("apply-plan leaves a status moved on the board alone", async () => {
 test("apply-plan waits out a 429 on a card metadata read", async () => {
   const board = boardRoutes({ status: "in-progress", meta429: 1 });
   await withBoard(board.handler, async (base) => {
+    const started = Date.now();
     const result = await runBoard(base, ["--product", "hr-helper-lavaeon"]);
     assert.equal(result.code, 0, result.stderr);
     assert.equal(board.metaCount(), 2);
     assert.match(result.stdout, /429/);
+    assert.ok(
+      Date.now() - started >= 900,
+      "пауза по Retry-After соблюдена",
+    );
+  });
+});
+
+test("apply-plan stops instead of retrying a Retry-After beyond a minute", async () => {
+  const board = boardRoutes({
+    status: "in-progress",
+    meta429: 5,
+    retryAfter: "3600",
+  });
+  await withBoard(board.handler, async (base) => {
+    const result = await runBoard(base, ["--product", "hr-helper-lavaeon"]);
+    assert.notEqual(result.code, 0);
+    assert.equal(board.metaCount(), 1);
+    assert.match(result.stderr, /сервер просит подождать 3600 с/);
   });
 });
 
