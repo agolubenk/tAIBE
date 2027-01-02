@@ -33,6 +33,7 @@ MEM_RE = re.compile(r"free percentage:\s*(\d+)%")
 
 SEV = {"LIMIT_SHARED": "CRITICAL", "AUTH": "CRITICAL", "LIMIT_SINGLE": "WARNING",
        "DISK": "WARNING", "MEM": "WARNING", "STALE": "INFO", "APIERR": "INFO"}
+STATE_SIGNALS = {"STALE", "DISK", "MEM"}
 
 
 def parse_ts(s):
@@ -165,7 +166,9 @@ def main():
     st = {} if a.no_state else load_state(a.state_dir)
     printed = 0
     for detect, key, detail in signals:
-        skey = f"{detect}|{key}|{detail}"
+        # A state signal (STALE/DISK/MEM) carries a moving measure (minutes, GiB, %), so its repeat key must not
+        # include the detail, or a new key every poll defeats --repeat-after.
+        skey = f"{detect}|{key}" if detect in STATE_SIGNALS else f"{detect}|{key}|{detail}"
         last = st.get(skey, 0.0)
         now = t_now.timestamp()
         if last and now - last < a.repeat_after:

@@ -44,3 +44,5 @@ jobs:
         run: python3 -I -m unittest discover -s eval/router -p 'test_*.py'
       - name: conveyor tests (cyclic Capy swarm over product tasks)
         run: python3 -I -m unittest discover -s eval/conveyor -p 'test_*.py'
+      - name: shadow watchdog tests (limit/auth/stale detects, repeat suppression)
+        run: python3 -I -m unittest discover -s eval/shadow -p 'test_*.py'

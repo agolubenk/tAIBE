@@ -25,7 +25,7 @@ make check-eval    # products.py render --check, all unittest suites, genome bui
 ```
 
 The suites: `eval/nerve`, `eval/pipeline` (+ `reflex`, `genome`), `eval/swarm`, `eval/conveyor`, `eval/evolve`,
-`eval/router`. CI runs the same (`.github/workflows/eval-ci.yml`). Tool tests `eval/tools/test_*.py` run as scripts in
+`eval/router`, `eval/shadow`. CI runs the same (`.github/workflows/eval-ci.yml`). Tool tests `eval/tools/test_*.py` run as scripts in
 `.github/workflows/layer-ci.yml` (and `make check-layer`).
 
 ## Spend (GL-1)
