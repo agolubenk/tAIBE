@@ -242,7 +242,10 @@ esac
     mkdirSync(join(home, ".t-boards-backup"), { recursive: true });
     writeFileSync(join(home, ".t-boards-backup", "id_ed25519"), "test key\n");
     // OPS-173: install needs the age key too — the pull decrypts the dump.
-    writeFileSync(join(home, ".t-boards-backup", "age.key"), "AGE-SECRET-KEY-test\n");
+    writeFileSync(
+      join(home, ".t-boards-backup", "age.key"),
+      "AGE-SECRET-KEY-test\n",
+    );
 
     const result = await sh("backup-agent.sh", ["install"], env());
 
