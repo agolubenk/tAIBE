@@ -65,6 +65,10 @@ export function useProfileNameAutosave({
         return;
       }
 
+      const nextName = data.name.trim();
+
+      if (lastSavedRef.current === nextName) return;
+
       isSavingRef.current = true;
       inFlightNameRef.current = nextName;
 
@@ -103,7 +107,6 @@ export function useProfileNameAutosave({
     }
 
     debounceTimeoutRef.current = setTimeout(async () => {
-      if (!form.formState.isDirty) return;
       if (await form.trigger()) {
         saveName(form.getValues());
       }

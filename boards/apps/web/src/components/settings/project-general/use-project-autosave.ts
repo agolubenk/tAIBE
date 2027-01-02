@@ -74,6 +74,11 @@ export function useProjectAutosave({
     async (data: ProjectFormValues): Promise<boolean> => {
       if (!project?.id) return false;
 
+      if (isSavingRef.current) {
+        queuedSaveRef.current = data;
+        return inFlightSaveRef.current ?? false;
+      }
+
       const normalizedData = normalizeProjectValues(data);
       const changes = getProjectFieldChanges(
         lastSavedRef.current,
@@ -81,11 +86,6 @@ export function useProjectAutosave({
       );
 
       if (!hasProjectFieldChanges(changes)) return true;
-
-      if (isSavingRef.current) {
-        queuedSaveRef.current = data;
-        return inFlightSaveRef.current ?? false;
-      }
 
       isSavingRef.current = true;
 

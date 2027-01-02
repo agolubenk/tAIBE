@@ -59,17 +59,17 @@ export function useWorkspaceAutosave({
     async (data: WorkspaceFormValues, options?: { mutationOnly?: boolean }) => {
       if (!workspaceId) return;
 
+      if (isSavingRef.current) {
+        queuedSaveRef.current = data;
+        return;
+      }
+
       const normalizedData = normalizeWorkspaceValues(data);
       const nameChanged = lastSavedRef.current?.name !== normalizedData.name;
       const descriptionChanged =
         lastSavedRef.current?.description !== normalizedData.description;
 
       if (!nameChanged && !descriptionChanged) return;
-
-      if (isSavingRef.current) {
-        queuedSaveRef.current = data;
-        return;
-      }
 
       isSavingRef.current = true;
       inFlightDataRef.current = normalizedData;
@@ -117,7 +117,6 @@ export function useWorkspaceAutosave({
     }
 
     debounceTimeoutRef.current = setTimeout(async () => {
-      if (!form.formState.isDirty) return;
       if (await form.trigger()) {
         saveWorkspace(form.getValues());
       }
