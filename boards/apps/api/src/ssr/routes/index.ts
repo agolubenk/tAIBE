@@ -229,6 +229,7 @@ const rollbackRoute = createRoute({
   summary:
     "Restore an old version and push it to the repo immediately (owner UI only)",
   middleware: [
+    ownerUiOnly(),
     workspaceAccess.fromParam(),
     requireWorkspacePermission({ workspace: ["manage_settings"] }),
   ] as const,
@@ -289,6 +290,7 @@ const resolveConflictRoute = createRoute({
   tags: ["SSR"],
   summary: "Mark a conflict resolved (owner UI only)",
   middleware: [
+    ownerUiOnly(),
     workspaceAccess.fromParam(),
     requireWorkspacePermission({ workspace: ["manage_settings"] }),
   ] as const,

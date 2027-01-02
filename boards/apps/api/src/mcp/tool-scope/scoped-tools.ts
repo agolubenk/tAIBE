@@ -113,6 +113,7 @@ export function registerScoped(
       }
       const held = await scope.grant(picked);
       const added = picked.filter((name) => held.includes(name));
+      for (const name of added) shown.add(name);
       return answer({
         added: added.flatMap((name) => {
           const entry = catalog.get(name);

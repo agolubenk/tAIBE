@@ -14,6 +14,7 @@ import {
 import { boardDescription, descriptionDeferred } from "../description-pages";
 import { assertValidTaskStatus } from "../validate-task-fields";
 import { assertTaskPosition } from "./next-task-position";
+import { assertClosedColumnChange } from "./closed-column-guard";
 import { assertStatusMayChange } from "../../forest/permanence/permanent-status";
 import { assertWipEnteringCount } from "../../forest/wip/wip-guard";
 import { raiseRelatedPriorities } from "../../forest/wip/raise-related";
@@ -120,6 +121,7 @@ async function updateTask(
     await assertStatusMayChange(tx, [
       { taskId: id, from: locked.status, to: status },
     ]);
+    assertClosedColumnChange(locked.status, status);
     const entering =
       status === "in-progress" && locked.status !== "in-progress";
     if (entering) await assertWipEnteringCount(tx, projectId, 1);

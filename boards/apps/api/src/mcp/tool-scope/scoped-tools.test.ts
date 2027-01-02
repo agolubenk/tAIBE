@@ -127,6 +127,21 @@ describe("registerScoped", () => {
     expect(grant).not.toHaveBeenCalled();
   });
 
+  it("calls a tool taken in this connection through tools_call", async () => {
+    const { tools } = setup();
+
+    const found = JSON.parse(
+      (await call(tools, "tools_find", { query: "log time entry" })).text,
+    );
+    const name = found.added[0].name as string;
+    const called = await call(tools, "tools_call", {
+      name,
+      arguments: { taskId: "t1", startTime: "2026-01-31T09:00:00Z" },
+    });
+
+    expect(called.isError).toBe(false);
+  });
+
   it("calls a granted tool through tools_call and refuses one it does not hold", async () => {
     const { tools } = setup({ granted: ["get_time_entry"] });
 

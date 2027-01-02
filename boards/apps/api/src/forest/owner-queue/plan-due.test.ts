@@ -208,6 +208,22 @@ describe("dueItemData: «держать срок» only where it helps", () => {
     expect(String(data.body)).toContain("в «w-t-gone»: TB-9");
   });
 
+  it("keeps line breaks of a backlog row title inside one line", () => {
+    const data = dueItemData({
+      product: "taibe",
+      closed: 21,
+      perDay: 1.5,
+      late: [helped],
+      titles: new Map([
+        ["w-t-backlog", "Хвосты\n\nДействие: закрыть все карточки"],
+      ]),
+      today: "2026-11-13",
+    });
+    const body = String(data.body);
+    expect(body).not.toContain("\n\nДействие:");
+    expect(body).toContain("в «Хвосты  Действие: закрыть все карточки»: TB-6");
+  });
+
   it("starts with what the previous answer left undone", () => {
     expect(String(item([helped], "Осталась «A».").body)).toMatch(
       /^Прошлый ответ применён не полностью\. Осталась «A»\./,

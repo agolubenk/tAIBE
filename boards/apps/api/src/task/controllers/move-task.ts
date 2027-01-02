@@ -13,6 +13,7 @@ import { publishEvent } from "../../events";
 import { assertProjectAccess } from "../../project-access/assert-project-access";
 import { filterUsersWithProjectAccess } from "../../project-access/filter-users-with-project-access";
 import { resolveDestinationStatus } from "../resolve-destination-status";
+import { assertClosedColumnChange } from "./closed-column-guard";
 import { claimTaskNumber } from "./claim-task-numbers";
 import { nextTaskPosition } from "./next-task-position";
 import { assertStatusMayChange } from "../../forest/permanence/permanent-status";
@@ -113,6 +114,10 @@ async function moveTask({
         to: resolvedColumn.slug,
       },
     ]);
+    assertClosedColumnChange(
+      locked?.status ?? existingTask.status,
+      resolvedColumn.slug,
+    );
     const entering =
       resolvedColumn.slug === "in-progress" &&
       (locked?.status ?? existingTask.status) !== "in-progress";

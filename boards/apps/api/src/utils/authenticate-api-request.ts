@@ -2,6 +2,7 @@ import * as Sentry from "@sentry/node";
 import { APIError } from "better-auth/api";
 import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
+import type { ApiKeyAccess } from "./api-key-access";
 import { apiKeyRejection } from "./api-key-rejection";
 import { getUserSession } from "./get-user-session";
 import { type ApiKeyRateLimit, rateLimitHeaders } from "./rate-limit-headers";
@@ -145,6 +146,7 @@ export async function resolveAssetBearerOrCookie(c: Context): Promise<{
   userId: string;
   apiKeyId?: string;
   apiKeyPermissions?: Record<string, string[]> | null;
+  apiKeyAccess?: ApiKeyAccess;
 }> {
   const { token, malformed } = parseBearerToken(c.req.header("Authorization"));
   if (malformed) {
@@ -162,6 +164,7 @@ export async function resolveAssetBearerOrCookie(c: Context): Promise<{
       userId: apiKeyResult.key.userId,
       apiKeyId: apiKeyResult.key.id,
       apiKeyPermissions: apiKeyResult.key.permissions,
+      apiKeyAccess: apiKeyResult.key.access,
     };
   }
 
@@ -173,6 +176,7 @@ export async function resolveAssetBearerOrCookie(c: Context): Promise<{
         userId: apiKeyResult.key.userId,
         apiKeyId: apiKeyResult.key.id,
         apiKeyPermissions: apiKeyResult.key.permissions,
+        apiKeyAccess: apiKeyResult.key.access,
       };
     }
     if (apiKeyResult) {

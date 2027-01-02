@@ -34,7 +34,10 @@ const getWorkspaceColumnsRoute = createRoute({
   summary: "Get a workspace's columns",
   description:
     "Every project's board columns in a workspace, grouped by project. The Nerve reads this to tell all roles when a column starts or stops closing cards.",
-  middleware: [workspaceAccess.fromParam()] as const,
+  middleware: [
+    workspaceAccess.fromParam(),
+    requireWorkspacePermission({ project: ["read"] }),
+  ] as const,
   request: { params: workspaceIdParam },
   responses: {
     200: jsonResponse("Columns grouped by project", workspaceColumnsSchema),
@@ -175,7 +178,13 @@ const deleteColumnRoute = createRoute({
 
 const column = apiRouter()
   .openapi(getWorkspaceColumnsRoute, async (c) =>
-    c.json(await getWorkspaceColumns(c.req.valid("param").workspaceId), 200),
+    c.json(
+      await getWorkspaceColumns(
+        c.req.valid("param").workspaceId,
+        c.get("userId"),
+      ),
+      200,
+    ),
   )
   .openapi(getColumnsRoute, async (c) =>
     c.json(await getColumns(c.req.valid("param").projectId), 200),

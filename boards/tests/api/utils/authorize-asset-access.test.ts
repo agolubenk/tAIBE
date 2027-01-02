@@ -9,6 +9,11 @@ const { state } = vi.hoisted(() => ({
     caller: "anonymous" as "anonymous" | "member" | "outsider",
     restrictedProjects: new Set<string>(),
     canRead: true,
+    apiKeyAccess: undefined as
+      | undefined
+      | "full"
+      | "read"
+      | { kind: "guard-runs"; repos: string[] },
   },
 }));
 
@@ -34,7 +39,10 @@ vi.mock("../../../apps/api/src/utils/authenticate-api-request", () => ({
     if (state.caller === "anonymous") {
       throw new HTTPException(401, { message: "Unauthorized" });
     }
-    return { userId: `user-${state.caller}` };
+    return {
+      userId: `user-${state.caller}`,
+      ...(state.apiKeyAccess ? { apiKeyAccess: state.apiKeyAccess } : {}),
+    };
   },
 }));
 
@@ -75,6 +83,7 @@ describe("authorizeAssetAccess", () => {
     state.caller = "anonymous";
     state.restrictedProjects = new Set();
     state.canRead = true;
+    state.apiKeyAccess = undefined;
   });
 
   it("allows an anonymous caller to read an asset of a public project", async () => {
@@ -119,6 +128,38 @@ describe("authorizeAssetAccess", () => {
     expect(error).toBeInstanceOf(HTTPException);
     expect((error as HTTPException).status).toBe(404);
     expect((error as HTTPException).message).toBe("Asset not found");
+  });
+
+  it("refuses an API key limited to guard runs", async () => {
+    state.caller = "member";
+    state.apiKeyAccess = { kind: "guard-runs", repos: ["agolubenk/taibe"] };
+
+    expect(
+      await statusOf(
+        authorizeAssetAccess(context, {
+          workspaceId: "workspace-1",
+          projectId: "project-1",
+          surface: "description",
+          isPublic: false,
+        }),
+      ),
+    ).toBe(403);
+  });
+
+  it("allows a read-only API key to read an asset", async () => {
+    state.caller = "member";
+    state.apiKeyAccess = "read";
+
+    expect(
+      await statusOf(
+        authorizeAssetAccess(context, {
+          workspaceId: "workspace-1",
+          projectId: "project-1",
+          surface: "description",
+          isPublic: false,
+        }),
+      ),
+    ).toBe(200);
   });
 
   it("allows a workspace member to read a private asset", async () => {
