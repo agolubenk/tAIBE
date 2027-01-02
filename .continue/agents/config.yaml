@@ -28,59 +28,18 @@ models:
     requestOptions:
       timeout: 120000
 
-  # Локальные chat, edit и apply идут через шлюз моделей (OPS-33, правило владельца «локальные модели строго
-  # последовательно»): шлюз берёт машинный замок локального инференса, общий с консилиумом. Прямой путь в Ollama
-  # шёл мимо замка — параллельно с консилиумом.
-  # Перед работой: npm run llm-gateway:start, затем npm run llm-gateway:sync — он пишет LLM_GATEWAY_TOKEN в
-  # .continue/.env. Шлюз не запущен — Continue сразу показывает ошибку соединения с 127.0.0.1:8789.
-  # Замок занят — шлюз ждёт до 180 с (GW_LOCAL_MAX_WAIT_MS), затем отвечает 503 и называет, кто держит замок.
-  # Подробно — infra/llm-gateway/README.md, «Continue и замок».
-
-  # Основная локальная рабочая модель:
-  # чат, edit/apply, Agent mode, UI/скриншоты/документы.
-  # Окно — num_ctx тега :24k (24576): длиннее Ollama обрезала молча, а шлюз такой запрос не берёт.
-  - name: GLM-4.6V Flash 9B — Local Vision 24k (через шлюз)
-    provider: openai
-    model: local/glm46v:24k
-    apiBase: http://127.0.0.1:8789/v1/
-    apiKey: ${{ secrets.LLM_GATEWAY_TOKEN }}
-    roles:
-      - chat
-      - edit
-      - apply
-    capabilities:
-      - image_input
-      - tool_use
-    defaultCompletionOptions:
-      contextLength: 24576
-      maxTokens: 4096
-      temperature: 0.2
-    requestOptions:
-      timeout: 480000
-
-  # Быстрый локальный текстовый помощник.
-  # Оставлен активным как ручной выбор для быстрых коротких задач.
-  - name: GLM 4 — Fast Local (через шлюз)
-    provider: openai
-    model: local/glm4:latest
-    apiBase: http://127.0.0.1:8789/v1/
-    apiKey: ${{ secrets.LLM_GATEWAY_TOKEN }}
-    roles:
-      - chat
-      - edit
-      - apply
-    capabilities:
-      - tool_use
-    defaultCompletionOptions:
-      contextLength: 16384
-      maxTokens: 2048
-      temperature: 0.1
-    requestOptions:
-      timeout: 360000
+  # Локальных chat, edit и apply здесь нет: glm46v:24k и glm4:latest удалены с Mac (OPS-169, вслед за
+  # решением владельца 16.12); живые локальные чат-модели пишет в профиль llm-gateway.yaml `npm run llm-gateway:sync`
+  # из того, что реально лежит в Ollama. Локальные chat, edit и apply идут через шлюз моделей (OPS-33, правило
+  # владельца «локальные модели строго последовательно»): шлюз берёт машинный замок локального инференса, общий с
+  # консилиумом. Перед работой: npm run llm-gateway:start, затем npm run llm-gateway:sync — он пишет
+  # LLM_GATEWAY_TOKEN в .continue/.env. Шлюз не запущен — Continue сразу показывает ошибку соединения с
+  # 127.0.0.1:8789. Замок занят — шлюз ждёт до 180 с (GW_LOCAL_MAX_WAIT_MS), затем отвечает 503 и называет, кто
+  # держит замок. Подробно — infra/llm-gateway/README.md, «Continue и замок».
 
   # Локальная embedding-модель для codebase retrieval.
   # Напрямую в Ollama, мимо замка — исключение, названное в README шлюза («Мимо замка»).
-  - name: Nomic Embed — Local
+  - name: Qwen3 Embedding — Local
     provider: ollama
     model: qwen3-embedding:0.6b
     apiBase: http://localhost:11434
@@ -91,41 +50,9 @@ models:
   # ACTIVE CLOUD ASSISTANCE
   # ============================================================
 
-  # Единственная autocomplete-модель.
-  # Она заменяет локальный GLM autocomplete, чтобы не поднимать
-  # VLM 24k на каждую inline-подсказку.
-  # Единственная autocomplete-модель — ЛОКАЛЬНЫЙ FIM.
-  # История: облачный GLM-4.7 тут не работал в принципе — у Z.AI нет /completions
-  # (FIM) эндпоинта, Continue получал 404 (2026-10-29). tiel-coder — единственная
-  # локальная модель с <|fim_*|>-токенами; отдельный тег tiel-coder-fim несёт FIM-
-  # шаблон (копия официального qwen2.5-coder), по нему Continue сам включает FIM.
-  # Создание: npm run ollama:tiel-coder (infra/scripts/dev-ai/ollama-setup-tiel-coder.sh).
-  # ЦЕНА на 24-ГБ машине: ~16 ГБ под веса. Холодная загрузка 7–10 с (первая подсказка
-  # после простоя может опоздать — modelTimeout покрывает), тёплая ~0.8 с. Когда
-  # консилиум держит L-модель (17–19 ГБ VRAM) — автокомплит просто ждёт таймаут.
-  # Напрямую в Ollama, мимо замка — исключение, названное в README шлюза («Мимо замка»): подсказка на каждой паузе
-  # набора не может ждать вызов консилиума.
-  - name: Tiel-Coder FIM — Local Autocomplete
-    provider: ollama
-    model: tiel-coder-fim:latest
-    apiBase: http://localhost:11434
-    roles:
-      - autocomplete
-    defaultCompletionOptions:
-      temperature: 0.05
-      maxTokens: 64
-    autocompleteOptions:
-      maxPromptTokens: 1536
-      debounceDelay: 350
-      modelTimeout: 15000
-      maxSuffixPercentage: 0.2
-      prefixPercentage: 0.55
-      onlyMyCode: true
-      useCache: true
-      useImports: true
-      useRecentlyEdited: true
-    requestOptions:
-      timeout: 30000
+  # Автокомплита нет: tiel-coder-fim:latest удалена с Mac (OPS-169). Включать снова — поставить модель
+  # (`npm run ollama:tiel-coder`) и задать роль autocomplete; облачный GLM её не заменяет — у Z.AI нет
+  # /completions (FIM), Continue получал 404 (2026-10-29).
 
   # Экспериментальная LLM-переоценка контекста.
   # Может не работать как native rerank, потому что GLM-4.7 —
