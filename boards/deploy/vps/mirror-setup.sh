@@ -11,6 +11,9 @@
 # API looks them up on each run, so a newly shared database needs no rerun.
 set -euo pipefail
 
+here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=env-write.sh
+. "$here/env-write.sh"
 ROOT=/opt/t-boards
 # Workspaces the seeded admin owns; selftest.sh runs this same line on a fresh schema.
 # The Notion boards are HR Helper's: its product (seed/products.json) wins
@@ -88,20 +91,16 @@ cp -a "$ROOT/.env" "$backup"
 # The new .env goes aside first and replaces the old one only when it is whole
 # (OPS-162): an interrupted run keeps the previous environment and compose.
 write_env() {
-  local root="$1" backup="$2" workspace="$3" databases="$4" tmp
-  tmp="$(umask 077 && mktemp "$root/.env.XXXXXX")" || return 1
-  if ! {
+  local root="$1" backup="$2" workspace="$3" databases="$4" content
+  content="$({
     grep -v '^NOTION_MIRROR_\(WORKSPACE_ID\|DATABASES\)=' "$backup" || true
     echo "NOTION_MIRROR_WORKSPACE_ID=$workspace"
     echo "NOTION_MIRROR_DATABASES=$databases"
-  } >"$tmp"; then
-    rm -f "$tmp"
-    return 1
-  fi
-  mv -f "$tmp" "$root/.env"
+  })" || return 1
+  write_env_file "$root/.env" < <(printf '%s\n' "$content")
 }
 write_env "$ROOT" "$backup" "$workspace" "$databases" ||
-  die ".env не записался, прежний на месте: $backup"
+  die ".env не записался ($ENV_WRITE_ERR), прежний на месте: $backup"
 
 "${compose[@]}" up -d app 2>&1 | tail -3
 app="$("${compose[@]}" ps -q app)"

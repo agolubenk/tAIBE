@@ -33,6 +33,10 @@ const shellFunction = (file, name) => {
   assert.ok(end > start, `${file}: ${name}() has no end`);
   return text.slice(start, end + 3);
 };
+const envWrite = readFileSync(
+  path.join(root, "deploy/vps/env-write.sh"),
+  "utf8",
+);
 const entrypoint = readFileSync(
   path.join(root, "deploy/kaneo-entrypoint.sh"),
   "utf8",
@@ -354,14 +358,15 @@ function writeFilesStand(prefix) {
     "offsite-setup.sh",
     "render-tls.sh",
     "tls.conf.template",
+    "env-write.sh",
   ]) {
     cpSync(path.join(vps, name), path.join(here, name));
   }
   const install = readFileSync(path.join(vps, "install.sh"), "utf8");
-  const functions = install.slice(
+  const functions = `${envWrite}\n${install.slice(
     install.indexOf("log() {"),
     install.indexOf("# The app's fixed address"),
-  );
+  )}`;
   const run = (tag, before = "") =>
     spawnSync(
       "bash",
@@ -1099,7 +1104,7 @@ test("wg-issue.sh drops a revoked device address from WG_MAC_SSH_FROM (OPS-161)"
         "bash",
         [
           "-c",
-          `set -u\nTB_ENV="$1"\n${drop}\ndrop_ssh_from "$2"`,
+          `set -u\nTB_ENV="$1"\n${envWrite}\n${drop}\ndrop_ssh_from "$2"`,
           "t",
           env,
           ip,
@@ -1149,7 +1154,7 @@ test("wg-issue.sh leaves .env alone when the new one cannot be written (OPS-164)
         "bash",
         [
           "-c",
-          `set -euo pipefail\nTB_ENV="$1"\n${drop}\n${limit}\nrc=0; drop_ssh_from 10.77.0.4 || rc=$?; echo "rc=$rc"`,
+          `set -euo pipefail\nTB_ENV="$1"\n${envWrite}\n${drop}\n${limit}\nrc=0; drop_ssh_from 10.77.0.4 || rc=$?; echo "rc=$rc"`,
           "t",
           env,
         ],
@@ -1182,7 +1187,7 @@ test("mirror-setup.sh keeps .env whole when the new one cannot be written (OPS-1
       "bash",
       [
         "-c",
-        `set -euo pipefail\n${writeEnv}\n${limit}\nwrite_env "$1" "$2" hr-helper "db-1,db-2"`,
+        `set -euo pipefail\nroot="$1"; backup="$2"\n${envWrite}\n${writeEnv}\n${limit}\nwrite_env "$root" "$backup" hr-helper "db-1,db-2"`,
         "t",
         dir,
         backup,
@@ -1208,6 +1213,56 @@ test("mirror-setup.sh keeps .env whole when the new one cannot be written (OPS-1
     );
     assert.equal(statSync(env).mode & 0o777, 0o600);
     assert.deepEqual(readdirSync(dir).sort(), [".env", ".env.bak"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("env-write.sh replaces .env whole and keeps a clear reason on every failure", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "tb-env-write-"));
+  try {
+    const env = path.join(dir, ".env");
+    const text = `KEEP=1\nOLD=old\n`;
+    writeFileSync(env, text, { mode: 0o600 });
+    const run = (body) =>
+      spawnSync(
+        "bash",
+        [
+          "-c",
+          `set -euo pipefail\n${envWrite}\n${body}`,
+          "t",
+          env,
+        ],
+        { encoding: "utf8" },
+      );
+
+    const ok = run(
+      "write_env_file \"$1\" < <(printf '%s\\n' \"KEEP=1\" \"NEW=new\")",
+    );
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.equal(readFileSync(env, "utf8"), "KEEP=1\nNEW=new\n");
+    assert.equal(statSync(env).mode & 0o777, 0o600);
+    assert.deepEqual(readdirSync(dir), [".env"]);
+
+    // A file size limit of 4 blocks stands in for a full disk.
+    const big = "x".repeat(16384);
+    writeFileSync(env, `${"#".repeat(16384)}\n`, { mode: 0o600 });
+    const before = readFileSync(env, "utf8");
+    const full = run(
+      `trap '' XFSZ; ulimit -S -f 4\nwrite_env_file "$1" < <(printf '%s' "${big}") || echo "rc=$? err=$ENV_WRITE_ERR"`,
+    );
+    assert.match(full.stdout, /^rc=1 err=не записался временный файл/m);
+    assert.equal(readFileSync(env, "utf8"), before);
+    assert.deepEqual(readdirSync(dir), [".env"]);
+
+    // The rename itself fails: the previous file stays and the temp file goes.
+    writeFileSync(env, text, { mode: 0o600 });
+    const noRename = run(
+      `mv() { return 1; }\nwrite_env_file "$1" < <(printf '%s\\n' "new") || echo "rc=$? err=$ENV_WRITE_ERR"`,
+    );
+    assert.match(noRename.stdout, /^rc=1 err=не подменился /m);
+    assert.equal(readFileSync(env, "utf8"), text);
+    assert.deepEqual(readdirSync(dir), [".env"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

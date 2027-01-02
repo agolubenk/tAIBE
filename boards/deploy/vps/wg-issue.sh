@@ -21,6 +21,9 @@ RULES=/etc/wireguard/t-boards-rules.sh
 RESTRICTED=/etc/wireguard/t-boards-restricted
 TB_ENV=/opt/t-boards/.env
 FULL_DNS="1.1.1.1, 9.9.9.9"
+here="$(cd "$(dirname "$0")" && pwd)"
+# shellcheck source=env-write.sh
+. "$here/env-write.sh"
 
 exec 3>&1 1>&2
 log() { printf '[%s] %s\n' "$(date '+%H:%M:%S')" "$*"; }
@@ -82,15 +85,9 @@ drop_ssh_from() {
     if [ "$t" = "$ip" ]; then changed=1; else out="${out:+$out }$t"; fi
   done
   [ -n "$changed" ] || return 1
-  tmp="$(mktemp "$TB_ENV.XXXXXX")" || return 2
-  # cp -p first: the new file keeps the mode and the owner of .env.
-  if cp -p "$TB_ENV" "$tmp" &&
-    awk -v new="WG_MAC_SSH_FROM=$out$comment" '/^WG_MAC_SSH_FROM=/ { print new; next } { print }' "$TB_ENV" >"$tmp" &&
-    mv -f "$tmp" "$TB_ENV"; then
-    return 0
-  fi
-  rm -f "$tmp"
-  return 2
+  local content
+  content="$(awk -v new="WG_MAC_SSH_FROM=$out$comment" '/^WG_MAC_SSH_FROM=/ { print new; next } { print }' "$TB_ENV")" || return 2
+  write_env_file "$TB_ENV" < <(printf '%s\n' "$content") || return 2
 }
 # The chains are cleared before they are filled, so a rule that fails leaves a running
 # tunnel without a part of its denials: say so and name the way to close it.

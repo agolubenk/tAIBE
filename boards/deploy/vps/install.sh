@@ -8,6 +8,8 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=/dev/null
 . "$here/VERSION"
+# shellcheck source=env-write.sh
+. "$here/env-write.sh"
 ROOT=/opt/t-boards
 DOMAIN=d4dev.admin.hrhelper.space
 WG_ADDR=10.77.0.1
@@ -176,6 +178,7 @@ write_files() {
   install -m 0700 "$here/wg-psk.sh" "$ROOT/wg-psk.sh"
   install -m 0700 "$here/mirror-setup.sh" "$ROOT/mirror-setup.sh"
   install -m 0700 "$here/mem-stats.sh" "$ROOT/mem-stats.sh"
+  install -m 0644 "$here/env-write.sh" "$ROOT/env-write.sh"
   install -m 0644 "$here/offsite-encrypt.sh" "$ROOT/offsite-encrypt.sh"
   install -m 0700 "$here/offsite-setup.sh" "$ROOT/offsite-setup.sh"
   bash "$here/render-tls.sh" "$here/tls.conf.template" "$ROOT/tls.conf" \
@@ -184,7 +187,7 @@ write_files() {
   # Keep the mirror, notebook, claude-mem, owner-queue, mail, sign-in limit,
   # edge entry, workspace products and SSR push-back target settings the
   # owner already filled in.
-  local kept="" env_src="" env_new tmp_env
+  local kept="" env_src="" env_new
   if [ -f "$ROOT/.env" ] && grep -q '^TB_IMAGE=' "$ROOT/.env"; then
     env_src="$ROOT/.env"
     save_prev_env
@@ -210,13 +213,8 @@ write_files() {
   )"
   # One write with one exit code: a disk that fills up halfway must not leave
   # a cut file that then replaces .env.
-  tmp_env="$(mktemp "$ROOT/.env.XXXXXX")"
-  if ! printf '%s\n' "$env_new" >"$tmp_env"; then
-    rm -f "$tmp_env"
-    die ".env не записался во временный файл"
-  fi
-  chmod 0600 "$tmp_env"
-  mv -f "$tmp_env" "$ROOT/.env"
+  write_env_file "$ROOT/.env" < <(printf '%s\n' "$env_new") ||
+    die ".env не записался во временный файл ($ENV_WRITE_ERR)"
 }
 
 # The app's fixed address and its bridge, the pair the tunnel lets through to the memory proxy.
