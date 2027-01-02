@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   isWorkspaceScoped,
+  parseApiKeyMetadata,
   parseApiKeyWorkspaceScope,
   scopeAllowsWorkspace,
 } from "./api-key-workspace-scope";
@@ -61,5 +62,29 @@ describe("scopeAllowsWorkspace", () => {
     expect(scopeAllowsWorkspace({ kind: "invalid" }, "ws-a")).toBe(false);
     expect(scopeAllowsWorkspace({ kind: "invalid" }, "")).toBe(false);
     expect(isWorkspaceScoped({ kind: "invalid" })).toBe(true);
+  });
+});
+
+describe("parseApiKeyMetadata", () => {
+  it("hands stored and double-stringified metadata back as decoded", () => {
+    const stored = JSON.stringify({ workspaceId: "ws-a" });
+    expect(parseApiKeyMetadata(stored)).toEqual({ workspaceId: "ws-a" });
+    expect(parseApiKeyMetadata(JSON.stringify(stored))).toEqual({
+      workspaceId: "ws-a",
+    });
+  });
+
+  it("keeps the stored JSON value whatever its shape (old read contract)", () => {
+    expect(parseApiKeyMetadata("[]")).toEqual([]);
+    expect(parseApiKeyMetadata("42")).toBe(42);
+    expect(parseApiKeyMetadata("null")).toBeNull();
+  });
+
+  it("returns null instead of throwing on missing or unreadable metadata", () => {
+    // A JSON string of plain text is not valid JSON on the second unwrap,
+    // the same way scope and access already treated it.
+    for (const metadata of [null, undefined, "", "{not json", '"text"']) {
+      expect(parseApiKeyMetadata(metadata), String(metadata)).toBeNull();
+    }
   });
 });

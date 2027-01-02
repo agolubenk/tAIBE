@@ -1,6 +1,9 @@
 import type { Context } from "hono";
 import { ApiError } from "../errors/api-error";
-import { decodeApiKeyMetadata } from "./api-key-workspace-scope";
+import {
+  type ApiKeyMetadataState,
+  readApiKeyMetadata,
+} from "./api-key-workspace-scope";
 
 // t-boards: TB-96. A key created with metadata { access: "read" } only reads:
 // GET and HEAD, every other method gets 403. Keys without the field keep the
@@ -36,11 +39,10 @@ export function isGuardRunsAccess(
 
 const READ_METHODS = new Set(["GET", "HEAD"]);
 
-export function parseApiKeyAccess(metadata: unknown): ApiKeyAccess {
-  if (metadata === null || metadata === undefined) return "full";
-  const decoded = decodeApiKeyMetadata(metadata);
-  if (!decoded.ok) return "read";
-  const { value } = decoded;
+export function accessFromMetadata(state: ApiKeyMetadataState): ApiKeyAccess {
+  if (state.kind === "missing") return "full";
+  if (state.kind === "unreadable") return "read";
+  const { value } = state;
   if (value === null) return "full";
   if (typeof value !== "object" || Array.isArray(value)) return "read";
   if (!("access" in value)) return "full";
@@ -52,6 +54,10 @@ export function parseApiKeyAccess(metadata: unknown): ApiKeyAccess {
     return { kind: "guard-runs", repos: parseGuardRepos(guardRepos) };
   }
   return access === "full" ? "full" : "read";
+}
+
+export function parseApiKeyAccess(metadata: unknown): ApiKeyAccess {
+  return accessFromMetadata(readApiKeyMetadata(metadata));
 }
 
 // A guard-runs key passes no method here: its one route is let through by

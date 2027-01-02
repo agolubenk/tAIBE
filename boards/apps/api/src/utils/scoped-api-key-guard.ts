@@ -19,7 +19,16 @@ import {
   scopedKeyMayCall,
 } from "./scoped-api-key-routes";
 
-function outOfScope() {
+function outOfScope(scope?: ApiKeyWorkspaceScope) {
+  // A damaged stored metadata is a server-side problem; name it instead of
+  // passing it off as an ordinary workspace limit.
+  if (scope?.kind === "invalid") {
+    return new ApiError(403, {
+      message:
+        "This API key has damaged metadata — reissue the key in settings",
+      code: "API_KEY_METADATA_INVALID",
+    });
+  }
   return new ApiError(403, {
     message: "This API key is limited to one workspace",
     code: "API_KEY_WORKSPACE_SCOPE",
@@ -46,11 +55,9 @@ export async function scopedApiKeyGuard(c: Context, next: Next) {
   } else {
     assertKeyAccessAllowsMethod(access, c.req.method);
   }
-  if (
-    isWorkspaceScoped(requestWorkspaceScope(c)) &&
-    !scopedKeyMayCall(c.req.method, c.req.path)
-  ) {
-    throw outOfScope();
+  const scope = requestWorkspaceScope(c);
+  if (isWorkspaceScoped(scope) && !scopedKeyMayCall(c.req.method, c.req.path)) {
+    throw outOfScope(scope);
   }
   return next();
 }
@@ -63,7 +70,7 @@ export function assertScopedKeyAuthRoute(
   path: string,
 ): void {
   if (isWorkspaceScoped(scope) && !apiKeyMayCallAuth(method, path)) {
-    throw outOfScope();
+    throw outOfScope(scope);
   }
 }
 
