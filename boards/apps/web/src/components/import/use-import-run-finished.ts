@@ -19,16 +19,30 @@ export function useImportRunFinished(run: ImportRun | undefined) {
     previousStatus.current = run.status;
     if (!wasRunning || run.status === "running") return;
 
-    queryClient.invalidateQueries({ queryKey: ["projects", run.workspaceId] });
-    queryClient.invalidateQueries({ queryKey: ["tasks"] });
-    queryClient.invalidateQueries({ queryKey: ["labels"] });
-    invalidateMyWork(queryClient);
+    const outcome = getImportRunOutcome(run);
     queryClient.invalidateQueries({
       queryKey: ["import-runs", run.workspaceId],
     });
 
+    // A failed run wrote nothing: each project import is transactional.
+    if (outcome !== "failed") {
+      queryClient.invalidateQueries({
+        queryKey: ["projects", run.workspaceId],
+      });
+      queryClient.invalidateQueries({ queryKey: ["labels", run.workspaceId] });
+      const projectIds = run.projects
+        .map((project) => project.projectId)
+        .filter((id): id is string => !!id);
+      if (projectIds.length === 0) {
+        queryClient.invalidateQueries({ queryKey: ["tasks"] });
+      } else {
+        for (const projectId of projectIds)
+          queryClient.invalidateQueries({ queryKey: ["tasks", projectId] });
+      }
+      invalidateMyWork(queryClient);
+    }
+
     const source = getImportSource(run.source).name;
-    const outcome = getImportRunOutcome(run);
     if (outcome === "failed") {
       toast.error(t("settings:workspaceImport.toast.failed", { source }));
     } else if (outcome === "partial") {

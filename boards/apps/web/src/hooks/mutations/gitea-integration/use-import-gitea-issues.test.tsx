@@ -21,7 +21,7 @@ beforeEach(() => {
   run.mockReset();
 });
 
-const KEYS = [
+const ALL_KEYS = [
   ["tasks", "project"],
   ["projects", "workspace"],
   ["labels", "workspace"],
@@ -30,33 +30,75 @@ const KEYS = [
   ["gitea-integration", "project"],
 ];
 
-describe("Gitea import cache refresh", () => {
-  it.each(["success", "failure"])(
-    "invalidates the imported board, its labels and my work after %s",
-    async (outcome) => {
-      const client = new QueryClient({
-        defaultOptions: { mutations: { retry: false } },
-      });
-      const wrapper = ({ children }: { children: ReactNode }) => (
-        <QueryClientProvider client={client}>{children}</QueryClientProvider>
-      );
-      for (const key of KEYS) client.setQueryData(key, {});
-      if (outcome === "success") run.mockResolvedValue({ imported: 1 });
-      else run.mockRejectedValue(new Error("connection lost after page one"));
+const PARTIAL_KEYS = [
+  ["tasks", "project"],
+  ["labels", "workspace"],
+];
 
-      const { result } = renderHook(() => useImportGiteaIssues(), { wrapper });
-      act(() => result.current.mutate("project"));
-      await waitFor(() =>
-        expect(
-          outcome === "success"
-            ? result.current.isSuccess
-            : result.current.isError,
-        ).toBe(true),
-      );
+const OTHER_WORKSPACE_LABELS = ["labels", "other-workspace"];
 
-      for (const key of KEYS)
-        expect(client.getQueryState(key)?.isInvalidated).toBe(true);
-      client.clear();
-    },
+function setup() {
+  const client = new QueryClient({
+    defaultOptions: { mutations: { retry: false } },
+  });
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
   );
+  for (const key of ALL_KEYS)
+    client.setQueryData(key, key[0] === "projects" ? [{ id: "project" }] : {});
+  client.setQueryData(OTHER_WORKSPACE_LABELS, {});
+  return { client, wrapper };
+}
+
+describe("Gitea import cache refresh", () => {
+  it("invalidates the imported board, its labels and my work on success", async () => {
+    const { client, wrapper } = setup();
+    run.mockResolvedValue({ imported: 1 });
+
+    const { result } = renderHook(() => useImportGiteaIssues(), { wrapper });
+    act(() => result.current.mutate("project"));
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    for (const key of ALL_KEYS)
+      expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+    expect(client.getQueryState(OTHER_WORKSPACE_LABELS)?.isInvalidated).toBe(
+      false,
+    );
+    client.clear();
+  });
+
+  it("refreshes only the imported board and its labels after a failure", async () => {
+    const { client, wrapper } = setup();
+    run.mockRejectedValue(new Error("connection lost after page one"));
+
+    const { result } = renderHook(() => useImportGiteaIssues(), { wrapper });
+    act(() => result.current.mutate("project"));
+    await waitFor(() => expect(result.current.isError).toBe(true));
+
+    for (const key of PARTIAL_KEYS)
+      expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+    for (const key of ALL_KEYS.filter(
+      (key) => !PARTIAL_KEYS.some((partial) => partial[0] === key[0]),
+    ))
+      expect(client.getQueryState(key)?.isInvalidated).toBe(false);
+    expect(client.getQueryState(OTHER_WORKSPACE_LABELS)?.isInvalidated).toBe(
+      false,
+    );
+    client.clear();
+  });
+
+  it("falls back to unscoped labels when the project's workspace is unknown", async () => {
+    const { client, wrapper } = setup();
+    client.removeQueries({ queryKey: ["projects"] });
+    run.mockResolvedValue({ imported: 1 });
+
+    const { result } = renderHook(() => useImportGiteaIssues(), { wrapper });
+    act(() => result.current.mutate("project"));
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    expect(client.getQueryState(OTHER_WORKSPACE_LABELS)?.isInvalidated).toBe(
+      true,
+    );
+    client.clear();
+  });
 });
