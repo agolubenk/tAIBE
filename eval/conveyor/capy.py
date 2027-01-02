@@ -133,20 +133,42 @@ class CapyClient:
             query["cursor"] = cursor
         return self.request("GET", "/threads?" + urllib.parse.urlencode(query))
 
-    def messages(self, thread_id, limit=50):
-        items, cursor, seen = [], None, set()
-        while True:
-            path = "/threads/%s/messages?limit=%d" % (thread_id, int(limit))
+    def messages(self, thread_id, limit=50, after=None, max_pages=50, max_items=5000, stop_when=None):
+        """Messages of a thread, following the server cursor page by page.
+
+        `limit` is the page size of one HTTP request, not a total: the walk continues while the
+        server returns a new `cursor`. `after` resumes from a cursor seen earlier. `stop_when(items)`
+        ends the walk early once it returns true. Bounded by `max_pages` pages and `max_items`
+        messages so a cursor that keeps changing on empty pages cannot loop forever; hitting a
+        limit stops the walk with the messages collected so far.
+        """
+        page_size = max(1, int(limit))
+        cap_items = int(max_items) if max_items else None
+        items, cursor, seen = [], after, set()
+        if after:
+            seen.add(after)
+        pages = max(1, int(max_pages or 1))
+        for _ in range(pages):
+            path = "/threads/%s/messages?limit=%d" % (thread_id, page_size)
             if cursor:
                 path += "&after=" + urllib.parse.quote(cursor)
             data = self.request("GET", path)
             if not isinstance(data, dict):
                 items.extend(data or [])
                 break
-            items.extend(data.get("items") or [])
-            cursor = data.get("cursor")
-            if not cursor or cursor in seen:
+            page_items = data.get("items") or []
+            if not page_items:
                 break
+            items.extend(page_items)
+            if cap_items and len(items) > cap_items:
+                items = items[:cap_items]
+                break
+            if stop_when is not None and stop_when(items):
+                break
+            next_cursor = data.get("cursor")
+            if not next_cursor or next_cursor in seen:
+                break
+            cursor = next_cursor
             seen.add(cursor)
         return items
 

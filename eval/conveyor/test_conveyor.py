@@ -51,7 +51,7 @@ class FakeClient:
     def thread(self, tid):
         return self.threads.get(tid, {"id": tid, "status": "working"})
 
-    def messages(self, tid, limit=50):
+    def messages(self, tid, limit=50, after=None, max_pages=50, max_items=5000, stop_when=None):
         return self.messages_by.get(tid, [])
 
     def interrupt(self, tid):
