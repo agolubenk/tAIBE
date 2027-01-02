@@ -430,21 +430,35 @@ export function NavProjects() {
                   variant="destructive"
                   size="sm"
                   onClick={async () => {
-                    await deleteProject({
-                      id: projectToDeleteId || "",
-                    });
+                    try {
+                      await deleteProject({
+                        id: projectToDeleteId || "",
+                      });
+                    } catch (error) {
+                      toast.error(
+                        error instanceof Error
+                          ? error.message
+                          : t("common:error.messages.unknown"),
+                      );
+                      return;
+                    }
                     toast.success(t("navigation:projectList.deletedToast"), {
                       icon: Trash2Icon,
                     });
-                    queryClient.invalidateQueries({
+                    void queryClient.invalidateQueries({
                       queryKey: ["projects"],
                     });
-                    navigate({
-                      to: "/dashboard/workspace/$workspaceId",
-                      params: {
-                        workspaceId: workspace?.id || "",
-                      },
-                    });
+                    if (
+                      projectToDeleteId &&
+                      currentProjectId === projectToDeleteId
+                    ) {
+                      navigate({
+                        to: "/dashboard/workspace/$workspaceId",
+                        params: {
+                          workspaceId: workspace?.id || "",
+                        },
+                      });
+                    }
                   }}
                 />
               }
