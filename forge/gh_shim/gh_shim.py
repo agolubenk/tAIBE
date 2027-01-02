@@ -405,7 +405,7 @@ NOTES_PER_PAGE = 100
 MAX_NOTE_PAGES = 50
 
 
-def _mr_note_json(note: dict) -> dict:
+def _gh_note_json(note: dict) -> dict:
     author = note.get("author")
     login = author.get("username") if isinstance(author, dict) else None
     return {"id": note.get("id"), "author": {"login": login} if login else None,
@@ -435,7 +435,7 @@ def _mr_comments(ctx: Context, pid: int, iid: int, mr: dict, notes_cache: dict) 
                                  "order_by": "created_at"})
         if not isinstance(notes, list):
             raise ShimError("bad notes response")
-        out.extend(_mr_note_json(note) for note in notes
+        out.extend(_gh_note_json(note) for note in notes
                    if isinstance(note, dict) and not note.get("system"))
         if len(notes) < NOTES_PER_PAGE:
             break
@@ -834,13 +834,32 @@ def _issue_json(ctx: Context, project: dict, issue: dict, wanted: list[str]) -> 
     if "closedAt" in wanted:
         data["closedAt"] = _iso(issue.get("closed_at"))
     if "comments" in wanted:
-        try:
-            notes = ctx.gitlab.call(f"/projects/{project['id']}/issues/{issue['iid']}/notes",
-                                    {"per_page": 100, "sort": "asc"})
-        except ApiError:
-            notes = []
-        data["comments"] = [_note_json(n) for n in notes if isinstance(n, dict)] if isinstance(notes, list) else []
+        data["comments"] = _issue_comments(ctx, project["id"], issue["iid"])
     return {key: data[key] for key in wanted}
+
+
+def _issue_notes(ctx: Context, pid: int, iid: int) -> list[dict]:
+    """Пользовательские заметки issue: все страницы notes, system-заметки GitLab отброшены."""
+    out = []
+    page = 1
+    while True:
+        notes = ctx.gitlab.call(f"/projects/{pid}/issues/{iid}/notes",
+                                {"per_page": NOTES_PER_PAGE, "page": page, "sort": "asc",
+                                 "order_by": "created_at"})
+        if not isinstance(notes, list):
+            raise ShimError("bad notes response")
+        out.extend(note for note in notes if isinstance(note, dict) and not note.get("system"))
+        if len(notes) < NOTES_PER_PAGE:
+            break
+        page += 1
+        if page > MAX_NOTE_PAGES:
+            raise ShimError(f"issue #{iid}: more than {MAX_NOTE_PAGES * NOTES_PER_PAGE} notes, "
+                            "comments list would be truncated", code=1)
+    return out
+
+
+def _issue_comments(ctx: Context, pid: int, iid: int) -> list[dict]:
+    return [_gh_note_json(note) for note in _issue_notes(ctx, pid, iid)]
 
 
 def _note_json(note: dict) -> dict:
@@ -1058,9 +1077,9 @@ def cmd_api(args) -> int:
         ctx = Context(repo)
         project = ctx.project()
         iid = _parse_int_arg(parts[4], "issue number")
-        notes = ctx.gitlab.call(f"/projects/{project['id']}/issues/{iid}/notes",
-                                {"per_page": query.get("per_page", 100), "sort": "asc"})
-        comments = [_note_json(n) for n in notes if isinstance(n, dict)] if isinstance(notes, list) else []
+        if "per_page" in query:
+            _parse_int_arg(query["per_page"], "per_page", minimum=1, maximum=100)
+        comments = [_note_json(note) for note in _issue_notes(ctx, project["id"], iid)]
         _emit(comments, args.jq)
         return 0
     if len(parts) == 4 and parts[0] == "repos" and parts[3] == "pulls":

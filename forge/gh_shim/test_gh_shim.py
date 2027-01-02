@@ -71,6 +71,8 @@ class FakeGitLab:
         self.writes: list[tuple] = []
         self.mr_notes_pages: dict[int, list[list[dict]]] = {}
         self.mr_notes_status = 0
+        self.issue_notes_pages: dict[int, list[list[dict]]] = {}
+        self.issue_notes_status = 0
         self.jobs = [
             {"id": 1, "name": "unittest", "status": "success",
              "started_at": "2026-12-29T10:05:10.000Z", "finished_at": "2026-12-29T10:09:00.000Z",
@@ -160,10 +162,19 @@ class FakeGitLab:
                         return self._send(200, ISSUE)
                     return self._send(404, {"message": "404 Not found"})
                 if len(rest) == 5 and rest[0] == "projects" and rest[2] == "issues" and rest[4] == "notes":
+                    if fake.issue_notes_status:
+                        return self._send(fake.issue_notes_status, {"message": "notes unavailable"})
+                    if int(rest[3]) in fake.issue_notes_pages:
+                        page = int((query.get("page") or ["1"])[0])
+                        pages = fake.issue_notes_pages[int(rest[3])]
+                        return self._send(200, pages[page - 1] if 1 <= page <= len(pages) else [])
                     return self._send(200, [
                         {"id": 5, "body": "first", "author": {"username": "alice"},
                          "created_at": "2026-12-27T11:00:00.000Z", "updated_at": "2026-12-27T11:00:00.000Z",
                          "web_url": "http://gitlab/forge/taibe/-/issues/12#note_5"},
+                        {"id": 6, "body": "added label ~bug", "system": True,
+                         "author": {"username": "bob"},
+                         "created_at": "2026-12-27T11:05:00.000Z", "updated_at": "2026-12-27T11:05:00.000Z"},
                     ])
                 if len(rest) == 5 and rest[0] == "projects" and rest[2] == "merge_requests" \
                         and rest[4] == "notes":
@@ -543,7 +554,37 @@ class ShimTest(unittest.TestCase):
         data = json.loads(out)
         self.assertEqual(data["number"], 12)
         self.assertEqual(data["author"], {"login": "bob"})
-        self.assertEqual(data["comments"][0]["body"], "first")
+        self.assertEqual([c["body"] for c in data["comments"]], ["first"])
+
+    def test_issue_comments_paginate_and_skip_system_notes(self):
+        system = [{"id": 2000 + i, "body": "changed labels", "system": True,
+                   "author": {"username": "bob"},
+                   "created_at": "2026-12-27T11:30:00.000Z", "updated_at": "2026-12-27T11:30:00.000Z"}
+                  for i in range(99)]
+        first_page = [{"id": 5, "body": "early note", "author": {"username": "alice"},
+                       "created_at": "2026-12-27T11:00:00.000Z", "updated_at": "2026-12-27T11:00:00.000Z",
+                       "web_url": "http://gitlab/forge/taibe/-/issues/12#note_5"}] + system
+        second_page = [{"id": 6, "body": "late note", "author": {"username": "bob"},
+                        "created_at": "2026-12-27T11:40:00.000Z", "updated_at": "2026-12-27T11:40:00.000Z",
+                        "web_url": "http://gitlab/forge/taibe/-/issues/12#note_6"}]
+        self.gitlab.issue_notes_pages[12] = [first_page, second_page]
+        code, out, err = self.run_gh(["issue", "view", "12", "--json", "comments"])
+        self.assertEqual(code, 0, err)
+        comments = json.loads(out)["comments"]
+        self.assertEqual([c["body"] for c in comments], ["early note", "late note"])
+        self.assertEqual([c["author"] for c in comments], [{"login": "alice"}, {"login": "bob"}])
+        code, out, err = self.run_gh(["api", "repos/forge/taibe/issues/12/comments"])
+        self.assertEqual(code, 0, err)
+        rest = json.loads(out)
+        self.assertEqual([c["body"] for c in rest], ["early note", "late note"])
+        self.assertEqual(rest[0]["user"], {"login": "alice"})
+
+    def test_issue_comments_propagate_gitlab_errors(self):
+        self.gitlab.issue_notes_status = 500
+        code, out, err = self.run_gh(["issue", "view", "12", "--json", "comments"])
+        self.assertEqual(code, 1)
+        self.assertEqual(out.strip(), "")
+        self.assertIn("HTTP 500", err)
 
     def test_run_list_and_view(self):
         code, out, _ = self.run_gh(["run", "list", "--json", "databaseId,status,conclusion,headSha"])
