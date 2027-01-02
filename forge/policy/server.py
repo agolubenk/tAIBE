@@ -23,6 +23,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import merge_queue
 import policy
 
+_FORGE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _FORGE_DIR not in sys.path:
+    sys.path.insert(0, _FORGE_DIR)
+from forge_cli import cli_main  # noqa: E402
+
 MAX_BODY = 64 * 1024
 
 
@@ -214,6 +219,7 @@ def build_adapter() -> merge_queue.GitLabAdapter | None:
     return merge_queue.GitLabAdapter(url, token)
 
 
+@cli_main("policy")
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="forge policy: апрувы, проверки, очередь слияния")
     p.add_argument("--host", default="127.0.0.1")
@@ -221,12 +227,8 @@ def main(argv=None) -> int:
     p.add_argument("--state", default=os.environ.get("FORGE_STATE_DIR", "state"))
     p.add_argument("--config", default=os.environ.get("FORGE_POLICY_RULES", "policy.json"))
     args = p.parse_args(argv)
-    try:
-        svc = policy.PolicyService(args.state, policy.load_rules(args.config))
-        adapter = build_adapter()
-    except (ValueError, OSError, sqlite3.Error) as e:
-        print(f"forge policy: {e}", file=sys.stderr)
-        return 2
+    svc = policy.PolicyService(args.state, policy.load_rules(args.config))
+    adapter = build_adapter()
     admin_token = os.environ.get("FORGE_POLICY_ADMIN_TOKEN", "")
     if not admin_token:
         print("forge policy: FORGE_POLICY_ADMIN_TOKEN is unset — read-only mode", file=sys.stderr)

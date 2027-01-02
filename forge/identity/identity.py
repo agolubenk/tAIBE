@@ -27,6 +27,11 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+_FORGE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _FORGE_DIR not in sys.path:
+    sys.path.insert(0, _FORGE_DIR)
+from forge_cli import cli_main  # noqa: E402
+
 TOKEN_PREFIX = "frg_"
 DEFAULT_TTL = 8 * 3600
 MAX_TTL = 24 * 3600
@@ -628,6 +633,7 @@ def make_server(host: str, port: int, service: TokenService, admin_token: str = 
     return ForgeHTTPServer((host, port), make_handler(service, admin_token))
 
 
+@cli_main("identity")
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="forge identity: боты-роли и сессионные ключи")
     p.add_argument("--host", default="127.0.0.1")
@@ -635,11 +641,7 @@ def main(argv=None) -> int:
     p.add_argument("--state", default=os.environ.get("FORGE_STATE_DIR", "state"))
     p.add_argument("--roles", default=os.environ.get("FORGE_ROLES", "roles.json"))
     args = p.parse_args(argv)
-    try:
-        service = TokenService(args.state, load_roles(args.roles))
-    except (ValueError, OSError, sqlite3.Error) as e:
-        print(f"forge identity: {e}", file=sys.stderr)
-        return 2
+    service = TokenService(args.state, load_roles(args.roles))
     admin_token = os.environ.get("FORGE_IDENTITY_ADMIN_TOKEN", "")
     if not admin_token:
         print("forge identity: FORGE_IDENTITY_ADMIN_TOKEN is unset — read-only mode", file=sys.stderr)

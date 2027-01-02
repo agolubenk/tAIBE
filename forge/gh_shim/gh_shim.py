@@ -407,6 +407,18 @@ def _mergeable(mr: dict) -> tuple[str, str]:
     return "MERGEABLE", "BLOCKED"
 
 
+def _merge_commit(mr: dict):
+    if str(mr.get("state") or "") != "merged":
+        return None
+    for key in ("merge_commit_sha", "squash_commit_sha"):
+        oid = mr.get(key)
+        if isinstance(oid, str) and oid:
+            return {"oid": oid}
+    raise ShimError(
+        f"MR !{mr.get('iid')} is merged without a merge commit (rebase/fast-forward); "
+        "mergeCommit is unavailable", code=2)
+
+
 def _pr_json(ctx: Context, project: dict, mr: dict, wanted: list[str], pipeline_cache: dict) -> dict:
     pid = project["id"]
     iid = mr.get("iid")
@@ -426,8 +438,7 @@ def _pr_json(ctx: Context, project: dict, mr: dict, wanted: list[str], pipeline_
     if "mergedAt" in wanted:
         data["mergedAt"] = _iso(mr.get("merged_at"))
     if "mergeCommit" in wanted:
-        oid = mr.get("merge_commit_sha") or mr.get("squash_commit_sha")
-        data["mergeCommit"] = {"oid": oid} if isinstance(oid, str) and oid else None
+        data["mergeCommit"] = _merge_commit(mr)
     if "closedAt" in wanted:
         data["closedAt"] = _iso(mr.get("closed_at"))
     if "createdAt" in wanted:

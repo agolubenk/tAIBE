@@ -23,6 +23,11 @@ import threading
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+_FORGE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if _FORGE_DIR not in sys.path:
+    sys.path.insert(0, _FORGE_DIR)
+from forge_cli import cli_main  # noqa: E402
+
 MAX_BODY = 1024 * 1024
 KINDS = {"issue", "merge_request", "pipeline", "note", "comment", "push"}
 EVENT_KIND_MAP = {"issue": "issue", "merge_request": "merge_request", "pipeline": "pipeline",
@@ -188,6 +193,7 @@ def make_server(host: str, port: int, journal: Journal, secret: str, bus=None) -
     return GateHTTPServer((host, port), make_handler(journal, secret, bus))
 
 
+@cli_main("gate")
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="forge gate: приёмник вебхуков GitLab")
     p.add_argument("--host", default="127.0.0.1")
@@ -203,12 +209,8 @@ def main(argv=None) -> int:
     if subscribers:
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bus"))
         import bus as bus_mod  # noqa: PLC0415
-        try:
-            bus = bus_mod.Bus(os.environ.get("FORGE_STATE_DIR", "state"),
-                              bus_mod.load_subscribers(subscribers))
-        except (ValueError, OSError, sqlite3.Error) as e:
-            print(f"forge gate: {e}", file=sys.stderr)
-            return 2
+        bus = bus_mod.Bus(os.environ.get("FORGE_STATE_DIR", "state"),
+                          bus_mod.load_subscribers(subscribers))
     server = make_server(args.host, args.port, Journal(args.journal), secret, bus)
     print(f"forge gate: http://{args.host}:{args.port} (journal {args.journal})", file=sys.stderr)
     server.serve_forever()
