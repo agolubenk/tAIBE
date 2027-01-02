@@ -88,11 +88,19 @@ test('auditLogger чистит по сроку фоном — без перез�
   try {
     log.write({ task: 'fresh' })
     appendFileSync(file, `${JSON.stringify({ ts: new Date(now - 40 * DAY_MS).toISOString(), task: 'old' })}\n`)
-    const deadline = Date.now() + 3_000
-    while (Date.now() < deadline && readFileSync(file, 'utf8').includes('"old"')) {
-      await new Promise((r) => setTimeout(r, 20))
+    // Выходим, только когда чистка завершена (старoй строки нет) и журнал переписан целиком
+    // (свежая строка на месте): промежуточное состояние файла не читаем.
+    const deadline = Date.now() + 10_000
+    let text = ''
+    for (;;) {
+      text = readFileSync(file, 'utf8')
+      if (!text.includes('"old"') && text.includes('"fresh"')) break
+      if (Date.now() >= deadline) {
+        assert.fail(`фоновая чистка не сработала за 10 с; файл журнала: ${JSON.stringify(text)}`)
+      }
+      await new Promise((r) => setTimeout(r, 10))
     }
-    const rows = readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l))
+    const rows = text.trim().split('\n').map((l) => JSON.parse(l))
     assert.deepEqual(rows.map((r) => r.task), ['fresh'])
   } finally {
     log.close()

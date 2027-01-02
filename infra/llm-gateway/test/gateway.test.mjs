@@ -79,15 +79,16 @@ const ollama = createServer(async (req, res) => {
 let gw
 let base
 let olPortShared
+let orPortShared
 before(async () => {
-  const orPort = await listen(openrouter)
+  orPortShared = await listen(openrouter)
   olPortShared = await listen(ollama)
   const cfg = loadConfig({
     envFile: '/nonexistent',
     env: {
       GW_TOKEN: TOKEN,
       GW_PORT: '0',
-      OPENROUTER_BASE_URL: `http://127.0.0.1:${orPort}/api/v1`,
+      OPENROUTER_BASE_URL: `http://127.0.0.1:${orPortShared}/api/v1`,
       OLLAMA_URL: `http://127.0.0.1:${olPortShared}`,
       OPENROUTER_KEY_1: 'k1',
       OPENROUTER_KEY_2: 'k2',
@@ -207,21 +208,68 @@ test('/v1/models: пулы, локальные модели (без эмбедд
   for (const id of ['auto', 'free', 'cascade', 'duo', 'local/loc:8k', 'local/auto', 'local/code', 'local/fast']) assert.ok(ids.includes(id), id)
 })
 
-test('/stats: ключи замаскированы, очереди и счётчики на месте', async () => {
-  await fetch(`${base}/v1/models`, { headers: { Authorization: `Bearer ${TOKEN}` } })
+test('/stats: требует токен, ключи замаскированы, очереди и счётчики на месте', async () => {
+  for (const headers of [{}, { Authorization: 'Bearer wrong' }]) {
+    const denied = await fetch(`${base}/stats`, { headers })
+    assert.equal(denied.status, 401, 'операционная диагностика закрыта токеном шлюза')
+  }
+  const warm = await post({ model: 'good', messages: [{ role: 'user', content: 'hi' }] })
+  assert.equal(warm.status, 200)
+  await warm.text()
   const r = await fetch(`${base}/stats`, { headers: { Authorization: `Bearer ${TOKEN}` } })
   assert.equal(r.status, 200)
-  const s = await r.json()
+  const text = await r.text()
+  const s = JSON.parse(text)
   assert.equal(s.strategy, 'priority')
   assert.equal(typeof s.uptimeS, 'number')
   assert.deepEqual(s.keys.map((k) => k.id), ['or1', 'or2'])
-  for (const k of s.keys) assert.equal(k.masked, '…', 'короткие ключи не раскрываются в /stats')
-  assert.doesNotMatch(JSON.stringify(s), /"k1"|"k2"/)
+  for (const k of s.keys) {
+    assert.equal(typeof k.masked, 'string')
+    assert.ok(k.masked.length > 0 && k.masked.length <= 20, 'маска ограничена по длине')
+  }
+  for (const secret of ['k1', 'k2']) assert.ok(!text.includes(secret), `сырой ключ ${secret} не утекает в /stats`)
   for (const q of ['remoteActive', 'remoteWaiting', 'localActive', 'localWaiting']) assert.equal(typeof s.queue[q], 'number', q)
   for (const n of ['ok', 'failed', 'attempts', 'localFallbacks', 'aborted']) assert.equal(typeof s.counters[n], 'number', n)
-  assert.equal(typeof s.aliases, 'object')
+  assert.ok(s.counters.ok >= 1 && s.counters.attempts >= 1, 'счётчики растут после вызова')
+  assert.deepEqual(Object.keys(s.aliases), ['duo'])
   assert.ok(s.catalog.models >= 1, 'каталог моделей учтён')
-  assert.equal(typeof s.local.loaded, 'object')
+  assert.ok(s.local.loaded && typeof s.local.loaded === 'object', 'local.loaded — объект, а не null')
+})
+
+test('/stats: длинный ключ показывается только частичной маской', async () => {
+  const rawKey = 'sk-or-v1-0123456789abcdef0123456789abcdef'
+  const cfg = loadConfig({
+    envFile: '/nonexistent',
+    env: {
+      GW_TOKEN: TOKEN,
+      GW_PORT: '0',
+      OPENROUTER_BASE_URL: `http://127.0.0.1:${orPortShared}/api/v1`,
+      OLLAMA_URL: `http://127.0.0.1:${olPortShared}`,
+      OPENROUTER_KEY_1: rawKey,
+      OPENROUTER_RPM_1: '0',
+      GW_MIN_INTERVAL_MS: '0',
+      GW_STRATEGY: 'priority',
+      GW_OPENROUTER_FREE_ONLY: '0',
+      GW_LOCAL: 'off',
+      GW_LOCAL_LOCK: 'off',
+    },
+  })
+  const app = createApp(cfg, { persist: false })
+  await new Promise((r) => app.server.listen(0, '127.0.0.1', r))
+  try {
+    const r = await fetch(`http://127.0.0.1:${app.server.address().port}/stats`, {
+      headers: { Authorization: `Bearer ${TOKEN}` },
+    })
+    assert.equal(r.status, 200)
+    const text = await r.text()
+    const masked = JSON.parse(text).keys[0].masked
+    assert.ok(masked.length < rawKey.length, 'маска короче сырого ключа')
+    for (const fragment of [rawKey, rawKey.slice(0, 10), rawKey.slice(-10)]) {
+      assert.ok(!text.includes(fragment), `фрагмент секрета ${fragment} не утекает в /stats`)
+    }
+  } finally {
+    app.server.close()
+  }
 })
 
 test('cascade: OpenRouter лежит (5xx) → запрос подхватывает GLM-контур', async () => {

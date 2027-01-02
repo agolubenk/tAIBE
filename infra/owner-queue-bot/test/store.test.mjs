@@ -81,15 +81,24 @@ test('pairing: one-time code binds the owner once and is burnt', () => {
   assert.deepEqual(saved.owners, [42]);
   store.resetPairing();
   assert.equal(existsSync(join(home, 'pairing-code')), false, 'resetPairing не падает без файла');
+  store.config.owners = [];
+  assert.equal(store.pair(7, code), false, 'старый сгоревший код не привязывает после resetPairing');
+  const fresh = store.pairingCode();
+  assert.match(fresh, /^\d{6}$/, 'resetPairing выдаёт новый код');
+  assert.notEqual(fresh, code, 'новый код отличается от сгоревшего');
+  assert.equal(store.pair(7, fresh), true, 'новый код привязывает владельца');
 });
 
 test('saveConfig не пишет на диск токены, пришедшие из окружения', () => {
   writeFileSync(join(home, 'config.json'), JSON.stringify({ owners: [1] }));
+  const prevToken = process.env.OQB_TOKEN;
+  const prevQueueToken = process.env.OQB_QUEUE_TOKEN;
   process.env.OQB_TOKEN = 'env-token';
   process.env.OQB_QUEUE_TOKEN = 'env-queue-token';
   try {
     const store = new Store();
     assert.equal(store.config.token, 'env-token');
+    assert.equal(store.config.queueToken, 'env-queue-token');
     store.config.artifactUrl = 'https://q.test/queue/classic';
     store.saveConfig();
     const onDisk = JSON.parse(readFileSync(join(home, 'config.json'), 'utf8'));
@@ -97,7 +106,9 @@ test('saveConfig не пишет на диск токены, пришедшие 
     assert.equal(onDisk.queueToken, undefined);
     assert.equal(onDisk.artifactUrl, 'https://q.test/queue/classic');
   } finally {
-    delete process.env.OQB_TOKEN;
-    delete process.env.OQB_QUEUE_TOKEN;
+    if (prevToken === undefined) delete process.env.OQB_TOKEN;
+    else process.env.OQB_TOKEN = prevToken;
+    if (prevQueueToken === undefined) delete process.env.OQB_QUEUE_TOKEN;
+    else process.env.OQB_QUEUE_TOKEN = prevQueueToken;
   }
 });
