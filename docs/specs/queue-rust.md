@@ -1,5 +1,10 @@
 # Очередь на Rust: JSON-RPC 2.0, WebSocket и HTTP API
 
+> **Статус (2027-01-02):** ✅ код `infra/queue-rust` и прод-включение (`OQ_RUST_PROXY=full`, 29.12) сверены со
+> спекой; тесты — 91 `#[test]` в `infra/queue-rust` (`rg -c '#\[test\]' infra/queue-rust`) и 227 проверок в четырёх
+> файлах vitest ops-консоли (`infra/ops-console/tests/queue*.test.ts`, `rg -c '^\s*(it|test)\('`). Страница
+> `/queue` пока на Node.
+
 ## Что уже в Rust
 
 `infra/queue-rust` — рабочий сервис очереди, который читает и пишет ту же базу, что Node-консоль.
@@ -41,8 +46,8 @@
 
 ## Проверка
 
-- `cargo test --locked` в `infra/queue-rust` — 71 тест: правила записи, claim, plan-end, item-cmd, product-change,
-  files, state, github, auth.
+- `cargo test --locked` в `infra/queue-rust` — 91 тест (`rg -c '#\[test\]' infra/queue-rust`): правила записи,
+  claim, plan-end, item-cmd, product-change, files, state, github, auth.
 - `npx vitest run tests/queue-rust-proxy.test.ts` — 4 теста (rpc, read, full, off).
-- `npm test -- tests/queue.test.ts tests/queue-page.test.ts tests/queue-events.test.ts tests/queue-rust-proxy.test.ts` — 218 тестов.
+- `npm test -- tests/queue.test.ts tests/queue-page.test.ts tests/queue-events.test.ts tests/queue-rust-proxy.test.ts` — 227 тестов.
 - Двойной прогон Node/Rust на одинаковых фикстурах в тестах Rust.
