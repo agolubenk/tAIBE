@@ -26,6 +26,7 @@ infra/ai-council/glm_pr_review.py --backend glm, только при доста�
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import os
@@ -200,10 +201,19 @@ def _pr_text(pr, *fields):
     return " ".join(str(pr.get(field) or "") for field in fields)
 
 
+@functools.lru_cache(maxsize=512)
+def _markers_in_text(text):
+    return frozenset(_fold(found) for found in CARD_MARKER_RE.findall(INLINE_CODE_RE.sub(" ", text)))
+
+
 def _pr_markers(pr):
     """Card keys the PR explicitly marks `card:<key>`; a marker in `inline code` is quoted, not a claim."""
-    text = _pr_text(pr, "title", "headRefName", "body")
-    return {_fold(found) for found in CARD_MARKER_RE.findall(INLINE_CODE_RE.sub(" ", text))}
+    return _markers_in_text(_pr_text(pr, "title", "headRefName", "body"))
+
+
+@functools.lru_cache(maxsize=512)
+def _key_pattern(token):
+    return re.compile(r"(?<![a-z0-9])%s(?![0-9])" % re.escape(token))
 
 
 def card_claim(pr, key):
@@ -221,7 +231,7 @@ def card_claim(pr, key):
     markers = _pr_markers(pr)
     if markers:
         return CLAIM_MARKER if token in markers else 0
-    pattern = re.compile(r"(?<![a-z0-9])%s(?![0-9])" % re.escape(token))
+    pattern = _key_pattern(token)
     if pattern.search(_fold(name)):
         return CLAIM_NAME
     if CARD_KEY_RE.search(name) or MODULE_MARKER_RE.search(text):
@@ -247,32 +257,52 @@ def matching_prs(prs, key):
     return [pr for pr in prs or [] if pattern.search(_fold(_pr_text(pr, "title", "headRefName", "body")))]
 
 
-def match_pr(prs, key, skip_numbers=None):
-    """The open PR with the strongest claim to this item; None when no PR belongs to it.
+def claim_pr(prs, key, skip_numbers=None):
+    """`match_pr` plus the PR that mentioned this item but was skipped because another item holds it.
 
-    A PR already bound to another live item is not adopted again: one PR belongs to one work unit,
+    A PR already bound to another item is not adopted again: one PR belongs to one work unit,
     even when its text mentions a neighbouring card or module. The exception is a PR that explicitly
     marks this card with `card:<key>` — markers list every card the PR honestly closes, so each of
-    them adopts the same PR."""
+    them adopts the same PR. Returns `(pr, None)` when adopted, `(None, skipped_pr)` on a skip."""
     skip = set(skip_numbers or ())
     token = "" if key.startswith("module:") else _fold(key.split(":", 1)[-1])
+    skipped = None
     for pr in matching_prs(prs, key):
         if pr.get("number") in skip and not (token and token in _pr_markers(pr)):
+            skipped = skipped or pr
             continue
-        return pr
-    return None
+        return pr, None
+    return None, skipped
+
+
+def match_pr(prs, key, skip_numbers=None):
+    """The open PR with the strongest claim to this item; None when no PR belongs to it."""
+    return claim_pr(prs, key, skip_numbers)[0]
+
+
+def pr_links(items):
+    """item key → PR number for every item that holds a PR link, whatever its status."""
+    links = {}
+    for other in items:
+        number = pr_number(other.get("pr_url"))
+        if number:
+            links[other["key"]] = number
+    return links
 
 
 def attached_pr_numbers(store, skip_key=None):
-    """PR numbers linked to another live item — those PRs must not be adopted a second time."""
-    numbers = set()
-    for other in store.items(OPEN_STATUSES):
-        if other["key"] == skip_key:
-            continue
-        number = pr_number(other.get("pr_url"))
-        if number:
-            numbers.add(number)
-    return numbers
+    """PR numbers linked to another item — those PRs are not adopted a second time.
+
+    Every status counts: a blocked item or one in rework still holds its open PR."""
+    return {number for key, number in pr_links(store.items()).items() if key != skip_key}
+
+
+def occupied_note(key, pr):
+    """Warning for an item whose matching PR is held by another item — a marker avoids a duplicate run."""
+    if not pr or key.startswith("module:"):
+        return ""
+    return ("PR #%s упоминает пункт %s, но уже занят другим — добавьте card:%s в тело PR"
+            % (pr.get("number"), key, key.split(":", 1)[-1]))
 
 
 PR_URL_RE = re.compile(r"^https://github\.com/[^/\s]+/[^/\s]+/pull/\d+$")
@@ -418,6 +448,7 @@ class Ticker:
     def tick(self, dry=False):
         out = {"at": now_iso(), "reaped": [], "dispatched": [], "reviews": [], "errors": []}
         self._pr_cache = None
+        self._pr_link_cache = None
         self.ensure_cycle()
         ticks = int(self.store.meta("ticks", 0)) + 1
         self.store.set_meta("ticks", ticks)
@@ -498,6 +529,7 @@ class Ticker:
                                    thread_id=None, review_state=None, review_note=None, rework_note=None,
                                    pr_checked_at=None)
             self.store.finish_attempt(it["key"], cycle, attempt, "pr", note=note, pr_url=pr)
+            self._remember_pr(it, pr)
             self.store.event("item_pr", it["key"], {"pr": pr})
             out["reaped"].append({"item": it["key"], "outcome": "pr", "pr": pr})
         elif outcome == "done":
@@ -517,11 +549,13 @@ class Ticker:
             # A rework worker (GLM fail or a lens/CI return) fixes the PR it already holds: matching that
             # very PR again would put the item back to pr_open and lose the rework.
             in_rework = it.get("review_state") == "fail" or bool(it.get("rework_head"))
-            adopted = None if in_rework else match_pr(
-                self._open_pr_list(), it["key"], skip_numbers=attached_pr_numbers(self.store, it["key"]))
+            adopted, occupied = (None, None) if in_rework else claim_pr(
+                self._open_pr_list(), it["key"], self._occupied_prs(it))
             if adopted:
                 self._adopt_pr(it, adopted, out, attempt_outcome="pr", attempt_note="PR найден сверкой")
                 return
+            if occupied:
+                self._note_occupied(it, occupied, out)
             early = elapsed is not None and elapsed <= infra_sec
             silent = msg_count == 0 and status in ("idle", "archived")
             if early and (silent or (status == "failed" and msg_count <= 5)) and _infra_retries_left(self.cfg, it):
@@ -540,9 +574,17 @@ class Ticker:
         if attempt_outcome:
             self.store.finish_attempt(it["key"], int(it.get("cycle") or 1), int(it.get("attempts") or 0),
                                       attempt_outcome, note=attempt_note, pr_url=url)
+        self._remember_pr(it, url)
         self.store.event("item_pr", it["key"], {"pr": url, "adopted": True})
         out["reaped"].append({"item": it["key"], "outcome": "pr", "pr": url, "adopted": True})
         return url
+
+    def _note_occupied(self, it, pr, out):
+        """An open PR mentions this item but belongs to another one: suggest a marker instead of a re-run."""
+        note = occupied_note(it["key"], pr)
+        if note:
+            self.store.event("pr_occupied", it["key"], {"pr": pr.get("number"), "note": note})
+            out.setdefault("notes", []).append(note)
 
     # ── duplicate PRs ───────────────────────────────────────────────────────────────────────────────
     def close_duplicate_prs(self, out):
@@ -629,6 +671,23 @@ class Ticker:
             cache = open_prs(self.cfg.get("repo", "agolubenk/taibe"))
             self._pr_cache = cache
         return cache
+
+    def _pr_links(self):
+        links = getattr(self, "_pr_link_cache", None)
+        if links is None:
+            links = pr_links(self.store.items())
+            self._pr_link_cache = links
+        return links
+
+    def _occupied_prs(self, it):
+        """PR numbers held by other items; links only grow within a tick, so one read serves the tick."""
+        return {number for key, number in self._pr_links().items() if key != it["key"]}
+
+    def _remember_pr(self, it, url):
+        links = getattr(self, "_pr_link_cache", None)
+        number = pr_number(url)
+        if links is not None and number:
+            links[it["key"]] = number
 
     def _requeue_infra(self, it, note, out):
         """Infrastructure failure (cloud machine could not start, VM died early) does not consume an attempt."""
@@ -1033,8 +1092,7 @@ class Ticker:
                 out.setdefault("skipped", []).append({"item": it["key"], "reason": gate[it["key"]]})
                 continue
             if it.get("review_state") != "fail" and not it.get("rework_head"):
-                existing = match_pr(self._open_pr_list(), it["key"],
-                                    skip_numbers=attached_pr_numbers(self.store, it["key"]))
+                existing, occupied = claim_pr(self._open_pr_list(), it["key"], self._occupied_prs(it))
                 if existing:
                     if dry:
                         out["dispatched"].append({"item": it["key"], "machine": None, "dry": True,
@@ -1042,6 +1100,8 @@ class Ticker:
                     else:
                         self._adopt_pr(it, existing, out)
                     continue
+                if occupied:
+                    self._note_occupied(it, occupied, out)
             if local_free > 0:
                 machine = "local"
                 local_free -= 1
@@ -1291,17 +1351,25 @@ def cmd_reconcile(cfg, args):
     """Adopt open PRs that belong to blocked or queued items instead of losing the work already done."""
     store = open_store(cfg)
     prs = open_prs(cfg.get("repo", "agolubenk/taibe"))
+    links = pr_links(store.items())
     count = 0
     for it in store.items("blocked") + store.items("queued"):
         if it.get("review_state") == "fail" or it.get("rework_head"):
             continue  # rework after GLM review or a lens/CI return: the old PR is open, it must not be re-adopted
-        pr = match_pr(prs, it["key"], skip_numbers=attached_pr_numbers(store, it["key"]))
+        occupied = {number for key, number in links.items() if key != it["key"]}
+        pr, skipped = claim_pr(prs, it["key"], occupied)
         if not pr:
+            note = occupied_note(it["key"], skipped)
+            if note:
+                store.event("pr_occupied", it["key"], {"pr": skipped.get("number"), "note": note})
             continue
         url = pr.get("url")
         store.update_item(it["key"], status="pr_open", pr_url=url, pr_state="open", thread_id=None,
                           note="PR найден сверкой (поток не вернул CONVEYOR_RESULT)",
                           review_state=None, review_note=None, pr_checked_at=None)
+        number = pr_number(url)
+        if number:
+            links[it["key"]] = number
         store.event("item_pr", it["key"], {"pr": url, "adopted": True})
         print("  %s → %s" % (it["key"], url))
         count += 1

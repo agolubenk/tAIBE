@@ -227,11 +227,13 @@ class DispatchTest(TickerBase):
     def test_dispatch_adopts_one_pr_for_only_one_card(self):
         self.pr_list = [{"number": 31, "title": "fix: TB-1 и TB-2", "headRefName": "fix/tb",
                          "url": "https://github.com/agolubenk/taibe/pull/31", "body": ""}]
-        self.tick()
+        out = self.tick()
         self.assertEqual(self.store.item("card:TB-1")["status"], "pr_open")
         self.assertEqual(self.store.item("card:TB-2")["status"], "running")
         self.assertIsNone(self.store.item("card:TB-2")["pr_url"])
         self.assertEqual(len(self.fake.created), 2)
+        self.assertTrue(any("PR #31" in n and "card:TB-2" in n for n in out.get("notes", [])))
+        self.assertIn("pr_occupied", [e["kind"] for e in self.store.events(10)])
 
     def test_dispatch_adopts_a_marked_pr_for_every_card_it_marks(self):
         pr = {"number": 31, "title": "fix: правки по трём карточкам", "headRefName": "fix/x",
@@ -928,6 +930,29 @@ class ReconcileTest(TickerBase):
         for key in ("card:TB-5", "card:TB-6", "card:TB-7"):
             self.assertEqual(self.store.item(key)["status"], "pr_open", key)
             self.assertEqual(self.store.item(key)["pr_url"], "https://github.com/agolubenk/taibe/pull/5", key)
+
+    def test_reconcile_does_not_adopt_a_pr_held_by_a_blocked_item(self):
+        self.store.insert_item(key="card:TB-5", source="boards", kind="card", title="TB-5 — x", payload={})
+        self.store.update_item("card:TB-5", status="blocked",
+                               pr_url="https://github.com/agolubenk/taibe/pull/5")
+        self.store.insert_item(key="card:TB-6", source="boards", kind="card", title="TB-6 — y", payload={})
+        with mock.patch.object(conveyor, "open_prs", return_value=[
+                {"number": 5, "title": "fix: TB-5 и TB-6", "headRefName": "fix/tb",
+                 "url": "https://github.com/agolubenk/taibe/pull/5", "body": ""}]):
+            conveyor.cmd_reconcile(self.cfg, mock.Mock())
+        self.assertEqual(self.store.item("card:TB-6")["status"], "queued")
+        self.assertIsNone(self.store.item("card:TB-6")["pr_url"])
+        self.assertIn("pr_occupied", [e["kind"] for e in self.store.events(10)])
+
+    def test_attached_pr_numbers_counts_every_status(self):
+        self.store.insert_item(key="card:TB-5", source="boards", kind="card", title="TB-5 — x", payload={})
+        self.store.update_item("card:TB-5", status="blocked",
+                               pr_url="https://github.com/agolubenk/taibe/pull/5")
+        self.store.insert_item(key="card:TB-6", source="boards", kind="card", title="TB-6 — y", payload={})
+        self.store.update_item("card:TB-6", status="done",
+                               pr_url="https://github.com/agolubenk/taibe/pull/6")
+        self.assertEqual(conveyor.attached_pr_numbers(self.store), {5, 6})
+        self.assertEqual(conveyor.attached_pr_numbers(self.store, skip_key="card:TB-5"), {6})
 
     def test_reconcile_skips_item_in_glm_rework(self):
         self.store.insert_item(key="card:TB-6", source="boards", kind="card", title="TB-6 — x", payload={})
