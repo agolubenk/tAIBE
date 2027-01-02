@@ -330,7 +330,7 @@ test('discovery: /key OpenRouter опрашивается только ключ�
 })
 
 test('sync: имена моделей постоянные (без числа участников), автокомплит/эмбеддинги Continue — только установленные', () => {
-  const cfg = cfgFrom({ OPENROUTER_KEY_1: 'or', OPENROUTER_MODELS_1: 'x/a:free,x/paid', ZAI_CODING_KEY: 'zk' })
+  const cfg = cfgFrom({ OPENROUTER_KEY_1: 'or', OPENROUTER_MODELS_1: 'x/a:free,x/paid', ZAI_CODING_KEY: 'zk', GW_CONTINUE_AUTOCOMPLETE: 'tiel-coder-fim:latest' })
   const local = { models: [{ name: 'q:8k', chat: true, tools: true }, { name: 'tiel-coder-fim:latest', chat: true }], loaded: [], loadedCtx: {} }
   const disc = fakeDiscovery({ 'x/a:free': { id: 'x/a:free', name: 'Vendor: A (free)', context: 128_000, tools: true } }, local)
   const pool = new KeyPool(cfg.keys)
@@ -343,6 +343,12 @@ test('sync: имена моделей постоянные (без числа у
   assert.equal(roles.length, 1, 'эмбеддинг-модели нет в Ollama — роль embed не пишем')
   assert.match(roles[0], /provider: ollama[\s\S]*- autocomplete/)
   assert.match(continueYaml(cfg, models, '', roles), /tiel-coder-fim:latest/)
+})
+
+test('sync: без GW_CONTINUE_AUTOCOMPLETE роль autocomplete не пишется — tiel-coder-fim на Mac нет (OPS-169)', () => {
+  const cfg = cfgFrom({})
+  const local = { models: [{ name: 'tiel-coder-fim:latest', chat: true }], loaded: [], loadedCtx: {} }
+  assert.deepEqual(continueLocalRoles(cfg, fakeDiscovery({}, local)), [])
 })
 
 test('proxy: /completions (FIM) не уходит в GLM — у Z.AI такого эндпоинта нет', () => {

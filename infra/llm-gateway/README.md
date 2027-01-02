@@ -47,8 +47,10 @@
 просит облачную. Облако для такой задачи — только с явным разрешением `X-Allow-Cloud: 1`; ответ несёт
 `x-gateway-level: confidential`. Нет подходящей локальной модели — 503 с причиной.
 
-Автокомплит и эмбеддинги Continue идут не через шлюз, а прямо в Ollama: `tiel-coder-fim:latest` и
-`qwen3-embedding:0.6b` (`GW_CONTINUE_AUTOCOMPLETE`/`GW_CONTINUE_EMBED`) — исключения из замка, см. «Мимо замка». FIM-эндпоинта `/completions` у Z.AI нет —
+Эмбеддинги Continue идут не через шлюз, а прямо в Ollama: `qwen3-embedding:0.6b` (`GW_CONTINUE_EMBED`) —
+исключение из замка, см. «Мимо замка». Роль autocomplete пишется, только если задан `GW_CONTINUE_AUTOCOMPLETE` и эта
+модель стоит в Ollama: `tiel-coder-fim:latest` удалена с Mac (OPS-169), поэтому по умолчанию автокомплита нет.
+FIM-эндпоинта `/completions` у Z.AI нет —
 облачный GLM в роли autocomplete давал `HTTP 404 … api.z.ai/api/paas/v4/completions`. Шлюз запрос на
 `/v1/completions` в GLM не отправляет и не подменяет локальной чатовой моделью (та вернула бы текст вместо
 дополнения кода и на каждой паузе набора меняла бы модель в памяти Ollama): GLM-модель на этом пути — сразу 503 с причиной. FIM-модель (`fim` в имени или `num_predict` ≤ 256) в чатовые пулы не входит.
@@ -58,9 +60,9 @@
 ## Continue и замок
 
 Правило владельца — локальные модели строго последовательно. Поэтому chat, edit и apply Continue на локальных моделях
-идут только через шлюз (OPS-33). В рабочем профиле `.continue/agents/config.yaml` это `local/glm46v:24k` и
-`local/glm4:latest` с ключом `${{ secrets.LLM_GATEWAY_TOKEN }}`; в профиле `llm-gateway.yaml` через шлюз идут все
-чатовые модели.
+идут только через шлюз (OPS-33). В рабочем профиле `.continue/agents/config.yaml` локальных chat-моделей сейчас нет:
+`local/glm46v:24k` и `local/glm4:latest` удалены с Mac (OPS-169). В профиле `llm-gateway.yaml` через шлюз идут все
+чатовые модели, которые реально лежат в Ollama (`npm run llm-gateway:sync`), с ключом `${{ secrets.LLM_GATEWAY_TOKEN }}`.
 
 1. Запустите шлюз: `npm run llm-gateway:start`. Проверка — `npm run llm-gateway:status`.
 2. Запустите `npm run llm-gateway:sync`. Он пишет токен шлюза в `.continue/.env` (`LLM_GATEWAY_TOKEN`).
@@ -87,7 +89,6 @@
 
 | Клиент | Почему без замка |
 |---|---|
-| Автокомплит Continue (`tiel-coder-fim:latest`) | подсказка на каждой паузе набора; ждать вызов консилиума нельзя (`modelTimeout` 15 с) |
 | Эмбеддинги Continue (`qwen3-embedding:0.6b`, индексация; профили `.continue/agents/config.yaml` и корневой `.continue/config.yaml`, «Qwen3 Embedding 0.6B — Codebase») | малая модель, малые пачки (`maxBatchSize` 8) |
 | Воркер блокнота t-boards (`boards/deploy/vps/mac/notebook-worker.mjs`, `/api/embed`) | эмбеддинги, вызовы по одному в процессе |
 | Ручные команды в терминале (`ollama run`, `curl`), Strix профиль A (`infra/scripts/security/.env.strix.example`) | запускает человек, видит очередь сам |
