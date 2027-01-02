@@ -211,6 +211,36 @@ class DocsLinkcheckTest(unittest.TestCase):
         self.commit()
         self.assertEqual(self.run_linkcheck().returncode, 0)
 
+    def test_html_href_and_src_links_are_checked(self):
+        self.write(A, '# A\n\n<a href="missing.md">x</a>\n\n<img src="gone.png">\n')
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing.md", result.stdout)
+        self.assertIn("gone.png", result.stdout)
+
+    def test_html_anchor_link_is_checked(self):
+        self.write(A, '# A\n\n## Sub title\n\n<a href="#sub-title">ok</a>\n<a href="#nope">bad</a>\n')
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("#nope", result.stdout)
+        self.assertNotIn("#sub-title", result.stdout)
+
+    def test_html_file_links_are_checked(self):
+        self.write(os.path.join(D, "page.html"), '<a href="missing.md">x</a>\n')
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing.md", result.stdout)
+
+    def test_mdc_file_links_are_checked(self):
+        self.write(os.path.join(D, "rule.mdc"), "# R\n\n[x](missing.md)\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("missing.md", result.stdout)
+
     def test_image_links_are_checked(self):
         self.write(A, "# A\n\n![pic](missing.png)\n")
         self.commit()
