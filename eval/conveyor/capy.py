@@ -92,6 +92,8 @@ class CapyClient:
                     detail = err.read().decode("utf-8", "replace")[:300]
                 except Exception:  # noqa: BLE001 — best-effort error text
                     detail = ""
+                finally:
+                    err.close()  # HTTPError wraps a temp file: an unclosed error object leaks it
                 last = CapyError("%s %s → HTTP %s: %s" % (method, path, err.code, detail))
                 if err.code == 429 and attempt < self.retries:
                     time.sleep(2 * (attempt + 1))

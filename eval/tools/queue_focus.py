@@ -325,7 +325,9 @@ def oq_request(path, root=ROOT, method='GET', data=None, product=None):
         with urllib.request.urlopen(req, timeout=30, context=ctx) as resp:
             return json.loads(resp.read() or b'{}')
     except urllib.error.HTTPError as exc:
-        if exc.code == 404:
+        code = exc.code
+        exc.close()  # HTTPError wraps a temp file: an unclosed error object leaks it
+        if code == 404:
             return None
         raise
 

@@ -214,6 +214,23 @@ class ClientTest(unittest.TestCase):
         sleep.assert_not_called()
         self.assertIn("HTTP 404", str(ctx.exception))
 
+    def test_http_error_body_is_closed(self):
+        import io
+        import urllib.error
+
+        bodies = []
+
+        def fake_urlopen(req, timeout=None, context=None):
+            body = io.BytesIO(b'{"error": "boom"}')
+            bodies.append(body)
+            raise urllib.error.HTTPError(req.full_url, 500, "Server Error", {}, body)
+
+        client = capy.CapyClient("k", "https://example.test/api/v1", retries=0)
+        with mock.patch("urllib.request.urlopen", fake_urlopen):
+            with self.assertRaises(capy.CapyError):
+                client.request("GET", "/threads/nope")
+        self.assertTrue(bodies[0].closed, "HTTPError wraps a temp file: the body must be closed")
+
 
 if __name__ == "__main__":
     unittest.main()

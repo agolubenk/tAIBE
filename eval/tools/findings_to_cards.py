@@ -257,6 +257,7 @@ def make_post(url, workspace, key):
             with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
                 return response.status, json.loads(response.read() or b"null")
         except urllib.error.HTTPError as error:
+            error.close()  # HTTPError wraps a temp file: an unclosed error object leaks it
             return error.code, None
         except (urllib.error.URLError, TimeoutError, ValueError):
             return 0, None
