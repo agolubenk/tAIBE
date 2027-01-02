@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   cpSync,
@@ -349,6 +350,8 @@ function writeFilesStand(prefix) {
     "wg-psk.sh",
     "mirror-setup.sh",
     "mem-stats.sh",
+    "offsite-encrypt.sh",
+    "offsite-setup.sh",
     "render-tls.sh",
     "tls.conf.template",
   ]) {
@@ -900,6 +903,187 @@ test("backup.sh keeps the newest five pre-update dumps, drops old .part files an
       "t-boards-20261230T000000Z.dump",
       "t-boards-20261230T010000Z.dump.part",
     ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("offsite-encrypt.sh publishes the age-encrypted dump atomically with its sha256 and prunes old days (OPS-173)", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "tb-offsite-encrypt-"));
+  try {
+    const bin = path.join(dir, "bin");
+    const out = path.join(dir, "offsite");
+    const src = path.join(dir, "latest.dump");
+    const recipient = path.join(dir, "recipient");
+    mkdirSync(bin);
+    mkdirSync(out);
+    writeFileSync(src, "PGDMP-test-dump");
+    writeFileSync(recipient, "age1testrecipient\n");
+    // age: -e -r KEY -o OUT IN — copies the input, so the published sha256 is checkable.
+    const age = path.join(bin, "age");
+    writeFileSync(
+      age,
+      '#!/bin/sh\nout=""; in=""; while [ $# -gt 0 ]; do case "$1" in -r) shift 2;; -o) out="$2"; shift 2;; --encrypt|-e) shift;; *) in="$1"; shift;; esac; done\ncp "$in" "$out"\n',
+    );
+    chmodSync(age, 0o755);
+    const old = path.join(out, "t-boards-20200101T000000Z.dump.age");
+    writeFileSync(old, "old");
+    const oldSha = `${old}.sha256`;
+    writeFileSync(oldSha, "old\n");
+    const ago = new Date(Date.now() - 5 * 86400 * 1000);
+    utimesSync(old, ago, ago);
+    utimesSync(oldSha, ago, ago);
+
+    const result = spawnSync(
+      "sh",
+      [path.join(root, "deploy/vps/offsite-encrypt.sh")],
+      {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${bin}:${process.env.PATH}`,
+          TB_OFFSITE_SRC: src,
+          TB_OFFSITE_DIR: out,
+          TB_OFFSITE_RECIPIENT_FILE: recipient,
+          TB_OFFSITE_GROUP: "tb-offsite-not-here",
+        },
+      },
+    );
+    assert.equal(result.status, 0, result.stderr);
+
+    const files = readdirSync(out);
+    assert.ok(!files.some((name) => name.includes(".part")), files.join(" "));
+    assert.ok(
+      !files.includes("t-boards-20200101T000000Z.dump.age"),
+      "old day pruned",
+    );
+    assert.ok(
+      !files.includes("t-boards-20200101T000000Z.dump.age.sha256"),
+      "old sha pruned",
+    );
+    const dated = files.filter((name) =>
+      /^t-boards-\d{8}T\d{4}Z\.dump\.age$/.test(name),
+    );
+    assert.equal(dated.length, 1, files.join(" "));
+    const digest = createHash("sha256")
+      .update(readFileSync(path.join(out, dated[0])))
+      .digest("hex");
+    for (const name of [dated[0], "latest.dump.age"]) {
+      assert.equal(
+        readFileSync(path.join(out, name), "utf8"),
+        "PGDMP-test-dump",
+      );
+      assert.equal(
+        readFileSync(path.join(out, `${name}.sha256`), "utf8"),
+        `${digest}  ${name}\n`,
+      );
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("pull-backup.sh checks the sha256, decrypts the dump, and shows a failure to the owner (OPS-173)", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "tb-offsite-pull-"));
+  try {
+    const bin = path.join(dir, "bin");
+    const remote = path.join(dir, "remote");
+    const home = path.join(dir, "home");
+    const out = path.join(dir, "out");
+    const alert = path.join(dir, "alert.log");
+    for (const folder of [
+      bin,
+      remote,
+      path.join(home, ".t-boards-backup"),
+      out,
+    ]) {
+      mkdirSync(folder, { recursive: true });
+    }
+    writeFileSync(path.join(home, ".t-boards-backup/id_ed25519"), "key");
+    writeFileSync(
+      path.join(home, ".t-boards-backup/age.key"),
+      "AGE-SECRET-KEY-test",
+    );
+    writeFileSync(path.join(remote, "plain"), "PGDMP-test-dump");
+    const put = (cipher) => {
+      writeFileSync(path.join(remote, "latest.dump.age"), cipher);
+      const digest = createHash("sha256").update(cipher).digest("hex");
+      writeFileSync(
+        path.join(remote, "latest.dump.age.sha256"),
+        `${digest}  latest.dump.age\n`,
+      );
+    };
+    put("ciphertext-v1");
+    // rsync: user@host:file → REMOTE_DIR/file; age --decrypt: the plain dump.
+    writeFileSync(
+      path.join(bin, "rsync"),
+      '#!/bin/sh\nsrc=""; dest=""; for a in "$@"; do case "$a" in *:*) src="$REMOTE_DIR/$(printf \'%s\' "$a" | sed \'s/^[^:]*://\')";; *) dest="$a";; esac; done\ncp "$src" "$dest"\n',
+    );
+    writeFileSync(
+      path.join(bin, "age"),
+      '#!/bin/sh\nout=""; while [ $# -gt 0 ]; do case "$1" in -i) shift 2;; -o) out="$2"; shift 2;; *) shift;; esac; done\ncp "$REMOTE_DIR/plain" "$out"\n',
+    );
+    writeFileSync(
+      path.join(bin, "osascript"),
+      '#!/bin/sh\necho "$*" >>"$ALERT_LOG"\ncat >>"$ALERT_LOG"\n',
+    );
+    for (const name of ["rsync", "age", "osascript"])
+      chmodSync(path.join(bin, name), 0o755);
+
+    const run = () =>
+      spawnSync("sh", [path.join(root, "deploy/vps/mac/pull-backup.sh")], {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${bin}:${process.env.PATH}`,
+          HOME: home,
+          TB_BACKUP_DIR: out,
+          TB_OFFSITE_HOST: "boards.test",
+          REMOTE_DIR: remote,
+          ALERT_LOG: alert,
+        },
+      });
+
+    const ok = run();
+    assert.equal(ok.status, 0, ok.stderr);
+    const dumps = () =>
+      readdirSync(out).filter((n) => /^t-boards-.*\.dump$/.test(n));
+    assert.equal(dumps().length, 1, dumps().join(" "));
+    assert.equal(
+      readFileSync(path.join(out, dumps()[0]), "utf8"),
+      "PGDMP-test-dump",
+    );
+    assert.ok(!existsSync(alert), "no alert on success");
+
+    const again = run();
+    assert.equal(again.status, 0, again.stderr);
+    assert.match(again.stdout, /unchanged/);
+    assert.equal(dumps().length, 1, "unchanged sha256 does not pull again");
+
+    put("ciphertext-tampered-but-sha-matches");
+    writeFileSync(
+      path.join(remote, "latest.dump.age.sha256"),
+      `${"0".repeat(64)}  latest.dump.age\n`,
+    );
+    const bad = run();
+    assert.notEqual(bad.status, 0);
+    assert.match(bad.stderr, /sha256/);
+    assert.match(
+      readFileSync(alert, "utf8"),
+      /display notification/,
+      "owner sees the failure",
+    );
+    assert.equal(dumps().length, 1);
+
+    // Уведомление не показалось — метка не ставится, следующий сбой повторит попытку.
+    rmSync(path.join(out, ".notified"), { force: true });
+    rmSync(path.join(bin, "osascript"));
+    const noNotify = run();
+    assert.notEqual(noNotify.status, 0);
+    assert.ok(
+      !existsSync(path.join(out, ".notified")),
+      "no debounce marker when the notification failed",
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

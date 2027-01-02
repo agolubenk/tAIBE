@@ -32,7 +32,7 @@ Mac ──WireGuard 10.77.0.2 → 10.77.0.1:51820/udp──▶ VPS
                                                          └─▶ postgres 16 (own volume, no ports)
     full mode, everything else ── TB-WG chain ── MASQUERADE out of the external interface ──▶ internet
                                                     backup: pg_dump -Fc every 2 h → /opt/t-boards/backups
-Mac LaunchAgent ── ssh over the tunnel, forced `cat latest.dump` ──▶ ~/t-boards-backups (copy off the VPS)
+Mac LaunchAgent ── rsync по публичному адресу, rrsync -ro (OPS-173) ──▶ ~/t-boards-backups (copy off the VPS)
 ```
 
 The product's edge nginx keeps `0.0.0.0:443`. That is why t-boards has its own TLS terminator on the tunnel address
@@ -85,9 +85,11 @@ the tunnel:
 | `backup.sh` | VPS, backup container | Dumps every 2 h and checks each dump with `pg_restore --list`. Keeps 3 days, the five newest `pre-<tag>-*.dump` of `install.sh`, and drops `*.dump.part` after a day; `latest.dump` points at the newest |
 | `mem-stats.sh` | VPS | TB-124: `sample [minutes] [step_s]` writes `docker stats` of the project's containers (used and limit, MiB) into `mem-stats/mem-<UTC>.tsv`, default 24 h every 60 s; `report` prints samples, p95, peak, the current limit and a suggested one (peak × 1.5, a multiple of 32 MiB, at least 64), then restarts and OOM kills. Reads only names and memory numbers |
 | `mirror-setup.sh` | VPS | Turns the Notion mirror on: asks for the token, checks it reads every database, writes the workspace and databases into `.env`, recreates the app |
-| `backup-key.sh` | VPS | Adds the Mac pull key with `restrict`, `from="10.77.0.2"` and `command="cat latest.dump"` |
-| `mac/backup-agent.sh` | Mac | `key` / `install` / `remove` for the pull key and the LaunchAgent, which runs every 2 h |
-| `mac/pull-backup.sh` | Mac, launchd | Pulls `latest.dump`, checks the `PGDMP` header, skips duplicates, keeps 14 days |
+| `backup-key.sh` | VPS | Adds the old tunnel pull key with `restrict`, `from="10.77.0.2"` and `command="cat latest.dump"`; `--revoke` убирает его из `authorized_keys` root после перехода на забор снаружи (OPS-173) |
+| `offsite-encrypt.sh` | VPS, systemd-timer | OPS-173: раз в сутки шифрует `latest.dump` открытым ключом age в `/opt/t-boards/offsite`, публикует файл атомарно (`.part` → `mv`), рядом кладёт `sha256`, держит 3 дня, обновляет `latest.dump.age` |
+| `offsite-setup.sh` | VPS | OPS-173: ставит `age`, кладёт ключ Mac в `offsite-recipient`, создаёт учётную запись `tb-offsite` без оболочки с `restrict,command="rrsync -ro /opt/t-boards/offsite"` и таймер `tb-offsite-encrypt.timer` |
+| `mac/backup-agent.sh` | Mac | `key` / `install` / `remove` for the pull key, the age key and the LaunchAgent, which runs every 2 h; `key` prints both public halves for `offsite-setup.sh` |
+| `mac/pull-backup.sh` | Mac, launchd | OPS-173: забирает `latest.dump.age` с публичного адреса (`tb-offsite@d4dev.admin.hrhelper.space`), проверяет sha256 и расшифровку, проверяет `PGDMP`, пропускает дубли, держит 14 дней; сбой — уведомлением macOS |
 | `mac/restore-check.sh` | Mac | AC-004: restores a dump into a throwaway Postgres and prints the row counts. It creates the roles `oq_owner` and `oq_console` before `pg_restore` (a dump does not carry roles) and prints `oq_guards` — the owner-queue write triggers that came back (3 since migration 0085) |
 | `mac/memory-agent.sh` | Mac | `token` / `install` / `check` / `remove` for the read-only claude-mem proxy `mac/memory-proxy.mjs` (LaunchAgent). The proxy listens on the tunnel address and `127.0.0.1` (the Mac does not route its own tunnel address, TB-259); `check` probes loopback. `token` makes `~/.t-boards-memory/proxy_token` once (600, directory 700) and never prints it. `check` expects 401 without the header, 200 with it and 405 for POST; without the token file, 200 and 405 |
 | `mac/memory-proxy.mjs` | Mac, launchd | The read-only claude-mem proxy behind the tunnel (R-040): accepts the d4dev peer and loopback only, forwards the GET routes `packages/claude-mem-reader` calls, needs `x-cmem-proxy-token` when the token file exists, retries every 30 s while the tunnel address is missing |
@@ -327,6 +329,33 @@ tree of cards (`TB-…`, `SE-…`, `OPS-…`, `ADM-…`, `IDEA-…`, `GL-…`) w
 The card key is stored as the card's backlog id, so a later bundle adds new cards and links, brings cards nobody has
 edited to the plan (journaled under `seed:products`, undone from the card's history) and leaves edited ones alone.
 
+## Забор бэкапа без туннеля (OPS-173)
+
+Туннель на Mac выключен с 22.12, и старая тяга `root@10.77.0.1` перестала работать. Теперь копия дампа уезжает
+с VPS по публичному адресу и в зашифрованном виде:
+
+- `offsite-encrypt.sh` (таймер `tb-offsite-encrypt.timer`, раз в сутки в 03:30 UTC) шифрует проверенный
+  `/opt/t-boards/backups/latest.dump` открытым ключом age Mac в `/opt/t-boards/offsite`: `t-boards-<дата>.dump.age`
+  и `latest.dump.age`, рядом `*.sha256`. Файл появляется под своим именем только целиком (`.part` → `mv`),
+  старые суточные копии живут 3 дня.
+- Каталог отдаёт учётная запись `tb-offsite`: оболочка `nologin`, в `authorized_keys` —
+  `restrict,command="rrsync -ro /opt/t-boards/offsite"`. Она не даёт ни оболочки, ни записи, ни открытого дампа.
+- На Mac `mac/pull-backup.sh` (LaunchAgent `space.hrhelper.t-boards-backup`, раз в 2 ч) забирает `latest.dump.age`
+  и его sha256 с `d4dev.admin.hrhelper.space`, сверяет sha256, расшифровывает `~/.t-boards-backup/age.key`,
+  проверяет `PGDMP` и кладёт `~/t-boards-backups/t-boards-<дата>.dump` (14 дней). Сбой забора виден владельцу
+  уведомлением macOS, не чаще раза в сутки.
+
+Порядок:
+
+1. На Mac: `boards/deploy/vps/mac/backup-agent.sh key` — печатает ssh-ключ и `age1…`.
+2. На VPS: `bash /opt/t-boards/offsite-setup.sh <age1…> "<ssh-ed25519 …>"`.
+3. На Mac: `backup-agent.sh install`, дождаться первой строки `ok` в `~/t-boards-backups/pull.log`, затем
+   `sh boards/deploy/vps/mac/restore-check.sh` на свежем дампе.
+4. Только после этого старый ключ туннеля убрать: `bash /opt/t-boards/backup-key.sh --revoke`.
+
+Проверка отказа: `ssh -i ~/.t-boards-backup/id_ed25519 -o IdentitiesOnly=yes tb-offsite@d4dev.admin.hrhelper.space "id"`
+не даёт оболочки (`bad command`), а `rsync` может только читать каталог.
+
 ## Rollback
 
 - **Release:** `cd /opt/t-boards && cp .env.prev .env && docker compose -p t-boards up -d`. `.env.prev` keeps the `.env`
@@ -340,7 +369,7 @@ edited to the plan (journaled under `seed:products`, undone from the card's hist
   Stopping wg0 removes every rule. Each change by `wg-setup.sh` or `wg-issue.sh` keeps the previous config as
   `wg0.conf.bak-<time>`; only the newest three stay, since they hold the server PrivateKey. A re-run that changes nothing makes no copy. The three scripts take one
   lock, `wg0.conf.lock`, so they never rewrite the file over each other.
-- **Backup key:** `sed -i '/t-boards-backup$/d' /root/.ssh/authorized_keys`.
+- **Backup key:** `bash /opt/t-boards/backup-key.sh --revoke` (или `sed -i '/t-boards-backup$/d' /root/.ssh/authorized_keys`) — ключ старой тяги по туннелю, OPS-173.
 - **Restore from a dump** (since migration 0085, TB-28): roles are cluster-wide and a dump does not carry them, so
   create `oq_owner` and `oq_console` first (`NOLOGIN`, the `DO … IF NOT EXISTS` block of
   `apps/api/drizzle/0085_t_boards_oq_schema.sql`, also in `mac/restore-check.sh`), then `pg_restore` **without**
@@ -369,7 +398,9 @@ edited to the plan (journaled under `seed:products`, undone from the card's hist
   (`boards/docs/impl/impl-k6-measurements.md`).
 - A device without `/etc/hosts` (a phone) needs a DNS override for the subdomain. There is no DNS server in the
   tunnel yet.
-- The backup pull key accepts only `10.77.0.2`, the first peer. The Mac has to be added first.
+- The old tunnel backup pull key accepts only `10.77.0.2`, the first peer. The Mac has to be added first. Забор
+  снаружи (OPS-173) в туннеле не нуждается и работает, пока sshd слушает публичный адрес; ключ `tb-offsite`
+  читает только зашифрованный каталог.
 - The memory proxy token travels as plain HTTP inside the tunnel. Whoever can listen on wg0 on the VPS can read it:
   root on the host, or a host-network container with `NET_RAW`. The `tls` container drops `NET_RAW`. The product's
   own host-network containers are outside this kit; the acceptance command above lists them. Root on the VPS can also

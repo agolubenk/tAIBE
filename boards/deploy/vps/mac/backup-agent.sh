@@ -32,14 +32,27 @@ case "${1:-}" in
   key)
     mkdir -p "$home"
     chmod 700 "$home"
-    [ -f "$home/id_ed25519" ] || ssh-keygen -q -t ed25519 -N '' -C t-boards-backup -f "$home/id_ed25519"
+    [ -f "$home/id_ed25519" ] || ssh-keygen -q -t ed25519 -N '' -C t-boards-offsite -f "$home/id_ed25519"
+    [ -f "$home/age.key" ] || {
+      command -v age-keygen >/dev/null 2>&1 || {
+        echo "нет age-keygen: brew install age" >&2
+        exit 1
+      }
+      age-keygen -o "$home/age.key" 2>/dev/null
+      chmod 600 "$home/age.key"
+    }
+    # Обе открытые половины — в offsite-setup.sh на VPS: ssh-ключ даёт только
+    # чтение зашифрованного каталога, age-ключ шифрует дамп.
     cat "$home/id_ed25519.pub"
+    age-keygen -y "$home/age.key"
     ;;
   install)
-    [ -f "$home/id_ed25519" ] || {
-      echo "сначала: $0 key" >&2
-      exit 1
-    }
+    for f in id_ed25519 age.key; do
+      [ -f "$home/$f" ] || {
+        echo "сначала: $0 key" >&2
+        exit 1
+      }
+    done
     cp "$here/pull-backup.sh" "$home/pull-backup.sh"
     chmod 700 "$home/pull-backup.sh"
     mkdir -p "$HOME/t-boards-backups" "$HOME/Library/LaunchAgents"
