@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""OPS-52: хук pre-tool-use-wt-limit.sh — новый worktree сверх предела продукта останавливается (код 2), под пределом,
+"""OPS-52: гейт работы с worktree (pre-tool-use-wt-limit.sh → pre-tool-use-wt.sh limit) — новый worktree сверх предела
+продукта останавливается (код 2), под пределом,
 с обходом WT_LIMIT_CHECK=0 и вне git — молча (код 0). Предел задаётся WT_LIMIT=1 в окружении хука."""
 import json
 import os
@@ -94,8 +95,8 @@ class WtLimitHookTest(unittest.TestCase):
         with open(os.path.join(HERE, "..", "settings.json"), encoding="utf-8") as fh:
             settings = json.load(fh)
         callers = [h for e in settings["hooks"]["PreToolUse"] if e.get("matcher") == "Bash"
-                   for h in e["hooks"] if "pre-tool-use-wt-limit.sh" in h.get("command", "")]
-        self.assertTrue(callers, "settings.json не зовёт pre-tool-use-wt-limit.sh")
+                   for h in e["hooks"] if "pre-tool-use-wt.sh" in h.get("command", "")]
+        self.assertTrue(callers, "settings.json не зовёт pre-tool-use-wt.sh (гейты worktree, режим limit)")
         self.assertTrue(any("if" not in h for h in callers),
                         "вызов wt-limit отфильтрован if: cd/env-формы до хука не доходят")
 

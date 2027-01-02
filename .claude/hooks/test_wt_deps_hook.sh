@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Тест .claude/hooks/pre-tool-use-wt-deps.sh. Запуск: bash .claude/hooks/test_wt_deps_hook.sh — секунда, без сети.
+# Тест гейта зависимостей worktree (.claude/hooks/pre-tool-use-wt-deps.sh → pre-tool-use-wt.sh deps).
+# Запуск: bash .claude/hooks/test_wt_deps_hook.sh — секунда, без сети.
 # Проверка зависимостей подменена заглушкой, которая всегда отвечает «не свои» (код 1): хук должен остановить гейт
 # и пропустить установку зависимостей — саму починку (SE-124).
 set -u
@@ -7,7 +8,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/.claude/hooks" "$tmp/infra/scripts/dev" "$tmp/wt/boards"
-cp "$here/pre-tool-use-wt-deps.sh" "$tmp/.claude/hooks/"
+cp "$here/pre-tool-use-wt-deps.sh" "$here/pre-tool-use-wt.sh" "$tmp/.claude/hooks/"
 printf '#!/usr/bin/env bash\necho "lockfile newer than install" >&2\nexit 1\n' >"$tmp/infra/scripts/dev/wt-deps.sh"
 hook="$tmp/.claude/hooks/pre-tool-use-wt-deps.sh"
 fail=0
@@ -68,18 +69,18 @@ expect 2 "FOO=1 vitest run"
 # needs_deps внутри хука. Матчер Bash без if (или эквивалент) обязателен.
 settings="$here/../settings.json"
 callers="$(jq '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[]
-  | select(.command | contains("pre-tool-use-wt-deps.sh"))] | length' "$settings")"
+  | select(.command | contains("pre-tool-use-wt"))] | length' "$settings")"
 unfiltered="$(jq '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[]
-  | select((.command | contains("pre-tool-use-wt-deps.sh")) and (has("if") | not))] | length' "$settings")"
-if [ "$callers" -ge 1 ] && [ "$unfiltered" -ge 1 ]; then
-  echo "ok - settings зовёт wt-deps на любой Bash (без if-фильтра)"
+  | select((.command | contains("pre-tool-use-wt")) and (has("if") | not))] | length' "$settings")"
+if [ "$callers" -eq 1 ] && [ "$unfiltered" -eq 1 ]; then
+  echo "ok - settings зовёт гейты worktree одним хуком на любой Bash (без if-фильтра)"
 else
-  echo "not ok - settings.json не зовёт wt-deps безусловно на Bash (вызовов $callers, без if $unfiltered)"; fail=1
+  echo "not ok - settings.json должен звать гейты worktree одним хуком без if на Bash (вызовов $callers, без if $unfiltered)"; fail=1
 fi
 
 # Список инструментов сверяем с needs_deps в самом хуке (не хардкодом): каждый инструмент списка должен
 # останавливать и bare-запуск, и форму с префиксом env/cd; make check-boards — отдельной строкой.
-tools_line="$(sed -nE 's/.*split\("([^"]+)", t, " "\).*/\1/p' "$here/pre-tool-use-wt-deps.sh" | head -1)"
+tools_line="$(sed -nE 's/.*split\("([^"]+)", t, " "\).*/\1/p' "$here/pre-tool-use-wt.sh" | head -1)"
 if [ -n "$tools_line" ]; then
   echo "ok - список needs_deps прочитан: $tools_line"
 else
