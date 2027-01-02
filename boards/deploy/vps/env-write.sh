@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Atomic .env rewrite for install.sh, wg-issue.sh and mirror-setup.sh
 # (OPS-162, OPS-164): the new file is written aside under umask 077 (0600) and
 # replaces the old one only when it is whole. On any failure the previous file

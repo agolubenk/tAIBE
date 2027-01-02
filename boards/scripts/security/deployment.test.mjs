@@ -1227,17 +1227,12 @@ test("env-write.sh replaces .env whole and keeps a clear reason on every failure
     const run = (body) =>
       spawnSync(
         "bash",
-        [
-          "-c",
-          `set -euo pipefail\n${envWrite}\n${body}`,
-          "t",
-          env,
-        ],
+        ["-c", `set -euo pipefail\n${envWrite}\n${body}`, "t", env],
         { encoding: "utf8" },
       );
 
     const ok = run(
-      "write_env_file \"$1\" < <(printf '%s\\n' \"KEEP=1\" \"NEW=new\")",
+      'write_env_file "$1" < <(printf \'%s\\n\' "KEEP=1" "NEW=new")',
     );
     assert.equal(ok.status, 0, ok.stderr);
     assert.equal(readFileSync(env, "utf8"), "KEEP=1\nNEW=new\n");
