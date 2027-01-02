@@ -233,6 +233,17 @@ class DispatchTest(TickerBase):
         self.assertIsNone(self.store.item("card:TB-2")["pr_url"])
         self.assertEqual(len(self.fake.created), 2)
 
+    def test_dispatch_adopts_a_marked_pr_for_every_card_it_marks(self):
+        pr = {"number": 31, "title": "fix: правки по трём карточкам", "headRefName": "fix/x",
+              "url": "https://github.com/agolubenk/taibe/pull/31",
+              "body": "card:TB-1 card:TB-2"}
+        self.pr_list = [pr]
+        self.tick()
+        for key in ("card:TB-1", "card:TB-2"):
+            self.assertEqual(self.store.item(key)["status"], "pr_open", key)
+            self.assertEqual(self.store.item(key)["pr_url"], pr["url"], key)
+        self.assertEqual(len(self.fake.created), 1)  # только module:eval
+
     def _pr31(self, title="fix: TB-2 (card:TB-2)"):
         return {"number": 31, "title": title, "headRefName": "fix/x",
                 "url": "https://github.com/agolubenk/taibe/pull/31", "body": "Не входит: TB-1"}
@@ -414,6 +425,21 @@ class ReapTest(TickerBase):
         it = self.store.item("card:TB-1")
         self.assertNotEqual(it["status"], "pr_open")
         self.assertIsNone(it["pr_url"])
+
+    def test_settle_adopts_a_marked_pr_bound_to_another_item(self):
+        self.store.insert_item(key="card:TB-2", source="boards", kind="card", title="TB-2 — y", payload={})
+        self.store.update_item("card:TB-2", status="pr_open",
+                               pr_url="https://github.com/agolubenk/taibe/pull/31")
+        self.tick()
+        t1 = self.store.item("card:TB-1")["thread_id"]
+        self.pr_list = [{"number": 31, "title": "fix: правки", "headRefName": "fix/tb",
+                         "url": "https://github.com/agolubenk/taibe/pull/31",
+                         "body": "card:TB-1 card:TB-2"}]
+        self.fake.threads[t1]["status"] = "failed"
+        self.tick()
+        it = self.store.item("card:TB-1")
+        self.assertEqual(it["status"], "pr_open")
+        self.assertEqual(it["pr_url"], "https://github.com/agolubenk/taibe/pull/31")
 
     def test_old_item_with_large_spawns_gets_its_free_infra_retry(self):
         # spawns копятся за все круги и сами по себе бесплатный повтор не тратят
@@ -786,6 +812,14 @@ class MatchPrTest(unittest.TestCase):
         self.assertEqual(conveyor.match_pr(prs, "card:TB-2")["url"], "u12")
         self.assertIsNone(conveyor.match_pr(prs, "card:TB-2", skip_numbers={12}))
 
+    def test_match_pr_keeps_a_marked_pr_for_every_marked_card(self):
+        marked = {"number": 12, "title": "fix: правки", "headRefName": "fix/x", "url": "u12",
+                  "body": "card:TB-1 card:TB-2 card:TB-3"}
+        self.assertEqual(conveyor.match_pr([marked], "card:TB-2", skip_numbers={12})["url"], "u12")
+        self.assertIsNone(conveyor.match_pr([marked], "card:TB-4", skip_numbers={12}))
+        mention = dict(marked, body="Не входит: TB-2")
+        self.assertIsNone(conveyor.match_pr([mention], "card:TB-2", skip_numbers={12}))
+
     def test_mention_does_not_bind_a_pr_that_names_another_item(self):
         for pr in ({"title": "fix: TB-2 (card:TB-2)", "headRefName": "fix/x"},
                    {"title": "fix: TB-2", "headRefName": "fix/x"},
@@ -882,6 +916,18 @@ class ReconcileTest(TickerBase):
         self.assertEqual(self.store.item("card:TB-5")["status"], "pr_open")
         self.assertEqual(self.store.item("card:TB-6")["status"], "queued")
         self.assertIsNone(self.store.item("card:TB-6")["pr_url"])
+
+    def test_reconcile_adopts_a_marked_pr_for_every_marked_card(self):
+        for key in ("card:TB-5", "card:TB-6", "card:TB-7"):
+            self.store.insert_item(key=key, source="boards", kind="card", title="%s — x" % key, payload={})
+        with mock.patch.object(conveyor, "open_prs", return_value=[
+                {"number": 5, "title": "fix: правки по карточкам", "headRefName": "fix/tb",
+                 "url": "https://github.com/agolubenk/taibe/pull/5",
+                 "body": "card:TB-5 card:TB-6 card:TB-7"}]):
+            conveyor.cmd_reconcile(self.cfg, mock.Mock())
+        for key in ("card:TB-5", "card:TB-6", "card:TB-7"):
+            self.assertEqual(self.store.item(key)["status"], "pr_open", key)
+            self.assertEqual(self.store.item(key)["pr_url"], "https://github.com/agolubenk/taibe/pull/5", key)
 
     def test_reconcile_skips_item_in_glm_rework(self):
         self.store.insert_item(key="card:TB-6", source="boards", kind="card", title="TB-6 — x", payload={})

@@ -200,6 +200,12 @@ def _pr_text(pr, *fields):
     return " ".join(str(pr.get(field) or "") for field in fields)
 
 
+def _pr_markers(pr):
+    """Card keys the PR explicitly marks `card:<key>`; a marker in `inline code` is quoted, not a claim."""
+    text = _pr_text(pr, "title", "headRefName", "body")
+    return {_fold(found) for found in CARD_MARKER_RE.findall(INLINE_CODE_RE.sub(" ", text))}
+
+
 def card_claim(pr, key):
     """How the PR claims a card: `card:<key>` marker, then the key in its title or branch, then a mention.
 
@@ -212,7 +218,7 @@ def card_claim(pr, key):
         return 0
     name = _pr_text(pr, "title", "headRefName")
     text = _pr_text(pr, "title", "headRefName", "body")
-    markers = {_fold(found) for found in CARD_MARKER_RE.findall(INLINE_CODE_RE.sub(" ", text))}
+    markers = _pr_markers(pr)
     if markers:
         return CLAIM_MARKER if token in markers else 0
     pattern = re.compile(r"(?<![a-z0-9])%s(?![0-9])" % re.escape(token))
@@ -244,12 +250,16 @@ def matching_prs(prs, key):
 def match_pr(prs, key, skip_numbers=None):
     """The open PR with the strongest claim to this item; None when no PR belongs to it.
 
-    A PR already bound to another live item is never returned: one PR belongs to one work unit, even
-    when its text names several keys (a body that references a neighbouring card or module)."""
+    A PR already bound to another live item is not adopted again: one PR belongs to one work unit,
+    even when its text mentions a neighbouring card or module. The exception is a PR that explicitly
+    marks this card with `card:<key>` — markers list every card the PR honestly closes, so each of
+    them adopts the same PR."""
     skip = set(skip_numbers or ())
+    token = "" if key.startswith("module:") else _fold(key.split(":", 1)[-1])
     for pr in matching_prs(prs, key):
-        if pr.get("number") not in skip:
-            return pr
+        if pr.get("number") in skip and not (token and token in _pr_markers(pr)):
+            continue
+        return pr
     return None
 
 
