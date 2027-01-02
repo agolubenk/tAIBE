@@ -158,6 +158,20 @@ class FakeGitLab:
                          "created_at": "2026-12-27T11:00:00.000Z", "updated_at": "2026-12-27T11:00:00.000Z",
                          "web_url": "http://gitlab/forge/taibe/-/issues/12#note_5"},
                     ])
+                if len(rest) == 5 and rest[0] == "projects" and rest[2] == "merge_requests" \
+                        and rest[4] == "notes":
+                    if int(rest[3]) == 7:
+                        return self._send(200, [
+                            {"id": 70, "body": "looks good", "author": {"username": "alice"},
+                             "created_at": "2026-12-29T11:40:00.000Z",
+                             "updated_at": "2026-12-29T11:40:00.000Z",
+                             "web_url": "http://gitlab/forge/taibe/-/merge_requests/7#note_70"},
+                            {"id": 71, "body": "changed the description", "system": True,
+                             "author": {"username": "alice"},
+                             "created_at": "2026-12-29T11:45:00.000Z",
+                             "updated_at": "2026-12-29T11:45:00.000Z"},
+                        ])
+                    return self._send(200, [])
                 return self._send(404, {"message": "404 Not found"})
 
             def _body(self):
@@ -325,6 +339,7 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(data["body"], "body text")
         self.assertEqual(data["changedFiles"], 2)
         self.assertEqual([f["path"] for f in data["files"]], ["a.txt", "new.txt"])
+        self.assertEqual([f["changeType"] for f in data["files"]], ["MODIFIED", "ADDED"])
         rollup = data["statusCheckRollup"]
         self.assertEqual(len(rollup), 2)
         self.assertEqual(rollup[0]["name"], "unittest")
@@ -333,6 +348,29 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(rollup[1]["conclusion"], "FAILURE")
         self.assertEqual(data["mergeable"], "MERGEABLE")
         self.assertEqual(data["mergeStateStatus"], "CLEAN")
+
+    def test_pr_view_comments_match_gh_shape(self):
+        code, out, err = self.run_gh(["pr", "view", "7", "--json",
+                                      "headRefOid,baseRefName,isDraft,labels,body,comments"])
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertEqual(data["headRefOid"], MR["sha"])
+        self.assertEqual(data["baseRefName"], "board-agents")
+        self.assertFalse(data["isDraft"])
+        self.assertEqual(len(data["comments"]), 1)
+        comment = data["comments"][0]
+        self.assertEqual(comment["author"], {"login": "alice"})
+        self.assertEqual(comment["body"], "looks good")
+        self.assertFalse(comment["isMinimized"])
+        self.assertEqual(comment["createdAt"], "2026-12-29T11:40:00Z")
+        code, out, err = self.run_gh(["pr", "list", "--json", "number,comments"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)[0]["comments"][0]["body"], "looks good")
+
+    def test_change_type_mapping(self):
+        self.assertEqual(gh_shim._change_type({"renamed_file": True}), "RENAMED")
+        self.assertEqual(gh_shim._change_type({"deleted_file": True}), "DELETED")
+        self.assertEqual(gh_shim._change_type({}), "MODIFIED")
 
     def test_pr_view_merged_state_timestamps(self):
         code, out, _ = self.run_gh(["pr", "view", "8", "--json", "state,mergedAt,closedAt"])

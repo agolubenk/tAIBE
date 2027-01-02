@@ -37,7 +37,7 @@ DEFAULT_URL = "http://localhost:8929"
 
 PR_FIELDS = {
     "number", "title", "body", "state", "isDraft", "mergedAt", "closedAt", "createdAt", "updatedAt",
-    "headRefName", "headRefOid", "baseRefName", "url", "author", "labels", "files",
+    "headRefName", "headRefOid", "baseRefName", "url", "author", "labels", "files", "comments",
     "statusCheckRollup", "mergeable", "mergeStateStatus", "changedFiles", "reviewDecision",
     "isCrossRepository", "headRepository", "headRepositoryOwner", "mergeCommit",
 }
@@ -387,7 +387,37 @@ def _mr_files(ctx: Context, pid: int, iid: int) -> list[dict]:
         if isinstance(item, dict):
             path = item.get("new_path") or item.get("old_path")
             if path:
-                out.append({"path": path})
+                out.append({"path": path, "changeType": _change_type(item)})
+    return out
+
+
+def _change_type(item: dict) -> str:
+    if item.get("new_file"):
+        return "ADDED"
+    if item.get("deleted_file"):
+        return "DELETED"
+    if item.get("renamed_file"):
+        return "RENAMED"
+    return "MODIFIED"
+
+
+def _mr_comments(ctx: Context, pid: int, iid: int) -> list[dict]:
+    """Комментарии MR в форме `gh pr view --json comments`: system-заметки GitLab не входят."""
+    try:
+        notes = ctx.gitlab.call(f"/projects/{pid}/merge_requests/{iid}/notes",
+                                {"per_page": 100, "sort": "asc", "order_by": "created_at"})
+    except ApiError:
+        return []
+    out = []
+    for note in notes if isinstance(notes, list) else []:
+        if not isinstance(note, dict) or note.get("system"):
+            continue
+        author = note.get("author")
+        login = author.get("username") if isinstance(author, dict) else None
+        out.append({"id": note.get("id"), "author": {"login": login} if login else None,
+                    "body": note.get("body") or "", "isMinimized": False,
+                    "createdAt": _iso(note.get("created_at")), "updatedAt": _iso(note.get("updated_at")),
+                    "url": note.get("web_url") or ""})
     return out
 
 
@@ -465,6 +495,8 @@ def _pr_json(ctx: Context, project: dict, mr: dict, wanted: list[str], pipeline_
             data["changedFiles"] = None
     if "files" in wanted:
         data["files"] = _mr_files(ctx, pid, iid)
+    if "comments" in wanted:
+        data["comments"] = _mr_comments(ctx, pid, iid)
     if "statusCheckRollup" in wanted:
         data["statusCheckRollup"] = _check_runs(ctx, pid, _mr_sha(mr), pipeline_cache)
     if "mergeable" in wanted or "mergeStateStatus" in wanted:
