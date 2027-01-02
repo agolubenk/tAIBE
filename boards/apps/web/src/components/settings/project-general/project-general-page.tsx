@@ -12,6 +12,7 @@ import { useGetTasks } from "@/hooks/queries/task/use-get-tasks";
 import useActiveWorkspace from "@/hooks/queries/workspace/use-active-workspace";
 import { useWorkspacePermission } from "@/hooks/use-workspace-permission";
 import useProjectStore from "@/store/project";
+import type { ProjectWithTasks } from "@/types/project";
 
 export function ProjectGeneralPage() {
   const { t } = useTranslation();
@@ -24,11 +25,6 @@ export function ProjectGeneralPage() {
   const { canManageProjects, canDeleteProjects } = useWorkspacePermission();
   const canEdit = canManageProjects();
   const canDelete = canDeleteProjects();
-  const { form, flushPendingSave } = useProjectAutosave({
-    project,
-    workspaceId: workspace?.id,
-    canEdit,
-  });
 
   useEffect(() => {
     if (fetchedProject) {
@@ -46,28 +42,54 @@ export function ProjectGeneralPage() {
             ? t("settings:projectGeneral.subtitle", { name: project.name })
             : undefined
         }
-        actions={canEdit ? <AutosaveNote /> : undefined}
+        actions={canEdit && isCurrentProject ? <AutosaveNote /> : undefined}
       >
-        <ProjectDetailsSection
-          form={form}
-          project={project}
-          canEdit={canEdit}
-        />
-        {project ? (
-          <ProjectTasksSection
+        {isCurrentProject && project ? (
+          <ProjectGeneralSettings
+            key={project.id}
             project={project}
-            isCurrentProject={isCurrentProject}
-            flushPendingSave={flushPendingSave}
-          />
-        ) : null}
-        {canDelete ? (
-          <ProjectDangerZone
-            project={project}
-            isCurrentProject={isCurrentProject}
             workspaceId={workspace?.id}
+            canEdit={canEdit}
+            canDelete={canDelete}
           />
         ) : null}
       </SettingsPage>
+    </>
+  );
+}
+
+function ProjectGeneralSettings({
+  project,
+  workspaceId,
+  canEdit,
+  canDelete,
+}: {
+  project: ProjectWithTasks;
+  workspaceId: string | undefined;
+  canEdit: boolean;
+  canDelete: boolean;
+}) {
+  const { form, flushPendingSave } = useProjectAutosave({
+    project,
+    workspaceId,
+    canEdit,
+  });
+
+  return (
+    <>
+      <ProjectDetailsSection form={form} project={project} canEdit={canEdit} />
+      <ProjectTasksSection
+        project={project}
+        isCurrentProject
+        flushPendingSave={flushPendingSave}
+      />
+      {canDelete ? (
+        <ProjectDangerZone
+          project={project}
+          isCurrentProject
+          workspaceId={workspaceId}
+        />
+      ) : null}
     </>
   );
 }

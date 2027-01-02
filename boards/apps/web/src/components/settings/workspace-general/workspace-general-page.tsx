@@ -4,9 +4,8 @@ import useAuth from "@/components/providers/auth-provider/hooks/use-auth";
 import { AutosaveNote } from "@/components/settings/autosave-note";
 import { SettingsPage } from "@/components/settings/settings-page";
 import { OwnershipSection } from "@/components/settings/workspace-general/ownership-section";
-import { useWorkspaceAutosave } from "@/components/settings/workspace-general/use-workspace-autosave";
 import { WorkspaceDangerZone } from "@/components/settings/workspace-general/workspace-danger-zone";
-import { WorkspaceDetailsSection } from "@/components/settings/workspace-general/workspace-details-section";
+import { WorkspaceDetailsForm } from "@/components/settings/workspace-general/workspace-details-form";
 import { getWorkspaceDescription } from "@/components/settings/workspace-general/workspace-form-values";
 import useActiveWorkspace from "@/hooks/queries/workspace/use-active-workspace";
 import useGetFullWorkspace from "@/hooks/queries/workspace/use-get-full-workspace";
@@ -24,12 +23,6 @@ export function WorkspaceGeneralPage() {
   const canEdit = canManageWorkspace();
   const canDelete = canDeleteWorkspace();
   const workspaceName = workspace?.name ?? "";
-  const form = useWorkspaceAutosave({
-    workspaceId: workspace?.id,
-    name: workspace?.name,
-    description: getWorkspaceDescription(workspace),
-    canEdit,
-  });
 
   return (
     <>
@@ -43,7 +36,13 @@ export function WorkspaceGeneralPage() {
         }
         actions={canEdit ? <AutosaveNote /> : undefined}
       >
-        <WorkspaceDetailsSection form={form} canEdit={canEdit} />
+        <WorkspaceDetailsForm
+          key={workspace?.id}
+          workspaceId={workspace?.id}
+          name={workspace?.name}
+          description={getWorkspaceDescription(workspace)}
+          canEdit={canEdit}
+        />
         {isOwner ? (
           <OwnershipSection
             workspaceId={workspace?.id}

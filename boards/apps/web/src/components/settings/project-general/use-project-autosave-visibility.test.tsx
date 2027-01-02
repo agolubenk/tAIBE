@@ -103,4 +103,33 @@ describe("useProjectAutosave keeps the visibility out (TB-368)", () => {
     expect(m.updateProject.mock.calls[1]?.[0]).toMatchObject({ name: "Gamma" });
     expect(m.updateProject.mock.calls[1]?.[0]).not.toHaveProperty("isPublic");
   });
+
+  // Sequence C after a successful first save: the page still holds the stale
+  // project when the queued edit goes out.
+  it("sends a queued edit without isPublic after the first save succeeds", async () => {
+    let resolve!: () => void;
+    m.updateProject.mockReturnValueOnce(
+      new Promise<void>((done) => {
+        resolve = done;
+      }),
+    );
+    const { result, unmount } = renderAutosave();
+    act(() => {
+      result.current.form.setValue("name", "Beta", { shouldDirty: true });
+    });
+    await debounce();
+    act(() => {
+      result.current.form.setValue("name", "Gamma", { shouldDirty: true });
+    });
+    await debounce();
+    unmount();
+    await act(async () => {
+      resolve();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(m.updateProject).toHaveBeenCalledTimes(2);
+    expect(m.updateProject.mock.calls[1]?.[0]).toMatchObject({ name: "Gamma" });
+    expect(m.updateProject.mock.calls[1]?.[0]).not.toHaveProperty("isPublic");
+  });
 });

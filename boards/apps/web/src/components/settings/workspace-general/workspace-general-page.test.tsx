@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -21,6 +22,17 @@ const m = vi.hoisted(() => ({
   error: vi.fn(),
   isOwner: true,
   canDelete: true,
+  workspace: {
+    id: "w1",
+    name: "Studio",
+    description: "",
+    metadata: null,
+  } as {
+    id: string;
+    name: string;
+    description: string;
+    metadata: null;
+  },
   members: [] as Array<{
     id: string;
     role: string;
@@ -41,9 +53,7 @@ vi.mock("@/components/providers/auth-provider/hooks/use-auth", () => ({
   default: () => ({ user: { id: "u1" } }),
 }));
 vi.mock("@/hooks/queries/workspace/use-active-workspace", () => ({
-  default: () => ({
-    data: { id: "w1", name: "Studio", description: "", metadata: null },
-  }),
+  default: () => ({ data: m.workspace }),
 }));
 vi.mock("@/hooks/queries/workspace/use-get-full-workspace", () => ({
   default: () => ({ data: { members: m.members } }),
@@ -76,13 +86,17 @@ const owner = {
 };
 
 describe("WorkspaceGeneralPage", () => {
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
 
   beforeEach(() => {
     vi.clearAllMocks();
     m.update.mockResolvedValue(undefined);
     m.isOwner = true;
     m.canDelete = true;
+    m.workspace = { id: "w1", name: "Studio", description: "", metadata: null };
     m.members = [owner];
   });
 
@@ -122,6 +136,7 @@ describe("WorkspaceGeneralPage", () => {
   });
 
   it("saves the name without a success toast", async () => {
+    vi.useFakeTimers();
     render(<WorkspaceGeneralPage />);
 
     fireEvent.change(
@@ -129,14 +144,71 @@ describe("WorkspaceGeneralPage", () => {
       { target: { value: "Studio North" } },
     );
 
-    await waitFor(
-      () =>
-        expect(m.update).toHaveBeenCalledWith({
-          workspaceId: "w1",
-          name: "Studio North",
-        }),
-      { timeout: 3000 },
-    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(m.update).toHaveBeenCalledWith({
+      workspaceId: "w1",
+      name: "Studio North",
+    });
     expect(m.success).not.toHaveBeenCalled();
+  });
+
+  const nameInput = () =>
+    screen.getByLabelText(
+      "settings:workspaceGeneral.nameLabel",
+    ) as HTMLInputElement;
+  const typeName = (value: string) =>
+    fireEvent.change(nameInput(), { target: { value } });
+  const other = { id: "w2", name: "Other", description: "", metadata: null };
+
+  it("saves a pending edit to the workspace it was typed in", async () => {
+    const { rerender } = render(<WorkspaceGeneralPage />);
+    typeName("Studio North");
+
+    m.workspace = other;
+    rerender(<WorkspaceGeneralPage />);
+
+    expect(nameInput().value).toBe("Other");
+    await waitFor(() => expect(m.update).toHaveBeenCalledTimes(1));
+    expect(m.update).toHaveBeenCalledWith({
+      workspaceId: "w1",
+      name: "Studio North",
+    });
+    expect(nameInput().value).toBe("Other");
+  });
+
+  it("saves the next workspace while the previous save is still running", async () => {
+    vi.useFakeTimers();
+    let answer!: () => void;
+    m.update.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const { rerender } = render(<WorkspaceGeneralPage />);
+    typeName("Studio North");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(m.update).toHaveBeenCalledTimes(1);
+
+    m.workspace = other;
+    rerender(<WorkspaceGeneralPage />);
+    typeName("Other East");
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(m.update).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      answer();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(m.update.mock.calls.map(([body]) => body)).toEqual([
+      { workspaceId: "w1", name: "Studio North" },
+      { workspaceId: "w2", name: "Other East" },
+    ]);
   });
 });
