@@ -14,6 +14,18 @@ die() {
 }
 
 [ "$(id -u)" = 0 ] || die "нужен root"
+# OPS-173: после проверки забора снаружи (offsite-setup.sh) ключ туннеля
+# больше не нужен — убрать его из authorized_keys root.
+if [ "${1:-}" = "--revoke" ]; then
+  if grep -q 't-boards-backup$' "$KEYS"; then
+    cp -a "$KEYS" "$KEYS.bak-$(date +%Y%m%d-%H%M%S)"
+    sed -i '/t-boards-backup$/d' "$KEYS"
+    log "старый ключ t-boards-backup убран из $KEYS"
+  else
+    log "ключа t-boards-backup в $KEYS нет"
+  fi
+  exit 0
+fi
 key="${1:-}"
 peer_ip="${2:-10.77.0.2}"
 if [ -z "$key" ]; then

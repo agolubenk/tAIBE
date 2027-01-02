@@ -12,8 +12,11 @@ AC-004 (`boards/docs/t-boards-spec.md`): бэкап вне VPS восстана�
 
 - VPS: `/opt/t-boards/backups/latest.dump` — `backup.sh` делает `pg_dump -Fc` каждые 2 ч, проверяет `pg_restore --list`,
   хранит 3 дня.
+- VPS: `/opt/t-boards/offsite/latest.dump.age` — тот же дамп, раз в сутки зашифрованный открытым ключом age Mac
+  (`offsite-encrypt.sh`, OPS-173); каталог только на чтение отдаёт учётная запись `tb-offsite` (`rrsync -ro`).
 - Mac: `~/t-boards-backups/t-boards-*.dump` — LaunchAgent `space.hrhelper.t-boards-backup` раз в 2 ч забирает
-  `latest.dump` по WireGuard (`boards/deploy/vps/mac/pull-backup.sh`), хранит 14 дней.
+  `latest.dump.age` по публичному адресу (`boards/deploy/vps/mac/pull-backup.sh`), сверяет sha256, расшифровывает
+  ключом `~/.t-boards-backup/age.key`, хранит 14 дней. Сбой забора — уведомление macOS владельцу.
 
 ## 0. Свежесть (прод-бэкап, на Mac)
 
