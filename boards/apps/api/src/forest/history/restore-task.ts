@@ -7,6 +7,7 @@ import {
   publishTaskMutation,
   recordTaskMutation,
 } from "../../task/controllers/task-mutation-effects";
+import { assertClosedColumnChange } from "../../task/controllers/closed-column-guard";
 import { withLockedTask } from "../../task/controllers/with-locked-task";
 import { assertValidTaskStatus } from "../../task/validate-task-fields";
 import { assertAssignableUser } from "../../utils/assert-assignable-user";
@@ -79,6 +80,9 @@ export async function applyTaskRestore(
     await assertStatusMayChange(tx, [
       { taskId: task.id, from: task.status, to: restore.status },
     ]);
+    // Brevna guards: a rollback restores a status like any edit, so a card
+    // never enters closed except from done and never leaves it.
+    assertClosedColumnChange(task.status, restore.status);
   }
   const column =
     restore.status !== undefined || restore.columnId

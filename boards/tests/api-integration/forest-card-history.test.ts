@@ -239,6 +239,40 @@ describe("API integration: card history and rollback (R-023)", () => {
     expect((await taskRow(task.id))?.title).toBe("Plan");
   });
 
+  it("refuses a rollback that would leave or enter «Брёвна»", async () => {
+    const forest = await createForest();
+    await db.insert(schema.columnTable).values({
+      projectId: forest.project.id,
+      name: "Брёвна",
+      slug: "closed",
+      position: 99,
+      isFinal: true,
+    });
+    const task = await addTask(forest.project.id, "Beam");
+    const put = (status: string) =>
+      forest.ownerApi("PUT", `/task/${task.id}`, {
+        title: task.title,
+        description: "",
+        status,
+        priority: task.priority ?? "low",
+        projectId: forest.project.id,
+        position: task.position ?? 0,
+      });
+    expect((await put("done")).status).toBe(200);
+    expect((await put("closed")).status).toBe(200);
+
+    const closing = (await entries(forest, task.id)).find(
+      (e) => e.changes.status?.to === "closed",
+    );
+    const undone = await forest.owner(
+      rollback(task.id, String(closing?.id)),
+      {},
+    );
+    expect(undone.status).toBe(409);
+    expect(undone.body.message).toContain("Брёвна");
+    expect((await taskRow(task.id))?.status).toBe("closed");
+  });
+
   it("refuses a rollback from an agent and journals it", async () => {
     const forest = await createForest();
     const task = await addTask(forest.project.id, "Plan");
