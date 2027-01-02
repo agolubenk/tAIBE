@@ -51,6 +51,10 @@ NO_SHA_MR = {
     "iid": 10, "title": "feat: no sha field", "source_branch": "feat/no-sha",
     "diff_refs": {"head_sha": MR["sha"], "base_sha": "def456abc789"},
 }
+NO_COMMENTS_MR = {
+    **MR, "iid": 16, "title": "feat: no user notes", "source_branch": "feat/no-notes",
+    "user_notes_count": 0,
+}
 ISSUE = {
     "id": 9001, "iid": 12, "title": "issue title", "description": "issue body",
     "state": "opened", "author": {"username": "bob"}, "labels": ["infra"],
@@ -65,6 +69,8 @@ class FakeGitLab:
         self.token = token
         self.requests: list[str] = []
         self.writes: list[tuple] = []
+        self.mr_notes_pages: dict[int, list[list[dict]]] = {}
+        self.mr_notes_status = 0
         self.jobs = [
             {"id": 1, "name": "unittest", "status": "success",
              "started_at": "2026-12-29T10:05:10.000Z", "finished_at": "2026-12-29T10:09:00.000Z",
@@ -116,7 +122,8 @@ class FakeGitLab:
                     return self._send(200, items)
                 if len(rest) == 4 and rest[0] == "projects" and rest[2] == "merge_requests":
                     iid = int(rest[3])
-                    for mr in (MR, MERGED_MR, NO_SHA_MR, SQUASHED_MR, REBASED_MR, OPEN_SHA_MR, BOTH_SHA_MR):
+                    for mr in (MR, MERGED_MR, NO_SHA_MR, SQUASHED_MR, REBASED_MR, OPEN_SHA_MR, BOTH_SHA_MR,
+                               NO_COMMENTS_MR):
                         if mr["iid"] == iid:
                             return self._send(200, mr)
                     return self._send(404, {"message": "404 Not found"})
@@ -158,6 +165,26 @@ class FakeGitLab:
                          "created_at": "2026-12-27T11:00:00.000Z", "updated_at": "2026-12-27T11:00:00.000Z",
                          "web_url": "http://gitlab/forge/taibe/-/issues/12#note_5"},
                     ])
+                if len(rest) == 5 and rest[0] == "projects" and rest[2] == "merge_requests" \
+                        and rest[4] == "notes":
+                    if fake.mr_notes_status:
+                        return self._send(fake.mr_notes_status, {"message": "notes unavailable"})
+                    if int(rest[3]) in fake.mr_notes_pages:
+                        page = int((query.get("page") or ["1"])[0])
+                        pages = fake.mr_notes_pages[int(rest[3])]
+                        return self._send(200, pages[page - 1] if 1 <= page <= len(pages) else [])
+                    if int(rest[3]) == 7:
+                        return self._send(200, [
+                            {"id": 70, "body": "looks good", "author": {"username": "alice"},
+                             "created_at": "2026-12-29T11:40:00.000Z",
+                             "updated_at": "2026-12-29T11:40:00.000Z",
+                             "web_url": "http://gitlab/forge/taibe/-/merge_requests/7#note_70"},
+                            {"id": 71, "body": "changed the description", "system": True,
+                             "author": {"username": "alice"},
+                             "created_at": "2026-12-29T11:45:00.000Z",
+                             "updated_at": "2026-12-29T11:45:00.000Z"},
+                        ])
+                    return self._send(200, [])
                 return self._send(404, {"message": "404 Not found"})
 
             def _body(self):
@@ -194,7 +221,8 @@ class FakeGitLab:
                 payload = self._body()
                 fake.writes.append(("PUT", "/".join(rest), payload))
                 if len(rest) == 4 and rest[0] == "projects" and rest[2] == "merge_requests":
-                    for mr in (MR, MERGED_MR, NO_SHA_MR, SQUASHED_MR, REBASED_MR, OPEN_SHA_MR, BOTH_SHA_MR):
+                    for mr in (MR, MERGED_MR, NO_SHA_MR, SQUASHED_MR, REBASED_MR, OPEN_SHA_MR, BOTH_SHA_MR,
+                               NO_COMMENTS_MR):
                         if mr["iid"] == int(rest[3]):
                             updated = {**mr, **{k: v for k, v in payload.items()
                                                 if k in ("title", "description")}}
@@ -204,7 +232,8 @@ class FakeGitLab:
                     return self._send(404, {"message": "404 Not found"})
                 if len(rest) == 5 and rest[0] == "projects" and rest[2] == "merge_requests" \
                         and rest[4] == "merge":
-                    for mr in (MR, MERGED_MR, NO_SHA_MR, SQUASHED_MR, REBASED_MR, OPEN_SHA_MR, BOTH_SHA_MR):
+                    for mr in (MR, MERGED_MR, NO_SHA_MR, SQUASHED_MR, REBASED_MR, OPEN_SHA_MR, BOTH_SHA_MR,
+                               NO_COMMENTS_MR):
                         if mr["iid"] == int(rest[3]):
                             head = mr.get("sha") or (mr.get("diff_refs") or {}).get("head_sha")
                             if payload.get("sha") and payload["sha"] != head:
@@ -325,6 +354,7 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(data["body"], "body text")
         self.assertEqual(data["changedFiles"], 2)
         self.assertEqual([f["path"] for f in data["files"]], ["a.txt", "new.txt"])
+        self.assertEqual([f["changeType"] for f in data["files"]], ["MODIFIED", "ADDED"])
         rollup = data["statusCheckRollup"]
         self.assertEqual(len(rollup), 2)
         self.assertEqual(rollup[0]["name"], "unittest")
@@ -333,6 +363,76 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(rollup[1]["conclusion"], "FAILURE")
         self.assertEqual(data["mergeable"], "MERGEABLE")
         self.assertEqual(data["mergeStateStatus"], "CLEAN")
+
+    def test_pr_view_comments_match_gh_shape(self):
+        code, out, err = self.run_gh(["pr", "view", "7", "--json",
+                                      "headRefOid,baseRefName,isDraft,labels,body,comments"])
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertEqual(data["headRefOid"], MR["sha"])
+        self.assertEqual(data["baseRefName"], "board-agents")
+        self.assertFalse(data["isDraft"])
+        self.assertEqual(len(data["comments"]), 1)
+        comment = data["comments"][0]
+        self.assertEqual(comment["author"], {"login": "alice"})
+        self.assertEqual(comment["body"], "looks good")
+        self.assertFalse(comment["isMinimized"])
+        self.assertEqual(comment["createdAt"], "2026-12-29T11:40:00Z")
+        code, out, err = self.run_gh(["pr", "list", "--json", "number,comments"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)[0]["comments"][0]["body"], "looks good")
+
+    def test_pr_view_comments_paginates_all_notes(self):
+        system = [{"id": 1000 + i, "body": "changed the description", "system": True,
+                   "author": {"username": "alice"},
+                   "created_at": "2026-12-29T11:50:00.000Z", "updated_at": "2026-12-29T11:50:00.000Z"}
+                  for i in range(99)]
+        first_page = [{"id": 70, "body": "early note", "author": {"username": "alice"},
+                       "created_at": "2026-12-29T11:40:00.000Z", "updated_at": "2026-12-29T11:40:00.000Z",
+                       "web_url": "http://gitlab/forge/taibe/-/merge_requests/7#note_70"}] + system
+        second_page = [{"id": 71, "body": "late note", "author": {"username": "bob"},
+                        "created_at": "2026-12-29T11:55:00.000Z", "updated_at": "2026-12-29T11:55:00.000Z",
+                        "web_url": "http://gitlab/forge/taibe/-/merge_requests/7#note_71"}]
+        self.gitlab.mr_notes_pages[7] = [first_page, second_page]
+        code, out, err = self.run_gh(["pr", "view", "7", "--json", "comments"])
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertEqual([c["body"] for c in data["comments"]], ["early note", "late note"])
+        self.assertEqual(data["comments"][1]["author"], {"login": "bob"})
+
+    def test_pr_view_comments_propagates_gitlab_errors(self):
+        for status in (429, 500):
+            self.gitlab.mr_notes_status = status
+            code, out, err = self.run_gh(["pr", "view", "7", "--json", "comments"])
+            self.assertNotEqual(code, 0)
+            self.assertEqual(out.strip(), "")
+            self.assertIn(f"HTTP {status}", err)
+
+    def test_pr_view_comments_skips_request_when_no_user_notes(self):
+        self.gitlab.requests.clear()
+        code, out, err = self.run_gh(["pr", "view", "16", "--json", "number,comments"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["comments"], [])
+        self.assertEqual([p for p in self.gitlab.requests if p.endswith("/notes")], [])
+
+    def test_mr_comments_cache_keyed_by_updated_at(self):
+        ctx = gh_shim.Context()
+        pid = ctx.project_id()
+        cache: dict = {}
+        mr = {**MR, "user_notes_count": 1}
+        self.gitlab.requests.clear()
+        first = gh_shim._mr_comments(ctx, pid, 7, mr, cache)
+        self.assertEqual(len([p for p in self.gitlab.requests if p.endswith("/notes")]), 1)
+        second = gh_shim._mr_comments(ctx, pid, 7, mr, cache)
+        self.assertEqual(first, second)
+        self.assertEqual(len([p for p in self.gitlab.requests if p.endswith("/notes")]), 1)
+        gh_shim._mr_comments(ctx, pid, 7, {**mr, "updated_at": "2026-12-29T12:00:00.000Z"}, cache)
+        self.assertEqual(len([p for p in self.gitlab.requests if p.endswith("/notes")]), 2)
+
+    def test_change_type_mapping(self):
+        self.assertEqual(gh_shim._change_type({"renamed_file": True}), "RENAMED")
+        self.assertEqual(gh_shim._change_type({"deleted_file": True}), "DELETED")
+        self.assertEqual(gh_shim._change_type({}), "MODIFIED")
 
     def test_pr_view_merged_state_timestamps(self):
         code, out, _ = self.run_gh(["pr", "view", "8", "--json", "state,mergedAt,closedAt"])

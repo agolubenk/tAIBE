@@ -496,7 +496,11 @@ python3 -m unittest discover -s forge/gh_shim -p 'test_*.py'
 `pr merge` у `forge/policy/server.py`). `--jq/-q` понимает простые пути
 (`.field`, `.a.b`, `.[0]`, `.[]`). Поля GitHub собираются из GitLab: PR = MR, `headRefOid` = `sha` MR,
 `statusCheckRollup` = джобы последнего пайплайна головы (`success`→`SUCCESS`, `failed`→`FAILURE`), `files` = список
-изменённых файлов MR, `mergeCommit` = `{"oid": merge_commit_sha}` у влитого MR (берётся первым; запасной —
+изменённых файлов MR с `changeType` (`ADDED`/`MODIFIED`/`DELETED`/`RENAMED`), `comments` = комментарии MR
+(`author.login`, `body`, `isMinimized`; system-заметки GitLab отброшены; читаются все страницы, MR без
+пользовательских заметок не запрашивается, ошибка GitLab на `/notes` — код ошибки шима, а не пустой список) —
+их ждёт кворум линз конвейера,
+`mergeCommit` = `{"oid": merge_commit_sha}` у влитого MR (берётся первым; запасной —
 `squash_commit_sha`, если `merge_commit_sha` пуст),
 `null` до мёржа (и у открытого MR, даже если GitLab уже отдал sha); влитый rebase/fast-forward MR без обоих sha —
 явная ошибка шима (код 2), а не `null`; `mergeable`/`mergeStateStatus` — по `detailed_merge_status`, `run` = пайплайн.
