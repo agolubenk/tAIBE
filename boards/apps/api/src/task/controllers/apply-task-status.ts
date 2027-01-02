@@ -3,6 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import type db from "../../database";
 import { columnTable, taskTable } from "../../database/schema";
 import { assertValidTaskStatus } from "../validate-task-fields";
+import { assertClosedColumnChange } from "./closed-column-guard";
 import { assertStatusMayChange } from "../../forest/permanence/permanent-status";
 import { assertWipRoom, lockWorkspace } from "../../forest/wip/wip-guard";
 import { raiseRelatedPriorities } from "../../forest/wip/raise-related";
@@ -27,20 +28,7 @@ export async function applyTaskStatusInTx(
     ),
   });
 
-  // Brevna guards (spec R-007, D-011): the closed column is a timber
-  // yard — a card enters it only from done, and never leaves it.
-  if (status === "closed" && before.status !== "closed") {
-    if (before.status !== "done") {
-      throw new HTTPException(409, {
-        message: "Брёвна принимают только из Done",
-      });
-    }
-  }
-  if (before.status === "closed" && status !== "closed") {
-    throw new HTTPException(409, {
-      message: "Карточка в Брёвнах — терминальный статус",
-    });
-  }
+  assertClosedColumnChange(before.status, status);
 
   // Rule 1 (TB-45): a permanent question keeps its status.
   await assertStatusMayChange(tx, [

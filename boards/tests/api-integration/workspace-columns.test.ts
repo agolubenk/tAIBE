@@ -9,6 +9,7 @@ import {
   createProjectFixture,
   createWorkspaceMember,
 } from "./helpers/fixtures";
+import { restrictToProjects } from "./helpers/project-access/restrict-to-projects";
 
 type WorkspaceColumnsBody = {
   projects: {
@@ -55,6 +56,29 @@ describe("API integration: workspace columns for the Nerve (IDEA-38)", () => {
       true,
     );
     expect(body.projects[0]?.columns.map((c) => c.slug)).toContain("done");
+  });
+
+  it("lists only the projects a restricted member can open", async () => {
+    const member = await createWorkspaceMember();
+    const { project: visible } = await createProjectFixture({
+      workspaceId: member.workspace.id,
+      slug: "BETA",
+    });
+    await createProjectFixture({
+      workspaceId: member.workspace.id,
+      slug: "SECRET",
+    });
+    await restrictToProjects(member.workspace.id, member.user.id, [visible.id]);
+
+    mockAuthenticatedSession(member.user);
+    const { app } = createApp();
+    const response = await app.request(
+      `/api/column/workspace/${member.workspace.id}`,
+    );
+
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as WorkspaceColumnsBody;
+    expect(body.projects.map((project) => project.slug)).toEqual(["BETA"]);
   });
 
   it("is readable with a workspace API key and closed to another workspace", async () => {

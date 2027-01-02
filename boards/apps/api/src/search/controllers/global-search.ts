@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import db from "../../database";
 import {
   activityTable,
@@ -355,7 +355,11 @@ async function globalSearch(params: SearchParams): Promise<{
           workspaceFilter,
           projectId ? eq(taskTable.projectId, projectId) : undefined,
           filter([searchableActivityText, taskTable.title]),
-          type === "comments" ? eq(activityTable.type, "comment") : undefined,
+          type === "comments"
+            ? eq(activityTable.type, "comment")
+            : type === "activities"
+              ? ne(activityTable.type, "comment")
+              : undefined,
         ),
       )
       .orderBy(...order(activityRelevanceScore, activityTable.createdAt))

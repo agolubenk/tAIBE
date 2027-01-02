@@ -1,6 +1,7 @@
 import { and, asc, eq, isNull } from "drizzle-orm";
 import db from "../../database";
 import { columnTable, projectTable } from "../../database/schema";
+import { projectAccessCondition } from "../../project-access/project-access-condition";
 
 export type WorkspaceProjectColumns = {
   id: string;
@@ -11,7 +12,7 @@ export type WorkspaceProjectColumns = {
 
 // IDEA-38: one read for the Nerve — every project's columns in a workspace,
 // so a column that starts or stops closing cards reaches all roles.
-async function getWorkspaceColumns(workspaceId: string) {
+async function getWorkspaceColumns(workspaceId: string, userId: string) {
   const rows = await db
     .select({
       projectId: projectTable.id,
@@ -27,6 +28,7 @@ async function getWorkspaceColumns(workspaceId: string) {
       and(
         eq(projectTable.workspaceId, workspaceId),
         isNull(projectTable.archivedAt),
+        projectAccessCondition(userId, projectTable.id),
       ),
     )
     .orderBy(

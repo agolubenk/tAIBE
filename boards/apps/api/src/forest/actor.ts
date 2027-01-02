@@ -2,6 +2,7 @@ import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { BaseVariables } from "../openapi";
 import { isTokenCaller } from "../utils/token-caller-text";
+import { hasInstanceAdminRole } from "../utils/instance-admin-role";
 
 // owner-queue is internal: the owner's answer read from the owner queue
 // (TB-102 R-3). No HTTP route and no token resolves to it.
@@ -139,7 +140,7 @@ export function resolveForestActor<E extends { Variables: BaseVariables }>(
   if (!user || !session) {
     throw new HTTPException(401, { message: "Unauthorized" });
   }
-  const isOwner = (user as { role?: string | null }).role === "admin";
+  const isOwner = hasInstanceAdminRole((user as { role?: string | null }).role);
   return withContext({
     kind: isOwner ? "owner-ui" : "member-ui",
     id: `session:${session.id}`,

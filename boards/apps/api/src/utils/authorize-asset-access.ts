@@ -1,6 +1,7 @@
 import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import { assertProjectAccess } from "../project-access/assert-project-access";
+import { assertKeyAccessAllowsMethod } from "./api-key-access";
 import { resolveAssetBearerOrCookie } from "./authenticate-api-request";
 import { validateWorkspaceAccess } from "./validate-workspace-access";
 import { workspacePermissionGrants } from "./workspace-permission-grants";
@@ -26,8 +27,9 @@ export async function authorizeAssetAccess(
     return;
   }
 
-  const { userId, apiKeyId, apiKeyPermissions } =
+  const { userId, apiKeyId, apiKeyPermissions, apiKeyAccess } =
     await resolveAssetBearerOrCookie(c);
+  assertKeyAccessAllowsMethod(apiKeyAccess, "GET");
   await validateWorkspaceAccess(userId, asset.workspaceId, apiKeyId, {
     notFoundMessage: "Asset not found",
   });

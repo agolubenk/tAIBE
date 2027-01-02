@@ -231,7 +231,7 @@ const clip = (title: string) =>
 function keepText(row: DueRow, titles: ReadonlyMap<string, string>) {
   if (row.cut.length === 0) return "держать срок нечем — всё в работе";
   if (!row.to) return "держать срок нечем — в направлении нет строки бэклога";
-  return `держать срок — в «${clip(titles.get(row.to) ?? row.to)}»: ${row.cut.join(", ")}`;
+  return `держать срок — в «${oneLine(clip(titles.get(row.to) ?? row.to))}»: ${row.cut.join(", ")}`;
 }
 
 // The first option is the recommended one: «держать срок» only when it helps
