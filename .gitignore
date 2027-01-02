@@ -72,6 +72,7 @@ __pycache__/
 .pytest_cache/
 eval/nerve/state/
 eval/swarm/state/
+eval/shadow/state/
 
 # process layer: instance runtime (never the product itself)
 .claude/memory/session/
