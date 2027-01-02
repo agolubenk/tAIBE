@@ -84,12 +84,24 @@ log "токен сохранён в $ROOT/secrets/notion_token (0400, uid 1001)"
 
 backup="$ROOT/.env.bak-$(date +%Y%m%d-%H%M%S)"
 cp -a "$ROOT/.env" "$backup"
-{
-  grep -v '^NOTION_MIRROR_\(WORKSPACE_ID\|DATABASES\)=' "$backup" || true
-  echo "NOTION_MIRROR_WORKSPACE_ID=$workspace"
-  echo "NOTION_MIRROR_DATABASES=$databases"
-} >"$ROOT/.env"
-chmod 0600 "$ROOT/.env"
+
+# The new .env goes aside first and replaces the old one only when it is whole
+# (OPS-162): an interrupted run keeps the previous environment and compose.
+write_env() {
+  local root="$1" backup="$2" workspace="$3" databases="$4" tmp
+  tmp="$(umask 077 && mktemp "$root/.env.XXXXXX")" || return 1
+  if ! {
+    grep -v '^NOTION_MIRROR_\(WORKSPACE_ID\|DATABASES\)=' "$backup" || true
+    echo "NOTION_MIRROR_WORKSPACE_ID=$workspace"
+    echo "NOTION_MIRROR_DATABASES=$databases"
+  } >"$tmp"; then
+    rm -f "$tmp"
+    return 1
+  fi
+  mv -f "$tmp" "$root/.env"
+}
+write_env "$ROOT" "$backup" "$workspace" "$databases" ||
+  die ".env не записался, прежний на месте: $backup"
 
 "${compose[@]}" up -d app 2>&1 | tail -3
 app="$("${compose[@]}" ps -q app)"

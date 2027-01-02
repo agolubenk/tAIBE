@@ -1171,6 +1171,48 @@ test("wg-issue.sh leaves .env alone when the new one cannot be written (OPS-164)
   }
 });
 
+test("mirror-setup.sh keeps .env whole when the new one cannot be written (OPS-162)", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "tb-mirror-env-"));
+  const env = path.join(dir, ".env");
+  const backup = path.join(dir, ".env.bak");
+  const writeEnv = shellFunction("mirror-setup.sh", "write_env");
+  // A file size limit of 4 blocks stands in for a full disk.
+  const run = (limit) =>
+    spawnSync(
+      "bash",
+      [
+        "-c",
+        `set -euo pipefail\n${writeEnv}\n${limit}\nwrite_env "$1" "$2" hr-helper "db-1,db-2"`,
+        "t",
+        dir,
+        backup,
+      ],
+      { encoding: "utf8" },
+    );
+  try {
+    const filler = "#".repeat(16384);
+    const text = `TB_IMAGE=t-boards:OLD\nNOTION_MIRROR_WORKSPACE_ID=old\n${filler}\n`;
+    writeFileSync(env, text, { mode: 0o600 });
+    writeFileSync(backup, text, { mode: 0o600 });
+
+    const full = run("trap '' XFSZ; ulimit -S -f 4");
+    assert.notEqual(full.status, 0);
+    assert.equal(readFileSync(env, "utf8"), text);
+    assert.deepEqual(readdirSync(dir).sort(), [".env", ".env.bak"]);
+
+    const ok = run("");
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.equal(
+      readFileSync(env, "utf8"),
+      `TB_IMAGE=t-boards:OLD\n${filler}\nNOTION_MIRROR_WORKSPACE_ID=hr-helper\nNOTION_MIRROR_DATABASES=db-1,db-2\n`,
+    );
+    assert.equal(statSync(env).mode & 0o777, 0o600);
+    assert.deepEqual(readdirSync(dir).sort(), [".env", ".env.bak"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("ssr-sync.mjs lists the corpus from HEAD only, so a staged uncommitted file cannot stop the sync (OPS-161)", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "tb-ssr-head-"));
   try {
