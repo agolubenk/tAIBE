@@ -75,7 +75,7 @@ export function ImportTasksDialog({
 
       const result = await importTasks({ projectId, tasks });
 
-      queryClient.invalidateQueries({ queryKey: ["project", projectId] });
+      queryClient.invalidateQueries({ queryKey: ["tasks", projectId] });
 
       onOpenChange(false);
       toast.dismiss(loadingToast);

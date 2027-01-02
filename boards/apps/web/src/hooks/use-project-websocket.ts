@@ -269,7 +269,6 @@ export function useProjectWebSocket(projectId: string) {
             markBoardCacheChanged(queryClient, projectId);
             for (const queryKey of [
               ["projects"],
-              ["project", projectId],
               ["tasks", projectId],
               ["task"],
               ["task-relations"],

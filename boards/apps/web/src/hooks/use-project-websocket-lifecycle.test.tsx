@@ -132,13 +132,16 @@ describe("project WebSocket lifecycle", () => {
     );
     for (const queryKey of [
       ["projects"],
-      ["project", "project-a"],
       ["tasks", "project-a"],
       ["task"],
       ["task-relations"],
+      ["external-links"],
     ]) {
       expect(client.invalidateQueries).toHaveBeenCalledWith({ queryKey });
     }
+    expect(client.invalidateQueries).not.toHaveBeenCalledWith({
+      queryKey: ["project", "project-a"],
+    });
   });
 
   it("refreshes task resources after a task move", () => {

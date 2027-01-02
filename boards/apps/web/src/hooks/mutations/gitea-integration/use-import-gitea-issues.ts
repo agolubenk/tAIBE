@@ -8,7 +8,7 @@ export default function useImportGiteaIssues() {
     mutationFn: (projectId: string) => importGiteaIssues(projectId),
     onSuccess: (_, projectId) => {
       queryClient.invalidateQueries({ queryKey: ["tasks", projectId] });
-      queryClient.invalidateQueries({ queryKey: ["project", projectId] });
+      queryClient.invalidateQueries({ queryKey: ["projects"] });
     },
   });
 }
