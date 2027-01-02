@@ -80,7 +80,9 @@ async function api(path, init = {}) {
       continue;
     }
     if (!res.ok)
-      throw new Error(`${method} ${path} → ${res.status} ${text.slice(0, 300)}`);
+      throw new Error(
+        `${method} ${path} → ${res.status} ${text.slice(0, 300)}`,
+      );
     return text ? JSON.parse(text) : null;
   }
 }

@@ -145,10 +145,7 @@ test("apply-plan waits out a 429 on a card metadata read", async () => {
     assert.equal(result.code, 0, result.stderr);
     assert.equal(board.metaCount(), 2);
     assert.match(result.stdout, /429/);
-    assert.ok(
-      Date.now() - started >= 900,
-      "пауза по Retry-After соблюдена",
-    );
+    assert.ok(Date.now() - started >= 900, "пауза по Retry-After соблюдена");
   });
 });
 
