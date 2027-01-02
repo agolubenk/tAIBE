@@ -506,9 +506,9 @@ class OllamaClient:
                 except json.JSONDecodeError as exc:
                     last_error = f"ответ не распарсился как JSON: {exc}"
                     if attempt < retries:
-                        # Показываем модели её же ошибку — второй заход обычно чинит.
+                        # Только корректирующая инструкция: эхо прошлого ответа (до 2КБ) заставляло
+                        # Ollama пересчитывать растущий контекст на каждой попытке.
                         messages = messages + [
-                            {"role": "assistant", "content": text[:2000]},
                             {"role": "user", "content":
                                 f"Ответ невалиден как JSON ({exc}). Верни ТОЛЬКО валидный JSON "
                                 "по схеме, без markdown-обёртки и без пояснений."},
@@ -523,7 +523,6 @@ class OllamaClient:
                         last_error = "ответ не объект JSON — ожидалась схема-объект"
                         if attempt < retries:
                             messages = messages + [
-                                {"role": "assistant", "content": text[:2000]},
                                 {"role": "user", "content":
                                     "Ответ должен быть JSON-объектом по схеме. Верни ТОЛЬКО его, без пояснений."},
                             ]

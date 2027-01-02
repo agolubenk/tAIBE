@@ -212,7 +212,7 @@ export function continueYaml(cfg, models, sharedBlocks, localRoles = []) {
 export function upsertEnvLine(text, key, value) {
   const line = `${key}=${value}`
   const re = new RegExp(`^${key}=.*$`, 'm')
-  if (re.test(text)) return text.replace(re, line)
+  if (re.test(text)) return text.replace(re, () => line)
   return `${text.replace(/\n*$/, text ? '\n' : '')}${line}\n`
 }
 

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { parseDotenv, loadConfig, paidGeneralModels } from '../src/config.mjs'
 import { KeyPool, modelMatches } from '../src/keypool.mjs'
 import { Router, requestNeeds, localContext } from '../src/router.mjs'
-import { buildRequest, clampOutput, describeError, embeddedError, firstDataError, localBody } from '../src/upstream.mjs'
+import { buildRequest, clampOutput, describeError, embeddedError, firstDataError, localBody, Semaphore } from '../src/upstream.mjs'
 import { clientModels, continueLocalRoles, continueYaml, mergeVscode, topLevelBlocks, upsertEnvLine, VSCODE_ENTRY_NAME } from '../src/sync-clients.mjs'
 import { Discovery } from '../src/discovery.mjs'
 import { Proxy, pathCandidates, servesPath } from '../src/proxy.mjs'
@@ -152,6 +152,9 @@ test('sync: замена своей записи VS Code без потери ч�
   assert.deepEqual(merged[1].models, [1])
   assert.equal(upsertEnvLine('A=1\nLLM_GATEWAY_TOKEN=old\n', 'LLM_GATEWAY_TOKEN', 'new'), 'A=1\nLLM_GATEWAY_TOKEN=new\n')
   assert.equal(upsertEnvLine('A=1', 'T', 'x'), 'A=1\nT=x\n')
+  // Токен с $& в значении: замена строкой развернула бы $& в совпавшую строку и переписала токен.
+  assert.equal(upsertEnvLine('LLM_GATEWAY_TOKEN=old\n', 'LLM_GATEWAY_TOKEN', 'a$&b'), 'LLM_GATEWAY_TOKEN=a$&b\n')
+  assert.equal(upsertEnvLine('LLM_GATEWAY_TOKEN=old\n', 'LLM_GATEWAY_TOKEN', 'a$1b'), 'LLM_GATEWAY_TOKEN=a$1b\n')
   const y = 'name: x\nmodels:\n  - a\ncontext:\n  - provider: code\nmcpServers:\n  - name: hub\n'
   assert.equal(topLevelBlocks(y, ['context', 'mcpServers']), 'context:\n  - provider: code\nmcpServers:\n  - name: hub')
 })
@@ -441,4 +444,25 @@ test('router: «нет thinking» локальной модели фиксиру
   const [cand] = router.resolve('local/plain').candidates
   disc.local.models = []
   assert.deepEqual(localBody({ messages: [], reasoning_effort: 'max' }, cand), { messages: [] })
+})
+
+test('semaphore: отменённый клиент слот не ждёт (до ожидания, в очереди и после выдачи)', async () => {
+  const sem = new Semaphore(1)
+  const aborted = new AbortController()
+  aborted.abort()
+  const t0 = Date.now()
+  assert.equal(await sem.acquire(5_000, aborted.signal), null)
+  assert.ok(Date.now() - t0 < 500, 'уже отменённый сигнал не должен ждать maxWaitMs')
+  assert.equal(sem.active, 0)
+  const hold = await sem.acquire(1_000)
+  assert.equal(typeof hold, 'function')
+  assert.equal(await sem.acquire(1_000, aborted.signal), null)
+  const ac = new AbortController()
+  const waited = sem.acquire(5_000, ac.signal)
+  setTimeout(() => ac.abort(), 10)
+  assert.equal(await waited, null)
+  hold()
+  const again = await sem.acquire(1_000)
+  assert.equal(typeof again, 'function')
+  again()
 })

@@ -1,5 +1,7 @@
 """claude-mem-capture-bridge: tails Continue, Goose and VS Code chat stores without a live worker."""
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import sqlite3
@@ -172,7 +174,48 @@ class Bridge(unittest.TestCase):
         path = os.path.join(self.tmp.name, "broken.db")
         with open(path, "w", encoding="utf-8") as handle:
             handle.write("not a database")
-        self.assertFalse(self.mod.process_goose("http://worker", {}, path))
+        state = {}
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertTrue(self.mod.process_goose("http://worker", state, path))
+        self.assertIn("error", state["goose"])
+
+    def test_goose_broken_db_logs_once_and_clears_after_recovery(self):
+        path = os.path.join(self.tmp.name, "broken.db")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("not a database")
+        state = {}
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            # первая ошибка — state изменился (её надо сохранить), повтор той же — нет
+            self.assertTrue(self.mod.process_goose("http://worker", state, path))
+            self.assertFalse(self.mod.process_goose("http://worker", state, path))
+        self.assertEqual(err.getvalue().count("goose:"), 1)
+        os.remove(path)
+        con = sqlite3.connect(path)
+        con.executescript(
+            "create table sessions (id text primary key, working_dir text);"
+            "create table messages (id integer primary key autoincrement, session_id text, role text, content_json text);"
+        )
+        con.commit()
+        con.close()
+        self.assertTrue(self.mod.process_goose("http://worker", state, path))
+        self.assertNotIn("error", state.get("goose", {}))
+
+    def test_main_saves_state_when_a_source_fails_after_mutating(self):
+        state_path = os.path.join(self.tmp.name, "state.json")
+
+        def failing_continue(url, state, path):
+            state["continue"] = {"sent": 1}
+            raise RuntimeError("boom")
+
+        self.mod.worker_ready = lambda url: True
+        self.mod.process_continue = failing_continue
+        self.mod.process_goose = lambda *a: False
+        self.mod.process_vscode = lambda *a: False
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(self.mod.main(["--once", "--state", state_path]), 0)
+        with open(state_path, encoding="utf-8") as handle:
+            self.assertEqual(json.load(handle), {"continue": {"sent": 1}})
 
 
 if __name__ == "__main__":

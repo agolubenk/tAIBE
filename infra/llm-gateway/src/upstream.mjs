@@ -15,6 +15,7 @@ export class Semaphore {
 
   // Освободившийся слот за maxWaitMs — release(), иначе null (клиенту честный 429/503, а не вечное ожидание).
   acquire(maxWaitMs, signal) {
+    if (signal?.aborted) return Promise.resolve(null)
     if (this.active < this.limit) {
       this.active++
       return Promise.resolve(() => this.release())

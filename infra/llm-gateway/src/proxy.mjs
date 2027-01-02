@@ -27,6 +27,7 @@ export function pathCandidates(route, path) {
 }
 const sleep = (ms, signal) =>
   new Promise((r) => {
+    if (signal?.aborted) return r()
     const t = setTimeout(r, ms)
     signal?.addEventListener('abort', () => (clearTimeout(t), r()), { once: true })
   })
@@ -266,13 +267,20 @@ export class Proxy {
 
   async attempt(ctx, cand, key, path, body, clientSignal) {
     const isLocal = cand.provider === 'local'
-    const slot = isLocal ? await this.localSlot(clientSignal, cand.model) :{ release: await this.remote.acquire(this.cfg.maxWaitMs, clientSignal) }
+    if (clientSignal.aborted) return { error: { status: 499, message: 'клиент отключился' } }
+    const slot = isLocal ? await this.localSlot(clientSignal, cand.model) : { release: await this.remote.acquire(this.cfg.maxWaitMs, clientSignal) }
     const { release, lock } = slot
     const note = (status) => ctx.tried.push({ key: key?.id || 'local', model: cand.model, provider: cand.provider, status })
     if (!release) {
       note(503)
       // Очередь к облаку переполнена — ротация не поможет, отвечаем сразу. Локальная занята — пробуем других.
       return { error: { status: 503, message: isLocal ? slot.error : 'очередь шлюза переполнена', overloaded: !isLocal }, overloaded: !isLocal }
+    }
+    if (clientSignal.aborted) {
+      // Отмена пришла, пока ждали слот: апстрим не зовём (подписка ниже уже не сработала бы).
+      lock?.release()
+      release()
+      return { error: { status: 499, message: 'клиент отключился' } }
     }
     ctx.attempts++
     this.stats.attempts++

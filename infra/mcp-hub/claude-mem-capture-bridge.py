@@ -210,6 +210,8 @@ def process_goose(base_url, state, db_path):
         try:
             max_id = con.execute("select coalesce(max(id), 0) from messages").fetchone()[0]
             goose = state.setdefault("goose", {})
+            if goose.pop("error", None) is not None:
+                changed = True
             if goose.get("last_id") is None:
                 goose["last_id"] = max_id
                 return True
@@ -222,8 +224,14 @@ def process_goose(base_url, state, db_path):
         finally:
             con.close()
     except sqlite3.Error as exc:
-        print(f"claude-mem-capture-bridge: goose: {exc}", file=sys.stderr)
-        return False
+        # Битый/заблокированный Goose DB на каждом цикле: пишем и сохраняем ошибку только при её смене.
+        goose = state.setdefault("goose", {})
+        message = f"claude-mem-capture-bridge: goose: {exc}"
+        if goose.get("error") == message:
+            return False
+        goose["error"] = message
+        print(message, file=sys.stderr)
+        return True
     for row_id, session_id, role, content_json, cwd in rows:
         try:
             content = json.loads(content_json) if content_json else ""
@@ -416,6 +424,8 @@ def main(argv=None):
                     changed |= fn(args.url, state, path)
                 except Exception as exc:
                     # Один сломанный источник не должен ронять демон и остальные источники.
+                    # Источник мог успеть изменить state до исключения — сохраняем его.
+                    changed = True
                     print(f"claude-mem-capture-bridge: {label}: {exc}", file=sys.stderr)
             if changed:
                 save_state(args.state, state)
