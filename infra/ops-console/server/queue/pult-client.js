@@ -491,8 +491,57 @@
     return cols;
   }
 
+  /* Live-обновление перерисовывает колонки целиком: без этого набранный текст в поле и фокус пропадали на каждом
+     опросе/WS-событии. Черновики и позицию каретки держим по стабильному ключу пункта и поля. */
+  var DRAFTS = {}, DRAFT_FOCUS = null;
+  function draftFields(root){
+    return Array.prototype.slice.call(root.querySelectorAll('[data-note], [data-clarify-text], .gcustom, [data-date-part]'));
+  }
+  function draftKey(el){
+    var host = el.closest ? el.closest('[data-id]') : null;
+    if (!host) return '';
+    var f = '';
+    if (el.matches('[data-note]')) f = 'note';
+    else if (el.matches('[data-clarify-text]')) f = 'clarify';
+    else if (el.matches('.gcustom')) f = 'gcustom:' + (el.dataset.gcustom || '0');
+    else if (el.matches('[data-date-part]')) f = 'date:' + (el.dataset.datePart || '');
+    return f ? host.dataset.id + '|' + f : '';
+  }
+  function captureDrafts(){
+    DRAFT_FOCUS = null;
+    draftFields(wsEl).forEach(function(el){
+      var k = draftKey(el); if (!k) return;
+      if (el.value) DRAFTS[k] = el.value; else delete DRAFTS[k];
+      if (document.activeElement === el) {
+        var sel = el.matches('[data-note], [data-clarify-text], .gcustom');
+        DRAFT_FOCUS = { k: k, start: sel ? el.selectionStart : null, end: sel ? el.selectionEnd : null };
+      }
+    });
+  }
+  function restoreDrafts(){
+    draftFields(wsEl).forEach(function(el){
+      var k = draftKey(el); if (!k) return;
+      if (!Object.prototype.hasOwnProperty.call(DRAFTS, k)) return;
+      el.value = DRAFTS[k];
+      if (el.matches('.gcustom') && DRAFTS[k].trim()) el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    var f = DRAFT_FOCUS;
+    DRAFT_FOCUS = null;
+    if (!f) return;
+    var target = draftFields(wsEl).filter(function(el){ return draftKey(el) === f.k; })[0];
+    if (!target) return;
+    try {
+      target.focus({ preventScroll: true });
+      if (typeof f.start === 'number' && target.setSelectionRange) target.setSelectionRange(f.start, f.end);
+    } catch (e) {}
+  }
+  function clearDrafts(id){
+    Object.keys(DRAFTS).forEach(function(k){ if (k.indexOf(id + '|') === 0) delete DRAFTS[k]; });
+  }
+
   function renderWorkspace(){
     var vis = orderedVisible(visible());
+    captureDrafts();
     if (LIVE.loaded && currentId && !vis.some(function(it){ return it.id === currentId; })) currentId = null;
     if (LIVE.loaded) try { if (currentId) localStorage.setItem('pult-current-id', currentId); else localStorage.removeItem('pult-current-id'); } catch (e) {}
     if (drawerOpen && (!isMobile() || state.view !== 'split' || !currentId)) closeDrawerState();
@@ -503,6 +552,7 @@
       wsEl.style.gridTemplateColumns = 'minmax(0,1fr)';
       wsEl.innerHTML = '<section class="col list" aria-label="Список пунктов">' + listHtml(vis) + '</section>' + (drawerOpen ? drawerHtml(vis) : '');
       var nl = wsEl.querySelector(':scope > .col.list'); if (nl) nl.scrollTop = keepList;
+      restoreDrafts();
       bindWorkspace();
       if (drawerOpen) bindDrawer();
       return;
@@ -532,6 +582,7 @@
       if (t && keepScroll[t] !== undefined) c.scrollTop = keepScroll[t];
     });
 
+    restoreDrafts();
     bindWorkspace();
     mountCharts(wsEl);
   }
@@ -1819,7 +1870,7 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
 
   applyTheme(); renderPickers(); renderNotifs(); renderAll();
   /* ── живой слой «Пульта»: данные очереди вместо примеров прототипа ── */
-  var LIVE = { items: [], checks: {}, work: [], products: [], files: {}, prs: null, team: null, cloud: null, loaded: false, loading: false, again: false, err: false, hashDone: false, sessions: null, sessAt: 0, sessTag: '', sessErr: false, sessSeq: 0, defaultProduct: 'hr-helper', wsProduct: {} };
+  var LIVE = { items: [], checks: {}, work: [], products: [], files: {}, prs: null, team: null, cloud: null, loaded: false, loading: false, again: false, err: false, hashDone: false, sessions: null, sessAt: 0, sessTag: '', sessErr: false, sessSeq: 0, defaultProduct: 'hr-helper', wsProduct: {}, docs: { items: {}, checks: {}, work: {} }, cursor: '' };
   var DAY = 86400000;
 
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -2843,29 +2894,65 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
   }
 
   /* ── загрузка данных ─────────────────────────────────────────────── */
+  // Полный список очереди — 7,5 МБ items + 3,2 МБ checks + 0,7 МБ work, и прежний опрос качал его целиком каждые
+  // 12–60 с: страница тормозила на разборе и перерисовке. Берём один полный /changes, дальше — дельта по курсору
+  // (OPS-50): обычно пара килобайт, а не мегабайты. Курсор протух (410) — одно полное чтение заново.
+  function docsFromMap(map) {
+    return Object.keys(map).map(function (k) { return map[k]; }).sort(function (a, b) {
+      return (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    });
+  }
+  function applyQueueDelta(d) {
+    if (d && d.full) {
+      LIVE.docs = { items: {}, checks: {}, work: {} };
+      var cols = d.collections || {};
+      Object.keys(cols).forEach(function (c) {
+        LIVE.docs[c] = LIVE.docs[c] || {};
+        ((cols[c] && cols[c].docs) || []).forEach(function (doc) { LIVE.docs[c][doc.id] = doc; });
+      });
+    } else if (d && d.changes) {
+      Object.keys(d.changes).forEach(function (c) {
+        var m = LIVE.docs[c] || (LIVE.docs[c] = {});
+        ((d.changes[c] && d.changes[c].docs) || []).forEach(function (doc) { m[doc.id] = doc; });
+        ((d.changes[c] && d.changes[c].removed) || []).forEach(function (id) { delete m[id]; });
+      });
+    }
+    if (d && d.cursor) LIVE.cursor = d.cursor;
+  }
+  function fetchQueueDelta() {
+    var base = '/api/oq/v1/changes?col=items,checks,work';
+    var url = base + (LIVE.cursor ? '&since=' + encodeURIComponent(LIVE.cursor) : '');
+    return apiFetch(url).then(applyQueueDelta, function (err) {
+      if (err && err.status === 410 && LIVE.cursor) {
+        LIVE.cursor = '';
+        LIVE.docs = { items: {}, checks: {}, work: {} };
+        return apiFetch(base).then(applyQueueDelta);
+      }
+      throw err;
+    });
+  }
+
   function loadLive() {
     if (LIVE.loading) { LIVE.again = true; return; }
     LIVE.loading = true;
     Promise.all([
-      apiFetch('/api/oq/v1/db/items'),
-      apiFetch('/api/oq/v1/db/checks'),
-      apiFetch('/api/oq/v1/db/work'),
+      fetchQueueDelta(),
       apiFetch('/api/oq/v1/products'),
       apiFetch('/api/oq/v1/files/summary').catch(function () { return { items: {} }; }),
       apiFetch('/api/oq/v1/prs').catch(function () { return { prs: [], error: 'нет связи' }; }),
       apiFetch('/api/oq/v1/team').catch(function () { return null; }),
       apiFetch('/api/oq/v1/team/cloud').catch(function () { return null; })
     ]).then(function (res) {
-      LIVE.files = (res[4] && res[4].items) || {};
-      LIVE.prs = res[5] || { prs: [] };
-      LIVE.team = res[6] && typeof res[6] === 'object' ? res[6] : null;
-      LIVE.cloud = res[7] && typeof res[7] === 'object' ? res[7] : null;
-      LIVE.items = (res[0] && res[0].docs) || [];
+      LIVE.files = (res[2] && res[2].items) || {};
+      LIVE.prs = res[3] || { prs: [] };
+      LIVE.team = res[4] && typeof res[4] === 'object' ? res[4] : null;
+      LIVE.cloud = res[5] && typeof res[5] === 'object' ? res[5] : null;
+      LIVE.items = docsFromMap(LIVE.docs.items || {});
       LIVE.checks = {};
-      ((res[1] && res[1].docs) || []).forEach(function (c) { LIVE.checks[c.id] = c.data || {}; });
-      LIVE.work = (res[2] && res[2].docs) || [];
-      var prods = (res[3] && Array.isArray(res[3].products) ? res[3].products : []);
-      LIVE.defaultProduct = res[3] && typeof res[3].default === 'string' ? res[3].default : 'hr-helper';
+      docsFromMap(LIVE.docs.checks || {}).forEach(function (c) { LIVE.checks[c.id] = c.data || {}; });
+      LIVE.work = docsFromMap(LIVE.docs.work || {});
+      var prods = (res[1] && Array.isArray(res[1].products) ? res[1].products : []);
+      LIVE.defaultProduct = res[1] && typeof res[1].default === 'string' ? res[1].default : 'hr-helper';
       PRODUCTS = prods.map(function (p) { return { id: p.slug, name: p.name || p.slug, boards: Array.isArray(p.boards) ? p.boards : [] }; });
       LIVE.wsProduct = {};
       PRODUCTS.forEach(function (p) { (p.boards || []).forEach(function (ws) { LIVE.wsProduct[ws] = p.id; }); });
@@ -4092,6 +4179,7 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     if (base) payload.ifAnswerAt = base;
     apiFetch('/api/oq/v1/db/checks/' + encodeURIComponent(it.id), { method: 'PATCH', body: payload }).then(function () {
       chosen = null;
+      clearDrafts(it.id);
       delete state.done[it.id];
       LIVE.checks[it.id] = Object.assign({}, LIVE.checks[it.id] || {}, data);
       var orderBefore = orderedVisible(visible());
@@ -4532,6 +4620,7 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     var payload = { data: data };
     if (typeof cc.at === 'string' && cc.at) payload.ifAnswerAt = cc.at;
     return apiFetch('/api/oq/v1/db/checks/' + encodeURIComponent(it.id), { method: 'PATCH', body: payload }).then(function () {
+      clearDrafts(it.id);
       if (okMsg) toast(okMsg, { kind: 'success' });
       loadLive();
     }, function (err) {

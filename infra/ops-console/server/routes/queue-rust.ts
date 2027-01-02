@@ -13,12 +13,18 @@ import { bearerToken, rustFullProxyEnabled, rustRpcEnabled } from '../queue/rust
 export const queueRustRoutes = new Hono<QueueEnv>()
 
 /**
+ * Пути, которых нет в Rust-ядре: в режиме full их обслуживает Node, иначе они отвечают 404 (так пропадал
+ * облачный лимит ролей /team/cloud — «Роли» на /queue молча не сохранялись).
+ */
+const NODE_ONLY_PATHS = new Set(['/api/oq/v1/team/cloud'])
+
+/**
  * Полный перевод API очереди на Rust (OQ_RUST_PROXY=all): любой путь /api/oq/v1/* (кроме WebSocket —
  * у него свой upgrade-маршрут) уходит в Rust как есть, с cookie/CSRF/токеном клиента. Поток тела не буферизуем:
  * так вложения до 20 МБ идут одним потоком, как раньше.
  */
 export async function queueRustProxy(c: Context, next: () => Promise<void>): Promise<Response | void> {
-  if (!rustFullProxyEnabled() || c.req.path === '/api/oq/v1/ws' || c.req.path === '/api/oq/v1/rpc') {
+  if (!rustFullProxyEnabled() || c.req.path === '/api/oq/v1/ws' || c.req.path === '/api/oq/v1/rpc' || NODE_ONLY_PATHS.has(c.req.path)) {
     await next()
     return
   }

@@ -81,6 +81,13 @@ describe('прокси очереди в Rust', () => {
     expect(await res.json()).toEqual({ path: '/api/oq/v1/files/summary?item=i-1', cookie: 'ops_session=abc', method: 'GET' })
   })
 
+  it('OQ_RUST_PROXY=full — облачный лимит ролей (/team/cloud) остаётся в Node, а не 404 от Rust', async () => {
+    setEnvForTests({ queueRustProxy: 'full' })
+    const res = await app.request('/api/oq/v1/team/cloud', { headers: { Authorization: `Bearer ${token}` } })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ limit: 0 })
+  })
+
   it('OQ_RUST_PROXY=off — /api/oq/v1/rpc не отвечает', async () => {
     setEnvForTests({ queueRustProxy: 'off' })
     const res = await app.request('/api/oq/v1/rpc', {
