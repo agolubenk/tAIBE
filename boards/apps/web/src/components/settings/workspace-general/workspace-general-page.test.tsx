@@ -150,25 +150,54 @@ describe("WorkspaceGeneralPage", () => {
     expect(m.success).not.toHaveBeenCalled();
   });
 
-  it("drops unsaved fields when the active workspace changes", async () => {
-    const { rerender } = render(<WorkspaceGeneralPage />);
-    const nameInput = screen.getByLabelText(
+  const nameInput = () =>
+    screen.getByLabelText(
       "settings:workspaceGeneral.nameLabel",
     ) as HTMLInputElement;
+  const typeName = (value: string) =>
+    fireEvent.change(nameInput(), { target: { value } });
+  const other = { id: "w2", name: "Other", description: "", metadata: null };
 
-    expect(nameInput.value).toBe("Studio");
-    fireEvent.change(nameInput, { target: { value: "Studio North" } });
+  it("saves a pending edit to the workspace it was typed in", async () => {
+    const { rerender } = render(<WorkspaceGeneralPage />);
+    typeName("Studio North");
 
-    m.workspace = {
-      id: "w2",
-      name: "Other",
-      description: "",
-      metadata: null,
-    };
+    m.workspace = other;
     rerender(<WorkspaceGeneralPage />);
 
-    await waitFor(() => expect(nameInput.value).toBe("Other"));
-    await new Promise((resolve) => setTimeout(resolve, 1200));
-    expect(m.update).not.toHaveBeenCalled();
+    expect(nameInput().value).toBe("Other");
+    await waitFor(() => expect(m.update).toHaveBeenCalledTimes(1));
+    expect(m.update).toHaveBeenCalledWith({
+      workspaceId: "w1",
+      name: "Studio North",
+    });
+    expect(nameInput().value).toBe("Other");
+  });
+
+  it("saves the next workspace while the previous save is still running", async () => {
+    let answer!: () => void;
+    m.update.mockReturnValueOnce(
+      new Promise<void>((resolve) => {
+        answer = resolve;
+      }),
+    );
+    const { rerender } = render(<WorkspaceGeneralPage />);
+    typeName("Studio North");
+    await waitFor(() => expect(m.update).toHaveBeenCalledTimes(1), {
+      timeout: 3000,
+    });
+
+    m.workspace = other;
+    rerender(<WorkspaceGeneralPage />);
+    typeName("Other East");
+    await waitFor(() => expect(m.update).toHaveBeenCalledTimes(2), {
+      timeout: 3000,
+    });
+    answer();
+
+    expect(m.update.mock.calls.map(([body]) => body)).toEqual([
+      { workspaceId: "w1", name: "Studio North" },
+      { workspaceId: "w2", name: "Other East" },
+    ]);
   });
 });
