@@ -25,6 +25,7 @@ export function useProfileNameAutosave({
   const { t } = useTranslation();
   const { mutateAsync: updateProfile } = useUpdateUserProfile();
   const debounceTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const mountedRef = useRef(true);
   const schema = useMemo(
     () =>
       z.object({
@@ -46,9 +47,11 @@ export function useProfileNameAutosave({
     async (nextName: string) => {
       await updateProfile({ name: nextName });
 
-      form.reset({ name: nextName }, { keepDirty: false });
+      form.reset({ name: nextName }, { keepValues: true });
 
-      await refetchUser();
+      if (mountedRef.current) {
+        await refetchUser();
+      }
     },
     [updateProfile, refetchUser, form],
   );
@@ -96,13 +99,32 @@ export function useProfileNameAutosave({
     return () => subscription.unsubscribe();
   }, [form, debouncedSave]);
 
-  useEffect(() => {
-    return () => {
-      if (debounceTimeoutRef.current) {
-        clearTimeout(debounceTimeoutRef.current);
-      }
-    };
+  const saveRef = useRef(save);
+  const needsSaveRef = useRef(needsSave);
+  const formRef = useRef(form);
+  saveRef.current = save;
+  needsSaveRef.current = needsSave;
+  formRef.current = form;
+
+  const flushPendingSave = useCallback(async () => {
+    if (debounceTimeoutRef.current) {
+      clearTimeout(debounceTimeoutRef.current);
+      debounceTimeoutRef.current = null;
+    }
+
+    const nextName = formRef.current.getValues("name").trim();
+    if (!needsSaveRef.current(nextName)) return true;
+    if (!(await formRef.current.trigger())) return false;
+    return saveRef.current(nextName);
   }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      void flushPendingSave();
+    };
+  }, [flushPendingSave]);
 
   return form;
 }

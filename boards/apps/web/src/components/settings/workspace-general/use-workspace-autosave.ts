@@ -36,6 +36,9 @@ export function useWorkspaceAutosave({
   const { mutateAsync: updateWorkspace } = useUpdateWorkspace();
   const schema = useMemo(() => createWorkspaceFormSchema(t), [t]);
   const debounceTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const mountedRef = useRef(true);
+  const canEditRef = useRef(canEdit);
+  canEditRef.current = canEdit;
 
   const form = useForm<WorkspaceFormValues>({
     resolver: standardSchemaResolver(schema),
@@ -59,11 +62,13 @@ export function useWorkspaceAutosave({
         ...(descriptionChanged ? { description: data.description } : {}),
       });
 
-      form.reset(data, { keepDirty: false });
+      form.reset(data, { keepValues: true });
 
-      await queryClient.invalidateQueries({
-        queryKey: ["active-organization"],
-      });
+      if (mountedRef.current) {
+        await queryClient.invalidateQueries({
+          queryKey: ["active-organization"],
+        });
+      }
     },
     [workspaceId, updateWorkspace, queryClient, form],
   );
@@ -115,13 +120,33 @@ export function useWorkspaceAutosave({
     return () => subscription.unsubscribe();
   }, [form, debouncedSave, canEdit]);
 
-  useEffect(() => {
-    return () => {
-      if (debounceTimeoutRef.current) {
-        clearTimeout(debounceTimeoutRef.current);
-      }
-    };
+  const saveRef = useRef(save);
+  const needsSaveRef = useRef(needsSave);
+  const formRef = useRef(form);
+  saveRef.current = save;
+  needsSaveRef.current = needsSave;
+  formRef.current = form;
+
+  const flushPendingSave = useCallback(async () => {
+    if (debounceTimeoutRef.current) {
+      clearTimeout(debounceTimeoutRef.current);
+      debounceTimeoutRef.current = null;
+    }
+
+    if (!canEditRef.current) return false;
+    const normalized = normalizeWorkspaceValues(formRef.current.getValues());
+    if (!needsSaveRef.current(normalized)) return true;
+    if (!(await formRef.current.trigger())) return false;
+    return saveRef.current(normalized);
   }, []);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      void flushPendingSave();
+    };
+  }, [flushPendingSave]);
 
   return form;
 }

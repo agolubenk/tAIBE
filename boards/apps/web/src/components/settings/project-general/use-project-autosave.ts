@@ -6,7 +6,6 @@ import { useTranslation } from "react-i18next";
 import { useAutosaveQueue } from "@/components/settings/use-autosave-queue";
 import { createProjectFormSchema } from "@/components/settings/project-general/create-project-form-schema";
 import {
-  getProjectFieldChanges,
   type NormalizedProjectValues,
   normalizeProjectValues,
   type ProjectFormValues,
@@ -40,6 +39,9 @@ export function useProjectAutosave({
   const { mutateAsync: updateProject } = useUpdateProject();
   const schema = useMemo(() => createProjectFormSchema(t), [t]);
   const debounceTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const mountedRef = useRef(true);
+  const canEditRef = useRef(canEdit);
+  canEditRef.current = canEdit;
 
   const form = useForm<ProjectFormValues>({
     resolver: standardSchemaResolver(schema),
@@ -53,47 +55,32 @@ export function useProjectAutosave({
   });
 
   const saveProject = useCallback(
-    async (
-      data: NormalizedProjectValues,
-      previous: NormalizedProjectValues | null,
-    ): Promise<void> => {
+    async (data: NormalizedProjectValues): Promise<void> => {
       if (!project?.id) return;
-
-      const changes = getProjectFieldChanges(previous, data);
 
       await updateProject({
         id: project.id,
-        name: changes.name ? data.name : project.name,
-        slug: changes.slug ? data.slug : project.slug,
-        description: changes.description
-          ? data.description
-          : (project.description ?? ""),
-        icon: changes.icon ? data.icon : (project.icon ?? "Layout"),
+        name: data.name,
+        slug: data.slug,
+        description: data.description,
+        icon: data.icon,
       });
 
-      form.reset(data, { keepDirty: false });
+      form.reset(data, { keepValues: true });
 
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["projects"] }),
-        queryClient.invalidateQueries({
-          queryKey: ["projects", workspaceId],
-        }),
-        queryClient.invalidateQueries({
-          queryKey: ["projects", workspaceId, project.id],
-        }),
-      ]);
+      if (mountedRef.current) {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["projects"] }),
+          queryClient.invalidateQueries({
+            queryKey: ["projects", workspaceId],
+          }),
+          queryClient.invalidateQueries({
+            queryKey: ["projects", workspaceId, project.id],
+          }),
+        ]);
+      }
     },
-    [
-      project?.id,
-      project?.name,
-      project?.slug,
-      project?.description,
-      project?.icon,
-      updateProject,
-      queryClient,
-      workspaceId,
-      form,
-    ],
+    [project?.id, updateProject, queryClient, workspaceId, form],
   );
 
   const { needsSave, save, markSaved } =
@@ -167,6 +154,7 @@ export function useProjectAutosave({
       debounceTimeoutRef.current = null;
     }
 
+    if (!canEditRef.current) return true;
     if (!projectIdRef.current) return true;
 
     const latest = normalizeProjectValues(formRef.current.getValues());
@@ -179,7 +167,9 @@ export function useProjectAutosave({
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       void flushPendingSave();
     };
   }, [flushPendingSave]);
