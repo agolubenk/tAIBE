@@ -1263,6 +1263,39 @@ test("env-write.sh replaces .env whole and keeps a clear reason on every failure
   }
 });
 
+test("env-write.sh gives the caller's EXIT and signal traps back", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "tb-env-write-traps-"));
+  try {
+    const env = path.join(dir, ".env");
+    writeFileSync(env, "A=1\n", { mode: 0o600 });
+    // install.sh restores the owner queue's container from these traps when an
+    // update is interrupted: the helper must hand them back, not clear them.
+    const result = spawnSync(
+      "bash",
+      [
+        "-c",
+        `set -euo pipefail
+${envWrite}
+trap 'echo CALLER-EXIT' EXIT
+trap 'echo CALLER-TERM; exit 130' TERM
+write_env_file "$1" < <(printf 'A=2\\n')
+kill -TERM $$
+echo unreachable`,
+        "t",
+        env,
+      ],
+      { encoding: "utf8" },
+    );
+    assert.equal(readFileSync(env, "utf8"), "A=2\n");
+    assert.equal(result.status, 130, result.stderr);
+    assert.match(result.stdout, /^CALLER-TERM$/m);
+    assert.match(result.stdout, /^CALLER-EXIT$/m);
+    assert.doesNotMatch(result.stdout, /unreachable/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("ssr-sync.mjs lists the corpus from HEAD only, so a staged uncommitted file cannot stop the sync (OPS-161)", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "tb-ssr-head-"));
   try {
