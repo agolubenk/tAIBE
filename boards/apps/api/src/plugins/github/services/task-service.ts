@@ -10,12 +10,15 @@ import { type GitHubConfig, hasVerifiedGitHubBinding } from "../config";
 import { extractTaskLinks } from "../utils/task-references";
 
 import type { IntegrationDatabase } from "./integration-task-scope";
-import { statusFromSync } from "../../../forest/permanence/permanent-status";
+import {
+  type SyncRefusal,
+  statusFromSync,
+} from "../../../forest/permanence/permanent-status";
 
 export type TaskRow = InferSelectModel<typeof taskTable>;
 
 export type UpdateTaskStatusResult =
-  | { applied: false }
+  | { applied: false; refused?: SyncRefusal }
   | { applied: true; before: TaskRow; after: TaskRow };
 
 const NON_COLUMN_STATUSES = new Set(["planned", "archived"]);
@@ -71,16 +74,17 @@ export async function updateTaskStatus(
   if (!task) {
     return { applied: false };
   }
-  // Rule 1 (TB-45): a permanent question keeps its status; the journal keeps
-  // the refusal, as nobody reads a 409 from a webhook.
-  const kept = await statusFromSync(database, {
+  // Rule 1 (TB-45) and R-8: a permanent question and «Брёвна» keep their
+  // status; the journal keeps the refusal with its reason, as nobody reads a
+  // 409 from a webhook.
+  const sync = await statusFromSync(database, {
     taskId,
     from: task.status,
     to: newStatus,
     source: "integration-webhook",
   });
-  if (kept !== newStatus) {
-    return { applied: false };
+  if (sync.status !== newStatus) {
+    return { applied: false, refused: sync.refused ?? undefined };
   }
 
   let columnId: string | null = null;
