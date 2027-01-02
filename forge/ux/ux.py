@@ -28,6 +28,11 @@ if _POLICY_DIR not in sys.path:
     sys.path.insert(0, _POLICY_DIR)
 import policy  # noqa: E402
 
+_COMMON_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "common")
+if _COMMON_DIR not in sys.path:
+    sys.path.insert(0, _COMMON_DIR)
+from cli import cli_main  # noqa: E402
+
 BRAND = {
     "name": "tAIBE Forge",
     "short": "Forge",
@@ -386,6 +391,7 @@ def make_server(host: str, port: int, svc: policy.PolicyService) -> ThreadingHTT
     return ForgeUXHTTPServer((host, port), make_handler(svc))
 
 
+@cli_main("ux")
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="forge ux: дашборд, экраны ревью и проверок")
     p.add_argument("--host", default="127.0.0.1")
@@ -393,11 +399,7 @@ def main(argv=None) -> int:
     p.add_argument("--state", default=os.environ.get("FORGE_STATE_DIR", "state"))
     p.add_argument("--config", default=os.environ.get("FORGE_POLICY_RULES", "policy.json"))
     args = p.parse_args(argv)
-    try:
-        svc = policy.PolicyService(args.state, policy.load_rules(args.config))
-    except (ValueError, OSError, sqlite3.Error) as e:
-        print(f"forge ux: {e}", file=sys.stderr)
-        return 2
+    svc = policy.PolicyService(args.state, policy.load_rules(args.config))
     server = make_server(args.host, args.port, svc)
     print(f"forge ux: http://{args.host}:{args.port} (state {args.state})", file=sys.stderr)
     server.serve_forever()

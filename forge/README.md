@@ -10,6 +10,7 @@
 |---|---|---|
 | `compose.yml` | Стенд GitLab CE (official image, закреплённый тег), тома, SMTP, порты, лимит памяти | P0 (FORGE-3) |
 | `.env.example` | Образец `forge/.env` — переменные без секретов | P0 (FORGE-3) |
+| `common/cli.py` | Общий CLI-хелпер сервисов: ошибки конфига/IO/БД в `main()` → `forge <сервис>: …`, код 2 | — |
 | `gate/gate.py` | Приёмник вебхуков GitLab → журнал JSONL, `/health` | P1 (FORGE-4) |
 | `gate/test_gate.py` | Тесты приёмника (stdlib unittest) | — |
 | `identity/identity.py` | Боты-роли и сессионные ключи: выдача, ротация, отзыв, аудит выдачи | P1 (FORGE-4) |
@@ -495,7 +496,9 @@ python3 -m unittest discover -s forge/gh_shim -p 'test_*.py'
 `pr merge` у `forge/policy/server.py`). `--jq/-q` понимает простые пути
 (`.field`, `.a.b`, `.[0]`, `.[]`). Поля GitHub собираются из GitLab: PR = MR, `headRefOid` = `sha` MR,
 `statusCheckRollup` = джобы последнего пайплайна головы (`success`→`SUCCESS`, `failed`→`FAILURE`), `files` = список
-изменённых файлов MR, `mergeable`/`mergeStateStatus` — по `detailed_merge_status`, `run` = пайплайн.
+изменённых файлов MR, `mergeCommit` = `{"oid": merge_commit_sha}` у влитого MR (запасной — `squash_commit_sha`),
+`null` до мёржа (и у открытого MR, даже если GitLab уже отдал sha); влитый rebase/fast-forward MR без обоих sha —
+явная ошибка шима (код 2), а не `null`; `mergeable`/`mergeStateStatus` — по `detailed_merge_status`, `run` = пайплайн.
 
 ## Ограничения и известные риски
 
@@ -512,5 +515,8 @@ python3 -m unittest discover -s forge/gh_shim -p 'test_*.py'
   не держать (права и скорость).
 - **CE-ограничения**: нет audit events, обязательных апрувов, merge trains, push rules — закрываются своим слоем
   (спека, раздел «Решения»).
+- **gh-шим: MR, влитый rebase/fast-forward, без merge-коммита.** GitLab не отдаёт ни `merge_commit_sha`, ни
+  `squash_commit_sha`, поэтому `gh pr view --json mergeCommit` отвечает явной ошибкой (код 2) — `null` остаётся
+  только у не влитого MR; потребителю (например `eval/nerve/deploy.py`) различие видно по коду выхода.
 - **Удалённый запуск на Windows-машине — владелец**: этот репозиторий даёт только compose, `.env.example`,
   процедуры и проверку конфигурации.

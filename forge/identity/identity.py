@@ -27,6 +27,11 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+_COMMON_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "common")
+if _COMMON_DIR not in sys.path:
+    sys.path.insert(0, _COMMON_DIR)
+from cli import cli_main  # noqa: E402
+
 TOKEN_PREFIX = "frg_"
 DEFAULT_TTL = 8 * 3600
 MAX_TTL = 24 * 3600
@@ -628,6 +633,7 @@ def make_server(host: str, port: int, service: TokenService, admin_token: str = 
     return ForgeHTTPServer((host, port), make_handler(service, admin_token))
 
 
+@cli_main("identity")
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="forge identity: боты-роли и сессионные ключи")
     p.add_argument("--host", default="127.0.0.1")

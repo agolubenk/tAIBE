@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Тесты forge gate: приём вебхука, токен, журнал, health."""
+import contextlib
+import io
 import json
 import os
 import tempfile
@@ -7,6 +9,7 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+from unittest import mock
 
 import gate
 
@@ -96,6 +99,16 @@ class GateTest(unittest.TestCase):
         self.assertEqual(resp.status, 411)
         resp.read()
         conn.close()
+
+    def test_bad_subscribers_file_is_clean_error(self):
+        env = {"FORGE_WEBHOOK_SECRET": self.secret, "FORGE_BUS_SUBSCRIBERS": "/nonexistent/subs.json",
+               "FORGE_STATE_DIR": self.tmp.name}
+        with mock.patch.dict(os.environ, env):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code = gate.main(["--port", "0"])
+        self.assertEqual(code, 2)
+        self.assertIn("forge gate:", err.getvalue())
 
     def test_unconfigured_secret_fails_closed(self):
         server = gate.make_server("127.0.0.1", 0, self.journal, "")

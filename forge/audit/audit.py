@@ -26,6 +26,11 @@ import threading
 import time
 from datetime import datetime, timezone
 
+_COMMON_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "common")
+if _COMMON_DIR not in sys.path:
+    sys.path.insert(0, _COMMON_DIR)
+from cli import cli_main  # noqa: E402
+
 MAX_FIELD = 255
 MAX_SESSION = 200
 MAX_PROMPT = 1_000_000
@@ -349,6 +354,7 @@ class AuditLog:
             print(f"forge audit: mirror sync failed: {e!r}", file=sys.stderr)
 
 
+@cli_main("audit")
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description="forge audit: журнал аудита агентских действий")
     p.add_argument("--state", default=os.environ.get("FORGE_STATE_DIR", "state"))
@@ -373,30 +379,26 @@ def main(argv=None) -> int:
     r.add_argument("--days", type=int, required=True)
 
     args = p.parse_args(argv)
-    try:
-        log = AuditLog(args.state)
-        if args.cmd == "query":
-            for entry in log.query(args.action, args.session, args.bot, args.actor, args.source,
-                                   args.since, args.limit):
-                print(json.dumps(entry, ensure_ascii=False))
-        elif args.cmd == "append":
-            raw = sys.stdin.read() if args.payload == "-" else args.payload
-            payload = json.loads(raw)
-            if not isinstance(payload, dict) or "action" not in payload:
-                raise ValueError("append expects a JSON object with an action field")
-            action = payload.pop("action")
-            print(json.dumps(log.record(action, **payload), ensure_ascii=False))
-        elif args.cmd == "export":
-            n = log.export_jsonl(args.out)
-            print(json.dumps({"exported": n, "out": args.out}))
-        elif args.cmd == "prune":
-            if args.days < 0:
-                raise ValueError("--days must be non-negative")
-            cutoff = int(log.clock()) - args.days * 86400
-            print(json.dumps({"pruned": log.prune(cutoff)}))
-    except (ValueError, TypeError, json.JSONDecodeError, OSError, sqlite3.Error) as e:
-        print(f"forge audit: {e}", file=sys.stderr)
-        return 2
+    log = AuditLog(args.state)
+    if args.cmd == "query":
+        for entry in log.query(args.action, args.session, args.bot, args.actor, args.source,
+                               args.since, args.limit):
+            print(json.dumps(entry, ensure_ascii=False))
+    elif args.cmd == "append":
+        raw = sys.stdin.read() if args.payload == "-" else args.payload
+        payload = json.loads(raw)
+        if not isinstance(payload, dict) or "action" not in payload:
+            raise ValueError("append expects a JSON object with an action field")
+        action = payload.pop("action")
+        print(json.dumps(log.record(action, **payload), ensure_ascii=False))
+    elif args.cmd == "export":
+        n = log.export_jsonl(args.out)
+        print(json.dumps({"exported": n, "out": args.out}))
+    elif args.cmd == "prune":
+        if args.days < 0:
+            raise ValueError("--days must be non-negative")
+        cutoff = int(log.clock()) - args.days * 86400
+        print(json.dumps({"pruned": log.prune(cutoff)}))
     return 0
 
 

@@ -26,6 +26,20 @@ MERGED_MR = {
     **MR, "iid": 8, "title": "fix: old", "state": "merged",
     "merged_at": "2026-12-28T09:00:00.000Z", "closed_at": None,
     "source_branch": "fix/old", "sha": "def456abc789", "changes_count": "1",
+    "merge_commit_sha": "f00dcafe" * 5,
+}
+SQUASHED_MR = {
+    **MR, "iid": 11, "title": "feat: squashed", "state": "merged",
+    "merged_at": "2026-12-28T10:00:00.000Z", "source_branch": "feat/squash",
+    "squash_commit_sha": "cafebabe" * 5,
+}
+REBASED_MR = {
+    **MR, "iid": 13, "title": "feat: rebased", "state": "merged",
+    "merged_at": "2026-12-28T11:00:00.000Z", "source_branch": "feat/rebase",
+}
+OPEN_SHA_MR = {
+    **MR, "iid": 14, "title": "feat: open with stale sha",
+    "source_branch": "feat/open-stale", "squash_commit_sha": "deadbeef" * 5,
 }
 NO_SHA_MR = {
     **{k: v for k, v in MR.items() if k != "sha"},
@@ -97,7 +111,7 @@ class FakeGitLab:
                     return self._send(200, items)
                 if len(rest) == 4 and rest[0] == "projects" and rest[2] == "merge_requests":
                     iid = int(rest[3])
-                    for mr in (MR, MERGED_MR, NO_SHA_MR):
+                    for mr in (MR, MERGED_MR, NO_SHA_MR, SQUASHED_MR, REBASED_MR, OPEN_SHA_MR):
                         if mr["iid"] == iid:
                             return self._send(200, mr)
                     return self._send(404, {"message": "404 Not found"})
@@ -175,7 +189,7 @@ class FakeGitLab:
                 payload = self._body()
                 fake.writes.append(("PUT", "/".join(rest), payload))
                 if len(rest) == 4 and rest[0] == "projects" and rest[2] == "merge_requests":
-                    for mr in (MR, MERGED_MR, NO_SHA_MR):
+                    for mr in (MR, MERGED_MR, NO_SHA_MR, SQUASHED_MR, REBASED_MR, OPEN_SHA_MR):
                         if mr["iid"] == int(rest[3]):
                             updated = {**mr, **{k: v for k, v in payload.items()
                                                 if k in ("title", "description")}}
@@ -185,7 +199,7 @@ class FakeGitLab:
                     return self._send(404, {"message": "404 Not found"})
                 if len(rest) == 5 and rest[0] == "projects" and rest[2] == "merge_requests" \
                         and rest[4] == "merge":
-                    for mr in (MR, MERGED_MR, NO_SHA_MR):
+                    for mr in (MR, MERGED_MR, NO_SHA_MR, SQUASHED_MR, REBASED_MR, OPEN_SHA_MR):
                         if mr["iid"] == int(rest[3]):
                             head = mr.get("sha") or (mr.get("diff_refs") or {}).get("head_sha")
                             if payload.get("sha") and payload["sha"] != head:
@@ -322,6 +336,32 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(data["state"], "MERGED")
         self.assertEqual(data["mergedAt"], "2026-12-28T09:00:00Z")
         self.assertIsNone(data["closedAt"])
+
+    def test_pr_view_merge_commit(self):
+        code, out, err = self.run_gh(["pr", "view", "8", "--json", "mergeCommit,mergedAt"])
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertEqual(data["mergeCommit"], {"oid": "f00dcafe" * 5})
+        self.assertEqual(data["mergedAt"], "2026-12-28T09:00:00Z")
+        code, out, _ = self.run_gh(["pr", "view", "7", "--json", "mergeCommit"])
+        self.assertEqual(code, 0)
+        self.assertIsNone(json.loads(out)["mergeCommit"])
+
+    def test_pr_view_merge_commit_squash_fallback(self):
+        code, out, err = self.run_gh(["pr", "view", "11", "--json", "mergeCommit"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["mergeCommit"], {"oid": "cafebabe" * 5})
+
+    def test_pr_view_merge_commit_ignored_before_merge(self):
+        code, out, err = self.run_gh(["pr", "view", "14", "--json", "mergeCommit"])
+        self.assertEqual(code, 0, err)
+        self.assertIsNone(json.loads(out)["mergeCommit"])
+
+    def test_pr_view_merge_commit_rebased_is_explicit_error(self):
+        code, out, err = self.run_gh(["pr", "view", "13", "--json", "mergeCommit"])
+        self.assertEqual(code, 2)
+        self.assertEqual(out.strip(), "")
+        self.assertIn("merged without a merge commit", err)
 
     def test_pr_checks_json_and_exit(self):
         code, out, err = self.run_gh(["pr", "checks", "7", "--json", "name,state,bucket,link"])
