@@ -400,6 +400,19 @@ class AutoTest(Base):
         rc, _, sx = self.autoclose(tty="ttys031")
         self.assertEqual((rc, sx.osa_calls), (2, []))
 
+    def test_unknown_sessions_event_stays_in_temp_journal(self):
+        """SE-267: прогон auto с неизвестной сессией кладёт событие во временный журнал, живой журнал Нерва не тронут."""
+        self.sess(701, role="backend")
+        rc, out, sx = self.auto()
+        self.assertEqual(rc, 0, out)
+        temp = self.dir / "nerve" / "journal.jsonl"
+        self.assertTrue(temp.exists(), "событие «неизвестные сессии» — во временном журнале (NERVE_STATE_DIR теста)")
+        kinds = [json.loads(x).get("kind") for x in temp.read_text(encoding="utf-8").splitlines()]
+        self.assertIn("sessions.unknown", kinds)
+        live = Path(HERE).parent / "nerve" / "state" / "journal.jsonl"
+        if live.exists():
+            self.assertNotIn(str(self.dir), live.read_text(encoding="utf-8", errors="replace"))
+
 
 class AppleScriptShapeTest(unittest.TestCase):
     def test_processes_read_by_index(self):
