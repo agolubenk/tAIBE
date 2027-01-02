@@ -10,6 +10,7 @@
 |---|---|---|
 | `compose.yml` | Стенд GitLab CE (official image, закреплённый тег), тома, SMTP, порты, лимит памяти | P0 (FORGE-3) |
 | `.env.example` | Образец `forge/.env` — переменные без секретов | P0 (FORGE-3) |
+| `common/cli.py` | Общий CLI-хелпер сервисов: ошибки конфига/IO/БД в `main()` → `forge <сервис>: …`, код 2 | — |
 | `gate/gate.py` | Приёмник вебхуков GitLab → журнал JSONL, `/health` | P1 (FORGE-4) |
 | `gate/test_gate.py` | Тесты приёмника (stdlib unittest) | — |
 | `identity/identity.py` | Боты-роли и сессионные ключи: выдача, ротация, отзыв, аудит выдачи | P1 (FORGE-4) |
