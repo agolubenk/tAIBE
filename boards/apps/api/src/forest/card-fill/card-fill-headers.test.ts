@@ -14,10 +14,17 @@ describe("parseNote", () => {
 
   it("rejects malformed escapes and overlong notes", () => {
     expect(parseNote("%E0%A4%A")).toBeNull();
+    // A bare percent is not an escape; the sender must encode it as %25.
+    expect(parseNote("sale 50% off")).toBeNull();
     expect(parseNote("x".repeat(2000))).toBe("x".repeat(2000));
     expect(parseNote("x".repeat(2001))).toBeNull();
     expect(parseNote(undefined)).toBeNull();
     expect(parseNote("")).toBeNull();
+  });
+
+  it("applies the limit after percent-decoding", () => {
+    expect(parseNote("%41".repeat(2000))).toBe("A".repeat(2000));
+    expect(parseNote("%41".repeat(2001))).toBeNull();
   });
 });
 
@@ -39,10 +46,17 @@ describe("parseLink", () => {
       "/o/r/pull/1",
       "not a url",
       `https://example.com/${"a".repeat(500)}`,
+      `https://example.com/${"a".repeat(481)}`,
       undefined,
       "",
     ]) {
       expect(parseLink(link), String(link)).toBeNull();
     }
+  });
+
+  it("keeps a link of exactly the 500 character limit", () => {
+    const link = `https://example.com/${"a".repeat(480)}`;
+    expect(link).toHaveLength(500);
+    expect(parseLink(link)).toBe(link);
   });
 });

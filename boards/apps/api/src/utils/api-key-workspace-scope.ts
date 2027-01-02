@@ -12,42 +12,43 @@ export type ApiKeyWorkspaceScope =
 const ALL: ApiKeyWorkspaceScope = { kind: "all" };
 const INVALID: ApiKeyWorkspaceScope = { kind: "invalid" };
 
-export function decodeApiKeyMetadata(
-  raw: unknown,
-): { ok: true; value: unknown } | { ok: false } {
+// One read of the stored metadata, so every consumer (metadata value, scope,
+// access) works from the same decode: missing metadata, corrupted metadata,
+// and a readable JSON value stay distinct.
+export type ApiKeyMetadataState =
+  | { kind: "missing" }
+  | { kind: "unreadable" }
+  | { kind: "decoded"; value: unknown; doubleEncoded: boolean };
+
+export function readApiKeyMetadata(raw: unknown): ApiKeyMetadataState {
+  if (raw === null || raw === undefined) return { kind: "missing" };
   let value = raw;
+  let depth = 0;
   // Better Auth stored some metadata double-stringified; unwrap once more.
-  for (let i = 0; i < 2 && typeof value === "string"; i++) {
+  for (; depth < 2 && typeof value === "string"; depth++) {
     try {
       value = JSON.parse(value);
     } catch {
-      return { ok: false };
+      return { kind: "unreadable" };
     }
   }
-  return { ok: true, value };
+  return { kind: "decoded", value, doubleEncoded: depth > 1 };
 }
 
-// The metadata handed to callers as a plain object. Unreadable stored metadata
-// is null here, not a thrown parse, so a key with bad metadata still reaches
-// the scope guard and fails closed with 403.
-export function parseApiKeyMetadata(
-  raw: unknown,
-): Record<string, unknown> | null {
-  const decoded = decodeApiKeyMetadata(raw);
-  if (!decoded.ok) return null;
-  const { value } = decoded;
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : null;
+// The decoded JSON as stored, whatever its shape; unreadable metadata is null
+// instead of a thrown parse, so a key with bad metadata reaches the scope
+// guard and fails closed there (its caller logs the corruption).
+export function parseApiKeyMetadata(raw: unknown): unknown {
+  const state = readApiKeyMetadata(raw);
+  return state.kind === "decoded" ? state.value : null;
 }
 
-export function parseApiKeyWorkspaceScope(
-  metadata: unknown,
+export function workspaceScopeFromMetadata(
+  state: ApiKeyMetadataState,
 ): ApiKeyWorkspaceScope {
-  if (metadata === null || metadata === undefined) return ALL;
-  const decoded = decodeApiKeyMetadata(metadata);
-  if (!decoded.ok) return INVALID;
-  const { value } = decoded;
+  if (state.kind === "missing") return ALL;
+  if (state.kind === "unreadable") return INVALID;
+  const { value } = state;
   if (value === null) return ALL;
   if (typeof value !== "object" || Array.isArray(value)) return INVALID;
   if (!("workspaceId" in value)) return ALL;
@@ -55,6 +56,12 @@ export function parseApiKeyWorkspaceScope(
   return typeof workspaceId === "string" && workspaceId.trim() !== ""
     ? { kind: "workspace", workspaceId }
     : INVALID;
+}
+
+export function parseApiKeyWorkspaceScope(
+  metadata: unknown,
+): ApiKeyWorkspaceScope {
+  return workspaceScopeFromMetadata(readApiKeyMetadata(metadata));
 }
 
 export function scopeAllowsWorkspace(

@@ -66,7 +66,7 @@ describe("scopeAllowsWorkspace", () => {
 });
 
 describe("parseApiKeyMetadata", () => {
-  it("hands stored and double-stringified metadata back as an object", () => {
+  it("hands stored and double-stringified metadata back as decoded", () => {
     const stored = JSON.stringify({ workspaceId: "ws-a" });
     expect(parseApiKeyMetadata(stored)).toEqual({ workspaceId: "ws-a" });
     expect(parseApiKeyMetadata(JSON.stringify(stored))).toEqual({
@@ -74,17 +74,16 @@ describe("parseApiKeyMetadata", () => {
     });
   });
 
-  it("returns null instead of throwing on unreadable or non-object metadata", () => {
-    for (const metadata of [
-      null,
-      undefined,
-      "",
-      "{not json",
-      "[]",
-      "42",
-      '"text"',
-      "null",
-    ]) {
+  it("keeps the stored JSON value whatever its shape (old read contract)", () => {
+    expect(parseApiKeyMetadata("[]")).toEqual([]);
+    expect(parseApiKeyMetadata("42")).toBe(42);
+    expect(parseApiKeyMetadata("null")).toBeNull();
+  });
+
+  it("returns null instead of throwing on missing or unreadable metadata", () => {
+    // A JSON string of plain text is not valid JSON on the second unwrap,
+    // the same way scope and access already treated it.
+    for (const metadata of [null, undefined, "", "{not json", '"text"']) {
       expect(parseApiKeyMetadata(metadata), String(metadata)).toBeNull();
     }
   });

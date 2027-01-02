@@ -11,12 +11,12 @@ import {
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import db, { schema } from "../database";
-import { evaluateApiKeyUsage } from "./api-key-usage";
+import { evaluateApiKeyUsage, type ApiKeyAllowance } from "./api-key-usage";
 import { parsePermissions } from "./parse-permissions";
-import { parseApiKeyAccess } from "./api-key-access";
+import { accessFromMetadata } from "./api-key-access";
 import {
-  parseApiKeyMetadata,
-  parseApiKeyWorkspaceScope,
+  readApiKeyMetadata,
+  workspaceScopeFromMetadata,
 } from "./api-key-workspace-scope";
 import { notBannedCondition } from "./user-ban";
 
@@ -52,6 +52,67 @@ function keyAgent(row: {
   ownerName: string | null;
 }): { name: string } | null {
   return row.ownerRole === "agent" ? { name: row.ownerName ?? "agent" } : null;
+}
+
+export type ApiKeyRow = typeof schema.apikeyTable.$inferSelect & {
+  ownerRole: string | null;
+  ownerName: string | null;
+};
+
+// A damaged or double-encoded stored value stays fail-closed, but is no longer
+// silent: warn with the key id only, never the metadata itself.
+function metadataFields(metadata: string | null, id: string) {
+  const state = readApiKeyMetadata(metadata);
+  if (state.kind === "unreadable") {
+    console.warn(`API key ${id}: stored metadata is unreadable`);
+  } else if (state.kind === "decoded" && state.doubleEncoded) {
+    console.warn(`API key ${id}: stored metadata is double-encoded`);
+  }
+  return {
+    metadata: state.kind === "decoded" ? state.value : null,
+    workspaceScope: workspaceScopeFromMetadata(state),
+    access: accessFromMetadata(state),
+  };
+}
+
+export function checkedApiKeyFromRow(row: ApiKeyRow) {
+  const { ownerRole: _role, ownerName: _name, ...apiKey } = row;
+  return {
+    ...apiKey,
+    userId: apiKey.referenceId ?? apiKey.userId ?? "",
+    enabled: apiKey.enabled ?? false,
+    permissions: parsePermissions(apiKey.permissions),
+    ...metadataFields(apiKey.metadata, apiKey.id),
+    agent: keyAgent(row),
+  };
+}
+
+export function consumedApiKeyFromRow(
+  row: ApiKeyRow,
+  usage: ApiKeyAllowance,
+  now: Date,
+) {
+  return {
+    id: row.id,
+    userId: row.referenceId ?? row.userId ?? "",
+    name: row.name,
+    prefix: row.prefix,
+    start: row.start,
+    enabled: row.enabled ?? false,
+    expiresAt: row.expiresAt,
+    permissions: parsePermissions(row.permissions),
+    refillInterval: row.refillInterval,
+    refillAmount: row.refillAmount,
+    lastRefillAt: usage.lastRefillAt,
+    rateLimitEnabled: row.rateLimitEnabled,
+    rateLimitTimeWindow: row.rateLimitTimeWindow,
+    rateLimitMax: row.rateLimitMax,
+    requestCount: usage.requestCount,
+    remaining: usage.remaining,
+    lastRequest: now,
+    ...metadataFields(row.metadata, row.id),
+    agent: keyAgent(row),
+  };
 }
 
 const agentOwner = alias(schema.userTable, "agent_owner");
@@ -109,23 +170,13 @@ async function checkApiKey(hashedKey: string) {
     .where(activeApiKey(hashedKey))
     .limit(1);
   if (!row) return null;
-  const { ownerRole: _role, ownerName: _name, ...apiKey } = row;
 
-  const usage = evaluateApiKeyUsage(apiKey, new Date(), false);
+  const usage = evaluateApiKeyUsage(row, new Date(), false);
   if (usage.status !== "valid") return usage;
   return {
     status: "valid" as const,
     rateLimit: usage.rateLimit,
-    key: {
-      ...apiKey,
-      userId: apiKey.referenceId ?? apiKey.userId ?? "",
-      enabled: apiKey.enabled ?? false,
-      permissions: parsePermissions(apiKey.permissions),
-      metadata: null,
-      workspaceScope: parseApiKeyWorkspaceScope(apiKey.metadata),
-      access: parseApiKeyAccess(apiKey.metadata),
-      agent: keyAgent(row),
-    },
+    key: checkedApiKeyFromRow(row),
   };
 }
 
@@ -147,14 +198,13 @@ export async function verifyApiKey(
     if (!row) {
       return null;
     }
-    const { ownerRole: _role, ownerName: _name, ...apiKey } = row;
     // A key may expire while SELECT waits for another request's row lock.
     const now = new Date();
-    if (apiKey.expiresAt && apiKey.expiresAt <= now) return null;
+    if (row.expiresAt && row.expiresAt <= now) return null;
 
     // Locking the key serializes quota/refill and window accounting across API
     // instances. Neither a stale lookup nor a rejected request can restore quota.
-    const usage = evaluateApiKeyUsage(apiKey, now, true);
+    const usage = evaluateApiKeyUsage(row, now, true);
     if (usage.status !== "valid") return usage;
 
     const { remaining, lastRefillAt, requestCount, rateLimit } = usage;
@@ -167,34 +217,12 @@ export async function verifyApiKey(
         lastRequest: now,
         updatedAt: now,
       })
-      .where(eq(schema.apikeyTable.id, apiKey.id));
+      .where(eq(schema.apikeyTable.id, row.id));
 
     return {
       status: "valid" as const,
       rateLimit,
-      key: {
-        id: apiKey.id,
-        userId: apiKey.referenceId ?? apiKey.userId ?? "",
-        name: apiKey.name,
-        prefix: apiKey.prefix,
-        start: apiKey.start,
-        enabled: apiKey.enabled ?? false,
-        expiresAt: apiKey.expiresAt,
-        permissions: parsePermissions(apiKey.permissions),
-        refillInterval: apiKey.refillInterval,
-        refillAmount: apiKey.refillAmount,
-        lastRefillAt,
-        rateLimitEnabled: apiKey.rateLimitEnabled,
-        rateLimitTimeWindow: apiKey.rateLimitTimeWindow,
-        rateLimitMax: apiKey.rateLimitMax,
-        requestCount,
-        remaining,
-        lastRequest: now,
-        metadata: parseApiKeyMetadata(apiKey.metadata),
-        workspaceScope: parseApiKeyWorkspaceScope(apiKey.metadata),
-        access: parseApiKeyAccess(apiKey.metadata),
-        agent: keyAgent(row),
-      },
+      key: consumedApiKeyFromRow(row, usage, now),
     };
   });
 }
