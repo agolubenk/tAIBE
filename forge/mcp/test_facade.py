@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Тесты forge mcp: конвейер ключ → scope → квота → аудит → прокси, ошибки, /me."""
+import contextlib
+import io
 import json
 import os
 import sqlite3
@@ -313,6 +315,23 @@ class ExampleConfigTest(unittest.TestCase):
         with open(os.path.join(here, "..", "identity", "roles.example.json"), encoding="utf-8") as f:
             role_actions = {a for spec in json.load(f)["roles"].values() for a in spec["actions"]}
         self.assertEqual(sorted(set(actions.values()) - role_actions), [])
+
+
+class CliTest(unittest.TestCase):
+    def test_corrupt_state_db_is_clean_error(self):
+        here = os.path.dirname(os.path.abspath(__file__))
+        roles = os.path.join(here, "..", "identity", "roles.example.json")
+        rules = os.path.join(here, "..", "quota", "quotas.example.json")
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "forge.db"), "w", encoding="utf-8") as f:
+                f.write("garbage")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code = facade.main(["--state", tmp, "--roles", roles, "--rules", rules,
+                                    "--upstream", "http://127.0.0.1:9/mcp"])
+            self.assertEqual(code, 2)
+            self.assertIn("forge mcp:", err.getvalue())
+            self.assertNotIn("Traceback", err.getvalue())
 
 
 if __name__ == "__main__":

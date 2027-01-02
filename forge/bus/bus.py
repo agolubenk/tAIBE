@@ -517,7 +517,7 @@ def main(argv=None) -> int:
             if args.days < 0:
                 raise ValueError("--days must be non-negative")
             print(json.dumps(bus.prune(int(bus.clock()) - args.days * 86400)))
-    except (ValueError, TypeError, json.JSONDecodeError, OSError) as e:
+    except (ValueError, TypeError, json.JSONDecodeError, OSError, sqlite3.Error) as e:
         print(f"forge bus: {e}", file=sys.stderr)
         return 2
     return 0
