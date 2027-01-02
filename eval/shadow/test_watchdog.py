@@ -148,6 +148,14 @@ class Scan(Base):
     def test_bad_timestamp_is_skipped(self):
         self.assertIsNone(watchdog.parse_ts("not-a-date"))
 
+    def test_live_tail_with_a_single_unfinished_line_does_not_crash(self):
+        path = os.path.join(self.tmp.name, "partial.jsonl")
+        with open(path, "wb") as f:
+            f.write(b'{"timestamp":"2026-10-26T14:29:00Z","type":"assistant"}\n{"big":"' + b"x" * 500)
+        last_ts, events = watchdog.scan_journal(path, AT, 600, tail=100)
+        self.assertIsNone(last_ts)
+        self.assertEqual(events, [])
+
 
 if __name__ == "__main__":
     unittest.main()

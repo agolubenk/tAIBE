@@ -8,11 +8,13 @@ Evaluates how a long-lived team of AI coding sessions spends money and attention
 | `swarm/` | Egress orchestration for the session swarm. |
 | `conveyor/` | Cyclic conveyor of product tasks: open t-boards cards + module audits → Capy threads (12 on the Mac, 36 in the cloud) → PRs, optional GLM review with headroom gate — [`conveyor/README.md`](conveyor/README.md). |
 | `pipeline/` | Capsule handoffs (author → review lenses), `genome/` configs (roles, boards, plan). |
+| `evolve/` | Versions of the layer: L1 token budget (`catalog.py`), duplicate facts (`dupes.py`), A/B verdicts and their nightly run — [`evolve/README.md`](evolve/README.md). |
+| `router/` | Task-class advisor (`advise.py`: class → tier → model and harness, SE-244). |
 | `tools/` | `spend.py` (team spend at API prices: session × day, role, product, context window bands — see «Spend» below), `prices.py` (the one API price table for `eval/`), `transcript.py` (where transcripts live, how to read them), `wake_anatomy.py` (what wakes a session, what it costs), `context_audit.py`, `audit_compare.py` (два отчёта `context_audit --json` рядом — день против базы, SE-39), `call_purpose.py`, `spawn_session.sh` + `lineage.py` (predecessor retires itself after the successor's ack), `reap_sessions.sh` (list finished sessions; `--kill` is the owner's; `--auto` — safe auto-cleanup, dry by default, acts only under the owner's launchd agent `reaper_launchd.sh`, `--auto --summary` — a readable day summary), Terminal windows of `spawn_session.sh` close themselves after `claude` exits 0 and a 10 s countdown (Enter keeps)., `ctx_budget.py` (live window budget of a session: `next`/`done`/`status`, daily `learn` → `~/.claude/ctx-budget/params.json`; hook `context-threshold.py`). |
 | `data/` | Measurements: wake anatomy runs, cost audits per team wave. |
 | `reports/`, `shadow/` | Lens reports; shadow-mode watchdog probe. |
 | `context/` | Background: the evaluated [supertick](https://github.com/denizen24/supertick) approach (excerpt in `context/supertick-src/`, MIT) and team notes. |
-| `board/`, `prompts/`, `boards/` | Plan cards, prompts, board-side architecture notes. |
+| `board/`, `prompts/`, `t-boards/` | Plan cards, prompts, board-side architecture notes. |
 
 Deep docs (RU): [EVALUATION.md](EVALUATION.md) — supertick applicability verdict · [ADVANTAGES.md](ADVANTAGES.md) · [HANDOFF-2026-10-28.md](HANDOFF-2026-10-28.md) — current team handoff · [Dev4dev — инженерный контур](Dev4dev%20%20итоговая%20архитектура%20и%20оптимизация%20инженерного%20контура.md).
 
