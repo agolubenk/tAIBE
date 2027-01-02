@@ -570,6 +570,7 @@
       }).join('') + '</div>';
     }
     if (it.command) html += '<div class="codewrap"><pre>' + esc(it.command) + '</pre><button class="copy" type="button">Копировать</button></div>';
+    if (it.commandNote) html += '<p class="txt cmd-note">' + esc(it.commandNote) + '</p>';
     if (it.command2) html += '<div class="codewrap"><pre>' + esc(it.command2) + '</pre><button class="copy" type="button">Копировать</button></div>';
     if (it.blocked && it.blocked.length) html += '<div class="pult-blocked">Сначала ответьте: ' + esc(it.blocked.join(', ')) + '</div>';
     if (it.proto) html += '<div class="actions" style="margin-bottom:14px"><button class="btn ghost" data-proto type="button">🔗 Открыть прототип</button></div>';
@@ -1915,10 +1916,14 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     if (spec.mode === 'until') return to ? 'до ' + to : '';
     return from ? from : to || '';
   }
+  var FULL_SHA = /^[0-9a-f]{40}$/i;
   function mergeCmd(d) {
     if (!d || !d.pr) return '';
+    var sha = d.sha == null ? '' : String(d.sha).trim();
+    if (!FULL_SHA.test(sha)) return '';
+    sha = sha.toLowerCase();
     var flag = d.mergeMethod === 'squash' ? '--squash' : d.mergeMethod === 'rebase' ? '--rebase' : '--merge';
-    return 'gh pr merge ' + d.pr + ' ' + flag + (d.sha ? ' --match-head-commit ' + String(d.sha).slice(0, 12) : '') + (d.repo ? ' -R ' + d.repo : '') + (d.base && d.base !== 'main' && d.base !== 'board-agents' ? ' --base ' + d.base : '');
+    return 'gh pr merge ' + d.pr + ' ' + flag + ' --match-head-commit ' + sha + (d.repo ? ' -R ' + d.repo : '');
   }
   function linksOf(d) {
     var out = [];
@@ -1988,8 +1993,10 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     if (g) item.grilling = g;
     var gc = grillingConflictsOf(d);
     if (gc.length) item.grillingConflicts = gc;
-    var cmd = typeof d.cmd === 'string' && d.cmd.trim() ? d.cmd : mergeCmd(d);
+    var ownCmd = typeof d.cmd === 'string' && d.cmd.trim();
+    var cmd = ownCmd ? d.cmd : mergeCmd(d);
     if (cmd) item.command = cmd;
+    else if (!ownCmd && kind === 'merge' && d.pr) item.commandNote = 'В пункте нет полного SHA (40 знаков) — команда мёржа не собрана.';
     var links = linksOf(d);
     if (links.length) item.prototypes = links;
     if (typeof d.expect === 'string' && d.expect.trim()) item.field = 'Ответ: ' + d.expect.trim().slice(0, 200);
@@ -4247,6 +4254,7 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
       }).join('') + '</div>';
     }
     if (it.command) html += '<div class="codewrap"><pre>' + esc(it.command) + '</pre><button class="copy" type="button">Копировать</button></div>';
+    if (it.commandNote) html += '<p class="txt cmd-note">' + esc(it.commandNote) + '</p>';
     if (it.after) html += '<p class="txt">' + esc(it.after) + '</p>';
     if (it.command2) html += '<div class="codewrap"><pre>' + esc(it.command2) + '</pre><button class="copy" type="button">Копировать</button></div>';
     if (it.prototypes) html += '<div class="actions" style="margin-bottom:14px">' + it.prototypes.map(function (p) {
