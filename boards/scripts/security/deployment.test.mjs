@@ -1081,8 +1081,11 @@ test("pull-backup.sh checks the sha256, decrypts the dump, and shows a failure t
     assert.equal(dumps().length, 1);
 
     // Уведомление не показалось — метка не ставится, следующий сбой повторит попытку.
+    // The stub fails explicitly: removing it would fall through to the real
+    // osascript on a Mac and the notification would succeed.
     rmSync(path.join(out, ".notified"), { force: true });
-    rmSync(path.join(bin, "osascript"));
+    writeFileSync(path.join(bin, "osascript"), "#!/bin/sh\nexit 1\n");
+    chmodSync(path.join(bin, "osascript"), 0o755);
     const noNotify = run();
     assert.notEqual(noNotify.status, 0);
     assert.ok(
