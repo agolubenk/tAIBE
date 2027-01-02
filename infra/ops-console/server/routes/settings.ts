@@ -64,14 +64,16 @@ export const settingsRoutes = new Hono<AppEnv>()
       resolveReceiver(),
     ])
     const env = getEnv()
+    const isOwner = c.get('user').role === 'owner'
     return c.json({
-      general,
+      // Не владельцу — только origin: в пути вебхука Sentry/пульса может быть токен (как у приёмника отчётов).
+      general: isOwner ? general : { ...general, heartbeatUrl: redactUrl(general.heartbeatUrl) },
       github: { repo: github.repo, workflow: github.workflow, tokenMask: safeMask(github.tokenEnc) },
       sentry: {
         org: sentry.org,
         projects: sentry.projects,
         tokenMask: safeMask(sentry.tokenEnc),
-        sessionWebhookUrl: sentry.sessionWebhookUrl,
+        sessionWebhookUrl: isOwner ? sentry.sessionWebhookUrl : redactUrl(sentry.sessionWebhookUrl),
       },
       reports: {
         enabled: reports.enabled,

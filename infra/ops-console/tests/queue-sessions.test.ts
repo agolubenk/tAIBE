@@ -111,4 +111,18 @@ describe('PUT/GET /sessions', () => {
     expect((await call(tb, 'PUT', '/sessions', slice('taibe', [{ ...ROLE, chain: [S, { ...S, line: 'r.zsc6.k2' }], hand: [hand] }]))).status).toBe(200)
     expect((await call(tb, 'PUT', '/sessions', `{"v":1,"products":[],"pad":"${'x'.repeat(70 * 1024)}"}`)).status).toBe(413)
   })
+
+  it('одновременные срезы двух продуктов не теряют друг друга (запись идёт цепочкой)', async () => {
+    const writes = []
+    for (let i = 0; i < 5; i++) {
+      writes.push(call(hr, 'PUT', '/sessions', slice('hr-helper')))
+      writes.push(call(tb, 'PUT', '/sessions', slice('taibe')))
+    }
+    const res = await Promise.all(writes)
+    expect(res.every((r) => r.status === 200)).toBe(true)
+    const all = (await call(owner, 'GET', '/sessions')).json
+    const slugs = ((all.products as Array<{ slug: string }>) || []).map((p) => p.slug).sort()
+    expect(slugs).toContain('hr-helper')
+    expect(slugs).toContain('taibe')
+  })
 })

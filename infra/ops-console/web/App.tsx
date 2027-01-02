@@ -99,8 +99,8 @@ const queryClient: QueryClient = new QueryClient({
     queries: {
       staleTime: 5_000,
       refetchOnWindowFocus: true,
-      // 401/403/404 не повторяем — это ответ, а не сбой сети.
-      retry: (count, err) => !(err instanceof ApiError && [401, 403, 404].includes(err.status)) && count < 2,
+      // 4xx — это ответ, а не сбой сети; 429/503 сервер сам просит подождать (Retry-After), повтор только шумит.
+      retry: (count, err) => !(err instanceof ApiError && [400, 401, 403, 404, 422, 429, 503].includes(err.status)) && count < 2,
     },
   },
 })
@@ -115,7 +115,7 @@ function RequireSession({ children }: { children: ReactNode }) {
       </div>
     )
   }
-  if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />
+  if (!user) return <Navigate to="/login" replace state={{ from: `${location.pathname}${location.search}` }} />
   // Меню и шапка видны сразу, пока грузится чанк экрана.
   return (
     <Shell>

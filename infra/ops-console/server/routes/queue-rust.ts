@@ -13,10 +13,22 @@ import { bearerToken, rustFullProxyEnabled, rustRpcEnabled } from '../queue/rust
 export const queueRustRoutes = new Hono<QueueEnv>()
 
 /**
- * Пути, которых нет в Rust-ядре: в режиме full их обслуживает Node, иначе они отвечают 404 (так пропадал
- * облачный лимит ролей /team/cloud — «Роли» на /queue молча не сохранялись).
+ * Пути, которых нет в Rust-ядре или где его ответ расходится с Node: в режиме full их обслуживает Node.
+ * team/cloud — 404 в Rust; products — Rust теряет name и boards; notify — Rust не принимает notify-токены при
+ * заданном внутреннем секрете; history — падает с 500 на постраничном запросе (SQLite); changes?paged=1 —
+ * Rust молча отдаёт весь список без страниц; db/:col?since= — Rust игнорирует окно.
  */
-const NODE_ONLY_PATHS = new Set(['/api/oq/v1/team/cloud'])
+const NODE_ONLY_PATHS = new Set(['/api/oq/v1/team/cloud', '/api/oq/v1/products', '/api/oq/v1/notify'])
+
+/** Путь отдаём Node, а не в Rust (см. NODE_ONLY_PATHS и оговорки про параметры). */
+function servedByNode(c: Context): boolean {
+  const path = c.req.path
+  if (NODE_ONLY_PATHS.has(path)) return true
+  if (path.startsWith('/api/oq/v1/history/')) return true
+  if (path === '/api/oq/v1/changes' && (c.req.query('paged') !== undefined || c.req.query('page') !== undefined)) return true
+  if (/^\/api\/oq\/v1\/db\/[^/]+$/.test(path) && c.req.query('since') !== undefined) return true
+  return false
+}
 
 /**
  * Полный перевод API очереди на Rust (OQ_RUST_PROXY=all): любой путь /api/oq/v1/* (кроме WebSocket —
@@ -24,9 +36,15 @@ const NODE_ONLY_PATHS = new Set(['/api/oq/v1/team/cloud'])
  * так вложения до 20 МБ идут одним потоком, как раньше.
  */
 export async function queueRustProxy(c: Context, next: () => Promise<void>): Promise<Response | void> {
-  if (!rustFullProxyEnabled() || c.req.path === '/api/oq/v1/ws' || c.req.path === '/api/oq/v1/rpc' || NODE_ONLY_PATHS.has(c.req.path)) {
+  if (!rustFullProxyEnabled() || c.req.path === '/api/oq/v1/ws' || c.req.path === '/api/oq/v1/rpc' || servedByNode(c)) {
     await next()
     return
+  }
+  // Сессия владельца в Rust идёт без его проверки CSRF: мутации по cookie требуют X-Ops-Csrf, как в Node.
+  const httpMethod = c.req.method.toUpperCase()
+  const bearer = c.req.header('authorization')
+  if (httpMethod !== 'GET' && httpMethod !== 'HEAD' && httpMethod !== 'OPTIONS' && !bearer && c.req.header('x-ops-csrf') !== '1') {
+    return c.json({ error: 'Не хватает заголовка X-Ops-Csrf' }, 403)
   }
   const { queueRustUrl } = getEnv()
   const url = new URL(c.req.url)

@@ -54,7 +54,7 @@ export const reportRoutes = new Hono<AppEnv>()
       report: JSON.parse(row.payloadJson) as unknown,
     })
   })
-  .post('/preview', async (c) => {
+  .post('/preview', requireRole('operator'), async (c) => {
     const { period } = await parseBody(c, periodSchema)
     return c.json({ report: await buildReport(period) })
   })

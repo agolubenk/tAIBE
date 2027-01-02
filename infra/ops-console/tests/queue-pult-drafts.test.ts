@@ -91,7 +91,7 @@ describe('«Пульт»: черновики переживают live-пере�
     expect(before.active()).toBe(newCustom)
   })
 
-  it('после сохранения ответа черновик очищается и не всплывает снова', () => {
+  it('после сохранения ответа черновик очищается и не всплывает снова даже из старого DOM', () => {
     const h = loadHelpers([])
     const old = field('d-2', 'note')
     old.value = 'уже отправил'
@@ -99,6 +99,8 @@ describe('«Пульт»: черновики переживают live-пере�
     h.setActive(old)
     h.captureDrafts()
     h.clearDrafts('d-2')
+    expect(old.value).toBe('')
+    h.captureDrafts()
 
     const fresh = field('d-2', 'note')
     h.setFields([fresh])
@@ -110,6 +112,33 @@ describe('«Пульт»: черновики переживают live-пере�
     expect(clientJs).toContain('captureDrafts();')
     expect(clientJs).toContain('restoreDrafts();')
     expect(clientJs.indexOf('captureDrafts();')).toBeLessThan(clientJs.indexOf('restoreDrafts();'))
+  })
+
+  it('выбранный вариант и ответы grilling переживают live-перерисовку (sel/gsel по id пункта)', () => {
+    expect(clientJs).toContain('var sel = {}, gsel = {};')
+    expect(clientJs).toContain('sel[host.dataset.id] = b.dataset.opt;')
+    expect(clientJs).toContain('gsel[host.dataset.id][+b.dataset.g] = +b.dataset.o;')
+    expect(clientJs).toContain('pultBodyHtml(it, sel[it.id], gsel[it.id])')
+    expect(clientJs).toContain('var picked = sel[it.id] || chosen;')
+    expect(clientJs).toContain('delete sel[it.id]; delete gsel[it.id];')
+  })
+
+  it('скролл детали и открытые details тоже сохраняются при перерисовке', () => {
+    expect(clientJs).toContain('function colKey(c)')
+    expect(clientJs).toContain("if (c.classList.contains('detail')) return 'detail';")
+    expect(clientJs).toContain('captureDetails();')
+    expect(clientJs).toContain('restoreDetails();')
+  })
+
+  it('фокус возвращается и на не-черновые элементы (вариант ответа)', () => {
+    expect(clientJs).toContain('function focusByKey(focus)')
+    expect(clientJs).toContain('focus({ preventScroll: true })')
+  })
+
+  it('живой сокет пингуется и переподключается после тихого обрыва', () => {
+    expect(clientJs).toContain('function wsPing()')
+    expect(clientJs).toContain('Date.now() - wsLast > 65000')
+    expect(clientJs).toContain('visibilitychange')
   })
 
   it('«Пульт» не качает всю очередь на каждом опросе: полный снимок /changes и дельта по курсору', () => {

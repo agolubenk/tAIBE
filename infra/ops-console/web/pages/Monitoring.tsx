@@ -130,7 +130,14 @@ export function MonitoringPage() {
       <Tabs
         label="Раздел мониторинга"
         value={tab}
-        onChange={(v) => setParams(v === 'http' ? {} : { tab: v })}
+        onChange={(v) =>
+          setParams((p) => {
+            const n = new URLSearchParams(p)
+            if (v === 'http') n.delete('tab')
+            else n.set('tab', v)
+            return n
+          })
+        }
         items={[
           { id: 'http', label: `HTTP · ${count('http')}` },
           { id: 'dns', label: `DNS · ${count('dns')}` },
@@ -175,7 +182,13 @@ export function MonitoringPage() {
                           <button
                             type="button"
                             className={`${ui.rowLink} ${ui.rowButton}`}
-                            onClick={() => setParams({ monitor: String(m.id) })}
+                            onClick={() =>
+                              setParams((p) => {
+                                const n = new URLSearchParams(p)
+                                n.set('monitor', String(m.id))
+                                return n
+                              })
+                            }
                           >
                             {m.name}
                           </button>
