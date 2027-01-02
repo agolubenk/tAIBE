@@ -110,6 +110,8 @@ export async function listOpenItems(products: Visibility): Promise<DocList> {
     const rows = await queueDb().select().from(docsTable).where(and(eq(docsTable.collection, 'checks'), inArray(docsTable.id, ids)))
     for (const r of rows) answers.set(r.id, JSON.parse(r.dataJson) as Record<string, unknown>)
   }
-  const open = items.filter((d) => oqItemState(d.data.kind, answers.get(d.id)) !== 'done')
+  // Пункт, у которого пары checks/<id> нет (агент создал check прямо в items), свой ответ держит в самом items:
+  // без этого ответ владельца такому пункту не засчитывался, и он оставался открытым (30.12: три «Влит PR…» и сводки).
+  const open = items.filter((d) => oqItemState(d.data.kind, answers.get(d.id) ?? (d.data as Record<string, unknown>)) !== 'done')
   return capped ? { docs: open, capped } : { docs: open }
 }

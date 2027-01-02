@@ -309,6 +309,18 @@ body.hide-done .item.is-target.is-done { display: grid; }
 .item-body { display: grid; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
 .item-body p { margin: 0; max-width: 74ch; }
 .item-body ol, .item-body ul { margin: 0; padding-left: 20px; display: grid; gap: 4px; }
+/* Снимок состояния пункта (state) и шаги (steps): таблица «ключ → значение» и список с прогрессом. */
+.state { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); overflow: hidden; }
+.state-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 6px 10px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--line); } .state-head b { color: var(--ink); font-weight: 600; }
+.state-row { display: grid; grid-template-columns: minmax(80px, 150px) minmax(0, 1fr); gap: 10px; padding: 7px 10px; border-top: 1px solid var(--line); } .state-row:first-child { border-top: 0; }
+.state-k { font-size: 13px; color: var(--muted); } .state-v { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.state-val { font-weight: 600; } .state-val.ok { color: var(--done); } .state-val.warn { color: var(--deploy); } .state-val.bad { color: var(--warn); }
+.state-hint { font-size: 12.5px; color: var(--muted); } .state.is-stale .state-rows { opacity: .55; }
+.state-stale { color: var(--deploy); border: 1px solid var(--deploy); border-radius: 999px; padding: 0 6px; margin-left: 4px; font-size: 11.5px; } .steps { border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; display: grid; gap: 6px; }
+.steps-head { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; color: var(--muted); } .steps-head b { color: var(--ink); font-weight: 600; } .steps .bar { height: 4px; border-radius: 99px; background: var(--line); overflow: hidden; } .steps .bar i { display: block; height: 100%; background: var(--done); }
+.steps ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; } .steps li { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 8px; align-items: start; font-size: 14px; }
+.steps .box { width: 15px; height: 15px; margin-top: 3px; border: 1.5px solid var(--line); border-radius: 4px; display: grid; place-items: center; font-size: 11px; color: transparent; } .steps li.done .box { background: var(--done); border-color: var(--done); color: var(--surface); } .steps li.done .txt { color: var(--muted); text-decoration: line-through; }
+@media (max-width: 520px) { .state-row { grid-template-columns: 1fr; gap: 2px; } }
 .rec strong { color: var(--accent); }
 a { color: var(--accent); }
 a:focus-visible, button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
