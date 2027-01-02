@@ -248,6 +248,20 @@ class DocsLinkcheckTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertIn("missing.png", result.stdout)
 
+    def test_extensionless_link_target_is_checked(self):
+        self.write(A, "# A\n\n[gone](LICENSE)\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("LICENSE", result.stdout)
+
+    def test_existing_extensionless_target_passes(self):
+        self.write(os.path.join(D, "LICENSE"), "text\n")
+        self.write(A, "# A\n\n[license](LICENSE)\n")
+        self.commit()
+        result = self.run_linkcheck()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_percent_encoded_link_target_is_decoded(self):
         self.write(B, "# B\n")
         self.write(A, "# A\n\n[b](b%2Emd)\n")

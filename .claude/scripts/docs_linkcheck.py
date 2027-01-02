@@ -257,7 +257,7 @@ def main():
                 if EXTERNAL.match(target):
                     continue
                 path = urllib.parse.unquote(target.split("#")[0].split("?")[0])
-                if not path or not re.search(r"[./]", path):
+                if not path:
                     continue
                 resolved = posixpath.normpath(posixpath.join(posixpath.dirname(f), path))
                 if resolved.startswith("..") or GENERATED.match(resolved):

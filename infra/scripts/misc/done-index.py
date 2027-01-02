@@ -64,7 +64,7 @@ def journal_problems(path: Path) -> list:
                     out.append(f"{rel}:{lineno}: месяц {m.group(1)} не выше предыдущего {months[-1]} "
                                "— новый месяц ставится выше (DONE.md §«Как добавить запись»)")
                 months.append(m.group(1))
-        elif line.startswith("- **") and not JOURNAL_ENTRY.match(line):
+        elif line.startswith("- ") and not JOURNAL_ENTRY.match(line):
             out.append(f"{rel}:{lineno}: запись «Журнала» не по формату DONE.md §«Как добавить запись»")
     return out
 
