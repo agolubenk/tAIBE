@@ -401,23 +401,50 @@ def _change_type(item: dict) -> str:
     return "MODIFIED"
 
 
-def _mr_comments(ctx: Context, pid: int, iid: int) -> list[dict]:
-    """Комментарии MR в форме `gh pr view --json comments`: system-заметки GitLab не входят."""
-    try:
-        notes = ctx.gitlab.call(f"/projects/{pid}/merge_requests/{iid}/notes",
-                                {"per_page": 100, "sort": "asc", "order_by": "created_at"})
-    except ApiError:
+NOTES_PER_PAGE = 100
+MAX_NOTE_PAGES = 50
+
+
+def _mr_note_json(note: dict) -> dict:
+    author = note.get("author")
+    login = author.get("username") if isinstance(author, dict) else None
+    return {"id": note.get("id"), "author": {"login": login} if login else None,
+            "body": note.get("body") or "", "isMinimized": False,
+            "createdAt": _iso(note.get("created_at")), "updatedAt": _iso(note.get("updated_at")),
+            "url": note.get("web_url") or ""}
+
+
+def _mr_comments(ctx: Context, pid: int, iid: int, mr: dict, notes_cache: dict) -> list[dict]:
+    """Комментарии MR в форме `gh pr view --json comments`: system-заметки GitLab не входят.
+
+    Читает все страницы notes (при переполнении — явная ошибка, а не молчаливое усечение),
+    ошибки GitLab (429/5xx/403) пробрасываются; MR без пользовательских заметок не запрашивается.
+    """
+    if mr.get("user_notes_count") == 0:
         return []
+    key = (pid, iid)
+    stamp = mr.get("updated_at")
+    cached = notes_cache.get(key)
+    if cached is not None and stamp and cached[0] == stamp:
+        return cached[1]
     out = []
-    for note in notes if isinstance(notes, list) else []:
-        if not isinstance(note, dict) or note.get("system"):
-            continue
-        author = note.get("author")
-        login = author.get("username") if isinstance(author, dict) else None
-        out.append({"id": note.get("id"), "author": {"login": login} if login else None,
-                    "body": note.get("body") or "", "isMinimized": False,
-                    "createdAt": _iso(note.get("created_at")), "updatedAt": _iso(note.get("updated_at")),
-                    "url": note.get("web_url") or ""})
+    page = 1
+    while True:
+        notes = ctx.gitlab.call(f"/projects/{pid}/merge_requests/{iid}/notes",
+                                {"per_page": NOTES_PER_PAGE, "page": page, "sort": "asc",
+                                 "order_by": "created_at"})
+        if not isinstance(notes, list):
+            raise ShimError("bad notes response")
+        out.extend(_mr_note_json(note) for note in notes
+                   if isinstance(note, dict) and not note.get("system"))
+        if len(notes) < NOTES_PER_PAGE:
+            break
+        page += 1
+        if page > MAX_NOTE_PAGES:
+            raise ShimError(f"MR !{iid}: more than {MAX_NOTE_PAGES * NOTES_PER_PAGE} notes, "
+                            "comments list would be truncated", code=1)
+    if stamp:
+        notes_cache[key] = (stamp, out)
     return out
 
 
@@ -449,7 +476,8 @@ def _merge_commit(mr: dict):
         "mergeCommit is unavailable", code=2)
 
 
-def _pr_json(ctx: Context, project: dict, mr: dict, wanted: list[str], pipeline_cache: dict) -> dict:
+def _pr_json(ctx: Context, project: dict, mr: dict, wanted: list[str], pipeline_cache: dict,
+             notes_cache: dict | None = None) -> dict:
     pid = project["id"]
     iid = mr.get("iid")
     repo = ctx.repo
@@ -496,7 +524,7 @@ def _pr_json(ctx: Context, project: dict, mr: dict, wanted: list[str], pipeline_
     if "files" in wanted:
         data["files"] = _mr_files(ctx, pid, iid)
     if "comments" in wanted:
-        data["comments"] = _mr_comments(ctx, pid, iid)
+        data["comments"] = _mr_comments(ctx, pid, iid, mr, notes_cache if notes_cache is not None else {})
     if "statusCheckRollup" in wanted:
         data["statusCheckRollup"] = _check_runs(ctx, pid, _mr_sha(mr), pipeline_cache)
     if "mergeable" in wanted or "mergeStateStatus" in wanted:
@@ -656,6 +684,7 @@ def cmd_pr(args) -> int:
     pid = ctx.project_id()
     project = ctx.project()
     pipeline_cache: dict = {}
+    notes_cache: dict = {}
     if args.pr_cmd == "list":
         fields = _parse_fields(args.json, PR_FIELDS, "pr list")
         state = {"open": "opened", "closed": "closed", "merged": "merged", "all": "all"}.get(args.state, "opened")
@@ -665,15 +694,15 @@ def cmd_pr(args) -> int:
             "labels": args.label, "scope": "all",
         }
         mrs = ctx.gitlab.paginate(f"/projects/{pid}/merge_requests", params, limit=args.limit)
-        items = [_pr_json(ctx, project, mr, fields, pipeline_cache) if fields else _pr_human(mr, project)
-                 for mr in mrs if isinstance(mr, dict)]
+        items = [_pr_json(ctx, project, mr, fields, pipeline_cache, notes_cache) if fields
+                 else _pr_human(mr, project) for mr in mrs if isinstance(mr, dict)]
         _emit(items, args.jq, raw_string=bool(args.jq))
         return 0
     if args.pr_cmd == "view":
         wanted = _parse_fields(args.json, PR_FIELDS, "pr view")
         mr = _resolve_mr(ctx, pid, args.number)
         if wanted:
-            _emit(_pr_json(ctx, project, mr, wanted, pipeline_cache), args.jq)
+            _emit(_pr_json(ctx, project, mr, wanted, pipeline_cache, notes_cache), args.jq)
             return 0
         print(_pr_human(mr, project))
         return 0
