@@ -144,7 +144,9 @@ function sortKey(
 ): number | string | null {
   switch (field) {
     case "priority":
-      return PRIORITY_RANK[task.priority] ?? 0;
+      return Object.hasOwn(PRIORITY_RANK, task.priority)
+        ? (PRIORITY_RANK[task.priority] ?? 0)
+        : 0;
     case "dueDate":
       return task.dueDate ? new Date(task.dueDate).getTime() : null;
     case "createdAt":

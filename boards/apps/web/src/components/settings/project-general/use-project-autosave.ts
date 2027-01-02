@@ -100,7 +100,6 @@ export function useProjectAutosave({
             icon: changes.icon
               ? normalizedData.icon
               : (project.icon ?? "Layout"),
-            isPublic: !!project.isPublic,
           });
 
           form.reset(normalizedData, { keepDirty: false });
@@ -149,7 +148,6 @@ export function useProjectAutosave({
     },
     [
       project?.id,
-      project?.isPublic,
       project?.name,
       project?.slug,
       project?.description,

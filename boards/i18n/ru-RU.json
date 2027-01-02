@@ -13,7 +13,8 @@
 			"filter": "Фильтр"
 		},
 		"a11y": {
-			"toggleSidebar": "Переключить боковую панель"
+			"toggleSidebar": "Переключить боковую панель",
+			"toggleTheme": "Переключить тему"
 		},
 		"sidebar": {
 			"title": "Боковая панель",
@@ -450,6 +451,8 @@
 				"projectValue_many": "{{name}}, {{count}} стартовых задач",
 				"projectValue_one": "{{name}}, {{count}} стартовая задача",
 				"projectValue_other": "{{name}}, {{count}} стартовой задачи",
+				"projectFailed": "Проект не создан. Его можно добавить внутри продукта.",
+				"tasksCreated": "Создано стартовых задач: {{created}} из {{total}}.",
 				"invitations": "Приглашения",
 				"invitationsValue_few": "Отправлено {{count}} приглашения",
 				"invitationsValue_many": "Отправлено {{count}} приглашений",
@@ -3358,6 +3361,7 @@
 			"noActivity": "Активность не найдена",
 			"openInFullPage": "Открыть на полной странице",
 			"titlePlaceholder": "Нажмите, чтобы добавить название",
+			"titleSaveFailed": "Не удалось сохранить заголовок",
 			"addDescription": "Добавить описание...",
 			"editor": {
 				"ariaLabel": "Редактор описания задачи",
@@ -3596,7 +3600,8 @@
 				"dueNextWeek": "Срок на следующей неделе",
 				"noDueDate": "Без срока"
 			},
-			"moveAllSuccess": "{{count}} задач перемещено в «К выполнению»"
+			"moveAllSuccess": "{{count}} задач перемещено в «К выполнению»",
+			"moveAllError": "Не удалось переместить задачи в «К выполнению»"
 		},
 		"sort": {
 			"direction": "Направление",
@@ -3675,6 +3680,7 @@
 			"success_many": "{{count}} задач архивировано",
 			"success_other": "{{count}} задач архивировано",
 			"success": "{{count}} задач архивировано",
+			"error": "Не удалось архивировать задачи",
 			"confirmTitle_one": "Архивировать {{count}} завершённую задачу?",
 			"confirmTitle_few": "Архивировать {{count}} завершённые задачи?",
 			"confirmTitle_many": "Архивировать {{count}} завершённых задач?",
@@ -3788,6 +3794,7 @@
 			"deleteConfirmTitle_other": "Удалить {{count}} задачи?",
 			"deleteConfirmDescription": "Выбранные задачи и все их данные будут безвозвратно удалены. Это действие нельзя отменить.",
 			"deleteSuccess": "{{count}} задач удалено",
+			"deletePartial": "Удалено {{deleted}}, не удалось {{failed}}",
 			"archiveSuccess": "{{count}} задач архивировано",
 			"updateSuccess": "{{count}} задач обновлено",
 			"assignSuccess": "{{count}} задач назначено",
@@ -5031,6 +5038,7 @@
 		"pageTitle": "Публичный просмотр",
 		"badge": "Публичный",
 		"readOnly": "Только для чтения",
+		"emptyColumn": "В колонке «{{column}}» нет задач",
 		"error": {
 			"title": "Проект не найден",
 			"description": "Этот проект не существует или недоступен публично."

@@ -86,6 +86,7 @@ class Subscriber:
     kinds: tuple[str, ...]
     project: str
     secret: str = field(default="", repr=False)
+    auth: str = field(default="", repr=False)
 
 
 def load_subscribers(path: str, env=None) -> list[Subscriber]:
@@ -123,7 +124,15 @@ def load_subscribers(path: str, env=None) -> list[Subscriber]:
             secret = env.get(secret_env, "")
             if not secret:
                 raise ValueError(f"subscriber {name!r}: env {secret_env} is not set")
-        subs.append(Subscriber(name, url, tuple(kinds), project.strip(), secret))
+        auth_env = spec.get("auth_env")
+        auth = ""
+        if auth_env is not None:
+            if not isinstance(auth_env, str) or not auth_env:
+                raise ValueError(f"subscriber {name!r}: auth_env must be an env var name")
+            auth = env.get(auth_env, "")
+            if not auth:
+                raise ValueError(f"subscriber {name!r}: env {auth_env} is not set")
+        subs.append(Subscriber(name, url, tuple(kinds), project.strip(), secret, auth))
     return subs
 
 
@@ -374,6 +383,8 @@ class Bus:
         if sub.secret:
             sig = hmac.new(sub.secret.encode("utf-8"), f"{now}.".encode("utf-8") + body, hashlib.sha256).hexdigest()
             headers["X-Forge-Signature"] = f"sha256={sig}"
+        if sub.auth:
+            headers["Authorization"] = f"Bearer {sub.auth}"
         ok, error = self._post(sub.url, body, headers)
         if ok:
             self._finish(row["did"], claim, "delivered", now, None)

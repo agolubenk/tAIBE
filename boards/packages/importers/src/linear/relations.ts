@@ -33,7 +33,9 @@ export function mapRelations(issues: LinearIssue[]): ImportedRelation[] {
   for (const issue of issues) {
     if (issue.parent) add(issue.parent.id, issue.id, "subtask");
     for (const relation of issue.relations.nodes) {
-      const type = RELATION_TYPES[relation.type];
+      const type = Object.hasOwn(RELATION_TYPES, relation.type)
+        ? RELATION_TYPES[relation.type]
+        : undefined;
       if (type && relation.relatedIssue) {
         add(issue.id, relation.relatedIssue.id, type);
       }

@@ -98,6 +98,9 @@ class TickerBase(unittest.TestCase):
         self.fetch_patch = mock.patch.object(sources, "fetch_cards", side_effect=lambda *a, **k: list(self.cards))
         self.fetch_patch.start()
         self.addCleanup(self.fetch_patch.stop)
+        self.gate_patch = mock.patch.object(sources, "dispatch_gate", return_value={})
+        self.gate_mock = self.gate_patch.start()
+        self.addCleanup(self.gate_patch.stop)
         self.gh_patch = mock.patch.object(conveyor, "gh_pr_state", return_value=None)
         self.gh_patch.start()
         self.addCleanup(self.gh_patch.stop)
@@ -221,6 +224,34 @@ class DispatchTest(TickerBase):
         self.assertEqual(self.store.item("card:TB-1")["pr_url"], "https://github.com/agolubenk/taibe/pull/31")
         self.assertTrue(any(d.get("item") == "card:TB-1" for d in out["reaped"]))
 
+    def _pr31(self, title="fix: TB-2 (card:TB-2)"):
+        return {"number": 31, "title": title, "headRefName": "fix/x",
+                "url": "https://github.com/agolubenk/taibe/pull/31", "body": "Не входит: TB-1"}
+
+    def test_dispatch_gives_the_pr_to_its_card_not_to_the_mentioned_one(self):
+        self.pr_list = [self._pr31()]
+        self.tick()
+        self.assertEqual(self.store.item("card:TB-2")["pr_url"], self.pr_list[0]["url"])
+        self.assertEqual(self.store.item("card:TB-1")["status"], "running")
+        self.assertFalse(self.store.item("card:TB-1")["pr_url"])
+
+    def test_failed_threads_give_the_pr_to_its_card_not_to_the_mentioned_one(self):
+        self.tick()
+        self.pr_list = [self._pr31()]
+        for key in ("card:TB-1", "card:TB-2"):
+            self.fake.threads[self.store.item(key)["thread_id"]]["status"] = "failed"
+        self.tick()
+        self.assertEqual(self.store.item("card:TB-2")["pr_url"], self.pr_list[0]["url"])
+        self.assertFalse(self.store.item("card:TB-1")["pr_url"])
+
+    def test_dispatch_gives_each_card_its_own_pr_despite_a_mention(self):
+        own = {"number": 30, "title": "fix: TB-1", "headRefName": "fix/y",
+               "url": "https://github.com/agolubenk/taibe/pull/30", "body": ""}
+        self.pr_list = [self._pr31("fix: TB-2"), own]
+        self.tick()
+        self.assertEqual(self.store.item("card:TB-1")["pr_url"], own["url"])
+        self.assertEqual(self.store.item("card:TB-2")["pr_url"], self.pr_list[0]["url"])
+
     def test_adoption_does_not_consume_a_slot(self):
         self.cfg["limits"] = {"local": 1, "cloud": 1, "spawn_per_tick": 5}
         self.pr_list = [{"number": 31, "title": "fix: TB-1 — правка", "headRefName": "fix/tb1",
@@ -231,6 +262,35 @@ class DispatchTest(TickerBase):
         self.assertEqual(self.store.item("module:eval")["status"], "running")
         self.assertEqual(self.store.item("module:eval")["machine"], "cloud")
         self.assertEqual(out["dispatched"], [d for d in out["dispatched"] if d.get("thread")])
+
+    def test_dispatch_skips_card_held_by_another_session(self):
+        self.gate_mock.return_value = {"card:TB-1": "живая аренда другой сессии: роль 6"}
+        out = self.tick()
+        self.assertEqual([d["item"] for d in out["dispatched"]], ["card:TB-2", "module:eval"])
+        self.assertEqual(self.store.item("card:TB-1")["status"], "queued")
+        self.assertEqual(out["skipped"], [{"item": "card:TB-1", "reason": "живая аренда другой сессии: роль 6"}])
+
+    def test_dispatch_skips_half_baked_card_and_adopted_pr(self):
+        self.gate_mock.return_value = {"card:TB-1": "сырая карточка (halfBaked)"}
+        self.pr_list = [{"number": 31, "title": "fix: TB-1 — правка", "headRefName": "fix/tb1",
+                         "url": "https://github.com/agolubenk/taibe/pull/31", "body": ""}]
+        out = self.tick()
+        self.assertEqual([d["item"] for d in out["dispatched"]], ["card:TB-2", "module:eval"])
+        self.assertEqual(self.store.item("card:TB-1")["status"], "queued")
+        self.assertIsNone(self.store.item("card:TB-1")["pr_url"])
+
+    def test_unreadable_board_skips_cards_but_not_module_audit(self):
+        self.gate_mock.return_value = {"card:TB-1": "аренда не прочитана: HTTP 503",
+                                       "card:TB-2": "аренда не прочитана: HTTP 503"}
+        out = self.tick()
+        self.assertEqual([d["item"] for d in out["dispatched"]], ["module:eval"])
+        self.assertEqual(self.store.item("card:TB-1")["status"], "queued")
+        self.assertEqual(self.store.item("card:TB-2")["status"], "queued")
+
+    def test_gate_reads_no_board_requests_without_free_slots(self):
+        self.cfg["limits"] = {"local": 0, "cloud": 0, "spawn_per_tick": 12}
+        self.tick()
+        self.gate_mock.assert_not_called()
 
 
 class ReapTest(TickerBase):
@@ -304,7 +364,66 @@ class ReapTest(TickerBase):
         outcomes = [a["outcome"] for a in self.store.attempts(item_key=key)]
         self.assertEqual(outcomes, ["infra_retry", "done"])
 
+    def test_silent_idle_thread_is_an_infra_retry(self):
+        # облачный поток, до которого не дошла машина: idle, ни одного сообщения — работы не было
+        self.cfg["cycle"]["infra_fail_max_sec"] = 300
+        self.tick()
+        before = self.store.item("module:eval")
+        self.fake.threads[before["thread_id"]]["status"] = "idle"
+        self.tick()
+        after = self.store.item("module:eval")
+        self.assertEqual(after["attempts"], before["attempts"])
+        self.assertNotEqual(after["thread_id"], before["thread_id"])
+        self.assertIn("item_infra_retry", [e["kind"] for e in self.store.events(10)])
+
+    def test_silent_idle_retries_are_capped(self):
+        self.cfg["cycle"]["infra_fail_max_sec"] = 300
+        self.tick()
+        key = "module:eval"
+        for _ in range(2):  # CFG cycle.max_attempts = 2 бесплатных инфра-повтора
+            self.fake.threads[self.store.item(key)["thread_id"]]["status"] = "idle"
+            self.tick()
+        self.assertNotEqual(self.store.item(key)["status"], "blocked")
+        for _ in range(3):
+            it = self.store.item(key)
+            if it["status"] == "blocked":
+                break
+            self.fake.threads[it["thread_id"]]["status"] = "idle"
+            self.tick()
+        self.assertEqual(self.store.item(key)["status"], "blocked")
+
+    def test_old_item_with_large_spawns_gets_its_free_infra_retry(self):
+        # spawns копятся за все круги и сами по себе бесплатный повтор не тратят
+        self.cfg["cycle"]["infra_fail_max_sec"] = 300
+        self.tick()
+        key = "module:eval"
+        self.store.update_item(key, spawns=4)
+        before = self.store.item(key)
+        self.fake.threads[before["thread_id"]]["status"] = "idle"
+        self.tick()
+        after = self.store.item(key)
+        self.assertEqual(after["attempts"], before["attempts"])
+        self.assertEqual(after["infra_retries"], 1)
+        self.assertNotEqual(after["thread_id"], before["thread_id"])
+        self.assertIn("item_infra_retry", [e["kind"] for e in self.store.events(10)])
+
+    def test_infra_retries_reset_with_attempts_on_new_round(self):
+        self.cfg["cycle"]["infra_fail_max_sec"] = 300
+        self.tick()
+        key = "module:eval"
+        self.fake.threads[self.store.item(key)["thread_id"]]["status"] = "idle"
+        self.tick()
+        self.assertEqual(self.store.item(key)["infra_retries"], 1)
+        for tid, _ in self.fake.created:
+            self.fake.threads[tid]["status"] = "idle"
+            self.fake.messages_by[tid] = [{"source": "assistant", "text": result_line("x", "done")}]
+        self.tick()
+        self.tick()  # граница круга
+        self.assertEqual(self.store.meta("cycle"), 2)
+        self.assertEqual(self.store.item(key)["infra_retries"], 0)
+
     def test_idle_without_result_adopts_open_pr(self):
+        self.cfg["cycle"]["infra_fail_max_sec"] = 300  # молчаливый поток не уходит в инфра-повтор, пока PR в работе
         self.tick()
         t1 = self.fake.created[0][0]
         key = [it["key"] for it in self.store.items("running") if it["thread_id"] == t1][0]
@@ -415,36 +534,51 @@ class ControllerTest(TickerBase):
         self.assertEqual(res["archived"], 2)
         self.assertEqual(self.fake.archived, ["t0", "t1"])
 
+    def controller_worktrees(self, names, threads, max_worktrees=5):
+        """The controller over thread dirs `names`, each a clone with everything pushed. The API gives a thread id with
+        the same `jam_` prefix as its dir."""
+        wt_root, origin = os.path.join(self.tmp, "wt-dirs"), os.path.join(self.tmp, "wt-origin")
+
+        def git(*args):
+            subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], check=True,
+                           capture_output=True)
+        git("init", "-q", origin)
+        git("-C", origin, "commit", "-q", "--allow-empty", "-m", "base")
+        for name in names:
+            git("clone", "-q", origin, os.path.join(wt_root, name, "taibe"))
+            open(os.path.join(wt_root, name, ".capy-managed.json"), "w").close()
+        self.cfg["controller"] = {"enabled": True, "every_min": 0, "max_threads": 30, "max_age_hours": 6,
+                                  "worktree_root": wt_root, "max_worktrees": max_worktrees}
+        self.fake.thread_list = [{"id": i, "title": "Конвейер: " + i, "status": "idle", "archived": archived,
+                                  "createdAt": "2099-01-01T00:00:00Z"} for i, archived in threads]
+        return wt_root, git
+
     def test_controller_removes_archived_worktrees_and_prunes(self):
-        wt_root = os.path.join(self.tmp, "worktrees")
-        os.makedirs(os.path.join(wt_root, "jam_t-old", "taibe"))
-        os.makedirs(os.path.join(wt_root, "jam_t-live", "taibe"))
-        self.cfg["controller"] = {"enabled": True, "every_min": 0, "max_threads": 30,
-                                  "max_age_hours": 6, "worktree_root": wt_root, "max_worktrees": 5}
-        self.fake.thread_list = [
-            {"id": "t-old", "title": "Конвейер: old", "status": "idle", "archived": True, "createdAt": "2020-01-01T00:00:00Z"},
-            {"id": "t-live", "title": "Конвейер: live", "status": "idle", "archived": False, "createdAt": "2099-01-01T00:00:00Z"},
-        ]
+        wt_root, _ = self.controller_worktrees(["jam_old", "jam_live"], [("jam_old", True), ("jam_live", False)])
         with mock.patch.object(conveyor, "git_prune") as prune:
             res = self.ticker.controller({}, force=True)
+        self.assertEqual(os.listdir(wt_root), ["jam_live"])
         self.assertEqual(res["worktrees"], {"removed": 1, "kept": 1})
-        self.assertFalse(os.path.exists(os.path.join(wt_root, "jam_t-old")))
-        self.assertTrue(os.path.exists(os.path.join(wt_root, "jam_t-live")))
         prune.assert_called_once()
 
-    def test_controller_enforces_max_worktrees_keeping_live(self):
-        wt_root = os.path.join(self.tmp, "worktrees2")
-        for name in ("jam_t1", "jam_t2", "jam_t3"):
-            os.makedirs(os.path.join(wt_root, name, "taibe"))
-        self.cfg["controller"] = {"enabled": True, "every_min": 0, "max_threads": 30,
-                                  "max_age_hours": 6, "worktree_root": wt_root, "max_worktrees": 1}
-        self.fake.thread_list = [
-            {"id": "t1", "title": "Конвейер: 1", "status": "idle", "archived": False, "createdAt": "2099-01-01T00:00:00Z"},
-        ]
+    def test_controller_over_the_limit_keeps_live_and_foreign_dirs(self):  # SE-266
+        """jam_other is a thread of another project: this project's thread list does not have it."""
+        wt_root, _ = self.controller_worktrees(["jam_live", "jam_other"], [("jam_live", False)], max_worktrees=1)
+        out = {}
         with mock.patch.object(conveyor, "git_prune"):
-            res = self.ticker.controller({}, force=True)
-        self.assertEqual(len(os.listdir(wt_root)), 1)
-        self.assertEqual(res["worktrees"]["kept"], 1)
+            self.ticker.controller(out, force=True)
+        self.assertEqual(sorted(os.listdir(wt_root)), ["jam_live", "jam_other"])
+        self.assertIn("папок worktree 2 при пределе 1", " ".join(out.get("notes", [])))
+
+    def test_controller_keeps_archived_dirs_with_unsaved_work(self):  # SE-266
+        names = ["jam_clean", "jam_commit", "jam_edit", "jam_loose"]
+        wt_root, git = self.controller_worktrees(names, [(n, True) for n in names], max_worktrees=1)
+        git("-C", os.path.join(wt_root, "jam_commit", "taibe"), "commit", "-q", "--allow-empty", "-m", "not pushed")
+        for path in (("jam_edit", "taibe", "new.txt"), ("jam_loose", "notes.txt")):
+            open(os.path.join(wt_root, *path), "w").close()
+        with mock.patch.object(conveyor, "git_prune"):
+            self.ticker.controller({}, force=True)
+        self.assertEqual(sorted(os.listdir(wt_root)), ["jam_commit", "jam_edit", "jam_loose"])
 
     def test_close_duplicate_prs_keeps_linked_and_closes_extra(self):
         self.store.insert_item(key="card:TB-1", source="boards", kind="card", title="TB-1 — x", payload={})
@@ -455,12 +589,117 @@ class ControllerTest(TickerBase):
             {"number": 13, "title": "fix: TB-1 второй", "headRefName": "fix/tb1-dupe", "url": "u13", "body": ""},
         ]
         out = {}
-        with mock.patch.object(conveyor, "gh_pr_close", return_value=True) as close:
+        with mock.patch.object(conveyor, "gh_pr_files", side_effect=lambda repo, n: ["eval/x.py"]), \
+                mock.patch.object(conveyor, "gh_pr_close", return_value=True) as close:
             self.ticker.close_duplicate_prs(out)
         self.assertEqual(out["duplicate_prs_closed"][0]["closed"], 13)
         self.assertEqual(out["duplicate_prs_closed"][0]["kept"], 12)
         close.assert_called_once()
         self.assertIn("pr_duplicate_closed", [e["kind"] for e in self.store.events(10)])
+
+    def test_close_duplicate_prs_never_closes_independent_module_prs(self):
+        self.store.insert_item(key="module:forge", source="modules", kind="module", title="forge", payload={})
+        self.store.update_item("module:forge", status="pr_open",
+                               pr_url="https://github.com/agolubenk/taibe/pull/1248")
+        self.pr_list = [
+            {"number": 1248, "title": "fix(forge): test_suites", "headRefName": "capy/forge-test-suites",
+             "url": "u1248", "body": "module:forge"},
+            {"number": 1246, "title": "fix(forge): gh-shim редирект", "headRefName": "capy/forge-gh-shim",
+             "url": "u1246", "body": "module:forge"},
+        ]
+        out = {}
+        files = {1248: ["forge/test_suites.py"], 1246: ["forge/gh_shim.py"]}
+        with mock.patch.object(conveyor, "gh_pr_files", side_effect=lambda repo, n: files.get(int(n))), \
+                mock.patch.object(conveyor, "gh_pr_close", return_value=True) as close:
+            closes = self.ticker.close_duplicate_prs(out)
+        self.assertEqual(closes, [])
+        close.assert_not_called()
+
+    def test_close_duplicate_prs_keeps_card_pr_with_other_files(self):
+        self.store.insert_item(key="card:TB-1", source="boards", kind="card", title="TB-1 — x", payload={})
+        self.store.update_item("card:TB-1", status="pr_open",
+                               pr_url="https://github.com/agolubenk/taibe/pull/12")
+        self.pr_list = [
+            {"number": 12, "title": "fix: TB-1", "headRefName": "fix/tb1", "url": "u12", "body": ""},
+            {"number": 13, "title": "fix: TB-1 второй", "headRefName": "fix/tb1-other", "url": "u13", "body": ""},
+        ]
+        out = {}
+        files = {12: ["eval/a.py"], 13: ["eval/b.py"]}
+        with mock.patch.object(conveyor, "gh_pr_files", side_effect=lambda repo, n: files.get(int(n))), \
+                mock.patch.object(conveyor, "gh_pr_close", return_value=True) as close:
+            closes = self.ticker.close_duplicate_prs(out)
+        self.assertEqual(closes, [])
+        close.assert_not_called()
+        self.assertIn("pr_duplicate_kept", [e["kind"] for e in self.store.events(10)])
+
+    def test_close_duplicate_prs_keeps_pr_mentioning_another_cards_key(self):
+        self.store.insert_item(key="card:SE-255", source="boards", kind="card", title="SE-255 — x", payload={})
+        self.store.update_item("card:SE-255", status="pr_open",
+                               pr_url="https://github.com/agolubenk/taibe/pull/1321")
+        self.pr_list = [
+            {"number": 1321, "title": "fix(conveyor): SE-255 — счётчик", "headRefName": "capy/se-255-counter",
+             "url": "u1321", "body": "card:SE-255"},
+            {"number": 1324, "title": "fix(conveyor): SE-254 — второй закрытый PR",
+             "headRefName": "fix/se-254-closed-pr-limit", "url": "u1324",
+             "body": "card:SE-254\n\nне входит: повторные попытки (SE-255)"},
+        ]
+        out = {}
+        files = {1321: ["eval/conveyor/conveyor.py"], 1324: ["eval/conveyor/conveyor.py"]}
+        with mock.patch.object(conveyor, "gh_pr_files", side_effect=lambda repo, n: files.get(int(n))), \
+                mock.patch.object(conveyor, "gh_pr_close", return_value=True) as close:
+            closes = self.ticker.close_duplicate_prs(out)
+        self.assertEqual(closes, [])
+        close.assert_not_called()
+        self.assertEqual([p["number"] for p in conveyor.matching_prs(self.pr_list, "card:SE-255")], [1321])
+        self.assertEqual(conveyor.match_pr(self.pr_list, "card:SE-255")["number"], 1321)
+
+    def test_close_duplicate_prs_keeps_pr_naming_card_only_in_body_text(self):
+        self.store.insert_item(key="card:TB-1", source="boards", kind="card", title="TB-1 — x", payload={})
+        self.store.update_item("card:TB-1", status="pr_open",
+                               pr_url="https://github.com/agolubenk/taibe/pull/12")
+        self.pr_list = [
+            {"number": 12, "title": "fix: TB-1", "headRefName": "fix/tb1", "url": "u12", "body": ""},
+            {"number": 13, "title": "fix: чужая правка", "headRefName": "fix/other", "url": "u13",
+             "body": "не трогает TB-1"},
+        ]
+        out = {}
+        with mock.patch.object(conveyor, "gh_pr_files", side_effect=lambda repo, n: ["eval/x.py"]), \
+                mock.patch.object(conveyor, "gh_pr_close", return_value=True) as close:
+            closes = self.ticker.close_duplicate_prs(out)
+        self.assertEqual(closes, [])
+        close.assert_not_called()
+        self.assertIn("pr_duplicate_kept", [e["kind"] for e in self.store.events(10)])
+
+    def test_close_duplicate_prs_never_closes_the_cards_pr_in_favour_of_a_mention(self):
+        self.store.insert_item(key="card:TB-1", source="boards", kind="card", title="TB-1 — x", payload={})
+        self.pr_list = [
+            {"number": 12, "title": "fix: правка", "headRefName": "fix/other", "url": "u12", "body": "после TB-1"},
+            {"number": 13, "title": "fix: TB-1", "headRefName": "fix/tb1", "url": "u13", "body": ""},
+        ]
+        for linked in (12, 99):
+            self.store.update_item("card:TB-1", status="pr_open",
+                                   pr_url="https://github.com/agolubenk/taibe/pull/%d" % linked)
+            with mock.patch.object(conveyor, "gh_pr_files", side_effect=lambda repo, n: ["eval/x.py"]), \
+                    mock.patch.object(conveyor, "gh_pr_close", return_value=True) as close:
+                self.assertEqual(self.ticker.close_duplicate_prs({}), [], linked)
+            close.assert_not_called()
+
+    def test_close_duplicate_prs_closes_real_duplicate_with_same_card_marker(self):
+        self.store.insert_item(key="card:TB-1", source="boards", kind="card", title="TB-1 — x", payload={})
+        self.store.update_item("card:TB-1", status="pr_open",
+                               pr_url="https://github.com/agolubenk/taibe/pull/12")
+        self.pr_list = [
+            {"number": 12, "title": "fix: TB-1", "headRefName": "fix/tb1", "url": "u12", "body": "card:TB-1"},
+            {"number": 13, "title": "fix: TB-1 повтор", "headRefName": "fix/tb1-again", "url": "u13",
+             "body": "card:TB-1"},
+        ]
+        out = {}
+        with mock.patch.object(conveyor, "gh_pr_files", side_effect=lambda repo, n: ["eval/x.py"]), \
+                mock.patch.object(conveyor, "gh_pr_close", return_value=True) as close:
+            closes = self.ticker.close_duplicate_prs(out)
+        self.assertEqual(closes[0]["closed"], 13)
+        self.assertEqual(closes[0]["kept"], 12)
+        close.assert_called_once()
 
     def test_close_duplicate_prs_never_closes_pr_linked_to_another_item(self):
         self.store.insert_item(key="card:TB-1", source="boards", kind="card", title="TB-1 — x", payload={})
@@ -533,6 +772,41 @@ class MatchPrTest(unittest.TestCase):
         self.assertEqual(conveyor.match_pr(prs, "card:IDEA-45")["url"], "u45")
         self.assertEqual(conveyor.match_pr(prs, "card:TB-9")["url"], "u9")
         self.assertIsNone(conveyor.match_pr(prs, "card:TB-90"))
+
+    def test_mention_does_not_bind_a_pr_that_names_another_item(self):
+        for pr in ({"title": "fix: TB-2 (card:TB-2)", "headRefName": "fix/x"},
+                   {"title": "fix: TB-2", "headRefName": "fix/x"},
+                   {"title": "fix: правка", "headRefName": "capy/se-254-closed-pr"},
+                   {"title": "fix: правка (module:conveyor)", "headRefName": "fix/x"}):
+            pr = dict(pr, number=31, url="u31", body="Не входит: TB-1")
+            self.assertIsNone(conveyor.match_pr([pr], "card:TB-1"), pr)
+
+    def test_pr_naming_the_card_wins_over_an_earlier_mention(self):
+        prs = [{"title": "fix: правка", "headRefName": "fix/x", "url": "mention", "body": "после TB-1"},
+               {"title": "fix: TB-1", "headRefName": "fix/y", "url": "title", "body": ""},
+               {"title": "fix: правка", "headRefName": "fix/z", "url": "marker", "body": "card: TB-1"}]
+        self.assertEqual([p["url"] for p in conveyor.matching_prs(prs, "card:TB-1")], ["marker", "title", "mention"])
+        self.assertEqual(conveyor.match_pr(prs, "card:TB-1")["url"], "marker")
+
+    def test_marker_accepts_a_space_and_needs_a_card_key(self):
+        spaced = [{"title": "fix: правка", "headRefName": "fix/x", "url": "u", "body": "card: SE-257, не SE-255"}]
+        self.assertEqual(conveyor.match_pr(spaced, "card:SE-257")["url"], "u")
+        self.assertIsNone(conveyor.match_pr(spaced, "card:SE-255"))
+        prose = [{"title": "fix: TB-1", "headRefName": "fix/x", "url": "u", "body": "card: see the board"}]
+        self.assertEqual(conveyor.match_pr(prose, "card:TB-1")["url"], "u")
+
+    def test_quoted_marker_is_a_mention_and_plain_markers_bind_every_card(self):
+        quoting = [{"title": "docs: SE-259", "headRefName": "capy/se-259-x", "url": "u",
+                    "body": "card:SE-259\n\nконвейер привязал PR к `card:SE-253` по упоминанию"}]
+        self.assertIsNone(conveyor.match_pr(quoting, "card:SE-253"))
+        self.assertEqual(conveyor.match_pr(quoting, "card:SE-259")["url"], "u")
+        several = [{"title": "fix: OPS-160", "headRefName": "fix/x", "url": "u", "body": "card:OPS-160 · card:OPS-159"}]
+        self.assertEqual(conveyor.match_pr(several, "card:OPS-159")["url"], "u")
+
+    def test_words_with_digits_are_not_another_card(self):
+        for title in ("fix: UTF-8 в логах", "chore: bump ws-8", "fix: base-64"):
+            prs = [{"title": title, "headRefName": "fix/x", "url": "u", "body": "closes TB-9"}]
+            self.assertEqual(conveyor.match_pr(prs, "card:TB-9")["url"], "u", title)
 
     def test_module_key_matches_only_the_explicit_marker(self):
         prs = [{"title": "fix(eval): чужая правка", "headRefName": "fix/eval-x", "url": "other",
@@ -638,6 +912,122 @@ class UnblockTest(TickerBase):
         self.assertIn("item_unblock", [e["kind"] for e in self.store.events(10)])
 
 
+class PrReworkTest(TickerBase):
+    HEAD = "1198f38616afe20791a6f3cd16310c14aeb0550b"
+
+    def _pr_open(self, num=9, **fields):
+        key = "card:TB-%d" % num
+        self.cards = [card_item(num)]
+        self.pr_list = [{"number": num, "title": "fix: TB-%d" % num, "headRefName": "fix/tb%d" % num,
+                         "url": "https://github.com/agolubenk/taibe/pull/%d" % num, "body": ""}]
+        self.store.insert_item(key=key, source="boards", kind="card", title="TB-%d — x" % num, payload={})
+        self.store.update_item(key, status="pr_open", pr_url="https://github.com/agolubenk/taibe/pull/%d" % num,
+                               pr_checked_at="2000-01-01T00:00:00+00:00", **fields)
+        return key
+
+    def _state(self, comments=(), checks=(), head=None):
+        return {"state": "OPEN", "mergeStateStatus": "CLEAN", "headRefOid": head or self.HEAD,
+                "statusCheckRollup": list(checks), "comments": list(comments)}
+
+    def _verdict(self, word="changes", sha=None, login="agolubenk"):
+        body = "Линза инструмент (роль 6): %s на %s\n\nБлокирует: unit красный" % (word, sha or self.HEAD)
+        return {"author": {"login": login}, "body": body}
+
+    def _check(self, state):
+        with mock.patch.object(conveyor, "gh_pr_state", return_value=state):
+            return self.tick()
+
+    def test_changes_on_head_returns_item_to_rework_of_the_same_pr(self):
+        key = self._pr_open()
+        out = self._check(self._state(comments=[self._verdict()]))
+        it = self.store.item(key)
+        self.assertEqual(it["status"], "running")   # доработка: новый поток, а не принятие старого PR
+        self.assertEqual(it["pr_url"], "https://github.com/agolubenk/taibe/pull/9")
+        self.assertEqual(it["rework_head"], self.HEAD)
+        self.assertEqual(it["rework_rounds"], 1)
+        self.assertIn("pr_rework", [e["kind"] for e in self.store.events(10)])
+        self.assertEqual([r["item"] for r in out.get("reworked", [])], [key])
+        rework = [body for _, body in self.fake.created if "TB-9" in body["title"]]
+        self.assertEqual(len(rework), 1)
+        self.assertIn("Линза инструмент", rework[0]["message"])
+        self.assertIn("чужой текст", rework[0]["message"])
+        self.assertIn("второй PR не открывай", rework[0]["message"])
+
+    def test_rework_runs_after_attempts_are_exhausted(self):
+        # CFG cycle.max_attempts = 2: пункт дошёл до PR на последней попытке — доработка не упирается в лимит
+        key = self._pr_open(9, attempts=2)
+        out = self._check(self._state(comments=[self._verdict()]))
+        it = self.store.item(key)
+        self.assertEqual(it["status"], "running")
+        self.assertEqual(it["attempts"], 1)
+        self.assertEqual(len([1 for _, body in self.fake.created if "TB-9" in body["title"]]), 1)
+        self.assertEqual([r["item"] for r in out.get("reworked", [])], [key])
+
+    def test_rework_thread_failure_does_not_readopt_the_old_pr(self):
+        key = self._pr_open(9)
+        self._check(self._state(comments=[self._verdict()]))
+        tid = self.store.item(key)["thread_id"]
+        self.store.update_item(key, started_at="2000-01-01T00:00:00+00:00")
+        self.fake.threads[tid]["status"] = "failed"
+        self.fake.messages_by[tid] = [{"source": "assistant", "text": "шаг"}] * 10
+        self.tick()
+        it = self.store.item(key)
+        self.assertEqual(it["rework_head"], self.HEAD)
+        self.assertEqual(it["status"], "running")   # доработка повторена, старый PR не принят заново
+        self.assertEqual(it["attempts"], 2)
+        self.assertNotEqual(it["thread_id"], tid)
+        self.assertNotIn("item_pr", [e["kind"] for e in self.store.events(20)])
+
+    def test_changes_on_old_head_is_ignored(self):
+        key = self._pr_open()
+        self._check(self._state(comments=[self._verdict(sha="a1b2c3d4e5f6")]))
+        it = self.store.item(key)
+        self.assertEqual(it["status"], "pr_open")
+        self.assertEqual(it["rework_rounds"], 0)
+
+    def test_failed_ci_returns_item_to_rework(self):
+        key = self._pr_open()
+        self._check(self._state(checks=[{"name": "unit", "conclusion": "FAILURE", "status": "COMPLETED"}]))
+        it = self.store.item(key)
+        self.assertEqual(it["status"], "running")
+        self.assertEqual(it["rework_head"], self.HEAD)
+        self.assertIn("unit", it["rework_note"])
+
+    def test_pending_ci_does_not_requeue(self):
+        key = self._pr_open()
+        self._check(self._state(checks=[{"name": "unit", "conclusion": "", "status": "IN_PROGRESS"}]))
+        self.assertEqual(self.store.item(key)["status"], "pr_open")
+
+    def test_same_head_is_returned_once(self):
+        key = self._pr_open()
+        self._check(self._state(comments=[self._verdict()]))
+        self.assertEqual(self.store.item(key)["rework_rounds"], 1)
+        self.store.update_item(key, status="pr_open", pr_checked_at="2000-01-01T00:00:00+00:00", thread_id=None)
+        self._check(self._state(comments=[self._verdict()]))
+        it = self.store.item(key)
+        self.assertEqual(it["status"], "pr_open")
+        self.assertEqual(it["rework_rounds"], 1)
+
+    def test_rework_rounds_are_capped(self):
+        self.cfg["rework"] = {"max_rounds": 1}
+        key = self._pr_open(rework_head="a1b2c3d4e5", rework_rounds=1)
+        out = self._check(self._state(comments=[self._verdict()]))
+        it = self.store.item(key)
+        self.assertEqual(it["status"], "pr_open")
+        self.assertIn("pr_rework_limit", [e["kind"] for e in self.store.events(10)])
+        self.assertEqual([r["item"] for r in out.get("rework_limits", [])], [key])
+
+    def test_changes_from_untrusted_author_is_ignored(self):
+        key = self._pr_open()
+        self._check(self._state(comments=[self._verdict(login="stranger")]))
+        self.assertEqual(self.store.item(key)["status"], "pr_open")
+
+    def test_approve_on_same_head_overrides_changes(self):
+        key = self._pr_open()
+        self._check(self._state(comments=[self._verdict(), self._verdict(word="approve")]))
+        self.assertEqual(self.store.item(key)["status"], "pr_open")
+
+
 class PrStateTest(TickerBase):
     def test_merged_pr_closes_item(self):
         self.tick()
@@ -682,6 +1072,82 @@ class PrStateTest(TickerBase):
         self.assertIsNone(it["pr_url"])
         self.assertEqual(it["status"], "running")  # requeued and picked up again in the same tick
         self.assertIn("pr_closed", [e["kind"] for e in self.store.events(10)])
+
+    def test_closed_pr_after_exhausted_attempts_still_gets_a_new_try(self):
+        self.cards = [card_item(9)]
+        self.store.insert_item(key="card:TB-9", source="boards", kind="card", title="TB-9 — x", payload={})
+        self.store.update_item("card:TB-9", status="pr_open", attempts=2,
+                               pr_url="https://github.com/agolubenk/taibe/pull/99")
+        with mock.patch.object(conveyor, "gh_pr_state", return_value={"state": "CLOSED", "mergeStateStatus": "UNKNOWN"}):
+            self.tick()
+        it = self.store.item("card:TB-9")
+        self.assertEqual(it["status"], "running")
+        self.assertEqual(it["attempts"], 1)
+
+    def close_pr(self, key, number):
+        self.store.update_item(key, status="pr_open", pr_checked_at=None,
+                               pr_url="https://github.com/agolubenk/taibe/pull/%d" % number)
+        with mock.patch.object(conveyor, "gh_pr_state", return_value={"state": "CLOSED", "mergeStateStatus": "UNKNOWN"}):
+            self.tick()
+        return self.store.item(key)
+
+    def test_pr_closed_again_blocks_the_card(self):
+        """SE-254: a person closes the PR on purpose — one new try, then no new thread for the same card."""
+        self.cards = [card_item(9)]
+        self.store.insert_item(key="card:TB-9", source="boards", kind="card", title="TB-9 — x", payload={})
+        self.assertEqual(self.close_pr("card:TB-9", 98)["status"], "running")
+        self.assertIn("pull/98", [b["message"] for _, b in self.fake.created if "TB-9" in b["title"]][-1])
+        self.store.update_item("card:TB-9", status="queued", note="поток упал")
+        self.tick()   # ссылка на закрытый PR переживает неудачный поток
+        self.assertIn("pull/98", [b["message"] for _, b in self.fake.created if "TB-9" in b["title"]][-1])
+        before = len(self.fake.created)
+        it = self.close_pr("card:TB-9", 99)
+        self.assertEqual(it["status"], "blocked")
+        self.assertIn("pull/99", it["note"])
+        self.assertEqual(len(self.fake.created), before)
+        self.assertIn("item_blocked", [e["kind"] for e in self.store.events(10)])
+
+    def test_new_cycle_keeps_a_rejected_card_and_restarts_a_module(self):
+        # card:TB-8 — поток после первого закрытого PR сам ответил blocked, как просит промпт
+        for key, kind, closed in (("card:TB-8", "card", 1), ("card:TB-9", "card", 2), ("module:eval", "module", 2)):
+            self.store.insert_item(key=key, source="boards", kind=kind, title=key, payload={})
+            self.store.update_item(key, status="blocked", closed_prs=closed, note="PR закрыт")
+        self.store.start_attempt("module:eval", self.ticker.ensure_cycle(), 1, "local", "t1")
+        self.assertIsNotNone(self.ticker.cycle_boundary({}))
+        for key, closed in (("card:TB-8", 1), ("card:TB-9", 2)):
+            it = self.store.item(key)
+            self.assertEqual((it["status"], it["closed_prs"]), ("blocked", closed))
+        module = self.store.item("module:eval")
+        self.assertEqual((module["status"], module["closed_prs"]), ("queued", 0))
+
+    def test_new_cycle_keeps_the_closed_pr_count_of_a_card(self):
+        self.store.insert_item(key="card:TB-9", source="boards", kind="card", title="TB-9 — x", payload={})
+        self.store.update_item("card:TB-9", status="pr_open", pr_url=None, closed_prs=1, closed_pr_url="u/pull/98")
+        self.store.start_attempt("card:TB-9", self.ticker.ensure_cycle(), 1, "local", "t1")
+        self.assertIsNotNone(self.ticker.cycle_boundary({}))
+        it = self.store.item("card:TB-9")
+        self.assertEqual((it["status"], it["closed_prs"], it["closed_pr_url"]), ("queued", 1, "u/pull/98"))
+
+    def test_unblock_gives_a_rejected_card_a_new_try(self):
+        self.store.insert_item(key="card:TB-9", source="boards", kind="card", title="TB-9 — x", payload={})
+        self.store.update_item("card:TB-9", status="blocked", closed_prs=2, note="PR закрыт")
+        conveyor.cmd_unblock(self.cfg, mock.Mock(note="PR закрыт"))
+        it = self.store.item("card:TB-9")
+        self.assertEqual((it["status"], it["closed_prs"]), ("queued", 0))
+
+    def test_closed_pr_clears_rework_state_for_the_next_attempt(self):
+        self.cards = [card_item(9)]
+        self.store.insert_item(key="card:TB-9", source="boards", kind="card", title="TB-9 — x", payload={})
+        self.store.update_item("card:TB-9", status="pr_open", pr_url="https://github.com/agolubenk/taibe/pull/99",
+                               rework_head="abc1234567", rework_rounds=2, rework_note="правь ветку",
+                               review_state="fail", review_note="[-] [high] x.py — ошибка")
+        with mock.patch.object(conveyor, "gh_pr_state", return_value={"state": "CLOSED", "mergeStateStatus": "UNKNOWN"}):
+            self.tick()
+        it = self.store.item("card:TB-9")
+        self.assertIsNone(it["rework_head"])
+        self.assertEqual(it["rework_rounds"], 0)
+        self.assertIsNone(it["rework_note"])
+        self.assertIsNone(it["review_state"])
 
     def test_open_pr_updates_merge_state(self):
         self.cards = [card_item(9)]
@@ -944,6 +1410,24 @@ class ReviewTest(TickerBase):
         self.assertIn("a.py", it["review_note"])
         self.assertEqual(self.store.meta("review_jobs"), {})
 
+    def test_review_fail_resets_attempts_for_the_rework_thread(self):
+        self.cards = [card_item(42)]
+        key = self._pr_open(42)
+        self.store.update_item(key, attempts=2)
+        report = os.path.join(self.tmp, "out.json")
+        with open(report, "w", encoding="utf-8") as f:
+            json.dump({"_meta": {"backend": "glm", "not_passed": []},
+                       "линза": {"parts": [{"ok": True, "verdict": "fail"}], "findings": []}}, f)
+        self.store.set_meta("review_jobs", {key: {"pid": 999999, "out": report, "status": "running"}})
+        with mock.patch.object(conveyor, "_pid_alive", return_value=False):
+            self.ticker.settle_reviews({"reviews": []})
+        self.assertEqual(self.store.item(key)["attempts"], 0)
+        self.tick()
+        it = self.store.item(key)
+        self.assertEqual(it["status"], "running")
+        self.assertEqual(it["attempts"], 1)
+        self.assertEqual(it["review_state"], "fail")
+
     def test_review_fail_spawns_rework_thread_instead_of_readopting_pr(self):
         self.cards = [card_item(51)]
         key = self._pr_open(51)
@@ -1112,7 +1596,7 @@ class ConfigTest(unittest.TestCase):
         mod = next(m for m in cfg["modules"] if m["key"] == "conveyor")
         self.assertIn("eval/conveyor", mod["paths"])
         self.assertIn("merge_train", cfg)
-        self.assertEqual(cfg["controller"]["max_worktrees"], 10)
+        self.assertEqual(cfg["controller"]["max_worktrees"], 5)
         self.assertGreaterEqual(cfg["review"]["glm"].get("max_parallel", 1), 1)
         self.assertGreater(cfg["review"]["glm"].get("max_diff_chars", 0), 0)
 

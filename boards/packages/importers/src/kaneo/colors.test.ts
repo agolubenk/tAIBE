@@ -19,5 +19,7 @@ describe("kaneoColorToHex", () => {
     expect(kaneoColorToHex("var(--color-sky-500)")).toBe("#6b7280");
     expect(kaneoColorToHex("")).toBe("#6b7280");
     expect(kaneoColorToHex(null)).toBe("#6b7280");
+    expect(kaneoColorToHex("constructor")).toBe("#6b7280");
+    expect(kaneoColorToHex("toString")).toBe("#6b7280");
   });
 });

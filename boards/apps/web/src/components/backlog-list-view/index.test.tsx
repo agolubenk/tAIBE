@@ -15,16 +15,20 @@ import {
 } from "vite-plus/test";
 import { ShortcutTestWrapper } from "@/lib/shortcuts/shortcut-test-wrapper";
 import useBacklogBulkSelectionStore from "@/store/backlog-bulk-selection";
+import useProjectStore from "@/store/project";
 import type { ProjectWithTasks } from "@/types/project";
 import type Task from "@/types/task";
 import BacklogListView from "./index";
 
-const { mountRow, unmountRow, renderRow, navigate } = vi.hoisted(() => ({
-  mountRow: vi.fn(),
-  unmountRow: vi.fn(),
-  renderRow: vi.fn(),
-  navigate: vi.fn(),
-}));
+const { mountRow, unmountRow, renderRow, navigate, mutate } = vi.hoisted(
+  () => ({
+    mountRow: vi.fn(),
+    unmountRow: vi.fn(),
+    renderRow: vi.fn(),
+    navigate: vi.fn(),
+    mutate: vi.fn(),
+  }),
+);
 
 vi.mock("./backlog-task-row", async () => {
   const { useEffect } = await import("react");
@@ -42,7 +46,7 @@ vi.mock("./backlog-task-row", async () => {
 
 vi.mock("@tanstack/react-router", () => ({ useNavigate: () => navigate }));
 vi.mock("@/hooks/mutations/task/use-update-task", () => ({
-  useUpdateTask: () => ({ mutate: vi.fn() }),
+  useUpdateTask: () => ({ mutate }),
 }));
 vi.mock("../shared/modals/create-task-modal", () => ({
   default: ({ open, status }: { open: boolean; status: string }) =>
@@ -96,6 +100,7 @@ beforeEach(() => {
   useBacklogBulkSelectionStore.setState(
     useBacklogBulkSelectionStore.getInitialState(),
   );
+  useProjectStore.setState({ project: undefined });
   vi.clearAllMocks();
 });
 afterEach(cleanup);
@@ -180,6 +185,39 @@ describe("backlog row lifecycle", () => {
     expect(unmountRow).not.toHaveBeenCalled();
   });
 
+  it("keeps hidden cards in order when a filtered card is moved", () => {
+    const full: ProjectWithTasks = {
+      ...project,
+      plannedTasks: makeTasks("planned", 4).map((task, position) => ({
+        ...task,
+        id: ["a", "b", "c", "d"][position],
+        position,
+      })),
+      archivedTasks: [],
+    };
+    useProjectStore.setState({ project: full });
+    const visible: ProjectWithTasks = {
+      ...full,
+      plannedTasks: full.plannedTasks.filter((task) =>
+        ["b", "d"].includes(task.id),
+      ),
+    };
+    render(<BacklogListView project={visible} />, {
+      wrapper: ShortcutTestWrapper,
+    });
+    act(() => useBacklogBulkSelectionStore.getState().setFocusedTask("d"));
+    fireEvent.keyDown(document.body, {
+      key: "ArrowUp",
+      code: "ArrowUp",
+      altKey: true,
+    });
+
+    const moved = useProjectStore.getState().project?.plannedTasks ?? [];
+    expect(moved.map((task) => task.id)).toEqual(["a", "d", "b", "c"]);
+    expect(moved.map((task) => task.position)).toEqual([0, 1, 2, 3]);
+    expect(mutate).toHaveBeenCalledTimes(4);
+  });
+
   it("preserves rows when opening task creation or receiving updated task data", () => {
     const { rerender } = render(<BacklogListView project={project} />, {
       wrapper: ShortcutTestWrapper,
@@ -199,4 +237,27 @@ describe("backlog row lifecycle", () => {
     expect(mountRow).not.toHaveBeenCalled();
     expect(unmountRow).not.toHaveBeenCalled();
   });
+});
+
+it("drops the selection when the page is left (TB-345)", () => {
+  const leftProject = {
+    id: "p1",
+    workspaceId: "w1",
+    columns: [
+      { id: "todo", slug: "todo", name: "To do", tasks: [{ id: "a" }] },
+    ],
+    plannedTasks: [{ id: "a", status: "planned" }],
+    archivedTasks: [],
+  } as unknown as ProjectWithTasks;
+  const { unmount } = render(<BacklogListView project={leftProject} />, {
+    wrapper: ShortcutTestWrapper,
+  });
+  act(() => {
+    useBacklogBulkSelectionStore.getState().selectTask("a");
+  });
+  expect(useBacklogBulkSelectionStore.getState().selectedTaskIds.size).toBe(1);
+
+  unmount();
+  expect(useBacklogBulkSelectionStore.getState().selectedTaskIds.size).toBe(0);
+  expect(useBacklogBulkSelectionStore.getState().isSelectMode).toBe(false);
 });

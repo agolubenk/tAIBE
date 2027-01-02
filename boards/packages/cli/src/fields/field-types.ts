@@ -43,7 +43,7 @@ export function parseFieldType(
 ): Result.Result<FieldType, InvalidArgument> {
   const value = input.trim().toLowerCase();
   if (isFieldType(value)) return Result.succeed(value);
-  const alias = ALIASES[value];
+  const alias = Object.hasOwn(ALIASES, value) ? ALIASES[value] : undefined;
   if (alias) return Result.succeed(alias);
   return Result.fail(
     new InvalidArgument({

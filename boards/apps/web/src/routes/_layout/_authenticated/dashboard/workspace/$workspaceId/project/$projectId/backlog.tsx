@@ -15,7 +15,7 @@ import { ConfirmDialog } from "@/components/settings/confirm-dialog";
 import CreateTaskModal from "@/components/shared/modals/create-task-modal";
 import TaskDetailsSheet from "@/components/task/task-details-sheet";
 import { Button } from "@/components/ui/button";
-import { useUpdateTask } from "@/hooks/mutations/task/use-update-task";
+import { useCollectionStatusUpdate } from "@/hooks/use-collection-status-update";
 import { useGetTasks } from "@/hooks/queries/task/use-get-tasks";
 import { useBoardSort } from "@/hooks/use-board-sort";
 import { sortTasks } from "@/lib/sort-tasks";
@@ -46,7 +46,7 @@ function RouteComponent() {
   const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
   const [isMoveAllOpen, setIsMoveAllOpen] = useState(false);
   const [moveAllCount, setMoveAllCount] = useState(0);
-  const { mutate: updateTask } = useUpdateTask();
+  const { updateCollection } = useCollectionStatusUpdate();
   const { sort, setSort } = useBoardSort(projectId, "backlog");
   const view = useProjectTaskView({
     project,
@@ -94,39 +94,43 @@ function RouteComponent() {
     setIsMoveAllOpen(true);
   };
 
-  const confirmMoveAllPlannedToTodo = () => {
+  const confirmMoveAllPlannedToTodo = async () => {
     setIsMoveAllOpen(false);
     if (!project) return;
 
     const plannedTasks = project.plannedTasks || [];
+    if (plannedTasks.length === 0) return;
 
-    for (const task of plannedTasks) {
-      updateTask({
-        ...task,
-        status: "to-do",
-      });
-    }
+    const outcome = await updateCollection(plannedTasks, "to-do", {
+      success: (count) => t("tasks:backlog.moveAllSuccess", { count }),
+      error: t("tasks:backlog.moveAllError"),
+      icon: SquareKanbanIcon,
+    });
 
-    const updatedProject = produce(project, (draft) => {
+    if (!outcome || outcome.updated.length === 0) return;
+
+    const movedIds = new Set(outcome.updated.map((task) => task.id));
+    const current = useProjectStore.getState().project ?? project;
+    const updatedProject = produce(current, (draft) => {
       // "to-do" is a column slug, so it can only be matched against slug.
       const todoColumn = draft.columns?.find((col) => col.slug === "to-do");
-      if (todoColumn && draft.plannedTasks) {
-        todoColumn.tasks.push(
-          ...draft.plannedTasks.map((task) => ({
+      if (!todoColumn || !draft.plannedTasks) return;
+
+      todoColumn.tasks.push(
+        ...draft.plannedTasks
+          .filter((task) => movedIds.has(task.id))
+          .map((task) => ({
             ...task,
             status: "to-do",
           })),
-        );
+      );
 
-        draft.plannedTasks = [];
-      }
+      draft.plannedTasks = draft.plannedTasks.filter(
+        (task) => !movedIds.has(task.id),
+      );
     });
 
     setProject(updatedProject);
-    toast.success(
-      t("tasks:backlog.moveAllSuccess", { count: plannedTasks.length }),
-      { icon: SquareKanbanIcon },
-    );
   };
 
   return (

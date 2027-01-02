@@ -18,10 +18,10 @@ import { useCallback, useEffect, useState } from "react";
 import { useReducedMotion } from "framer-motion";
 import { useTranslation } from "react-i18next";
 import { priorityColorsTaskCard } from "@/constants/priority-colors";
-import { useUpdateTask } from "@/hooks/mutations/task/use-update-task";
+import { useCollectionStatusUpdate } from "@/hooks/use-collection-status-update";
+import { useBoardReorder } from "@/hooks/use-board-reorder";
 import { useTaskViewShortcuts } from "@/components/project/task-view-keys/use-task-view-shortcuts";
 import { cn } from "@/lib/cn";
-import { toast } from "@/lib/toast";
 import useBulkSelectionStore from "@/store/bulk-selection";
 import useProjectStore from "@/store/project";
 import type { ProjectWithTasks } from "@/types/project";
@@ -48,7 +48,12 @@ function ListView({
     (state) => state.setAvailableTasks,
   );
   const clearFocus = useBulkSelectionStore((state) => state.clearFocus);
-  const { mutate: updateTask } = useUpdateTask();
+  const clearSelection = useBulkSelectionStore((state) => state.clearSelection);
+  const { updateCollection, isUpdating } = useCollectionStatusUpdate();
+  const { commitMove } = useBoardReorder({
+    projectId: project.id,
+    disabled: disableDragDrop,
+  });
   const [activeId, setActiveId] = useState<UniqueIdentifier | null>(null);
   const [overColumnId, setOverColumnId] = useState<string | null>(null);
   const [expandedSections, setExpandedSections] = useState<
@@ -64,7 +69,6 @@ function ListView({
   });
   const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
   const [activeColumn, setActiveColumn] = useState<string | null>(null);
-  const [isArchiveModalOpen, setIsArchiveModalOpen] = useState(false);
   const [columnToArchive, setColumnToArchive] = useState<string | null>(null);
   const archiveColumn = project.columns.find(
     (column) => column.id === columnToArchive,
@@ -81,7 +85,9 @@ function ListView({
 
   useEffect(() => {
     clearFocus();
-  }, [clearFocus]);
+    // The store outlives the page: a selection left behind would reach bulk actions elsewhere (TB-345).
+    return clearSelection;
+  }, [clearFocus, clearSelection]);
 
   const sensors = useSensors(
     useSensor(MouseSensor, {
@@ -124,81 +130,10 @@ function ListView({
     }
   };
 
-  const moveTask = (activeTaskId: string, overId: string) => {
-    if (disableDragDrop || !project?.columns) return;
-
-    const updatedProject = produce(project, (draft) => {
-      const sourceColumn = draft?.columns?.find((col) =>
-        col.tasks.some((task) => task.id === activeTaskId),
-      );
-      const destinationColumn = draft?.columns?.find(
-        (col) =>
-          col.id === overId || col.tasks.some((task) => task.id === overId),
-      );
-
-      if (!sourceColumn || !destinationColumn) return;
-
-      const sourceTaskIndex = sourceColumn.tasks.findIndex(
-        (task) => task.id === activeTaskId,
-      );
-      const task = sourceColumn.tasks[sourceTaskIndex];
-
-      sourceColumn.tasks = sourceColumn.tasks.filter(
-        (t) => t.id !== activeTaskId,
-      );
-
-      if (sourceColumn.id === destinationColumn.id) {
-        let destinationIndex = destinationColumn.tasks.findIndex(
-          (t) => t.id === overId,
-        );
-        if (sourceTaskIndex <= destinationIndex) {
-          destinationIndex += 1;
-        }
-        destinationColumn.tasks.splice(destinationIndex, 0, task);
-
-        destinationColumn.tasks.forEach((t, index) => {
-          updateTask({
-            ...t,
-            status: destinationColumn.slug,
-            position: index,
-          });
-        });
-      } else {
-        // A task's status is a column slug. The column id is only the
-        // droppable identity here, and the two are interchangeable only
-        // because the tasks endpoint happens to return `id: column.slug`.
-        task.status = destinationColumn.slug;
-        const destinationIndex =
-          overId === destinationColumn.id
-            ? destinationColumn.tasks.length
-            : destinationColumn.tasks.findIndex((t) => t.id === overId) + 1;
-
-        destinationColumn.tasks.splice(destinationIndex, 0, task);
-
-        destinationColumn.tasks.forEach((t, index) => {
-          updateTask({
-            ...t,
-            status: destinationColumn.slug,
-            position: index,
-          });
-        });
-
-        sourceColumn.tasks.forEach((t, index) => {
-          updateTask({
-            ...t,
-            position: index,
-          });
-        });
-      }
-    });
-
-    setProject(updatedProject);
-  };
-
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
     setActiveId(null);
     setOverColumnId(null);
-    if (over) moveTask(active.id.toString(), over.id.toString());
+    if (over) commitMove(active.id.toString(), over.id.toString());
   };
 
   const toggleSection = useCallback((sectionId: string) => {
@@ -229,7 +164,7 @@ function ListView({
     project,
     enabled: activeId === null,
     canMove: !disableDragDrop,
-    onMove: moveTask,
+    onMove: commitMove,
     onToggleGroup: toggleSection,
     onToggleAllGroups: toggleAllSections,
   });
@@ -248,38 +183,44 @@ function ListView({
       )
         return;
       setColumnToArchive(column.id);
-      setIsArchiveModalOpen(true);
     },
     [disableCollectionActions],
   );
 
-  const handleConfirmArchive = () => {
+  const handleConfirmArchive = async () => {
     if (disableCollectionActions || !archiveColumn?.isFinal) return;
 
-    const updatedProject = produce(project, (draft) => {
-      const archivedColumn = draft?.columns?.find(
-        (col) => col.id === columnToArchive,
-      );
-      if (!archivedColumn) return;
+    const tasks = archiveColumn.tasks;
+    if (tasks.length === 0) return;
 
-      for (const task of archivedColumn.tasks) {
-        updateTask({
-          ...task,
-          status: "archived",
-        });
-      }
-
-      archivedColumn.tasks = [];
+    const outcome = await updateCollection(tasks, "archived", {
+      success: (count) => t("tasks:archive.success", { count }),
+      error: t("tasks:archive.error"),
+      icon: ArchiveIcon,
     });
+    if (!outcome) return;
+    const { updated } = outcome;
 
-    setProject(updatedProject);
-    toast.success(
-      t("tasks:archive.success", { count: archiveColumn.tasks.length }),
-      { icon: ArchiveIcon },
+    if (updated.length > 0) {
+      const archivedIds = new Set(updated.map((task) => task.id));
+      const current = useProjectStore.getState().project ?? project;
+      const updatedProject = produce(current, (draft) => {
+        const archivedColumn = draft?.columns?.find(
+          (col) => col.id === columnToArchive,
+        );
+        if (!archivedColumn) return;
+
+        archivedColumn.tasks = archivedColumn.tasks.filter(
+          (task) => !archivedIds.has(task.id),
+        );
+      });
+
+      setProject(updatedProject);
+    }
+
+    setColumnToArchive((current) =>
+      current === archiveColumn.id ? null : current,
     );
-
-    setIsArchiveModalOpen(false);
-    setColumnToArchive(null);
   };
 
   if (!project?.columns) {
@@ -363,12 +304,12 @@ function ListView({
         status={activeColumn ?? "done"}
       />
       <ArchiveTasksModal
-        open={isArchiveModalOpen}
+        open={columnToArchive !== null}
         onClose={() => {
-          setIsArchiveModalOpen(false);
           setColumnToArchive(null);
         }}
         disabled={disableCollectionActions}
+        pending={isUpdating}
         onConfirm={handleConfirmArchive}
         taskCount={archiveColumn?.tasks.length ?? 0}
       />

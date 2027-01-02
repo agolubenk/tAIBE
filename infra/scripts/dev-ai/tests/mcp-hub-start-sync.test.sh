@@ -10,7 +10,15 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 HUB_SH="$(cd "$HERE/.." && pwd)/mcp-hub.sh"
 ROOT="$(cd "$HERE/../../../.." && pwd)"
-TMP="$(mktemp -d "${TMPDIR:-/tmp}/mcp-hub-start-sync.XXXXXX")"
+# Обслуживаемая копия: из связанного worktree хаб собирает конфиг по основной папке репо (SERVE_ROOT в mcp-hub.sh).
+SERVE_ROOT="$ROOT"
+if [ -f "$ROOT/.git" ]; then
+  main="$(sed -n 's|^gitdir: \(.*\)/\.git/worktrees/.*|\1|p' "$ROOT/.git" 2>/dev/null || true)"
+  [ -n "$main" ] && [ -d "$main" ] && SERVE_ROOT="$main"
+fi
+# TMPDIR на macOS кончается слэшем: путь вида .../T//mcp-... не равен тому, что хаб пишет в живой конфиг.
+TMP_BASE="${TMPDIR:-/tmp}"
+TMP="$(mktemp -d "${TMP_BASE%/}/mcp-hub-start-sync.XXXXXX")"
 trap 'rm -rf "$TMP"' EXIT
 fail() { echo "mcp-hub-start-sync: $*" >&2; exit 1; }
 
@@ -34,7 +42,7 @@ run_start() {
 # Живой конфиг совпадает с шаблоном, собранным для хоста $TMP/host.
 assert_synced() {
   python3 -I "$ROOT/infra/mcp-hub/render_config.py" render --template "$ROOT/infra/mcp-hub/mcp.json" \
-    --connectors "$TMP/config/connectors.enabled" --host-root "$TMP/host" --serve-root "$ROOT" >"$TMP/want.json"
+    --connectors "$TMP/config/connectors.enabled" --host-root "$TMP/host" --serve-root "$SERVE_ROOT" >"$TMP/want.json"
   python3 - "$TMP/want.json" "$TMP/config/mcp.json" <<'PY' || fail "живой конфиг не из шаблона: $(cat "$TMP/start.out")"
 import json, sys
 want, live = (json.load(open(p, encoding="utf-8")) for p in sys.argv[1:3])

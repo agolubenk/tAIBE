@@ -29,6 +29,17 @@ export type ImportTask = {
   userId?: string | null;
 };
 
+function invalidDateError(
+  value: string | null | undefined,
+  field: "startDate" | "dueDate",
+): string | null {
+  if (!value) return null;
+  if (Number.isNaN(new Date(value).getTime())) {
+    return `Invalid ${field} value "${value}"`;
+  }
+  return null;
+}
+
 async function importTasks(
   projectId: string,
   tasksToImport: ImportTask[],
@@ -74,6 +85,14 @@ async function importTasks(
         error: memberIds.has(assigneeId) ? NO_PROJECT_ACCESS : NOT_ASSIGNABLE,
         task: taskData,
       });
+      continue;
+    }
+
+    const invalidDate =
+      invalidDateError(taskData.startDate, "startDate") ??
+      invalidDateError(taskData.dueDate, "dueDate");
+    if (invalidDate) {
+      results.push({ success: false, error: invalidDate, task: taskData });
       continue;
     }
 
@@ -161,9 +180,10 @@ async function importTasks(
       if (error instanceof HTTPException) {
         throw error;
       }
+      console.error("[Import tasks] Failed to create task:", error);
       results.push({
         success: false,
-        error: error instanceof Error ? error.message : "Unknown error",
+        error: "Failed to create task",
         task: taskData,
       });
     }

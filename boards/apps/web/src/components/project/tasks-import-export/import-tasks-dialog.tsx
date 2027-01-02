@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Loader2, Upload, UploadIcon } from "lucide-react";
-import { type ChangeEvent, type DragEvent, useRef } from "react";
+import { type ChangeEvent, type DragEvent, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   isJsonFile,
@@ -48,9 +48,16 @@ export function ImportTasksDialog({
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const importingRef = useRef(false);
+  const [isImporting, setIsImporting] = useState(false);
   const { mutateAsync: importTasks, isPending } = useImportTasks();
 
   const importFile = async (file: File) => {
+    if (importingRef.current) return;
+    importingRef.current = true;
+    setIsImporting(true);
+
+    let loadingToast: string | undefined;
     try {
       const tasks = parseTasksImport(await file.text());
 
@@ -59,14 +66,14 @@ export function ImportTasksDialog({
         return;
       }
 
-      toast.loading(t("settings:tasksImportExport.importing"));
+      loadingToast = toast.loading(t("settings:tasksImportExport.importing"));
 
       const result = await importTasks({ projectId, tasks });
 
       queryClient.invalidateQueries({ queryKey: ["project", projectId] });
 
       onOpenChange(false);
-      toast.dismiss();
+      toast.dismiss(loadingToast);
       toast.success(
         t("settings:tasksImportExport.importSuccess", {
           count: result.results.successful,
@@ -82,9 +89,12 @@ export function ImportTasksDialog({
         );
       }
     } catch (error) {
-      toast.dismiss();
+      if (loadingToast) toast.dismiss(loadingToast);
       toast.error(t("settings:tasksImportExport.importError"));
       console.error(error);
+    } finally {
+      importingRef.current = false;
+      setIsImporting(false);
     }
   };
 
@@ -94,8 +104,13 @@ export function ImportTasksDialog({
     if (file) void importFile(file);
   };
 
+  const isBusy = isImporting || isPending;
+
   const handleDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
+
+    if (importingRef.current) return;
+
     const file = event.dataTransfer.files[0];
 
     if (!file) {
@@ -132,7 +147,11 @@ export function ImportTasksDialog({
             </pre>
           </div>
           <div
-            className="flex flex-col items-center gap-3 rounded-lg border border-border bg-muted/30 px-6 py-8 text-center transition-colors hover:border-ring"
+            aria-busy={isBusy}
+            className={`flex flex-col items-center gap-3 rounded-lg border border-border bg-muted/30 px-6 py-8 text-center transition-colors ${
+              isBusy ? "opacity-50" : "hover:border-ring"
+            }`}
+            // Stays a drop target while busy: otherwise the browser opens the file itself.
             onDrop={handleDrop}
             onDragOver={(event) => event.preventDefault()}
           >
@@ -148,9 +167,9 @@ export function ImportTasksDialog({
               variant="outline"
               size="sm"
               onClick={() => fileInputRef.current?.click()}
-              disabled={isPending}
+              disabled={isBusy}
             >
-              {isPending ? <Loader2 className="animate-spin" /> : null}
+              {isBusy ? <Loader2 className="animate-spin" /> : null}
               {t("settings:tasksImportExport.selectFile")}
             </Button>
             <input

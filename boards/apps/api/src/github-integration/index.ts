@@ -423,7 +423,7 @@ export async function handleGithubWebhookRoute(c: Context) {
   );
 
   if (!result.success) {
-    return c.json({ error: result.error }, 400);
+    return c.json({ error: result.error }, result.status ?? 400);
   }
 
   return c.json({ status: "success" });

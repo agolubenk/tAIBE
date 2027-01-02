@@ -1,10 +1,7 @@
 import { Option, Result } from "effect";
-import type {
-  ProjectRecord,
-  ProjectUpdateBody,
-} from "../api/project-writes.js";
+import type { ProjectUpdateBody } from "../api/project-writes.js";
 import { InvalidArgument } from "../errors/errors.js";
-import { DEFAULT_PROJECT_ICON, matchProjectIcon } from "./project-icons.js";
+import { matchProjectIcon } from "./project-icons.js";
 import { validateProjectKey } from "./project-key.js";
 
 export type ProjectEdits = {
@@ -79,17 +76,17 @@ export function parseProjectEdits(
   return Result.succeed(edits);
 }
 
-export function buildProjectUpdate(
-  current: ProjectRecord,
-  edits: ProjectEdits,
-): ProjectUpdateBody {
-  return {
-    name: edits.name ?? current.name,
-    icon: edits.icon ?? current.icon ?? DEFAULT_PROJECT_ICON,
-    slug: edits.key ?? current.slug,
-    description: edits.description ?? current.description ?? "",
-    isPublic: edits.isPublic ?? current.isPublic ?? false,
-  };
+// The API publishes a project only in a request of its own (TB-368), so
+// --public goes out after the other edits.
+export function buildProjectUpdates({
+  key,
+  ...edits
+}: ProjectEdits): [ProjectUpdateBody, ...ProjectUpdateBody[]] {
+  const body = key === undefined ? edits : { ...edits, slug: key };
+  const { isPublic, ...details } = body;
+  return isPublic && Object.keys(details).length > 0
+    ? [details, { isPublic }]
+    : [body];
 }
 
 export function describeEdits(edits: ProjectEdits): string {

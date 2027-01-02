@@ -62,9 +62,12 @@
 					"properties": {
 						"toggleSidebar": {
 							"type": "string"
+						},
+						"toggleTheme": {
+							"type": "string"
 						}
 					},
-					"required": ["toggleSidebar"]
+					"required": ["toggleSidebar", "toggleTheme"]
 				},
 				"sidebar": {
 					"type": "object",
@@ -1730,6 +1733,12 @@
 								"projectValue_other": {
 									"type": "string"
 								},
+								"projectFailed": {
+									"type": "string"
+								},
+								"tasksCreated": {
+									"type": "string"
+								},
 								"invitations": {
 									"type": "string"
 								},
@@ -1761,6 +1770,8 @@
 								"description",
 								"workspace",
 								"project",
+								"projectFailed",
+								"tasksCreated",
 								"invitations",
 								"open"
 							]
@@ -13280,6 +13291,9 @@
 						"titlePlaceholder": {
 							"type": "string"
 						},
+						"titleSaveFailed": {
+							"type": "string"
+						},
 						"addDescription": {
 							"type": "string"
 						},
@@ -13714,6 +13728,7 @@
 						"noActivity",
 						"openInFullPage",
 						"titlePlaceholder",
+						"titleSaveFailed",
 						"addDescription",
 						"editor"
 					]
@@ -14183,6 +14198,9 @@
 						"moveAllSuccess_other": {
 							"type": "string"
 						},
+						"moveAllError": {
+							"type": "string"
+						},
 						"plan": {
 							"type": "string"
 						},
@@ -14231,6 +14249,7 @@
 					"required": [
 						"pageTitle",
 						"noTasksToMove",
+						"moveAllError",
 						"plan",
 						"moveAllTooltip",
 						"moveAll",
@@ -14611,6 +14630,9 @@
 						"success_other": {
 							"type": "string"
 						},
+						"error": {
+							"type": "string"
+						},
 						"confirmTitle_one": {
 							"type": "string"
 						},
@@ -14633,7 +14655,7 @@
 							"type": "string"
 						}
 					},
-					"required": ["confirmDescription"]
+					"required": ["error", "confirmDescription"]
 				},
 				"listView": {
 					"type": "object",
@@ -14912,6 +14934,9 @@
 						"deleteError": {
 							"type": "string"
 						},
+						"deletePartial": {
+							"type": "string"
+						},
 						"archive": {
 							"type": "string"
 						},
@@ -15071,6 +15096,7 @@
 						"delete",
 						"deleteConfirmDescription",
 						"deleteError",
+						"deletePartial",
 						"archive",
 						"archiveError",
 						"updateError",
@@ -20004,6 +20030,9 @@
 				"readOnly": {
 					"type": "string"
 				},
+				"emptyColumn": {
+					"type": "string"
+				},
 				"error": {
 					"type": "object",
 					"additionalProperties": false,
@@ -20122,6 +20151,7 @@
 				"pageTitle",
 				"badge",
 				"readOnly",
+				"emptyColumn",
 				"error",
 				"taskCard",
 				"taskDetail",

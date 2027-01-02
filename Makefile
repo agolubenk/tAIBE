@@ -122,7 +122,10 @@ check-infra:
 	@cd infra/ops-console/agent && for t in test_*.py; do python3 "$$t" || exit 1; done
 	python3 -I infra/scripts/misc/test_done_index.py
 	python3 -I infra/scripts/dev/test_merged_branches.py
+	python3 -I infra/scripts/dev-ai/tests/test_mcp_hub_stale.py
 	bash infra/scripts/dev-ai/tests/fix-gate.test.sh
+	bash infra/scripts/dev-ai/tests/mcp-hub-start-sync.test.sh
+	bash infra/scripts/dev-ai/tests/mcp-hub-upgrade.test.sh
 	python3 -I infra/agent-bridge/ab-back/test_server.py
 	@if python3 -c "import shutil,sys; sys.exit(0 if shutil.which('go') else 1)"; then cd infra/agent-bridge/ab-pty && go test ./...; else echo "check-infra: go не установлен — тесты ab-pty пропущены (CI их гоняет)"; fi
 	python3 infra/scripts/misc/done-index.py --check

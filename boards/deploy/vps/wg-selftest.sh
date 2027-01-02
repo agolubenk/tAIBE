@@ -124,6 +124,17 @@ EOF
 }
 # phone was added in full mode: it is a full-tunnel peer and stays away from the host.
 grep -qx "phone 10.77.0.3" /etc/wireguard/t-boards-restricted || fail "wg-setup.sh full: $k2 is not restricted (OPS-85)"
+# OPS-157: метка занята другим ключом — отказ; запрет привязан к адресу пира, а не к метке.
+k3=CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC=
+if bash /kit/wg-setup.sh "$k3" phone split >/tmp/out 2>&1; then
+  fail "wg-setup.sh accepted label phone with a new key (OPS-157)"
+fi
+grep -q "СТОП" /tmp/out || fail "busy label: no reason given"
+grep -qx "phone 10.77.0.3" /etc/wireguard/t-boards-restricted || fail "busy label dropped the peer restriction (OPS-157)"
+[ "$(grep -c "^\[Peer\]" /etc/wireguard/wg0.conf)" = 2 ] || fail "busy label added a peer"
+setup "$k2" renamed split
+grep -q " 10.77.0.3$" /etc/wireguard/t-boards-restricted && fail "split re-run did not lift the restriction by address (OPS-157)"
+setup "$k2" phone full
 iptables -S TB-WG | tail -n +2 >/tmp/chain
 chain 10.77.0.2 37702 10.77.0.3 | diff - /tmp/chain || fail "forwarding chain differs"
 # install.sh warns while the rules disagree with .env or with the app address; its own check runs here.
@@ -289,6 +300,26 @@ backups="$(ls /etc/wireguard | grep -c "^wg0.conf.bak-" || true)"
 ls /etc/wireguard | grep -q "^wg0.conf.bak-20200101-00000[123]$" && fail "oldest backups kept"
 echo "ok: wg-issue.sh PresharedKey in peer and profile, others untouched, three backups"
 
+# OPS-161: revoke takes the device address out of WG_MAC_SSH_FROM and rebuilds the
+# rules; the next device gets that address again and must not inherit SSH to the Mac.
+mkdir -p /opt/t-boards
+issue sshbox split
+ssh_ip="$(sed -n "s/^Address = \(.*\)\/32$/\1/p" /tmp/conf)"
+printf "WG_MAC_SSH_FROM=%s\n" "$ssh_ip" >/opt/t-boards/.env
+bash /kit/wg-setup.sh --rules >/tmp/out 2>&1 </dev/null || { cat /tmp/out; fail "wg-setup.sh --rules for the SSH address"; }
+iptables -S TB-WG | grep -qF -- "-s $ssh_ip/32 -d 10.77.0.2/32 -i wg0 -o wg0 -p tcp -m tcp --dport 22 -j ACCEPT" ||
+  fail "SSH admission for $ssh_ip missing before the revoke"
+bash /kit/wg-issue.sh --revoke sshbox >/tmp/out 2>&1 </dev/null || { cat /tmp/out; fail "revoke sshbox"; }
+grep -qF "$ssh_ip" /opt/t-boards/.env && fail "revoke kept $ssh_ip in WG_MAC_SSH_FROM"
+iptables -S TB-WG | grep -- "--dport 22" | grep -qF -- "-s $ssh_ip/32" &&
+  fail "revoke left the SSH ACCEPT for $ssh_ip"
+issue successor split
+[ "$(sed -n "s/^Address = \(.*\)\/32$/\1/p" /tmp/conf)" = "$ssh_ip" ] || fail "successor did not take the revoked address $ssh_ip"
+iptables -S TB-WG | grep -- "--dport 22" | grep -qF -- "-s $ssh_ip/32" &&
+  fail "the successor at $ssh_ip inherited SSH to the Mac"
+rm -r /opt/t-boards
+echo "ok: revoke drops the address from WG_MAC_SSH_FROM and the rules, the successor at the same address gets no SSH"
+
 # Backups: a re-run that changes nothing keeps the last real state; edits within one
 # second or after the clock went back keep the newest three; both scripts share one backup().
 sed -n "/^backup() {/,/^}/p" /kit/wg-setup.sh >/tmp/backup.setup
@@ -381,6 +412,21 @@ rm /etc/wireguard/wg0.conf.bak-psk.peer
 [ -z "$(psk_of mac)" ] || fail "rollback from bak-psk did not restore the mac peer"
 echo "ok: wg-psk.sh waits for the lock, sets and removes one peer live, refuses bad input and keeps the backup of a failed run"
 
+# OPS-157: a full device re-run under another name keeps its own name in the ban list, so a
+# new device that takes that name, and its revoke, leave the ban of the first one alone.
+banned() {
+  grep -qx "phone 10.77.0.3" /etc/wireguard/t-boards-restricted || fail "$1: phone left the ban list"
+  iptables -C TB-WG -s 10.77.0.3/32 -i wg0 -j DROP || fail "$1: no DROP for phone"
+}
+setup "$k2" tablet full
+grep -q "записано как «phone»" /tmp/out || fail "re-run under another name: not reported"
+banned "re-run under another name"
+issue tablet internal
+banned "new device with that name"
+bash /kit/wg-issue.sh --revoke tablet >/dev/null 2>&1 </dev/null || fail "revoke the new tablet"
+banned "revoke of the new device"
+echo "ok: the ban follows the peer address through renames, issue and revoke"
+
 # wg0 from the first kit: redirect for any destination, rules inline.
 /stub/systemctl stop
 cat >/etc/wireguard/wg0.conf <<"EOF"
@@ -412,5 +458,53 @@ echo "ok: first-kit wg0 upgraded, mac kept without a new key, phone added as 10.
 left="$(iptables-save | grep -c -E "TB-WG|10\.77\.0" || true)"
 [ "$left" = 0 ] || { iptables-save | grep -E "TB-WG|10\.77\.0"; fail "rules left after down: $left"; }
 echo "ok: down removes every rule"
+
+# Подставной iptables отказывает на DROP internet-профиля (OPS-160): wg-setup.sh
+# обязан упасть с названием правила, а не молча оставить цепочку без запрета.
+real_ipt="$(command -v iptables)"
+mkdir -p /failbin
+cat >/failbin/iptables <<EOF
+#!/bin/sh
+case " \$* " in
+  *" -A TB-WG-IN "*" -j DROP "*) echo "iptables: simulated failure" >&2; exit 1 ;;
+esac
+exec $real_ipt "\$@"
+EOF
+chmod +x /failbin/iptables
+k3=CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC=
+if PATH="/failbin:$PATH" bash /kit/wg-setup.sh "$k3" blocked full >/tmp/out 2>&1 </dev/null; then
+  cat /tmp/out; fail "wg-setup.sh passed with a failed DROP rule"
+fi
+grep -q "СТОП: правило не добавилось: iptables -A TB-WG-IN .* -j DROP" /tmp/out || { cat /tmp/out; fail "wg-setup.sh did not name the failed rule"; }
+grep -q "правила туннеля не применились" /tmp/out || fail "wg-setup.sh did not report failed rules"
+grep -q "systemctl stop wg-quick@wg0" /tmp/out && fail "wg-setup.sh calls a tunnel that is down open"
+echo "ok: a failed DROP rule stops wg-setup.sh and names the rule"
+
+# The same failure while wg0 is up: the tunnel works without the denial, so the message says how to close it.
+/stub/systemctl start
+ip link show wg0 >/dev/null 2>&1 || fail "wg0 is down, the open tunnel case is not covered"
+if PATH="/failbin:$PATH" bash /kit/wg-setup.sh "$k3" blocked full >/tmp/out 2>&1 </dev/null; then
+  cat /tmp/out; fail "wg-setup.sh passed with a failed DROP rule on a running tunnel"
+fi
+grep -q "systemctl stop wg-quick@wg0" /tmp/out || { cat /tmp/out; fail "wg-setup.sh did not say how to close the open tunnel"; }
+/stub/systemctl stop
+echo "ok: a failed DROP rule on a running tunnel tells how to close it"
+
+# Занятая блокировка xtables (код 4 без -w) не должна валить настоящие правила.
+mkdir -p /waitbin
+cat >/waitbin/iptables <<EOF
+#!/bin/sh
+case " \$* " in
+  *" -w "*) ;;
+  *) echo "iptables: xtables lock busy" >&2; exit 4 ;;
+esac
+exec $real_ipt "\$@"
+EOF
+chmod +x /waitbin/iptables
+k4=DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD=
+if ! PATH="/waitbin:$PATH" bash /kit/wg-setup.sh "$k4" waiter full >/tmp/out 2>&1 </dev/null; then
+  cat /tmp/out; fail "wg-setup.sh fails while the xtables lock is busy"
+fi
+echo "ok: iptables rules wait for the xtables lock with -w"
 echo "wg-selftest: all checks passed"
 '

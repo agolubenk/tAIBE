@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { getColumnIcon } from "@/lib/column";
 import type { ProjectWithTasks } from "@/types/project";
 import type Task from "@/types/task";
@@ -12,6 +13,7 @@ export function PublicKanbanView({
   project,
   onTaskClick,
 }: PublicKanbanViewProps) {
+  const { t } = useTranslation();
   const columns = project.columns ?? [];
 
   return (
@@ -60,7 +62,9 @@ export function PublicKanbanView({
                           column.icon,
                         )}
                       </div>
-                      No tasks in {column.name.toLowerCase()}
+                      {t("publicProject:emptyColumn", {
+                        column: column.name,
+                      })}
                     </div>
                   )}
                 </div>

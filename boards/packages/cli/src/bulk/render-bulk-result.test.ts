@@ -48,6 +48,12 @@ describe("bulkHeadline", () => {
     expect(bulkHeadline({ kind: "delete" }, 3, 3).text).toBe("Deleted 3 tasks");
   });
 
+  it("treats prototype keys as an unknown priority, not as a label", () => {
+    expect(
+      bulkHeadline({ kind: "priority", priority: "constructor" }, 2, 2).text,
+    ).toBe("Cleared the priority on 2 tasks");
+  });
+
   it("counts label changes that did not apply", () => {
     expect(bulkHeadline({ kind: "addLabel", labelName: "Bug" }, 3, 2)).toEqual({
       text: "Added Bug to 2 tasks",

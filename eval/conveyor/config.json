@@ -15,7 +15,7 @@
     "machine_id": "machine_01MAM2F95AHBJP8QMB3B71EKWK"
   },
   "limits": {
-    "local": 12,
+    "local": 3,
     "cloud": 36,
     "spawn_per_tick": 12,
     "cloud_machine_size": "medium"
@@ -47,6 +47,9 @@
       "max_parallel": 2,
       "max_diff_chars": 150000
     }
+  },
+  "rework": {
+    "max_rounds": 2
   },
   "leaves": {
     "available": false,
@@ -144,7 +147,7 @@
     "max_age_hours": 6,
     "batch": 40,
     "worktree_root": "~/.capy/worktrees",
-    "max_worktrees": 10
+    "max_worktrees": 5
   },
   "merge_train": {
     "health_every": 5,

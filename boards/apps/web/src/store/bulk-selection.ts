@@ -13,6 +13,7 @@ interface BulkSelectionState {
   setSelectionAnchor: (taskId: string) => void;
   selectRange: (taskId: string) => void;
   clearSelection: () => void;
+  setSelection: (taskIds: string[]) => void;
   selectAll: () => void;
   selectTasks: (taskIds: string[]) => void;
   setAvailableTasks: (taskIds: string[]) => void;
@@ -86,6 +87,13 @@ const useBulkSelectionStore = create<BulkSelectionState>((set, get) => ({
       selectionAnchorId: null,
     }),
 
+  setSelection: (taskIds: string[]) =>
+    set({
+      selectedTaskIds: new Set(taskIds),
+      isSelectMode: taskIds.length > 0,
+      selectionAnchorId: null,
+    }),
+
   selectAll: () =>
     set((state) => ({
       selectedTaskIds: new Set(state.availableTaskIds),
@@ -100,12 +108,23 @@ const useBulkSelectionStore = create<BulkSelectionState>((set, get) => ({
     })),
 
   setAvailableTasks: (taskIds: string[]) =>
-    set((state) => ({
-      availableTaskIds: taskIds,
-      selectionAnchorId: taskIds.includes(state.selectionAnchorId ?? "")
-        ? state.selectionAnchorId
-        : null,
-    })),
+    set((state) => {
+      const available = new Set(taskIds);
+      const selectedTaskIds = new Set(
+        [...state.selectedTaskIds].filter((id) => available.has(id)),
+      );
+      return {
+        availableTaskIds: taskIds,
+        selectedTaskIds,
+        isSelectMode: selectedTaskIds.size > 0,
+        selectionAnchorId: available.has(state.selectionAnchorId ?? "")
+          ? state.selectionAnchorId
+          : null,
+        focusedTaskId: available.has(state.focusedTaskId ?? "")
+          ? state.focusedTaskId
+          : null,
+      };
+    }),
 
   getSelectedCount: () => {
     const { selectedTaskIds } = get();

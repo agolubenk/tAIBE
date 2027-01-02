@@ -147,7 +147,8 @@ S5 — влит (`forge/quota`); S4 — влит (`forge/mcp`); S6 — влит 
   `last_error`); индексы `(status, next_attempt_at)`.
 - **Подписчики** — `subscribers.json` (`subscribers.example.json`): `name` (уникальный `[A-Za-z0-9_.-]{1,64}`),
   `url` (http/https), `kinds`, `project` (`group/project` или `*`), опционально `secret_env` — имя переменной с
-  HMAC-секретом (не задана — загрузка отклоняется). Секреты — только в окружении.
+  HMAC-секретом и `auth_env` — имя переменной с Bearer-токеном для `Authorization` (не задана — загрузка
+  отклоняется). Секреты — только в окружении.
 - **Доставка** (`Bus.run_due`, CLI `run [--once] [--interval]`): пачка due-доставок захватывается в одной
   `BEGIN IMMEDIATE`-транзакции (`status='inflight'`, `claimed_at`, `attempts+1`) — два воркера/процесса не шлют
   одно событие дважды; зависшие `inflight` старше `stale_lease` (300 с) возвращаются в очередь. POST JSON

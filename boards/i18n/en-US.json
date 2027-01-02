@@ -13,7 +13,8 @@
 			"filter": "Filter"
 		},
 		"a11y": {
-			"toggleSidebar": "Toggle sidebar"
+			"toggleSidebar": "Toggle sidebar",
+			"toggleTheme": "Toggle theme"
 		},
 		"sidebar": {
 			"title": "Sidebar",
@@ -442,6 +443,8 @@
 				"project": "First project",
 				"projectValue_one": "{{name}}, with {{count}} starter task",
 				"projectValue_other": "{{name}}, with {{count}} starter tasks",
+				"projectFailed": "The project couldn't be created. You can add one inside the workspace.",
+				"tasksCreated": "Starter tasks created: {{created}} of {{total}}.",
 				"invitations": "Invitations",
 				"invitationsValue_one": "Sent to {{count}} person",
 				"invitationsValue_other": "Sent to {{count}} people",
@@ -3243,6 +3246,7 @@
 			"noActivity": "No activity found",
 			"openInFullPage": "Open in full page",
 			"titlePlaceholder": "Click to add a title",
+			"titleSaveFailed": "Title could not be saved",
 			"addDescription": "Add a description...",
 			"editor": {
 				"ariaLabel": "Task description editor",
@@ -3464,6 +3468,7 @@
 			"noTasksToMove": "No planned tasks to move",
 			"moveAllConfirm": "Move all {{count}} planned tasks to To Do?",
 			"moveAllSuccess": "Moved {{count}} tasks to To Do",
+			"moveAllError": "Could not move tasks to To Do",
 			"plan": "Plan",
 			"moveAllTooltip": "Move All Planned to To Do",
 			"moveAll": "Move All",
@@ -3562,6 +3567,7 @@
 		},
 		"archive": {
 			"success": "Archived {{count}} tasks",
+			"error": "Could not archive tasks",
 			"confirmTitle_one": "Archive {{count}} completed task?",
 			"confirmTitle_other": "Archive {{count}} completed tasks?",
 			"confirmDescription": "They leave the board and move to the Archived section of the backlog."
@@ -3623,6 +3629,7 @@
 			"deleteConfirmDescription": "This will permanently remove the selected tasks and all their data. You can't undo this action.",
 			"deleteSuccess": "{{count}} tasks deleted",
 			"deleteError": "Failed to delete tasks",
+			"deletePartial": "{{deleted}} tasks deleted, {{failed}} failed",
 			"archive": "Archive tasks",
 			"archiveSuccess": "{{count}} tasks archived",
 			"archiveError": "Failed to archive tasks",
@@ -4819,6 +4826,7 @@
 		"pageTitle": "Public View",
 		"badge": "Public",
 		"readOnly": "Read-only",
+		"emptyColumn": "No tasks in {{column}}",
 		"error": {
 			"title": "Project Not Found",
 			"description": "This project doesn't exist or is not publicly accessible."

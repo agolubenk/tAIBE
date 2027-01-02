@@ -11,7 +11,12 @@
 
 <!-- Новые записи: ### YYYY-MM (новый месяц — выше предыдущего), запись — одной строкой в конец месяца. -->
 
+### 2027-01
+
+- **OPS-165 — сторож MCP-хаба не ждёт обратный DNS при старте** (2027-01-01 · `a9561915fd` (#1327) · OPS-165) — `session_guard.py` привязывает порт без `getfqdn`; job `hub` на macOS снова зелёный (был красным с 28.12). #bug
+
 ### 2026-12
+- **SE-252 — docs_linkcheck ищет пары кавычек кода в пределах абзаца** (2026-12-31 · `e0c59214f5` (#1315) · SE-252) — одиночная кавычка больше не прячет висячую ссылку из следующих абзацев. #bug
 - **OPS-106 — glm_pr_review.py разделён: разбор диффа и вызовов линз — в glm_review_plan.py** (2026-12-27 · `53990e32f` · OPS-106) — `glm_pr_review.py` 527 → 380 строк: `file_group`, `split_diff`, `plan_parts`, `plan_calls`, `build_prompt`, `Part`, `Call`, `normalize_lenses` вынесены, имена реэкспортируются; dry-run и selftest зелёные. #ai-council
 - **OPS-145 — ai-council: политика keep_alive переопределяется на хосте и проверяется** (2026-12-27 · `967d1273c` · OPS-145) — `AICOUNCIL_KEEP_ALIVE_ACTIVE` поверх `models.keep_alive_active` (`ollama.keep_alive_value`): `0`/`-1`/длительности, опечатка вроде `0min` — дефолт 10m, а не 5m Ollama; раздел 33 `selftest_keep_alive.py`. #ai-council
 - **OPS-91 — llm-gateway: общий GLM отдаёт только бесплатные модели** (2026-12-27 · `b25cb3f3b` (#940) · OPS-91) — `GLM_MODELS_GENERAL` фильтруется по `GLM_GENERAL_FREE`: платные модели в общий ключ не попадают, при пустом списке в лог идёт предупреждение. #llm-gateway
@@ -73,6 +78,7 @@
 - **OPS-126 — GLM-инстанс headroom :8788 опрашивал api.anthropic.com ключом Z.AI** (2026-12-28 · `66440577a5` (#1093) · OPS-126) — `glm-code` и `glm-headroom` перенесены в репозиторий (`eval/tools/glm_code.sh`, `infra/glm-proxy/glm-headroom.sh`) и ставятся `dev_power.py install`; `glm-headroom` больше не поднимает headroom :8788, `glm-code` не принимает `GLM_CODE_BASE_URL` на :8787 с настоящим ключом, в общий headroom GLM идёт с плейсхолдером `sk-ant-api-glm-…` (трекер подписки его пропускает); живой :8788 остановлен, ротация ключа Z.AI (`~/.local/bin/zai-key-rotate`) — решение владельца. #infra
 
 - **IDEA-65 — канареечные PII-маркеры в staging: проверка утечек к провайдеру** (2026-12-30 · `30cbed6b68` (#1102) · IDEA-65) — синтетические маркеры (e-mail, телефон, карта с верной Луном) в `boards/packages/redact/fixtures/pii-canary.json`; `infra/checks/pii_canary.py` в checks CI прогоняет их по всем Python-путям к внешней модели — local-leaves, ai-council, swarm — и падает на любом пропуске (3 пути, 9 проверок, 0 утечек); `boards/packages/redact` маскирует e-mail, телефон и карту, staging-тест `notebook-chat.test.ts` проверяет, что в промпт провайдеру не уходит ни один маркер. #security #infra
+- **FORGE-8 — gh-шим не отдаёт PAT по редиректу** (2026-12-30 · `1f58d738e2` (#1246) · FORGE-8) — `forge/gh_shim`: клиент GitLab не следует за редиректами (раньше `PRIVATE-TOKEN` уходил чужому хосту); head SHA берётся из `diff_refs`, `--body` попадает в сообщение мёржа. #bug #security
 
 ### 2026-11
 

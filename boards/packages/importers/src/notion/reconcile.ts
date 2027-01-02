@@ -61,8 +61,8 @@ export function reconcile(
   }
 
   const sourceIds = new Set(sourcePages.map((page) => page.id));
-  const byStatus: Record<string, ReconcileSide> = {};
-  const byType: Record<string, ReconcileSide> = {};
+  const byStatus = new Map<string, ReconcileSide>();
+  const byType = new Map<string, ReconcileSide>();
   const discrepancies: ReconcileDiscrepancy[] = [];
 
   for (const page of sourcePages) {
@@ -120,8 +120,8 @@ export function reconcile(
 
   return {
     totals: { source: sourcePages.length, imported: importedByPageId.size },
-    byStatus,
-    byType,
+    byStatus: Object.fromEntries(byStatus),
+    byType: Object.fromEntries(byType),
     discrepancies,
   };
 }
@@ -136,10 +136,14 @@ function typeOfTask(task: ImportedTask): string {
 }
 
 function bump(
-  table: Record<string, ReconcileSide>,
+  table: Map<string, ReconcileSide>,
   key: string,
   side: keyof ReconcileSide,
 ): void {
-  const entry = (table[key] ??= { source: 0, imported: 0 });
+  let entry = table.get(key);
+  if (!entry) {
+    entry = { source: 0, imported: 0 };
+    table.set(key, entry);
+  }
   entry[side] += 1;
 }

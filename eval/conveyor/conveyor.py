@@ -16,7 +16,7 @@
 
 Один тик: снять завершённые потоки → проверить PR → GLM-ревью, если Mac и квота позволяют → синхронизация
 источников (открытые карточки t-boards всех проектов + аудит модулей) → досыпка работников в свободные слоты
-(до 12 на этом Mac, device-потоки Capy; до 36 в облаке). Когда открытых пунктов не осталось, раунд закрывается
+(до 3 на этом Mac, device-потоки Capy; до 36 в облаке). Когда открытых пунктов не осталось, раунд закрывается
 отчётом в state/cycles/ и начинается следующий — пункты снова проходятся по кругу.
 
 Главный контур разработки — Capy (потоки Capy API). Дополнительный ревьюер — GLM (Z.AI) через
@@ -47,13 +47,21 @@ import resources  # noqa: E402
 import review as review_mod  # noqa: E402
 import sources  # noqa: E402
 from capy import CapyClient, CapyError, api_key, parse_result, pr_number  # noqa: E402
+from lenses import instance_roles, trusted_authors  # noqa: E402
 from store import OPEN_STATUSES, Store, now_iso  # noqa: E402
+
+NERVE = os.path.join(os.path.dirname(HERE), "nerve")
+if NERVE not in sys.path:
+    sys.path.append(NERVE)   # в конец: модули Нерва не подменяют stdlib
+import quorum  # noqa: E402
 
 ROOT = str(Path(HERE).parents[1])
 CONFIG_PATH = os.path.join(HERE, "config.json")
 PR_CHECK_SECONDS = 300
+MAX_CLOSED_PRS = 1   # столько закрытых PR подряд пункт переживает; дальше blocked (SE-254)
 REVIEW_ERROR_COOLDOWN = 600
 REVIEW_ERROR_LIMIT = 3
+REWORK_QUOTE_CHARS = 600
 
 
 def log(msg):
@@ -94,9 +102,11 @@ def _pid_alive(pid):
 
 
 def gh_pr_state(repo, number):
+    """State, head, its checks and the PR comments — verdicts and CI of the current head come from the same call."""
     try:
         out = subprocess.run(
-            ["gh", "pr", "view", str(number), "--repo", repo, "--json", "state,mergeStateStatus"],
+            ["gh", "pr", "view", str(number), "--repo", repo, "--json",
+             "state,mergeStateStatus,headRefOid,statusCheckRollup,comments"],
             capture_output=True, text=True, timeout=45,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -107,6 +117,50 @@ def gh_pr_state(repo, number):
         return json.loads(out.stdout)
     except ValueError:
         return None
+
+
+def check_states(rollup):
+    return [str(c.get("conclusion") or c.get("status") or c.get("state") or "").upper() for c in rollup or []]
+
+
+def failed_checks(rollup):
+    """Names of the checks that concluded red (quorum.CI_FAILED) — the note says what to fix."""
+    out = []
+    for c in rollup or []:
+        state = str(c.get("conclusion") or c.get("status") or c.get("state") or "").upper()
+        if state in quorum.CI_FAILED:
+            out.append(str(c.get("name") or c.get("context") or "?"))
+    return out
+
+
+def changes_on_head(comments, head, lens_roles, team_roles, authors):
+    """{lens: its changes comment} for verdicts on this head — parse_verdict is the Nerve's, not a second parser."""
+    said, quotes = [], {}
+    for c in comments or []:
+        login = str(((c.get("author") or {}).get("login")) or "").lower()
+        if login not in authors:
+            continue
+        verdict = quorum.parse_verdict(c.get("body"), lens_roles, team_roles)
+        if not verdict:
+            continue
+        said.append(verdict)
+        if verdict["verdict"] == "changes":
+            quotes[verdict["lens"]] = str(c.get("body") or "")
+    last = quorum.last_on_head(said, head)
+    return {lens: quotes.get(lens, "") for lens, v in last.items() if v == "changes"}
+
+
+def rework_note(pr_url, head, changes, failed):
+    """The text a rework worker reads: PR ref, the changes quote and the red checks."""
+    ref = pr_ref(pr_url) or str(pr_url or "")
+    lines = ["PR %s, голова %s — вернуть в работу." % (ref, head[:9])]
+    for lens, body in sorted(changes.items()):
+        quote = " ".join(str(body or "").split())[:REWORK_QUOTE_CHARS]
+        lines.append("- changes от линзы «%s» на этой голове: «%s»" % (lens, quote))
+    if failed:
+        lines.append("- красный CI: %s" % ", ".join(failed))
+    lines.append("Правь ветку того же PR %s — второй PR не открывай." % ref)
+    return "\n".join(lines)
 
 
 def open_prs(repo):
@@ -131,34 +185,64 @@ def _fold(text):
     return text.lower().replace("-", "").replace("_", "")
 
 
+# Project keys of the boards: only these make «LETTERS-NUMBER» a card, so UTF-8 or ws-8 is not one.
+CARD_PREFIXES = ("OPS", "OPSP", "TB", "SE", "IDEA", "GL", "FORGE", "HRH")
+CARD_MARKER_RE = re.compile(r"(?<![a-z0-9])card:[ \t]*([a-z]+[-_]?[0-9]+)(?![a-z0-9])", re.I)
+CARD_KEY_RE = re.compile(r"(?<![a-z0-9])(?:%s)[-_]?[0-9]+" % "|".join(CARD_PREFIXES), re.I)
+INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
+MODULE_MARKER_RE = re.compile(r"(?<![a-z0-9_-])module:[a-z0-9]", re.I)
+
+# How strongly a PR belongs to a card; 0 — it does not.
+CLAIM_MENTION, CLAIM_NAME, CLAIM_MARKER = 1, 2, 3
+
+
+def _pr_text(pr, *fields):
+    return " ".join(str(pr.get(field) or "") for field in fields)
+
+
+def card_claim(pr, key):
+    """How the PR claims a card: `card:<key>` marker, then the key in its title or branch, then a mention.
+
+    Markers are exclusive: a PR with markers belongs only to the cards it marks. A marker in `inline code`
+    is a quote (PRs about the conveyor cite other cards' markers), so it counts as a mention. A mention in the body
+    counts only when the PR names no other item itself (a card in its title or branch, a `module:` marker).
+    """
+    token = _fold(key.split(":", 1)[-1])
+    if not token:
+        return 0
+    name = _pr_text(pr, "title", "headRefName")
+    text = _pr_text(pr, "title", "headRefName", "body")
+    markers = {_fold(found) for found in CARD_MARKER_RE.findall(INLINE_CODE_RE.sub(" ", text))}
+    if markers:
+        return CLAIM_MARKER if token in markers else 0
+    pattern = re.compile(r"(?<![a-z0-9])%s(?![0-9])" % re.escape(token))
+    if pattern.search(_fold(name)):
+        return CLAIM_NAME
+    if CARD_KEY_RE.search(name) or MODULE_MARKER_RE.search(text):
+        return 0
+    return CLAIM_MENTION if pattern.search(_fold(text)) else 0
+
+
 def matching_prs(prs, key):
-    """All open PRs whose title, head branch or body names this item key.
+    """All open PRs that belong to this item, the strongest claim first (see `card_claim`).
 
     Card keys match their code with a digit boundary (TB-260 ≠ TB-26); module keys match only the
     explicit `module:<key>` marker, because the bare module word (eval, docs, infra) appears in
     unrelated PRs and would bind/close other items' work. Both keys are compared after folding
     case, dashes and underscores, so `module:owner-queue` matches `module:owner_queue`.
     """
-    if key.startswith("module:"):
-        marker = _fold(key)
-        if marker == "module:":
-            return []
-        pattern = re.compile(r"(?<![a-z0-9])%s(?![a-z0-9])" % re.escape(marker))
-    else:
-        token = _fold(key.split(":", 1)[-1])
-        if not token:
-            return []
-        pattern = re.compile(r"(?<![a-z0-9])%s(?![0-9])" % re.escape(token))
-    found = []
-    for pr in prs or []:
-        text = _fold(" ".join(str(pr.get(field) or "") for field in ("title", "headRefName", "body")))
-        if pattern.search(text):
-            found.append(pr)
-    return found
+    if not key.startswith("module:"):
+        claims = [(card_claim(pr, key), pr) for pr in prs or []]
+        return [pr for claim, pr in sorted(claims, key=lambda pair: -pair[0]) if claim]
+    marker = _fold(key)
+    if marker == "module:":
+        return []
+    pattern = re.compile(r"(?<![a-z0-9])%s(?![a-z0-9])" % re.escape(marker))
+    return [pr for pr in prs or [] if pattern.search(_fold(_pr_text(pr, "title", "headRefName", "body")))]
 
 
 def match_pr(prs, key):
-    """The open PR that names this item key in its title, head branch or body; None when none does."""
+    """The open PR with the strongest claim to this item; None when no PR belongs to it."""
     found = matching_prs(prs, key)
     return found[0] if found else None
 
@@ -175,6 +259,22 @@ def pr_ref(url):
     return "#%d" % number if number else ""
 
 
+def gh_pr_files(repo, number):
+    """Paths changed by a PR (sorted); None when gh refused or is unavailable."""
+    try:
+        out = subprocess.run(
+            ["gh", "pr", "view", str(number), "--repo", repo, "--json", "files",
+             "--jq", ".files[].path"],
+            capture_output=True, text=True, timeout=45,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if out.returncode != 0:
+        return None
+    paths = sorted({line.strip() for line in out.stdout.splitlines() if line.strip()})
+    return paths or None
+
+
 def gh_pr_close(repo, number, comment=None):
     """Close a duplicate PR; False when gh refused or is unavailable."""
     args = ["gh", "pr", "close", str(number), "--repo", repo]
@@ -185,6 +285,30 @@ def gh_pr_close(repo, number, comment=None):
     except (OSError, subprocess.TimeoutExpired):
         return False
     return out.returncode == 0
+
+
+def unsaved_work(thread_dir):
+    """True if a Capy thread dir holds work that exists nowhere else: changes, untracked files, unpushed commits, files
+    outside a git worktree. A failed git call counts as unsaved (SE-266)."""
+    def git_out(repo, *args):
+        out = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=60)
+        if out.returncode != 0:
+            raise OSError(out.stderr.strip()[:200])
+        return out.stdout.strip()
+
+    try:
+        for path in Path(thread_dir).iterdir():
+            if path.name == ".capy-managed.json":
+                continue
+            if not (path / ".git").exists():
+                if not path.is_dir() or any(path.iterdir()):
+                    return True
+            elif (git_out(path, "status", "--porcelain")
+                  or git_out(path, "rev-list", "--count", "HEAD", "--not", "--remotes") != "0"):
+                return True
+    except (OSError, subprocess.TimeoutExpired):
+        return True
+    return False
 
 
 def git_prune(repo_root):
@@ -200,6 +324,12 @@ def _cloud_capacity_error(message):
     """Capy cloud pool is full (128/128 GB RAM) or a cloud machine could not start."""
     low = (message or "").lower()
     return any(part in low for part in ("cloud machine", "couldn't start", "could not start", "128 of 128", "are using"))
+
+
+def _infra_retries_left(cfg, it):
+    """Has this item free infra retries left? Only infra failures spend them; a new round or rework resets them."""
+    max_attempts = int((cfg.get("cycle") or {}).get("max_attempts") or 3)
+    return int(it.get("infra_retries") or 0) < max_attempts
 
 
 def thread_body(cfg, project_id, item, prompt, cycle, attempt, machine, spawn=0):
@@ -361,7 +491,8 @@ class Ticker:
         cycle = int(it.get("cycle") or 1)
         if outcome == "pr" and pr and pr_number(pr):
             self.store.update_item(it["key"], status="pr_open", pr_url=pr, pr_state="open", note=note or None,
-                                   thread_id=None, review_state=None, review_note=None, pr_checked_at=None)
+                                   thread_id=None, review_state=None, review_note=None, rework_note=None,
+                                   pr_checked_at=None)
             self.store.finish_attempt(it["key"], cycle, attempt, "pr", note=note, pr_url=pr)
             self.store.event("item_pr", it["key"], {"pr": pr})
             out["reaped"].append({"item": it["key"], "outcome": "pr", "pr": pr})
@@ -378,14 +509,19 @@ class Ticker:
         else:
             raw_sec = (self.cfg.get("cycle") or {}).get("infra_fail_max_sec")
             infra_sec = float(300 if raw_sec is None else raw_sec)
-            if status == "failed" and elapsed is not None and elapsed <= infra_sec and msg_count <= 5:
-                self._requeue_infra(it, "инфра-сбой потока (failed за %d с, сообщений %d) — попытка не потрачена"
-                                    % (int(elapsed), msg_count), out)
-                return
             why = "поток упал (failed)" if status == "failed" else "поток завершился (%s) без CONVEYOR_RESULT" % status
-            adopted = None if it.get("review_state") == "fail" else match_pr(self._open_pr_list(), it["key"])
+            # A rework worker (GLM fail or a lens/CI return) fixes the PR it already holds: matching that
+            # very PR again would put the item back to pr_open and lose the rework.
+            in_rework = it.get("review_state") == "fail" or bool(it.get("rework_head"))
+            adopted = None if in_rework else match_pr(self._open_pr_list(), it["key"])
             if adopted:
                 self._adopt_pr(it, adopted, out, attempt_outcome="pr", attempt_note="PR найден сверкой")
+                return
+            early = elapsed is not None and elapsed <= infra_sec
+            silent = msg_count == 0 and status in ("idle", "archived")
+            if early and (silent or (status == "failed" and msg_count <= 5)) and _infra_retries_left(self.cfg, it):
+                self._requeue_infra(it, "инфра-сбой потока (%s за %d с, сообщений %d) — попытка не потрачена"
+                                    % (status, int(elapsed), msg_count), out)
                 return
             self._requeue(it, why, out)
 
@@ -410,6 +546,12 @@ class Ticker:
         Only items resting at pr_open are deduplicated: an item in rework (queued/running after a GLM
         fail) still holds the URL of the old PR while its worker's fresh PR is not bound yet, and that
         fresh PR must not be closed as a duplicate. A PR bound to another live item is never closed.
+
+        `module:*` items are never deduplicated: one module audit yields several independent fixes
+        that all name `module:<key>`. A card's extra PR is closed only on an explicit duplicate sign —
+        the same head branch or the exact same set of changed files; otherwise it stays open and the
+        tick records `pr_duplicate_kept`. A PR that only mentions the card key takes no part in closing:
+        it is neither closed nor a reason to close the card's own PR.
         """
         prs = self._open_pr_list()
         if len(prs) < 2:
@@ -423,7 +565,7 @@ class Ticker:
                 attached[number] = other["key"]
         closed = []
         for it in items:
-            if it.get("status") != "pr_open":
+            if it.get("status") != "pr_open" or it["key"].startswith("module:"):
                 continue
             matches = matching_prs(prs, it["key"])
             if len(matches) < 2:
@@ -433,10 +575,21 @@ class Ticker:
                        if p.get("number") and attached.get(p.get("number"), it["key"]) == it["key"]]
             if not numbers:
                 continue
-            keep = linked if linked in numbers else min(numbers)
+            named = [p.get("number") for p in matches
+                     if p.get("number") in numbers and card_claim(p, it["key"]) >= CLAIM_NAME]
+            keep = linked if linked in numbers else min(named or numbers)
+            keep_pr = next(p for p in matches if p.get("number") == keep)
             for pr in matches:
                 number = pr.get("number")
                 if number == keep or number not in numbers:
+                    continue
+                if number not in named or keep not in named:
+                    self.store.event("pr_duplicate_kept", it["key"],
+                                     {"pr": number, "kept": keep, "why": "ключ только упомянут в тексте"})
+                    continue
+                if not self._same_work(repo, keep_pr, pr):
+                    self.store.event("pr_duplicate_kept", it["key"],
+                                     {"pr": number, "kept": keep, "why": "самостоятельный PR"})
                     continue
                 if gh_pr_close(repo, number,
                                "Дубликат PR по пункту %s — оставляем #%s." % (it["key"], keep)):
@@ -445,6 +598,15 @@ class Ticker:
         if closed:
             out["duplicate_prs_closed"] = closed
         return closed
+
+    @staticmethod
+    def _same_work(repo, keep_pr, pr):
+        branch = str(keep_pr.get("headRefName") or "")
+        if branch and branch == str(pr.get("headRefName") or ""):
+            return True
+        keep_files = gh_pr_files(repo, keep_pr.get("number"))
+        files = gh_pr_files(repo, pr.get("number"))
+        return bool(keep_files) and keep_files == files
 
     def _archive_thread(self, it):
         """Close a worker thread that has finished: its outcome is in the store, the chat is no longer needed."""
@@ -467,7 +629,9 @@ class Ticker:
         """Infrastructure failure (cloud machine could not start, VM died early) does not consume an attempt."""
         attempt = int(it.get("attempts") or 0)
         cycle = int(it.get("cycle") or 1)
-        self.store.update_item(it["key"], status="queued", attempts=max(0, attempt - 1), note=note, thread_id=None)
+        retries = int(it.get("infra_retries") or 0) + 1
+        self.store.update_item(it["key"], status="queued", attempts=max(0, attempt - 1), infra_retries=retries,
+                               note=note, thread_id=None)
         self.store.finish_attempt(it["key"], cycle, attempt, "infra_retry", note=note)
         self.store.event("item_infra_retry", it["key"], {"note": note})
         out["reaped"].append({"item": it["key"], "outcome": "infra_retry", "note": note})
@@ -520,12 +684,65 @@ class Ticker:
                     except Exception as err:  # noqa: BLE001 — a boards outage must not break the tick
                         out["errors"].append("карточка %s: %s" % (it["key"], err))
             elif value == "CLOSED":
-                self.store.update_item(it["key"], status="queued", pr_state="closed", pr_url=None,
-                                       note="PR закрыт без мёржа — нужна новая попытка")
-                self.store.event("pr_closed", it["key"], {"pr": it.get("pr_url")})
-                out["reaped"].append({"item": it["key"], "outcome": "pr_closed"})
+                closed = int(it.get("closed_prs") or 0) + 1
+                rejected = closed > MAX_CLOSED_PRS
+                note = "PR закрыт без мёржа (%d-й раз): %s — %s" % (
+                    closed, it.get("pr_url"),
+                    "нового потока не будет, вернуть: unblock" if rejected else "нужна новая попытка")
+                self.store.update_item(it["key"], status="blocked" if rejected else "queued", pr_state="closed",
+                                       pr_url=None, note=note, attempts=0, infra_retries=0,
+                                       closed_prs=closed, closed_pr_url=it.get("pr_url"), thread_id=None,
+                                       review_state=None, review_note=None, rework_head=None, rework_rounds=0,
+                                       rework_note=None)
+                self.store.event("pr_closed", it["key"], {"pr": it.get("pr_url"), "closed": closed})
+                if rejected:
+                    self.store.event("item_blocked", it["key"], {"note": note})
+                out["reaped"].append({"item": it["key"], "outcome": "blocked" if rejected else "pr_closed"})
             elif value == "OPEN":
                 self.store.update_item(it["key"], pr_state=state.get("mergeStateStatus") or "open")
+                self.rework_from_head(it, state, out)
+
+    def rework_from_head(self, it, state, out):
+        """changes from a lens or finished red CI on the PR head → back to the queue to fix the same branch.
+
+        The head counts once (rework_head), the number of reworks is capped by `rework.max_rounds`; a verdict on
+        an older head and a pending CI change nothing.
+        """
+        head = str(state.get("headRefOid") or "")
+        if not head:
+            return None
+        lens_roles, team_roles = self.instance_roles()
+        rollup = state.get("statusCheckRollup") or []
+        changes = changes_on_head(state.get("comments"), head, lens_roles, team_roles, trusted_authors(self.cfg))
+        ci = quorum.ci_state(check_states(rollup))
+        failed = failed_checks(rollup) if ci == "failure" else []
+        if not changes and ci != "failure":
+            return None
+        if it.get("rework_head") == head:
+            return None   # эту голову уже возвращали в работу
+        max_rounds = int((self.cfg.get("rework") or {}).get("max_rounds") or 2)
+        rounds = int(it.get("rework_rounds") or 0)
+        if rounds >= max_rounds:
+            self.store.update_item(it["key"], rework_head=head)
+            self.store.event("pr_rework_limit", it["key"], {"head": head, "rounds": rounds})
+            out.setdefault("rework_limits", []).append({"item": it["key"], "head": head[:9]})
+            return None
+        note = rework_note(it.get("pr_url"), head, changes, failed)
+        self.store.update_item(it["key"], status="queued", attempts=0, infra_retries=0, rework_head=head,
+                               rework_rounds=rounds + 1, rework_note=note, review_state=None, review_note=None,
+                               thread_id=None)
+        self.store.event("pr_rework", it["key"], {"head": head, "changes": sorted(changes), "ci": ci,
+                                                  "checks": failed})
+        out.setdefault("reworked", []).append({"item": it["key"], "head": head[:9],
+                                               "changes": sorted(changes), "ci": ci})
+        return note
+
+    def instance_roles(self):
+        cached = getattr(self, "_roles", None)
+        if cached is None:
+            cached = instance_roles(self.root, self.cfg.get("product") or "taibe")
+            self._roles = cached
+        return cached
 
     # ── controller: old worker threads are closed so the project keeps no graveyard ────────────────
     def controller(self, out, force=False):
@@ -575,38 +792,31 @@ class Ticker:
         return result
 
     def cleanup_worktrees(self, threads, archived_ids, out):
-        """Remove worktree dirs of archived Capy threads, keep <= controller.max_worktrees, prune git."""
+        """Remove worktree dirs of this project's archived threads; a dir is named by the full thread id (`jam_…`).
+
+        ~/.capy/worktrees is shared by all projects: a dir of a live thread, of a thread this project does not list or
+        with work that exists nowhere else stays, even above controller.max_worktrees (SE-266)."""
         ctl = self.cfg.get("controller") or {}
         root = Path(os.path.expanduser(ctl.get("worktree_root") or "~/.capy/worktrees"))
         if not root.is_dir():
             return {"removed": 0, "kept": 0}
-        keep_max = int(ctl.get("max_worktrees") or 10)
+        keep_max = int(ctl.get("max_worktrees") or 5)
         running = {i.get("thread_id") for i in self.store.items("running") if i.get("thread_id")}
-        archived = set(archived_ids or []) | {t["id"] for t in threads
-                                              if t.get("archived") and t.get("id")}
-        live = {t["id"] for t in threads if not t.get("archived") and t.get("id") not in archived}
-        entries = [p for p in root.iterdir() if p.is_dir() and p.name.startswith("jam_")]
-        removed = []
-        kept = []
-        for path in sorted(entries, key=lambda x: x.stat().st_mtime):
-            tid = path.name[4:]
-            if tid in archived and tid not in running and tid not in live:
+        archived = (set(archived_ids or []) | {t["id"] for t in threads if t.get("archived") and t.get("id")}) - running
+        removed, kept = [], 0
+        for path in sorted(p for p in root.iterdir() if p.is_dir() and p.name.startswith("jam_")):
+            if path.name in archived and not unsaved_work(path):
                 shutil.rmtree(path, ignore_errors=True)
                 removed.append(path.name)
             else:
-                kept.append(path)
-        while len(kept) > keep_max:
-            victim = next((p for p in kept
-                           if p.name[4:] not in running and p.name[4:] not in live), None)
-            if victim is None:
-                break
-            kept.remove(victim)
-            shutil.rmtree(victim, ignore_errors=True)
-            removed.append(victim.name)
+                kept += 1
         if removed:
             git_prune(self.host_root())
-            self.store.event("worktrees_cleaned", data={"removed": removed, "kept": len(kept)})
-        return {"removed": len(removed), "kept": len(kept)}
+            self.store.event("worktrees_cleaned", data={"removed": removed, "kept": kept})
+        if kept > keep_max:
+            out.setdefault("notes", []).append(
+                "папок worktree %d при пределе %d: живые, чужие и с правками не удаляю" % (kept, keep_max))
+        return {"removed": len(removed), "kept": kept}
 
     def _project_threads(self):
         threads, cursor = [], None
@@ -679,7 +889,7 @@ class Ticker:
                 if ref:
                     note += " — PR %s" % ref
                 self.store.update_item(key, review_state="fail", review_note=summary[:2000],
-                                       review_rounds=rounds + 1, status="queued", note=note)
+                                       review_rounds=rounds + 1, status="queued", note=note, attempts=0, infra_retries=0)
                 self.store.event("review_fail_requeue", key, {"verdict": verdict})
                 out["reviews"].append({"item": key, "verdict": verdict, "action": "requeue"})
             else:
@@ -775,7 +985,7 @@ class Ticker:
     # ── dispatch ───────────────────────────────────────────────────────────────────────────────────
     def dispatch(self, out, dry=False):
         limits = self.cfg.get("limits") or {}
-        local_max = int(limits["local"]) if limits.get("local") is not None else 12
+        local_max = int(limits["local"]) if limits.get("local") is not None else 3
         cloud_max = int(limits["cloud"]) if limits.get("cloud") is not None else 36
         running = self.store.items("running")
         local_active = sum(1 for i in running if i.get("machine") == "local")
@@ -793,7 +1003,9 @@ class Ticker:
         budget = int(limits["spawn_per_tick"]) if limits.get("spawn_per_tick") is not None else 12
         cycle = self.ensure_cycle()
         max_attempts = int((self.cfg.get("cycle") or {}).get("max_attempts") or 3)
-        for it in self.store.items("queued"):
+        queued = self.store.items("queued")
+        gate = sources.dispatch_gate(self.cfg, self.root, queued) if (local_free or cloud_free) and budget > 0 else {}
+        for it in queued:
             if budget <= 0:
                 break
             attempts = int(it.get("attempts") or 0)
@@ -805,7 +1017,10 @@ class Ticker:
                     self.store.update_item(it["key"], status="blocked",
                                            note="исчерпан лимит попыток (%d)" % max_attempts)
                 continue
-            if it.get("review_state") != "fail":
+            if it["key"] in gate:
+                out.setdefault("skipped", []).append({"item": it["key"], "reason": gate[it["key"]]})
+                continue
+            if it.get("review_state") != "fail" and not it.get("rework_head"):
                 existing = match_pr(self._open_pr_list(), it["key"])
                 if existing:
                     if dry:
@@ -825,7 +1040,7 @@ class Ticker:
             attempt = attempts + 1
             spawn = int(it.get("spawns") or 0) + 1
             prompt = prompts.build_prompt(it, self.cfg, cycle, attempt, last_note=it.get("note"),
-                                          review_note=it.get("review_note"))
+                                          review_note=it.get("review_note"), rework_note=it.get("rework_note"))
             if dry:
                 out["dispatched"].append({"item": it["key"], "machine": machine, "dry": True})
                 budget -= 1
@@ -896,6 +1111,8 @@ class Ticker:
         for it in items:
             if it.get("note") == "закрыта на доске":
                 continue
+            if it.get("kind") == "card" and it.get("status") == "blocked" and int(it.get("closed_prs") or 0):
+                continue   # PR карточки отклонили, и она остановилась (SE-254): вернуть её может только unblock
             if it.get("kind") == "card" and it.get("status") == "done":
                 # законченная карточка не возвращается в работу кругом: вернуть её может только доска (sources.sync)
                 continue
@@ -903,9 +1120,12 @@ class Ticker:
                 # A PR waiting for its merge does not hold the round: keep it waiting in the new cycle.
                 self.store.update_item(it["key"], cycle=new_cycle)
                 continue
-            self.store.update_item(it["key"], status="queued", attempts=0, cycle=new_cycle, note=None,
+            if it.get("kind") != "card":   # у модуля каждый круг новая задача, у карточки счёт отказов остаётся
+                self.store.update_item(it["key"], closed_prs=0, closed_pr_url=None)
+            self.store.update_item(it["key"], status="queued", attempts=0, infra_retries=0, cycle=new_cycle, note=None,
                                    pr_url=None, pr_state=None, pr_checked_at=None, thread_id=None, machine=None,
-                                   review_state=None, review_note=None, review_rounds=0)
+                                   review_state=None, review_note=None, review_rounds=0, rework_head=None,
+                                   rework_rounds=0, rework_note=None)
         out["new_cycle"] = new_cycle
         return new_cycle
 
@@ -1046,7 +1266,8 @@ def cmd_unblock(cfg, args):
     for it in store.items("blocked"):
         if fragment and fragment not in (it.get("note") or "").lower():
             continue
-        store.update_item(it["key"], status="queued", attempts=0, thread_id=None, note=None)
+        store.update_item(it["key"], status="queued", attempts=0, infra_retries=0, thread_id=None, note=None,
+                          closed_prs=0, closed_pr_url=None)
         store.event("item_unblock", it["key"])
         count += 1
     store.close()
@@ -1059,8 +1280,8 @@ def cmd_reconcile(cfg, args):
     prs = open_prs(cfg.get("repo", "agolubenk/taibe"))
     count = 0
     for it in store.items("blocked") + store.items("queued"):
-        if it.get("review_state") == "fail":
-            continue  # rework after GLM review: the old PR is still open, it must not be re-adopted
+        if it.get("review_state") == "fail" or it.get("rework_head"):
+            continue  # rework after GLM review or a lens/CI return: the old PR is open, it must not be re-adopted
         pr = match_pr(prs, it["key"])
         if not pr:
             continue
@@ -1120,7 +1341,7 @@ def cmd_merge_train(cfg, args):
     local_check = None if args.no_local_check else (lambda: train_mod.local_check(ROOT))
     result = train_mod.merge_train(cfg, runner=train_mod.run_gh, record=record, health=health,
                                    local_check=local_check, dry=args.dry_run,
-                                   limit=args.limit)
+                                   limit=args.limit, root=ROOT)
     print(json.dumps(result, ensure_ascii=False, indent=1))
     return 0
 

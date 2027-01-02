@@ -15,6 +15,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import tools_guard  # noqa: F401 — без eval/tools (выгрузка только eval/nerve) модуль пропускается
 import actions  # noqa: E402
+import nerve  # noqa: E402
 import sources  # noqa: E402
 import team_down  # noqa: E402
 import team_plan  # noqa: E402 — eval/tools on sys.path through budget
@@ -147,6 +148,22 @@ class TeamDownTest(QueueBase):
         self.lift()
         self.at(180, live={("hr-helper", "coord")})
         self.assertEqual((self.sent, self.downs()), ([], [0, 0]))
+
+    @unittest.skipUnless(os.path.isdir(os.path.join(HERE, "..", "..", "instances")),
+                         "нет instances/ — выгрузка только eval")
+    def test_the_default_product_is_checked_by_its_name_not_by_the_repo_path(self):  # SE-265
+        """config.json slug не несёт (render его не пишет): продукт по умолчанию искали под путём repo_root, а
+        live_set отбирает роли по имени продукта — ноль ролей и ложный пункт с путём в заголовке."""
+        self.ctx = Ctx(self.d, slug=None, root="/x/HR_Helper-v2")
+        self.ctx.peers = {}
+        nerve.apply_default_slug(self.ctx.cfg)
+        self.lift()
+        seen = self.at(180)
+        self.assertEqual(set(seen.call_args.args[0]), {"hr-helper"})
+        (slug, iid, title, _cmd), = self.sent
+        self.assertEqual((slug, iid), ("hr-helper", "c-team-down-2810-1441"))
+        self.assertIn("hr-helper", title)
+        self.assertNotIn("/x/HR_Helper-v2", title)
 
 
 class OwnerItemTest(QueueBase):
