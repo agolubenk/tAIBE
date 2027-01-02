@@ -203,8 +203,12 @@ def main(argv=None) -> int:
     if subscribers:
         sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bus"))
         import bus as bus_mod  # noqa: PLC0415
-        bus = bus_mod.Bus(os.environ.get("FORGE_STATE_DIR", "state"),
-                          bus_mod.load_subscribers(subscribers))
+        try:
+            bus = bus_mod.Bus(os.environ.get("FORGE_STATE_DIR", "state"),
+                              bus_mod.load_subscribers(subscribers))
+        except (ValueError, OSError, sqlite3.Error) as e:
+            print(f"forge gate: {e}", file=sys.stderr)
+            return 2
     server = make_server(args.host, args.port, Journal(args.journal), secret, bus)
     print(f"forge gate: http://{args.host}:{args.port} (journal {args.journal})", file=sys.stderr)
     server.serve_forever()

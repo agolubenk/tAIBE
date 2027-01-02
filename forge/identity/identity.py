@@ -635,7 +635,11 @@ def main(argv=None) -> int:
     p.add_argument("--state", default=os.environ.get("FORGE_STATE_DIR", "state"))
     p.add_argument("--roles", default=os.environ.get("FORGE_ROLES", "roles.json"))
     args = p.parse_args(argv)
-    service = TokenService(args.state, load_roles(args.roles))
+    try:
+        service = TokenService(args.state, load_roles(args.roles))
+    except (ValueError, OSError, sqlite3.Error) as e:
+        print(f"forge identity: {e}", file=sys.stderr)
+        return 2
     admin_token = os.environ.get("FORGE_IDENTITY_ADMIN_TOKEN", "")
     if not admin_token:
         print("forge identity: FORGE_IDENTITY_ADMIN_TOKEN is unset — read-only mode", file=sys.stderr)

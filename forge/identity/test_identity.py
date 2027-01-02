@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
 """Тесты forge identity: роли, выдача/ротация/отзыв токенов, аудит, HTTP."""
+import contextlib
+import io
 import json
 import os
 import tempfile
@@ -418,6 +420,16 @@ class HttpTest(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             urllib.request.urlopen(req, timeout=5)
         self.assertEqual(ctx.exception.code, 400)
+
+
+class MainCliTest(unittest.TestCase):
+    def test_missing_roles_file_is_clean_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code = identity.main(["--state", tmp, "--roles", os.path.join(tmp, "missing.json")])
+        self.assertEqual(code, 2)
+        self.assertIn("forge identity:", err.getvalue())
 
 
 class ExampleConfigTest(unittest.TestCase):

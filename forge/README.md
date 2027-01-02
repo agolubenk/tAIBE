@@ -495,7 +495,8 @@ python3 -m unittest discover -s forge/gh_shim -p 'test_*.py'
 `pr merge` у `forge/policy/server.py`). `--jq/-q` понимает простые пути
 (`.field`, `.a.b`, `.[0]`, `.[]`). Поля GitHub собираются из GitLab: PR = MR, `headRefOid` = `sha` MR,
 `statusCheckRollup` = джобы последнего пайплайна головы (`success`→`SUCCESS`, `failed`→`FAILURE`), `files` = список
-изменённых файлов MR, `mergeable`/`mergeStateStatus` — по `detailed_merge_status`, `run` = пайплайн.
+изменённых файлов MR, `mergeCommit` = `{"oid": merge_commit_sha}` (у влитого MR), `mergeable`/`mergeStateStatus` —
+по `detailed_merge_status`, `run` = пайплайн.
 
 ## Ограничения и известные риски
 

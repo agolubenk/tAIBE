@@ -39,7 +39,7 @@ PR_FIELDS = {
     "number", "title", "body", "state", "isDraft", "mergedAt", "closedAt", "createdAt", "updatedAt",
     "headRefName", "headRefOid", "baseRefName", "url", "author", "labels", "files",
     "statusCheckRollup", "mergeable", "mergeStateStatus", "changedFiles", "reviewDecision",
-    "isCrossRepository", "headRepository", "headRepositoryOwner",
+    "isCrossRepository", "headRepository", "headRepositoryOwner", "mergeCommit",
 }
 ISSUE_FIELDS = {
     "number", "title", "body", "state", "url", "author", "labels", "createdAt", "updatedAt", "comments",
@@ -425,6 +425,9 @@ def _pr_json(ctx: Context, project: dict, mr: dict, wanted: list[str], pipeline_
         data["isDraft"] = bool(mr.get("draft"))
     if "mergedAt" in wanted:
         data["mergedAt"] = _iso(mr.get("merged_at"))
+    if "mergeCommit" in wanted:
+        oid = mr.get("merge_commit_sha") or mr.get("squash_commit_sha")
+        data["mergeCommit"] = {"oid": oid} if isinstance(oid, str) and oid else None
     if "closedAt" in wanted:
         data["closedAt"] = _iso(mr.get("closed_at"))
     if "createdAt" in wanted:

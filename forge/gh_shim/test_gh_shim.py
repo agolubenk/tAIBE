@@ -26,6 +26,7 @@ MERGED_MR = {
     **MR, "iid": 8, "title": "fix: old", "state": "merged",
     "merged_at": "2026-12-28T09:00:00.000Z", "closed_at": None,
     "source_branch": "fix/old", "sha": "def456abc789", "changes_count": "1",
+    "merge_commit_sha": "f00dcafe" * 5,
 }
 NO_SHA_MR = {
     **{k: v for k, v in MR.items() if k != "sha"},
@@ -322,6 +323,16 @@ class ShimTest(unittest.TestCase):
         self.assertEqual(data["state"], "MERGED")
         self.assertEqual(data["mergedAt"], "2026-12-28T09:00:00Z")
         self.assertIsNone(data["closedAt"])
+
+    def test_pr_view_merge_commit(self):
+        code, out, err = self.run_gh(["pr", "view", "8", "--json", "mergeCommit,mergedAt"])
+        self.assertEqual(code, 0, err)
+        data = json.loads(out)
+        self.assertEqual(data["mergeCommit"], {"oid": "f00dcafe" * 5})
+        self.assertEqual(data["mergedAt"], "2026-12-28T09:00:00Z")
+        code, out, _ = self.run_gh(["pr", "view", "7", "--json", "mergeCommit"])
+        self.assertEqual(code, 0)
+        self.assertIsNone(json.loads(out)["mergeCommit"])
 
     def test_pr_checks_json_and_exit(self):
         code, out, err = self.run_gh(["pr", "checks", "7", "--json", "name,state,bucket,link"])
