@@ -3,10 +3,9 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useForm } from "react-hook-form";
 import { useTranslation } from "react-i18next";
+import { useAutosaveQueue } from "@/components/settings/use-autosave-queue";
 import { createProjectFormSchema } from "@/components/settings/project-general/create-project-form-schema";
 import {
-  getProjectFieldChanges,
-  hasProjectFieldChanges,
   type NormalizedProjectValues,
   normalizeProjectValues,
   type ProjectFormValues,
@@ -21,6 +20,15 @@ type UseProjectAutosaveOptions = {
   canEdit: boolean;
 };
 
+const isSameProject = (
+  left: NormalizedProjectValues,
+  right: NormalizedProjectValues,
+) =>
+  left.name === right.name &&
+  left.slug === right.slug &&
+  left.description === right.description &&
+  left.icon === right.icon;
+
 export function useProjectAutosave({
   project,
   workspaceId,
@@ -31,10 +39,6 @@ export function useProjectAutosave({
   const { mutateAsync: updateProject } = useUpdateProject();
   const schema = useMemo(() => createProjectFormSchema(t), [t]);
   const debounceTimeoutRef = useRef<NodeJS.Timeout | null>(null);
-  const isSavingRef = useRef(false);
-  const queuedSaveRef = useRef<ProjectFormValues | null>(null);
-  const inFlightSaveRef = useRef<Promise<boolean> | null>(null);
-  const lastSavedRef = useRef<NormalizedProjectValues | null>(null);
   const mountedRef = useRef(true);
   const canEditRef = useRef(canEdit);
   canEditRef.current = canEdit;
@@ -50,6 +54,47 @@ export function useProjectAutosave({
     },
   });
 
+  const saveProject = useCallback(
+    async (data: NormalizedProjectValues): Promise<void> => {
+      if (!project?.id) return;
+
+      await updateProject({
+        id: project.id,
+        name: data.name,
+        slug: data.slug,
+        description: data.description,
+        icon: data.icon,
+      });
+
+      form.reset(data, { keepValues: true });
+
+      if (mountedRef.current) {
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["projects"] }),
+          queryClient.invalidateQueries({
+            queryKey: ["projects", workspaceId],
+          }),
+          queryClient.invalidateQueries({
+            queryKey: ["projects", workspaceId, project.id],
+          }),
+        ]);
+      }
+    },
+    [project?.id, updateProject, queryClient, workspaceId, form],
+  );
+
+  const { needsSave, save, markSaved } =
+    useAutosaveQueue<NormalizedProjectValues>({
+      isEqual: isSameProject,
+      send: saveProject,
+      onError: (error) =>
+        toast.error(
+          error instanceof Error
+            ? error.message
+            : t("settings:projectGeneral.toastUpdateError"),
+        ),
+    });
+
   useEffect(() => {
     if (!project) return;
 
@@ -59,7 +104,7 @@ export function useProjectAutosave({
       description: project.description || "",
       icon: project.icon || "Layout",
     };
-    lastSavedRef.current = normalizeProjectValues(nextValues);
+    markSaved(normalizeProjectValues(nextValues));
 
     if (form.formState.isDirty) return;
 
@@ -68,91 +113,16 @@ export function useProjectAutosave({
       keepTouched: false,
       keepIsValid: true,
     });
-  }, [project, form]);
+  }, [project, form, markSaved]);
 
-  const saveProject = useCallback(
-    async (data: ProjectFormValues): Promise<boolean> => {
-      if (!project?.id) return false;
-
-      const normalizedData = normalizeProjectValues(data);
-      const changes = getProjectFieldChanges(
-        lastSavedRef.current,
-        normalizedData,
-      );
-
-      if (!hasProjectFieldChanges(changes)) return true;
-
-      if (isSavingRef.current) {
-        queuedSaveRef.current = data;
-        return inFlightSaveRef.current ?? false;
-      }
-
-      isSavingRef.current = true;
-
-      const runSave = async (): Promise<boolean> => {
-        let succeeded = false;
-
-        try {
-          await updateProject({
-            id: project.id,
-            name: normalizedData.name,
-            slug: normalizedData.slug,
-            description: normalizedData.description,
-            icon: normalizedData.icon,
-          });
-
-          form.reset(normalizedData, { keepValues: true });
-          lastSavedRef.current = normalizedData;
-
-          if (mountedRef.current) {
-            await Promise.all([
-              queryClient.invalidateQueries({ queryKey: ["projects"] }),
-              queryClient.invalidateQueries({
-                queryKey: ["projects", workspaceId],
-              }),
-              queryClient.invalidateQueries({
-                queryKey: ["projects", workspaceId, project.id],
-              }),
-            ]);
-          }
-          succeeded = true;
-        } catch (error) {
-          toast.error(
-            error instanceof Error
-              ? error.message
-              : t("settings:projectGeneral.toastUpdateError"),
-          );
-        } finally {
-          isSavingRef.current = false;
-
-          if (queuedSaveRef.current) {
-            const queuedData = queuedSaveRef.current;
-            queuedSaveRef.current = null;
-            succeeded = await saveProject(queuedData);
-          }
-        }
-
-        return succeeded;
-      };
-
-      const pendingSave = runSave();
-      inFlightSaveRef.current = pendingSave;
-
-      try {
-        return await pendingSave;
-      } finally {
-        if (inFlightSaveRef.current === pendingSave) {
-          inFlightSaveRef.current = null;
-        }
-      }
-    },
-    [project?.id, updateProject, queryClient, workspaceId, form, t],
-  );
-
-  const saveProjectRef = useRef(saveProject);
+  const saveProjectRef = useRef(save);
+  const needsSaveRef = useRef(needsSave);
   const formRef = useRef(form);
-  saveProjectRef.current = saveProject;
+  const projectIdRef = useRef(project?.id);
+  saveProjectRef.current = save;
+  needsSaveRef.current = needsSave;
   formRef.current = form;
+  projectIdRef.current = project?.id;
 
   const debouncedSave = useCallback(() => {
     if (debounceTimeoutRef.current) {
@@ -160,12 +130,14 @@ export function useProjectAutosave({
     }
 
     debounceTimeoutRef.current = setTimeout(async () => {
-      const isValid = await form.trigger();
-      if (isValid) {
-        saveProject(form.getValues());
+      if (!project?.id) return;
+      const normalized = normalizeProjectValues(form.getValues());
+      if (!needsSave(normalized)) return;
+      if (await form.trigger()) {
+        save(normalized);
       }
     }, 800);
-  }, [form, saveProject]);
+  }, [project?.id, form, needsSave, save]);
 
   useEffect(() => {
     if (!canEdit) return;
@@ -183,13 +155,10 @@ export function useProjectAutosave({
     }
 
     if (!canEditRef.current) return true;
+    if (!projectIdRef.current) return true;
 
-    const latest = formRef.current.getValues();
-    const changes = getProjectFieldChanges(
-      lastSavedRef.current,
-      normalizeProjectValues(latest),
-    );
-    if (!hasProjectFieldChanges(changes)) return true;
+    const latest = normalizeProjectValues(formRef.current.getValues());
+    if (!needsSaveRef.current(latest)) return true;
 
     const isValid = await formRef.current.trigger();
     if (!isValid) return false;
