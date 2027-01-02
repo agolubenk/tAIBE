@@ -91,20 +91,41 @@ def without_inline_code(text):
     return "".join(chars)
 
 
-def destination(text, j):
+def _next_stops(text):
+    """Позиции ближайших `)`, пробела/перевода строки и `>` от каждой позиции — чтобы разбор
+    назначения не проходил хвост текста заново на каждый `](`: без таблицы текст из `](` без пары
+    разбирался квадратично (20 000 скобок — 0,7 с на Mac, 1,3 с на раннере)."""
+    n = len(text)
+    stop = [n] * (n + 1)
+    gt = [n] * (n + 1)
+    for i in range(n - 1, -1, -1):
+        c = text[i]
+        stop[i] = i if (c == ")" or c.isspace()) else stop[i + 1]
+        gt[i] = i if c == ">" else gt[i + 1]
+    return stop, gt
+
+
+def destination(text, j, stops=None):
     """`(<путь> "заголовок")` начиная с `(` в позиции j: (путь, позиция пути, конец) или None."""
     if j >= len(text) or text[j] != "(":
         return None
+    n = len(text)
     k = WS_RE.match(text, j + 1).end()
-    m = DEST_RE.match(text, k)
-    if not m:
+    if k >= n:
         return None
-    after = WS_RE.match(text, m.end()).end()
+    stop, gt = stops if stops is not None else _next_stops(text)
+    if text[k] == "<" and k + 1 < gt[k] < n:
+        m_start, m_end = k, gt[k] + 1
+    else:
+        m_start, m_end = k, stop[k]
+        if m_end == k or m_end == n:
+            return None
+    after = WS_RE.match(text, m_end).end()
     title = TITLE_RE.match(text, after)
     if title:
         after = WS_RE.match(text, title.end()).end()
-    if after < len(text) and text[after] == ")":
-        return m.group(0), m.start(), after + 1
+    if after < n and text[after] == ")":
+        return text[m_start:m_end], m_start, after + 1
     return None
 
 
@@ -115,6 +136,7 @@ def scan_links(text):
     линейный. Экранированная скобка (`\\[x](y)`) — обычный текст, а ссылка после экранированной
     обратной косой черты (`\\\\[x](y)`) — настоящая."""
     links, spans, open_brackets, i, n = [], [], [], 0, len(text)
+    stops = None
     while i < n:
         c = text[i]
         if c == "\\":
@@ -124,7 +146,9 @@ def scan_links(text):
             open_brackets.append(i)
         elif c == "]" and open_brackets:
             open_brackets.pop()
-            link = destination(text, i + 1)
+            if stops is None:
+                stops = _next_stops(text)
+            link = destination(text, i + 1, stops)
             if link:
                 target, pos, end = link
                 links.append((target, pos))
