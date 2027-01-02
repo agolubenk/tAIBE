@@ -88,6 +88,17 @@ class WtLimitHookTest(unittest.TestCase):
         self.assertEqual(self.run_hook(f"git -C {self.repo} worktree add w2", self.other)[0], 2)
         self.assertEqual(self.run_hook(f"git -C {self.other} worktree add w2", self.repo)[0], 0)
 
+    def test_settings_calls_the_hook_for_any_bash(self):
+        """settings.json зовёт хук на любой Bash без if: if-паттерны префиксные и не ловят `cd X && git worktree add`
+        и env-формы, которые сам хук разбирает (ведущий cd есть в test_under_limit_passes_and_at_limit_blocks)."""
+        with open(os.path.join(HERE, "..", "settings.json"), encoding="utf-8") as fh:
+            settings = json.load(fh)
+        callers = [h for e in settings["hooks"]["PreToolUse"] if e.get("matcher") == "Bash"
+                   for h in e["hooks"] if "pre-tool-use-wt-limit.sh" in h.get("command", "")]
+        self.assertTrue(callers, "settings.json не зовёт pre-tool-use-wt-limit.sh")
+        self.assertTrue(any("if" not in h for h in callers),
+                        "вызов wt-limit отфильтрован if: cd/env-формы до хука не доходят")
+
     def test_other_commands_and_no_repo_are_silent(self):
         git(self.repo, "worktree", "add", "-q", "-b", "w1", os.path.join(self.repo, "w1"))
         self.assertEqual(self.run_hook("git worktree list", self.repo)[0], 0)

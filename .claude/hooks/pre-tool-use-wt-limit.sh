@@ -2,7 +2,8 @@
 # PreToolUse (Bash): `git worktree add` сверх предела worktree продукта (OPS-52, решение владельца 13.11: не больше 10
 # на продукт) — блок с подсказкой; до 20.11, пока продукт не спускался до предела, — только предупреждение (14.11).
 # Предел, режим и подсчёт — eval/tools/wt_gc.py check-limit по основному checkout репозитория.
-# Какие команды — фильтр `if` в .claude/settings.json; обход для одной команды — WT_LIMIT_CHECK=0 в её начале.
+# Хук зовётся на любой Bash (settings.json, matcher Bash без `if`): if-паттерны префиксные и не ловили
+# `cd X && git worktree add`; нужную команду отбирает сам хук. Обход для одной команды — WT_LIMIT_CHECK=0 в её начале.
 # Fail-open: любой сбой самого хука — exit 0.
 input="$(cat)" || exit 0
 [ "${WT_LIMIT_CHECK:-}" = 0 ] && exit 0
