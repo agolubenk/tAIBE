@@ -9,7 +9,7 @@ import { useUserPreferencesStore } from "@/store/user-preferences";
 import type { ProjectWithTasks } from "@/types/project";
 import type Task from "@/types/task";
 import useGetCachedCustomFieldValues from "./queries/custom-field/use-get-all-custom-field-values-by-project";
-import type { BoardFilters } from "./use-task-filters";
+import type { BoardFilters } from "@/lib/task-filters/board-filters";
 import { useStoredState } from "./use-stored-state";
 
 const DEFAULT_FILTERS: BoardFilters = {
