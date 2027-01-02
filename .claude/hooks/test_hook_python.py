@@ -52,8 +52,8 @@ for c in cmds:
         check(f"settings: файл хука на месте — {rel}", (SETTINGS.parent.parent / rel).is_file(), c)
 
 # Хук-скрипт на shell тоже зовёт python только через hook-python.sh.
-sh = (HERE / "pre-tool-use-wt-limit.sh").read_text(encoding="utf-8")
-check("pre-tool-use-wt-limit.sh: python через hook-python.sh",
+sh = (HERE / "pre-tool-use-wt.sh").read_text(encoding="utf-8")
+check("pre-tool-use-wt.sh: python через hook-python.sh",
       "hook-python.sh" in sh and not BARE_PYTHON.search(sh), sh[:200])
 
 tmp = Path(tempfile.mkdtemp(prefix="hook-python-test-"))

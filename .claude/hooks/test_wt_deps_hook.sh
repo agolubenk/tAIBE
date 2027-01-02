@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Тест .claude/hooks/pre-tool-use-wt-deps.sh. Запуск: bash .claude/hooks/test_wt_deps_hook.sh — секунда, без сети.
+# Тест гейта зависимостей worktree (.claude/hooks/pre-tool-use-wt-deps.sh → pre-tool-use-wt.sh deps).
+# Запуск: bash .claude/hooks/test_wt_deps_hook.sh — секунда, без сети.
 # Проверка зависимостей подменена заглушкой, которая всегда отвечает «не свои» (код 1): хук должен остановить гейт
 # и пропустить установку зависимостей — саму починку (SE-124).
 set -u
@@ -7,7 +8,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$tmp/.claude/hooks" "$tmp/infra/scripts/dev" "$tmp/wt/boards"
-cp "$here/pre-tool-use-wt-deps.sh" "$tmp/.claude/hooks/"
+cp "$here/pre-tool-use-wt-deps.sh" "$here/pre-tool-use-wt.sh" "$tmp/.claude/hooks/"
 printf '#!/usr/bin/env bash\necho "lockfile newer than install" >&2\nexit 1\n' >"$tmp/infra/scripts/dev/wt-deps.sh"
 hook="$tmp/.claude/hooks/pre-tool-use-wt-deps.sh"
 fail=0
@@ -56,25 +57,40 @@ expect 2 "yarn test"
 expect 2 "turbo run build"
 expect 2 "cd boards && pnpm test"
 expect 2 "make check-boards"
+# if-фильтры в settings.json префиксные и не ловили env/cd-формы и bare-запуск — хук зовётся на любой Bash.
+expect 2 "tsc"
+expect 2 "vitest"
+expect 2 "cd boards && yarn test"
+expect 2 "CI=1 turbo run build"
+expect 2 "FOO=1 vitest run"
 
-# settings.json обязан звать хук для тех же инструментов, что хук считает зависимыми (needs_deps):
-# иначе команда проходит мимо гейта worktree без своих зависимостей.
+# settings.json обязан звать хук wt-deps на любой Bash-вызов: if-паттерны префиксные по строке команды и не
+# матчат `cd boards && yarn test`, `CI=1 turbo run build`, `FOO=1 vitest run` и bare `tsc` — фильтрует сам
+# needs_deps внутри хука. Матчер Bash без if (или эквивалент) обязателен.
 settings="$here/../settings.json"
-ifs="$(jq -r '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[]
-  | select(.command | contains("pre-tool-use-wt-deps.sh")) | .if] | join(" ")' "$settings")"
-for tool in npx pnpm vp yarn bun turbo tsc vitest jest biome eslint; do
-  case " $ifs " in
-    *" Bash($tool "*|*" Bash($tool)"*) echo "ok - settings зовёт хук для $tool" ;;
-    *) echo "not ok - settings.json не зовёт wt-deps для $tool"; fail=1 ;;
-  esac
+callers="$(jq '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[]
+  | select(.command | contains("pre-tool-use-wt"))] | length' "$settings")"
+unfiltered="$(jq '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[]
+  | select((.command | contains("pre-tool-use-wt")) and (has("if") | not))] | length' "$settings")"
+if [ "$callers" -eq 1 ] && [ "$unfiltered" -eq 1 ]; then
+  echo "ok - settings зовёт гейты worktree одним хуком на любой Bash (без if-фильтра)"
+else
+  echo "not ok - settings.json должен звать гейты worktree одним хуком без if на Bash (вызовов $callers, без if $unfiltered)"; fail=1
+fi
+
+# Список инструментов сверяем с needs_deps в самом хуке (не хардкодом): каждый инструмент списка должен
+# останавливать и bare-запуск, и форму с префиксом env/cd; make check-boards — отдельной строкой.
+tools_line="$(sed -nE 's/.*split\("([^"]+)", t, " "\).*/\1/p' "$here/pre-tool-use-wt.sh" | head -1)"
+if [ -n "$tools_line" ]; then
+  echo "ok - список needs_deps прочитан: $tools_line"
+else
+  echo "not ok - не удалось прочитать список инструментов из needs_deps"; fail=1
+fi
+for tool in $tools_line; do
+  expect 2 "$tool"
+  expect 2 "cd boards && $tool run x"
+  expect 2 "FOO=1 $tool run x"
 done
-case " $ifs " in
-  *" Bash(npm "*|*" Bash(npm)"*) echo "ok - settings зовёт хук для npm" ;;
-  *) echo "not ok - settings.json не зовёт wt-deps для npm"; fail=1 ;;
-esac
-case "$ifs" in
-  *"make check-boards"*) echo "ok - settings зовёт хук для make check-boards" ;;
-  *) echo "not ok - settings.json не зовёт wt-deps для make check-boards"; fail=1 ;;
-esac
+expect 2 "make check-boards"
 
 exit "$fail"
