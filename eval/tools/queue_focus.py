@@ -24,7 +24,9 @@ Order is the board's law (`.claude/rules/17-notion-board.md`), not a guess:
    new starts are not proposed at all;
 3. then priority (urgent/critical → high → medium → low), then how many open cards the card unblocks, then key.
 Out of the focus: final statuses (done, Брёвна, closed, выполненные, завершённые, закрыто), raw ideas (`halfBaked`
-— not taken without the owner's go-ahead) and decided «what we do not build» reports. A card blocked by an open card
+— not taken without the owner's go-ahead), decided «what we do not build» reports, and permanent cards (SE-247: a
+card with a `permanence` category is a permanent question, R-100: it never changes status, and its episodes stay
+work). A card blocked by an open card
 is listed under «blocked» with its blockers instead of being proposed. A card with open subtasks (a goal, a branch)
 is not a work item — its leaves are. With `--session` (default `$TAIBE_LINEAGE`, set by `spawn_session.sh`) cards
 held by other sessions leave the focus and the WIP count: a descendant is not frozen by its siblings' work.
@@ -41,6 +43,18 @@ ACTIVE = {'in-progress', 'in-review', 'в работе', 'на ревью', 'rev
 RANK = {'urgent': 0, 'critical': 0, 'p0': 0, 'high': 1, 'p1': 1, 'medium': 2, 'p2': 2, 'low': 3, 'p3': 3}
 WAITING = {'grilling'}  # the card waits for the owner's answers (grill-task): not a lane's next card
 BUG_PROJECTS = {'ошибки', 'bugs', 'errors'}
+
+# What keeps a card out of the focus, in the order the rules apply: a count key in `skipped` and its label in the
+# focus header. A rule that needs the card's own identity (a container, another session's holder) is checked in
+# `_out_of_focus` or `focus`.
+OUT_OF_FOCUS = (
+    ('final', 'финальные'),
+    ('halfBaked', 'сырые идеи'),
+    ('report', 'отчёты'),
+    ('permanent', 'перманентные'),
+    ('container', 'ветки с открытыми подзадачами'),
+    ('others', 'у других сессий'),
+)
 
 
 def _status(card):
@@ -107,7 +121,23 @@ def holder(card):
 
 
 def workable(card):
-    return _status(card) not in FINAL and not card.get('halfBaked') and not card.get('report')
+    return (_status(card) not in FINAL and not card.get('halfBaked') and not card.get('report')
+            and not card.get('permanence'))
+
+
+def _out_of_focus(key, card, containers):
+    """The `skipped` key of the rule that keeps the card out of the work, or None."""
+    if _status(card) in FINAL:
+        return 'final'
+    if card.get('halfBaked'):
+        return 'halfBaked'
+    if card.get('report'):
+        return 'report'
+    if card.get('permanence'):  # SE-247: a permanent card (R-100) does not change status — not a work item
+        return 'permanent'
+    if key in containers:
+        return 'container'
+    return None
 
 
 def focus(cards, top=7, wip=3, session=None):
@@ -115,21 +145,13 @@ def focus(cards, top=7, wip=3, session=None):
     # A card with workable subtasks is a root or a branch of the forest: the work is in its leaves. Raw-idea and
     # report children do not count — a goal with only those is still a work item.
     containers = {str(c['parent']) for c in cards.values() if c.get('parent') and workable(c)}
-    skipped = {'final': 0, 'halfBaked': 0, 'report': 0, 'container': 0, 'others': 0}
+    skipped = {name: 0 for name, _ in OUT_OF_FOCUS}
     candidates, blocked = [], []
     for key, card in cards.items():
         status = _status(card)
-        if status in FINAL:
-            skipped['final'] += 1
-            continue
-        if card.get('halfBaked'):
-            skipped['halfBaked'] += 1
-            continue
-        if card.get('report'):
-            skipped['report'] += 1
-            continue
-        if key in containers:
-            skipped['container'] += 1
+        reason = _out_of_focus(key, card, containers)
+        if reason:
+            skipped[reason] += 1
             continue
         held = holder(card)
         if session and held and held != session and not held.startswith(session + '.'):
@@ -165,9 +187,8 @@ def focus(cards, top=7, wip=3, session=None):
 
 def render(result):
     sk = result['skipped']
-    lines = ['Фокус (%s; открыто %d; вне фокуса: финальные %d, сырые идеи %d, отчёты %d, ветки с открытыми '
-             'подзадачами %d, у других сессий %d):' % (result['note'], result['open'], sk['final'], sk['halfBaked'],
-                                                    sk['report'], sk['container'], sk['others'])]
+    counts = ', '.join('%s %d' % (label, sk[name]) for name, label in OUT_OF_FOCUS)
+    lines = ['Фокус (%s; открыто %d; вне фокуса: %s):' % (result['note'], result['open'], counts)]
     for i in result['focus']:
         tag = 'bug ' if i['bug'] else ''
         more = ' · открывает %d' % i['unblocks'] if i['unblocks'] else ''
@@ -239,9 +260,12 @@ def plan_next(rows, top=5):
                 continue
             seen.add(key)
             bug = c.get('k') == 'bug'
-            cards[key] = {'key': key, 'title': str(c.get('t') or ''), 'status': str(c.get('st') or 'to-do'),
-                          'kind': 'bug' if bug else 'task', ('severity' if bug else 'priority'): str(c.get('s') or ''),
-                          'abandoned': c.get('mark') == ABANDONED}
+            item = {'key': key, 'title': str(c.get('t') or ''), 'status': str(c.get('st') or 'to-do'),
+                    'kind': 'bug' if bug else 'task', ('severity' if bug else 'priority'): str(c.get('s') or ''),
+                    'abandoned': c.get('mark') == ABANDONED}
+            if c.get('permanence'):  # SE-247: a permanent card of the row (R-100) is not work
+                item['permanence'] = str(c['permanence'])
+            cards[key] = item
         cards = {k: v for k, v in cards.items() if v['status'].lower() not in WAITING}
         if not cards:
             continue

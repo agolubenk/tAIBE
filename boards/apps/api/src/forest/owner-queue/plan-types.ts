@@ -1,3 +1,5 @@
+import type { Permanence } from "../permanence/permanence-params";
+
 // Plan rows of the owner queue («Ход работ», work/<id>) as the board sees
 // them (TB-106). A row: {title, track, status, who, planStart, planEnd,
 // start, end, note, cards[{key, ws, t, k, s, st, c}]}; a doc with a kind
@@ -13,6 +15,9 @@ export type BoardCard = {
   level?: string;
   // When the card entered a final column; null outside one.
   closedAt: Date | null;
+  // SE-247: the card's permanence category (R-100: a permanent card never
+  // changes status); absent when the card holds none.
+  permanence?: Permanence;
 };
 
 // A card of a mapped workspace that moved lately (F8 candidates).

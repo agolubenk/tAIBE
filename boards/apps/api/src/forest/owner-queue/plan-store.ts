@@ -64,6 +64,7 @@ type CardRow = {
   isFinal: boolean | null;
   completedAt: Date | null;
   updatedAt: Date;
+  permanence?: BoardCard["permanence"] | null;
 };
 
 // «archived» hides a card the way a final column does (R-022).
@@ -73,6 +74,7 @@ function boardCard(row: CardRow): BoardCard {
     status: row.status,
     final,
     closedAt: final ? (row.completedAt ?? row.updatedAt) : null,
+    ...(row.permanence ? { permanence: row.permanence } : {}),
   };
 }
 
@@ -102,11 +104,13 @@ async function resolve(workspaceIds: string[], refs: CardRef[]) {
       isFinal: columnTable.isFinal,
       completedAt: taskTable.completedAt,
       updatedAt: taskTable.updatedAt,
+      permanence: cardMetaTable.permanence,
     })
     .from(taskTable)
     .innerJoin(projectTable, eq(taskTable.projectId, projectTable.id))
     .innerJoin(workspaceTable, eq(projectTable.workspaceId, workspaceTable.id))
     .leftJoin(columnTable, cardColumn())
+    .leftJoin(cardMetaTable, eq(cardMetaTable.taskId, taskTable.id))
     .where(
       and(
         inArray(projectTable.workspaceId, workspaceIds),
@@ -147,6 +151,7 @@ async function productCards(
       updatedAt: taskTable.updatedAt,
       kind: cardMetaTable.kind,
       severity: cardMetaTable.severity,
+      permanence: cardMetaTable.permanence,
     })
     .from(taskTable)
     .innerJoin(projectTable, eq(taskTable.projectId, projectTable.id))
