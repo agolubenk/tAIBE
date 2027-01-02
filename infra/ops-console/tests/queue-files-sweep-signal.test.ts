@@ -7,7 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { freshApp } from './helpers'
 import { setEnvForTests } from '../server/env'
 import { configureSentry, resetSentry } from '../server/lib/sentry'
-import { signalRustFilesSweep } from '../server/queue/files/sweep'
+import { resetSweepRefusalAlerts, signalRustFilesSweep } from '../server/queue/files/sweep'
 import { writeMarker } from '../server/settings/store'
 
 const DSN = 'https://abc123@o4511898867204096.ingest.de.sentry.io/4512668073132112'
@@ -52,6 +52,7 @@ describe('сигнал об остановленной уборке queue-rust (
     last = null
     rpcCalls = 0
     bodies = []
+    resetSweepRefusalAlerts()
     await writeMarker('oq-files-suspicious', 0)
     const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
       bodies.push(String(init?.body ?? ''))
@@ -95,13 +96,28 @@ describe('сигнал об остановленной уборке queue-rust (
     expect(rpcCalls).toBe(1)
   })
 
-  it('повторный тик в те же сутки второго сигнала не даёт', async () => {
+  it('повторный тик в те же сутки второго сигнала не даёт и queue-rust не опрашивает', async () => {
     last = refused
     const now = Date.now()
     await signalRustFilesSweep(now)
     await signalRustFilesSweep(now + 12 * HOUR)
     expect(bodies).toHaveLength(1)
-    expect(rpcCalls).toBe(2)
+    expect(rpcCalls).toBe(1)
+  })
+
+  it('отметка не пишется — лимит «раз в сутки» держит память процесса', async () => {
+    last = refused
+    const store = await import('../server/settings/store')
+    const write = vi.spyOn(store, 'writeMarker').mockRejectedValue(new Error('read-only'))
+    try {
+      const now = Date.now()
+      await signalRustFilesSweep(now)
+      await signalRustFilesSweep(now + 5 * 60_000)
+      await signalRustFilesSweep(now + 12 * HOUR)
+      expect(bodies).toHaveLength(1)
+    } finally {
+      write.mockRestore()
+    }
   })
 
   it('обычная уборка сигнала не даёт', async () => {

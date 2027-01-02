@@ -39,6 +39,7 @@ import { notifyStableFlaps } from '../alerts/store'
 import { httpRequest } from '../lib/http'
 import { getEgressAllowlist } from '../settings/store'
 import { pruneTelegramTables, sweepSsoSubscriptions, telegramTick } from '../telegram/bot'
+import { getEnv } from '../env'
 import { signalRustFilesSweep, sweepFiles, sweepTmp } from '../queue/files/sweep'
 import { rustFullProxyEnabled } from '../queue/rust-proxy'
 import { hasMirror } from '../queue/qstore'
@@ -85,6 +86,8 @@ const DAY = 86_400_000
 const TICK_LEASE_MS = 55_000
 /** При OQ_RUST_PROXY=full каталог вложений и tmp убирает queue-rust (files::sweep_loop) — правила одни, у Node своих нет. */
 const OQ_FILES_SWEEP_IN_RUST = 'skipped: уборку вложений ведёт queue-rust (OQ_RUST_PROXY=full)'
+/** Без внутреннего секрета итог уборки queue-rust не прочитан — не ошибка на каждом тике, а пропуск. */
+const OQ_FILES_SIGNAL_NO_TOKEN = 'skipped: нет QUEUE_RUST_INTERNAL_TOKEN — итог уборки queue-rust не прочитан'
 
 export interface TickSummary {
   ran: boolean
@@ -229,9 +232,11 @@ export async function runTick(opts: { light?: boolean } = {}): Promise<TickSumma
         tasks.oqReconcile = await every('oq-reconcile', 15 * 60_000, now, () => reconcileQueue('window'))
         tasks.oqReconcileFull = await every('oq-reconcile-full', DAY, now, () => reconcileQueue('full'))
       }
-      tasks.oqFilesSignal = rustFullProxyEnabled()
-        ? await every('oq-files-signal', 5 * 60_000, now, () => signalRustFilesSweep(now))
-        : 'skipped'
+      tasks.oqFilesSignal = !rustFullProxyEnabled()
+        ? 'skipped'
+        : !getEnv().queueRustInternalToken
+          ? OQ_FILES_SIGNAL_NO_TOKEN
+          : await every('oq-files-signal', 3_600_000, now, () => signalRustFilesSweep(now))
       tasks.telegram = await every('telegram', 5 * 60_000, now, telegramTick)
       tasks.telegramSso = await every('telegram-sso', 15 * 60_000, now, sweepSsoSubscriptions)
       const hourOk = new Date(now).getUTCHours() >= (await getReportSettings()).hourUtc

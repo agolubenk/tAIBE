@@ -10,7 +10,7 @@ import { freshApp, login } from './helpers'
 import { createToken } from '../server/queue/auth'
 import { deleteDoc, importDoc } from '../server/queue/store'
 import { getEnv, setEnvForTests } from '../server/env'
-import { sweepFiles } from '../server/queue/files/sweep'
+import { resetSweepRefusalAlerts, sweepFiles } from '../server/queue/files/sweep'
 import { configureSentry, resetSentry } from '../server/lib/sentry'
 import { writeMarker } from '../server/settings/store'
 import { contentDisposition } from '../server/queue/files/names'
@@ -644,6 +644,10 @@ describe('уборка не удаляет при сбое или чужой б�
 
     const eventOf = (body: string) => JSON.parse(body.split('\n').filter(Boolean)[2]!) as Record<string, any>
     const freshOwner = async () => (await createToken(`queue-bot-172-${seq++}`, ['owner'])).token
+
+    beforeEach(() => {
+      resetSweepRefusalAlerts()
+    })
 
     afterEach(() => {
       resetSentry()

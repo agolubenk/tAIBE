@@ -196,17 +196,35 @@ export function captureSweepRefusal(refusal: SweepRefusal): void {
   })
 }
 
-/**
- * Сигнал об остановленной уборке — не чаще раза в сутки (отметка в настройках).
- * Сбой отметки не прячет отказ: сигнал важнее лимита.
- */
-export async function alertSweepRefusal(refusal: SweepRefusal, now = Date.now()): Promise<void> {
+/** Последний сигнал в этом процессе: лимит «раз в сутки» не зависит от записи отметки в настройках. */
+let lastRefusalSignalAt = 0
+
+/** Сброс памяти об отметке (для тестов). */
+export function resetSweepRefusalAlerts(): void {
+  lastRefusalSignalAt = 0
+}
+
+/** Сигнал уже был за последние сутки — по отметке в настройках или по памяти процесса. */
+async function refusalAlerted(now: number): Promise<boolean> {
+  let marked = 0
   try {
-    if (now - (await readMarker(REFUSAL_MARKER)) < DAY) return
-    await writeMarker(REFUSAL_MARKER, now).catch(() => undefined)
+    marked = await readMarker(REFUSAL_MARKER)
   } catch {
     console.warn('[oq-files] отметка сигнала об остановке уборки не прочитана')
   }
+  return now - Math.max(marked, lastRefusalSignalAt) < DAY
+}
+
+/**
+ * Сигнал об остановленной уборке — не чаще раза в сутки (отметка в настройках + память процесса).
+ * Сбой записи отметки лимит не снимает: иначе при read-only базе или полном диске сигнал уходил бы каждый тик.
+ */
+export async function alertSweepRefusal(refusal: SweepRefusal, now = Date.now()): Promise<void> {
+  if (await refusalAlerted(now)) return
+  lastRefusalSignalAt = now
+  await writeMarker(REFUSAL_MARKER, now).catch(() => {
+    console.warn('[oq-files] отметка сигнала об остановке уборки не записана — лимит держит память процесса')
+  })
   captureSweepRefusal(refusal)
 }
 
@@ -225,6 +243,8 @@ interface RustSweepLast {
  * спрашивает итог последней уборки по внутреннему RPC. Нет ответа — ошибка (её пишет тик), ложного сигнала нет.
  */
 export async function signalRustFilesSweep(now = Date.now()): Promise<void> {
+  // Отказ уже отсигналили за сутки — опрос queue-rust всё равно ничего не добавит.
+  if (await refusalAlerted(now)) return
   const { queueRustInternalToken } = getEnv()
   if (!queueRustInternalToken) throw new Error('QUEUE_RUST_INTERNAL_TOKEN не задан — итог уборки queue-rust не прочитан')
   const last = (await rustRpc(queueRustInternalToken, 'queue.filesSweep', {})) as RustSweepLast | null
