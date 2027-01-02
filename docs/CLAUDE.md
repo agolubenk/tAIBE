@@ -37,6 +37,8 @@
 - Нужно как снимок → `plans/archive/` с баннером «заморожено YYYY-MM-DD»; снимки не правятся, кроме ссылок.
 - Перенос или переименование → `git mv`, правка всех ссылок, `python3 .claude/scripts/docs_linkcheck.py`
   (код 0), затем `python3 .claude/scripts/index_rebuild.py --type spec`.
+- Стандарт проверяется: `python3 .claude/scripts/docs_standard.py` — у каждой спеки `docs/specs/*.md` баннер
+  `> **Статус (YYYY-MM-DD):**` с ISO-датой сверки в первых строках.
 - RAG не индексирует: `CLAUDE.md`, `plans/BACKLOG.md`, `plans/archive/`, `legal/`, `design/`. `plans/done/` индексируется
   по одной записи на документ (`--type done_entry`) — «делали ли уже» ищется запросом, файл целиком не читается.
 

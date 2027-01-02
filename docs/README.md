@@ -30,4 +30,5 @@
 python3 .claude/scripts/rag_query.py "<запрос>" --type spec --full
 python3 .claude/scripts/rag_query.py "<тема>" --type done_entry --full    # «делали ли уже»
 python3 .claude/scripts/docs_linkcheck.py                                # висячие ссылки
+python3 .claude/scripts/docs_standard.py                                 # баннеры статуса у спек
 ```
