@@ -76,4 +76,13 @@ describe("profile config", () => {
     expect(renameProfile(config, "work", "home").kind).toBe("taken");
     expect(renameProfile(config, "nope", "x").kind).toBe("missing");
   });
+
+  it("never reads a profile off the prototype", () => {
+    for (const name of ["constructor", "toString", "__proto__"]) {
+      expect(useProfile(config, name)).toBeUndefined();
+      expect(removeProfile(config, name)).toBeUndefined();
+      expect(renameProfile(config, name, "x").kind).toBe("missing");
+    }
+    expect(renameProfile(config, "work", "constructor").kind).toBe("renamed");
+  });
 });

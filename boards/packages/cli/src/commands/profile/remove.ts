@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { ConfigStore } from "../../config/config-store.js";
+import { storedProfile } from "../../config/format.js";
 import { InvalidArgument } from "../../errors/errors.js";
 import { emit } from "../../output/emit.js";
 import { withSpinner } from "../../output/spinner.js";
@@ -39,7 +40,7 @@ export const runProfileRemove = Effect.fn("command.profile.remove")(
   function* (options: { readonly name: string; readonly yes: boolean }) {
     const store = yield* ConfigStore;
     const config = yield* store.load;
-    const profile = config.profiles[options.name];
+    const profile = storedProfile(config, options.name);
     const updated = removeProfile(config, options.name);
     if (!profile || !updated) {
       const names = Object.keys(config.profiles);

@@ -134,6 +134,25 @@ describe("buildProvenance", () => {
     });
     expect(provenance.workspace.source).toBe("none");
   });
+
+  it("does not count a prototype key as a stored profile", () => {
+    const provenance = buildProvenance(
+      inputs({
+        flags: {
+          ...inputs().flags,
+          profile: Option.some("constructor"),
+        },
+      }),
+    );
+    expect(provenance.profile).toEqual({
+      name: "constructor",
+      source: "flag",
+      stored: false,
+      matchesServer: false,
+    });
+    expect(provenance.server.source).toBe("default");
+    expect(provenance.auth.source).toBe("none");
+  });
 });
 
 describe("fingerprint", () => {

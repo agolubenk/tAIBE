@@ -1,5 +1,6 @@
 import { normalizeBaseUrl } from "@kaneo/mcp/normalize-base-url";
 import { Option, Redacted } from "effect";
+import { storedProfile } from "../config/format.js";
 import { resolveSession, type SessionInputs } from "../services/session.js";
 
 export type ServerSource = "flag" | "env" | "profile" | "default";
@@ -52,7 +53,7 @@ const AUTH_METHODS = {
 export function buildProvenance(inputs: SessionInputs): Provenance {
   const session = resolveSession(inputs);
   const { flags, env, config, repo } = inputs;
-  const stored = config.profiles[session.profileName];
+  const stored = storedProfile(config, session.profileName);
 
   const profileSource: ProfileSource = Option.isSome(flags.profile)
     ? "flag"

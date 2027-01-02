@@ -81,4 +81,26 @@ describe("rememberWorkspace", () => {
       profileApiUrl: "https://cloud.kaneo.app",
     });
   });
+
+  it("treats a prototype key as a new profile", () => {
+    const result = rememberWorkspace(
+      signedIn,
+      "constructor",
+      "https://cloud.kaneo.app",
+      "ws_new",
+    );
+    expect(result).toEqual({
+      kind: "saved",
+      config: {
+        ...signedIn,
+        profiles: {
+          ...signedIn.profiles,
+          constructor: {
+            apiUrl: "https://cloud.kaneo.app",
+            workspaceId: "ws_new",
+          },
+        },
+      },
+    });
+  });
 });
