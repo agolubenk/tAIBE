@@ -60,6 +60,54 @@
           },
           {
             "type": "command",
+            "if": "Bash(yarn *)",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/pre-tool-use-wt-deps.sh\"",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Bash(bun *)",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/pre-tool-use-wt-deps.sh\"",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Bash(turbo *)",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/pre-tool-use-wt-deps.sh\"",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Bash(tsc *)",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/pre-tool-use-wt-deps.sh\"",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Bash(vitest *)",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/pre-tool-use-wt-deps.sh\"",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Bash(jest *)",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/pre-tool-use-wt-deps.sh\"",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Bash(biome *)",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/pre-tool-use-wt-deps.sh\"",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "if": "Bash(eslint *)",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/pre-tool-use-wt-deps.sh\"",
+            "timeout": 10
+          },
+          {
+            "type": "command",
             "if": "Bash(git worktree add*)",
             "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/pre-tool-use-wt-limit.sh\"",
             "timeout": 10
