@@ -50,7 +50,8 @@ def scan_journal(path, t_end, window_s, tail):
     with open(path, "rb") as f:
         if size > tail:
             f.seek(size - tail)
-            data = f.read().split(b"\n", 1)[1]  # отбросить обрезанную первую строку
+            rest = f.read().split(b"\n", 1)
+            data = rest[1] if len(rest) > 1 else b""  # отбросить обрезанную первую строку; хвост из одной строки — пусто
         else:
             data = f.read()
     last_ts = None
