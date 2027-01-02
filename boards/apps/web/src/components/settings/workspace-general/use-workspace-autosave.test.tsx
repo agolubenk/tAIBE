@@ -192,6 +192,61 @@ describe("useWorkspaceAutosave (TB-351)", () => {
     });
   });
 
+  it("sends an edit typed while a save is in flight when the page closes", async () => {
+    vi.useFakeTimers();
+    const first = deferred();
+    m.updateWorkspace
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue(undefined);
+
+    const { result, unmount } = renderHook(() => useWorkspaceAutosave(options));
+
+    act(() => {
+      result.current.setValue("name", "Альфа", { shouldDirty: true });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(m.updateWorkspace).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      result.current.setValue("name", "Альфа 2", { shouldDirty: true });
+    });
+    unmount();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      first.resolve();
+      await first.promise;
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(m.updateWorkspace).toHaveBeenCalledTimes(2);
+    expect(m.updateWorkspace.mock.calls[1]?.[0]).toEqual({
+      workspaceId: "w1",
+      name: "Альфа 2",
+    });
+    expect(m.invalidateQueries).not.toHaveBeenCalled();
+  });
+
+  it("does not save on unmount when the user cannot edit", async () => {
+    vi.useFakeTimers();
+    const { result, unmount } = renderHook(() =>
+      useWorkspaceAutosave({ ...options, canEdit: false }),
+    );
+
+    act(() => {
+      result.current.setValue("name", "Studio North", { shouldDirty: true });
+    });
+    unmount();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(m.updateWorkspace).not.toHaveBeenCalled();
+  });
+
   it("keeps the typed text when the server rejects the save", async () => {
     vi.useFakeTimers();
     m.updateWorkspace.mockRejectedValueOnce(new Error("boom"));
