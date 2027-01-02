@@ -372,7 +372,7 @@ def main(argv=None) -> int:
                         os.environ.get("FORGE_UPSTREAM_TOKEN", ""),
                         os.environ.get("FORGE_UPSTREAM_AUTH_HEADER", "PRIVATE-TOKEN"),
                         tool_actions_path=args.tool_actions or None)
-    except (ValueError, OSError) as e:
+    except (ValueError, OSError, sqlite3.Error) as e:
         print(f"forge mcp: {e}", file=sys.stderr)
         return 2
     server = make_server(args.host, args.port, facade)

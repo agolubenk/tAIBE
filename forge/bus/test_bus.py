@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Тесты forge bus: нормализация, дедуп, маршрутизация, доставка/ретраи/DLQ, аудит, gate."""
+import contextlib
 import hashlib
 import hmac
+import io
 import json
 import os
 import re
@@ -458,6 +460,23 @@ class ExampleSubscribersTest(unittest.TestCase):
             with open(os.path.join(root, host, "server.py"), encoding="utf-8") as f:
                 server = f.read()
             self.assertIn(f'["{route.strip("/")}"]', server)
+
+
+class CliTest(unittest.TestCase):
+    def test_corrupt_state_db_is_clean_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with open(os.path.join(tmp, "forge.db"), "w", encoding="utf-8") as f:
+                f.write("garbage")
+            subs = os.path.join(tmp, "subs.json")
+            with open(subs, "w", encoding="utf-8") as f:
+                json.dump({"subscribers": [{"name": "policy", "url": "http://127.0.0.1:9/events",
+                                            "kinds": ["merge_request"]}]}, f)
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code = bus_mod.main(["--state", tmp, "--subscribers", subs, "stats"])
+            self.assertEqual(code, 2)
+            self.assertIn("forge bus:", err.getvalue())
+            self.assertNotIn("Traceback", err.getvalue())
 
 
 if __name__ == "__main__":
