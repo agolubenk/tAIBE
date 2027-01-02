@@ -42,12 +42,22 @@ async function main(): Promise<void> {
 
   const app = createApp()
   if (existsSync(distDir)) {
+    // Хэшированные ассеты сборки можно кэшировать навсегда, index.html — нельзя: без no-cache браузер подхватывал
+    // старую страницу с исчезнувшими после пересборки чанками, и SPA глючил до ручной перезагрузки.
+    app.use('/assets/*', async (c, next) => {
+      await next()
+      if (c.res.ok) c.header('Cache-Control', 'public, max-age=31536000, immutable')
+    })
     app.use('/assets/*', serveStatic({ root: distDir.replace(`${process.cwd()}/`, '') }))
     // Нет такого ассета — 404, а не index.html: открытая вкладка после пересборки запросит чанк прежней сборки,
     // и HTML с кодом 200 nginx закэшировал бы под его именем надолго (expires max), а модуль упал бы на MIME.
     app.get('/assets/*', (c) => c.notFound())
     // index.html читается на каждый запрос: после пересборки хэши ассетов меняются без рестарта.
-    app.get('*', async (c) => (c.req.path.startsWith('/api/') ? c.notFound() : c.html(await readFile(join(distDir, 'index.html'), 'utf8'))))
+    app.get('*', async (c) => {
+      if (c.req.path.startsWith('/api/')) return c.notFound()
+      c.header('Cache-Control', 'no-cache')
+      return c.html(await readFile(join(distDir, 'index.html'), 'utf8'))
+    })
   }
 
   // Тело запроса Node ждёт 5 минут (requestTimeout по умолчанию) и потом рвёт его с 408. Вложение в 20 МБ на медленном

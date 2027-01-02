@@ -271,7 +271,12 @@ export function HostPage() {
   const [target, setTarget] = useState<Container | null>(null)
   const [maint, setMaint] = useState(false)
   const [events, setEvents] = useState<EventFilters>({ kind: '', hours: '168', q: '' })
-  const tab = (params.get('tab') as HostTab | null) ?? (focusContainer ? 'containers' : 'overview')
+  const rawTab = params.get('tab')
+  const tab: HostTab = rawTab === 'overview' || rawTab === 'containers' || rawTab === 'metrics' || rawTab === 'alerts' || rawTab === 'events'
+    ? rawTab
+    : focusContainer
+      ? 'containers'
+      : 'overview'
   const q = useQuery({
     queryKey: ['host', id],
     queryFn: () => api.get<HostResponse>(`/infra/agents/${encodeURIComponent(id)}`),

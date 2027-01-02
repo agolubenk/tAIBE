@@ -99,7 +99,9 @@ export function EventsFeed({ filters, route }: { filters: EventFilters; route?: 
     initialPageParam: 0,
     queryFn: ({ pageParam }) => api.get<Page>(`/events/activity?limit=60${qs ? `&${qs}` : ''}${pageParam ? `&before=${pageParam}` : ''}`),
     getNextPageParam: (last) => last.nextBefore ?? undefined,
-    refetchInterval: 30_000,
+    // Рефетч бесконечного запроса обходит каждую загруженную страницу по очереди: после «Показать ещё» это
+    // несколько последовательных запросов каждые 30 с. Опрашиваем голову, только пока загружена одна страница.
+    refetchInterval: (query) => ((query.state.data?.pages.length ?? 0) > 1 ? false : 30_000),
   })
   const events = q.data?.pages.flatMap((p) => p.events) ?? []
   if (q.isError) return <LoadError error={q.error} onRetry={() => void q.refetch()} />

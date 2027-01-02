@@ -107,13 +107,22 @@ export function sessionsTag(view: SessionsView, products: Visibility): string {
 }
 
 /** Отметка Нерва: заменяет видимые токену продукты среза, невидимые отбрасываются; время ставит сервер — часам Mac
- *  не верим. Ответ — время и принятые продукты (пусто — токен не видит ни одного: Нерв сообщит сбой). */
-export async function writeSessions(feed: SessionsFeed, by: string, products: Visibility, now = new Date()) {
+ *  не верим. Ответ — время и принятые продукты (пусто — токен не видит ни одного: Нерв сообщит сбой).
+ *  Чтение-изменение-запись идёт цепочкой: одновременные срезы двух продуктов иначе теряли один из них. */
+let writeChain: Promise<unknown> = Promise.resolve()
+export function writeSessions(feed: SessionsFeed, by: string, products: Visibility, now = new Date()) {
   const at = now.toISOString(), who = by.slice(0, SESSION_MAX)
-  const fresh = feed.products.filter((p) => canSee(products, p.slug))
-  const took = new Set(fresh.map((p) => p.slug))
-  const kept = (await stored()).filter((p) => !took.has(p.slug) && now.getTime() - Date.parse(p.at) < KEEP_MS)
-  const next = [...kept, ...fresh.map((p) => ({ ...p, at, by: who }))].sort((a, b) => a.slug.localeCompare(b.slug)).slice(0, 8)
-  await writeSetting(KEY, { v: 1, products: next })
-  return { at, products: [...took] }
+  const run = writeChain.then(async () => {
+    const fresh = feed.products.filter((p) => canSee(products, p.slug))
+    const took = new Set(fresh.map((p) => p.slug))
+    const kept = (await stored()).filter((p) => !took.has(p.slug) && now.getTime() - Date.parse(p.at) < KEEP_MS)
+    const next = [...kept, ...fresh.map((p) => ({ ...p, at, by: who }))].sort((a, b) => a.slug.localeCompare(b.slug)).slice(0, 8)
+    await writeSetting(KEY, { v: 1, products: next })
+    return { at, products: [...took] }
+  })
+  writeChain = run.then(
+    () => undefined,
+    () => undefined,
+  )
+  return run
 }

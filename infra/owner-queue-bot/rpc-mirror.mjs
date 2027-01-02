@@ -651,9 +651,13 @@ export class RpcMirror {
     }
     const data = answerData(op, value, new Date(this.now()).toISOString());
     if (!data) return { ok: false, error: 'Неизвестное действие' };
+    // Оптимистичная блокировка как у страницы: если ответ уже изменили с другого устройства, сервер вернёт 409,
+    // а не затёртый молча ответ. Время последнего ответа — из кэша этого зеркала.
+    const cur = this.cache.checks.find((c) => c.id === id);
+    const ifAnswerAt = cur && cur.data && typeof cur.data.at === 'string' && cur.data.at ? cur.data.at : undefined;
     let body;
     try {
-      body = await this._rpc('queue.patch', { collection: 'checks', id, data });
+      body = await this._rpc('queue.patch', ifAnswerAt ? { collection: 'checks', id, data, ifAnswerAt } : { collection: 'checks', id, data });
     } catch (e) {
       if (e instanceof NotReadyError) throw e;
       return { ok: false, error: e.message || String(e) };

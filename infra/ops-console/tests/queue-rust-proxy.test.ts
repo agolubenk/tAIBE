@@ -81,6 +81,43 @@ describe('прокси очереди в Rust', () => {
     expect(await res.json()).toEqual({ path: '/api/oq/v1/files/summary?item=i-1', cookie: 'ops_session=abc', method: 'GET' })
   })
 
+  it('OQ_RUST_PROXY=full — облачный лимит ролей (/team/cloud) остаётся в Node, а не 404 от Rust', async () => {
+    setEnvForTests({ queueRustProxy: 'full' })
+    const res = await app.request('/api/oq/v1/team/cloud', { headers: { Authorization: `Bearer ${token}` } })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ limit: 0 })
+  })
+
+  it('OQ_RUST_PROXY=full — /products, /history и /changes?paged=1 обслуживает Node (Rust их не умеет)', async () => {
+    setEnvForTests({ queueRustProxy: 'full' })
+    const products = await app.request('/api/oq/v1/products', { headers: { Authorization: `Bearer ${token}` } })
+    expect(products.status).toBe(200)
+    const pj = (await products.json()) as { products?: Array<{ slug: string; name?: string }> }
+    expect(Array.isArray(pj.products)).toBe(true)
+    expect(pj.products?.some((p) => p.slug === 'hr-helper')).toBe(true)
+
+    const history = await app.request('/api/oq/v1/history/items/no-such', { headers: { Authorization: `Bearer ${token}` } })
+    expect(history.status).toBe(200)
+    expect(Array.isArray(((await history.json()) as { events?: unknown[] }).events ?? [])).toBe(true)
+
+    const paged = await app.request('/api/oq/v1/changes?col=items&paged=1', { headers: { Authorization: `Bearer ${token}` } })
+    expect(paged.status).toBe(200)
+    const pj2 = (await paged.json()) as { collections?: unknown }
+    expect(typeof pj2.collections).toBe('object')
+  })
+
+  it('OQ_RUST_PROXY=full — мутация по cookie без X-Ops-Csrf получает 403, как в Node', async () => {
+    setEnvForTests({ queueRustProxy: 'full' })
+    const denied = await app.request('/api/oq/v1/files', {
+      method: 'POST',
+      headers: { cookie: 'ops_session=abc', 'Content-Type': 'application/octet-stream' },
+      body: new Uint8Array([1, 2, 3]),
+    })
+    expect(denied.status).toBe(403)
+    const allowed = await app.request('/api/oq/v1/files/summary?item=i-1', { headers: { cookie: 'ops_session=abc' } })
+    expect(allowed.status).toBe(200)
+  })
+
   it('OQ_RUST_PROXY=off — /api/oq/v1/rpc не отвечает', async () => {
     setEnvForTests({ queueRustProxy: 'off' })
     const res = await app.request('/api/oq/v1/rpc', {

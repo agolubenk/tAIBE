@@ -48,7 +48,14 @@ function ScheduleForm({ settings }: { settings: SettingsResponse['reports'] }) {
   const { can } = useSession()
   const owner = can('owner')
   const [d, setD] = useState({ ...settings, secret: '' })
-  useEffect(() => setD({ ...settings, secret: '' }), [settings])
+  const [dirty, setDirty] = useState(false)
+  useEffect(() => {
+    if (!dirty) setD({ ...settings, secret: '' })
+  }, [settings, dirty])
+  const edit = (patch: Partial<typeof d>) => {
+    setDirty(true)
+    setD((x) => ({ ...x, ...patch }))
+  }
   const save = useAction(
     () =>
       api.put('/settings/reports', {
@@ -58,7 +65,7 @@ function ScheduleForm({ settings }: { settings: SettingsResponse['reports'] }) {
         destinationUrl: d.destinationUrl,
         secret: d.secret,
       }),
-    { success: 'Расписание сохранено', invalidate: [['settings']] },
+    { success: 'Расписание сохранено', invalidate: [['settings']], onSuccess: () => setDirty(false) },
   )
   return (
     <Panel
@@ -69,10 +76,10 @@ function ScheduleForm({ settings }: { settings: SettingsResponse['reports'] }) {
         {RECEIVER_TEXT[settings.receiver]}
       </p>
       <div className={`${ui.formGrid} ${ui.formGrid2}`}>
-        <Check label="Отправлять по расписанию" checked={d.enabled} disabled={!owner} onChange={(v) => setD({ ...d, enabled: v })} />
+        <Check label="Отправлять по расписанию" checked={d.enabled} disabled={!owner} onChange={(v) => edit({ enabled: v })} />
         <span />
         <Field label="Период">
-          <Select value={d.period} disabled={!owner} onChange={(e) => setD({ ...d, period: e.target.value as 'daily' | 'weekly' })}>
+          <Select value={d.period} disabled={!owner} onChange={(e) => edit({ period: e.target.value as 'daily' | 'weekly' })}>
             <option value="daily">Ежедневно</option>
             <option value="weekly">Еженедельно (понедельник)</option>
           </Select>
@@ -84,7 +91,7 @@ function ScheduleForm({ settings }: { settings: SettingsResponse['reports'] }) {
             max={23}
             disabled={!owner}
             value={d.hourUtc}
-            onChange={(e) => setD({ ...d, hourUtc: Number(e.target.value) })}
+            onChange={(e) => edit({ hourUtc: Number(e.target.value) })}
           />
         </Field>
         <Field
@@ -97,7 +104,7 @@ function ScheduleForm({ settings }: { settings: SettingsResponse['reports'] }) {
             disabled={!owner}
             value={d.destinationUrl}
             placeholder="https://app.hrhelper.space/api/v1/…"
-            onChange={(e) => setD({ ...d, destinationUrl: e.target.value })}
+            onChange={(e) => edit({ destinationUrl: e.target.value })}
           />
         </Field>
         {owner ? (
@@ -106,7 +113,7 @@ function ScheduleForm({ settings }: { settings: SettingsResponse['reports'] }) {
             wide
             hint={settings.secretMask ? `Сейчас: ${settings.secretMask}. Пусто — оставить.` : 'Общий секрет с приёмником'}
           >
-            <Input type="password" autoComplete="new-password" value={d.secret} onChange={(e) => setD({ ...d, secret: e.target.value })} />
+            <Input type="password" autoComplete="new-password" value={d.secret} onChange={(e) => edit({ secret: e.target.value })} />
           </Field>
         ) : null}
       </div>
@@ -163,9 +170,11 @@ export function ReportsPage() {
                 { id: 'weekly', label: 'Неделя' },
               ]}
             />
-            <Button icon="report" busy={preview.isPending} onClick={() => preview.mutate(period)}>
-              Собрать
-            </Button>
+            {can('operator') ? (
+              <Button icon="report" busy={preview.isPending} onClick={() => preview.mutate(period)}>
+                Собрать
+              </Button>
+            ) : null}
             {can('operator') ? (
               <Button variant="primary" icon="send" busy={send.isPending} onClick={() => send.mutate(period)}>
                 Отправить сейчас

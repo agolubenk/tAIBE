@@ -491,8 +491,112 @@
     return cols;
   }
 
+  /* Live-обновление перерисовывает колонки целиком: без этого набранный текст в поле и фокус пропадали на каждом
+     опросе/WS-событии. Черновики и позицию каретки держим по стабильному ключу пункта и поля. */
+  var DRAFTS = {}, DRAFT_FOCUS = null;
+  function draftFields(root){
+    return Array.prototype.slice.call(root.querySelectorAll('[data-note], [data-clarify-text], .gcustom, [data-date-part]'));
+  }
+  function draftKey(el){
+    var host = el.closest ? el.closest('[data-id]') : null;
+    if (!host) return '';
+    var f = '';
+    if (el.matches('[data-note]')) f = 'note';
+    else if (el.matches('[data-clarify-text]')) f = 'clarify';
+    else if (el.matches('.gcustom')) f = 'gcustom:' + (el.dataset.gcustom || '0');
+    else if (el.matches('[data-date-part]')) f = 'date:' + (el.dataset.datePart || '');
+    return f ? host.dataset.id + '|' + f : '';
+  }
+  function captureDrafts(){
+    DRAFT_FOCUS = null;
+    draftFields(wsEl).forEach(function(el){
+      var k = draftKey(el); if (!k) return;
+      if (el.value) DRAFTS[k] = el.value; else delete DRAFTS[k];
+      if (document.activeElement === el) {
+        var sel = el.matches('[data-note], [data-clarify-text], .gcustom');
+        DRAFT_FOCUS = { k: k, start: sel ? el.selectionStart : null, end: sel ? el.selectionEnd : null };
+      }
+    });
+    if (DRAFT_FOCUS) return;
+    var a = document.activeElement;
+    if (!a || !a.closest || !wsEl.contains(a)) return;
+    var host = a.closest('[data-id]');
+    if (!host) return;
+    var fk = '';
+    if (a.dataset.opt !== undefined) fk = host.dataset.id + '|opt|' + a.dataset.opt;
+    else if (a.dataset.g !== undefined && a.dataset.o !== undefined) fk = host.dataset.id + '|gopt|' + a.dataset.g + '|' + a.dataset.o;
+    else if (a.hasAttribute && a.hasAttribute('data-confirm')) fk = host.dataset.id + '|confirm';
+    else if (a.dataset.r !== undefined) fk = host.dataset.id + '|rtab|' + a.dataset.r;
+    if (fk) DRAFT_FOCUS = { k: fk, el: true, start: null, end: null };
+  }
+  function focusByKey(focus){
+    var parts = String(focus.k).split('|');
+    var host = null;
+    Array.prototype.slice.call(wsEl.querySelectorAll('[data-id]')).forEach(function(h){
+      if (!host && h.dataset.id === parts[0]) host = h;
+    });
+    if (!host) return null;
+    if (parts[1] === 'opt') return host.querySelector('[data-opt="' + parts[2] + '"]');
+    if (parts[1] === 'gopt') return host.querySelector('.opt[data-g="' + parts[2] + '"][data-o="' + parts[3] + '"]');
+    if (parts[1] === 'confirm') return host.querySelector('[data-confirm]');
+    if (parts[1] === 'rtab') return host.querySelector('[data-r="' + parts[2] + '"]');
+    return null;
+  }
+  function restoreDrafts(){
+    draftFields(wsEl).forEach(function(el){
+      var k = draftKey(el); if (!k) return;
+      if (!Object.prototype.hasOwnProperty.call(DRAFTS, k)) return;
+      el.value = DRAFTS[k];
+      if (el.matches('.gcustom') && DRAFTS[k].trim()) el.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    var f = DRAFT_FOCUS;
+    DRAFT_FOCUS = null;
+    if (!f) return;
+    var target = f.el ? focusByKey(f) : draftFields(wsEl).filter(function(el){ return draftKey(el) === f.k; })[0];
+    if (!target) return;
+    try {
+      target.focus({ preventScroll: true });
+      if (typeof f.start === 'number' && target.setSelectionRange) target.setSelectionRange(f.start, f.end);
+    } catch (e) {}
+  }
+  function clearDrafts(id){
+    Object.keys(DRAFTS).forEach(function(k){ if (k.indexOf(id + '|') === 0) delete DRAFTS[k]; });
+    // И поле в ещё не перерисованном DOM: иначе следующий captureDrafts снова заберёт старый текст как черновик.
+    draftFields(wsEl).forEach(function(el){
+      if (draftKey(el).indexOf(id + '|') === 0) el.value = '';
+    });
+    if (DRAFT_FOCUS && DRAFT_FOCUS.k.indexOf(id + '|') === 0) DRAFT_FOCUS = null;
+  }
+  var OPEN_DETAILS = {};
+  function detailsKey(d){
+    var host = d.closest ? d.closest('[data-id]') : null;
+    return host ? host.dataset.id + '|' + (d.className || d.tagName) : '';
+  }
+  function captureDetails(){
+    wsEl.querySelectorAll('details[open]').forEach(function(d){
+      var k = detailsKey(d); if (k) OPEN_DETAILS[k] = true;
+    });
+  }
+  function restoreDetails(){
+    wsEl.querySelectorAll('details').forEach(function(d){
+      if (d.open) return;
+      var k = detailsKey(d);
+      if (k && OPEN_DETAILS[k]) d.open = true;
+    });
+  }
+
+  function colKey(c){
+    if (c.classList.contains('list')) return 'list';
+    if (c.classList.contains('feed')) return 'feed';
+    if (c.classList.contains('detail')) return 'detail';
+    if (c.classList.contains('reports')) return 'reports';
+    return '';
+  }
+
   function renderWorkspace(){
     var vis = orderedVisible(visible());
+    captureDrafts();
+    captureDetails();
     if (LIVE.loaded && currentId && !vis.some(function(it){ return it.id === currentId; })) currentId = null;
     if (LIVE.loaded) try { if (currentId) localStorage.setItem('pult-current-id', currentId); else localStorage.removeItem('pult-current-id'); } catch (e) {}
     if (drawerOpen && (!isMobile() || state.view !== 'split' || !currentId)) closeDrawerState();
@@ -500,20 +604,24 @@
       if (!currentId && vis.length) currentId = vis[0].id;
       var keepList = wsEl.querySelector(':scope > .col.list');
       keepList = keepList ? keepList.scrollTop : 0;
+      var keepDrawer = (wsEl.querySelector('.pult-drawer-body') || {}).scrollTop || 0;
       wsEl.style.gridTemplateColumns = 'minmax(0,1fr)';
       wsEl.innerHTML = '<section class="col list" aria-label="Список пунктов">' + listHtml(vis) + '</section>' + (drawerOpen ? drawerHtml(vis) : '');
       var nl = wsEl.querySelector(':scope > .col.list'); if (nl) nl.scrollTop = keepList;
+      var nd = wsEl.querySelector('.pult-drawer-body'); if (nd) nd.scrollTop = keepDrawer;
+      restoreDrafts();
+      restoreDetails();
       bindWorkspace();
       if (drawerOpen) bindDrawer();
       return;
     }
     var cols = colsSpec();
     resetCharts();
-    // Перерисовка пересоздаёт колонки: прежний scrollTop списка сохраняем, иначе очередь прыгает наверх при каждом
-    // обновлении/отметке, а выбранная карточка уезжает из поля зрения.
+    // Перерисовка пересоздаёт колонки: прежний scrollTop каждой колонки сохраняем, иначе очередь прыгает наверх при
+    // каждом обновлении/отметке, а читаемая карточка и выбранная строка уезжают из поля зрения.
     var keepScroll = {};
     wsEl.querySelectorAll(':scope > .col').forEach(function(c){
-      var t = c.classList.contains('list') ? 'list' : c.classList.contains('feed') ? 'feed' : '';
+      var t = colKey(c);
       if (t) keepScroll[t] = c.scrollTop;
     });
     wsEl.style.gridTemplateColumns = cols.map(function(c){ return c.size; }).join(' ');
@@ -528,10 +636,12 @@
       return '<section class="col reports" aria-label="Ход работ">' + reportsHtml() + '</section>';
     }).join('');
     wsEl.querySelectorAll(':scope > .col').forEach(function(c){
-      var t = c.classList.contains('list') ? 'list' : c.classList.contains('feed') ? 'feed' : '';
+      var t = colKey(c);
       if (t && keepScroll[t] !== undefined) c.scrollTop = keepScroll[t];
     });
 
+    restoreDrafts();
+    restoreDetails();
     bindWorkspace();
     mountCharts(wsEl);
   }
@@ -705,19 +815,26 @@
           b.setAttribute('aria-pressed', 'true');
           var cg = host.querySelector('.gcustom[data-gcustom="' + b.dataset.g + '"]');
           if (cg) cg.value = '';
+          // Выбор живёт по id пункта: live-перерисовка строит карточку из sel/gsel, и без записи выбранный
+          // вариант и разрешение «Подтвердить» пропадали на каждом обновлении.
+          gsel[host.dataset.id] = gsel[host.dataset.id] || [];
+          gsel[host.dataset.id][+b.dataset.g] = +b.dataset.o;
           var all = Array.prototype.slice.call(host.querySelectorAll('.grill')).every(function(g){
             if (g.querySelector('.opt[aria-pressed="true"]')) return true;
             var inp = g.querySelector('.gcustom');
             return !!(inp && inp.value.trim());
           });
           chosen = all ? 'grill' : null;
+          var c = host.querySelector('[data-confirm]');
+          if (c) c.disabled = !all;
         } else {
           host.querySelectorAll('.opt[data-opt]').forEach(function(x){ x.setAttribute('aria-pressed', 'false'); });
           b.setAttribute('aria-pressed', 'true');
-          chosen = b.dataset.opt;
+          sel[host.dataset.id] = b.dataset.opt;
+          chosen = sel[host.dataset.id];
+          var c2 = host.querySelector('[data-confirm]');
+          if (c2) c2.disabled = !sel[host.dataset.id];
         }
-        var c = host.querySelector('[data-confirm]');
-        if (c) c.disabled = !chosen;
       });
     });
     wsEl.querySelectorAll('.copy').forEach(function(btn){
@@ -1819,7 +1936,7 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
 
   applyTheme(); renderPickers(); renderNotifs(); renderAll();
   /* ── живой слой «Пульта»: данные очереди вместо примеров прототипа ── */
-  var LIVE = { items: [], checks: {}, work: [], products: [], files: {}, prs: null, team: null, cloud: null, loaded: false, loading: false, again: false, err: false, hashDone: false, sessions: null, sessAt: 0, sessTag: '', sessErr: false, sessSeq: 0, defaultProduct: 'hr-helper', wsProduct: {} };
+  var LIVE = { items: [], checks: {}, work: [], products: [], files: {}, prs: null, team: null, cloud: null, loaded: false, loading: false, again: false, err: false, hashDone: false, sessions: null, sessAt: 0, sessTag: '', sessErr: false, sessSeq: 0, defaultProduct: 'hr-helper', wsProduct: {}, docs: { items: {}, checks: {}, work: {} }, cursor: '' };
   var DAY = 86400000;
 
   function pad2(n) { return n < 10 ? '0' + n : '' + n; }
@@ -2843,29 +2960,65 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
   }
 
   /* ── загрузка данных ─────────────────────────────────────────────── */
+  // Полный список очереди — 7,5 МБ items + 3,2 МБ checks + 0,7 МБ work, и прежний опрос качал его целиком каждые
+  // 12–60 с: страница тормозила на разборе и перерисовке. Берём один полный /changes, дальше — дельта по курсору
+  // (OPS-50): обычно пара килобайт, а не мегабайты. Курсор протух (410) — одно полное чтение заново.
+  function docsFromMap(map) {
+    return Object.keys(map).map(function (k) { return map[k]; }).sort(function (a, b) {
+      return (Number(b.updatedAt) || 0) - (Number(a.updatedAt) || 0) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    });
+  }
+  function applyQueueDelta(d) {
+    if (d && d.full) {
+      LIVE.docs = { items: {}, checks: {}, work: {} };
+      var cols = d.collections || {};
+      Object.keys(cols).forEach(function (c) {
+        LIVE.docs[c] = LIVE.docs[c] || {};
+        ((cols[c] && cols[c].docs) || []).forEach(function (doc) { LIVE.docs[c][doc.id] = doc; });
+      });
+    } else if (d && d.changes) {
+      Object.keys(d.changes).forEach(function (c) {
+        var m = LIVE.docs[c] || (LIVE.docs[c] = {});
+        ((d.changes[c] && d.changes[c].docs) || []).forEach(function (doc) { m[doc.id] = doc; });
+        ((d.changes[c] && d.changes[c].removed) || []).forEach(function (id) { delete m[id]; });
+      });
+    }
+    if (d && d.cursor) LIVE.cursor = d.cursor;
+  }
+  function fetchQueueDelta() {
+    var base = '/api/oq/v1/changes?col=items,checks,work';
+    var url = base + (LIVE.cursor ? '&since=' + encodeURIComponent(LIVE.cursor) : '');
+    return apiFetch(url).then(applyQueueDelta, function (err) {
+      if (err && err.status === 410 && LIVE.cursor) {
+        LIVE.cursor = '';
+        LIVE.docs = { items: {}, checks: {}, work: {} };
+        return apiFetch(base).then(applyQueueDelta);
+      }
+      throw err;
+    });
+  }
+
   function loadLive() {
     if (LIVE.loading) { LIVE.again = true; return; }
     LIVE.loading = true;
     Promise.all([
-      apiFetch('/api/oq/v1/db/items'),
-      apiFetch('/api/oq/v1/db/checks'),
-      apiFetch('/api/oq/v1/db/work'),
+      fetchQueueDelta(),
       apiFetch('/api/oq/v1/products'),
       apiFetch('/api/oq/v1/files/summary').catch(function () { return { items: {} }; }),
       apiFetch('/api/oq/v1/prs').catch(function () { return { prs: [], error: 'нет связи' }; }),
       apiFetch('/api/oq/v1/team').catch(function () { return null; }),
       apiFetch('/api/oq/v1/team/cloud').catch(function () { return null; })
     ]).then(function (res) {
-      LIVE.files = (res[4] && res[4].items) || {};
-      LIVE.prs = res[5] || { prs: [] };
-      LIVE.team = res[6] && typeof res[6] === 'object' ? res[6] : null;
-      LIVE.cloud = res[7] && typeof res[7] === 'object' ? res[7] : null;
-      LIVE.items = (res[0] && res[0].docs) || [];
+      LIVE.files = (res[2] && res[2].items) || {};
+      LIVE.prs = res[3] || { prs: [] };
+      LIVE.team = res[4] && typeof res[4] === 'object' ? res[4] : null;
+      LIVE.cloud = res[5] && typeof res[5] === 'object' ? res[5] : null;
+      LIVE.items = docsFromMap(LIVE.docs.items || {});
       LIVE.checks = {};
-      ((res[1] && res[1].docs) || []).forEach(function (c) { LIVE.checks[c.id] = c.data || {}; });
-      LIVE.work = (res[2] && res[2].docs) || [];
-      var prods = (res[3] && Array.isArray(res[3].products) ? res[3].products : []);
-      LIVE.defaultProduct = res[3] && typeof res[3].default === 'string' ? res[3].default : 'hr-helper';
+      docsFromMap(LIVE.docs.checks || {}).forEach(function (c) { LIVE.checks[c.id] = c.data || {}; });
+      LIVE.work = docsFromMap(LIVE.docs.work || {});
+      var prods = (res[1] && Array.isArray(res[1].products) ? res[1].products : []);
+      LIVE.defaultProduct = res[1] && typeof res[1].default === 'string' ? res[1].default : 'hr-helper';
       PRODUCTS = prods.map(function (p) { return { id: p.slug, name: p.name || p.slug, boards: Array.isArray(p.boards) ? p.boards : [] }; });
       LIVE.wsProduct = {};
       PRODUCTS.forEach(function (p) { (p.boards || []).forEach(function (ws) { LIVE.wsProduct[ws] = p.id; }); });
@@ -4034,7 +4187,10 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     if (!t || !t.matches || !t.matches('.gcustom')) return;
     var host = t.closest('[data-id]'); if (!host) return;
     var gi = t.dataset.gcustom;
-    if (t.value.trim()) host.querySelectorAll('.opt[data-g="' + gi + '"]').forEach(function (x) { x.setAttribute('aria-pressed', 'false'); });
+    if (t.value.trim()) {
+      host.querySelectorAll('.opt[data-g="' + gi + '"]').forEach(function (x) { x.setAttribute('aria-pressed', 'false'); });
+      if (gsel[host.dataset.id]) delete gsel[host.dataset.id][+gi];
+    }
     var all = Array.prototype.slice.call(host.querySelectorAll('.grill')).every(function (g) {
       if (g.querySelector('.opt[aria-pressed="true"]')) return true;
       var inp = g.querySelector('.gcustom');
@@ -4079,8 +4235,9 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
       data.choice = 'grilled';
       data.done = true;
     } else if (it.options) {
-      if (!chosen) { toast('Выберите вариант', { kind: 'warn' }); return; }
-      data.choice = chosen;
+      var picked = sel[it.id] || chosen;
+      if (!picked) { toast('Выберите вариант', { kind: 'warn' }); return; }
+      data.choice = picked;
       data.done = true;
     } else {
       data.done = true;
@@ -4092,6 +4249,8 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     if (base) payload.ifAnswerAt = base;
     apiFetch('/api/oq/v1/db/checks/' + encodeURIComponent(it.id), { method: 'PATCH', body: payload }).then(function () {
       chosen = null;
+      delete sel[it.id]; delete gsel[it.id];
+      clearDrafts(it.id);
       delete state.done[it.id];
       LIVE.checks[it.id] = Object.assign({}, LIVE.checks[it.id] || {}, data);
       var orderBefore = orderedVisible(visible());
@@ -4532,6 +4691,7 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     var payload = { data: data };
     if (typeof cc.at === 'string' && cc.at) payload.ifAnswerAt = cc.at;
     return apiFetch('/api/oq/v1/db/checks/' + encodeURIComponent(it.id), { method: 'PATCH', body: payload }).then(function () {
+      clearDrafts(it.id);
       if (okMsg) toast(okMsg, { kind: 'success' });
       loadLive();
     }, function (err) {
@@ -4668,13 +4828,19 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     clearTimeout(liveDebounce);
     liveDebounce = setTimeout(function () { if (!document.hidden) loadLive(); }, 400);
   }
+  var wsLast = 0;
+  function wsPing() {
+    if (!wsOpen || !wsSocket) return;
+    try { wsSocket.send(JSON.stringify({ jsonrpc: '2.0', id: 'ping', method: 'queue.ping' })); } catch (e) {}
+  }
   function wsConnect() {
     if (typeof WebSocket !== 'function' || typeof location === 'undefined') return;
     var sock;
     try { sock = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/api/oq/v1/ws'); } catch (e) { return; }
     wsSocket = sock;
-    sock.onopen = function () { wsOpen = true; wsTries = 0; };
+    sock.onopen = function () { wsOpen = true; wsTries = 0; wsLast = Date.now(); wsPing(); };
     sock.onmessage = function (ev) {
+      wsLast = Date.now();
       var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
       if (!m) return;
       if (m.method === 'queue.ready') { scheduleLive(); return; }
@@ -4690,6 +4856,15 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
       wsTimer = setTimeout(wsConnect, delay);
     };
   }
+  // Тихий обрыв сокета (сон ноутбука, смена сети) не даёт onclose: без пинга страница до 60 с считала бы
+  // соединение живым и не перечитывала очередь. Пинг каждые 20 с; молчание дольше 65 с — закрыть и переподключить.
+  setInterval(function () {
+    if (!wsOpen || !wsSocket) return;
+    if (Date.now() - wsLast > 65000) { try { wsSocket.close(); } catch (e) {} return; }
+    if (Date.now() - wsLast > 20000) wsPing();
+  }, 15000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) loadLive(); });
+  window.addEventListener('online', function () { loadLive(); });
   setInterval(function () { var b = document.getElementById('pult-sess'); if (b && b.open && !document.hidden) loadSessions(); }, 60000);
   setInterval(function () { if (!document.hidden && !wsOpen) loadLive(); }, 12000);
   setInterval(function () { if (!document.hidden && wsOpen) loadLive(); }, 60000);

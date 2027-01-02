@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Navigate, useNavigate, useSearchParams } from 'react-router-dom'
+import { Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { api } from '../lib/api'
 import { useSession } from '../lib/session'
 import { Logo } from '../layout/Shell'
@@ -24,9 +24,11 @@ export function LoginPage() {
   const { user, needsBootstrap, ssoEnabled, refresh } = useSession()
   const navigate = useNavigate()
   const [params] = useSearchParams()
+  const location = useLocation()
   const ssoReason = params.get('sso')
-  // ?next=/queue — туда и вернуть после входа. /queue рисует сервер, поэтому переход — полной загрузкой.
-  const next = safeLoginNext(params.get('next'))
+  // ?next=/queue или state.from от RequireSession — туда и вернуть после входа. /queue рисует сервер,
+  // поэтому переход — полной загрузкой.
+  const next = safeLoginNext(params.get('next')) ?? safeLoginNext((location.state as { from?: unknown } | null)?.from)
   const ssoError = ssoReason ? (SSO_ERRORS[ssoReason] ?? 'Вход через платформу не удался.') : null
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')

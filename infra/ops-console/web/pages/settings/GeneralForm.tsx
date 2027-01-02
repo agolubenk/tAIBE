@@ -14,11 +14,19 @@ export function GeneralForm({ data }: { data: SettingsResponse }) {
   const { can } = useSession()
   const owner = can('owner')
   const [d, setD] = useState<GeneralSettings>(data.general)
-  useEffect(() => setD(data.general), [data.general])
-  const set = <K extends keyof GeneralSettings>(k: K, v: GeneralSettings[K]) => setD((x) => ({ ...x, [k]: v }))
+  // Фоновое обновление настроек (возврат в окно) не должно перетирать несохранённые правки формы.
+  const [dirty, setDirty] = useState(false)
+  useEffect(() => {
+    if (!dirty) setD(data.general)
+  }, [data.general, dirty])
+  const set = <K extends keyof GeneralSettings>(k: K, v: GeneralSettings[K]) => {
+    setDirty(true)
+    setD((x) => ({ ...x, [k]: v }))
+  }
   const save = useAction(() => api.put('/settings/general', d), {
     success: 'Настройки сохранены',
     invalidate: [['settings'], ['overview']],
+    onSuccess: () => setDirty(false),
   })
   const rt = data.runtime
   return (

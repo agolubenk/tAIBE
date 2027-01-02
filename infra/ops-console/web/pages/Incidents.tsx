@@ -89,7 +89,8 @@ export function IncidentsPage() {
   const { can } = useSession()
   const [params, setParams] = useSearchParams()
   const [creating, setCreating] = useState(false)
-  const filter = (params.get('status') as 'open' | 'resolved' | 'all' | null) ?? 'open'
+  const rawStatus = params.get('status')
+  const filter = rawStatus === 'open' || rawStatus === 'resolved' || rawStatus === 'all' ? rawStatus : 'open'
   const paging = usePaging('incidents', filter)
   const q = useQuery({
     queryKey: ['incidents', filter, paging.page, paging.pageSize],
