@@ -140,11 +140,13 @@ def record_session(exit_code, usd, comment):
 
 
 def verdict_lines_ok(base_text, text, judged):
-    """Problems of the new verdicts.jsonl: the base kept byte for byte, new lines only the run's own verdicts, once each
-    and with what the night's report says of them (SE-263), or `supersedes … brak` lines of today's verdicts. `judged`:
-    the report's rows; a row without an id («not measured») wrote no line."""
+    """Problems of the new verdicts.jsonl: the base kept byte for byte, new lines only the run's own verdicts, each once
+    (none missing) and with what the night's report says of them (SE-263), or `supersedes … brak` lines of today's
+    verdicts. `judged`: the report's rows; a row without an id («not measured») wrote no line."""
     if not text.startswith(base_text):
         return ['lines before this run were changed or removed']
+    if base_text and not base_text.endswith('\n') and not text[len(base_text):].startswith('\n'):
+        return ['the first new line is glued to the last old one']
     problems, seen = [], set()
     rows = {r['id']: r for r in judged if r.get('id')}
     for n, raw in enumerate(text[len(base_text):].splitlines(), 1):
@@ -152,7 +154,7 @@ def verdict_lines_ok(base_text, text, judged):
             continue
         try:
             v = json.loads(raw)
-        except ValueError:
+        except (ValueError, RecursionError):
             problems.append('new line %d is not JSON' % n)
             continue
         if not isinstance(v, dict):
@@ -171,6 +173,9 @@ def verdict_lines_ok(base_text, text, judged):
             differs = sorted(k for k, want in rows[vid].items() if v.get(k) != want)
             if differs:
                 problems.append('new line %d differs from the night\'s report in %s' % (n, ', '.join(differs)))
+    gone = sorted(set(rows) - seen)
+    if gone:
+        problems.append('the night\'s verdicts %s have no line' % ', '.join(gone))
     return problems
 
 
@@ -197,8 +202,12 @@ def cmd_publish(args):
         if waits:
             rows.append({'refused': p, 'why': waits})
             continue
-        with open(os.path.join(wt, p), encoding='utf-8') as f:
-            text = f.read()
+        try:
+            with open(os.path.join(wt, p), encoding='utf-8') as f:
+                text = f.read()
+        except (OSError, UnicodeDecodeError) as e:
+            rows.append({'refused': p, 'why': 'cannot be read: %s' % e})
+            continue
         problems = ['personal data or paths: %s' % ', '.join(sorted({k for k, _ in guard.scan(text)}))] \
             if guard.scan(text) else []
         if fnmatch.fnmatchcase(p, CASES):
@@ -209,6 +218,8 @@ def cmd_publish(args):
             rows.append({'refused': p, 'why': '; '.join(problems)})
             continue
         files[kind][p] = text
+    if VERDICTS not in dirty and any(v.get('id') for v in judged):  # every new line was taken out
+        rows.append({'refused': VERDICTS, 'why': 'the night\'s verdicts have no line in the file'})
     if files['antigens']:
         problems = antigen_problems(wt, head, files['antigens'])
         if problems:

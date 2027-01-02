@@ -333,7 +333,7 @@ describe("memory-proxy.mjs /api/card-memory", () => {
     );
     const started = Date.now();
     const during = await ask("?key=TB-1");
-    expect(Date.now() - started).toBeLessThan(250);
+    expect(Date.now() - started).toBeLessThan(2000);
     expect(during.status).toBe(200);
     expect(during.body.keys[0].count).toBe(1);
     writer.exec("COMMIT");

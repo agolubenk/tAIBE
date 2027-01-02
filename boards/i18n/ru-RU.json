@@ -3600,7 +3600,8 @@
 				"dueNextWeek": "Срок на следующей неделе",
 				"noDueDate": "Без срока"
 			},
-			"moveAllSuccess": "{{count}} задач перемещено в «К выполнению»"
+			"moveAllSuccess": "{{count}} задач перемещено в «К выполнению»",
+			"moveAllError": "Не удалось переместить задачи в «К выполнению»"
 		},
 		"sort": {
 			"direction": "Направление",
@@ -3679,6 +3680,7 @@
 			"success_many": "{{count}} задач архивировано",
 			"success_other": "{{count}} задач архивировано",
 			"success": "{{count}} задач архивировано",
+			"error": "Не удалось архивировать задачи",
 			"confirmTitle_one": "Архивировать {{count}} завершённую задачу?",
 			"confirmTitle_few": "Архивировать {{count}} завершённые задачи?",
 			"confirmTitle_many": "Архивировать {{count}} завершённых задач?",
@@ -3792,6 +3794,7 @@
 			"deleteConfirmTitle_other": "Удалить {{count}} задачи?",
 			"deleteConfirmDescription": "Выбранные задачи и все их данные будут безвозвратно удалены. Это действие нельзя отменить.",
 			"deleteSuccess": "{{count}} задач удалено",
+			"deletePartial": "Удалено {{deleted}}, не удалось {{failed}}",
 			"archiveSuccess": "{{count}} задач архивировано",
 			"updateSuccess": "{{count}} задач обновлено",
 			"assignSuccess": "{{count}} задач назначено",

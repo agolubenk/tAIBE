@@ -1,6 +1,6 @@
 // Вложения входящих (files-plan v2): права, тип по содержимому, ZIP без макросов и подмены, имена, лимиты без гонок,
 // удаление вместе с пунктом, уборка по сроку и сирот.
-import { existsSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { crc32, deflateRawSync } from 'node:zlib'
@@ -13,6 +13,8 @@ import { getEnv, setEnvForTests } from '../server/env'
 import { sweepFiles } from '../server/queue/files/sweep'
 import { contentDisposition } from '../server/queue/files/names'
 import { deleteRows, listAllFiles, markExpired, usedBytes } from '../server/queue/files/store'
+import { runTick } from '../server/scheduler/tick'
+import { writeMarker } from '../server/settings/store'
 import { getDb } from '../server/db/client'
 import { oqDocs, oqFiles } from '../server/db/schema'
 import { and, eq, sql } from 'drizzle-orm'
@@ -521,12 +523,12 @@ describe('уборка не удаляет при сбое или чужой б�
   })
 
   /** Вложения с файлом; age — возраст строки и файла в днях. */
-  async function attach(itemId: string, count: number, age: number): Promise<string[]> {
+  async function attach(itemId: string, count: number, age: number, token = owner): Promise<string[]> {
     setEnvForTests({ oqFiles: { ...getEnv().oqFiles, maxPerItem: 20 } })
     const at = new Date(Date.now() - age * DAY)
     const ids: string[] = []
     for (let i = 0; i < count; i++) {
-      const up = await upload(owner, itemId, Buffer.from(`${itemId} ${age} ${i}`), `f${i}.txt`)
+      const up = await upload(token, itemId, Buffer.from(`${itemId} ${age} ${i}`), `f${i}.txt`)
       expect(up.status).toBe(201)
       const id = up.json.file.id as string
       utimesSync(join(dir, id), at, at)
@@ -624,5 +626,57 @@ describe('уборка не удаляет при сбое или чужой б�
     expect(await rowIds()).toEqual([...kept].sort())
     expect(diskIds()).toEqual([...kept].sort())
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('удалено строк: 2 (без пункта — 1, без файла на диске — 1'))
+  })
+
+  /** Сирота (пункт удалён) и оборванная загрузка в tmp старше часа — то, что обычная уборка удалила бы. */
+  async function orphanAndTmp() {
+    // Своим токеном: общий владелец в этом файле уже потратил свой лимит записей в минуту.
+    const uploader = (await createToken(`ops170-${++seq}`, ['owner'])).token
+    const kept = await attach(await newItem(), 3, 2, uploader)
+    const gone = await newItem()
+    const [orphan] = await attach(gone, 1, 2, uploader)
+    await dropItem(gone)
+    mkdirSync(join(dir, 'tmp'), { recursive: true })
+    const tmp = join(dir, 'tmp', 'e'.repeat(32))
+    writeFileSync(tmp, 'оборванная загрузка')
+    const old = new Date(Date.now() - 2 * 3_600_000)
+    utimesSync(tmp, old, old)
+    return { kept, orphan: orphan!, tmp }
+  }
+
+  it('OQ_RUST_PROXY=full: плановая уборка консоли уступает каталог queue-rust — ничего не удалено (OPS-170)', async () => {
+    const { kept, orphan, tmp } = await orphanAndTmp()
+    const was = getEnv()
+    setEnvForTests({ queueRustUrl: 'http://queue-rust.test', queueRustProxy: 'full' })
+    try {
+      await writeMarker('oq-files', 0)
+      await writeMarker('oq-files-tmp', 0)
+      const tick = await runTick()
+      expect(tick.tasks.oqFiles).toMatch(/^skipped: .*queue-rust/)
+      expect(tick.tasks.oqFilesTmp).toMatch(/^skipped: .*queue-rust/)
+      expect(await rowIds()).toEqual([...kept, orphan].sort())
+      expect(diskIds()).toEqual([...kept, orphan].sort())
+      expect(existsSync(tmp)).toBe(true)
+    } finally {
+      setEnvForTests({ queueRustUrl: was.queueRustUrl, queueRustProxy: was.queueRustProxy })
+    }
+  })
+
+  it('без full тик убирает вложения и tmp как прежде (OPS-170)', async () => {
+    const { kept, tmp } = await orphanAndTmp()
+    const was = getEnv()
+    setEnvForTests({ queueRustProxy: 'off' })
+    try {
+      await writeMarker('oq-files', 0)
+      await writeMarker('oq-files-tmp', 0)
+      const tick = await runTick()
+      expect(tick.tasks.oqFiles).toBe('ok')
+      expect(tick.tasks.oqFilesTmp).toBe('ok')
+      expect(await rowIds()).toEqual([...kept].sort())
+      expect(diskIds()).toEqual([...kept].sort())
+      expect(existsSync(tmp)).toBe(false)
+    } finally {
+      setEnvForTests({ queueRustUrl: was.queueRustUrl, queueRustProxy: was.queueRustProxy })
+    }
   })
 })

@@ -23,7 +23,13 @@ type CommentInputProps = {
 export default function CommentInput({ taskId, projectId }: CommentInputProps) {
   const { t } = useTranslation();
   const [content, setContent] = useState("");
+  const [draftTaskId, setDraftTaskId] = useState(taskId);
   const [attachAction, setAttachAction] = useState<(() => void) | null>(null);
+
+  if (draftTaskId !== taskId) {
+    setDraftTaskId(taskId);
+    setContent("");
+  }
   const { mutateAsync: createComment, isPending } = useCreateComment();
   const queryClient = useQueryClient();
   const submittingRef = useRef(false);

@@ -29,7 +29,7 @@ WT_GC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "tools", 
 SWEEP_MINUTES = 60   # окно простоя wt_gc.ACTIVE_S — тоже час: оставленный «работали N мин назад» уходит следующим проходом
 LIMIT = 200          # окно последних мёржей: worktree старше — дело ручного `wt_gc.py sweep` (окно 2000)
 BUDGET_S = 45        # после него новое удаление не начинается; вызов ждём до 300 с, одно удаление — до 240 с
-WT_LIMIT = 10        # предел worktree продукта — как wt_gc.DEFAULT_LIMIT (владелец 13.11)
+WT_LIMIT = 5         # предел worktree продукта — как wt_gc.DEFAULT_LIMIT (владелец 01.01.2027)
 
 
 def due(ctx):

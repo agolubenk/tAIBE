@@ -11,12 +11,42 @@ import { handlePullRequestLabeled } from "./webhooks/pull-request-labeled";
 import { handlePullRequestOpened } from "./webhooks/pull-request-opened";
 import { handlePush } from "./webhooks/push";
 
+function isBadRequestError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const candidate = error as {
+    status?: unknown;
+    event?: { status?: unknown };
+    errors?: unknown[];
+  };
+  if (candidate.status === 400 || candidate.event?.status === 400) {
+    return true;
+  }
+  return (
+    Array.isArray(candidate.errors) &&
+    candidate.errors.some((inner) => isBadRequestError(inner))
+  );
+}
+
+function isSignatureMismatch(error: unknown): boolean {
+  if (
+    error instanceof Error &&
+    /signature does not match/i.test(error.message)
+  ) {
+    return true;
+  }
+  if (!error || typeof error !== "object") return false;
+  const { errors } = error as { errors?: unknown[] };
+  return (
+    Array.isArray(errors) && errors.some((inner) => isSignatureMismatch(inner))
+  );
+}
+
 export async function handleGitHubWebhook(
   body: string,
   signature: string,
   eventName: string,
   deliveryId: string,
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{ success: boolean; error?: string; status?: 400 | 500 }> {
   console.log(
     `[GitHub Webhook] Received event: ${eventName}, delivery: ${deliveryId}`,
   );
@@ -46,11 +76,17 @@ export async function handleGitHubWebhook(
     return { success: true };
   } catch (error) {
     console.error("[GitHub Webhook] Verification/processing failed:", error);
-    return {
-      success: false,
-      error:
-        error instanceof Error ? error.message : "Webhook verification failed",
-    };
+    if (isBadRequestError(error)) {
+      return {
+        success: false,
+        error: isSignatureMismatch(error)
+          ? "Invalid webhook signature"
+          : "Invalid JSON payload",
+        status: 400,
+      };
+    }
+    // The request itself was valid; the details stay in the server log.
+    return { success: false, error: "Webhook handler failed", status: 500 };
   }
 }
 

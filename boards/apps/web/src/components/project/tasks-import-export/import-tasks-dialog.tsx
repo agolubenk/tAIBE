@@ -57,6 +57,7 @@ export function ImportTasksDialog({
     importingRef.current = true;
     setIsImporting(true);
 
+    let loadingToast: string | undefined;
     try {
       const tasks = parseTasksImport(await file.text());
 
@@ -65,14 +66,14 @@ export function ImportTasksDialog({
         return;
       }
 
-      toast.loading(t("settings:tasksImportExport.importing"));
+      loadingToast = toast.loading(t("settings:tasksImportExport.importing"));
 
       const result = await importTasks({ projectId, tasks });
 
       queryClient.invalidateQueries({ queryKey: ["project", projectId] });
 
       onOpenChange(false);
-      toast.dismiss();
+      toast.dismiss(loadingToast);
       toast.success(
         t("settings:tasksImportExport.importSuccess", {
           count: result.results.successful,
@@ -88,7 +89,7 @@ export function ImportTasksDialog({
         );
       }
     } catch (error) {
-      toast.dismiss();
+      if (loadingToast) toast.dismiss(loadingToast);
       toast.error(t("settings:tasksImportExport.importError"));
       console.error(error);
     } finally {

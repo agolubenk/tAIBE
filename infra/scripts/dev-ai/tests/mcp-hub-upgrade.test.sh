@@ -27,7 +27,8 @@ out="$(backup_client_sessions 0.38.2)" || fail "копия не сделалас
 copy="$(find "$CONFIG_DIR/backups" -maxdepth 1 -name 'clientSessions-0.38.2-*' | head -1)"
 [ -n "$copy" ] || fail "нет каталога копии clientSessions-0.38.2-*"
 diff -r "$CONFIG_DIR/clientSessions" "$copy" >/dev/null || fail "копия отличается от оригинала"
-[ "$(stat -f %Lp "$CONFIG_DIR/backups")" = "700" ] || fail "каталог копий не 700"
+perm="$(stat -c %a "$CONFIG_DIR/backups" 2>/dev/null || stat -f %Lp "$CONFIG_DIR/backups")"
+[ "$perm" = "700" ] || fail "каталог копий не 700"
 case "$out" in *"$copy"*) ;; *) fail "не сказал, куда положил копию: $out" ;; esac
 
 # Копировать некуда (каталог копий — файл) — ошибка: ensure_runtime тогда не обновляет 1mcp.

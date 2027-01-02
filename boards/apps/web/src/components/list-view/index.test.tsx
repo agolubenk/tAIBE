@@ -5,8 +5,10 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import type { DragEndEvent } from "@dnd-kit/core";
+import { HttpError } from "@/lib/http-error";
+import { toast } from "@/lib/toast";
 import useBulkSelectionStore from "@/store/bulk-selection";
 import type { ProjectWithTasks } from "@/types/project";
 import ListView from "./index";
@@ -16,8 +18,10 @@ const m = vi.hoisted(() => ({
     onDragEnd?: (event: DragEndEvent) => void;
   },
   archive: {} as {
-    onConfirm?: () => void;
+    onConfirm?: () => Promise<void> | void;
     disabled?: boolean;
+    open?: boolean;
+    pending?: boolean;
     taskCount?: number;
   },
   mutate: vi.fn(),
@@ -58,8 +62,17 @@ vi.mock("@tanstack/react-query", () => ({
   },
 }));
 vi.mock("@kaneo/libs", () => ({ client: {} }));
+vi.mock("@/lib/toast", () => ({
+  toast: { success: vi.fn(), error: vi.fn(), info: vi.fn() },
+}));
+vi.mock("react-i18next", () => ({
+  useTranslation: () => ({
+    t: (key: string, options?: { count?: number }) =>
+      options?.count !== undefined ? `${key}:${options.count}` : key,
+  }),
+}));
 vi.mock("@/hooks/mutations/task/use-update-task", () => ({
-  useUpdateTask: () => ({ mutate: m.mutate }),
+  useUpdateTask: () => ({ mutateAsync: m.mutate }),
 }));
 vi.mock("@/store/project", () => ({
   default: Object.assign(
@@ -76,11 +89,15 @@ vi.mock("../shared/modals/archive-tasks-modal", () => ({
     return null;
   },
 }));
+beforeEach(() => {
+  m.mutate.mockResolvedValue(undefined);
+});
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   m.canonical = null as unknown as ProjectWithTasks;
   m.getQueryData.mockReset();
+  m.mutate.mockReset();
   m.mutationOptions = null as unknown as typeof m.mutationOptions;
 });
 it("disables keyboard sensors and rejects drag completion on a partial board", () => {
@@ -115,7 +132,7 @@ it("disables keyboard sensors and rejects drag completion on a partial board", (
   expect(m.setProject).not.toHaveBeenCalled();
 });
 
-it("blocks archive-all during pagination or errors, including an already-open confirmation", () => {
+it("blocks archive-all during pagination or errors, including an already-open confirmation", async () => {
   const column = {
     id: "done",
     name: "Done",
@@ -146,14 +163,65 @@ it("blocks archive-all during pagination or errors, including an already-open co
     true,
   );
   expect(m.archive.disabled).toBe(true);
-  act(() => m.archive.onConfirm?.());
+  await act(async () => {
+    await m.archive.onConfirm?.();
+  });
   expect(m.mutate).not.toHaveBeenCalled();
   expect(m.setProject).not.toHaveBeenCalled();
   rerender(<ListView project={complete} />);
   expect(m.archive.taskCount).toBe(2);
-  act(() => m.archive.onConfirm?.());
+  await act(async () => {
+    await m.archive.onConfirm?.();
+  });
   expect(m.mutate).toHaveBeenCalledTimes(2);
   expect(m.setProject).toHaveBeenCalledOnce();
+});
+
+it("keeps a refused card in the list and reports only the archived count", async () => {
+  const refused = await HttpError.fromResponse({
+    status: 409,
+    text: async () =>
+      JSON.stringify({
+        message:
+          "permanent: a permanent question does not change status: remove its category first",
+        code: "CONFLICT",
+        reason: "permanent",
+      }),
+  });
+  m.mutate.mockImplementation(async (task: { id: string }) => {
+    if (task.id === "c") throw refused;
+    return task;
+  });
+  const column = {
+    id: "done",
+    name: "Done",
+    slug: "done",
+    isFinal: true,
+    tasks: [{ id: "a" }, { id: "b" }, { id: "c" }],
+  };
+  const project = {
+    id: "p",
+    workspaceId: "w",
+    columns: [column],
+    plannedTasks: [],
+    archivedTasks: [],
+  } as unknown as ProjectWithTasks;
+  render(<ListView project={project} />);
+  fireEvent.click(screen.getByTitle(/archiveAllTooltip/));
+  await act(async () => {
+    await m.archive.onConfirm?.();
+  });
+  expect(m.mutate).toHaveBeenCalledTimes(3);
+  expect(m.setProject).toHaveBeenCalledOnce();
+  const saved = m.setProject.mock.calls[0]?.[0] as ProjectWithTasks;
+  expect(saved.columns[0]?.tasks.map((task) => task.id)).toEqual(["c"]);
+  expect(toast.success).toHaveBeenCalledWith(
+    "tasks:archive.success:2",
+    expect.anything(),
+  );
+  expect(toast.error).toHaveBeenCalledWith(
+    "tasks:card.permanence.errors.permanent",
+  );
 });
 
 const fourCards = (visible: string[]) => {
@@ -209,7 +277,7 @@ it("keeps hidden cards in order when a card is dragged in a filtered list", () =
   expect(m.mutate).not.toHaveBeenCalled();
 });
 
-it("archives only visible cards from a filtered list and keeps hidden ones", () => {
+it("archives only visible cards from a filtered list and keeps hidden ones", async () => {
   const tasks = ["a", "b", "c", "d"].map((id, position) => ({
     id,
     status: "done",
@@ -241,7 +309,9 @@ it("archives only visible cards from a filtered list and keeps hidden ones", () 
   m.canonical = canonical;
   render(<ListView project={filtered} />);
   fireEvent.click(screen.getByTitle(/archiveAllTooltip/));
-  act(() => m.archive.onConfirm?.());
+  await act(async () => {
+    await m.archive.onConfirm?.();
+  });
   expect(m.mutate.mock.calls.map((call) => call[0].id)).toEqual(["b", "d"]);
   const saved = m.setProject.mock.calls.at(-1)?.[0] as ProjectWithTasks;
   expect(saved.columns[0].tasks.map((task) => task.id)).toEqual(["a", "c"]);
@@ -279,6 +349,47 @@ it("returns the board to the previous order when the reorder is refused", () => 
     0, 1, 2, 3,
   ]);
   expect(m.setProject).toHaveBeenCalledWith(restored);
+});
+
+it("sends each card once when archive is confirmed twice before the answer", async () => {
+  let answer!: () => void;
+  const held = new Promise<void>((resolve) => {
+    answer = resolve;
+  });
+  m.mutate.mockReturnValue(held);
+  const column = {
+    id: "done",
+    name: "Done",
+    slug: "done",
+    isFinal: true,
+    tasks: [{ id: "a" }, { id: "b" }],
+  } as unknown as ProjectWithTasks["columns"][number];
+  const project = {
+    id: "p",
+    workspaceId: "w",
+    columns: [column],
+    plannedTasks: [],
+    archivedTasks: [],
+  } as unknown as ProjectWithTasks;
+  render(<ListView project={project} />);
+  fireEvent.click(screen.getByTitle(/archiveAllTooltip/));
+  const confirm = m.archive.onConfirm;
+  await act(async () => {
+    void confirm?.();
+    void confirm?.();
+  });
+  expect(m.mutate).toHaveBeenCalledTimes(2);
+  expect(m.archive.open).toBe(true);
+  expect(m.archive.pending).toBe(true);
+  await act(async () => {
+    void m.archive.onConfirm?.();
+  });
+  expect(m.mutate).toHaveBeenCalledTimes(2);
+
+  await act(async () => answer());
+  expect(m.archive.open).toBe(false);
+  expect(m.archive.pending).toBe(false);
+  expect(toast.success).toHaveBeenCalledOnce();
 });
 
 it("drops the selection when the page is left (TB-345)", () => {

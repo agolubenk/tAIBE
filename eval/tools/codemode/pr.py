@@ -12,6 +12,7 @@ from .net import ROOT
 NERVE = os.path.join(ROOT, "eval", "nerve")
 if NERVE not in sys.path:
     sys.path.append(NERVE)   # в конец: модули Нерва не подменяют stdlib
+import gh_source  # noqa: E402
 import products  # noqa: E402
 import quorum  # noqa: E402
 
@@ -47,7 +48,7 @@ def summarize(d, lens_roles, team_roles, min_lenses):
     head, body = d.get("headRefOid") or "", d.get("body") or ""
     checks = {"pass": [], "fail": [], "pending": []}
     states = []
-    for c in d.get("statusCheckRollup") or []:
+    for c in gh_source._latest_check_runs(d.get("statusCheckRollup") or []):   # последний прогон каждой проверки (SE-264)
         state = str(c.get("conclusion") or c.get("status") or c.get("state") or "").upper()   # как gh_source
         states.append(state)
         checks[_bucket(state)].append(str(c.get("name") or c.get("context") or "?"))
