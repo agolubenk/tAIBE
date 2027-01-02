@@ -95,6 +95,14 @@ ensure_notification_key() {
   if [ -n "$key" ]; then log "секрет notification_secret_key перенесён из .env"; else log "создан секрет notification_secret_key"; fi
 }
 
+db_secret_owner() {
+  case "$1" in
+    postgres_password) echo 70:70 ;;
+    postgres_owner_password) echo 70:1000 ;;
+    *) echo 70:1001 ;;
+  esac
+}
+
 ensure_secrets() {
   install -d -m 0711 "$ROOT/secrets"
   local name file
@@ -112,10 +120,12 @@ ensure_secrets() {
       log "создан секрет $name"
     fi
   done
-  # Postgres (uid 70) and the app/migrator (uid 1001) both read the database
-  # passwords; db-roles.sql reads them inside the postgres container.
+  # Postgres and the pre-update backup run as 70, the migrate service as
+  # 1001:1000 (compose.yml), the app as 1001:1001. The app mounts the whole
+  # secrets directory, so a 1001 group on the bootstrap or DDL password would
+  # let it open a superuser login and defeat TB-150.
   for name in postgres_password postgres_owner_password postgres_app_password; do
-    chown 70:1001 "$ROOT/secrets/$name"
+    chown "$(db_secret_owner "$name")" "$ROOT/secrets/$name"
     chmod 0440 "$ROOT/secrets/$name"
   done
   for name in auth_secret settings_key; do
@@ -127,7 +137,7 @@ ensure_secrets() {
     if [ -f "$ROOT/secrets/$optional" ]; then
       case "$optional" in
         postgres_*)
-          chown 70:1001 "$ROOT/secrets/$optional"
+          chown "$(db_secret_owner "$optional")" "$ROOT/secrets/$optional"
           chmod 0440 "$ROOT/secrets/$optional" ;;
         *)
           chown 1001:1001 "$ROOT/secrets/$optional"

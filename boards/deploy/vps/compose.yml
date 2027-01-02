@@ -49,6 +49,10 @@ services:
       POSTGRES_USER: t_boards_owner
       POSTGRES_PASSWORD_FILE: /run/tb-secrets/postgres_owner_password
     command: ["node", "--enable-source-maps", "/app/apps/api/dist/migrate-database.js"]
+    # Group 1000 reads postgres_owner_password (install.sh, TB-150); the app
+    # runs 1001:1001 and mounts the whole secrets directory, so it must not
+    # share that password's group or a SQL injection could reach DDL.
+    user: "1001:1000"
     volumes:
       - ./secrets/postgres_owner_password:/run/tb-secrets/postgres_owner_password:ro
     mem_limit: 256m

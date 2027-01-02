@@ -112,8 +112,8 @@ environment variables (N-007).
 
 | File | Mode and owner |
 |---|---|
-| `postgres_password` | 0440, owner 70:1001. The bootstrap superuser `t_boards`: postgres reads it as uid 70, `db-roles.sql` and the backup use it. The app never does |
-| `postgres_owner_password` | 0440, owner 70:1001. `t_boards_owner`: the migrate service owns the schema and runs DDL; `db-roles.sql` applies it |
+| `postgres_password` | 0440, owner 70:70. The bootstrap superuser `t_boards`: postgres reads it as uid 70, `db-roles.sql` and the backup use it. The app never does |
+| `postgres_owner_password` | 0440, owner 70:1000. `t_boards_owner`: the migrate service (`user: 1001:1000`, group 1000) owns the schema and runs DDL; `db-roles.sql` applies it. The app (1001:1001) cannot read it |
 | `postgres_app_password` | 0440, owner 70:1001. `t_boards_app`: the app's login with DML only; `db-roles.sql` applies it |
 | `auth_secret` | 0400, owner 1001 |
 | `settings_key` | 0400, owner 1001. Seals the notebook model key an instance admin saves in the settings |
@@ -139,7 +139,9 @@ The app does not connect as a superuser:
 - `t_boards_owner` — owns the database, schema `public`, `drizzle` and every object migration 0085 left outside `oq`.
   `install.sh` runs `db-roles.sql` as `t_boards` (safe to re-run), then the one-shot `migrate` service starts as
   `t_boards_owner` and runs `dist/migrate-database.js` (Drizzle, drift check, the startup fixes and role seeds) before
-  the app. The app starts with `SKIP_DB_MIGRATIONS=true` and only runs `initializePlugins`/scheduler.
+  the app. The app starts with `SKIP_DB_MIGRATIONS=true` and only runs `initializePlugins`/scheduler. The migrate
+  service runs as `1001:1000`, the only reader of `postgres_owner_password`: the app mounts the whole secrets
+  directory as `1001:1001`, so the DDL password and the bootstrap password stay closed to it.
 - `t_boards_app` — the app's login: `SELECT, INSERT, UPDATE, DELETE` on tables, sequences and functions of `public`
   (and `SELECT` on `drizzle`), with default privileges for objects the owner creates later. It has no `CREATE` on the
   schema, so a SQL injection in the API ends at the row, not in `COPY … TO PROGRAM`.
