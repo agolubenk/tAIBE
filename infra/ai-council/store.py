@@ -239,7 +239,7 @@ class Store:
         if dedupe and card_id:
             existing = self.q1(
                 "SELECT id FROM runs WHERE card_id = ? AND track = ? "
-                "AND status IN ('queued', 'running')",
+                "AND status IN ('queued', 'running', 'paused')",
                 (card_id, track),
             )
             if existing:

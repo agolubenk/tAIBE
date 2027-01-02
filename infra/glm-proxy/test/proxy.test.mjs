@@ -248,6 +248,44 @@ test('e2e: upstream недоступен → 502 с телом api_error', async
   }
 });
 
+test('e2e: обрыв клиента посреди потока закрывает upstream, а не висит', async () => {
+  let upstreamClosed;
+  const closed = new Promise((resolve) => { upstreamClosed = resolve; });
+  const upstream = http.createServer((ureq, ures) => {
+    ureq.resume();
+    ures.writeHead(200, { 'content-type': 'text/event-stream' });
+    ures.write('data: first\n\n');
+    ures.on('close', () => upstreamClosed());
+  });
+  const upstreamPort = await listen(upstream);
+  const proxy = await startServer({ port: 0, upstream: `http://127.0.0.1:${upstreamPort}`, keys: NO_KEYS });
+  const net = await import('node:net');
+  const body = '{"messages":[]}';
+  try {
+    await new Promise((resolve, reject) => {
+      const sock = net.connect(proxy.address().port, '127.0.0.1', () => {
+        sock.write(`POST /v1/messages HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\n\r\n${body}`);
+      });
+      let got = '';
+      sock.on('data', (c) => {
+        got += c;
+        if (got.includes('data: first')) { sock.destroy(); resolve(); }
+      });
+      sock.on('error', () => {});
+      setTimeout(() => reject(new Error('no response chunk')), 2000);
+    });
+    const ok = await Promise.race([
+      closed.then(() => true),
+      new Promise((r) => setTimeout(() => r(false), 1500)),
+    ]);
+    assert.equal(ok, true, 'upstream-соединение закрыто после обрыва клиента');
+  } finally {
+    await new Promise((r) => proxy.close(r));
+    upstream.closeAllConnections?.();
+    await new Promise((r) => upstream.close(r));
+  }
+});
+
 test('keys: dotenv по именам (export, кавычки, комментарии) и файл целиком', () => {
   const env = '# c\nexport ZAI_API_KEY="k-one"\nOTHER=x\nGLM_API_KEY=\'k-two\'\n';
   assert.deepEqual(keysFromText(env, ['ZAI_API_KEY', 'GLM_API_KEY']), ['k-one', 'k-two']);

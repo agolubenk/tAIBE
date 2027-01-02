@@ -1164,6 +1164,9 @@ class CloudClient:
             if parsed is None:
                 return Completion(False, text, None, model, 0, tokens_in, tokens_out,
                                   "ответ не распарсился как JSON")
+            if not isinstance(parsed, dict):
+                return Completion(False, text, None, model, 0, tokens_in, tokens_out,
+                                  "ответ не объект JSON — ожидалась схема-объект")
         return Completion(True, text, parsed, model, 0, tokens_in, tokens_out)
 
 

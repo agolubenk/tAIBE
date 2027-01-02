@@ -156,6 +156,33 @@ test('пересланные подряд и альбом — один черн�
   assert.match(h.store.state.inbox[7][0].text, /Пояснение владельца: на скриншоте ошибка 500/);
 });
 
+test('черновик на потолке 8000: пояснение владельца не теряется, лишнее режется со старого текста', async () => {
+  const h = harness();
+  await h.inbox.start(7, { text: 'x'.repeat(8000) });
+  const d = h.store.state.inbox[7][0];
+  await h.inbox.onButton(7, d.msgId, d.id, 'e');
+  await h.inbox.append(7, 'ВАЖНОЕ ПОЯСНЕНИЕ ВЛАДЕЛЬЦА');
+  const text = h.store.state.inbox[7][0].text;
+  assert.ok(text.length <= 8000);
+  assert.match(text, /Пояснение владельца: ВАЖНОЕ ПОЯСНЕНИЕ ВЛАДЕЛЬЦА$/);
+});
+
+test('пересылка подряд в полный черновик: новый текст остаётся, старый урезается', async () => {
+  const h = harness();
+  const fwd = (text) => ({ text, forward_origin: { type: 'user', sender_user: { id: 2, is_bot: false, first_name: 'Анна' } } });
+  await h.inbox.start(7, fwd('a'.repeat(8000)));
+  await h.inbox.start(7, fwd('НОВОЕ СООБЩЕНИЕ'));
+  const text = h.store.state.inbox[7][0].text;
+  assert.ok(text.length <= 8000);
+  assert.match(text, /НОВОЕ СООБЩЕНИЕ$/);
+});
+
+test('обрезка по потолку не рвёт суррогатную пару', () => {
+  const d = draftFrom({ text: 'a'.repeat(7999) + '😀' });
+  assert.ok(d.text.length <= 8000);
+  assert.equal(/[\uD800-\uDBFF]$/.test(d.text), false);
+});
+
 test('отмена удаляет черновик; неизвестные значения кнопок игнорируются', async () => {
   const h = harness();
   await h.inbox.start(7, { text: 'Задача' });

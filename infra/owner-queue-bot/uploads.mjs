@@ -219,11 +219,15 @@ export function createUploader({ store, home, download, upload, getItem, putItem
         if (e.finishAt) next = Math.min(next, e.finishAt - t);
         continue;
       }
+      let awaiting = false;
       for (const f of e.files) {
         if (f.status !== 'pending') continue;
+        awaiting = true;
         if (f.nextAt <= t) return { job: { itemId, file: f }, next: 0 };
         next = Math.min(next, f.nextAt - t);
       }
+      // Нечего скачивать (все файлы отбракованы ещё в planFiles или уже загружены) — закрываем очередь, а не висим.
+      if (!awaiting) return { job: { itemId, finish: true }, next: 0 };
     }
     return { job: null, next };
   }

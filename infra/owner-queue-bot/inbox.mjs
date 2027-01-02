@@ -48,7 +48,7 @@ export function draftFrom(m, { alertBots, now = new Date() } = {}) {
     id: draftId(now),
     at: now.getTime(),
     lastAt: now.getTime(),
-    text: (text || PLACEHOLDER).slice(0, TEXT_MAX),
+    text: cutUnits(text || PLACEHOLDER, TEXT_MAX),
     // Без текста. С файлами пункт уйдёт как «Вложение: <имя>»; только голос или видео агенту недоступны —
     // тогда «Отправить» сначала просит описать (иначе пункт без содержания).
     textless: !text,
@@ -82,7 +82,7 @@ export function mergeable(d, m, now = Date.now()) {
 export function mergeInto(d, m, now = Date.now()) {
   const text = textOf(m);
   if (text) {
-    d.text = (d.textless ? text : `${d.text}\n\n${text}`).slice(0, TEXT_MAX);
+    d.text = d.textless ? cutUnits(text, TEXT_MAX) : withTail(d.text, text);
     d.textless = false;
   }
   // Пересылка из другого источника — подпись честная: «… и др.», а не один отправитель на весь текст.
@@ -135,6 +135,20 @@ export function itemOf(d, nowIso = new Date().toISOString(), plan = null) {
 
 const bytesOf = (o) => Buffer.byteLength(JSON.stringify(o));
 const cutChars = (t, n) => Array.from(String(t)).slice(0, n).join(''); // по символам, а не по половинкам суррогатных пар
+// Потолок текста считается в UTF-16 единицах (как в схеме консоли), но резать по половине суррогатной пары нельзя.
+const cutUnits = (t, n) => {
+  const s = String(t);
+  if (s.length <= n) return s;
+  if (n <= 0) return '';
+  const cut = s.slice(0, n);
+  return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
+};
+// Новый текст важнее старого: на потолке TEXT_MAX урезается начало, а не добавленное владельцем пояснение.
+const withTail = (head, tail, sep = '\n\n') => {
+  const t = cutUnits(tail, TEXT_MAX);
+  const room = TEXT_MAX - t.length - sep.length;
+  return room > 0 && head ? `${cutUnits(head, room)}${sep}${t}` : t;
+};
 
 /** Пункт в бюджет документа консоли: сперва лишние ссылки, затем хвост текста (по 10%). */
 export function fitBytes(item, max = ITEM_BYTES_MAX) {
@@ -278,7 +292,8 @@ export function createInbox({
     const d = a && find(chatId, a.id);
     if (!d) { save(); return send(chatId, { text: 'Черновик уже отправлен или истёк — пришлите сообщение заново.' }); }
     const t = String(text).trim();
-    d.text = (d.textless ? `${t}\n\n(к пункту было вложение — оно у владельца в Telegram)` : `${d.text}\n\nПояснение владельца: ${t}`).slice(0, TEXT_MAX);
+    const note = d.textless ? `${t}\n\n(к пункту было вложение — оно у владельца в Telegram)` : `Пояснение владельца: ${t}`;
+    d.text = d.textless ? cutUnits(note, TEXT_MAX) : withTail(d.text, note);
     d.textless = false;
     save();
     // У прежней карточки снимаем кнопки: иначе в чате две карточки одного черновика и одна из них «врёт».
