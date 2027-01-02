@@ -3,9 +3,13 @@ import importTasks, { type TaskToImport } from "@/fetchers/task/import-tasks";
 
 import { invalidateMyWork } from "@/lib/invalidate-my-work";
 
-const useImportTasks = () => {
+export const importTasksMutationKey = (projectId: string) =>
+  ["task", "import", projectId] as const;
+
+const useImportTasks = (projectId: string) => {
   const queryClient = useQueryClient();
   return useMutation({
+    mutationKey: importTasksMutationKey(projectId),
     mutationFn: ({
       projectId,
       tasks,
