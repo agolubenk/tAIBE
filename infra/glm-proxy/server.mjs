@@ -310,6 +310,17 @@ export function startServer({ port = PORT, upstream = UPSTREAM, keys = keyStore(
   return new Promise((resolve) => server.listen(port, HOST, () => resolve(server)));
 }
 
+// Ждём освобождения сокета клиента; обрыв клиента посреди потока будит ожидание, а не вешает его навсегда.
+function waitDrain(res) {
+  return new Promise((resolve, reject) => {
+    const cleanup = () => { res.off('drain', onDrain); res.off('close', onClose); };
+    const onDrain = () => { cleanup(); resolve(); };
+    const onClose = () => { cleanup(); reject(Object.assign(new Error('client closed'), { clientClosed: true })); };
+    res.once('drain', onDrain);
+    res.once('close', onClose);
+  });
+}
+
 async function forwardTo(upstreamBase, req, res, url, body, rewritten, patterns = 0) {
   const headers = { ...req.headers };
   delete headers.host;
@@ -317,40 +328,65 @@ async function forwardTo(upstreamBase, req, res, url, body, rewritten, patterns 
   delete headers.connection;
   delete headers['accept-encoding'];
   const started = Date.now();
+  const ac = new AbortController();
+  const onClose = () => { if (!res.writableFinished) ac.abort(); };
+  res.on('close', onClose);
   let upstream;
   try {
-    // строкой, не new URL(): абсолютный путь '/…' в URL-резолве затирает pathname базы; абсолютный URI отбит выше,
-    // а origin цели сверяется с upstream: `//host`, `/@host` и подобное не уводят ключ на чужой хост
-    const target = `${upstreamBase.replace(/\/+$/, '')}${url}`;
-    if (new URL(target).origin !== new URL(upstreamBase).origin) throw new Error('target origin differs from upstream');
-    upstream = await fetch(target, {
-      method: req.method,
-      headers,
-      body: req.method === 'GET' || req.method === 'HEAD' ? undefined : body,
-      redirect: 'manual',
-    });
-  } catch (err) {
-    log(`${req.method} ${url} -> 502 upstream unreachable (${err.cause?.code ?? err.message})`);
-    res.writeHead(502, { 'content-type': 'application/json' });
-    res.end(JSON.stringify({
-      type: 'error',
-      error: { type: 'api_error', message: `glm-proxy: upstream ${upstreamBase} unreachable: ${err.cause?.code ?? err.message}` },
-    }));
-    return;
-  }
-  const outHeaders = {};
-  upstream.headers.forEach((v, k) => {
-    if (k !== 'content-encoding' && k !== 'transfer-encoding' && k !== 'content-length') outHeaders[k] = v;
-  });
-  res.writeHead(upstream.status, outHeaders);
-  res.flushHeaders();
-  if (upstream.body) {
-    for await (const chunk of upstream.body) {
-      if (!res.write(chunk)) await new Promise((resolve) => res.once('drain', resolve));
+    try {
+      // строкой, не new URL(): абсолютный путь '/…' в URL-резолве затирает pathname базы; абсолютный URI отбит выше,
+      // а origin цели сверяется с upstream: `//host`, `/@host` и подобное не уводят ключ на чужой хост
+      const target = `${upstreamBase.replace(/\/+$/, '')}${url}`;
+      if (new URL(target).origin !== new URL(upstreamBase).origin) throw new Error('target origin differs from upstream');
+      upstream = await fetch(target, {
+        method: req.method,
+        headers,
+        body: req.method === 'GET' || req.method === 'HEAD' ? undefined : body,
+        redirect: 'manual',
+        signal: ac.signal,
+      });
+    } catch (err) {
+      if (ac.signal.aborted) {  // клиент ушёл до ответа upstream: не шлём 502 в закрытый сокет
+        log(`${req.method} ${url} -> client closed`);
+        return;
+      }
+      log(`${req.method} ${url} -> 502 upstream unreachable (${err.cause?.code ?? err.message})`);
+      res.writeHead(502, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({
+        type: 'error',
+        error: { type: 'api_error', message: `glm-proxy: upstream ${upstreamBase} unreachable: ${err.cause?.code ?? err.message}` },
+      }));
+      return;
     }
+    const outHeaders = {};
+    upstream.headers.forEach((v, k) => {
+      if (k !== 'content-encoding' && k !== 'transfer-encoding' && k !== 'content-length') outHeaders[k] = v;
+    });
+    res.writeHead(upstream.status, outHeaders);
+    res.flushHeaders();
+    if (upstream.body) {
+      try {
+        for await (const chunk of upstream.body) {
+          if (res.destroyed) throw Object.assign(new Error('client closed'), { clientClosed: true });
+          if (!res.write(chunk)) {
+            if (res.destroyed) throw Object.assign(new Error('client closed'), { clientClosed: true });
+            await waitDrain(res);
+          }
+        }
+      } catch (err) {
+        if (err.clientClosed || ac.signal.aborted || res.destroyed) {
+          log(`${req.method} ${url} -> client closed`);
+          ac.abort();
+          return;
+        }
+        throw err;
+      }
+    }
+    res.end();
+    log(`${req.method} ${url} -> ${upstream.status} ${Date.now() - started}ms ${body ? `${body.length}B` : ''} rewrite=${rewritten}${patterns ? ` patterns=${patterns}` : ''}`);
+  } finally {
+    res.off('close', onClose);
   }
-  res.end();
-  log(`${req.method} ${url} -> ${upstream.status} ${Date.now() - started}ms ${body ? `${body.length}B` : ''} rewrite=${rewritten}${patterns ? ` patterns=${patterns}` : ''}`);
 }
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;

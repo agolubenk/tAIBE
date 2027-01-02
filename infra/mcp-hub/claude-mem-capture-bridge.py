@@ -205,21 +205,25 @@ def process_goose(base_url, state, db_path):
     if not os.path.exists(db_path):
         return False
     changed = False
-    con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
     try:
-        max_id = con.execute("select coalesce(max(id), 0) from messages").fetchone()[0]
-        goose = state.setdefault("goose", {})
-        if goose.get("last_id") is None:
-            goose["last_id"] = max_id
-            return True
-        rows = con.execute(
-            "select m.id, m.session_id, m.role, m.content_json, s.working_dir "
-            "from messages m left join sessions s on s.id = m.session_id "
-            "where m.id > ? order by m.id limit 50",
-            (goose["last_id"],),
-        ).fetchall()
-    finally:
-        con.close()
+        con = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+        try:
+            max_id = con.execute("select coalesce(max(id), 0) from messages").fetchone()[0]
+            goose = state.setdefault("goose", {})
+            if goose.get("last_id") is None:
+                goose["last_id"] = max_id
+                return True
+            rows = con.execute(
+                "select m.id, m.session_id, m.role, m.content_json, s.working_dir "
+                "from messages m left join sessions s on s.id = m.session_id "
+                "where m.id > ? order by m.id limit 50",
+                (goose["last_id"],),
+            ).fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error as exc:
+        print(f"claude-mem-capture-bridge: goose: {exc}", file=sys.stderr)
+        return False
     for row_id, session_id, role, content_json, cwd in rows:
         try:
             content = json.loads(content_json) if content_json else ""
@@ -329,22 +333,25 @@ def process_vscode(base_url, state, storage_root):
     pattern = os.path.join(storage_root, "**", "chatSessions", "*.jsonl")
     for path in sorted(glob.glob(pattern, recursive=True)):
         try:
-            mtime = os.stat(path).st_mtime
+            st = os.stat(path)
         except OSError:
             continue
+        mtime, size = st.st_mtime, st.st_size
         entry = files_state.get(path)
-        if entry is not None and entry.get("mtime") == mtime:
+        # Размер нужен вместе с mtime: на грубом клоке (jiffies/секунды) два изменения в одном тике дают тот же mtime.
+        if entry is not None and entry.get("mtime") == mtime and entry.get("size") == size:
             continue
         requests = parse_vscode_chat(path)
         if first_run:
             files_state[path] = {
                 "mtime": mtime,
+                "size": size,
                 "seen": [r["id"] for r in requests],
             }
             changed = True
             continue
         if entry is None:
-            entry = files_state[path] = {"mtime": 0, "seen": []}
+            entry = files_state[path] = {"mtime": 0, "size": -1, "seen": []}
             changed = True
         seen = set(entry.get("seen") or [])
         try:
@@ -359,10 +366,12 @@ def process_vscode(base_url, state, storage_root):
                 seen.add(request["id"])
                 entry["seen"] = sorted(seen)
                 entry["mtime"] = mtime
+                entry["size"] = size
                 changed = True
         except Exception:
             return changed
         entry["mtime"] = mtime
+        entry["size"] = size
         changed = True
     return changed
 
@@ -400,9 +409,14 @@ def main(argv=None):
         if worker_ready(args.url):
             state = load_state(args.state)
             changed = False
-            changed |= process_continue(args.url, state, args.continue_dir)
-            changed |= process_goose(args.url, state, args.goose_db)
-            changed |= process_vscode(args.url, state, args.vscode_storage)
+            for label, fn, path in (("continue", process_continue, args.continue_dir),
+                                    ("goose", process_goose, args.goose_db),
+                                    ("vscode", process_vscode, args.vscode_storage)):
+                try:
+                    changed |= fn(args.url, state, path)
+                except Exception as exc:
+                    # Один сломанный источник не должен ронять демон и остальные источники.
+                    print(f"claude-mem-capture-bridge: {label}: {exc}", file=sys.stderr)
             if changed:
                 save_state(args.state, state)
         if args.once:

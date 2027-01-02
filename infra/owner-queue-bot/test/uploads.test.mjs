@@ -100,6 +100,16 @@ test('загрузка: по одному, временный файл удал�
   assert.ok(r.up.entry('i-1').files.every((x) => !x.tmp));
 });
 
+test('все файлы отбракованы до очереди: итог с filesFailed пишется, запись закрывается', async () => {
+  const r = rig();
+  r.up.enqueue('i-9', entry([], [{ name: 'big.log', reason: 'больше 20 МБ' }]));
+  await r.settle();
+  assert.equal(r.uploads.length, 0);
+  assert.equal(r.puts.length, 1);
+  assert.deepEqual(r.puts[0].data.inbox.filesFailed.map((x) => x.name), ['big.log']);
+  assert.ok(r.up.entry('i-9').settledAt, 'запись не висит в очереди вечно');
+});
+
 test('сбой связи — повтор через 1 с тем же скачанным файлом (без повторного getFile), пока ждёт — грузится следующий; отказ консоли — сразу в filesFailed', async () => {
   const net = new Error('fetch failed');
   // Порядок вызовов: a (сбой), z (сбой) — оба ждут 1 с; затем a (успех), z (415).

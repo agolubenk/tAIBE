@@ -147,6 +147,33 @@ class Bridge(unittest.TestCase):
         self.assertEqual(self.calls[0][1]["contentSessionId"], "vscode-copilot-r2")
         self.assertEqual(self.calls[1][1]["tool_response"], "second answer")
 
+    def test_vscode_forwards_append_even_when_mtime_is_unchanged(self):
+        storage = os.path.join(self.tmp.name, "workspaceStorage", "ws2")
+        os.makedirs(os.path.join(storage, "chatSessions"))
+        path = os.path.join(storage, "chatSessions", "chat.jsonl")
+        first = {"requestId": "r1", "timestamp": 1, "result": {"ok": True}, "responseTimestamp": 2,
+                 "message": {"text": "first"}, "response": []}
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps({"kind": 0, "v": {"requests": []}}) + "\n")
+            handle.write(json.dumps({"kind": 2, "k": ["requests"], "v": [first]}) + "\n")
+        state = {}
+        self.mod.process_vscode("http://worker", state, storage)
+        before = os.stat(path)
+        second = {"requestId": "r2", "timestamp": 3, "result": {"ok": True}, "responseTimestamp": 4,
+                  "message": {"text": "second"}, "response": []}
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(json.dumps({"kind": 2, "k": ["requests"], "v": [second]}) + "\n")
+        # Грубый клок файловой системы: изменение в том же тике даёт прежний mtime, отличается только размер.
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        self.mod.process_vscode("http://worker", state, storage)
+        self.assertIn("vscode-copilot-r2", [p.get("contentSessionId") for _, p in self.calls])
+
+    def test_goose_broken_db_does_not_raise(self):
+        path = os.path.join(self.tmp.name, "broken.db")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("not a database")
+        self.assertFalse(self.mod.process_goose("http://worker", {}, path))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -518,6 +518,20 @@ class OllamaClient:
                     return Completion(False, text, None, model, elapsed,
                                       data.get("prompt_eval_count", 0),
                                       data.get("eval_count", 0), last_error)
+                else:
+                    if not isinstance(parsed, dict):
+                        last_error = "ответ не объект JSON — ожидалась схема-объект"
+                        if attempt < retries:
+                            messages = messages + [
+                                {"role": "assistant", "content": text[:2000]},
+                                {"role": "user", "content":
+                                    "Ответ должен быть JSON-объектом по схеме. Верни ТОЛЬКО его, без пояснений."},
+                            ]
+                            body["messages"] = messages
+                            continue
+                        return Completion(False, text, None, model, elapsed,
+                                          data.get("prompt_eval_count", 0),
+                                          data.get("eval_count", 0), last_error)
 
             return Completion(
                 ok=True, text=text, data=parsed, model=model, ms=elapsed,

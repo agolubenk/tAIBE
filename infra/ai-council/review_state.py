@@ -125,7 +125,7 @@ class _RunState:
     def normalize(out: dict | None, agent: dict) -> dict | None:
         """Схема у облака не навязывается (cloud._finish только парсит JSON): важность и
         метку улики приводим к допустимым значениям; потолок важности агента — здесь."""
-        if out is None:
+        if not isinstance(out, dict):
             return None
         cap = agent.get("max_severity") or ""
         for field in ("findings", "new_findings"):
@@ -241,7 +241,9 @@ class _RunState:
     def apply_challenge(self, by: str, out: dict, listed: list[dict]) -> None:
         index = {f["id"]: f for f in listed}
         for item in out.get("refuted") or []:
-            f = index.get(str((item or {}).get("id") or "").strip())
+            if not isinstance(item, dict):
+                continue
+            f = index.get(str(item.get("id") or "").strip())
             if f:
                 self.refuted[(f.get("by"), _norm(f.get("title")))] = f"{by}: {str(item.get('reason', ''))[:300]}"
         for raw in out.get("confirmed") or []:

@@ -387,6 +387,8 @@ def test_queue_control(tmp: Path) -> None:
 
     res = qc.pause(store, batch_id="b1")
     check("пауза серии: queued → paused", res["paused"] == 4 and qc._count(store, "queued") == 0)
+    check("пауза серии: карточка на паузе не ставится вторым прогоном",
+          store.enqueue("c1", profile="deep") is None)
     check("пауза серии: воркер paused не берёт", store.claim_run("w") is None)
     qc.resume(store, batch_id="b1")
     order = []
@@ -567,6 +569,9 @@ def test_cloud_escalation(tmp: Path) -> None:
     hint2 = cloud_mod._reset_hint({}, '{"details":[{"retryDelay": "38s"}]}')
     check("эскалация: cloud._reset_hint сохраняет время сброса до обрезки тела",
           hint == "retry_after=120" and hint2 == "retry_after=38", (hint, hint2))
+    non_obj = cloud_mod.CloudClient._finish("m", "[]", {"type": "object"}, 1, 1)
+    check("эскалация: JSON-массив при схеме-объекте — невалидный ответ, не падение разбора",
+          non_obj.ok is False and non_obj.data is None, non_obj.error)
 
     # окружение: временная БД, облако без сети, ollama-заглушка
     store = Store(tmp / "escalation.db")

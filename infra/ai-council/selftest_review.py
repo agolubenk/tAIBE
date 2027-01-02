@@ -104,6 +104,12 @@ def evidence_checks(check) -> None:
     check("улики: потолок важности агента применяет код (critical → major, мусор → minor)",
           out["findings"][0]["severity"] == "major" and out["findings"][0]["severity_raw"] == "critical"
           and out["new_findings"][0]["severity"] == "minor", out)
+    check("улики: не-объектный ответ модели не роняет normalize",
+          _RunState.normalize([], {}) is None and _RunState.normalize(None, {}) is None)
+    st_bad = _state({"code": "accept", "dod": "accept"})
+    st_bad.apply_challenge("peer", {"refuted": ["F1"], "confirmed": [], "new_findings": []}, [])
+    check("улики: строка вместо объекта в refuted пропускается, а не роняет встречную проверку",
+          all(not f.get("refuted") for f in st_bad.findings(include_refuted=True)))
     st = _state({"code": "accept", "dod": "accept"})
     st.add_findings("dod", [dict(F_CARD), dict(F_PATCH, title="другая утечка")])
     sev = {f["title"]: f["severity"] for f in st.findings()}
