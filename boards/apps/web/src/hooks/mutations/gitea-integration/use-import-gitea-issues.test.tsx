@@ -18,29 +18,45 @@ vi.mock("@/fetchers/gitea-integration/import-gitea-issues", () => ({
 
 afterEach(cleanup);
 beforeEach(() => {
-  run.mockReset().mockResolvedValue({ imported: 1 });
+  run.mockReset();
 });
 
+const KEYS = [
+  ["tasks", "project"],
+  ["projects", "workspace"],
+  ["labels", "workspace"],
+  ["assigned-tasks", "workspace"],
+  ["workspace-activity", "workspace"],
+  ["gitea-integration", "project"],
+];
+
 describe("Gitea import cache refresh", () => {
-  it("invalidates the imported board after the import succeeds", async () => {
-    const client = new QueryClient({
-      defaultOptions: { mutations: { retry: false } },
-    });
-    const wrapper = ({ children }: { children: ReactNode }) => (
-      <QueryClientProvider client={client}>{children}</QueryClientProvider>
-    );
-    const boardKey = ["tasks", "project"];
-    client.setQueryData(boardKey, {});
-    client.setQueryData(["projects", "workspace"], {});
+  it.each(["success", "failure"])(
+    "invalidates the imported board, its labels and my work after %s",
+    async (outcome) => {
+      const client = new QueryClient({
+        defaultOptions: { mutations: { retry: false } },
+      });
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={client}>{children}</QueryClientProvider>
+      );
+      for (const key of KEYS) client.setQueryData(key, {});
+      if (outcome === "success") run.mockResolvedValue({ imported: 1 });
+      else run.mockRejectedValue(new Error("connection lost after page one"));
 
-    const { result } = renderHook(() => useImportGiteaIssues(), { wrapper });
-    act(() => result.current.mutate("project"));
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+      const { result } = renderHook(() => useImportGiteaIssues(), { wrapper });
+      act(() => result.current.mutate("project"));
+      await waitFor(() =>
+        expect(
+          outcome === "success"
+            ? result.current.isSuccess
+            : result.current.isError,
+        ).toBe(true),
+      );
 
-    expect(client.getQueryState(boardKey)?.isInvalidated).toBe(true);
-    expect(client.getQueryState(["projects", "workspace"])?.isInvalidated).toBe(
-      true,
-    );
-    client.clear();
-  });
+      for (const key of KEYS)
+        expect(client.getQueryState(key)?.isInvalidated).toBe(true);
+      client.clear();
+    },
+  );
 });

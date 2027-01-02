@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { getImportRunOutcome } from "@/components/import/get-import-run-progress";
 import { getImportSource } from "@/components/import/import-source-definitions";
 import type { ImportRun } from "@/fetchers/import/get-import-run";
+import { invalidateMyWork } from "@/lib/invalidate-my-work";
 import { toast } from "@/lib/toast";
 
 export function useImportRunFinished(run: ImportRun | undefined) {
@@ -19,6 +20,9 @@ export function useImportRunFinished(run: ImportRun | undefined) {
     if (!wasRunning || run.status === "running") return;
 
     queryClient.invalidateQueries({ queryKey: ["projects", run.workspaceId] });
+    queryClient.invalidateQueries({ queryKey: ["tasks"] });
+    queryClient.invalidateQueries({ queryKey: ["labels"] });
+    invalidateMyWork(queryClient);
     queryClient.invalidateQueries({
       queryKey: ["import-runs", run.workspaceId],
     });
