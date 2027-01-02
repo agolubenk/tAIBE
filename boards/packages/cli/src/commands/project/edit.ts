@@ -1,12 +1,13 @@
 import { Effect, Option } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
-import { getProjectRecord, updateProject } from "../../api/project-writes.js";
+import { getProjectRecord } from "../../api/project-writes.js";
 import { readTextInput } from "../../input/read-text-input.js";
 import { emit } from "../../output/emit.js";
 import { withSpinner } from "../../output/spinner.js";
+import { applyProjectUpdates } from "../../projects-write/apply-project-updates.js";
 import { explainKeyConflict } from "../../projects-write/key-conflict.js";
 import {
-  buildProjectUpdate,
+  buildProjectUpdates,
   describeEdits,
   parseProjectEdits,
 } from "../../projects-write/project-edits.js";
@@ -57,15 +58,14 @@ export const runProjectEdit = Effect.fn("command.project.edit")(
     const current = yield* withSpinner(`Loading ${target.name}`)(
       getProjectRecord(target.id),
     );
-    const body = buildProjectUpdate(current, edits);
     const updated = yield* withSpinner(`Updating ${current.name}`)(
-      updateProject(current.id, body),
+      applyProjectUpdates(current.id, buildProjectUpdates(edits)),
     ).pipe(
       Effect.catchTag("Conflict", (conflict) =>
         explainKeyConflict(conflict, {
           workspaceId,
-          name: body.name,
-          key: body.slug,
+          name: edits.name ?? current.name,
+          key: edits.key ?? current.slug,
         }),
       ),
     );

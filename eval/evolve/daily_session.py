@@ -139,12 +139,14 @@ def record_session(exit_code, usd, comment):
                                                  'finished': datetime.now(timezone.utc).isoformat(timespec='seconds')})
 
 
-def verdict_lines_ok(base_text, text, run_ids, today_ids):
-    """Problems of the new verdicts.jsonl: the base kept byte for byte, new lines only the run's own verdicts or
-    `supersedes … brak` lines of today's verdicts."""
+def verdict_lines_ok(base_text, text, judged):
+    """Problems of the new verdicts.jsonl: the base kept byte for byte, new lines only the run's own verdicts, once each
+    and with what the night's report says of them (SE-263), or `supersedes … brak` lines of today's verdicts. `judged`:
+    the report's rows; a row without an id («not measured») wrote no line."""
     if not text.startswith(base_text):
         return ['lines before this run were changed or removed']
-    problems = []
+    problems, seen = [], set()
+    rows = {r['id']: r for r in judged if r.get('id')}
     for n, raw in enumerate(text[len(base_text):].splitlines(), 1):
         if not raw.strip():
             continue
@@ -153,11 +155,22 @@ def verdict_lines_ok(base_text, text, run_ids, today_ids):
         except ValueError:
             problems.append('new line %d is not JSON' % n)
             continue
+        if not isinstance(v, dict):
+            problems.append('new line %d is not an object' % n)
+            continue
+        vid = v.get('id') if isinstance(v.get('id'), str) else None
         if v.get('supersedes'):
-            if v.get('status') != 'brak' or v['supersedes'] not in today_ids:
+            if v.get('status') != 'brak' or v['supersedes'] not in list(rows):
                 problems.append('new line %d: a review may only mark one of today\'s verdicts brak' % n)
-        elif v.get('id') not in run_ids:
+        elif vid not in rows:
             problems.append('new line %d is not a verdict of this run' % n)
+        elif vid in seen:
+            problems.append('new line %d repeats the verdict %s' % (n, vid))
+        else:
+            seen.add(vid)
+            differs = sorted(k for k, want in rows[vid].items() if v.get(k) != want)
+            if differs:
+                problems.append('new line %d differs from the night\'s report in %s' % (n, ', '.join(differs)))
     return problems
 
 
@@ -171,7 +184,7 @@ def cmd_publish(args):
     head = g.git(wt, 'rev-parse', 'HEAD').strip()
     dirty = [ln[3:] for ln in (g.git(wt, 'status', '--porcelain', '--untracked-files=all') or '').splitlines()]
     rows, files = [], {'data': {}, 'antigens': {}}
-    run_ids = {v.get('id') for t in report.get('targets', {}).values() for v in t.get('judged', [])}
+    judged = [v for t in report.get('targets', {}).values() for v in t.get('judged', [])]
     open_cases = g.open_data_cases(repo, steps.BASE) if any(fnmatch.fnmatchcase(p, CASES) for p in dirty) else {}
     for p in dirty:
         kind = 'data' if p == VERDICTS or fnmatch.fnmatchcase(p, CASES) else \
@@ -191,7 +204,7 @@ def cmd_publish(args):
         if fnmatch.fnmatchcase(p, CASES):
             problems += quality.check_cases(os.path.join(wt, p))
         if p == VERDICTS:
-            problems += verdict_lines_ok(g.file_at(wt, head, p) or '', text, run_ids, run_ids)
+            problems += verdict_lines_ok(g.file_at(wt, head, p) or '', text, judged)
         if problems:
             rows.append({'refused': p, 'why': '; '.join(problems)})
             continue

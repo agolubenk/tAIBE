@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
+  chmodSync,
+  cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -328,6 +331,191 @@ test("install.sh keeps every VPS compose variable across an update", () => {
   }
 });
 
+// Runs the real write_files of install.sh against a temporary root.
+function writeFilesStand(prefix) {
+  const vps = path.join(root, "deploy/vps");
+  const dir = mkdtempSync(path.join(tmpdir(), prefix));
+  const here = path.join(dir, "bundle");
+  const target = path.join(dir, "root");
+  mkdirSync(here);
+  mkdirSync(target);
+  for (const name of [
+    "compose.yml",
+    "backup.sh",
+    "db-roles.sql",
+    "backup-key.sh",
+    "wg-setup.sh",
+    "wg-issue.sh",
+    "wg-psk.sh",
+    "mirror-setup.sh",
+    "mem-stats.sh",
+    "render-tls.sh",
+    "tls.conf.template",
+  ]) {
+    cpSync(path.join(vps, name), path.join(here, name));
+  }
+  const install = readFileSync(path.join(vps, "install.sh"), "utf8");
+  const functions = install.slice(
+    install.indexOf("log() {"),
+    install.indexOf("# The app's fixed address"),
+  );
+  const run = (tag, before = "") =>
+    spawnSync(
+      "bash",
+      [
+        "-c",
+        `set -euo pipefail
+ROOT="$1"; here="$2"; TB_TAG="$3"
+DOMAIN=t-boards.test; WG_ADDR=10.77.0.1; TLS_PORT=8443; LE_VOLUME=tb-test-le
+${functions}
+# CI is not root: the owner flags would fail, the files and modes stay real.
+install() {
+  local args=()
+  while [ $# -gt 0 ]; do
+    case "$1" in -o | -g) shift 2 ;; *) args+=("$1"); shift ;; esac
+  done
+  command install "\${args[@]}"
+}
+${before}
+write_files`,
+        "test",
+        target,
+        here,
+        tag,
+      ],
+      { encoding: "utf8" },
+    );
+  return {
+    run,
+    read: (name) => readFileSync(path.join(target, name), "utf8"),
+    write: (name, text) => writeFileSync(path.join(target, name), text),
+    remove: (name) => rmSync(path.join(target, name)),
+    mode: (name) => statSync(path.join(target, name)).mode & 0o777,
+    envFiles: () =>
+      readdirSync(target).filter((name) => name.startsWith(".env")),
+    cleanup: () => rmSync(dir, { recursive: true, force: true }),
+  };
+}
+
+test("install.sh keeps the previous release .env across a rerun of the same tag", () => {
+  const stand = writeFilesStand("tb-env-prev-");
+  try {
+    stand.write(
+      ".env",
+      "TB_IMAGE=t-boards:OLD\nTB_DOMAIN=t-boards.test\nTB_LE_VOLUME=tb-test-le\nNOTION_MIRROR_WORKSPACE_ID=ws-owner\n",
+    );
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      const result = stand.run("NEW");
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(
+        stand.read(".env.prev").split("\n")[0],
+        "TB_IMAGE=t-boards:OLD",
+      );
+    }
+    assert.match(stand.read(".env"), /^TB_IMAGE=t-boards:NEW$/m);
+    assert.match(stand.read(".env"), /^NOTION_MIRROR_WORKSPACE_ID=ws-owner$/m);
+  } finally {
+    stand.cleanup();
+  }
+});
+
+test("install.sh keeps .env.prev on the last release whose install finished (OPS-163)", () => {
+  const stand = writeFilesStand("tb-env-release-ok-");
+  try {
+    const env = (tag) =>
+      stand.write(
+        ".env",
+        `TB_IMAGE=t-boards:${tag}\nNOTION_MIRROR_WORKSPACE_ID=ws-owner\n`,
+      );
+    const mark = (tag) => stand.write(".release-ok", `${tag}\n`);
+    const deploy = (tag) => {
+      const result = stand.run(tag);
+      assert.equal(result.status, 0, result.stderr);
+      return result.stdout;
+    };
+    const target = () => stand.read(".env.prev").split("\n")[0];
+
+    // OLD finished, BAD did not: FIX must still roll back to OLD.
+    env("OLD");
+    mark("OLD");
+    deploy("BAD");
+    assert.equal(target(), "TB_IMAGE=t-boards:OLD");
+    deploy("FIX");
+    assert.equal(target(), "TB_IMAGE=t-boards:OLD");
+    assert.match(stand.read(".env"), /^TB_IMAGE=t-boards:FIX$/m);
+    assert.match(stand.read(".env"), /^NOTION_MIRROR_WORKSPACE_ID=ws-owner$/m);
+
+    // A second install of a finished release is not its own rollback target.
+    mark("FIX");
+    deploy("FIX");
+    assert.equal(target(), "TB_IMAGE=t-boards:OLD");
+
+    // The next release rolls back to the finished one.
+    deploy("NEXT");
+    assert.equal(target(), "TB_IMAGE=t-boards:FIX");
+
+    // A stand without the mark keeps the old behaviour and says so.
+    stand.remove(".release-ok");
+    env("LEGACY");
+    assert.match(deploy("NEW"), /отметки успешного релиза нет/);
+    assert.equal(target(), "TB_IMAGE=t-boards:LEGACY");
+  } finally {
+    stand.cleanup();
+  }
+});
+
+test("install.sh takes the owner settings from .env.prev when .env is broken (OPS-162)", () => {
+  const stand = writeFilesStand("tb-env-broken-");
+  try {
+    const prev = "TB_IMAGE=t-boards:OLD\nNOTION_MIRROR_WORKSPACE_ID=ws-owner\n";
+    stand.write(".env.prev", prev);
+    for (const broken of ["", "TB_DOMAIN=t-boards.test\n", null]) {
+      if (broken === null) stand.remove(".env");
+      else stand.write(".env", broken);
+      const result = stand.run("NEW");
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /\.env\.prev/);
+      assert.match(stand.read(".env"), /^TB_IMAGE=t-boards:NEW$/m);
+      assert.match(
+        stand.read(".env"),
+        /^NOTION_MIRROR_WORKSPACE_ID=ws-owner$/m,
+      );
+      assert.equal(stand.read(".env.prev"), prev);
+      assert.equal(stand.mode(".env"), 0o600);
+      assert.deepEqual(stand.envFiles().sort(), [".env", ".env.prev"]);
+    }
+  } finally {
+    stand.cleanup();
+  }
+});
+
+test("install.sh leaves .env alone when the new one cannot be written whole (OPS-162)", () => {
+  const stand = writeFilesStand("tb-env-full-disk-");
+  try {
+    // The settings alone fit the limit below, the whole file does not. The last
+    // two are kept ones: the write used to end on a grep that succeeds, so an
+    // echo that failed before it went unnoticed.
+    const last =
+      "CLAUDE_MEM_WORKER_HOST=10.77.0.2\nCLAUDE_MEM_WORKER_PORT=37702\n";
+    const name = "NOTION_MIRROR_WORKSPACE_ID=";
+    const long = "x".repeat(8192 - 8 - name.length - last.length);
+    const env = `TB_IMAGE=t-boards:OLD\n${name}${long}\n${last}`;
+    stand.write(".env", env);
+    // A file size limit of 8 KiB stands in for a full disk. It starts after the
+    // copy to .env.prev, the last write before the new .env.
+    const result = stand.run(
+      "NEW",
+      `trap '' XFSZ
+cp() { command cp "$@"; ulimit -S -f 8; }`,
+    );
+    assert.equal(stand.read(".env"), env);
+    assert.notEqual(result.status, 0);
+    assert.deepEqual(stand.envFiles().sort(), [".env", ".env.prev"]);
+  } finally {
+    stand.cleanup();
+  }
+});
+
 test("bundle.sh ships every VPS file install.sh copies or runs", () => {
   const bundle = readFileSync(path.join(root, "deploy/vps/bundle.sh"), "utf8");
   const install = readFileSync(
@@ -642,6 +830,21 @@ test("the README Files table names every script the kit ships", () => {
   }
 });
 
+test("wg-setup.sh applies the rules before it syncs the live WireGuard peers", () => {
+  const text = readFileSync(path.join(root, "deploy/vps/wg-setup.sh"), "utf8");
+  // The branch that brings an active tunnel to the written config.
+  const start = text.indexOf('systemctl enable "wg-quick@$WG_IF"');
+  assert.ok(start > 0, "wg-setup.sh no longer enables wg-quick");
+  const live = text.slice(start);
+  const sync = live.indexOf('wg syncconf "$WG_IF"');
+  const rules = live.indexOf('"$RULES" up "$WG_IF"');
+  assert.ok(sync > 0, "wg-setup.sh no longer calls wg syncconf");
+  assert.ok(
+    rules > 0 && rules < sync,
+    "wg-setup.sh brings the peer up before it applies the rules: a full-profile device stays unrestricted between the two calls (OPS-159)",
+  );
+});
+
 test("WireGuard profiles take the mode from its route, so the full alias is restricted too", () => {
   const vps = path.join(root, "deploy/vps");
   for (const file of ["wg-setup.sh", "wg-issue.sh"]) {
@@ -748,6 +951,42 @@ test("wg-issue.sh drops a revoked device address from WG_MAC_SSH_FROM (OPS-161)"
   }
 });
 
+test("wg-issue.sh leaves .env alone when the new one cannot be written (OPS-164)", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "tb-wg-ssh-full-"));
+  try {
+    const env = path.join(dir, ".env");
+    const text = `KEEP=${"x".repeat(16384)}\nWG_MAC_SSH_FROM=10.77.0.4\n`;
+    writeFileSync(env, text, { mode: 0o600 });
+    const drop = shellFunction("wg-issue.sh", "drop_ssh_from");
+    // A file size limit stands in for a full disk; the call sits in a condition,
+    // as in the script, where set -e does not stop a failed write.
+    const run = (limit) =>
+      spawnSync(
+        "bash",
+        [
+          "-c",
+          `set -euo pipefail\nTB_ENV="$1"\n${drop}\n${limit}\nrc=0; drop_ssh_from 10.77.0.4 || rc=$?; echo "rc=$rc"`,
+          "t",
+          env,
+        ],
+        { encoding: "utf8" },
+      );
+
+    const full = run("trap '' XFSZ; ulimit -S -f 4");
+    assert.equal(readFileSync(env, "utf8"), text);
+    assert.equal(full.stdout.trim(), "rc=2");
+    assert.deepEqual(readdirSync(dir), [".env"]);
+
+    const ok = run("");
+    assert.equal(ok.stdout.trim(), "rc=0", ok.stderr);
+    assert.match(readFileSync(env, "utf8"), /^WG_MAC_SSH_FROM=$/m);
+    assert.equal(statSync(env).mode & 0o777, 0o600);
+    assert.deepEqual(readdirSync(dir), [".env"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("ssr-sync.mjs lists the corpus from HEAD only, so a staged uncommitted file cannot stop the sync (OPS-161)", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "tb-ssr-head-"));
   try {
@@ -797,4 +1036,81 @@ test("selftest.sh checks both published ports and gives the app the product regi
     /\/app\/instances/,
     "selftest.sh proves the app sees the registry",
   );
+});
+
+test("install.sh puts a foreign oq_net container back when an update is interrupted", () => {
+  const vps = path.join(root, "deploy/vps");
+  const install = readFileSync(path.join(vps, "install.sh"), "utf8");
+  const block = install.slice(
+    install.indexOf("oq_net_has() {"),
+    install.indexOf("start_and_wait() {"),
+  );
+  assert.match(block, /trap 'restore_oq_net' EXIT/);
+  assert.match(block, /trap 'exit 130' INT TERM/);
+
+  const dir = mkdtempSync(path.join(tmpdir(), "tb-oq-net-trap-"));
+  const bin = path.join(dir, "bin");
+  const state = path.join(dir, "attached");
+  const log = path.join(dir, "docker.log");
+  try {
+    mkdirSync(bin);
+    writeFileSync(state, "");
+    writeFileSync(
+      path.join(bin, "docker"),
+      [
+        "#!/bin/sh",
+        'printf "%s\\n" "$*" >>"$DOCKER_LOG"',
+        'case "$1 $2" in',
+        '  "network inspect") if printf "%s" "$*" | grep -q -- --format; then cat "$DOCKER_STATE"; fi ;;',
+        '  "network connect") printf "%s\\n" "$4" >>"$DOCKER_STATE" ;;',
+        "esac",
+        "exit 0",
+        "",
+      ].join("\n"),
+    );
+    chmodSync(path.join(bin, "docker"), 0o755);
+    const run = (body) =>
+      spawnSync(
+        "bash",
+        [
+          "-c",
+          [
+            "set -euo pipefail",
+            "OQ_NET=oq_net",
+            "OQ_PG_IP=10.79.0.2",
+            'OQ_MOVED=""',
+            'log() { echo "LOG $*"; }',
+            block,
+            body,
+          ].join("\n"),
+        ],
+        {
+          encoding: "utf8",
+          env: {
+            ...process.env,
+            PATH: `${bin}:${process.env.PATH}`,
+            DOCKER_LOG: log,
+            DOCKER_STATE: state,
+          },
+        },
+      );
+
+    const clean = run("exit 0");
+    assert.equal(clean.status, 0, clean.stderr);
+    assert.equal(
+      existsSync(log) ? readFileSync(log, "utf8") : "",
+      "",
+      "an exit with nothing to restore must not touch docker",
+    );
+
+    const interrupted = run(
+      'OQ_MOVED="foreign"\nkill -TERM $$\necho unreachable',
+    );
+    assert.notEqual(interrupted.status, 0);
+    assert.doesNotMatch(interrupted.stdout, /unreachable/);
+    assert.match(interrupted.stdout, /foreign возвращён в oq_net/);
+    assert.equal(readFileSync(state, "utf8").trim(), "foreign");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

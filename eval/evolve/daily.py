@@ -20,7 +20,8 @@ line each; none when no candidate answered at all — an account limit is not a 
 judged one at a time by every judge, at most `resources.MAX_ARTIFACTS` a night, and only while the night's budget
 covers the whole artifact. Every verdict passes `quality.py`. An accepted loss opens a revert PR of that edit; an
 accepted win is pinned in `verdicts.jsonl`; brak and insufficient verdicts are written there as well and never act.
-The state moves to head only when nothing is pending. No model, gateway or Ollama is started.
+The state moves to head only when nothing is pending; it is saved after every product, and a product that fails is an
+`error` in the report, exit 1, with its own state untouched (SE-258). No model, gateway or Ollama is started.
 
 `session` is a headless Claude session (`daily_session.py`), `publish` opens the run's PRs, `merge` is the only step
 that merges (`daily_git.merge_ready`; sessions keep their merge-guard). Stdlib only.
@@ -29,6 +30,7 @@ Cases per artifact: `.claude/skills/<n>/SKILL.md` → `cases/<n>.jsonl`; `.claud
 agents, commands, prompts → `agent-`, `command-`, `prompt-<f>.jsonl`; a role card → `card-<dir with ->.jsonl`.
 """
 import argparse
+import copy
 import glob
 import hashlib
 import subprocess
@@ -324,12 +326,14 @@ def cmd_run(args):
     names, names_why = judge_names(args, code_root) if ab_on else ([], 'abJudge or automation is off')
     report['judges'] = {'candidates': names, 'why': names_why}
     calibration, posted = None, False
-    for target in (TARGETS if args.target == 'all' else [args.target]):
+
+    def night_of(target):
+        nonlocal calibration, posted, queue
         cfg = TARGETS[target]
         trepo = cfg.get('repo') or repo
         if not os.path.isdir(os.path.join(trepo, '.git')):
             report['targets'][target] = {'skipped': 'no repository at %s' % trepo}
-            continue
+            return
         if target == 'taibe':
             head = g.refresh_worktree(trepo, args.worktree, cfg['base'])
             report['metrics'] = steps.layer_metrics(os.path.join(trepo, args.worktree))
@@ -351,7 +355,7 @@ def cmd_run(args):
         since = args.since or old.get('rev') or g.since_day_ago(trepo, cfg['base'])
         if g.git(trepo, 'rev-parse', '--verify', '--quiet', since + '^{commit}', check=False) is None:
             report['targets'][target] = {'skipped': 'no revision %s here' % since}
-            continue
+            return
         items, need, notes = plan(target, trepo, since, head, args.cases, [] if args.since else old.get('pending', []))
         done = {} if args.since else dict(old.get('judged') or {})
         items = [it for it in items if done.get(it['path']) != it['b_blob']]  # judged at this version already
@@ -455,18 +459,29 @@ def cmd_run(args):
             state[target] = {'rev': since if late else head, 'date': report['date'], 'pending': late,
                              'judged': done, 'case_tries': tries, 'weak': weak}
         report['targets'][target] = t
+
+    for target in (TARGETS if args.target == 'all' else [args.target]):
+        before = copy.deepcopy((state, queue))
+        try:
+            night_of(target)
+        except Exception as e:  # noqa: BLE001 — SE-258: one product's failure must not lose the others' night
+            log('%s failed: %s' % (target, e))
+            state, queue = before
+            report['targets'][target] = {'error': ('%s: %s' % (type(e).__name__, e))[:300]}
+        if not args.dry_run:  # after every product: its verdict lines and revert PRs are out already
+            save_json('state.json', state)
+            save_json('queue.json', queue)
     report['budget'] = args.budget.report()
     mark_waiting(queue, g.open_data_cases(repo, steps.BASE) if queue else {})
     report['queue'] = queue
     report['finished'] = now().isoformat(timespec='seconds')
     report['summary'] = summary(report)
     if not args.dry_run:
-        save_json('state.json', state)
-        save_json('queue.json', queue)
+        save_json('queue.json', queue)  # again: the rows have their `waits` marks now
         save_json('runs/%s.json' % report['date'], report)
         save_json('runs/latest.json', report)
     print(json.dumps(report, ensure_ascii=False, indent=1))
-    return 0
+    return 1 if any(t.get('error') for t in report['targets'].values()) else 0
 
 
 def mark_waiting(queue, open_cases):
@@ -497,6 +512,7 @@ def summary(report):
         tail = '; cases of %d wait: GitHub did not list the open evolve PRs' % len(waiting)
     else:
         tail = '; cases of %d wait for the merge of %s' % (len(waiting), ', '.join(sorted(set(waiting))))
+    tail += ''.join('; %s failed: %s' % (name, t['error']) for name, t in report['targets'].items() if t.get('error'))
     return 'evolve %s: A/B %s; cases needed for %d artifacts%s' % (report['date'], shown,
                                                                     len(queue) - len(waiting), tail)
 

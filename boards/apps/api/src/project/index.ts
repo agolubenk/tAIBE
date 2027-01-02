@@ -197,7 +197,7 @@ const updateProjectRoute = createRoute({
   tags: ["Projects"],
   summary: "Update project",
   description:
-    "Replace a project's name, icon, slug, description, and visibility.",
+    "Change a project's name, icon, slug, description, or visibility. An absent field keeps its value. Making a private project public must be a request of its own: together with another change it answers 409 and saves nothing.",
   middleware: [
     workspaceAccess.fromProject(),
     requireWorkspacePermission({ project: ["update"] }),
@@ -215,7 +215,9 @@ const updateProjectRoute = createRoute({
     403: errorResponse(
       "No access to the project, missing project:update, or missing project:share when visibility changes",
     ),
-    409: errorResponse("Another project in the workspace uses the new key"),
+    409: errorResponse(
+      "Another project in the workspace uses the new key, or a private project is made public together with another change",
+    ),
     404: errorResponse("Project not found"),
   },
 });
@@ -537,15 +539,10 @@ const project = apiRouter<BaseVariables & { workspaceId: string }>()
   })
   .openapi(updateProjectRoute, async (c) => {
     const { id } = c.req.valid("param");
-    const { name, icon, slug, description, isPublic } = c.req.valid("json");
     const workspaceId = c.get("workspaceId");
     const updatedProject = await updateProjectCtrl(
       id,
-      name,
-      icon,
-      slug,
-      description,
-      isPublic,
+      c.req.valid("json"),
       workspaceId,
       await hasWorkspacePermission(c, { project: ["share"] }),
     );

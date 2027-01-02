@@ -92,20 +92,14 @@ export function useProjectAutosave({
         try {
           await updateProject({
             id: project.id,
-            name: changes.name ? normalizedData.name : project.name,
-            slug: changes.slug ? normalizedData.slug : project.slug,
-            description: changes.description
-              ? normalizedData.description
-              : (project.description ?? ""),
-            icon: changes.icon
-              ? normalizedData.icon
-              : (project.icon ?? "Layout"),
-            isPublic: !!project.isPublic,
+            name: normalizedData.name,
+            slug: normalizedData.slug,
+            description: normalizedData.description,
+            icon: normalizedData.icon,
           });
 
-          form.reset(normalizedData, { keepDirty: false });
+          form.reset(normalizedData, { keepValues: true });
           lastSavedRef.current = normalizedData;
-          queuedSaveRef.current = null;
 
           await Promise.all([
             queryClient.invalidateQueries({ queryKey: ["projects"] }),
@@ -147,19 +141,7 @@ export function useProjectAutosave({
         }
       }
     },
-    [
-      project?.id,
-      project?.isPublic,
-      project?.name,
-      project?.slug,
-      project?.description,
-      project?.icon,
-      updateProject,
-      queryClient,
-      workspaceId,
-      form,
-      t,
-    ],
+    [project?.id, updateProject, queryClient, workspaceId, form, t],
   );
 
   const saveProjectRef = useRef(saveProject);

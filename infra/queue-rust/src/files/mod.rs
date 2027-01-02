@@ -750,6 +750,8 @@ mod tests {
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
     use tokio::sync::broadcast;
 
+    mod sweep_safety;
+
     static LOCK: Mutex<()> = Mutex::new(());
 
     fn temp_dir() -> PathBuf {
@@ -1152,6 +1154,11 @@ mod tests {
         let old_time = SystemTime::now() - Duration::from_secs(2 * 86_400);
         let f = std::fs::OpenOptions::new().write(true).open(&orphan).unwrap();
         f.set_modified(old_time).unwrap();
+        // файлы вложений того же возраста, что и сирота: одна сирота из трёх — не массовая пропажа
+        for id in [&old_id, &keep_id] {
+            let f = std::fs::OpenOptions::new().write(true).open(env.dir.join(id)).unwrap();
+            f.set_modified(old_time).unwrap();
+        }
         let stale_tmp = env.dir.join("tmp").join("a".repeat(32));
         std::fs::write(&stale_tmp, b"x").unwrap();
         let f = std::fs::OpenOptions::new().write(true).open(&stale_tmp).unwrap();

@@ -1,8 +1,7 @@
 import { Option, Result } from "effect";
 import { describe, expect, it } from "vite-plus/test";
-import type { ProjectRecord } from "../api/project-writes.js";
 import {
-  buildProjectUpdate,
+  buildProjectUpdates,
   describeEdits,
   parseProjectEdits,
 } from "./project-edits.js";
@@ -14,17 +13,6 @@ const none = {
   icon: Option.none<string>(),
   public: false,
   private: false,
-};
-
-const current: ProjectRecord = {
-  id: "p1",
-  workspaceId: "w1",
-  slug: "KAN",
-  name: "Kaneo Web",
-  icon: "Rocket",
-  description: "Board",
-  isPublic: false,
-  archivedAt: null,
 };
 
 describe("parseProjectEdits", () => {
@@ -78,32 +66,24 @@ describe("parseProjectEdits", () => {
   });
 });
 
-describe("buildProjectUpdate", () => {
-  it("sends every field back unchanged except the edited ones", () => {
-    expect(
-      buildProjectUpdate(current, { name: "Web", isPublic: true }),
-    ).toEqual({
-      name: "Web",
-      icon: "Rocket",
-      slug: "KAN",
-      description: "Board",
-      isPublic: true,
-    });
+describe("buildProjectUpdates", () => {
+  it("sends only the edited fields", () => {
+    expect(buildProjectUpdates({ name: "Web", key: "WEB" })).toEqual([
+      { name: "Web", slug: "WEB" },
+    ]);
+    expect(buildProjectUpdates({ isPublic: true })).toEqual([
+      { isPublic: true },
+    ]);
   });
 
-  it("fills the fields the API requires when they are null", () => {
-    expect(
-      buildProjectUpdate(
-        { ...current, icon: null, description: null, isPublic: null },
-        { key: "WEB" },
-      ),
-    ).toEqual({
-      name: "Kaneo Web",
-      icon: "Layout",
-      slug: "WEB",
-      description: "",
-      isPublic: false,
-    });
+  it("publishes in a second request, and closes in the same one", () => {
+    expect(buildProjectUpdates({ name: "Web", isPublic: true })).toEqual([
+      { name: "Web" },
+      { isPublic: true },
+    ]);
+    expect(buildProjectUpdates({ name: "Web", isPublic: false })).toEqual([
+      { name: "Web", isPublic: false },
+    ]);
   });
 });
 

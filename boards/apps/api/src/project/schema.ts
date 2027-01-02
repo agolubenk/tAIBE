@@ -18,12 +18,13 @@ export const createProjectBody = z.object({
   slug: z.string(),
 });
 
+// An absent field keeps its stored value (TB-368).
 export const updateProjectBody = z.object({
-  name: z.string(),
-  icon: z.string(),
-  slug: z.string(),
-  description: z.string(),
-  isPublic: z.boolean(),
+  name: z.string().optional(),
+  icon: z.string().optional(),
+  slug: z.string().optional(),
+  description: z.string().optional(),
+  isPublic: z.boolean().optional(),
 });
 
 export const reorderProjectsBody = z.object({

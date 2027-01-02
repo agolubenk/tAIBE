@@ -290,4 +290,255 @@ describe("API integration: labels", () => {
       expect(featureTaskCopy).toBeDefined();
     });
   });
+
+  describe("renaming a label", () => {
+    async function renameLabel(
+      app: ReturnType<typeof createApp>["app"],
+      id: string,
+      name: string,
+      color: string,
+    ) {
+      return app.request(`/api/label/${id}`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name, color }),
+      });
+    }
+
+    it("answers 409 when another workspace label has the new name", async () => {
+      const member = await createWorkspaceMember();
+      const [bug] = await db
+        .insert(schema.labelTable)
+        .values({
+          name: "Bug",
+          color: "#ef4444",
+          workspaceId: member.workspace.id,
+          taskId: null,
+        })
+        .returning();
+      await db.insert(schema.labelTable).values({
+        name: "Feature",
+        color: "#3b82f6",
+        workspaceId: member.workspace.id,
+        taskId: null,
+      });
+
+      mockAuthenticatedSession(member.user);
+      const { app } = createApp();
+
+      const response = await renameLabel(app, bug.id, "Feature", "#000000");
+
+      expect(response.status).toBe(409);
+      expect(await readErrorBody(response)).toMatchObject({
+        code: "CONFLICT",
+        message: "A label with this name already exists in the workspace",
+      });
+
+      const persisted = await db.query.labelTable.findFirst({
+        where: eq(schema.labelTable.id, bug.id),
+      });
+      expect(persisted).toMatchObject({ name: "Bug", color: "#ef4444" });
+    });
+
+    it("answers 409 when the same task already has a label with the new name", async () => {
+      const member = await createWorkspaceMember();
+      const { project, columns } = await createProjectFixture({
+        workspaceId: member.workspace.id,
+      });
+      const [task] = await db
+        .insert(schema.taskTable)
+        .values({
+          projectId: project.id,
+          userId: member.user.id,
+          title: "Task",
+          status: "to-do",
+          columnId: columns.todo.id,
+          priority: "medium",
+          number: 1,
+          position: 1,
+        })
+        .returning();
+      const [taskBug] = await db
+        .insert(schema.labelTable)
+        .values({
+          name: "Bug",
+          color: "#ef4444",
+          workspaceId: member.workspace.id,
+          taskId: task.id,
+        })
+        .returning();
+      await db.insert(schema.labelTable).values({
+        name: "Feature",
+        color: "#3b82f6",
+        workspaceId: member.workspace.id,
+        taskId: task.id,
+      });
+
+      mockAuthenticatedSession(member.user);
+      const { app } = createApp();
+
+      const response = await renameLabel(app, taskBug.id, "Feature", "#000000");
+
+      expect(response.status).toBe(409);
+      expect(await readErrorBody(response)).toMatchObject({
+        code: "CONFLICT",
+      });
+
+      const persisted = await db.query.labelTable.findFirst({
+        where: eq(schema.labelTable.id, taskBug.id),
+      });
+      expect(persisted).toMatchObject({ name: "Bug", color: "#ef4444" });
+    });
+
+    it("answers 409 when a task copy would collide with the task's own label", async () => {
+      const member = await createWorkspaceMember();
+      const { project, columns } = await createProjectFixture({
+        workspaceId: member.workspace.id,
+      });
+      const [task] = await db
+        .insert(schema.taskTable)
+        .values({
+          projectId: project.id,
+          userId: member.user.id,
+          title: "Task",
+          status: "to-do",
+          columnId: columns.todo.id,
+          priority: "medium",
+          number: 1,
+          position: 1,
+        })
+        .returning();
+      const [bug] = await db
+        .insert(schema.labelTable)
+        .values({
+          name: "Bug",
+          color: "#ef4444",
+          workspaceId: member.workspace.id,
+          taskId: null,
+        })
+        .returning();
+      const [bugCopy] = await db
+        .insert(schema.labelTable)
+        .values({
+          name: "Bug",
+          color: "#ef4444",
+          workspaceId: member.workspace.id,
+          taskId: task.id,
+        })
+        .returning();
+      const [ownFeature] = await db
+        .insert(schema.labelTable)
+        .values({
+          name: "Feature",
+          color: "#3b82f6",
+          workspaceId: member.workspace.id,
+          taskId: task.id,
+        })
+        .returning();
+
+      mockAuthenticatedSession(member.user);
+      const { app } = createApp();
+
+      const response = await renameLabel(app, bug.id, "Feature", "#000000");
+
+      expect(response.status).toBe(409);
+      expect(await readErrorBody(response)).toMatchObject({
+        code: "CONFLICT",
+      });
+
+      const [workspaceLabel, copy, feature] = await Promise.all([
+        db.query.labelTable.findFirst({
+          where: eq(schema.labelTable.id, bug.id),
+        }),
+        db.query.labelTable.findFirst({
+          where: eq(schema.labelTable.id, bugCopy.id),
+        }),
+        db.query.labelTable.findFirst({
+          where: eq(schema.labelTable.id, ownFeature.id),
+        }),
+      ]);
+      expect(workspaceLabel).toMatchObject({ name: "Bug", color: "#ef4444" });
+      expect(copy).toMatchObject({ name: "Bug", color: "#ef4444" });
+      expect(feature).toMatchObject({ name: "Feature", color: "#3b82f6" });
+    });
+
+    it("renames a workspace label and its task copies when the name is free", async () => {
+      const member = await createWorkspaceMember();
+      const { project, columns } = await createProjectFixture({
+        workspaceId: member.workspace.id,
+      });
+      const [task] = await db
+        .insert(schema.taskTable)
+        .values({
+          projectId: project.id,
+          userId: member.user.id,
+          title: "Task",
+          status: "to-do",
+          columnId: columns.todo.id,
+          priority: "medium",
+          number: 1,
+          position: 1,
+        })
+        .returning();
+      const [bug] = await db
+        .insert(schema.labelTable)
+        .values({
+          name: "Bug",
+          color: "#ef4444",
+          workspaceId: member.workspace.id,
+          taskId: null,
+        })
+        .returning();
+      const [bugCopy] = await db
+        .insert(schema.labelTable)
+        .values({
+          name: "Bug",
+          color: "#ef4444",
+          workspaceId: member.workspace.id,
+          taskId: task.id,
+        })
+        .returning();
+
+      mockAuthenticatedSession(member.user);
+      const { app } = createApp();
+
+      const response = await renameLabel(app, bug.id, "Defect", "#111111");
+
+      expect(response.status).toBe(200);
+      const [renamed, copy] = await Promise.all([
+        db.query.labelTable.findFirst({
+          where: eq(schema.labelTable.id, bug.id),
+        }),
+        db.query.labelTable.findFirst({
+          where: eq(schema.labelTable.id, bugCopy.id),
+        }),
+      ]);
+      expect(renamed).toMatchObject({ name: "Defect", color: "#111111" });
+      expect(copy).toMatchObject({ name: "Defect", color: "#111111" });
+    });
+
+    it("changes only the color without touching the name", async () => {
+      const member = await createWorkspaceMember();
+      const [bug] = await db
+        .insert(schema.labelTable)
+        .values({
+          name: "Bug",
+          color: "#ef4444",
+          workspaceId: member.workspace.id,
+          taskId: null,
+        })
+        .returning();
+
+      mockAuthenticatedSession(member.user);
+      const { app } = createApp();
+
+      const response = await renameLabel(app, bug.id, "Bug", "#22c55e");
+
+      expect(response.status).toBe(200);
+      const persisted = await db.query.labelTable.findFirst({
+        where: eq(schema.labelTable.id, bug.id),
+      });
+      expect(persisted).toMatchObject({ name: "Bug", color: "#22c55e" });
+    });
+  });
 });
