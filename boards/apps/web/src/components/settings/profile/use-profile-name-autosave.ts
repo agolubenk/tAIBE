@@ -23,6 +23,7 @@ export function useProfileNameAutosave({
   const { mutateAsync: updateProfile } = useUpdateUserProfile();
   const debounceTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const isSavingRef = useRef(false);
+  const inFlightNameRef = useRef<string | null>(null);
   const queuedSaveRef = useRef<ProfileFormValues | null>(null);
   const lastSavedRef = useRef<string | null>(null);
   const schema = useMemo(
@@ -53,7 +54,7 @@ export function useProfileNameAutosave({
   }, [name, form]);
 
   const saveName = useCallback(
-    async (data: ProfileFormValues) => {
+    async (data: ProfileFormValues, options?: { mutationOnly?: boolean }) => {
       const nextName = data.name.trim();
 
       if (lastSavedRef.current === nextName) return;
@@ -64,6 +65,7 @@ export function useProfileNameAutosave({
       }
 
       isSavingRef.current = true;
+      inFlightNameRef.current = nextName;
 
       try {
         await updateProfile({ name: nextName });
@@ -71,7 +73,9 @@ export function useProfileNameAutosave({
         form.reset({ name: nextName }, { keepValues: true });
         lastSavedRef.current = nextName;
 
-        await refetchUser();
+        if (!options?.mutationOnly) {
+          await refetchUser();
+        }
       } catch (error) {
         toast.error(
           error instanceof Error
@@ -80,11 +84,12 @@ export function useProfileNameAutosave({
         );
       } finally {
         isSavingRef.current = false;
+        inFlightNameRef.current = null;
 
         if (queuedSaveRef.current) {
           const queuedData = queuedSaveRef.current;
           queuedSaveRef.current = null;
-          await saveName(queuedData);
+          await saveName(queuedData, options);
         }
       }
     },
@@ -117,21 +122,31 @@ export function useProfileNameAutosave({
   saveNameRef.current = saveName;
   formRef.current = form;
 
-  const flushPendingSave = useCallback(async () => {
-    if (debounceTimeoutRef.current) {
-      clearTimeout(debounceTimeoutRef.current);
-      debounceTimeoutRef.current = null;
-    }
+  const flushPendingSave = useCallback(
+    async (options?: { mutationOnly?: boolean }) => {
+      if (debounceTimeoutRef.current) {
+        clearTimeout(debounceTimeoutRef.current);
+        debounceTimeoutRef.current = null;
+      }
 
-    if (!formRef.current.formState.isDirty) return;
-    if (!(await formRef.current.trigger())) return;
+      if (!formRef.current.formState.isDirty) return;
+      const nextName = formRef.current.getValues().name.trim();
+      if (
+        lastSavedRef.current === nextName ||
+        inFlightNameRef.current === nextName
+      ) {
+        return;
+      }
+      if (!(await formRef.current.trigger())) return;
 
-    await saveNameRef.current(formRef.current.getValues());
-  }, []);
+      await saveNameRef.current(formRef.current.getValues(), options);
+    },
+    [],
+  );
 
   useEffect(() => {
     return () => {
-      void flushPendingSave();
+      void flushPendingSave({ mutationOnly: true });
     };
   }, [flushPendingSave]);
 

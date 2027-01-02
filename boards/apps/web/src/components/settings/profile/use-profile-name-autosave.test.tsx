@@ -99,6 +99,38 @@ describe("useProfileNameAutosave (TB-351)", () => {
     });
 
     expect(m.updateProfile).toHaveBeenCalledWith({ name: "Andrew 2" });
+    expect(refetchUser).not.toHaveBeenCalled();
+  });
+
+  it("does not resend an edit that is already being saved when leaving", async () => {
+    vi.useFakeTimers();
+    const first = deferred();
+    m.updateProfile.mockReturnValueOnce(first.promise);
+
+    const { result, unmount } = renderHook(() =>
+      useProfileNameAutosave({ name: "Andrew", refetchUser }),
+    );
+
+    act(() => {
+      result.current.setValue("name", "Альфа", { shouldDirty: true });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(m.updateProfile).toHaveBeenCalledTimes(1);
+
+    unmount();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    await act(async () => {
+      first.resolve();
+      await first.promise;
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(m.updateProfile).toHaveBeenCalledTimes(1);
   });
 
   it("keeps typed text when the response lands before the next debounce fires", async () => {

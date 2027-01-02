@@ -31,6 +31,7 @@ export function useWorkspaceAutosave({
   const schema = useMemo(() => createWorkspaceFormSchema(t), [t]);
   const debounceTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const isSavingRef = useRef(false);
+  const inFlightDataRef = useRef<NormalizedWorkspaceValues | null>(null);
   const queuedSaveRef = useRef<WorkspaceFormValues | null>(null);
   const lastSavedRef = useRef<NormalizedWorkspaceValues | null>(null);
 
@@ -52,7 +53,7 @@ export function useWorkspaceAutosave({
   }, [workspaceId, name, description, form]);
 
   const saveWorkspace = useCallback(
-    async (data: WorkspaceFormValues) => {
+    async (data: WorkspaceFormValues, options?: { mutationOnly?: boolean }) => {
       if (!workspaceId) return;
 
       const normalizedData = normalizeWorkspaceValues(data);
@@ -68,6 +69,7 @@ export function useWorkspaceAutosave({
       }
 
       isSavingRef.current = true;
+      inFlightDataRef.current = normalizedData;
 
       try {
         await updateWorkspace({
@@ -81,9 +83,11 @@ export function useWorkspaceAutosave({
         form.reset(normalizedData, { keepValues: true });
         lastSavedRef.current = normalizedData;
 
-        await queryClient.invalidateQueries({
-          queryKey: ["active-organization"],
-        });
+        if (!options?.mutationOnly) {
+          await queryClient.invalidateQueries({
+            queryKey: ["active-organization"],
+          });
+        }
       } catch (error) {
         toast.error(
           error instanceof Error
@@ -92,11 +96,12 @@ export function useWorkspaceAutosave({
         );
       } finally {
         isSavingRef.current = false;
+        inFlightDataRef.current = null;
 
         if (queuedSaveRef.current) {
           const queuedData = queuedSaveRef.current;
           queuedSaveRef.current = null;
-          await saveWorkspace(queuedData);
+          await saveWorkspace(queuedData, options);
         }
       }
     },
@@ -130,21 +135,32 @@ export function useWorkspaceAutosave({
   saveWorkspaceRef.current = saveWorkspace;
   formRef.current = form;
 
-  const flushPendingSave = useCallback(async () => {
-    if (debounceTimeoutRef.current) {
-      clearTimeout(debounceTimeoutRef.current);
-      debounceTimeoutRef.current = null;
-    }
+  const flushPendingSave = useCallback(
+    async (options?: { mutationOnly?: boolean }) => {
+      if (debounceTimeoutRef.current) {
+        clearTimeout(debounceTimeoutRef.current);
+        debounceTimeoutRef.current = null;
+      }
 
-    if (!formRef.current.formState.isDirty) return;
-    if (!(await formRef.current.trigger())) return;
+      if (!formRef.current.formState.isDirty) return;
+      const latest = formRef.current.getValues();
+      const normalized = normalizeWorkspaceValues(latest);
+      const matches = (saved: NormalizedWorkspaceValues | null) =>
+        saved?.name === normalized.name &&
+        saved?.description === normalized.description;
+      if (matches(lastSavedRef.current) || matches(inFlightDataRef.current)) {
+        return;
+      }
+      if (!(await formRef.current.trigger())) return;
 
-    await saveWorkspaceRef.current(formRef.current.getValues());
-  }, []);
+      await saveWorkspaceRef.current(latest, options);
+    },
+    [],
+  );
 
   useEffect(() => {
     return () => {
-      void flushPendingSave();
+      void flushPendingSave({ mutationOnly: true });
     };
   }, [flushPendingSave]);
 

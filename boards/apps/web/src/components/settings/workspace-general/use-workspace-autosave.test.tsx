@@ -114,6 +114,36 @@ describe("useWorkspaceAutosave (TB-351)", () => {
       workspaceId: "w1",
       name: "Studio North",
     });
+    expect(m.invalidateQueries).not.toHaveBeenCalled();
+  });
+
+  it("does not resend an edit that is already being saved when leaving", async () => {
+    vi.useFakeTimers();
+    const first = deferred();
+    m.updateWorkspace.mockReturnValueOnce(first.promise);
+
+    const { result, unmount } = renderHook(() => useWorkspaceAutosave(options));
+
+    act(() => {
+      result.current.setValue("name", "Альфа", { shouldDirty: true });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(m.updateWorkspace).toHaveBeenCalledTimes(1);
+
+    unmount();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    await act(async () => {
+      first.resolve();
+      await first.promise;
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(m.updateWorkspace).toHaveBeenCalledTimes(1);
   });
 
   it("keeps typed text when the response lands before the next debounce fires", async () => {

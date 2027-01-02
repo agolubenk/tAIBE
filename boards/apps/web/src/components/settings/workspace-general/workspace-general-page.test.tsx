@@ -1,4 +1,5 @@
 import {
+  act,
   cleanup,
   fireEvent,
   render,
@@ -85,7 +86,10 @@ const owner = {
 };
 
 describe("WorkspaceGeneralPage", () => {
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -132,6 +136,7 @@ describe("WorkspaceGeneralPage", () => {
   });
 
   it("saves the name without a success toast", async () => {
+    vi.useFakeTimers();
     render(<WorkspaceGeneralPage />);
 
     fireEvent.change(
@@ -139,14 +144,13 @@ describe("WorkspaceGeneralPage", () => {
       { target: { value: "Studio North" } },
     );
 
-    await waitFor(
-      () =>
-        expect(m.update).toHaveBeenCalledWith({
-          workspaceId: "w1",
-          name: "Studio North",
-        }),
-      { timeout: 3000 },
-    );
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(m.update).toHaveBeenCalledWith({
+      workspaceId: "w1",
+      name: "Studio North",
+    });
     expect(m.success).not.toHaveBeenCalled();
   });
 
@@ -175,6 +179,7 @@ describe("WorkspaceGeneralPage", () => {
   });
 
   it("saves the next workspace while the previous save is still running", async () => {
+    vi.useFakeTimers();
     let answer!: () => void;
     m.update.mockReturnValueOnce(
       new Promise<void>((resolve) => {
@@ -183,17 +188,23 @@ describe("WorkspaceGeneralPage", () => {
     );
     const { rerender } = render(<WorkspaceGeneralPage />);
     typeName("Studio North");
-    await waitFor(() => expect(m.update).toHaveBeenCalledTimes(1), {
-      timeout: 3000,
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
     });
+    expect(m.update).toHaveBeenCalledTimes(1);
 
     m.workspace = other;
     rerender(<WorkspaceGeneralPage />);
     typeName("Other East");
-    await waitFor(() => expect(m.update).toHaveBeenCalledTimes(2), {
-      timeout: 3000,
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
     });
-    answer();
+    expect(m.update).toHaveBeenCalledTimes(2);
+
+    await act(async () => {
+      answer();
+      await vi.advanceTimersByTimeAsync(0);
+    });
 
     expect(m.update.mock.calls.map(([body]) => body)).toEqual([
       { workspaceId: "w1", name: "Studio North" },
