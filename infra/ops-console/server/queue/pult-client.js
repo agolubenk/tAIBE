@@ -1916,11 +1916,12 @@ items/i-&lt;…&gt; с intent: 'priorities'  изменение приорите
     if (spec.mode === 'until') return to ? 'до ' + to : '';
     return from ? from : to || '';
   }
-  var FULL_SHA = /^[0-9a-f]{40}$/;
+  var FULL_SHA = /^[0-9a-f]{40}$/i;
   function mergeCmd(d) {
     if (!d || !d.pr) return '';
     var sha = d.sha == null ? '' : String(d.sha).trim();
     if (!FULL_SHA.test(sha)) return '';
+    sha = sha.toLowerCase();
     var flag = d.mergeMethod === 'squash' ? '--squash' : d.mergeMethod === 'rebase' ? '--rebase' : '--merge';
     return 'gh pr merge ' + d.pr + ' ' + flag + ' --match-head-commit ' + sha + (d.repo ? ' -R ' + d.repo : '');
   }
