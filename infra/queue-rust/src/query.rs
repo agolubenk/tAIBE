@@ -109,7 +109,7 @@ fn all_docs(conn: &mut Conn, collection: &str, vis: &Vis) -> Result<Vec<(String,
             for p in &vparams {
                 params.push(p);
             }
-            let rows = client.query(&sql, &params).map_err(|e| WriteError::internal(format!("pg: {e}")))?;
+            let rows = client.query(&sql, &params).map_err(|e| WriteError::pg(e))?;
             for r in rows {
                 out.push((
                     r.get(0),
@@ -173,7 +173,7 @@ fn counts(store: &Store, collection: &str, vis: &Vis) -> Result<(i64, i64, i64),
             for p in &vparams {
                 params.push(p);
             }
-            let row = client.query_one(&sql, &params).map_err(|e| WriteError::internal(format!("pg: {e}")))?;
+            let row = client.query_one(&sql, &params).map_err(|e| WriteError::pg(e))?;
             Ok((row.get(0), row.get(1), row.get(2)))
         }
     }
@@ -280,7 +280,7 @@ pub fn cursor_epoch(store: &Store) -> Result<String, WriteError> {
                     "select coalesce(string_agg(c.relname || '.' || a.attname || ':' || format_type(a.atttypid, a.atttypmod), ',' order by c.relname, a.attname), '') from pg_attribute a join pg_class c on c.oid = a.attrelid join pg_namespace n on n.oid = c.relnamespace where n.nspname = 'oq' and c.relkind = 'r' and a.attnum > 0 and not a.attisdropped",
                     &[],
                 )
-                .map_err(|e| WriteError::internal(format!("pg: {e}")))?;
+                .map_err(|e| WriteError::pg(e))?;
             let s: String = row.get(0);
             h = sha1_hex(&format!("{h}|pg:{s}"));
         }
@@ -377,7 +377,7 @@ pub fn changes_since(store: &Store, cols: &[String], vis: &Vis, cursor: &str) ->
             for p in &vparams {
                 params.push(p);
             }
-            let q = client.query(&sql, &params).map_err(|e| WriteError::internal(format!("pg: {e}")))?;
+            let q = client.query(&sql, &params).map_err(|e| WriteError::pg(e))?;
             for r in q {
                 rows.push((r.get(0), r.get(1)));
             }
@@ -465,7 +465,7 @@ pub fn doc_history(
             if before.is_some() {
                 params.push(&bval);
             }
-            let q = client.query(&sql, &params).map_err(|e| WriteError::internal(format!("pg: {e}")))?;
+            let q = client.query(&sql, &params).map_err(|e| WriteError::pg(e))?;
             for r in q {
                 rows.push((r.get(0), r.get(1), r.get(2), r.get(3), r.get(4)));
             }

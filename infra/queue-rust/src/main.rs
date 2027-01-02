@@ -79,7 +79,11 @@ fn ok(v: Value) -> Response {
 }
 
 fn err_json(status: StatusCode, msg: &str) -> Response {
-    (status, Json(json!({"error": msg}))).into_response()
+    let mut res = (status, Json(json!({"error": msg}))).into_response();
+    if status == StatusCode::SERVICE_UNAVAILABLE {
+        res.headers_mut().insert(header::RETRY_AFTER, header::HeaderValue::from_static("5"));
+    }
+    res
 }
 
 fn write_err_response(e: &write::WriteError) -> Response {
@@ -1215,5 +1219,19 @@ mod tests {
 
         env::remove_var("QUEUE_RUST_INTERNAL_TOKEN");
         let _ = fs::remove_file(path);
+    }
+
+    #[test]
+    fn pg_unavailable_is_503_and_not_bypassable() {
+        let e = write::WriteError::pg("error connecting to server");
+        assert_eq!(e.status, 503);
+        assert_eq!(e.message, "Хранилище очереди временно недоступно — повторите позже");
+        let e = write::WriteError::pg("db error: ERROR: relation \"oq.docs\" does not exist");
+        assert_eq!(e.status, 500);
+        assert_eq!(e.message, "pg: db error: ERROR: relation \"oq.docs\" does not exist");
+        let err = store::Conn::pg("postgres://oq:oq@127.0.0.1:1/oq").err().expect("порт 1 не отвечает");
+        assert_eq!(err.status, 503);
+        let res = err_json(StatusCode::SERVICE_UNAVAILABLE, "занято");
+        assert_eq!(res.headers().get(header::RETRY_AFTER).unwrap(), "5");
     }
 }

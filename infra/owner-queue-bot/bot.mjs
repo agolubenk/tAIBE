@@ -6,7 +6,7 @@ import { unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { HOME, Store } from './store.mjs';
 import { TelegramApi } from './telegram.mjs';
-import { NotReadyError } from './mirror-errors.mjs';
+import { NotReadyError, isExpectedOutage } from './mirror-errors.mjs';
 import { createMirror, mirrorKind } from './mirror-kind.mjs';
 import { QueueApi } from './api.mjs';
 import { createNotes } from './notes.mjs';
@@ -70,6 +70,8 @@ const markup = (keyboard) => (keyboard ? { reply_markup: { inline_keyboard: keyb
 const errText = (e) => (e instanceof NotReadyError
   ? `⏳ ${esc(e.message)}. ${e.reason === 'auth' ? esc(HINT) : 'Повторите через минуту.'}`
   : `⚠️ ${esc(cut(tg.redact(e.message || String(e)), 300))}`);
+/** Ошибка в Sentry, кроме штатной недоступности консоли (NotReadyError): её уже показывает владельцу бот. */
+const captureError = (e, where) => { if (!isExpectedOutage(e)) captureException(e, { tags: { where } }); };
 
 async function snap() {
   last = await mirror.snapshot();
@@ -140,7 +142,7 @@ setInterval(() => inbox.prune(), 10 * 60_000).unref();
 const SEARCH_TEXT_TTL_MS = 10 * 60_000;
 const watcher = createWatcher({
   store, tg, mirror, snap, broadcast, errText, hint: HINT, log, isStandby: () => conflicts >= 3,
-  capture: (e) => captureException(e, { tags: { where: 'watch.snapshot' } }),
+  capture: (e) => captureError(e, 'watch.snapshot'),
 });
 
 // ── Экраны ──────────────────────────────────────────────────────────────────
@@ -439,7 +441,7 @@ async function onCallback(q) {
     }
   } catch (e) {
     log('кнопка:', e);
-    captureException(e, { tags: { where: 'callback' } });
+    captureError(e, 'callback');
     if (answered) await send(chatId, { text: errText(e) }).catch(() => {});
     else await tg.answer(q.id, toPlain(errText(e)).slice(0, 190), true);
   }
@@ -448,7 +450,7 @@ async function onCallback(q) {
 // ── Циклы ───────────────────────────────────────────────────────────────────
 async function watchLoop() {
   for (;;) {
-    await watcher.tick().catch((e) => { log('фон:', e); captureException(e, { tags: { where: 'watch.tick' } }); });
+    await watcher.tick().catch((e) => { log('фон:', e); captureError(e, 'watch.tick'); });
     progress.watch = Date.now(); // цикл жив (даже если снимок не удался) — сторож ловит только зависание
     await sleep(WATCH_MS);
   }
@@ -484,7 +486,7 @@ async function pollLoop() {
         });
       } catch (e) {
         log('обработка:', e);
-        captureException(e, { tags: { where: 'update' } });
+        captureError(e, 'update');
         const chatId = u.message?.chat?.id;
         if (chatId && store.isOwner(u.message.from?.id)) await send(chatId, { text: errText(e) }).catch(() => {});
       }
