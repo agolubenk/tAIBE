@@ -34,6 +34,21 @@ HOME_WRITE = re.compile(r"\.(?:claude|glm-code)/(sessions|shell-snapshots|sessio
                         r"|(?<![\w.])\.gitconfig(?![\w.])|/git/config(?!\w)", re.I)
 
 
+_RP = {}
+
+
+def realpath(path):
+    """realpath один раз на путь за решение хука (SE-170): одна цель из `printf x > f;` повторяется тысячи раз,
+    а до выполнения команды ФС не меняется. Кэш сбрасывает decide() через forget_paths()."""
+    if path not in _RP:
+        _RP[path] = os.path.realpath(path)
+    return _RP[path]
+
+
+def forget_paths():
+    _RP.clear()
+
+
 def _under(f, d):
     return f == d or f.startswith(d + "/")
 
