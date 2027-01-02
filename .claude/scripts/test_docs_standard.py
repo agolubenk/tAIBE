@@ -49,7 +49,7 @@ class ScanTest(unittest.TestCase):
             (specs / "a.md").write_text("# A\n\nТекст.\n", encoding="utf-8")
             found = docs_standard.problems(specs, root)
             self.assertEqual(len(found), 1)
-            self.assertIn("docs/specs/a.md", found[0])
+            self.assertIn("docs/specs/" + "a.md", found[0])
 
     def test_repository_specs_pass(self):
         self.assertEqual(docs_standard.problems(), [])
