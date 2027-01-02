@@ -195,6 +195,7 @@ CARD_KEY_RE = re.compile(
         [prefix + "[-_]?" for prefix in CARD_PREFIXES if prefix != "Q"] + ["Q-"]), re.I)
 MODULE_MARKER_RE = re.compile(r"(?<![a-z0-9_-])module:[a-z0-9]", re.I)
 FENCE_LINE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+PARA_BREAK_RE = re.compile(r"\n[ \t]*\n")
 
 
 def _blank(text):
@@ -219,38 +220,47 @@ def _strip_fences(text):
     return "".join(out)
 
 
-def _strip_markdown_code(text):
-    """Markdown code (fenced blocks and backtick spans) is a quote, not a claim: blank it out."""
-    text = _strip_fences(text)
-    chars = list(text)
-    i, n = 0, len(text)
-    while i < n:
+def _strip_code_spans(text, start, end, chars):
+    """Blank the backtick spans of one paragraph: a run pairs with the next run of the same length."""
+    runs = []
+    i = start
+    while i < end:
         if text[i] != "`":
             i += 1
             continue
         j = i
-        while j < n and text[j] == "`":
+        while j < end and text[j] == "`":
             j += 1
-        run = j - i
-        para = re.search(r"\n[ \t]*\n", text[j:])
-        end = j + para.start() if para else n
-        k = j
-        while k < end:
-            if text[k] != "`":
-                k += 1
-                continue
-            m = k
-            while m < n and text[m] == "`":
-                m += 1
-            if m - k == run:
-                for p in range(i, m):
-                    if chars[p] != "\n":
-                        chars[p] = " "
-                i = m
-                break
-            k = m
-        else:
-            i = j
+        runs.append((i, j))
+        i = j
+    following = [None] * len(runs)
+    last = {}
+    for idx in range(len(runs) - 1, -1, -1):
+        length = runs[idx][1] - runs[idx][0]
+        following[idx] = last.get(length)
+        last[length] = idx
+    p = 0
+    while p < len(runs):
+        q = following[p]
+        if q is None:
+            p += 1
+            continue
+        for pos in range(runs[p][0], runs[q][1]):
+            if chars[pos] != "\n":
+                chars[pos] = " "
+        p = q + 1
+
+
+@functools.lru_cache(maxsize=512)
+def _strip_markdown_code(text):
+    """Markdown code (fenced blocks and backtick spans) is a quote, not a claim: blank it out."""
+    text = _strip_fences(text)
+    chars = list(text)
+    pos = 0
+    for gap in PARA_BREAK_RE.finditer(text):
+        _strip_code_spans(text, pos, gap.start(), chars)
+        pos = gap.end()
+    _strip_code_spans(text, pos, len(text), chars)
     return "".join(chars)
 
 # How strongly a PR belongs to a card; 0 — it does not.
@@ -261,8 +271,13 @@ def _pr_text(pr, *fields):
     return " ".join(str(pr.get(field) or "") for field in fields)
 
 
+@functools.lru_cache(maxsize=256)
+def _prose_of(*parts):
+    return " ".join(_strip_markdown_code(part) for part in parts)
+
+
 def _pr_prose(pr, *fields):
-    return " ".join(_strip_markdown_code(str(pr.get(field) or "")) for field in fields)
+    return _prose_of(*(str(pr.get(field) or "") for field in fields))
 
 
 @functools.lru_cache(maxsize=512)
