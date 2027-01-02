@@ -186,7 +186,7 @@ fi
 # Сначала правила (DROP для internet-пира), потом живой пир: иначе окно без запрета.
 [ ! -x "$RULES" ] || "$RULES" up "$WG_IF" || rules_failed "; отзыв: wg-issue.sh --revoke $label"
 apply
-wg show "$WG_IF" peers | grep -qxF "$public" || die "пир не появился в $WG_IF; отзыв: wg-issue.sh --revoke $label"
+grep -qxF "$public" <<<"$(wg show "$WG_IF" peers)" || die "пир не появился в $WG_IF; отзыв: wg-issue.sh --revoke $label"
 wg show "$WG_IF" preshared-keys | awk -v k="$public" '$1 == k && $2 != "(none)" { found = 1 } END { exit !found }' ||
   die "у пира в $WG_IF нет PresharedKey; отзыв: wg-issue.sh --revoke $label"
 

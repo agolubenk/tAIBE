@@ -276,7 +276,8 @@ if [ "$rules_only" = 1 ]; then
 fi
 
 if [ ! -f "$CONF" ]; then
-  if ip -4 -o addr show | grep -q " $WG_NET\." || ip -4 route show | grep -q "^$WG_NET\."; then
+  if grep -q " $WG_NET\." <<<"$(ip -4 -o addr show)" ||
+    grep -q "^$WG_NET\." <<<"$(ip -4 route show)"; then
     die "сеть $WG_NET.0/24 уже занята на VPS — нужна другая подсеть"
   fi
   log "создаю $CONF"
@@ -334,7 +335,7 @@ else
   log "добавлено устройство $label ($mode): $peer_ip"
 fi
 
-if ufw status 2>/dev/null | grep -q "Status: active"; then
+if grep -q "Status: active" <<<"$(ufw status 2>/dev/null || true)"; then
   ufw allow "$WG_PORT/udp" >/dev/null
   ufw allow in on "$WG_IF" >/dev/null
   log "ufw: открыт $WG_PORT/udp и вход через $WG_IF"
@@ -352,7 +353,8 @@ else
   systemctl start "wg-quick@$WG_IF"
 fi
 
-ip -4 -o addr show "$WG_IF" | grep -q " $WG_NET.1/" || die "$WG_IF не поднялся: systemctl status wg-quick@$WG_IF"
+grep -q " $WG_NET.1/" <<<"$(ip -4 -o addr show "$WG_IF")" ||
+  die "$WG_IF не поднялся: systemctl status wg-quick@$WG_IF"
 iptables -w 10 -t nat -C PREROUTING -i "$WG_IF" -d "$WG_NET.1" -p tcp --dport 443 -j REDIRECT --to-ports "$TLS_PORT" ||
   die "нет правила 443 → $TLS_PORT на $WG_IF"
 iptables -w 10 -t nat -C POSTROUTING -s "$WG_NET.0/24" -o "$ext_if" -j MASQUERADE || die "нет NAT для туннеля"

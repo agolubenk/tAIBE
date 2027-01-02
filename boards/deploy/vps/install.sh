@@ -31,7 +31,8 @@ preflight() {
   [ "$(id -u)" = 0 ] || die "нужен root"
   docker compose version >/dev/null 2>&1 || die "нет docker compose v2"
   command -v curl >/dev/null 2>&1 || die "нет curl"
-  ip -4 -o addr show wg0 2>/dev/null | grep -q " $WG_ADDR/" || die "wg0 не поднят — сначала пункт s-tb-wg"
+  grep -q " $WG_ADDR/" <<<"$(ip -4 -o addr show wg0 2>/dev/null || true)" ||
+    die "wg0 не поднят — сначала пункт s-tb-wg"
   local mem disk
   mem="$(awk '/MemAvailable/ {print int($2 / 1024)}' /proc/meminfo)"
   disk="$(df -Pm /opt | awk 'NR == 2 {print $4}')"
@@ -313,8 +314,10 @@ ensure_oq_net() {
 }
 
 oq_net_has() {
-  docker network inspect "$OQ_NET" --format '{{range .Containers}}{{.Name}}{{println}}{{end}}' 2>/dev/null |
-    grep -qx "$1"
+  local names
+  names="$(docker network inspect "$OQ_NET" \
+    --format '{{range .Containers}}{{.Name}}{{println}}{{end}}' 2>/dev/null || true)"
+  grep -qx "$1" <<<"$names"
 }
 
 free_oq_net_ip() {

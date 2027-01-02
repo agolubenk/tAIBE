@@ -1530,3 +1530,136 @@ test("install.sh puts a foreign oq_net container back when an update is interrup
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("install.sh oq_net_has reads the container list whole under pipefail", () => {
+  // A producer that outlives `grep -q` gets SIGPIPE; with pipefail the pipeline
+  // then reports failure even though the container is on the network.
+  const fn = shellFunction("install.sh", "oq_net_has");
+  const result = spawnSync(
+    "bash",
+    [
+      "-c",
+      `set -euo pipefail
+OQ_NET=oq_net
+${fn}
+docker() {
+  printf 'foreign\\n'
+  sleep 0.2
+  i=0
+  while [ "$i" -lt 2000 ]; do echo filler; i=$((i + 1)); done
+}
+oq_net_has foreign && echo matched
+oq_net_has other || echo notfound`,
+    ],
+    { encoding: "utf8" },
+  );
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /^matched$/m);
+  assert.match(result.stdout, /^notfound$/m);
+});
+
+test("mem-stats.sh names the project's containers and measures them in MiB", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "tb-mem-stats-"));
+  const bin = path.join(dir, "bin");
+  const out = path.join(dir, "out");
+  try {
+    mkdirSync(bin);
+    const docker = path.join(bin, "docker");
+    writeFileSync(
+      docker,
+      [
+        "#!/bin/sh",
+        'if [ "$1" = ps ]; then echo abc; exit 0; fi',
+        'if [ "$1" = stats ]; then',
+        "  printf 't-boards-app-1\\t237.4MiB / 1GiB\\n'",
+        "  printf 't-boards-postgres-1\\t50MiB / 256MiB\\n'",
+        "fi",
+        "exit 0",
+        "",
+      ].join("\n"),
+    );
+    chmodSync(docker, 0o755);
+    const result = spawnSync(
+      "bash",
+      [path.join(root, "deploy/vps/mem-stats.sh"), "sample", "0"],
+      {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          PATH: `${bin}:${process.env.PATH}`,
+          TB_MEM_STATS_DIR: out,
+          TB_COMPOSE_PROJECT: "t-boards",
+        },
+      },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    const file = result.stdout.trim();
+    const rows = readFileSync(file, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => line.split("\t"));
+    assert.deepEqual(
+      rows.map((row) => row.slice(1)),
+      [
+        ["app", "237.4", "1024"],
+        ["postgres", "50.0", "256"],
+      ],
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("mem-stats.sh report keeps the p95, peak and the peak×1.5 limit rounded to 32 MiB", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "tb-mem-report-"));
+  const bin = path.join(dir, "bin");
+  try {
+    mkdirSync(bin);
+    for (const name of ["docker", "journalctl"]) {
+      writeFileSync(path.join(bin, name), "#!/bin/sh\nexit 1\n");
+      chmodSync(path.join(bin, name), 0o755);
+    }
+    const file = path.join(dir, "mem-20260101T000000Z.tsv");
+    const lines = [];
+    for (let i = 1; i <= 100; i++) {
+      lines.push(`2026-01-01T00:00:00Z\tapp\t${i}.0\t1024`);
+    }
+    lines.push("2026-01-01T00:00:00Z\tpostgres\t10.0\t256");
+    writeFileSync(file, `${lines.join("\n")}\n`);
+    const result = spawnSync(
+      "bash",
+      [path.join(root, "deploy/vps/mem-stats.sh"), "report", file],
+      {
+        encoding: "utf8",
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+      },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    const rows = new Map(
+      result.stdout
+        .split("\n")
+        .map((line) => line.trim().split(/\s+/))
+        .filter((cols) => cols[0] === "app" || cols[0] === "postgres")
+        .map((cols) => [cols[0], cols]),
+    );
+    assert.deepEqual(rows.get("app"), [
+      "app",
+      "100",
+      "95",
+      "100",
+      "1024m",
+      "160m",
+    ]);
+    assert.deepEqual(rows.get("postgres"), [
+      "postgres",
+      "1",
+      "10",
+      "10",
+      "256m",
+      "64m",
+    ]);
+    assert.match(result.stdout, /oom kills/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

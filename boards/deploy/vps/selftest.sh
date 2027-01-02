@@ -74,8 +74,8 @@ fi
 # GL-2: a foreign container (queue-rust during the 29.12 incident) may hold the
 # address postgres is pinned to. install.sh moves it out of oq_net and returns
 # it; run the real functions against a scratch container that takes 10.79.0.2.
-if docker network inspect oq_net --format '{{range .Containers}}{{.IPv4Address}}{{println}}{{end}}' |
-  grep -q '^10\.79\.0\.2/'; then
+if grep -q '^10\.79\.0\.2/' <<<"$(docker network inspect oq_net \
+  --format '{{range .Containers}}{{.IPv4Address}}{{println}}{{end}}' || true)"; then
   log "oq_net: 10.79.0.2 is busy, skipping the foreign-container move"
 else
   docker run -d --name tb-selftest-oq --network oq_net --ip 10.79.0.2 \
@@ -219,10 +219,10 @@ done
 log "backup: $(wc -c <"$root/backups/latest.dump" | tr -d ' ') bytes"
 restored="$(sh "$vps/mac/restore-check.sh" "$root/backups/latest.dump")" || fail "restore-check"
 printf '%s\n' "$restored"
-printf '%s\n' "$restored" | grep -qx "migrations $journal" || fail "restored dump lacks $journal migrations"
+grep -qx "migrations $journal" <<<"$restored" || fail "restored dump lacks $journal migrations"
 cards="$(grep -c -E '"key": "[A-Z]{2,5}-[0-9]{3}"' "$vps/seed/products.json" || true)"
 for row in "users 1" "workspaces 3" "tasks $cards" "oq_guards 3"; do
-  printf '%s\n' "$restored" | grep -qx "$row" || fail "restored dump lacks $row"
+  grep -qx "$row" <<<"$restored" || fail "restored dump lacks $row"
 done
 log "restore: $journal migrations, the admin, 3 products, $cards cards and the 3 owner-queue write guards back"
 
