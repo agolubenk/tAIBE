@@ -100,15 +100,38 @@ class GateTest(unittest.TestCase):
         resp.read()
         conn.close()
 
-    def test_bad_subscribers_file_is_clean_error(self):
-        env = {"FORGE_WEBHOOK_SECRET": self.secret, "FORGE_BUS_SUBSCRIBERS": "/nonexistent/subs.json",
+    def _main_with_subscribers(self, subscribers_path):
+        env = {"FORGE_WEBHOOK_SECRET": self.secret, "FORGE_BUS_SUBSCRIBERS": subscribers_path,
                "FORGE_STATE_DIR": self.tmp.name}
         with mock.patch.dict(os.environ, env):
             err = io.StringIO()
             with contextlib.redirect_stderr(err):
                 code = gate.main(["--port", "0"])
+        return code, err.getvalue()
+
+    def test_bad_subscribers_file_is_clean_error(self):
+        code, err = self._main_with_subscribers("/nonexistent/subs.json")
         self.assertEqual(code, 2)
-        self.assertIn("forge gate:", err.getvalue())
+        self.assertIn("forge gate:", err)
+        self.assertNotIn("Traceback", err)
+
+    def test_invalid_subscribers_json_is_clean_error(self):
+        path = os.path.join(self.tmp.name, "subs.json")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("{not json")
+        code, err = self._main_with_subscribers(path)
+        self.assertEqual(code, 2)
+        self.assertIn("forge gate:", err)
+        self.assertNotIn("Traceback", err)
+
+    def test_wrong_shape_subscribers_json_is_clean_error(self):
+        path = os.path.join(self.tmp.name, "subs.json")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write('{"subscribers": []}')
+        code, err = self._main_with_subscribers(path)
+        self.assertEqual(code, 2)
+        self.assertIn("forge gate:", err)
+        self.assertNotIn("Traceback", err)
 
     def test_unconfigured_secret_fails_closed(self):
         server = gate.make_server("127.0.0.1", 0, self.journal, "")
