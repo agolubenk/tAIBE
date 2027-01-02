@@ -264,6 +264,21 @@ test('RpcMirror: 401 на чтении — NotReadyError auth', async () => {
   assert.equal(mirror.conn.status, 401);
 });
 
+test('RpcMirror: 503 (Postgres недоступен) — NotReadyError с понятным текстом и статусом', async () => {
+  const { mirror } = makeMirror({
+    'GET /api/oq/v1/db/items?open=1': () => ({
+      __status: 503, error: 'Хранилище очереди временно недоступно — повторите позже',
+    }),
+    'GET /api/oq/v1/db/checks': () => ({ docs: [] }),
+    'GET /api/oq/v1/db/work': () => ({ docs: [] }),
+  });
+  await assert.rejects(
+    () => mirror.snapshot(),
+    (e) => e instanceof NotReadyError && e.reason === 'http' && e.status === 503 && /временно недоступно/.test(e.message),
+  );
+  assert.equal(mirror.conn.status, 503);
+});
+
 test('RpcMirror: queue.changed из WebSocket перечитывает коллекции и запоминает изменение', async () => {
   const routes = baseRoutes();
   let itemReads = 0;

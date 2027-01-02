@@ -34,6 +34,32 @@ impl WriteError {
     pub fn internal(message: impl Into<String>) -> Self {
         Self { status: 500, message: message.into() }
     }
+    /// Ошибка Postgres: недоступность базы (нет соединения, обрыв, выключение сервера, таймаут) — 503
+    /// «повторите позже», как у консоли на Node (`isDbUnavailableError`), а не 500: запрос не сломан.
+    pub fn pg(e: impl std::fmt::Display) -> Self {
+        let text = e.to_string();
+        let low = text.to_lowercase();
+        let unavailable = [
+            "error connecting to server",
+            "connection refused",
+            "connection closed",
+            "connection reset",
+            "connection timed out",
+            "timeout expired",
+            "timed out",
+            "server closed the connection",
+            "terminating connection",
+            "the database system is shutting down",
+            "too many connections",
+        ]
+        .iter()
+        .any(|m| low.contains(m));
+        if unavailable {
+            Self::new(503, "Хранилище очереди временно недоступно — повторите позже")
+        } else {
+            Self::internal(format!("pg: {text}"))
+        }
+    }
 }
 
 #[derive(Default)]

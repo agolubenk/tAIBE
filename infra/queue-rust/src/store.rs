@@ -150,7 +150,7 @@ impl Conn {
 
     pub fn pg(url: &str) -> Result<Conn, WriteError> {
         let client = Client::connect(url, NoTls)
-            .map_err(|e| WriteError::internal(format!("pg: {e}")))?;
+            .map_err(|e| WriteError::pg(e))?;
         Ok(Conn::Pg { client, tx: false })
     }
 
@@ -169,11 +169,11 @@ impl Conn {
             Conn::Pg { client, tx } => {
                 client
                     .batch_execute("BEGIN")
-                    .map_err(|e| WriteError::internal(format!("pg: {e}")))?;
+                    .map_err(|e| WriteError::pg(e))?;
                 // Одна запись за раз в Postgres — как шлюз SQLite (qstore.ts: OQ_LOCK_KEY).
                 client
                     .execute("SELECT pg_advisory_xact_lock($1)", &[&OQ_LOCK_KEY])
-                    .map_err(|e| WriteError::internal(format!("pg: {e}")))?;
+                    .map_err(|e| WriteError::pg(e))?;
                 *tx = true;
                 Ok(())
             }
@@ -191,7 +191,7 @@ impl Conn {
             Conn::Pg { client, tx } => {
                 client
                     .batch_execute("COMMIT")
-                    .map_err(|e| WriteError::internal(format!("pg: {e}")))?;
+                    .map_err(|e| WriteError::pg(e))?;
                 *tx = false;
                 Ok(())
             }
@@ -236,7 +236,7 @@ impl Conn {
                         "select data_json, version, created_at, updated_at, product from oq.docs where collection = $1 and id = $2 limit 1",
                         &[&collection, &id],
                     )
-                    .map_err(|e| WriteError::internal(format!("pg: {e}")))?;
+                    .map_err(|e| WriteError::pg(e))?;
                 Ok(rows.first().map(|r| DocRow {
                     data_json: r.get(0),
                     version: r.get::<_, i32>(1) as i64,
@@ -387,7 +387,7 @@ impl Conn {
             Conn::Pg { client, .. } => {
                 let row = client
                     .query_one("select coalesce(max(id), 0) from oq.events", &[])
-                    .map_err(|e| WriteError::internal(format!("pg: {e}")))?;
+                    .map_err(|e| WriteError::pg(e))?;
                 Ok(row.get(0))
             }
         }
