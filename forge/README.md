@@ -497,8 +497,9 @@ python3 -m unittest discover -s forge/gh_shim -p 'test_*.py'
 (`.field`, `.a.b`, `.[0]`, `.[]`). Поля GitHub собираются из GitLab: PR = MR, `headRefOid` = `sha` MR,
 `statusCheckRollup` = джобы последнего пайплайна головы (`success`→`SUCCESS`, `failed`→`FAILURE`), `files` = список
 изменённых файлов MR с `changeType` (`ADDED`/`MODIFIED`/`DELETED`/`RENAMED`), `comments` = комментарии MR
-(`author.login`, `body`, `isMinimized`; system-заметки GitLab отброшены; читаются все страницы, MR без
-пользовательских заметок не запрашивается, ошибка GitLab на `/notes` — код ошибки шима, а не пустой список) —
+и issue в одной форме GitHub (`author.login`, `body`, `isMinimized`; system-заметки GitLab отброшены; читаются
+все страницы, MR без пользовательских заметок не запрашивается, ошибка GitLab на `/notes` — код ошибки шима,
+а не пустой список; у `gh api …/issues/{n}/comments` — REST-форма `user`/`created_at`, тоже без system) —
 их ждёт кворум линз конвейера,
 `mergeCommit` = `{"oid": merge_commit_sha}` у влитого MR (берётся первым; запасной —
 `squash_commit_sha`, если `merge_commit_sha` пуст),
