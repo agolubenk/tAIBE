@@ -1239,9 +1239,13 @@ class Ticker:
                 break
             thread_id = thread.get("id")
             self.store.start_attempt(it["key"], cycle, attempt, machine, thread_id)
+            # A rework thread keeps the review findings: a retry after a failure must still see what to fix.
+            rework = it.get("review_state") == "fail" or bool(it.get("rework_head"))
             self.store.update_item(it["key"], status="running", attempts=attempt, machine=machine, spawns=spawn,
                                    thread_id=thread_id, machine_id=thread.get("machineId"),
-                                   started_at=now_iso(), note=None, review_note=None)
+                                   started_at=now_iso(),
+                                   note=it.get("note") if rework else None,
+                                   review_note=it.get("review_note") if rework else None)
             self.store.event("dispatch", it["key"], {"machine": machine, "thread": thread_id, "attempt": attempt})
             out["dispatched"].append({"item": it["key"], "machine": machine, "thread": thread_id, "attempt": attempt})
             budget -= 1
@@ -1558,12 +1562,16 @@ def cmd_doctor(cfg, args):
         lines.append("  ✓ доска t-boards: открытых карточек %d" % len(cards))
     except Exception as err:  # noqa: BLE001 — doctor reports, never dies
         lines.append("  ✗ доска t-boards: %s" % err)
+        ok = False
 
     try:
         gh = subprocess.run(["gh", "auth", "status"], capture_output=True, text=True, timeout=20)
         lines.append("  %s gh CLI: %s" % ("✓" if gh.returncode == 0 else "✗", "авторизован" if gh.returncode == 0 else "нет входа"))
+        if gh.returncode != 0:
+            ok = False
     except (OSError, subprocess.TimeoutExpired):
         lines.append("  ✗ gh CLI не найден")
+        ok = False
 
     mem, load = resources.mem_free_pct(), resources.load_per_core()
     lines.append("  · Mac: память %s, нагрузка %s/ядро" % ("%d%%" % mem if mem is not None else "—",

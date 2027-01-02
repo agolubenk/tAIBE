@@ -1826,5 +1826,102 @@ class ShellWrapperTest(unittest.TestCase):
         self.assertNotIn("start", args)
 
 
+class ReworkRetryContextTest(TickerBase):
+    def test_rework_retry_prompt_keeps_review_findings(self):
+        self.cards = [card_item(61)]
+        self.store.insert_item(**card_item(61))
+        key = "card:TB-61"
+        self.store.update_item(key, status="queued", review_state="fail", review_rounds=1,
+                               note="GLM-ревью: нужны правки — PR https://github.com/agolubenk/taibe/pull/61",
+                               review_note="[-] [high] a.py — ошибка в расчёте")
+        self.pr_list = [{"number": 61, "title": "fix: TB-61", "headRefName": "fix/tb61",
+                         "url": "https://github.com/agolubenk/taibe/pull/61", "body": ""}]
+        self.tick()
+        tid = self.store.item(key)["thread_id"]
+        prompts = [body["message"] for _, body in self.fake.created if key.split(":")[1] in body["message"]]
+        self.assertTrue(prompts and "ошибка в расчёте" in prompts[-1])
+        self.store.update_item(key, started_at="2000-01-01T00:00:00+00:00")
+        self.fake.threads[tid]["status"] = "failed"
+        self.fake.messages_by[tid] = [{"source": "assistant", "text": "шаг"}] * 10
+        self.tick()
+        it = self.store.item(key)
+        self.assertEqual(it["status"], "running")
+        self.assertEqual(it["attempts"], 2)
+        prompts = [body["message"] for _, body in self.fake.created if key.split(":")[1] in body["message"]]
+        self.assertEqual(len(prompts), 2)
+        self.assertIn("ошибка в расчёте", prompts[-1])
+
+
+class DoctorTest(unittest.TestCase):
+    def _run(self, key="k", fetch_side=None, gh_rc=0):
+        import io
+        cfg = copy.deepcopy(CFG)
+        fake_client = mock.Mock()
+        fake_client.find_project.return_value = {"id": "p", "name": "tAIBE"}
+        if fetch_side is None:
+            fetch_side = lambda *a, **k: []
+        with mock.patch.object(conveyor, "api_key", return_value=key), \
+                mock.patch.object(conveyor, "CapyClient", return_value=fake_client), \
+                mock.patch.object(sources, "fetch_cards", side_effect=fetch_side), \
+                mock.patch.object(conveyor.subprocess, "run",
+                                  return_value=subprocess.CompletedProcess(["gh"], gh_rc, "", "")), \
+                mock.patch.object(conveyor.resources, "mem_free_pct", return_value=50), \
+                mock.patch.object(conveyor.resources, "load_per_core", return_value=0.5), \
+                mock.patch.object(conveyor.resources, "glm_ok", return_value=(True, "ok")), \
+                mock.patch("sys.stdout", io.StringIO()):
+            return conveyor.cmd_doctor(cfg, mock.Mock())
+
+    def test_doctor_is_ready_when_key_boards_and_gh_work(self):
+        self.assertEqual(self._run(), 0)
+
+    def test_doctor_fails_without_key_or_boards_or_gh(self):
+        self.assertEqual(self._run(key=None), 1)
+        self.assertEqual(self._run(fetch_side=sources.SourceError("offline")), 1)
+        self.assertEqual(self._run(gh_rc=1), 1)
+
+
+class StatusCliTest(TickerBase):
+    def test_status_lines_and_json_show_queue(self):
+        import io
+        self.store.insert_item(**card_item(9))
+        self.store.update_item("card:TB-9", status="blocked", note="нужна помощь")
+        with mock.patch.object(conveyor.resources, "mem_free_pct", return_value=40), \
+                mock.patch.object(conveyor.resources, "load_per_core", return_value=0.4), \
+                mock.patch.object(conveyor.resources, "glm_ok", return_value=(False, "мало памяти")):
+            text = "\n".join(conveyor.status_lines(self.store, self.cfg))
+        self.assertIn("пунктов:", text)
+        self.assertIn("card:TB-9", text)
+        self.assertIn("мало памяти", text)
+        buf = io.StringIO()
+        with mock.patch("sys.stdout", buf):
+            conveyor.cmd_status(self.cfg, mock.Mock(json=True))
+        data = json.loads(buf.getvalue())
+        self.assertEqual(data["counts"].get("blocked"), 1)
+        self.assertTrue(any(i["key"] == "card:TB-9" for i in data["items"]))
+
+    def test_report_summary_and_stop_file(self):
+        import io
+        self.store.insert_item(**card_item(10))
+        with mock.patch("sys.stdout", io.StringIO()):
+            conveyor.cmd_stop(self.cfg, mock.Mock())
+        self.assertTrue(os.path.isfile(os.path.join(self.tmp, "stop")))
+        buf = io.StringIO()
+        with mock.patch("sys.stdout", buf):
+            conveyor.cmd_report(self.cfg, mock.Mock())
+        summary = json.loads(buf.getvalue())
+        self.assertEqual(summary["cycle"], 1)
+        self.assertIn("in_progress", summary)
+
+    def test_tick_dry_run_cli_does_not_create_threads(self):
+        import io
+        self.cards = [card_item(11)]
+        self.cfg["limits"] = {"local": 1, "cloud": 0, "spawn_per_tick": 1}
+        with mock.patch.object(conveyor.resources, "local_ok", return_value=True), \
+                mock.patch("sys.stdout", io.StringIO()):
+            rc = conveyor.cmd_tick(self.cfg, mock.Mock(dry_run=True))
+        self.assertEqual(rc or 0, 0)
+        self.assertEqual(self.fake.created, [])
+
+
 if __name__ == "__main__":
     unittest.main()
