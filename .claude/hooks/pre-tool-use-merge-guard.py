@@ -51,7 +51,7 @@ from merge_guard_make import make_hint, make_option, trusted_make  # noqa: E402
 from merge_guard_gate import gate_tail  # noqa: E402  отдельной строкой: импорт выше правят PR стража SE-75…SE-83
 from merge_guard_tmux import TMUX, classify_tmux  # noqa: E402  окна сессий в tmux — только владелец (OPS-82)
 from merge_guard_crash import crash_verdict  # noqa: E402  сбой decide — роли отказ (SE-152); сбой разбора — в settled
-from merge_guard_home import HOME_WRITE, MORE_WRITES, home_protected  # noqa: E402  файлы ~, которые shell выполняет до команды (SE-98)
+from merge_guard_home import HOME_WRITE, MORE_WRITES, forget_paths, home_protected, realpath  # noqa: E402  файлы ~, которые shell выполняет до команды (SE-98)
 from merge_guard_coarse import Coarse  # noqa: E402  грубый признак одним проходом: `git … push` (SE-170)
 from merge_guard_line import GUARDED_CLAUDE_DIRS, GUARDED_CLAUDE_FILES, JOINED_LINEAGE, claude_dirs, lineage_path  # noqa: E402
 from merge_guard_nested import nested_commands  # noqa: E402  subprocess/os.system — как shell
@@ -77,14 +77,14 @@ def protected_path(path_str, cwd, roots, include_dir=False):
     p = os.path.join(cwd, os.path.expanduser(path_str))
     if is_lost(p):  # `cd "$X" && echo > 01-base.md`: папка может оказаться .claude/rules — по имени файла не понять
         return f"{path_str} после cd в папку, которую разбор не видит (пишите по абсолютному пути),"
-    p = os.path.realpath(p)
+    p = realpath(p)
     f = p.casefold()  # APFS: `.CLAUDE/settings.json` — тот же файл (SE-94, HR IS-245); на Linux худшее — ложный отказ
     if home_protected(f, HOME_CLAUDE) or home_protected(f, HOME_GLM) or git_internal(p):  # …; git dir — якорь (SE-141)
         return p
     if include_dir and f.endswith("/.claude") and f in claude_dirs(roots, HOME_CLAUDE, HOME_GLM):
         return p
     for root in roots:
-        claude = os.path.join(os.path.realpath(root), ".claude").casefold()
+        claude = os.path.join(realpath(root), ".claude").casefold()
         if (os.path.dirname(f) == claude and os.path.basename(f) in GUARDED_CLAUDE_FILES) or lineage_path(root, f):
             return p
         if any(f == os.path.join(claude, d) or f.startswith(os.path.join(claude, d) + "/") for d in GUARDED_CLAUDE_DIRS):
@@ -429,7 +429,7 @@ def decide(data, get_sessions=live_sessions, get_control=load_control, roots=Non
     cwd = str(data.get("cwd") or os.getcwd())
     sid = str(data.get("session_id", ""))
     roots = main_roots() if roots is None else roots
-    start_budget()
+    start_budget(); forget_paths()  # realpath путей — один раз на решение (SE-170): ФС до команды не меняется
     shellopts.begin(sid, HOME_CLAUDE)  # опции shell из прошлых вызовов этой сессии (SE-236)
 
     found, shell, code = [], [], None

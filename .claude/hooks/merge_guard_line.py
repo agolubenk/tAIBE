@@ -12,6 +12,8 @@ import os
 import re
 from pathlib import Path
 
+from merge_guard_home import realpath
+
 GUARDED_CLAUDE_FILES = {"settings.json", "settings.local.json", "merge-guard.json", "merge-guard.local.json"}
 GUARDED_CLAUDE_DIRS = ("rules", "hooks")
 LINEAGE_FILES = ("lineage.py",)
@@ -31,7 +33,7 @@ TRANSCRIPT_MAX_BYTES = 8 << 20  # потолок чтения транскрип
 def lineage_path(root, f):
     """f (путь в casefold) — код линии в основной папке: eval/tools/lineage.py и lineage_*.py. root — основная папка
     или worktree: берётся её основная папка до /worktrees/, копию в worktree хук не исполняет и не защищает."""
-    main = os.path.realpath(root).split("/worktrees/", 1)[0]
+    main = realpath(root).split("/worktrees/", 1)[0]
     d = os.path.join(main, "eval", "tools").casefold()
     name = os.path.basename(f)
     return os.path.dirname(f) == d and (name in LINEAGE_FILES or fnmatch.fnmatchcase(name, LINEAGE_GLOB))

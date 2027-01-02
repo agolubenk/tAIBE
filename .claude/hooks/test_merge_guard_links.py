@@ -232,4 +232,9 @@ for label, cmd in (("маска", f"rm -f {O}/many/*"), ("путь словом"
 mgf.time = clock
 bash("IS-249, проход — те же маски при пределе по умолчанию", f"rm -f {O}/many/* {O}/deep/*/zz*", False)
 
+# --- SE-170: кэш realpath живёт одно решение хука — ссылка, появившаяся после прошлого вызова, видна следующему ---
+bash("SE-170, кэш путей: до ссылки — проход", f"echo x > {O}/late/f.txt", False)
+(O / "late").symlink_to(Path(CL) / RULES)
+bash("SE-170, кэш путей: ссылка появилась — отказ", f"echo x > {O}/late/f.txt", True)
+
 finish(", IS-249: ссылки, перенос и удаление папки с законами")
