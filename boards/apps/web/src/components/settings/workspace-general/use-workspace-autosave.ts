@@ -34,6 +34,9 @@ export function useWorkspaceAutosave({
   const inFlightDataRef = useRef<NormalizedWorkspaceValues | null>(null);
   const queuedSaveRef = useRef<WorkspaceFormValues | null>(null);
   const lastSavedRef = useRef<NormalizedWorkspaceValues | null>(null);
+  const mountedRef = useRef(true);
+  const canEditRef = useRef(canEdit);
+  canEditRef.current = canEdit;
 
   const form = useForm<WorkspaceFormValues>({
     resolver: standardSchemaResolver(schema),
@@ -83,7 +86,7 @@ export function useWorkspaceAutosave({
         form.reset(normalizedData, { keepValues: true });
         lastSavedRef.current = normalizedData;
 
-        if (!options?.mutationOnly) {
+        if (!options?.mutationOnly && mountedRef.current) {
           await queryClient.invalidateQueries({
             queryKey: ["active-organization"],
           });
@@ -142,6 +145,7 @@ export function useWorkspaceAutosave({
         debounceTimeoutRef.current = null;
       }
 
+      if (!canEditRef.current) return;
       if (!formRef.current.formState.isDirty) return;
       const latest = formRef.current.getValues();
       const normalized = normalizeWorkspaceValues(latest);
@@ -159,7 +163,9 @@ export function useWorkspaceAutosave({
   );
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       void flushPendingSave({ mutationOnly: true });
     };
   }, [flushPendingSave]);

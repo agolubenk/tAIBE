@@ -26,6 +26,7 @@ export function useProfileNameAutosave({
   const inFlightNameRef = useRef<string | null>(null);
   const queuedSaveRef = useRef<ProfileFormValues | null>(null);
   const lastSavedRef = useRef<string | null>(null);
+  const mountedRef = useRef(true);
   const schema = useMemo(
     () =>
       z.object({
@@ -73,7 +74,7 @@ export function useProfileNameAutosave({
         form.reset({ name: nextName }, { keepValues: true });
         lastSavedRef.current = nextName;
 
-        if (!options?.mutationOnly) {
+        if (!options?.mutationOnly && mountedRef.current) {
           await refetchUser();
         }
       } catch (error) {
@@ -145,7 +146,9 @@ export function useProfileNameAutosave({
   );
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       void flushPendingSave({ mutationOnly: true });
     };
   }, [flushPendingSave]);

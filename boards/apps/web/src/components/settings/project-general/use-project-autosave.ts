@@ -35,6 +35,9 @@ export function useProjectAutosave({
   const queuedSaveRef = useRef<ProjectFormValues | null>(null);
   const inFlightSaveRef = useRef<Promise<boolean> | null>(null);
   const lastSavedRef = useRef<NormalizedProjectValues | null>(null);
+  const mountedRef = useRef(true);
+  const canEditRef = useRef(canEdit);
+  canEditRef.current = canEdit;
 
   const form = useForm<ProjectFormValues>({
     resolver: standardSchemaResolver(schema),
@@ -101,15 +104,17 @@ export function useProjectAutosave({
           form.reset(normalizedData, { keepValues: true });
           lastSavedRef.current = normalizedData;
 
-          await Promise.all([
-            queryClient.invalidateQueries({ queryKey: ["projects"] }),
-            queryClient.invalidateQueries({
-              queryKey: ["projects", workspaceId],
-            }),
-            queryClient.invalidateQueries({
-              queryKey: ["projects", workspaceId, project.id],
-            }),
-          ]);
+          if (mountedRef.current) {
+            await Promise.all([
+              queryClient.invalidateQueries({ queryKey: ["projects"] }),
+              queryClient.invalidateQueries({
+                queryKey: ["projects", workspaceId],
+              }),
+              queryClient.invalidateQueries({
+                queryKey: ["projects", workspaceId, project.id],
+              }),
+            ]);
+          }
           succeeded = true;
         } catch (error) {
           toast.error(
@@ -177,6 +182,8 @@ export function useProjectAutosave({
       debounceTimeoutRef.current = null;
     }
 
+    if (!canEditRef.current) return true;
+
     const latest = formRef.current.getValues();
     const changes = getProjectFieldChanges(
       lastSavedRef.current,
@@ -191,7 +198,9 @@ export function useProjectAutosave({
   }, []);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       void flushPendingSave();
     };
   }, [flushPendingSave]);

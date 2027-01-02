@@ -153,6 +153,62 @@ describe("useProjectAutosave (TB-351)", () => {
     });
   });
 
+  it("sends an edit typed while a save is in flight when the page closes", async () => {
+    vi.useFakeTimers();
+    const first = deferred();
+    m.updateProject
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue(undefined);
+
+    const { result, unmount } = renderHook(() =>
+      useProjectAutosave({ project, workspaceId: "w1", canEdit: true }),
+    );
+
+    act(() => {
+      result.current.form.setValue("name", "Альфа", { shouldDirty: true });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(800);
+    });
+    expect(m.updateProject).toHaveBeenCalledTimes(1);
+
+    act(() => {
+      result.current.form.setValue("name", "Альфа 2", { shouldDirty: true });
+    });
+    unmount();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+    await act(async () => {
+      first.resolve();
+      await first.promise;
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(m.updateProject).toHaveBeenCalledTimes(2);
+    expect(m.updateProject.mock.calls[1]?.[0]).toMatchObject({
+      name: "Альфа 2",
+    });
+    expect(m.invalidateQueries).not.toHaveBeenCalled();
+  });
+
+  it("does not save on unmount when the user cannot edit", async () => {
+    vi.useFakeTimers();
+    const { result, unmount } = renderHook(() =>
+      useProjectAutosave({ project, workspaceId: "w1", canEdit: false }),
+    );
+
+    act(() => {
+      result.current.form.setValue("name", "Альфа", { shouldDirty: true });
+    });
+    unmount();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(m.updateProject).not.toHaveBeenCalled();
+  });
+
   it("keeps the typed text when the server rejects the save", async () => {
     vi.useFakeTimers();
     m.updateProject.mockRejectedValueOnce(new Error("boom"));
