@@ -62,6 +62,13 @@ export async function statusFromSync(
   input: StatusChange & { source: string },
 ) {
   if (input.from === input.to) return input.to;
+  // R-8: «Брёвна» (closed) take a card only from done and are terminal — a
+  // sync keeps the status, like the Brevna guards do for a request.
+  if (
+    (input.to === "closed" && input.from !== "done") ||
+    input.from === "closed"
+  )
+    return input.from;
   const held = await permanentAmong(executor, [input.taskId]);
   if (!held.has(input.taskId)) return input.to;
   const [place] = await executor

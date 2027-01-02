@@ -3,6 +3,7 @@ import { beforeEach, expect, it, vi } from "vite-plus/test";
 import db, { schema } from "../../apps/api/src/database";
 import moveTask from "../../apps/api/src/task/controllers/move-task";
 import updateTask from "../../apps/api/src/task/controllers/update-task";
+import { updateTaskStatus } from "../../apps/api/src/plugins/github/services/task-service";
 import { resetTestDatabase } from "./helpers/database";
 import {
   createProjectFixture,
@@ -150,4 +151,37 @@ it("refuses moving a card into or out of closed", async () => {
     }),
   );
   expect(outOfClosed).toBe(409);
+});
+
+const statusOf = async (taskId: string) =>
+  (
+    await db.query.taskTable.findFirst({
+      where: (table, { eq }) => eq(table.id, taskId),
+    })
+  )?.status;
+
+it("keeps a closed card closed when a webhook syncs another status", async () => {
+  const { workspace } = await createWorkspaceMember();
+  const { project } = await createProjectFixture({ workspaceId: workspace.id });
+  const task = await createTask(project.id, "closed");
+
+  expect(await updateTaskStatus(task.id, "in-progress")).toEqual({
+    applied: false,
+  });
+  expect(await statusOf(task.id)).toBe("closed");
+});
+
+it("refuses a webhook sync into closed from anything but done", async () => {
+  const { workspace } = await createWorkspaceMember();
+  const { project } = await createProjectFixture({ workspaceId: workspace.id });
+  const open = await createTask(project.id, "to-do");
+
+  expect(await updateTaskStatus(open.id, "closed")).toEqual({
+    applied: false,
+  });
+  expect(await statusOf(open.id)).toBe("to-do");
+
+  const done = await createTask(project.id, "done");
+  expect((await updateTaskStatus(done.id, "closed")).applied).toBe(true);
+  expect(await statusOf(done.id)).toBe("closed");
 });
