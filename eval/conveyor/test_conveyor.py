@@ -443,6 +443,38 @@ class ReapTest(TickerBase):
         self.assertEqual(it["status"], "pr_open")
         self.assertEqual(it["pr_url"], "https://github.com/agolubenk/taibe/pull/31")
 
+    def test_pr_outcome_does_not_steal_a_pr_held_by_another_item(self):
+        self.store.insert_item(key="card:TB-2", source="boards", kind="card", title="TB-2 — y", payload={})
+        self.store.update_item("card:TB-2", status="pr_open",
+                               pr_url="https://github.com/agolubenk/taibe/pull/31")
+        self.tick()
+        t1 = self.store.item("card:TB-1")["thread_id"]
+        self.pr_list = [{"number": 31, "title": "fix: TB-1 и TB-2", "headRefName": "fix/tb",
+                         "url": "https://github.com/agolubenk/taibe/pull/31", "body": ""}]
+        self._finish(t1, "idle", result_line("card:TB-1", "pr", "https://github.com/agolubenk/taibe/pull/31"))
+        self.tick()
+        it = self.store.item("card:TB-1")
+        self.assertNotEqual(it["status"], "pr_open")
+        self.assertIsNone(it["pr_url"])
+        self.assertEqual(self.store.item("card:TB-2")["pr_url"],
+                         "https://github.com/agolubenk/taibe/pull/31")
+        self.assertIn("pr_occupied", [e["kind"] for e in self.store.events(20)])
+
+    def test_pr_outcome_for_a_marked_pr_binds_every_marked_card(self):
+        self.store.insert_item(key="card:TB-2", source="boards", kind="card", title="TB-2 — y", payload={})
+        self.store.update_item("card:TB-2", status="pr_open",
+                               pr_url="https://github.com/agolubenk/taibe/pull/31")
+        self.tick()
+        t1 = self.store.item("card:TB-1")["thread_id"]
+        self.pr_list = [{"number": 31, "title": "fix: правки", "headRefName": "fix/tb",
+                         "url": "https://github.com/agolubenk/taibe/pull/31",
+                         "body": "card:TB-1 card:TB-2"}]
+        self._finish(t1, "idle", result_line("card:TB-1", "pr", "https://github.com/agolubenk/taibe/pull/31"))
+        self.tick()
+        it = self.store.item("card:TB-1")
+        self.assertEqual(it["status"], "pr_open")
+        self.assertEqual(it["pr_url"], "https://github.com/agolubenk/taibe/pull/31")
+
     def test_old_item_with_large_spawns_gets_its_free_infra_retry(self):
         # spawns копятся за все круги и сами по себе бесплатный повтор не тратят
         self.cfg["cycle"]["infra_fail_max_sec"] = 300

@@ -636,7 +636,11 @@ class Ticker:
         note = str((result or {}).get("note") or "").strip()[:1000]
         attempt = int(it.get("attempts") or 0)
         cycle = int(it.get("cycle") or 1)
-        if outcome == "pr" and pr and pr_number(pr):
+        number = pr_number(pr) if outcome == "pr" and pr else None
+        # One PR belongs to one work unit: a PR already bound to another item is not adopted again
+        # from the worker's line, only through an explicit card marker (claim_pr below).
+        held = bool(number) and number in self._occupied_prs(it)
+        if outcome == "pr" and number and not held:
             self.store.update_item(it["key"], status="pr_open", pr_url=pr, pr_state="open", note=note or None,
                                    thread_id=None, review_state=None, review_note=None, rework_note=None,
                                    pr_checked_at=None)
@@ -658,6 +662,8 @@ class Ticker:
             raw_sec = (self.cfg.get("cycle") or {}).get("infra_fail_max_sec")
             infra_sec = float(300 if raw_sec is None else raw_sec)
             why = "поток упал (failed)" if status == "failed" else "поток завершился (%s) без CONVEYOR_RESULT" % status
+            if outcome == "pr" and number:
+                why = "PR #%d уже закреплён за другим пунктом — не принят" % number
             # A rework worker (GLM fail or a lens/CI return) fixes the PR it already holds: matching that
             # very PR again would put the item back to pr_open and lose the rework.
             in_rework = it.get("review_state") == "fail" or bool(it.get("rework_head"))
