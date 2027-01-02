@@ -867,6 +867,30 @@ class MatchPrTest(unittest.TestCase):
         several = [{"title": "fix: OPS-160", "headRefName": "fix/x", "url": "u", "body": "card:OPS-160 · card:OPS-159"}]
         self.assertEqual(conveyor.match_pr(several, "card:OPS-159")["url"], "u")
 
+    def test_markers_in_markdown_code_are_quotes(self):
+        for body in ("```\ncard:SE-253\n```", "``card:SE-253``", "`код\ncard:SE-253`"):
+            pr = {"title": "fix: правка", "headRefName": "fix/x", "url": "u", "body": body}
+            self.assertEqual(conveyor.card_claim(pr, "card:SE-253"), conveyor.CLAIM_MENTION, body)
+
+    def test_unpaired_backtick_keeps_own_marker(self):
+        pr = {"title": "fix: правка", "headRefName": "fix/x", "url": "u",
+              "body": "` цитата card:SE-257 и ``код``"}
+        self.assertEqual(conveyor.card_claim(pr, "card:SE-257"), conveyor.CLAIM_MARKER)
+
+    def test_quoted_module_marker_does_not_cancel_a_card_mention(self):
+        pr = {"title": "fix: правка", "headRefName": "fix/x", "url": "u",
+              "body": "трогает `module:eval` и карточку SE-260"}
+        self.assertEqual(conveyor.card_claim(pr, "card:SE-260"), conveyor.CLAIM_MENTION)
+        quoted = [dict(pr, body="`module:eval`")]
+        self.assertIsNone(conveyor.match_pr(quoted, "module:eval"))
+
+    def test_q_prefix_is_a_card_only_with_a_dash(self):
+        q = {"title": "fix: Q-45", "headRefName": "fix/x", "url": "u", "body": "заодно TB-9"}
+        self.assertEqual(conveyor.match_pr([q], "card:Q-45")["url"], "u")
+        self.assertIsNone(conveyor.match_pr([q], "card:TB-9"))
+        quarter = {"title": "chore: Q4 план", "headRefName": "fix/y", "url": "u2", "body": "закрывает TB-9"}
+        self.assertEqual(conveyor.match_pr([quarter], "card:TB-9")["url"], "u2")
+
     def test_words_with_digits_are_not_another_card(self):
         for title in ("fix: UTF-8 в логах", "chore: bump ws-8", "fix: base-64"):
             prs = [{"title": title, "headRefName": "fix/x", "url": "u", "body": "closes TB-9"}]

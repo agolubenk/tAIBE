@@ -187,11 +187,71 @@ def _fold(text):
 
 
 # Project keys of the boards: only these make «LETTERS-NUMBER» a card, so UTF-8 or ws-8 is not one.
-CARD_PREFIXES = ("OPS", "OPSP", "TB", "SE", "IDEA", "GL", "FORGE", "HRH")
+# Q is the Queue panel and is matched only as Q-45: Q4 is a quarter, not a card.
+CARD_PREFIXES = ("OPS", "OPSP", "TB", "SE", "IDEA", "GL", "FORGE", "HRH", "Q")
 CARD_MARKER_RE = re.compile(r"(?<![a-z0-9])card:[ \t]*([a-z]+[-_]?[0-9]+)(?![a-z0-9])", re.I)
-CARD_KEY_RE = re.compile(r"(?<![a-z0-9])(?:%s)[-_]?[0-9]+" % "|".join(CARD_PREFIXES), re.I)
-INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
+CARD_KEY_RE = re.compile(
+    r"(?<![a-z0-9])(?:%s)[0-9]+" % "|".join(
+        [prefix + "[-_]?" for prefix in CARD_PREFIXES if prefix != "Q"] + ["Q-"]), re.I)
 MODULE_MARKER_RE = re.compile(r"(?<![a-z0-9_-])module:[a-z0-9]", re.I)
+FENCE_LINE_RE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
+def _blank(text):
+    return "".join("\n" if ch == "\n" else " " for ch in text)
+
+
+def _strip_fences(text):
+    out, fence = [], None
+    for line in text.splitlines(keepends=True):
+        match = FENCE_LINE_RE.match(line)
+        if fence is None:
+            if match and not (match.group(1)[0] == "`" and "`" in line[match.end():]):
+                fence = match.group(1)
+                out.append(_blank(line))
+            else:
+                out.append(line)
+        else:
+            if (match and match.group(1)[0] == fence[0] and len(match.group(1)) >= len(fence)
+                    and not line[match.end():].strip()):
+                fence = None
+            out.append(_blank(line))
+    return "".join(out)
+
+
+def _strip_markdown_code(text):
+    """Markdown code (fenced blocks and backtick spans) is a quote, not a claim: blank it out."""
+    text = _strip_fences(text)
+    chars = list(text)
+    i, n = 0, len(text)
+    while i < n:
+        if text[i] != "`":
+            i += 1
+            continue
+        j = i
+        while j < n and text[j] == "`":
+            j += 1
+        run = j - i
+        para = re.search(r"\n[ \t]*\n", text[j:])
+        end = j + para.start() if para else n
+        k = j
+        while k < end:
+            if text[k] != "`":
+                k += 1
+                continue
+            m = k
+            while m < n and text[m] == "`":
+                m += 1
+            if m - k == run:
+                for p in range(i, m):
+                    if chars[p] != "\n":
+                        chars[p] = " "
+                i = m
+                break
+            k = m
+        else:
+            i = j
+    return "".join(chars)
 
 # How strongly a PR belongs to a card; 0 — it does not.
 CLAIM_MENTION, CLAIM_NAME, CLAIM_MARKER = 1, 2, 3
@@ -201,13 +261,17 @@ def _pr_text(pr, *fields):
     return " ".join(str(pr.get(field) or "") for field in fields)
 
 
+def _pr_prose(pr, *fields):
+    return " ".join(_strip_markdown_code(str(pr.get(field) or "")) for field in fields)
+
+
 @functools.lru_cache(maxsize=512)
 def _markers_in_text(text):
-    return frozenset(_fold(found) for found in CARD_MARKER_RE.findall(INLINE_CODE_RE.sub(" ", text)))
+    return frozenset(_fold(found) for found in CARD_MARKER_RE.findall(_strip_markdown_code(text)))
 
 
 def _pr_markers(pr):
-    """Card keys the PR explicitly marks `card:<key>`; a marker in `inline code` is quoted, not a claim."""
+    """Card keys the PR explicitly marks `card:<key>`; a marker in Markdown code is quoted, not a claim."""
     return _markers_in_text(_pr_text(pr, "title", "headRefName", "body"))
 
 
@@ -219,22 +283,24 @@ def _key_pattern(token):
 def card_claim(pr, key):
     """How the PR claims a card: `card:<key>` marker, then the key in its title or branch, then a mention.
 
-    Markers are exclusive: a PR with markers belongs only to the cards it marks. A marker in `inline code`
-    is a quote (PRs about the conveyor cite other cards' markers), so it counts as a mention. A mention in the body
-    counts only when the PR names no other item itself (a card in its title or branch, a `module:` marker).
+    Markers are exclusive: a PR with markers belongs only to the cards it marks. A marker in Markdown code
+    (a fenced block, backtick span or a span across lines) is a quote (PRs about the conveyor cite other cards'
+    markers), so it counts as a mention. A mention in the body counts only when the PR names no other item itself
+    (a card in its title or branch, a `module:` marker outside code).
     """
     token = _fold(key.split(":", 1)[-1])
     if not token:
         return 0
     name = _pr_text(pr, "title", "headRefName")
     text = _pr_text(pr, "title", "headRefName", "body")
-    markers = _pr_markers(pr)
+    prose = _pr_prose(pr, "title", "headRefName", "body")
+    markers = {_fold(found) for found in CARD_MARKER_RE.findall(prose)}
     if markers:
         return CLAIM_MARKER if token in markers else 0
     pattern = _key_pattern(token)
     if pattern.search(_fold(name)):
         return CLAIM_NAME
-    if CARD_KEY_RE.search(name) or MODULE_MARKER_RE.search(text):
+    if CARD_KEY_RE.search(name) or MODULE_MARKER_RE.search(prose):
         return 0
     return CLAIM_MENTION if pattern.search(_fold(text)) else 0
 
@@ -254,7 +320,8 @@ def matching_prs(prs, key):
     if marker == "module:":
         return []
     pattern = re.compile(r"(?<![a-z0-9])%s(?![a-z0-9])" % re.escape(marker))
-    return [pr for pr in prs or [] if pattern.search(_fold(_pr_text(pr, "title", "headRefName", "body")))]
+    return [pr for pr in prs or []
+            if pattern.search(_fold(_pr_prose(pr, "title", "headRefName", "body")))]
 
 
 def claim_pr(prs, key, skip_numbers=None):
