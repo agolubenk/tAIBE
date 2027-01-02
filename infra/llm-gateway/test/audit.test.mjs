@@ -80,6 +80,33 @@ test('pruneAudit удаляет строки старше срока и биты
   assert.equal(pruneAudit(join(dir, 'нет-файла'), { retentionDays: 30, now: () => now }), 0)
 })
 
+test('auditLogger чистит по сроку фоном — без перезапуска, свежие строки остаются', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'gw-audit-timer-'))
+  const file = join(dir, 'audit.jsonl')
+  const now = 1_800_000_000_000
+  const log = auditLogger(file, { retentionDays: 30, now: () => now, pruneEveryMs: 20 })
+  try {
+    log.write({ task: 'fresh' })
+    appendFileSync(file, `${JSON.stringify({ ts: new Date(now - 40 * DAY_MS).toISOString(), task: 'old' })}\n`)
+    // Выходим, только когда чистка завершена (старoй строки нет) и журнал переписан целиком
+    // (свежая строка на месте): промежуточное состояние файла не читаем.
+    const deadline = Date.now() + 10_000
+    let text = ''
+    for (;;) {
+      text = readFileSync(file, 'utf8')
+      if (!text.includes('"old"') && text.includes('"fresh"')) break
+      if (Date.now() >= deadline) {
+        assert.fail(`фоновая чистка не сработала за 10 с; файл журнала: ${JSON.stringify(text)}`)
+      }
+      await new Promise((r) => setTimeout(r, 10))
+    }
+    const rows = text.trim().split('\n').map((l) => JSON.parse(l))
+    assert.deepEqual(rows.map((r) => r.task), ['fresh'])
+  } finally {
+    log.close()
+  }
+})
+
 test('auditLogger чистит по сроку на старте, ротирует по размеру и пишет ts', () => {
   const dir = mkdtempSync(join(tmpdir(), 'gw-audit-log-'))
   const file = join(dir, 'audit.jsonl')

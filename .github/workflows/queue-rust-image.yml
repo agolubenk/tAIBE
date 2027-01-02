@@ -10,6 +10,10 @@ on:
     paths:
       - "infra/queue-rust/**"
       - ".github/workflows/queue-rust-image.yml"
+  pull_request:
+    branches: [board-agents]
+    paths:
+      - "infra/queue-rust/**"
   workflow_dispatch:
 
 permissions:
@@ -18,7 +22,7 @@ permissions:
 
 concurrency:
   group: queue-rust-image-${{ github.ref }}-${{ github.event_name }}
-  cancel-in-progress: ${{ github.event_name == 'push' }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -37,7 +41,7 @@ jobs:
 
   image:
     needs: test
-    if: github.ref == 'refs/heads/board-agents'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/board-agents'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
