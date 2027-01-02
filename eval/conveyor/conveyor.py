@@ -604,12 +604,17 @@ class Ticker:
                     self._archive_thread(it)
                     self._requeue(it, "таймаут %d мин — поток остановлен" % int(timeout_s / 60), out)
                 continue
+            started = _parse_ts(it.get("started_at"))
             try:
                 messages = self.client.messages(tid, limit=50,
                                                 stop_when=lambda msgs: parse_result(msgs) is not None)
-            except CapyError:
-                messages = []
-            started = _parse_ts(it.get("started_at"))
+            except CapyError as err:
+                # An unreadable thread is not a silent one: its CONVEYOR_RESULT may be there. Wait for the
+                # next tick, and only a thread past the timeout is returned to the queue.
+                out["errors"].append("%s: %s" % (it["key"], err))
+                if started is not None and now - started > timeout_s:
+                    self._requeue(it, "таймаут %d мин — сообщения потока недоступны" % int(timeout_s / 60), out)
+                continue
             elapsed = (now - started) if started is not None else None
             self._settle(it, status, parse_result(messages), out, msg_count=len(messages), elapsed=elapsed)
 

@@ -558,6 +558,38 @@ class ReapTest(TickerBase):
         self.assertIn("недоступен", it["note"])
         self.assertIsNone(it["thread_id"])
 
+    def test_unreadable_messages_keep_the_item_running(self):
+        self.tick()
+        t1 = self.fake.created[0][0]
+        key = [it["key"] for it in self.store.items("running") if it["thread_id"] == t1][0]
+        self.fake.threads[t1]["status"] = "idle"
+        self.fake.messages_by[t1] = [{"source": "assistant", "text": result_line(key, "done")}]
+        out = {"reaped": [], "errors": []}
+        with mock.patch.object(self.fake, "messages", side_effect=conveyor.CapyError("HTTP 502")):
+            self.ticker.reap(out)
+        self.assertEqual(out["reaped"], [], "недоступные сообщения — не повод закрыть пункт")
+        self.assertTrue(out["errors"])
+        it = self.store.item(key)
+        self.assertEqual(it["status"], "running")
+        self.assertEqual(it["thread_id"], t1)
+        self.assertEqual(it["attempts"], 1)
+        self.ticker.reap({"reaped": [], "errors": []})
+        self.assertEqual(self.store.item(key)["status"], "done")
+
+    def test_unreachable_messages_time_out_and_requeue(self):
+        self.tick()
+        t1 = self.fake.created[0][0]
+        key = [it["key"] for it in self.store.items("running") if it["thread_id"] == t1][0]
+        self.store.update_item(key, started_at="2000-01-01T00:00:00+00:00")
+        self.fake.threads[t1]["status"] = "idle"
+        out = {"reaped": [], "errors": []}
+        with mock.patch.object(self.fake, "messages", side_effect=conveyor.CapyError("HTTP 502")):
+            self.ticker.reap(out)
+        it = self.store.item(key)
+        self.assertEqual(it["status"], "queued")
+        self.assertIn("недоступны", it["note"])
+        self.assertIsNone(it["thread_id"])
+
 
 class ControllerTest(TickerBase):
     def test_controller_archives_old_conveyor_threads_and_keeps_working_ones(self):
