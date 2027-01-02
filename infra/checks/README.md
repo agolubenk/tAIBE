@@ -35,6 +35,8 @@ python3 -I infra/checks/run.py                      # all five checks, all track
 python3 -I infra/checks/run.py --base origin/board-agents --only hygiene   # line limit for what you changed
 python3 -I infra/checks/audit.py                     # needs network (registry)
 python3 -I infra/checks/test_checks.py
+python3 -I infra/checks/test_r074.py                 # R-074 rules runner and baseline
+python3 -I infra/checks/test_r074_rules.py           # R-074 rule scope
 python3 -I infra/checks/pii_canary.py                # IDEA-65 staging canary PII run
 make check-repo
 ```
