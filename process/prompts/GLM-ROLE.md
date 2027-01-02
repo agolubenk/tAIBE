@@ -33,9 +33,13 @@ the author: you are not a participant and you are not the arbiter.
    - Round 3: a subagent on the main model. Give it the findings and the round-2 answers. Tell it not to call tools.
    - A peer session (SendMessage or the Nerve) can replace a round-1 participant with the same lens.
 5. Free input with no GLM credits. Give these findings to round 2 as more round-1 material. They do not replace a
-   round-1 participant. Our models at ai.hrhrm-v2.com are off since 28.12.2026: do not call `--backend owui` or
-   Inkling, and do not run `review_chain.sh` (it starts with owui). A peer session (SendMessage or the Nerve) with
-   the same lens is the free input.
+   round-1 participant.
+   - Our models at ai.hrhrm-v2.com: `python3 infra/ai-council/glm_pr_review.py <PR> <out.json> lensmap --backend owui`.
+     If there is no PR yet, add `--diff-file <file> --body-file <file>` (`git diff origin/board-agents...HEAD > <file>`)
+     and give `0` as `<PR>`. Do not run `review_chain.sh`: its next steps are opencode and Claude.
+   - From 18.12: Inkling-2-Mini on the same service. Run `tag=$(python3 infra/ai-council/owui_client.py find inkling)`.
+     Then run the command above with `"$tag"` in place of `lensmap` and `infra/ai-council/lenses/inkling.json` after
+     it. If the command fails or the file is missing, continue without Inkling.
 6. Cost (assumed: 200–500 credits per haiku subagent, 13.12; the arbiter on the main model costs more): about
    1200–3500 credits per check, 3x in peak hours. Run checks outside peak hours if you can. If the 5-hour window has
    less, take work that needs no check, or wait for the reset. Do not cut the funnel.
