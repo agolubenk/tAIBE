@@ -2,7 +2,8 @@
 # PreToolUse (Bash): гейт в linked worktree без своих зависимостей — блок с командой починки.
 # Без своего node_modules Node берёт node_modules основного checkout, и typecheck/test/lint
 # дают ложные ошибки («EXTENSION_AUTH_CODES is not iterable», ретро 30.10). В основном checkout
-# и вне worktree — молчит. Какие команды — фильтр `if` в .claude/settings.json; обход —
+# и вне worktree — молчит. Хук зовётся на любой Bash (settings.json, matcher Bash без `if`), какие команды —
+# решает needs_deps ниже; обход —
 # WT_DEPS_CHECK=0 в самой команде; выключить для всей сессии — WT_DEPS_CHECK=0 в окружении claude.
 # Fail-open: любой сбой самого хука — exit 0.
 input="$(cat)" || exit 0
