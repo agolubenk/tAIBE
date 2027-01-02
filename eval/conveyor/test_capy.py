@@ -105,6 +105,24 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         sleep.assert_called_once_with(2)
 
+    def test_messages_follow_cursor_pages(self):
+        calls = []
+        pages = [
+            {"items": [{"id": "m1"}, {"id": "m2"}], "cursor": "c1"},
+            {"items": [{"id": "m3"}], "cursor": None},
+        ]
+
+        def fake_request(method, path, body=None):
+            calls.append(path)
+            return pages[len(calls) - 1]
+
+        client = capy.CapyClient("k", "https://example.test/api/v1", retries=0)
+        with mock.patch.object(client, "request", fake_request):
+            msgs = client.messages("t1", limit=2)
+        self.assertEqual([m["id"] for m in msgs], ["m1", "m2", "m3"])
+        self.assertEqual(calls, ["/threads/t1/messages?limit=2",
+                                 "/threads/t1/messages?limit=2&after=c1"])
+
     def test_request_does_not_retry_non_429_http_error(self):
         import io
         import urllib.error

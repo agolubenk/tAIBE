@@ -134,10 +134,21 @@ class CapyClient:
         return self.request("GET", "/threads?" + urllib.parse.urlencode(query))
 
     def messages(self, thread_id, limit=50):
-        data = self.request("GET", "/threads/%s/messages?limit=%d" % (thread_id, int(limit)))
-        if isinstance(data, dict):
-            return data.get("items") or []
-        return data or []
+        items, cursor, seen = [], None, set()
+        while True:
+            path = "/threads/%s/messages?limit=%d" % (thread_id, int(limit))
+            if cursor:
+                path += "&after=" + urllib.parse.quote(cursor)
+            data = self.request("GET", path)
+            if not isinstance(data, dict):
+                items.extend(data or [])
+                break
+            items.extend(data.get("items") or [])
+            cursor = data.get("cursor")
+            if not cursor or cursor in seen:
+                break
+            seen.add(cursor)
+        return items
 
     def send(self, thread_id, text, delivery="queue"):
         return self.request("POST", "/threads/%s/message" % thread_id, {"text": text, "delivery": delivery})
