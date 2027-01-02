@@ -9,7 +9,7 @@ import {
 } from "vite-plus/test";
 import { useProfileNameAutosave } from "./use-profile-name-autosave";
 
-const m = vi.hoisted(() => ({ updateProfile: vi.fn() }));
+const m = vi.hoisted(() => ({ updateProfile: vi.fn(), refetchUser: vi.fn() }));
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
@@ -21,17 +21,19 @@ vi.mock("@/lib/toast", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 function deferred() {
   let resolve!: () => void;
-  const promise = new Promise<void>((res) => {
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<void>((res, rej) => {
     resolve = res;
+    reject = rej;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 const renderAutosave = () =>
   renderHook(() =>
     useProfileNameAutosave({
       name: "Alpha",
-      refetchUser: async () => undefined,
+      refetchUser: () => m.refetchUser(),
     }),
   );
 
@@ -45,6 +47,7 @@ describe("useProfileNameAutosave queues a reverted value during a save (TB-369)"
   beforeEach(() => {
     vi.useFakeTimers();
     m.updateProfile.mockReset().mockResolvedValue(undefined);
+    m.refetchUser.mockReset().mockResolvedValue(undefined);
   });
   afterEach(() => {
     cleanup();
@@ -142,5 +145,56 @@ describe("useProfileNameAutosave queues a reverted value during a save (TB-369)"
 
     expect(m.updateProfile).toHaveBeenCalledTimes(1);
     expect(result.current.getValues("name")).toBe("Beta");
+  });
+
+  it("drains the queued edit after the first save fails", async () => {
+    const first = deferred();
+    m.updateProfile
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue(undefined);
+
+    const { result } = renderAutosave();
+    act(() => {
+      result.current.setValue("name", "Beta", { shouldDirty: true });
+    });
+    await debounce();
+    act(() => {
+      result.current.setValue("name", "Gamma", { shouldDirty: true });
+    });
+    await debounce();
+
+    await act(async () => {
+      first.reject(new Error("offline"));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(m.updateProfile).toHaveBeenCalledTimes(2);
+    expect(m.updateProfile.mock.calls[1]?.[0]).toMatchObject({ name: "Gamma" });
+  });
+
+  it("does not validate or queue the reset echo while the save is finishing", async () => {
+    const refetch = deferred();
+    m.refetchUser.mockReturnValueOnce(refetch.promise);
+
+    const { result } = renderAutosave();
+    const trigger = vi.spyOn(result.current, "trigger");
+    act(() => {
+      result.current.setValue("name", "Beta", { shouldDirty: true });
+    });
+    await debounce();
+    expect(m.updateProfile).toHaveBeenCalledTimes(1);
+    expect(trigger).toHaveBeenCalledTimes(1);
+
+    await debounce();
+    expect(trigger).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      refetch.resolve();
+      await refetch.promise;
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(m.updateProfile).toHaveBeenCalledTimes(1);
+    expect(trigger).toHaveBeenCalledTimes(1);
   });
 });

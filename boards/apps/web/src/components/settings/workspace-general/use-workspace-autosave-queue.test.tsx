@@ -9,13 +9,16 @@ import {
 } from "vite-plus/test";
 import { useWorkspaceAutosave } from "./use-workspace-autosave";
 
-const m = vi.hoisted(() => ({ updateWorkspace: vi.fn() }));
+const m = vi.hoisted(() => ({
+  updateWorkspace: vi.fn(),
+  invalidateQueries: vi.fn(),
+}));
 
 vi.mock("react-i18next", () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 vi.mock("@tanstack/react-query", () => ({
-  useQueryClient: () => ({ invalidateQueries: async () => undefined }),
+  useQueryClient: () => ({ invalidateQueries: m.invalidateQueries }),
 }));
 vi.mock("@/hooks/mutations/workspace/use-update-workspace", () => ({
   default: () => ({ mutateAsync: m.updateWorkspace }),
@@ -24,10 +27,12 @@ vi.mock("@/lib/toast", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 function deferred() {
   let resolve!: () => void;
-  const promise = new Promise<void>((res) => {
+  let reject!: (error: unknown) => void;
+  const promise = new Promise<void>((res, rej) => {
     resolve = res;
+    reject = rej;
   });
-  return { promise, resolve };
+  return { promise, resolve, reject };
 }
 
 const renderAutosave = () =>
@@ -50,6 +55,7 @@ describe("useWorkspaceAutosave queues a reverted value during a save (TB-369)", 
   beforeEach(() => {
     vi.useFakeTimers();
     m.updateWorkspace.mockReset().mockResolvedValue(undefined);
+    m.invalidateQueries.mockReset().mockResolvedValue(undefined);
   });
   afterEach(() => {
     cleanup();
@@ -153,5 +159,58 @@ describe("useWorkspaceAutosave queues a reverted value during a save (TB-369)", 
 
     expect(m.updateWorkspace).toHaveBeenCalledTimes(1);
     expect(result.current.getValues("name")).toBe("Beta");
+  });
+
+  it("drains the queued edit after the first save fails", async () => {
+    const first = deferred();
+    m.updateWorkspace
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValue(undefined);
+
+    const { result } = renderAutosave();
+    act(() => {
+      result.current.setValue("name", "Beta", { shouldDirty: true });
+    });
+    await debounce();
+    act(() => {
+      result.current.setValue("name", "Gamma", { shouldDirty: true });
+    });
+    await debounce();
+
+    await act(async () => {
+      first.reject(new Error("offline"));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(m.updateWorkspace).toHaveBeenCalledTimes(2);
+    expect(m.updateWorkspace.mock.calls[1]?.[0]).toMatchObject({
+      name: "Gamma",
+    });
+  });
+
+  it("does not validate or queue the reset echo while the save is finishing", async () => {
+    const invalidation = deferred();
+    m.invalidateQueries.mockReturnValueOnce(invalidation.promise);
+
+    const { result } = renderAutosave();
+    const trigger = vi.spyOn(result.current, "trigger");
+    act(() => {
+      result.current.setValue("name", "Beta", { shouldDirty: true });
+    });
+    await debounce();
+    expect(m.updateWorkspace).toHaveBeenCalledTimes(1);
+    expect(trigger).toHaveBeenCalledTimes(1);
+
+    await debounce();
+    expect(trigger).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      invalidation.resolve();
+      await invalidation.promise;
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(m.updateWorkspace).toHaveBeenCalledTimes(1);
+    expect(trigger).toHaveBeenCalledTimes(1);
   });
 });
