@@ -41,6 +41,11 @@ OPEN_SHA_MR = {
     **MR, "iid": 14, "title": "feat: open with stale sha",
     "source_branch": "feat/open-stale", "squash_commit_sha": "deadbeef" * 5,
 }
+BOTH_SHA_MR = {
+    **MR, "iid": 15, "title": "feat: merge and squash sha", "state": "merged",
+    "merged_at": "2026-12-28T12:00:00.000Z", "source_branch": "feat/both",
+    "merge_commit_sha": "1a2b3c4d" * 5, "squash_commit_sha": "9f8e7d6c" * 5,
+}
 NO_SHA_MR = {
     **{k: v for k, v in MR.items() if k != "sha"},
     "iid": 10, "title": "feat: no sha field", "source_branch": "feat/no-sha",
@@ -111,7 +116,7 @@ class FakeGitLab:
                     return self._send(200, items)
                 if len(rest) == 4 and rest[0] == "projects" and rest[2] == "merge_requests":
                     iid = int(rest[3])
-                    for mr in (MR, MERGED_MR, NO_SHA_MR, SQUASHED_MR, REBASED_MR, OPEN_SHA_MR):
+                    for mr in (MR, MERGED_MR, NO_SHA_MR, SQUASHED_MR, REBASED_MR, OPEN_SHA_MR, BOTH_SHA_MR):
                         if mr["iid"] == iid:
                             return self._send(200, mr)
                     return self._send(404, {"message": "404 Not found"})
@@ -189,7 +194,7 @@ class FakeGitLab:
                 payload = self._body()
                 fake.writes.append(("PUT", "/".join(rest), payload))
                 if len(rest) == 4 and rest[0] == "projects" and rest[2] == "merge_requests":
-                    for mr in (MR, MERGED_MR, NO_SHA_MR, SQUASHED_MR, REBASED_MR, OPEN_SHA_MR):
+                    for mr in (MR, MERGED_MR, NO_SHA_MR, SQUASHED_MR, REBASED_MR, OPEN_SHA_MR, BOTH_SHA_MR):
                         if mr["iid"] == int(rest[3]):
                             updated = {**mr, **{k: v for k, v in payload.items()
                                                 if k in ("title", "description")}}
@@ -199,7 +204,7 @@ class FakeGitLab:
                     return self._send(404, {"message": "404 Not found"})
                 if len(rest) == 5 and rest[0] == "projects" and rest[2] == "merge_requests" \
                         and rest[4] == "merge":
-                    for mr in (MR, MERGED_MR, NO_SHA_MR, SQUASHED_MR, REBASED_MR, OPEN_SHA_MR):
+                    for mr in (MR, MERGED_MR, NO_SHA_MR, SQUASHED_MR, REBASED_MR, OPEN_SHA_MR, BOTH_SHA_MR):
                         if mr["iid"] == int(rest[3]):
                             head = mr.get("sha") or (mr.get("diff_refs") or {}).get("head_sha")
                             if payload.get("sha") and payload["sha"] != head:
@@ -351,6 +356,11 @@ class ShimTest(unittest.TestCase):
         code, out, err = self.run_gh(["pr", "view", "11", "--json", "mergeCommit"])
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(out)["mergeCommit"], {"oid": "cafebabe" * 5})
+
+    def test_pr_view_merge_commit_prefers_merge_sha(self):
+        code, out, err = self.run_gh(["pr", "view", "15", "--json", "mergeCommit"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["mergeCommit"], {"oid": "1a2b3c4d" * 5})
 
     def test_pr_view_merge_commit_ignored_before_merge(self):
         code, out, err = self.run_gh(["pr", "view", "14", "--json", "mergeCommit"])

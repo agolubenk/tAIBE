@@ -423,6 +423,16 @@ class HttpTest(unittest.TestCase):
 
 
 class MainCliTest(unittest.TestCase):
+    def _main_with_roles(self, content):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "roles.json")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(content)
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                code = identity.main(["--state", tmp, "--roles", path])
+        return code, err.getvalue()
+
     def test_missing_roles_file_is_clean_error(self):
         with tempfile.TemporaryDirectory() as tmp:
             err = io.StringIO()
@@ -430,6 +440,19 @@ class MainCliTest(unittest.TestCase):
                 code = identity.main(["--state", tmp, "--roles", os.path.join(tmp, "missing.json")])
         self.assertEqual(code, 2)
         self.assertIn("forge identity:", err.getvalue())
+        self.assertNotIn("Traceback", err.getvalue())
+
+    def test_invalid_roles_json_is_clean_error(self):
+        code, err = self._main_with_roles("{not json")
+        self.assertEqual(code, 2)
+        self.assertIn("forge identity:", err)
+        self.assertNotIn("Traceback", err)
+
+    def test_wrong_shape_roles_json_is_clean_error(self):
+        code, err = self._main_with_roles('{"roles": []}')
+        self.assertEqual(code, 2)
+        self.assertIn("forge identity:", err)
+        self.assertNotIn("Traceback", err)
 
 
 class ExampleConfigTest(unittest.TestCase):
