@@ -47,6 +47,11 @@ publish_sha256() { # имя хэш
   tmp=""
 }
 
+# Старые суточные копии чистим до записи новой: иначе на тесном диске age
+# упадёт по ENOSPC и старые файлы останутся. latest.* не трогаем.
+find "$dir" -maxdepth 1 -name 't-boards-*.dump.age' -mtime +"$keep_days" -delete
+find "$dir" -maxdepth 1 -name 't-boards-*.dump.age.sha256' -mtime +"$keep_days" -delete
+
 base="t-boards-$stamp.dump.age"
 tmp="$dir/.$base.part"
 age --encrypt -r "$key" -o "$tmp" "$src" || die "age --encrypt"
@@ -60,9 +65,5 @@ ln -f "$dir/$base" "$dir/.latest.dump.age.part"
 own "$dir/.latest.dump.age.part"
 mv -f "$dir/.latest.dump.age.part" "$dir/latest.dump.age"
 publish_sha256 "latest.dump.age" "$sum"
-
-# Старые суточные копии вместе с их sha256; latest.* не трогаем.
-find "$dir" -maxdepth 1 -name 't-boards-*.dump.age' -mtime +"$keep_days" -delete
-find "$dir" -maxdepth 1 -name 't-boards-*.dump.age.sha256' -mtime +"$keep_days" -delete
 
 echo "$stamp ok $base $(wc -c <"$dir/$base" | tr -d ' ') bytes"

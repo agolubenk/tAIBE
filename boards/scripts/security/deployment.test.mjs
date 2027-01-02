@@ -1055,6 +1055,11 @@ test("pull-backup.sh checks the sha256, decrypts the dump, and shows a failure t
     );
     assert.ok(!existsSync(alert), "no alert on success");
 
+    const again = run();
+    assert.equal(again.status, 0, again.stderr);
+    assert.match(again.stdout, /unchanged/);
+    assert.equal(dumps().length, 1, "unchanged sha256 does not pull again");
+
     put("ciphertext-tampered-but-sha-matches");
     writeFileSync(
       path.join(remote, "latest.dump.age.sha256"),
@@ -1069,6 +1074,16 @@ test("pull-backup.sh checks the sha256, decrypts the dump, and shows a failure t
       "owner sees the failure",
     );
     assert.equal(dumps().length, 1);
+
+    // Уведомление не показалось — метка не ставится, следующий сбой повторит попытку.
+    rmSync(path.join(out, ".notified"), { force: true });
+    rmSync(path.join(bin, "osascript"));
+    const noNotify = run();
+    assert.notEqual(noNotify.status, 0);
+    assert.ok(
+      !existsSync(path.join(out, ".notified")),
+      "no debounce marker when the notification failed",
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
