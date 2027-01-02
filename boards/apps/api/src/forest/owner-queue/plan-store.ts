@@ -64,7 +64,7 @@ type CardRow = {
   isFinal: boolean | null;
   completedAt: Date | null;
   updatedAt: Date;
-  permanence?: string | null;
+  permanence?: BoardCard["permanence"] | null;
 };
 
 // «archived» hides a card the way a final column does (R-022).

@@ -233,6 +233,7 @@ class PlanTest(unittest.TestCase):
                                      card('GL-2-7', parent='GL-2', s='low'), card('TB-1', s='low')]})]
         out = q.plan_next(rows)
         self.assertEqual([i['key'] for i in out], ['GL-2-7', 'TB-1'])  # the episode stays work, the card itself is not
+        self.assertIn('вне фокуса: финальные 0, сырые идеи 0, отчёты 0, перманентные 2,', q.render(got))
 
 
 if __name__ == '__main__':

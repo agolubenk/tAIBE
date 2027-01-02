@@ -265,6 +265,26 @@ describe("planWrites (TB-106)", () => {
     ]);
   });
 
+  // Rows written before SE-247 carry no category: the next plan pass (every
+  // 5 min) is the backfill — the card on the board adds the field.
+  it("backfills cards[].permanence into a row entry written before the field", () => {
+    const legacy = {
+      key: "GL-2",
+      ws: WS,
+      t: "title GL-2",
+      k: "task",
+      s: "P2",
+      st: "to-do",
+    };
+    const { writes } = plan(
+      [row("w-a", { cards: [legacy] })],
+      [[uid("GL-2"), { ...at("to-do"), permanence: "check" }]],
+    );
+    expect(writes.map((write) => write.patch)).toEqual([
+      { cards: [entry("GL-2", { permanence: "check" })] },
+    ]);
+  });
+
   it("leaves cards[].permanence alone and removes it once the category is gone", () => {
     const kept = entry("GL-2", { permanence: "periodic" });
     expect(plan([row("w-a", { cards: [kept] })], []).writes).toEqual([]);
