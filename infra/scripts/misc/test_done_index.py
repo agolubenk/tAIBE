@@ -39,6 +39,11 @@ class JournalFormatTest(unittest.TestCase):
         self.assertEqual(len(problems), 1)
         self.assertIn("Журнал", problems[0])
 
+    def test_plain_dash_entry_without_bold_is_reported(self):
+        problems = self.journal_problems("## Журнал\n- TB-1 — x (2026-12-28 · `abc1234`) — сделано #bug\n")
+        self.assertEqual(len(problems), 1)
+        self.assertIn("Журнал", problems[0])
+
     def test_entries_outside_journal_are_not_checked(self):
         self.assertEqual(self.journal_problems("## Другое\n- **x** свободный текст\n"), [])
 
