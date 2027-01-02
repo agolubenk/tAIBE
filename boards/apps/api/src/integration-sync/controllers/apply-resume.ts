@@ -62,7 +62,7 @@ export async function applySyncResume(
     }
     // Rule 1 (TB-45): the title and text apply, a permanent card's status
     // stays.
-    const kept = await statusFromSync(tx, {
+    const { status: kept } = await statusFromSync(tx, {
       taskId: task.id,
       from: task.status,
       to: status.status,

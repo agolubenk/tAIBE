@@ -191,12 +191,14 @@ async function updateMirroredTask(
   // Rule 1 (TB-45): a permanent card keeps its status; the rest applies.
   const kept =
     sameBoard &&
-    (await statusFromSync(tx, {
-      taskId: task.id,
-      from: current.status,
-      to: task.status,
-      source: "notion-mirror",
-    })) === task.status;
+    (
+      await statusFromSync(tx, {
+        taskId: task.id,
+        from: current.status,
+        to: task.status,
+        source: "notion-mirror",
+      })
+    ).status === task.status;
   const moved =
     sameBoard &&
     kept &&

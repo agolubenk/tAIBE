@@ -70,6 +70,7 @@ describe("API integration: a permanent question keeps its status (rule 1)", () =
 
     expect(await updateTaskStatus(task.id, "done")).toEqual({
       applied: false,
+      refused: "permanent-question",
     });
     expect(await statusOf(task.id)).toBe("to-do");
 
@@ -86,7 +87,7 @@ describe("API integration: a permanent question keeps its status (rule 1)", () =
       workspaceId: forest.workspace.id,
       actorKind: "system",
       outcome: "denied",
-      detail: "integration-webhook: to-do -> done",
+      detail: "integration-webhook: to-do -> done (permanent-question)",
     });
   });
 

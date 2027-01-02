@@ -1,8 +1,10 @@
 import { HTTPException } from "hono/http-exception";
+import { and, eq } from "drizzle-orm";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 import db, { schema } from "../../apps/api/src/database";
 import moveTask from "../../apps/api/src/task/controllers/move-task";
 import updateTask from "../../apps/api/src/task/controllers/update-task";
+import { statusFromSync } from "../../apps/api/src/forest/permanence/permanent-status";
 import { updateTaskStatus } from "../../apps/api/src/plugins/github/services/task-service";
 import { resetTestDatabase } from "./helpers/database";
 import {
@@ -160,6 +162,17 @@ const statusOf = async (taskId: string) =>
     })
   )?.status;
 
+const refusalJournal = async (taskId: string) =>
+  db
+    .select()
+    .from(schema.agentJournalTable)
+    .where(
+      and(
+        eq(schema.agentJournalTable.targetId, taskId),
+        eq(schema.agentJournalTable.action, "permanence.status_refused"),
+      ),
+    );
+
 it("keeps a closed card closed when a webhook syncs another status", async () => {
   const { workspace } = await createWorkspaceMember();
   const { project } = await createProjectFixture({ workspaceId: workspace.id });
@@ -167,8 +180,16 @@ it("keeps a closed card closed when a webhook syncs another status", async () =>
 
   expect(await updateTaskStatus(task.id, "in-progress")).toEqual({
     applied: false,
+    refused: "closed-terminal",
   });
   expect(await statusOf(task.id)).toBe("closed");
+
+  const [entry] = await refusalJournal(task.id);
+  expect(entry).toMatchObject({
+    workspaceId: workspace.id,
+    outcome: "denied",
+    detail: "integration-webhook: closed -> in-progress (closed-terminal)",
+  });
 });
 
 it("refuses a webhook sync into closed from anything but done", async () => {
@@ -178,10 +199,37 @@ it("refuses a webhook sync into closed from anything but done", async () => {
 
   expect(await updateTaskStatus(open.id, "closed")).toEqual({
     applied: false,
+    refused: "closed-needs-done",
   });
   expect(await statusOf(open.id)).toBe("to-do");
+
+  const [entry] = await refusalJournal(open.id);
+  expect(entry).toMatchObject({
+    outcome: "denied",
+    detail: "integration-webhook: to-do -> closed (closed-needs-done)",
+  });
 
   const done = await createTask(project.id, "done");
   expect((await updateTaskStatus(done.id, "closed")).applied).toBe(true);
   expect(await statusOf(done.id)).toBe("closed");
+});
+
+it("decides a sync on the card's status in the database, not a stale from", async () => {
+  const { workspace } = await createWorkspaceMember();
+  const { project } = await createProjectFixture({ workspaceId: workspace.id });
+  const task = await createTask(project.id, "closed");
+
+  const result = await statusFromSync(db, {
+    taskId: task.id,
+    from: "to-do",
+    to: "in-progress",
+    source: "integration-webhook",
+  });
+
+  expect(result).toEqual({ status: "closed", refused: "closed-terminal" });
+  expect(await statusOf(task.id)).toBe("closed");
+  const [entry] = await refusalJournal(task.id);
+  expect(entry).toMatchObject({
+    detail: "integration-webhook: closed -> in-progress (closed-terminal)",
+  });
 });

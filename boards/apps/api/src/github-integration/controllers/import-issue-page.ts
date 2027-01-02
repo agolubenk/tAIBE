@@ -53,7 +53,7 @@ export async function keptImportedStatus(
     requested,
     task.status,
   );
-  const kept = await statusFromSync(tx, {
+  const { status: kept } = await statusFromSync(tx, {
     taskId: task.id,
     from: task.status,
     to: resolved.status,

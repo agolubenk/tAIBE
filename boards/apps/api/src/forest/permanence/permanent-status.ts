@@ -5,6 +5,7 @@ import { projectTable, taskTable } from "../../database/schema";
 import type { ForestActor } from "../actor";
 import { ForestError } from "../forest-error";
 import { writeJournal } from "../journal";
+import { type BrevnaRefusal, brevnaRefusal } from "./brevna-rule";
 
 type Executor = Pick<typeof db, "select" | "insert">;
 
@@ -55,22 +56,25 @@ export async function assertStatusMayChange(
   );
 }
 
-// Rule 1 for an incoming sync: nobody reads a 409 there, so the status stays,
-// the rest of the edit applies, and the journal keeps the refusal.
-export async function statusFromSync(
+export type SyncRefusal = BrevnaRefusal | "permanent-question";
+
+export type StatusSyncResult = {
+  status: string;
+  refused: SyncRefusal | null;
+};
+
+// A sync refusal keeps the card's status; the journal is the only trace a
+// person sees, so the reason goes there too.
+async function logSyncRefusal(
   executor: Executor,
-  input: StatusChange & { source: string },
+  input: {
+    taskId: string;
+    from: string;
+    to: string;
+    source: string;
+    reason: SyncRefusal;
+  },
 ) {
-  if (input.from === input.to) return input.to;
-  // R-8: «Брёвна» (closed) take a card only from done and are terminal — a
-  // sync keeps the status, like the Brevna guards do for a request.
-  if (
-    (input.to === "closed" && input.from !== "done") ||
-    input.from === "closed"
-  )
-    return input.from;
-  const held = await permanentAmong(executor, [input.taskId]);
-  if (!held.has(input.taskId)) return input.to;
   const [place] = await executor
     .select({ workspaceId: projectTable.workspaceId })
     .from(taskTable)
@@ -85,15 +89,54 @@ export async function statusFromSync(
       targetType: "task",
       targetId: input.taskId,
       outcome: "denied",
-      detail: `${input.source}: ${input.from} -> ${input.to}`,
+      detail: `${input.source}: ${input.from} -> ${input.to} (${input.reason})`,
     },
     executor,
   );
-  return input.from;
 }
 
-// statusFromSync for a sync that knows only the status it wants: reads the
-// card's status under the caller's row lock. undefined — keep the status.
+// Rule 1 of TB-45 and R-8 for an incoming sync: nobody reads a 409 there, so
+// the status stays, the rest of the edit applies, and the journal keeps the
+// refusal with its reason. The decision is taken on the card's own status in
+// the database — a declared `from` may already be stale.
+export async function statusFromSync(
+  executor: Executor,
+  input: { taskId: string; to: string; source: string; from?: string },
+): Promise<StatusSyncResult> {
+  const [task] = await executor
+    .select({ status: taskTable.status })
+    .from(taskTable)
+    .where(eq(taskTable.id, input.taskId));
+  const current = task?.status ?? input.from ?? input.to;
+  if (current === input.to) return { status: current, refused: null };
+
+  const brevna = brevnaRefusal(current, input.to);
+  if (brevna) {
+    await logSyncRefusal(executor, {
+      taskId: input.taskId,
+      from: current,
+      to: input.to,
+      source: input.source,
+      reason: brevna,
+    });
+    return { status: current, refused: brevna };
+  }
+
+  const held = await permanentAmong(executor, [input.taskId]);
+  if (!held.has(input.taskId)) return { status: input.to, refused: null };
+
+  await logSyncRefusal(executor, {
+    taskId: input.taskId,
+    from: current,
+    to: input.to,
+    source: input.source,
+    reason: "permanent-question",
+  });
+  return { status: current, refused: "permanent-question" };
+}
+
+// statusFromSync for a sync that knows only the status it wants. undefined —
+// keep the status.
 export async function syncedStatus(
   executor: Executor,
   input: { taskId: string; to: string; source: string },
@@ -103,6 +146,6 @@ export async function syncedStatus(
     .from(taskTable)
     .where(eq(taskTable.id, input.taskId));
   if (!task) return undefined;
-  const kept = await statusFromSync(executor, { ...input, from: task.status });
-  return kept === input.to ? kept : undefined;
+  const result = await statusFromSync(executor, input);
+  return result.status === input.to ? result.status : undefined;
 }
