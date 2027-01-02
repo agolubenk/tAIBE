@@ -2899,6 +2899,8 @@ def main() -> int:
         selftest_keep_alive.run(tmp, check)
         import selftest_fence_corpus         # корпус замера nonce-фенса (SE-103), без вызовов модели
         selftest_fence_corpus.run(tmp, check)
+        import selftest_chat_retry           # повтор chat со схемой без эха прошлого ответа
+        selftest_chat_retry.run(tmp, check)
 
     failed = [name for name, ok, _ in results if not ok]
     print(f"\n{len(results) - len(failed)}/{len(results)} проверок пройдено")

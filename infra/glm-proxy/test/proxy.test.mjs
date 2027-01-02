@@ -3,11 +3,12 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 import http from 'node:http';
 import { mkdtempSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { keyRef, keyStore, keysFromText, rewriteToolReferences, startServer, stripUnicodePatterns, unicodeTriggerInTools } from '../server.mjs';
+import { keyRef, keyStore, keysFromText, rewriteToolReferences, startServer, stripUnicodePatterns, unicodeTriggerInTools, waitDrain } from '../server.mjs';
 
 /** Сырой HTTP-запрос: fetch не умеет request-line с абсолютным URI (так ходят HTTP-прокси-клиенты, curl -x). */
 async function rawRequest(port, requestLine, auth) {
@@ -267,23 +268,40 @@ test('e2e: обрыв клиента посреди потока закрыва�
         sock.write(`POST /v1/messages HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\n\r\n${body}`);
       });
       let got = '';
+      const timer = setTimeout(() => reject(new Error('no response chunk')), 2000);
       sock.on('data', (c) => {
         got += c;
-        if (got.includes('data: first')) { sock.destroy(); resolve(); }
+        if (got.includes('data: first')) { clearTimeout(timer); sock.destroy(); resolve(); }
       });
       sock.on('error', () => {});
-      setTimeout(() => reject(new Error('no response chunk')), 2000);
     });
-    const ok = await Promise.race([
-      closed.then(() => true),
-      new Promise((r) => setTimeout(() => r(false), 1500)),
-    ]);
+    const ok = await new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(false), 1500);
+      closed.then(() => { clearTimeout(timer); resolve(true); });
+    });
     assert.equal(ok, true, 'upstream-соединение закрыто после обрыва клиента');
   } finally {
     await new Promise((r) => proxy.close(r));
     upstream.closeAllConnections?.();
     await new Promise((r) => upstream.close(r));
   }
+});
+
+test('waitDrain: молчащий клиент без обрыва TCP — дедлайн простоя, drain и close будят сразу', async () => {
+  const stalled = new EventEmitter();
+  const started = Date.now();
+  await assert.rejects(waitDrain(stalled, 40), (err) => err.drainIdle === true);
+  assert.ok(Date.now() - started >= 30, 'ждёт дедлайн, а не падает сразу');
+
+  const drained = new EventEmitter();
+  const waiting = waitDrain(drained, 2000);
+  drained.emit('drain');
+  await waiting;
+
+  const closed = new EventEmitter();
+  const waitClosed = waitDrain(closed, 2000);
+  closed.emit('close');
+  await assert.rejects(waitClosed, (err) => err.clientClosed === true);
 });
 
 test('keys: dotenv по именам (export, кавычки, комментарии) и файл целиком', () => {

@@ -234,7 +234,9 @@ function log(line) {
   process.stdout.write(`${new Date().toISOString()} ${line}\n`);
 }
 
-export function startServer({ port = PORT, upstream = UPSTREAM, keys = keyStore() } = {}) {
+const DRAIN_IDLE_MS = 60_000;  // клиент перестал читать без обрыва TCP: ждём drain не дольше минуты
+
+export function startServer({ port = PORT, upstream = UPSTREAM, keys = keyStore(), drainIdleMs = DRAIN_IDLE_MS } = {}) {
   const server = http.createServer(async (req, res) => {
     try {
       const url = req.url || '/';
@@ -293,7 +295,7 @@ export function startServer({ port = PORT, upstream = UPSTREAM, keys = keyStore(
           body = raw;
         }
       }
-      await forwardTo(upstream, req, res, url, body, rewritten, patterns);
+      await forwardTo(upstream, req, res, url, body, rewritten, patterns, drainIdleMs);
     } catch (err) {
       log(`${req.method} ${req.url || '/'} -> 500 ${err.message}`);
       if (!res.headersSent) {
@@ -311,9 +313,14 @@ export function startServer({ port = PORT, upstream = UPSTREAM, keys = keyStore(
 }
 
 // Ждём освобождения сокета клиента; обрыв клиента посреди потока будит ожидание, а не вешает его навсегда.
-function waitDrain(res) {
+// Клиент, который перестал читать без закрытия TCP (чёрная дыра сети), тоже не держит слот: дедлайн простоя.
+export function waitDrain(res, idleMs = DRAIN_IDLE_MS) {
   return new Promise((resolve, reject) => {
-    const cleanup = () => { res.off('drain', onDrain); res.off('close', onClose); };
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(Object.assign(new Error('client stopped reading'), { drainIdle: true }));
+    }, idleMs);
+    const cleanup = () => { clearTimeout(timer); res.off('drain', onDrain); res.off('close', onClose); };
     const onDrain = () => { cleanup(); resolve(); };
     const onClose = () => { cleanup(); reject(Object.assign(new Error('client closed'), { clientClosed: true })); };
     res.once('drain', onDrain);
@@ -321,7 +328,7 @@ function waitDrain(res) {
   });
 }
 
-async function forwardTo(upstreamBase, req, res, url, body, rewritten, patterns = 0) {
+async function forwardTo(upstreamBase, req, res, url, body, rewritten, patterns = 0, drainIdleMs = DRAIN_IDLE_MS) {
   const headers = { ...req.headers };
   delete headers.host;
   delete headers['content-length'];
@@ -370,10 +377,16 @@ async function forwardTo(upstreamBase, req, res, url, body, rewritten, patterns 
           if (res.destroyed) throw Object.assign(new Error('client closed'), { clientClosed: true });
           if (!res.write(chunk)) {
             if (res.destroyed) throw Object.assign(new Error('client closed'), { clientClosed: true });
-            await waitDrain(res);
+            await waitDrain(res, drainIdleMs);
           }
         }
       } catch (err) {
+        if (err.drainIdle) {  // клиент молчит без обрыва: слот и upstream-соединение не держим
+          log(`${req.method} ${url} -> client stopped reading for ${drainIdleMs}ms, connection dropped`);
+          ac.abort();
+          res.destroy();
+          return;
+        }
         if (err.clientClosed || ac.signal.aborted || res.destroyed) {
           log(`${req.method} ${url} -> client closed`);
           ac.abort();
