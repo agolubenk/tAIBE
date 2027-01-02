@@ -234,6 +234,33 @@ class MoveCardTest(unittest.TestCase):
     def test_move_card_without_task_id_is_noop(self):
         self.assertEqual(sources.move_card_to_final({}, ".", {"payload": {}})["moved"], False)
 
+    def approval_body(self, pr_url):
+        item = {"key": "card:TB-1", "pr_url": pr_url, "payload": {"task_id": "t1", "project": "TB"}}
+        with mock.patch.object(sources, "secret", return_value="k"), \
+                mock.patch.object(sources, "instance_info", return_value={"boards_url": "https://b", "workspace": "w",
+                                                                           "repo_root": "", "product": ""}), \
+                mock.patch.object(sources, "_get_json", side_effect=[
+                    {"id": "t1", "permanence": None},
+                    [{"id": "p1", "slug": "TB"}],
+                    {"data": {"columns": [{"id": "done", "slug": "done", "isFinal": True}]}}]), \
+                mock.patch.object(sources, "_request_json", return_value={"id": "ap1"}) as req:
+            sources.move_card_to_final({}, ".", item)
+        return req.call_args[1]["body"]
+
+    def test_lowercase_repo_url_is_sent_in_the_canonical_done_ref(self):
+        # workers send agolubenk/taibe; t-boards DONE_REF_PATTERN accepts only tAIBE and answered 400
+        self.assertEqual(self.approval_body("https://github.com/agolubenk/taibe/pull/1318")["doneRef"],
+                         "https://github.com/agolubenk/tAIBE/pull/1318")
+
+    def test_commit_url_is_sent_with_the_canonical_repo_and_lowercase_sha(self):
+        self.assertEqual(self.approval_body("https://github.com/agolubenk/taibe/commit/ABCDEF12")["doneRef"],
+                         "https://github.com/agolubenk/tAIBE/commit/abcdef12")
+
+    def test_other_repo_url_falls_back_to_done_reason(self):
+        body = self.approval_body("https://github.com/agolubenk/other/pull/7")
+        self.assertNotIn("doneRef", body)
+        self.assertEqual(body["doneReason"], "import")
+
 
 if __name__ == "__main__":
     unittest.main()
