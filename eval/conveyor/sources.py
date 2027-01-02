@@ -7,6 +7,7 @@ workspace id, host repo root — come from instances/ (the single place the laye
 from __future__ import annotations
 
 import json
+import re
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -142,6 +143,25 @@ def fetch_cards(cfg, root):
 
 
 GUARD_META_LIMIT = 30
+
+# t-boards close_task accepts doneRef only in the canonical repo spelling (DONE_REF_PATTERN): workers send
+# https://github.com/agolubenk/taibe/pull/N, which the server refuses with 400.
+DONE_REF_RE = re.compile(r"^https://github\.com/agolubenk/([a-z0-9_.-]+)/(pull/[0-9]+|commit/[0-9a-fA-F]{7,40})$", re.I)
+DONE_REF_REPOS = {"taibe": "tAIBE", "hr_helper-v2": "HR_Helper-v2"}
+
+
+def done_ref(pr_url):
+    """The PR/commit link in the repo spelling t-boards accepts as `doneRef`, else None."""
+    match = DONE_REF_RE.match(str(pr_url or "").strip())
+    if not match:
+        return None
+    repo = DONE_REF_REPOS.get(match.group(1).lower())
+    if not repo:
+        return None
+    tail = match.group(2)
+    if tail.startswith("commit/"):
+        tail = "commit/" + tail.split("/", 1)[1].lower()
+    return "https://github.com/agolubenk/%s/%s" % (repo, tail)
 
 
 def live_lease_holders(url, workspace, key):
@@ -299,8 +319,9 @@ def move_card_to_final(cfg, root, item):
     pr_url = item.get("pr_url") or ""
     body = {"action": "close_task", "targetId": task_id, "value": slug,
             "reason": "PR влит: %s" % (pr_url or item.get("key"))}
-    if pr_url.startswith("https://github.com/agolubenk/") and ("/pull/" in pr_url or "/commit/" in pr_url):
-        body["doneRef"] = pr_url
+    ref = done_ref(pr_url)
+    if ref:
+        body["doneRef"] = ref
     else:
         body["doneReason"] = "import"
     approval = _request_json("%s/api/forest/%s/approvals" % (url, urllib.parse.quote(workspace)), key,
