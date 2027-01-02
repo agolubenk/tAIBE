@@ -323,6 +323,7 @@ def cmd_run(cfg, a):
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except OSError:
+        lock.close()
         print("нерв уже работает (замок state/nerve.lock)", file=sys.stderr)
         return 0
     seed = not os.path.exists(os.path.join(STATE_DIR, "journal.jsonl"))
@@ -337,6 +338,7 @@ def cmd_run(cfg, a):
         pause = cycle_seconds(cfg, load_json(os.path.join(STATE_DIR, "mode.json"), {}), a.interval)
         save_json(os.path.join(STATE_DIR, "cycle.json"), {"seconds": pause, "at": now_iso(), "awake": awake_seconds()})
         if code_restart(ctx, STARTED):
+            lock.close()
             return 3      # launchd (KeepAlive.SuccessfulExit=false, ThrottleInterval 30) поднимет демон с новым кодом
         time.sleep(pause)
 

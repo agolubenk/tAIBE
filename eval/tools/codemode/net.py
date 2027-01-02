@@ -108,7 +108,9 @@ def get(url, *, source, session=None, token=None, timeout=TIMEOUT, hosts=None, o
         with (opener or _opener()).open(req, timeout=timeout) as r:
             body = r.read(MAX_BYTES + 1)
     except urllib.error.HTTPError as e:
-        raise SourceDown(source, f"HTTP {e.code}") from None
+        code = e.code
+        e.close()  # HTTPError wraps a temp file: an unclosed error object leaks it
+        raise SourceDown(source, f"HTTP {code}") from None
     except (urllib.error.URLError, OSError, http.client.HTTPException) as e:   # HTTPException: IncompleteRead и др.
         if _timed_out(e):
             raise SourceDown(source, f"тайм-аут {timeout:g} с") from None
