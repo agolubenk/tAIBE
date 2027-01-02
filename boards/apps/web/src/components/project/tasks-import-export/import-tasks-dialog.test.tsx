@@ -12,6 +12,7 @@ import { ImportTasksDialog } from "./import-tasks-dialog";
 
 const mocks = vi.hoisted(() => ({
   importTasks: vi.fn(),
+  invalidateQueries: vi.fn(),
   toast: {
     loading: vi.fn(),
     success: vi.fn(),
@@ -25,7 +26,7 @@ vi.mock("react-i18next", () => ({
 }));
 
 vi.mock("@tanstack/react-query", () => ({
-  useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+  useQueryClient: () => ({ invalidateQueries: mocks.invalidateQueries }),
   useIsMutating: () => 0,
 }));
 
@@ -72,6 +73,7 @@ function renderDialog() {
 describe("ImportTasksDialog", () => {
   beforeEach(() => {
     mocks.importTasks.mockReset();
+    mocks.invalidateQueries.mockReset();
     for (const fn of Object.values(mocks.toast)) fn.mockReset();
     mocks.toast.loading.mockReturnValue("loading-id");
   });
@@ -124,6 +126,9 @@ describe("ImportTasksDialog", () => {
         expect.anything(),
       ),
     );
+    expect(mocks.invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ["tasks", "project-1"],
+    });
     expect(mocks.toast.dismiss).toHaveBeenCalledWith("loading-id");
   });
 

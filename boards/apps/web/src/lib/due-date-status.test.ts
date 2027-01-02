@@ -40,6 +40,7 @@ describe("isTaskCompleted", () => {
 
   it("falls back to the slug when columns are not loaded", () => {
     expect(isTaskCompleted("done")).toBe(true);
+    expect(isTaskCompleted("closed")).toBe(true);
     expect(isTaskCompleted("archived")).toBe(true);
     expect(isTaskCompleted("in-progress")).toBe(false);
     expect(isTaskCompleted("done", [])).toBe(true);
