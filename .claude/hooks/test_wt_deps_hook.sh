@@ -57,4 +57,24 @@ expect 2 "turbo run build"
 expect 2 "cd boards && pnpm test"
 expect 2 "make check-boards"
 
+# settings.json обязан звать хук для тех же инструментов, что хук считает зависимыми (needs_deps):
+# иначе команда проходит мимо гейта worktree без своих зависимостей.
+settings="$here/../settings.json"
+ifs="$(jq -r '[.hooks.PreToolUse[] | select(.matcher == "Bash") | .hooks[]
+  | select(.command | contains("pre-tool-use-wt-deps.sh")) | .if] | join(" ")' "$settings")"
+for tool in npx pnpm vp yarn bun turbo tsc vitest jest biome eslint; do
+  case " $ifs " in
+    *" Bash($tool "*|*" Bash($tool)"*) echo "ok - settings зовёт хук для $tool" ;;
+    *) echo "not ok - settings.json не зовёт wt-deps для $tool"; fail=1 ;;
+  esac
+done
+case " $ifs " in
+  *" Bash(npm "*|*" Bash(npm)"*) echo "ok - settings зовёт хук для npm" ;;
+  *) echo "not ok - settings.json не зовёт wt-deps для npm"; fail=1 ;;
+esac
+case "$ifs" in
+  *"make check-boards"*) echo "ok - settings зовёт хук для make check-boards" ;;
+  *) echo "not ok - settings.json не зовёт wt-deps для make check-boards"; fail=1 ;;
+esac
+
 exit "$fail"
