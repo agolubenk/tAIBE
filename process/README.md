@@ -26,7 +26,7 @@
 3. Настроить инстанс: `.claude/settings.json` (хуки), `instances/<slug>.json` продукта (`repo_root`, `product_tree` — имя папки eval в хосте, репозиторий GitHub, роли, `project_dir`) и `instances/_shared.json` (очередь задач, бюджеты, `default_product`), затем собрать `eval/nerve/config.json` и геномы ролей: `python3 -I eval/nerve/products.py render && python3 -I eval/pipeline/genome/build.py`. Консилиум — `infra/ai-council/config.toml`; секреты — `infra/scripts/dev-ai/mcp-secret.sh` (env → Keychain).
 4. Прогнать проверки слоя — все должны быть зелёными:
    ```bash
-   for t in .claude/hooks/test_*.py .claude/scripts/test_*.py; do python3 "$t"; done
+   for t in .claude/hooks/test_*.py .claude/scripts/test_*.py eval/tools/test_*.py; do python3 "$t"; done
    python3 -I eval/pipeline/genome/build.py --check
    ```
 5. Скиллы править только в `.claude/skills/` (канон); зеркала пересобирает `.claude/scripts/sync-agent-skills.sh` (`--check` ловит расхождение).

@@ -1,6 +1,6 @@
 # GLM-помощник — Claude Code на GLM Coding Plan (08.12)
 
-> **Статус (2026-12-16):** сверено с `eval/tools/harness.py`, `glm_role.sh`, `glm_wake.py`, `dev_power.py` (ярлыки), `.claude/scripts/glm_quota.py` (кредиты), `infra/ai-council/review_chain.sh`; тариф и цены — замер 08.12.
+> **Статус (2027-01-02):** сверено с `eval/tools/harness.py`, `glm_role.sh`, `glm_wake.py`, `dev_power.py` (ярлыки), `.claude/scripts/glm_quota.py` (кредиты), `infra/ai-council/glm_pr_review.py`; тариф и цены — замер 08.12. Сервер листьев ai.hrhrm-v2.com выключен 28.12.2026 — `--backend owui` не используется.
 
 ## Главный исполнитель — Claude или GLM Code (владелец 16.12)
 
@@ -12,7 +12,8 @@
 - «Разработка ВЫКЛ» гасит всё при любом исполнителе: сервер ролей, службы, прокси GLM (:8788, :8792), tmux-сессии прежних ярлыков GLM Code (`glm`, `glm-taibe`).
 - Без подтверждений: `~/.glm-code/settings.json` — `defaultMode: bypassPermissions`, `skipDangerousModePermissionPrompt`; ограждения — хуки (`~/.glm-code/hooks/guard.js`: секреты; `git push` — только ветки `<track>/<topic>`, без force, удаления, `--mirror`/`--all`/`--tags`, не в `main`/`master`/`board-agents` и не с HEAD на них — владелец 16.12; `reset --hard`, `clean`, рекурсивное удаление вне проекта; merge-guard геномов; `.claude/hooks/pre-tool-use-glm-sandbox.py` — без не-shell кода в песочнице context-mode, OPS-127) и deny-список. Роль GLM сама пушит ветку и открывает PR; вливает только Контроль.
 - Строка состояния окна ролей начинается с исполнителя (`Claude · …` / `GLM Code · …`, `tmux_host.status_line`). Повторный «ВКЛ» при живых ролях не спрашивает: команда не смешивает исполнителей.
-- Своих моделей ревью GLM берёт только шаг ai.hrhrm-v2.com (`glm_pr_review.py --backend owui`): `review_chain.sh` дальше идёт в opencode и Claude.
+- Своих моделей ревью у GLM нет: сервер листьев ai.hrhrm-v2.com выключен 28.12.2026 — `--backend owui` и
+  `review_chain.sh` (он начинается с owui) не используются; ревью — `glm_pr_review.py --backend glm`.
 
 Для владельца и сессий, которые дают помощнику задачи. Вторая рабочая сессия: тот же Claude Code, те же правила репозитория (`CLAUDE.md`, `.claude/rules/`, хуки, навыки,
 память), но модели — GLM из подписки владельца, а не лимит Claude. Задачи ему дают владелец (в его окне) и сессии

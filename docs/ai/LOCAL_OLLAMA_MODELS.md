@@ -7,9 +7,11 @@
 > 25.12): запасная модель claude-mem и модель по умолчанию `infra/agent-loop` (`core/model.py`); рядом её исходник
 > `hf.co/huihui-ai/Huihui-Qwythos-9B-Claude-Mythos-5-1M-abliterated-GGUF:Q6_K`. Удалены 16.12 (решение владельца):
 > `huihui_ai/Qwen4-abliterated` с алиасом `qwen4-uncensored-367k` и `nomic-embed-text` (диск 42 → 76 ГБ свободно).
-> Чат-модели консилиума, ревью и листьев — сервис `ai.hrhrm-v2.com` (таблица и предложение ниже).
+> Сервер листьев `ai.hrhrm-v2.com` выключен 28.12.2026 (`eval/conveyor/config.json`, `leaves.available: false`):
+> чат-модели консилиума, ревью и листьев на нём сейчас недоступны, `--backend owui` и `review_chain.sh` не
+> используются. Таблица ниже — снимок ролей на 16.12; на Mac чат-моделей нет (удалены 16.12).
 
-## Модели сервиса ai.hrhrm-v2.com и роли — сверено 16.12 (после решения владельца)
+## Модели сервиса ai.hrhrm-v2.com и роли — снимок 16.12 (сервис выключен 28.12.2026)
 
 Источник: `GET /ollama/api/tags` сервиса (`infra/local-leaves/owui.py`), роли — `infra/ai-council/config.toml`
 (`[models.roles.*]`), линзы ревью — `infra/ai-council/owui_client.py` (`LENS_MODELS`). Сервис держит одну тяжёлую
@@ -46,8 +48,8 @@
 Семейства линз: gpt-oss · qwen35 · mistral · deepseek2. Deep без изменений: proposer.code — Tiel-Coder-35B-A3B,
 proposer.arch — `gpt-oss:20b`, skeptic — `glm4`, arbiter — `devstral:24b`, extractor — Kimi-VL.
 
-Состав проверки по исполнителю (Claude — 3 линзы GLM с девиантом; GLM — воронка 3 → 2 → 1; с 18.12 — +Inkling-2-Mini
-с сервиса ai.hrhrm-v2.com, тег находит `owui_client.py find inkling`) — `.claude/memory/chunks/process/adversarial-review.md`,
+Состав проверки по исполнителю (Claude — 3 линзы GLM с девиантом; GLM — воронка 3 → 2 → 1; Inkling-2-Mini был с
+сервиса ai.hrhrm-v2.com до его выключения 28.12.2026) — `.claude/memory/chunks/process/adversarial-review.md`,
 линзы — `infra/ai-council/lenses/`.
 
 **Управление шлюзом HR Gateway (:8789):** код — `infra/llm-gateway/`, npm-скрипты —
