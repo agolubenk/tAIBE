@@ -239,6 +239,77 @@ describe("API integration: card history and rollback (R-023)", () => {
     expect((await taskRow(task.id))?.title).toBe("Plan");
   });
 
+  it("refuses a rollback that would leave «Брёвна», and still undoes text alone", async () => {
+    const forest = await createForest();
+    await db.insert(schema.columnTable).values({
+      projectId: forest.project.id,
+      name: "Брёвна",
+      slug: "closed",
+      position: 99,
+      isFinal: true,
+    });
+    const task = await addTask(forest.project.id, "Beam");
+    const put = (status: string, title: string) =>
+      forest.ownerApi("PUT", `/task/${task.id}`, {
+        title,
+        description: "",
+        status,
+        priority: task.priority ?? "low",
+        projectId: forest.project.id,
+        position: task.position ?? 0,
+      });
+    expect((await put("done", "Beam v2")).status).toBe(200);
+    // One edit closes the card and rewords it.
+    expect((await put("closed", "Beam v3")).status).toBe(200);
+
+    const closing = (await entries(forest, task.id)).find(
+      (e) => e.changes.status?.to === "closed",
+    );
+    expect(Object.keys(closing?.changes ?? {})).toEqual(
+      expect.arrayContaining(["status", "title"]),
+    );
+    const undone = await forest.owner(
+      rollback(task.id, String(closing?.id)),
+      {},
+    );
+    expect(undone.status).toBe(409);
+    expect(undone.body.message).toContain("history_conflict");
+    expect(undone.body.message).toContain("откат недоступен");
+    expect(undone.body.message).toContain("Брёвнах");
+    expect(await taskRow(task.id)).toMatchObject({
+      title: "Beam v3",
+      status: "closed",
+    });
+
+    // An older edit that changed text and status is refused by the later
+    // edit, not by the timber yard.
+    const earlier = (await entries(forest, task.id)).find(
+      (e) => e.changes.status?.to === "done",
+    );
+    const stale = await forest.owner(
+      rollback(task.id, String(earlier?.id)),
+      {},
+    );
+    expect(stale.status).toBe(409);
+    expect(stale.body.message).toContain("changed again since");
+
+    // Text alone still rolls back: a closed card keeps its status.
+    expect((await put("closed", "Beam v4")).status).toBe(200);
+    const wording = (await entries(forest, task.id)).find(
+      (e) => e.changes.title?.to === "Beam v4",
+    );
+    expect(Object.keys(wording?.changes ?? {})).toEqual(["title"]);
+    const reworded = await forest.owner(
+      rollback(task.id, String(wording?.id)),
+      {},
+    );
+    expect(reworded.status).toBe(200);
+    expect(await taskRow(task.id)).toMatchObject({
+      title: "Beam v3",
+      status: "closed",
+    });
+  });
+
   it("refuses a rollback from an agent and journals it", async () => {
     const forest = await createForest();
     const task = await addTask(forest.project.id, "Plan");

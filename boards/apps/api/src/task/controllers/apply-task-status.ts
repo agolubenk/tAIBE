@@ -3,8 +3,7 @@ import { HTTPException } from "hono/http-exception";
 import type db from "../../database";
 import { columnTable, taskTable } from "../../database/schema";
 import { assertValidTaskStatus } from "../validate-task-fields";
-import { assertClosedColumnChange } from "./closed-column-guard";
-import { assertStatusMayChange } from "../../forest/permanence/permanent-status";
+import { assertTaskStatusTransition } from "./closed-column-guard";
 import { assertWipRoom, lockWorkspace } from "../../forest/wip/wip-guard";
 import { raiseRelatedPriorities } from "../../forest/wip/raise-related";
 import { workspaceOfProject } from "../../forest/wip/wip-store";
@@ -28,10 +27,9 @@ export async function applyTaskStatusInTx(
     ),
   });
 
-  assertClosedColumnChange(before.status, status);
-
-  // Rule 1 (TB-45): a permanent question keeps its status.
-  await assertStatusMayChange(tx, [
+  // The Brevna guards and rule 1 (TB-45): a permanent question keeps its
+  // status.
+  await assertTaskStatusTransition(tx, [
     { taskId: before.id, from: before.status, to: status },
   ]);
 

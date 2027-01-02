@@ -13,10 +13,9 @@ import { publishEvent } from "../../events";
 import { assertProjectAccess } from "../../project-access/assert-project-access";
 import { filterUsersWithProjectAccess } from "../../project-access/filter-users-with-project-access";
 import { resolveDestinationStatus } from "../resolve-destination-status";
-import { assertClosedColumnChange } from "./closed-column-guard";
+import { assertTaskStatusTransition } from "./closed-column-guard";
 import { claimTaskNumber } from "./claim-task-numbers";
 import { nextTaskPosition } from "./next-task-position";
-import { assertStatusMayChange } from "../../forest/permanence/permanent-status";
 import { assertWipEnteringCount } from "../../forest/wip/wip-guard";
 import { raiseRelatedPriorities } from "../../forest/wip/raise-related";
 
@@ -107,17 +106,13 @@ async function moveTask({
       .from(taskTable)
       .where(eq(taskTable.id, existingTask.id))
       .for("update");
-    await assertStatusMayChange(tx, [
+    await assertTaskStatusTransition(tx, [
       {
         taskId: existingTask.id,
         from: locked?.status ?? existingTask.status,
         to: resolvedColumn.slug,
       },
     ]);
-    assertClosedColumnChange(
-      locked?.status ?? existingTask.status,
-      resolvedColumn.slug,
-    );
     const entering =
       resolvedColumn.slug === "in-progress" &&
       (locked?.status ?? existingTask.status) !== "in-progress";
