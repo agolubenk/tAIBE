@@ -277,3 +277,51 @@ fn usual_orphans_are_still_removed() {
     assert_eq!(on_disk(&env.dir, std::slice::from_ref(&live)), 1);
     assert_eq!(row_ids(&db), vec![live]);
 }
+
+#[test]
+fn last_sweep_records_refusal_without_file_names() {
+    let env = setup_env(&[]);
+    let db = temp_db();
+    exec(&db, "create table settings (key text primary key, value text not null, updated_at integer not null default 0);");
+    add_item(&db, "i-open", true, false);
+    let ids: Vec<String> = (1..=3).map(|n| add_file(&db, &env.dir, n, "i-open", 3)).collect();
+    for id in &ids {
+        std::fs::remove_file(env.dir.join(id)).unwrap();
+    }
+    let store = store_of(&db);
+    let now = now_ms();
+    let report = sweep::sweep_files(&store, now);
+    assert_eq!(report.suspicious, Some(3));
+    assert!(report.refusal.as_deref().unwrap_or_default().contains("нет файла на диске"));
+    sweep::record_last_sweep(&store, now, &report);
+    let last = sweep::last_sweep(&store).unwrap();
+    assert_eq!(last["refused"], true);
+    assert_eq!(last["at"], now);
+    assert_eq!(last["suspicious"], 3);
+    let text = last.to_string();
+    for id in &ids {
+        assert!(!text.contains(id), "имя файла в итоге уборки: {text}");
+    }
+    assert!(!text.contains("a.png"), "имя файла в итоге уборки: {text}");
+    assert!(!text.contains("Задача"), "текст пункта в итоге уборки: {text}");
+}
+
+#[test]
+fn last_sweep_marks_usual_sweep_as_not_refused() {
+    let env = setup_env(&[]);
+    let db = temp_db();
+    exec(&db, "create table settings (key text primary key, value text not null, updated_at integer not null default 0);");
+    add_item(&db, "i-open", true, false);
+    add_file(&db, &env.dir, 1, "i-open", 3);
+    let orphan = fid(9);
+    old_file(&env.dir, &orphan);
+    let store = store_of(&db);
+    let report = sweep::sweep_files(&store, now_ms());
+    assert!(report.refusal.is_none());
+    assert_eq!(report.orphan_files, 1);
+    sweep::record_last_sweep(&store, now_ms(), &report);
+    let last = sweep::last_sweep(&store).unwrap();
+    assert_eq!(last["refused"], false);
+    assert_eq!(last["orphanFiles"], 1);
+    assert!(last["reason"].is_null());
+}
