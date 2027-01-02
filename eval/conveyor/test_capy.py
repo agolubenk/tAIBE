@@ -105,6 +105,96 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(len(calls), 2)
         sleep.assert_called_once_with(2)
 
+    def test_messages_follow_cursor_pages(self):
+        calls = []
+        pages = [
+            {"items": [{"id": "m1"}, {"id": "m2"}], "cursor": "c1"},
+            {"items": [{"id": "m3"}], "cursor": None},
+        ]
+
+        def fake_request(method, path, body=None):
+            calls.append(path)
+            return pages[len(calls) - 1]
+
+        client = capy.CapyClient("k", "https://example.test/api/v1", retries=0)
+        with mock.patch.object(client, "request", fake_request):
+            msgs = client.messages("t1", limit=2)
+        self.assertEqual([m["id"] for m in msgs], ["m1", "m2", "m3"])
+        self.assertEqual(calls, ["/threads/t1/messages?limit=2",
+                                 "/threads/t1/messages?limit=2&after=c1"])
+
+    def test_messages_stop_on_empty_page_with_changing_cursor(self):
+        calls = []
+
+        def fake_request(method, path, body=None):
+            calls.append(path)
+            return {"items": [], "cursor": "c%d" % len(calls)}
+
+        client = capy.CapyClient("k", "https://example.test/api/v1", retries=0)
+        with mock.patch.object(client, "request", fake_request):
+            msgs = client.messages("t1")
+        self.assertEqual(msgs, [])
+        self.assertEqual(len(calls), 1)
+
+    def test_messages_hard_page_cap(self):
+        calls = []
+
+        def fake_request(method, path, body=None):
+            calls.append(path)
+            n = len(calls)
+            return {"items": [{"id": "m%d" % n}], "cursor": "c%d" % n}
+
+        client = capy.CapyClient("k", "https://example.test/api/v1", retries=0)
+        with mock.patch.object(client, "request", fake_request):
+            msgs = client.messages("t1", max_pages=2)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual([m["id"] for m in msgs], ["m1", "m2"])
+
+    def test_messages_max_items_cap(self):
+        calls = []
+
+        def fake_request(method, path, body=None):
+            calls.append(path)
+            n = len(calls)
+            return {"items": [{"id": "a%d" % n}, {"id": "b%d" % n}], "cursor": "c%d" % n}
+
+        client = capy.CapyClient("k", "https://example.test/api/v1", retries=0)
+        with mock.patch.object(client, "request", fake_request):
+            msgs = client.messages("t1", max_items=3)
+        self.assertEqual([m["id"] for m in msgs], ["a1", "b1", "a2"])
+        self.assertEqual(len(calls), 2)
+
+    def test_messages_after_resumes_from_cursor(self):
+        calls = []
+
+        def fake_request(method, path, body=None):
+            calls.append(path)
+            return {"items": [{"id": "m9"}], "cursor": None}
+
+        client = capy.CapyClient("k", "https://example.test/api/v1", retries=0)
+        with mock.patch.object(client, "request", fake_request):
+            msgs = client.messages("t1", after="c7")
+        self.assertEqual([m["id"] for m in msgs], ["m9"])
+        self.assertEqual(calls, ["/threads/t1/messages?limit=50&after=c7"])
+
+    def test_messages_stop_when_predicate_ends_walk_early(self):
+        calls = []
+        pages = [
+            {"items": [{"id": "m1"}], "cursor": "c1"},
+            {"items": [{"id": "m2", "hit": True}], "cursor": "c2"},
+            {"items": [{"id": "m3"}], "cursor": None},
+        ]
+
+        def fake_request(method, path, body=None):
+            calls.append(path)
+            return pages[len(calls) - 1]
+
+        client = capy.CapyClient("k", "https://example.test/api/v1", retries=0)
+        with mock.patch.object(client, "request", fake_request):
+            msgs = client.messages("t1", stop_when=lambda items: any(m.get("hit") for m in items))
+        self.assertEqual([m["id"] for m in msgs], ["m1", "m2"])
+        self.assertEqual(len(calls), 2)
+
     def test_request_does_not_retry_non_429_http_error(self):
         import io
         import urllib.error

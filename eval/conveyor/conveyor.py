@@ -523,7 +523,8 @@ class Ticker:
                     self._requeue(it, "таймаут %d мин — поток остановлен" % int(timeout_s / 60), out)
                 continue
             try:
-                messages = self.client.messages(tid, limit=50)
+                messages = self.client.messages(tid, limit=50,
+                                                stop_when=lambda msgs: parse_result(msgs) is not None)
             except CapyError:
                 messages = []
             started = _parse_ts(it.get("started_at"))
