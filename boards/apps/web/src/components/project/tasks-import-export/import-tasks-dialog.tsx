@@ -1,4 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useIsMutating, useQueryClient } from "@tanstack/react-query";
 import { Loader2, Upload, UploadIcon } from "lucide-react";
 import { type ChangeEvent, type DragEvent, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -17,7 +17,9 @@ import {
   DialogPopup,
   DialogTitle,
 } from "@/components/ui/dialog";
-import useImportTasks from "@/hooks/mutations/task/use-import-tasks";
+import useImportTasks, {
+  importTasksMutationKey,
+} from "@/hooks/mutations/task/use-import-tasks";
 import { toast } from "@/lib/toast";
 
 const EXAMPLE_FORMAT = `{
@@ -50,10 +52,13 @@ export function ImportTasksDialog({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const importingRef = useRef(false);
   const [isImporting, setIsImporting] = useState(false);
-  const { mutateAsync: importTasks, isPending } = useImportTasks();
+  const { mutateAsync: importTasks, isPending } = useImportTasks(projectId);
+  // Lives in the query cache, so it survives leaving and reopening the settings page.
+  const isMutationRunning =
+    useIsMutating({ mutationKey: importTasksMutationKey(projectId) }) > 0;
 
   const importFile = async (file: File) => {
-    if (importingRef.current) return;
+    if (importingRef.current || isMutationRunning) return;
     importingRef.current = true;
     setIsImporting(true);
 
@@ -104,12 +109,12 @@ export function ImportTasksDialog({
     if (file) void importFile(file);
   };
 
-  const isBusy = isImporting || isPending;
+  const isBusy = isImporting || isPending || isMutationRunning;
 
   const handleDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
 
-    if (importingRef.current) return;
+    if (importingRef.current || isMutationRunning) return;
 
     const file = event.dataTransfer.files[0];
 

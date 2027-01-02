@@ -26,10 +26,12 @@ vi.mock("react-i18next", () => ({
 
 vi.mock("@tanstack/react-query", () => ({
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
+  useIsMutating: () => 0,
 }));
 
 vi.mock("@/hooks/mutations/task/use-import-tasks", () => ({
   default: () => ({ mutateAsync: mocks.importTasks, isPending: false }),
+  importTasksMutationKey: (projectId: string) => ["task", "import", projectId],
 }));
 
 vi.mock("@/lib/toast", () => ({ toast: mocks.toast }));
